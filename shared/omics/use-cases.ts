@@ -1033,7 +1033,7 @@ export function useCaseQueryFrom(state: UseCaseState) {
       for (const m of mappings) {
         if (m.protocol) records[m.protocol.id] = m.protocol;
         if (m.task) records[m.task.id] = m.task;
-        for (const s of m.sources) records[s.id] = s;
+        for (const s of m.sources ?? []) records[s.id] = s;
       }
       const compact = (m: ResolvedMapping, evaluations: ResolvedMapping["evaluations"]): ResolvedMapping => {
         const { protocol: _p, task: _t, sources: _s, ...rest } = m;
