@@ -361,7 +361,11 @@ def rank(groups, records):
     groups, record_ids = merge_duplicates(groups, records)
     per_study, opponents, by_study = verdicts(groups)
     models = sorted(by_study)
-    parts = components(per_study)
+    eligible = {
+        m for m in models
+        if records[m]["kind"] in MODEL_KINDS and records[m]["status"] != "excluded" and len(by_study[m]) >= MIN_STUDIES
+    }
+    parts = sorted(components(per_study), key=lambda s: (-len(s & eligible), -len(s), min(s)))
     main = parts[0] if parts else set()
     listed, left_out = [], []
     for m in models:
@@ -384,15 +388,21 @@ def rank(groups, records):
         counts["too_few"] = len(listed)
         return [], left_out + [{"model_id": m, "name": records[m]["name"], "reason": TOO_FEW, "study_ids": sorted(by_study[m])}
                                for m in listed], counts
-    full = fit(per_study)
+    main_per_study = {
+        s: pairs for s, pairs in (
+            (s, {pair: v for pair, v in p.items() if pair[0] in main and pair[1] in main})
+            for s, p in per_study.items()
+        ) if pairs
+    }
+    full = fit(main_per_study)
     refits, parts_of = [], []
-    for study in sorted(per_study):
-        refit = fit(per_study, leave_out=study, start=full)
+    for study in sorted(main_per_study):
+        refit = fit(main_per_study, leave_out=study, start=full)
         present = [m for m in listed if m in refit]
         if present:
             shift = sum(math.log(full[m]) - math.log(refit[m]) for m in present) / len(present)
             refits.append({m: refit[m] * math.exp(shift) for m in present})
-            rest = {s: pairs for s, pairs in per_study.items() if s != study}
+            rest = {s: pairs for s, pairs in main_per_study.items() if s != study}
             parts_of.append({m: i for i, part in enumerate(components(rest)) for m in part})
     order = sorted(listed, key=lambda m: (-full[m], records[m]["name"].lower(), m))
 

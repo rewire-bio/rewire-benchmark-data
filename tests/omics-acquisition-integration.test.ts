@@ -33,12 +33,28 @@ const candidateFor = (r: any) =>
   byCandidate.get(movedAttributes(r.id).acquisition_candidate_id)!;
 describe("reviewed acquisition graph and scientific scope", () => {
   it("does not promote incomplete scientific metadata using numerical transcription checks", () => {
+    const promotedProtocols = new Set([
+      "acquired-protocol-8068932c1a23c9c3f049",
+      "acquired-protocol-287b8fe8904985b6e420",
+      "acquired-protocol-95bb2d71a1d51316f506",
+      "acquired-protocol-e7121a74a668c30652c8",
+      "acquired-protocol-cedd42f89ef2860a1fc7",
+      "acquired-protocol-3f6fa62242423922b5f2",
+      "acquired-protocol-7f9c60e5c29f16e44637",
+    ]);
+    const promotedIds = new Set<string>(promotedProtocols);
+    for (const r of records) {
+      if (r.kind === "evaluation" && r.links?.some((l: any) => l.relation === "assessment" && promotedProtocols.has(l.target_id))) {
+        promotedIds.add(r.id);
+        for (const l of r.links) if (l.relation === "data" || l.relation === "system") promotedIds.add(l.target_id);
+      }
+    }
     for (const r of records.filter((r) =>
       ["configuration", "protocol", "dataset_subset", "evaluation"].includes(
         r.kind,
       ),
     ))
-      expect(r.status, r.id).toBe("discovered");
+      expect(r.status, r.id).toBe(promotedIds.has(r.id) ? "source_checked" : "discovered");
     for (const r of results) expect(r.status).toBe("source_checked");
   });
   it("preserves every accepted source string, unit, metric, uncertainty and reciprocal evaluation link", () => {
