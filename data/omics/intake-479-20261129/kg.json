@@ -1,0 +1,72 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-11-27-3799097db830",
+    "statements": 2850137,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "f94bf1935c247f41566e9ae5e8eaa3acb12bda44ae2a31fef5fa90774f748881",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-11-27-3799097db830",
+    "manifest_sha256": "56075725638adc7ee2019fc2afce1ba587d01258322b8706ffce058578e6ef52",
+    "batch_sha256": "f94bf1935c247f41566e9ae5e8eaa3acb12bda44ae2a31fef5fa90774f748881",
+    "added": [
+      {
+        "id": "intake-479-20261129-model-eva",
+        "kind": "model",
+        "label": "EVA",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-479-20261129-source-github-gentel-lab-eva-nature-machine-intelligence-spotlight",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - GENTEL-lab/EVA: Nature Machine Intelligence (Spotlight,Top 10%) · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-479-20261129-source-github-gentel-lab-eva-nature-machine-intelligence-spotlight",
+        "kind": "source",
+        "label": "GitHub - GENTEL-lab/EVA: Nature Machine Intelligence (Spotlight,Top 10%) · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-479-20261129-model-eva",
+            "in": "draft",
+            "kind": "model",
+            "label": "EVA",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
