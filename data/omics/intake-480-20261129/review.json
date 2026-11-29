@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-11-29T16:57:29Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #480: intake-480-20261129-model-bonbon. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "24f0d8d042259aee7deb8d626e43e88b6d6256649e4ebe311ee20da6c5c384e6",
+    "kg.json": "cf973ed2afb53fb189ea353bc3fd4912756954b387d9968a5479f625765ecd00"
+  },
+  "source_artifacts": {
+    "intake-480-20261129-source-2611-14504-emergent-biological-capabilities-in-a-foundation": "d65633894b80a556eeda42540cb870ac90e2cf2ac95011586d9698f0c3949a47",
+    "intake-480-20261129-source-emergent-biological-capabilities-in-a-foundation-model-for-m": "ffe82f4d561c8b4e4a5762a5b787fac9e61c083f8397065bd6117b5550583e83",
+    "intake-480-20261129-source-arxiv-org-pdf-2611-14504": "0ce1e57157e1a59422b5ffdc1862f8959c89227b686e3667ed56313c054bd9e5"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/46286368635"
+}
