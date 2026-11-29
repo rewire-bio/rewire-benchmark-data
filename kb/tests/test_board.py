@@ -190,6 +190,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(counts["studies"], 5)
         self.assertEqual(counts["groups"], 6)
 
+    def test_non_model_component_does_not_displace_ranked_models(self):
+        groups = groups_from({
+            ("s1", "t1"): {"m1": 3, "m2": 2},
+            ("s2", "t2"): {"m1": 4, "m2": 1},
+            ("s3", "casp"): {f"c{i}": float(i) for i in range(10)},
+        })
+        records = {"m1": model("m1"), "m2": model("m2"), **{f"c{i}": model(f"c{i}", kind="configuration") for i in range(10)}}
+        rows, _, counts = ranked(groups, records)
+        self.assertEqual(counts["ranked"], 2)
+        self.assertEqual(list(rows), ["m1", "m2"])
+
 
 
 class Conditions(unittest.TestCase):

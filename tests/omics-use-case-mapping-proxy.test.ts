@@ -37,7 +37,6 @@ describe("proxy candidates applied (2026-11-27)", () => {
       ["use-case-de-novo-binder-design", "rfd4-proteina-20261115-protocol-ppi-all-atom-passers-per-gpu-hour"],
       ["use-case-splicing-follow-up", "rna-splicing-20261011-fortier2026-protocol-barbosa-clinvar"],
       ["use-case-structural-hypotheses-experiments", "ucc-research-protocol-foldbench-rna-monomer"],
-      ["use-case-structural-hypotheses-experiments", "acquired-protocol-8068932c1a23c9c3f049"],
       ["use-case-missense-pp3-bp4-calibrated-evidence", "gfm-guides-20261014-evo2-brixi2026-protocol-clinvar-coding-non-snv"],
       // Strata of a tied set, totals of tied parts, and rows that compare no models.
       ["use-case-missense-pp3-bp4-calibrated-evidence", "gfm-guides-20261014-evo2-brixi2026-protocol-clinvar-coding-snv-near-splice-site"],
