@@ -11,7 +11,7 @@ import {
   type UseCaseArtifact,
   type UseCaseDeclaration,
 } from "../../shared/omics/use-cases";
-import type { CatalogueSnapshot } from "../../shared/omics/catalogue-query";
+import type { CatalogueRecord, CatalogueSnapshot } from "../../shared/omics/catalogue-query";
 
 export type MappingAudit = {
   mapping_id: string;
@@ -36,7 +36,7 @@ export type UseCaseAudit = {
   mappings: MappingAudit[];
 };
 
-function auditMapping(mapping: ResolvedMapping): MappingAudit {
+function auditMapping(mapping: ResolvedMapping, records?: Record<string, CatalogueRecord>): MappingAudit {
   const evaluation_ids = mapping.evaluations.map((e) => e.evaluation.id);
   const resultIds: string[] = [];
   let numericResults = 0;
@@ -47,17 +47,22 @@ function auditMapping(mapping: ResolvedMapping): MappingAudit {
     }
   }
   const live = mapping.lifecycle === "active" && (mapping.relevance === "direct" || mapping.relevance === "proxy");
+  const protocol = mapping.protocol !== undefined ? mapping.protocol : (mapping.protocol_id ? records?.[mapping.protocol_id] ?? null : null);
+  const task = mapping.task !== undefined ? mapping.task : (mapping.task_id ? records?.[mapping.task_id] ?? null : null);
+  const sources = mapping.sources !== undefined
+    ? mapping.sources
+    : [...new Set(mapping.citations.map((c) => c.source_id))].flatMap((id) => (records?.[id] ? [records[id]] : []));
   return {
     mapping_id: mapping.id,
     lifecycle: mapping.lifecycle,
     relevance: mapping.relevance ?? null,
-    protocol_id: mapping.protocol?.id ?? null,
-    task_id: mapping.task?.id ?? null,
+    protocol_id: protocol?.id ?? null,
+    task_id: task?.id ?? null,
     evaluation_ids,
     result_ids: resultIds,
     numeric_result_count: numericResults,
     missing_numeric_evidence: live && numericResults === 0,
-    source_ids: mapping.sources.map((s) => s.id),
+    source_ids: sources.map((s) => s.id),
   };
 }
 
@@ -77,7 +82,7 @@ export function auditUseCaseCoverage(
     for (const entry of page.items) {
       const detail = query.get({ slug: entry.slug });
       if (!detail) continue;
-      const mappings = detail.mappings.map(auditMapping);
+      const mappings = detail.mappings.map((m) => auditMapping(m, (detail as { records?: Record<string, CatalogueRecord> }).records));
       results.push({
         use_case_id: entry.id,
         slug: entry.slug,
