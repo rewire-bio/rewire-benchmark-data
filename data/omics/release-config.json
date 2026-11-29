@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-11-29T13:27:10.000Z",
-  "source_revision": "8e69bc873fe353c009905ec89d54ac6be9d6eb85",
+  "released_at": "2026-11-29T14:00:52.000Z",
+  "source_revision": "9269f1afa5e97aeb3829af8b67f2cfc21c050f1a",
   "changelog": [
-    "Fix discrepancy grouping, study identity, board completeness, and use-case payload compaction (#477)"
+    "Promote CASP16, CAPRI, scIB, VCC benchmarks and publish Tier 1 summaries (#478)"
   ]
 }
