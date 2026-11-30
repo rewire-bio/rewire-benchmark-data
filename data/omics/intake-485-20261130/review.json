@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-11-30T21:04:23Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #485: intake-485-20261130-method-whatres. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "199b56be22821acb724a7c9ebfbb8e76d19c025ab491d4b362bce015d07180dd",
+    "kg.json": "35d9b30db3ad8fe1467347f37ec1960379ea4c5935c3997f81e6fc6386ea1285"
+  },
+  "source_artifacts": {
+    "intake-485-20261130-source-github-schymkowitz-whatres-github": "009b27ebe41708ad97843004d13ff3e3f630dccdf7968df440f95318c58dee3c",
+    "intake-485-20261130-source-github-schymkowitz-whatres-paper-github": "b7748e2edc11d216797e63eba6b47e7031607670eb08c01162bfa74b5dca8899",
+    "intake-485-20261130-source-whatres-apparent-resolution-and-realism-of-protein-structure": "099345bb03a8097055a82572d66d48b2d6c87fb2d2421827bc061c4a5dca98b5",
+    "intake-485-20261130-source-whatres-models-data-and-structures-zenodo": "0b1bc352c1d69f08b9b96f999ea2d6bbad1ec7051bf51a6f0f75cc3e6ebf2e3f"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/46511791346"
+}
