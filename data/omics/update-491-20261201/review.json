@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-sonnet-5-5 verified each changed field against the evidence pages; automated, no human review",
+  "reviewed_at": "2026-12-01T23:24:18Z",
+  "scope": "Fields licence of vep-uc-20261014-model-gpn-star, as asked in issue rewire-bio/rewire-benchmark-data#491 (monthly entity sweep). Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the agent run that made the change; an independent review has not happened.",
+    "The record keeps its earlier review object; this file is the receipt for the changed fields only.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "changes.jsonl": "1994a55ce3c41f00f177d52497c73ab0f877d13f5c3becb486f620a176e74c98"
+  },
+  "changes": [
+    {
+      "id": "vep-uc-20261014-model-gpn-star",
+      "base_sha256": "18a7c125ffb232500bcad947bedb556d46392c392f37436aadeab25215705ceb",
+      "sha256": "5ab70954f2120c8129347f213ef69d051df15fb5a220261f925a707ed2f75876",
+      "fields": [
+        "/attributes/source_locator",
+        "/attributes/licence"
+      ],
+      "made_by": "rdf-kg-mcp draft_change"
+    }
+  ],
+  "source_artifacts": {},
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/46769139777"
+}
