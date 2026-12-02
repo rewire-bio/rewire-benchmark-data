@@ -15,6 +15,7 @@ import base64
 import gzip
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -105,18 +106,30 @@ def _js_dict_items(val: dict[str, Any]) -> Any:
     return [(k, v) for _, k, v in indices] + rest
 
 
+MAX_SAFE_INTEGER = 2**53 - 1
+
+
+class UnsafeIntegerError(ValueError):
+    """An integer JavaScript cannot hold exactly; the TypeScript builder would print it rounded."""
+
+
 def js_dumps(val: Any) -> str:
     """Serialize to compact JSON matching JavaScript JSON.stringify key order and number formatting."""
     t = type(val)
     if t is str:
         return _JSON_STR(val)
     if t is int:
-        return str(val)
+        if -MAX_SAFE_INTEGER <= val <= MAX_SAFE_INTEGER:
+            return str(val)
+        raise UnsafeIntegerError(f"integer {val} is beyond 2^53 - 1, which JavaScript cannot hold exactly")
     if t is bool:
         return "true" if val else "false"
     if val is None:
         return "null"
     if t is float:
+        # JSON.stringify writes NaN and both infinities as null.
+        if math.isnan(val) or math.isinf(val):
+            return "null"
         return js_string(val)
     if t is dict:
         if not val:
@@ -324,8 +337,27 @@ def load_public_records(db_path: Path) -> tuple[list[dict[str, Any]], dict[str, 
         records.append(rec)
 
     records.sort(key=lambda r: r["id"])
+    for rec in records:
+        check_safe_integers(rec["id"], rec)
     by_id = {r["id"]: r for r in records}
     return records, by_id
+
+
+def check_safe_integers(record_id: str, val: Any, path: str = "") -> None:
+    """Refuse a record holding an integer JavaScript would round, naming the record and field."""
+    t = type(val)
+    if t is int:
+        if not -MAX_SAFE_INTEGER <= val <= MAX_SAFE_INTEGER:
+            raise UnsafeIntegerError(
+                f"Record {record_id} has integer {val} at {path or '(top level)'}, beyond 2^53 - 1; "
+                "JavaScript cannot hold it exactly, so store it as a string"
+            )
+    elif t is dict:
+        for k, v in val.items():
+            check_safe_integers(record_id, v, f"{path}.{k}" if path else k)
+    elif t is list:
+        for i, v in enumerate(val):
+            check_safe_integers(record_id, v, f"{path}.{i}" if path else str(i))
 
 
 def _concern_entries(source: dict[str, Any] | None) -> list[dict[str, Any]]:

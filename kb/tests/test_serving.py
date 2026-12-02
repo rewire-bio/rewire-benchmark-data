@@ -353,6 +353,31 @@ class ServingTests(unittest.TestCase):
             ["s1", "s2"],
         )
 
+    def test_js_dumps_writes_nan_and_infinity_as_null(self) -> None:
+        # JSON.stringify([NaN, Infinity, -Infinity, {a: NaN}]) === '[null,null,null,{"a":null}]'
+        nan, inf = float("nan"), float("inf")
+        self.assertEqual(serving.js_dumps([nan, inf, -inf, {"a": nan}]), '[null,null,null,{"a":null}]')
+        self.assertEqual(serving.js_dumps(nan), "null")
+
+    def test_js_dumps_refuses_integers_javascript_cannot_hold(self) -> None:
+        limit = 2**53 - 1
+        self.assertEqual(serving.js_dumps([limit, -limit]), f"[{limit},{-limit}]")
+        for value in (limit + 1, -limit - 1, 10**30):
+            with self.assertRaises(serving.UnsafeIntegerError):
+                serving.js_dumps({"n": value})
+
+    def test_a_record_with_an_unsafe_integer_is_refused_by_name(self) -> None:
+        records = _mini_store()
+        target = next(r for r in records if r["kind"] == "source")
+        target["attributes"]["page_count"] = 2**53
+        kb_path = self.dir / "kb.sqlite"
+        _build_temp_kb(records, kb_path)
+        with self.assertRaises(serving.UnsafeIntegerError) as caught:
+            serving.load_public_records(kb_path)
+        self.assertIn(target["id"], str(caught.exception))
+        self.assertIn("attributes.page_count", str(caught.exception))
+        self.assertIn(str(2**53), str(caught.exception))
+
     def test_record_encoder_distinguishes_stripped_refs_from_full_records(self) -> None:
         recs = _mini_store()
         enc = serving.RecordEncoder(recs)
