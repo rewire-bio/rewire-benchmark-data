@@ -28,6 +28,17 @@ TRROSETTARNA = (
     "model-pages-20261126-batch3-trrosettarna-source-paper",
     "model-pages-20261126-batch3-trrosettarna-source-zenodo",
 )
+SPLIT_STUDY_GROUPS = (
+    ("FENG_DNA_FM", ("evidence-expansion-dna-foundation-models-2025-5d8ca9bc", "feng-dna-fm-20261013-source-supplementary-data")),
+    ("ALPHAGENOME", ("evidence-official-56e5abfb5f12f1cd3b20", "source-alphagenome-nature2026-supplementary-methods", "source-alphagenome-nature2026-tables")),
+    ("EVO2", ("evidence-official-8717ffb993cc8f7eddec", "gfm-guides-20261014-evo2-brixi2026-source-supplementary-data-1", "gfm-guides-20261014-evo2-brixi2026-source-supplementary-information")),
+    ("GLYCANGT", ("evidence-official-87c70bddba97a72a5e5d", "model-coverage-glycangt-table-s4-20260923-source")),
+    ("FOLDBENCH", ("ucc-research-source-foldbench-paper", "ucc-research-source-foldbench-supp")),
+    ("SCTAB", ("ucc-research-source-sctab-paper", "ucc-research-source-sctab-supp")),
+    ("PERTURBENCH", ("evidence-expansion-perturbench-5c480456", "lit-cells-networks-20261011-perturbench-v4-source-wu2025")),
+    ("CAFA3_FIGSHARE", ("acquired-source-7470044466b466152cf1", "acquired-source-8594fdd08941d9338591", "acquired-source-8729ad22565c7a738b41")),
+    ("DART_EVAL", ("dart-eval-regulatory-2024", "evidence-expansion-p2-evidence-discovery-final-dart-4194b137ba55")),
+)
 
 
 class Studies(unittest.TestCase):
@@ -54,7 +65,7 @@ class Studies(unittest.TestCase):
         self.assertEqual(len(found), 1)
 
     def test_companion_and_zenodo_work_groups_are_one_study_each(self):
-        for label, group in (("MSAlign", MSALIGN), ("FLIP2_LOCAL", FLIP2_LOCAL), ("TRROSETTARNA", TRROSETTARNA)):
+        for label, group in (("MSAlign", MSALIGN), ("FLIP2_LOCAL", FLIP2_LOCAL), ("TRROSETTARNA", TRROSETTARNA), *SPLIT_STUDY_GROUPS):
             found = {s for (s,) in self.db.execute(
                 f"SELECT study_id FROM source_study WHERE source_id IN ({', '.join('?' * len(group))})", group)}
             self.assertEqual(len(found), 1, f"{label}: {sorted(found)}")
