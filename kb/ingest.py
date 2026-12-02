@@ -1086,10 +1086,16 @@ def tool_versions(use_ts: bool, saw_pdf: bool) -> dict[str, str]:
         if node_proc.returncode == 0 and node_proc.stdout.strip():
             versions["node"] = node_proc.stdout.strip()
     if saw_pdf:
-        pdf_proc = subprocess.run(["pdftotext", "-v"], capture_output=True, text=True, check=False)
-        raw_ver = (pdf_proc.stderr or pdf_proc.stdout or "").splitlines()
-        if raw_ver:
-            versions["pdftotext"] = raw_ver[0].strip()
+        if shutil.which("pdftotext"):
+            try:
+                pdf_proc = subprocess.run(["pdftotext", "-v"], capture_output=True, text=True, check=False)
+                raw_ver = (pdf_proc.stderr or pdf_proc.stdout or "").splitlines()
+                if raw_ver:
+                    versions["pdftotext"] = raw_ver[0].strip()
+            except OSError:
+                versions["pdftotext"] = "unavailable"
+        else:
+            versions["pdftotext"] = "unavailable"
     return versions
 
 
