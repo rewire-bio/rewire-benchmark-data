@@ -140,6 +140,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 kb/check_discrepancy_ids.py --previous latest --current kb/build/discrepancies.json
+      - name: Content audits against the knowledge base
+        run: python3 kb/audit.py
 
   # Builds the release files from this commit (about a minute), pages every use case at 20 and
   # 100 evaluations per page, and builds and checks the served boards, so a change that would
