@@ -402,5 +402,50 @@ class VariantDependentComparisons(unittest.TestCase):
         self.assertEqual(discrepancies.gap_outliers(found, FakeIndex(), rules), [])
 
 
+class PublicRecordsFiltering(unittest.TestCase):
+    def test_graph_uses_public_ids_for_needs_review_batches(self) -> None:
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, description TEXT, status TEXT, facets TEXT, attribute_order TEXT, extra TEXT, top_extra TEXT);
+            CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
+            CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
+            CREATE TABLE source_study (source_id TEXT, study_id TEXT);
+        """)
+        for table, cols in discrepancies.COLUMNS.items():
+            col_names = ["id TEXT PRIMARY KEY"]
+            seen = {"id"}
+            for _, col, sql_t in cols:
+                if col not in seen:
+                    seen.add(col)
+                    col_names.append(f"{col} {sql_t}")
+            db.execute(f"CREATE TABLE {table} ({', '.join(col_names)})")
+        for rid, kind, status in [
+            ("src-1", "source", "source_checked"),
+            ("prot-1", "protocol", "needs_review"),
+            ("sub-1", "dataset_subset", "needs_review"),
+            ("cfg-1", "configuration", "needs_review"),
+            ("eval-1", "evaluation", "needs_review"),
+            ("res-1", "result", "needs_review"),
+        ]:
+            db.execute("INSERT INTO record VALUES (?, ?, ?, 'd', ?, '{}', '[]', '{}', '{}')", (rid, kind, rid, status))
+            if rid != "src-1":
+                db.execute("INSERT INTO record_source VALUES (?, 0, 'src-1')", (rid,))
+        for fid, pos, rel, tid in [
+            ("sub-1", 0, "used_in", "prot-1"),
+            ("eval-1", 0, "system", "cfg-1"),
+            ("eval-1", 1, "assessment", "prot-1"),
+            ("eval-1", 2, "data", "sub-1"),
+            ("res-1", 0, "evaluation", "eval-1"),
+        ]:
+            db.execute("INSERT INTO link VALUES (?, ?, ?, ?, NULL)", (fid, pos, rel, tid))
+
+        g = discrepancies.Graph(db)
+        self.assertEqual(g.public_ids, {"src-1"})
+        db.execute("UPDATE record SET status = 'source_checked' WHERE id = 'res-1'")
+        g_checked = discrepancies.Graph(db)
+        self.assertEqual(g_checked.public_ids, {"src-1", "prot-1", "sub-1", "cfg-1", "eval-1", "res-1"})
+
+
 if __name__ == "__main__":
     unittest.main()

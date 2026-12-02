@@ -45,6 +45,17 @@ A `claim` links to a `subject` and has `field`, `value`, `source_locator`, `revi
 
 Snapshot JSON: `{ "schema_version": "1.0", "release_id": "...", "released_at": "UTC ISO date", "records": [...], "coverage": {...} }`. Manifest: schema/release/time, record counts, input digests, file hashes and changelog. All records sorted by ID; release building is deterministic given the records and explicit timestamp. Excluded records remain in the archive but are absent from public catalogue pages.
 
+### Public records
+
+Only public records enter a release, the knowledge graph, the serving database, boards, and discrepancy checks. One rule (`publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py`) defines the public set:
+
+- A record with status `excluded` or `disputed` is not public.
+- A `result` is public only when its status is `source_checked`, `reproduced`, or `superseded`.
+- A record with status `needs_review` of kind `evaluation` is public only if at least one of its results is public.
+- A record with status `needs_review` of kind `configuration`, `protocol`, or `dataset_subset` is public only if at least one public evaluation links to it.
+- Any record that cites a non-public source or links to a non-public record is also not public.
+- Records with any other status behave as above: public unless they cite or link to a non-public record.
+
 ## Review is automated
 
 There is no human review step anywhere in this pipeline. That is determination 6 of 2026-11-17, recorded in [source-preservation.md](source-preservation.md). Every pass is a tool, so a `review` object records what a tool did and may claim nothing more.

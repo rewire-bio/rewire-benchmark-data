@@ -141,6 +141,25 @@ export function validateRecords(input: unknown[]): RecordEntry[] {
   return records;
 }
 export function publicRecords(records: RecordEntry[]): RecordEntry[] {
+  const resultsByEval = new Map<string, RecordEntry[]>();
+  const evalsByTarget = new Map<string, RecordEntry[]>();
+  for (const r of records) {
+    if (r.kind === "result") {
+      for (const l of r.links) {
+        if (l.relation === "evaluation") {
+          const list = resultsByEval.get(l.target_id);
+          if (list) list.push(r);
+          else resultsByEval.set(l.target_id, [r]);
+        }
+      }
+    } else if (r.kind === "evaluation") {
+      for (const l of r.links) {
+        const list = evalsByTarget.get(l.target_id);
+        if (list) list.push(r);
+        else evalsByTarget.set(l.target_id, [r]);
+      }
+    }
+  }
   const blocked = new Set(
     records
       .filter(
@@ -155,15 +174,22 @@ export function publicRecords(records: RecordEntry[]): RecordEntry[] {
   let changed = true;
   while (changed) {
     changed = false;
-    for (const r of records)
-      if (
-        !blocked.has(r.id) &&
-        (r.source_ids.some((id) => blocked.has(id)) ||
-          r.links.some((l) => blocked.has(l.target_id)))
-      ) {
+    for (const r of records) {
+      if (blocked.has(r.id)) continue;
+      const hasBlockedRef =
+        r.source_ids.some((id) => blocked.has(id)) ||
+        r.links.some((l) => blocked.has(l.target_id));
+      const missingSupport =
+        r.status === "needs_review" &&
+        ((r.kind === "evaluation" &&
+          !(resultsByEval.get(r.id) ?? []).some((res) => !blocked.has(res.id))) ||
+          (["configuration", "protocol", "dataset_subset"].includes(r.kind) &&
+            !(evalsByTarget.get(r.id) ?? []).some((ev) => !blocked.has(ev.id))));
+      if (hasBlockedRef || missingSupport) {
         blocked.add(r.id);
         changed = true;
       }
+    }
   }
   return records.filter((r) => !blocked.has(r.id));
 }

@@ -783,7 +783,9 @@ export function deriveUseCaseInputs(input: { records: CatalogueRecord[]; publish
     };
     const review = mappingReview(a.review);
     const candidates = isPositive
-      ? (evaluationsByProtocol.get(protocolId) || []).filter((e) => !excluded.has(e.id)).sort((x, y) => x.id.localeCompare(y.id))
+      ? (evaluationsByProtocol.get(protocolId) || [])
+          .filter((e) => published.records.has(e.id) && !excluded.has(e.id))
+          .sort((x, y) => x.id.localeCompare(y.id))
       : [];
     if (claim.status === "needs_review" || claim.status === "discovered") {
       mappings.push({ ...base, lifecycle: "draft", reason: asText(a.reason), evaluation_ids: candidates.map((e) => e.id).slice(0, MAX_JUDGEMENT_EVALUATIONS), ...(review ? { review } : {}) });

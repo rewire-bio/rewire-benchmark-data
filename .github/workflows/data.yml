@@ -167,7 +167,7 @@ jobs:
   serving-comparison:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -210,6 +210,28 @@ jobs:
       # No release carries audit files now, so the comparison above leaves the audit tables empty.
       - name: Compare both builders on a fixture release with audit files
         run: npx tsx scripts/serving/audit-fixture.ts "$RUNNER_TEMP/audit-fixture"
+  # The path a paper takes after the inbox: promoted records are checked, added, promoted again
+  # and shown to stay out of a release while unreviewed. Its own job so it runs beside
+  # serving-comparison, not after it.
+  promoted-records:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: npm ci
+      - name: Fetch the archived paper the check promotes, and build the database
+        run: |
+          npx tsx scripts/archive/cli.ts pull --from release \
+            --key 54fe4db6f35c03d0d4f3ef4da720eb26a832199372c56d0956609ff07af750ee
+          python3 kb/migrate.py --out "$RUNNER_TEMP/kb.sqlite"
       - name: Verify ingest, promote, intake-check, and records add on fixture and real paper
         run: |
           SCRATCH="$RUNNER_TEMP/promote-scratch"
@@ -231,6 +253,68 @@ jobs:
           python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_fix_prom2" --no-label
           cmp -s "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" "$RUNNER_TEMP/ci_fix_prom2/batch.jsonl"
           npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom2/batch.jsonl" ci-fixture-promote | grep -q "Added 0 records;"
+
+          ln -s "$PWD/node_modules" "$SCRATCH/node_modules"
+          (
+            cd "$SCRATCH"
+            npm run omics:release
+            scratch_release=$(node -p "require('./public/omics/manifest.json').release_id")
+            mkdir -p public/kg
+            python3 kb/discrepancies.py --db kb/build/kb.sqlite --release "$scratch_release" --out public/kg/discrepancies.json
+            python3 kb/serving.py --db kb/build/kb.sqlite --release-dir "public/omics/releases/$scratch_release" --discrepancies public/kg/discrepancies.json --out "$RUNNER_TEMP/ci_fix_kb_serving.sqlite"
+            python3 kb/board.py --db kb/build/kb.sqlite --manifest public/omics/manifest.json --use-cases "public/omics/releases/$scratch_release/use-cases.json"
+            npm run boards:check
+          )
+          python3 - "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" "$RUNNER_TEMP/ci_fix_kb_serving.sqlite" <<'EOF'
+          import gzip, json, sqlite3, sys
+          from pathlib import Path
+
+          scratch = Path(sys.argv[1])
+          batch_ids = {json.loads(line)["id"] for line in Path(sys.argv[2]).read_text("utf-8").splitlines() if line.strip()}
+          assert batch_ids, "promoted fixture batch must not be empty"
+          release = json.loads((scratch / "public/omics/manifest.json").read_text("utf-8"))["release_id"]
+          rel_dir = scratch / "public/omics/releases" / release
+
+          record_ids = {json.loads(line)["id"] for line in (rel_dir / "records.jsonl").read_text("utf-8").splitlines() if line.strip()}
+          assert record_ids, "records.jsonl must not be empty"
+          assert not (batch_ids & record_ids), f"promoted batch leaked into records.jsonl: {sorted(batch_ids & record_ids)}"
+
+          uc_text = (rel_dir / "use-cases.json").read_text("utf-8")
+          for bid in batch_ids:
+              assert bid not in uc_text, f"promoted record {bid} leaked into use-cases.json"
+
+          boards_text = (scratch / "public/omics/boards" / f"{release}.json").read_text("utf-8")
+          for bid in batch_ids:
+              assert bid not in boards_text, f"promoted record {bid} leaked into boards file"
+
+          for db_path in (Path(sys.argv[3]),):
+              db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+              try:
+                  for query in (
+                      "SELECT id FROM records",
+                      "SELECT id FROM details",
+                      "SELECT result_id FROM result_rows",
+                      "SELECT record_id FROM result_index",
+                      "SELECT result_id FROM result_index",
+                      "SELECT record_id FROM evidence",
+                      "SELECT source_id FROM source_records",
+                  ):
+                      found = {row[0] for row in db.execute(query)} & batch_ids
+                      assert not found, f"{db_path.name} ({query}) leaked promoted IDs: {sorted(found)}"
+                  for blob_query in (
+                      "SELECT value FROM blobs",
+                      "SELECT gz FROM source_records",
+                      "SELECT gz FROM use_case_entries",
+                  ):
+                      for (raw,) in db.execute(blob_query):
+                          text = gzip.decompress(raw).decode("utf-8")
+                          for bid in batch_ids:
+                              assert bid not in text, f"{db_path.name} ({blob_query}) leaked {bid}"
+              finally:
+                  db.close()
+          print(f"Verified 0 of {len(batch_ids)} promoted batch records in release {release} (records.jsonl, serving, boards, use-cases.json).")
+          EOF
+          rm -rf "$SCRATCH/node_modules" "$SCRATCH/public" "$RUNNER_TEMP/ci_fix_kb_serving.sqlite"
 
           mkdir -p "$RUNNER_TEMP/ci_real_raw"
           gzip -dc "data/archive/cache/54/54fe4db6f35c03d0d4f3ef4da720eb26a832199372c56d0956609ff07af750ee.gz" > "$RUNNER_TEMP/ci_real_raw/btaf417.xml"

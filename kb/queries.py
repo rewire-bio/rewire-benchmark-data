@@ -215,22 +215,63 @@ def load_report(path: str | None, db_path: str) -> dict:
         graph, d.default_directions(ROOT / "data" / "vocab" / "metric.ttl"), d.load_rules(ROOT)).report}
 
 
+NEEDS_REVIEW_EVAL_TARGETS = frozenset({"configuration", "protocol", "dataset_subset"})
+
+
 def public_ids(rows, sources, links) -> set[str]:
-    """The records the graph holds: not excluded or disputed, a result only once checked, and
-    nothing that cites or links to a record left out. rows are (id, kind, name, status)."""
+    """The records the graph holds: not excluded or disputed, a result only once checked,
+    a needs_review evaluation only with a public result, a needs_review configuration, protocol or
+    dataset_subset only with a public evaluation linking to it, and nothing that cites or links
+    to a record left out. rows are (id, kind, name, status)."""
+    kind_of = {r: kind for r, kind, _, _ in rows}
+    status_of = {r: status for r, _, _, status in rows}
     refs: dict[str, set[str]] = defaultdict(set)
+    eval_results: dict[str, set[str]] = defaultdict(set)
+    result_evals: dict[str, set[str]] = defaultdict(set)
+    target_evals: dict[str, set[str]] = defaultdict(set)
+    eval_targets: dict[str, set[str]] = defaultdict(set)
     for record_id, source_id in sources:
         refs[source_id].add(record_id)
-    for from_id, _, to_id in links:
+    for from_id, relation, to_id in links:
         refs[to_id].add(from_id)
+        if kind_of.get(from_id) == "result" and relation == "evaluation":
+            eval_results[to_id].add(from_id)
+            result_evals[from_id].add(to_id)
+        if kind_of.get(from_id) == "evaluation":
+            target_evals[to_id].add(from_id)
+            eval_targets[from_id].add(to_id)
     blocked = {r for r, kind, _, status in rows if status in ("excluded", "disputed")
                or (kind == "result" and status not in ("source_checked", "reproduced", "superseded"))}
+    for r, kind, _, status in rows:
+        if status == "needs_review":
+            if kind == "evaluation" and not any(res not in blocked for res in eval_results.get(r, ())):
+                blocked.add(r)
+            elif kind in NEEDS_REVIEW_EVAL_TARGETS and not any(ev not in blocked for ev in target_evals.get(r, ())):
+                blocked.add(r)
     queue = list(blocked)
     while queue:
-        for dependent in refs.get(queue.pop(), ()):
+        cur = queue.pop()
+        for dependent in refs.get(cur, ()):
             if dependent not in blocked:
                 blocked.add(dependent)
                 queue.append(dependent)
+        if kind_of.get(cur) == "result":
+            for ev in result_evals.get(cur, ()):
+                if ev not in blocked and status_of.get(ev) == "needs_review" and not any(
+                    res not in blocked for res in eval_results.get(ev, ())
+                ):
+                    blocked.add(ev)
+                    queue.append(ev)
+        if kind_of.get(cur) == "evaluation":
+            for target in eval_targets.get(cur, ()):
+                if (
+                    target not in blocked
+                    and status_of.get(target) == "needs_review"
+                    and kind_of.get(target) in NEEDS_REVIEW_EVAL_TARGETS
+                    and not any(ev not in blocked for ev in target_evals.get(target, ()))
+                ):
+                    blocked.add(target)
+                    queue.append(target)
     return {r for r, *_ in rows} - blocked
 
 

@@ -462,6 +462,51 @@ class ServedUseCases(unittest.TestCase):
         self.assertEqual([u["slug"] for u in board.read_use_cases(db)], ["active-uc"])
         self.assertEqual([u["slug"] for u in board.read_use_cases(db, include_excluded=True)], ["active-uc", "excluded-uc"])
 
+    def test_board_filters_needs_review_batches_with_public_ids(self) -> None:
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
+            CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+            CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
+            CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
+            CREATE TABLE claim (id TEXT PRIMARY KEY, field TEXT, value TEXT, previous_value TEXT, target_id TEXT, relevance TEXT, rationale TEXT, source_locator TEXT);
+            CREATE TABLE observation_v (id TEXT, study_id TEXT, assessment_id TEXT, metric TEXT, unit TEXT, metric_qualifier TEXT,
+                aggregation TEXT, scoring_conditions TEXT, evaluation_id TEXT, root_id TEXT, root_name TEXT, direction TEXT,
+                value REAL, status TEXT, origin TEXT);
+        """)
+        for rid, kind, status in [
+            ("src-1", "source", "source_checked"),
+            ("uc", "use_case", "source_checked"),
+            ("prot-1", "protocol", "needs_review"),
+            ("cfg-a", "configuration", "needs_review"),
+            ("cfg-b", "configuration", "needs_review"),
+            ("eval-a", "evaluation", "needs_review"),
+            ("eval-b", "evaluation", "needs_review"),
+            ("res-a", "result", "needs_review"),
+            ("res-b", "result", "needs_review"),
+            ("j-prot-1", "claim", "source_checked"),
+        ]:
+            db.execute("INSERT INTO record VALUES (?, ?, ?, ?, '{}')", (rid, kind, rid, status))
+            if rid != "src-1":
+                db.execute("INSERT INTO record_source VALUES (?, 0, 'src-1')", (rid,))
+        db.execute("INSERT INTO use_case VALUES ('uc', 'test-uc')")
+        db.execute("INSERT INTO link VALUES ('uc', 0, 'assessed_by', 'prot-1', NULL)")
+        db.execute("INSERT INTO claim VALUES ('j-prot-1', 'links:assessed_by:prot-1', 'prot-1', NULL, NULL, 'direct', NULL, NULL)")
+        db.execute("INSERT INTO link VALUES ('j-prot-1', 0, 'subject', 'uc', NULL)")
+        for fid, sid, rid in (("eval-a", "cfg-a", "res-a"), ("eval-b", "cfg-b", "res-b")):
+            db.execute("INSERT INTO link VALUES (?, 0, 'system', ?, NULL)", (fid, sid))
+            db.execute("INSERT INTO link VALUES (?, 1, 'assessment', 'prot-1', NULL)", (fid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'evaluation', ?, NULL)", (rid, fid))
+            db.execute(
+                "INSERT INTO observation_v VALUES (?, 'doi:10.1/s1', 'prot-1', 'auroc', NULL, NULL, NULL, NULL, ?, ?, ?, 'higher', 0.8, 'needs_review', 'author_reported')",
+                (rid, fid, sid, sid),
+            )
+        groups, records = board.read_groups(db, "uc")
+        self.assertEqual((groups, records), ({}, {}))
+        served_groups, served_records = board.read_groups(db, "uc", served_evaluations={"eval-a", "eval-b"})
+        self.assertEqual((served_groups, served_records), ({}, {}))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,9 +8,12 @@ The rules, thresholds, keys and report are that script's; only the lookups diffe
 replaced by the few facts the rules read, taken from the record, record_source and link tables
 and the attribute columns:
 
-  public records  The graph holds only public records (publicRecords in scripts/omics/schema.ts):
-                  not excluded or disputed, results that are source_checked, reproduced or
-                  superseded, and nothing whose sources or link targets are not public.
+  public records  The graph holds only public records (publicRecords in scripts/omics/schema.ts
+                  and public_ids in kb/queries.py): not excluded or disputed, results that are
+                  source_checked, reproduced or superseded, needs_review evaluations only with a
+                  public result, needs_review configurations, protocols or dataset_subsets only with
+                  a public evaluation linking to them, and nothing whose sources or link targets are
+                  not public.
   within          The only inferred fact the rules use: the transitive closure of part_of and
                   parent links (rb:within in data/ontology/rb.ttl).
   values          As the exporter writes them (scripts/kg/export.ts): a url only if it starts with
@@ -255,21 +258,12 @@ class Graph:
     of objects; predicates are link relations, attribute keys, and "label", "status", "source"."""
 
     def __init__(self, db: sqlite3.Connection):
+        from queries import public_ids
+
         rows = db.execute("SELECT id, kind, name, status FROM record").fetchall()
-        refs: dict[str, set[str]] = defaultdict(set)
-        for record_id, source_id in db.execute("SELECT record_id, source_id FROM record_source"):
-            refs[source_id].add(record_id)
-        for from_id, to_id in db.execute("SELECT from_id, to_id FROM link"):
-            refs[to_id].add(from_id)
-        blocked = {r for r, kind, _, status in rows if status in ("excluded", "disputed")
-                   or (kind == "result" and status not in ("source_checked", "reproduced", "superseded"))}
-        queue = list(blocked)
-        while queue:
-            for dependent in refs.get(queue.pop(), ()):
-                if dependent not in blocked:
-                    blocked.add(dependent)
-                    queue.append(dependent)
-        public = {r for r, *_ in rows} - blocked
+        sources = db.execute("SELECT record_id, source_id FROM record_source ORDER BY record_id, position").fetchall()
+        links = db.execute("SELECT from_id, relation, to_id FROM link ORDER BY from_id, position").fetchall()
+        public = public_ids(rows, sources, links)
 
         facts: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
         self.kind: dict[str, str] = {}
