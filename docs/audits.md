@@ -110,6 +110,14 @@ Inspects active reviewed (`source_checked` or `reproduced`) `direct` and `proxy`
 - `parent-and-part`: enforces mapping rule 3 by flagging a test and its explicit `part_of` / `evaluates_task` parent, or an aggregate (`-all`, `-overall`, `-mean`) and its per-partition siblings on the same benchmark, tied to the same use case.
 - `listed-exclusion`: enforces mapping rule 4 by flagging tests whose names or identifiers match concrete exclusions listed on the use case (such as `tumour-only`, `duplications`, or synthetic/simulated reads).
 
+### `duplicate-evaluation-metric`
+
+Statement: An evaluation never holds two active results for the same metric and condition.
+
+Needs: `record`, `evaluation`, `observation`.
+
+Groups active results (`status` not in `excluded`, `superseded`, on non-excluded/non-superseded evaluations) by `(evaluation_id, metric, metric_qualifier, aggregation, scoring_conditions, conditioning, condition, split, seed, label_scope, criterion, metric_implementation)` and reports any group with two or more results.
+
 ## Archived benchmark-file audits
 
 Audits that read raw benchmark artifacts declare `needs_archived_files` and resolve files through `kb/audits/archive.py`, which joins `data/archive/objects/*.jsonl` and `data/omics/layers/registry.jsonl` to benchmark records without making any network calls. When cached archive objects (`ARCHIVE_CACHE` or `data/archive/cache/<2hex>/<sha256>.gz`) are unavailable, as in CI where private archive credentials are absent, file-based audits report `not checked` with the missing-archive reason and list the affected benchmarks instead of silently passing.

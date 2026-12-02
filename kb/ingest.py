@@ -43,6 +43,7 @@ REPO_ROOT = KB_DIR.parent
 if str(KB_DIR) not in sys.path:
     sys.path.insert(0, str(KB_DIR))
 
+import extract as kb_extract  # noqa: E402
 import identity  # noqa: E402
 
 SCHEMA_VERSION = "1"
@@ -834,14 +835,14 @@ def py_extract_source(
         })
         return [], 0, refusals
 
-    is_xml = copy_kind in ("jats_xml", "europepmc_xml")
-    normaliser = "europepmc-fulltext-xml@1" if is_xml else "html-text@1"
-    parser = _MarkupTableParser(xml_mode=is_xml)
-    parser.feed(raw_bytes.decode("utf-8", errors="replace"))
-    layer_text = re.sub(r"\s+", " ", " ".join(parser._text_parts)).strip()
-    layer_sha = hashlib.sha256(layer_text.encode("utf-8")).hexdigest()
+    extracted = kb_extract.extract_markup_candidates(
+        raw_bytes=raw_bytes,
+        copy_kind=copy_kind,
+        source_id=source_id,
+        obj_sha=obj_sha,
+        root=root,
+    )
 
-    # Record minimal deterministic layer registry entry for the object if not present.
     reg_path = root / "data" / "omics" / "layers" / "registry.jsonl"
     reg_path.parent.mkdir(parents=True, exist_ok=True)
     reg_rows: list[dict[str, Any]] = []
@@ -849,79 +850,20 @@ def py_extract_source(
         for line in reg_path.read_text("utf-8").splitlines():
             if line.strip():
                 reg_rows.append(json.loads(line))
-    if not any(r.get("object_sha256") == obj_sha and r.get("normaliser") == normaliser for r in reg_rows):
-        reg_rows.append({
-            "bytes": len(layer_text.encode("utf-8")),
-            "container_path": None,
-            "derivation": normaliser,
-            "derived_from": obj_sha,
-            "encoding": "utf-8",
-            "identity": False,
-            "layer_sha256": layer_sha,
-            "media_type": "application/xml" if is_xml else "text/html",
-            "metrics": {"characters": len(layer_text)},
-            "normaliser": normaliser,
-            "object_sha256": obj_sha,
-            "sanity": "pass",
-            "sanity_reasons": [],
-            "source_ids": [source_id],
-            "store": "local-cache",
-            "tool": normaliser,
-            "tool_version": "1",
-            "visibility": "restricted",
-        })
+    changed_reg = False
+    for entry in extracted["layer_entries"]:
+        key = (entry["layer_sha256"], entry["object_sha256"], entry.get("container_path") or "")
+        if not any(
+            (r.get("layer_sha256"), r.get("object_sha256"), r.get("container_path") or "") == key
+            for r in reg_rows
+        ):
+            reg_rows.append(entry)
+            changed_reg = True
+    if changed_reg:
         reg_rows.sort(key=lambda r: (r["layer_sha256"], r["object_sha256"], r.get("container_path") or ""))
         reg_path.write_text("".join(canonical_json(r) + "\n" for r in reg_rows), encoding="utf-8")
 
-    candidates: list[dict[str, Any]] = []
-    for table in parser.tables:
-        header_rows = len(table.headers)
-        col_headers = table.headers[-1] if table.headers else []
-        for r_idx, row_vals in enumerate(table.rows):
-            row_label = row_vals[0] if len(row_vals) > 1 else ""
-            start_col = 1 if len(row_vals) > 1 else 0
-            for c_idx in range(start_col, len(row_vals)):
-                cell_text = row_vals[c_idx]
-                parsed = _py_read_cell_value(cell_text)
-                if parsed is None:
-                    continue
-                num_val, spread = parsed
-                col_head = col_headers[c_idx] if c_idx < len(col_headers) else ""
-                abs_row = header_rows + r_idx
-                cid = hashlib.sha256(
-                    f"{source_id}\u0000{layer_sha}\u0000grid_cell\u0000{table.index}\u0000{abs_row}\u0000{c_idx}".encode("utf-8")
-                ).hexdigest()[:16]
-                tab_ident = re.sub(r"^\s*(?:table|tab\.?)\s*", "", table.label, flags=re.IGNORECASE).strip()
-                if not tab_ident:
-                    m_cap = re.match(r"^\s*(?:table|tab\.?)\s*([A-Za-z]?\d+[A-Za-z]?(?:\.\d+)?)\b", table.caption, re.IGNORECASE)
-                    tab_ident = m_cap.group(1) if m_cap else ""
-                loc_parts = []
-                if tab_ident:
-                    loc_parts.append(f"Table {tab_ident}")
-                if row_label:
-                    loc_parts.append(f"row '{row_label}'")
-                if col_head:
-                    loc_parts.append(f"column '{col_head}'")
-                loc_parts.append(f"layer {layer_sha[:12]}")
-                candidates.append({
-                    "anchor": {"caption": table.caption, "index": table.index, "kind": "table", "label": table.label},
-                    "candidate_id": cid,
-                    "column_header": [col_head] if col_head else [],
-                    "grid_layer_sha256": None,
-                    "header_rule": None,
-                    "header_source": "markup" if header_rows > 0 else "none",
-                    "layer_sha256": layer_sha,
-                    "normaliser": normaliser,
-                    "numeric_value": num_val,
-                    "position": {"basis": "grid", "column": c_idx, "row": abs_row},
-                    "printed_value": cell_text,
-                    "route": "grid_cell",
-                    "row_label": row_label,
-                    "source_id": source_id,
-                    "source_locator": ", ".join(loc_parts),
-                    "uncertainty_printed": spread,
-                })
-    return candidates, len(parser.tables), refusals
+    return extracted["candidates"], extracted["tables"], refusals
 
 
 # ---- End-to-end ingestion orchestration ----

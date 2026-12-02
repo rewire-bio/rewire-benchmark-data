@@ -318,6 +318,12 @@ rb:candidateDenominator a owl:DatatypeProperty ;
     schema:domainIncludes rb:Evaluation ;
     schema:rangeIncludes xsd:string .
 
+rb:candidateId a owl:DatatypeProperty ;
+    rdfs:label "candidate id"@en ;
+    rdfs:comment "The candidate_id attribute of result records."@en ;
+    schema:domainIncludes rb:Result ;
+    schema:rangeIncludes xsd:string .
+
 rb:candidateIdentityByMetric a owl:DatatypeProperty ;
     rdfs:label "candidate identity by metric"@en ;
     rdfs:comment "The candidate_identity_by_metric attribute of evaluation records."@en ;
@@ -1465,6 +1471,12 @@ rb:pins a owl:DatatypeProperty ;
     schema:domainIncludes rb:Claim ;
     schema:rangeIncludes rdf:JSON .
 
+rb:pipelineTable a owl:DatatypeProperty ;
+    rdfs:label "pipeline table"@en ;
+    rdfs:comment "The pipeline_table attribute of protocol records."@en ;
+    schema:domainIncludes rb:Protocol ;
+    schema:rangeIncludes rdf:JSON .
+
 rb:pipelineVersion a owl:DatatypeProperty ;
     rdfs:label "pipeline version"@en ;
     rdfs:comment "The pipeline_version attribute of evaluation records."@en ;
@@ -2326,6 +2338,12 @@ rb:sourceWarnings a owl:DatatypeProperty ;
     rdfs:comment "The source_warnings attribute of result records."@en ;
     schema:domainIncludes rb:Result ;
     schema:rangeIncludes xsd:string .
+
+rb:span a owl:DatatypeProperty ;
+    rdfs:label "span"@en ;
+    rdfs:comment "The span attribute of result records."@en ;
+    schema:domainIncludes rb:Result ;
+    schema:rangeIncludes rdf:JSON .
 
 rb:species a owl:DatatypeProperty ;
     rdfs:label "species"@en ;

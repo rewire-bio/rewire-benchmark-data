@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from kb.audits import Audit, AuditContext, AuditResult
+from kb.audits.duplicate_evaluation_metric import AUDIT as DUPLICATE_EVALUATION_METRIC
 from kb.audits.folds_share_identifiers import AUDIT as FOLDS_SHARE_IDENTIFIERS
 from kb.audits.forbidden_use_case_tie import AUDIT as FORBIDDEN_USE_CASE_TIE
 from kb.audits.mislabeled_model_kind import AUDIT as MISLABELED_MODEL_KIND
@@ -37,6 +38,7 @@ ALL_AUDITS: list[Audit] = [
     SETTING_CLASS_MISMATCH,
     FORBIDDEN_USE_CASE_TIE,
     FOLDS_SHARE_IDENTIFIERS,
+    DUPLICATE_EVALUATION_METRIC,
 ]
 
 

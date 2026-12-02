@@ -3,8 +3,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { intakeProblems, problemsByRecord, recordChecks, valueProblems } from "../scripts/agents/intake-check";
+import { intakeProblems, problemsByRecord, recordChecks, valueProblems, verifyResultSpan } from "../scripts/agents/intake-check";
 import { main } from "../scripts/agents/intake.mjs";
+import { upsertRow } from "../scripts/archive/manifest";
+import { putObject } from "../scripts/archive/objects";
+import { layerOf, walk } from "../shared/archive/layers/index";
+import type { ManifestRow } from "../shared/archive/schema";
+import { sliceSpan } from "../shared/omics/layers/index";
+import { layersOfObject, writeRegistry } from "../shared/omics/layers/registry";
 
 // The per-record checks of scripts/agents/intake-check.ts, on a batch the intake agent wrote (a
 // model and its source, since merged) and on changed copies of it. Each check has one record that
@@ -156,5 +162,260 @@ describe("problems by record", () => {
       records: { "intake-check-test-model": [], [SOURCE]: ["already in the store; records add only adds new records"] },
       batch: [],
     });
+  });
+
+  it("refuses promoted kinds in default mode, and verifies spans strictly under --promoted", async () => {
+    const root = mkdtempSync(join(tmpdir(), "intake-check-promoted-"));
+    roots.push(root);
+    const promotedSource = "intake-check-promoted-source";
+    const otherSource = "intake-check-other-source";
+    const promotedCfg = "configuration-00000000000000000001";
+    const promotedProto = "protocol-00000000000000000001";
+    const promotedSubset = "dataset-subset-0000000000000001";
+    const promotedEval = "evaluation-00000000000000000001";
+    const promotedResult = "result-00000000000000000001";
+
+    const html = "<!doctype html><html><body><table><thead><tr><th>Model</th><th>AUROC</th></tr></thead><tbody><tr><td>SynthDNA-Base</td><td>0.912</td></tr></tbody></table></body></html>";
+    const rawBytes = Buffer.from(html, "utf8");
+    const { key: objSha } = putObject(rawBytes, root);
+    const row: ManifestRow = {
+      sha256: objSha,
+      bytes: rawBytes.length,
+      media_type: "text/html",
+      layer: "exact-bytes",
+      origin: "https://example.org/promoted.html",
+      requested_url: null,
+      first_seen_at: "2026-12-01T00:00:00Z",
+      store: "r2",
+      mirrors: [],
+      visibility: "public",
+      archive_tier: "t0-public",
+      observed_licence: "CC-BY-4.0",
+      exposure: "policy",
+      derived_from: null,
+      derivation: null,
+      previous_path: null,
+      source_ids: [promotedSource],
+    };
+    await upsertRow(row, root);
+    const built = layersOfObject(row, rawBytes);
+    writeRegistry(built.records, root);
+
+    let layerText = "";
+    let layerSha = "";
+    const tree = layerOf(rawBytes, { mediaType: "text/html" });
+    for (const { node } of walk(tree)) {
+      if (node.layer) {
+        layerText = node.layer.bytes.toString("utf8");
+        layerSha = node.layer.output_sha256;
+        break;
+      }
+    }
+    const prefixText = layerText.slice(0, layerText.indexOf("0.912"));
+    const cpStart = [...prefixText].length;
+    const validSlice = sliceSpan(layerText, cpStart, cpStart + 5);
+
+    const sourceRec = {
+      ...batch().find((r) => r.id === SOURCE)!,
+      id: promotedSource,
+    };
+    const validPromoted = (): Rec[] => [
+      sourceRec,
+      {
+        id: promotedCfg,
+        kind: "configuration",
+        name: "SynthDNA-Base",
+        description: "SynthDNA-Base; settings beyond the label are not extracted.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [],
+        attributes: {
+          configuration_type: "reported_configuration",
+          reported_name: "SynthDNA-Base",
+          source_locator: "Table 1, row SynthDNA-Base",
+          missing_metadata: { checkpoint_revision: { reason: "unextracted" }, parameters: { reason: "unextracted" } },
+        },
+      },
+      {
+        id: promotedProto,
+        kind: "protocol",
+        name: "Table 1: Enhancer classification",
+        description: "Classification protocol for synthetic enhancers.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [],
+        attributes: {
+          protocol: "Classification protocol for synthetic enhancers",
+          pipeline_table: { created_from: "single_table", matched_to_shared_task: false, source_id: promotedSource, table_index: 0 },
+          source_locator: "Table 1",
+          task_link_exemption: "Created automatically by kb/promote.py from one table; not matched to any shared task.",
+        },
+      },
+      {
+        id: promotedSubset,
+        kind: "dataset_subset",
+        name: "Table 1 synthetic split",
+        description: "Source-defined evaluation cohort for Table 1.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [],
+        attributes: {
+          source_locator: "Table 1",
+          missing_metadata: { split_manifest: { reason: "unextracted" } },
+        },
+      },
+      {
+        id: promotedEval,
+        kind: "evaluation",
+        name: "SynthDNA-Base: Table 1",
+        description: "Evaluation of SynthDNA-Base under Table 1.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [
+          { relation: "assessment", target_id: promotedProto },
+          { relation: "data", target_id: promotedSubset },
+          { relation: "system", target_id: promotedCfg },
+        ],
+        attributes: {
+          comparison: { protocol_id: promotedProto },
+          origin: "unreported",
+          protocol: "Table 1: Enhancer classification",
+          source_locator: "Table 1",
+          missing_metadata: {
+            budget: { reason: "unreported" },
+            checkpoint_revision: { reason: "unextracted" },
+            split_manifest: { reason: "unextracted" },
+          },
+        },
+      },
+      {
+        id: promotedResult,
+        kind: "result",
+        name: "SynthDNA-Base: AUROC on Table 1",
+        description: "Promoted numeric cell 0.912 for auroc.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [{ relation: "evaluation", target_id: promotedEval }],
+        attributes: {
+          candidate_id: "75b33dbd0e027d67",
+          metric: "auroc",
+          metric_direction: "higher",
+          numeric_value: "0.912",
+          printed_value: "0.912",
+          source_locator: "Table 1, row SynthDNA-Base, column AUROC",
+          span: {
+            layer_sha256: layerSha,
+            start: validSlice.start,
+            end: validSlice.end,
+            byte_start: validSlice.byte_start,
+            byte_end: validSlice.byte_end,
+            exact: validSlice.exact,
+            prefix: "SynthDNA-Base ",
+            suffix: "",
+          },
+          unit: "fraction",
+          missing_metadata: {
+            checkpoint_revision: { reason: "unextracted" },
+            eligible_count: { reason: "unextracted" },
+            reported_population: { reason: "unextracted" },
+            scored_count: { reason: "unreported" },
+            uncertainty: { reason: "unextracted" },
+          },
+        },
+      },
+    ];
+
+    // Default mode rejects all promoted kinds identically to main.
+    const defaultProblems = intakeProblems(validPromoted(), []);
+    expect(defaultProblems.some((p) => p.includes(promotedCfg) && p.includes("not an entity the intake agent may add"))).toBe(true);
+    expect(defaultProblems.some((p) => p.includes(promotedProto) && p.includes("not an entity the intake agent may add"))).toBe(true);
+    expect(defaultProblems.some((p) => p.includes(promotedEval) && p.includes("not an entity the intake agent may add"))).toBe(true);
+    expect(defaultProblems.some((p) => p.includes(promotedResult) && p.includes("not an entity the intake agent may add"))).toBe(true);
+
+    // Promoted mode accepts a valid promoted batch bound to registered layer bytes.
+    expect(intakeProblems(validPromoted(), [], new Map(), {}, { allowPromoted: true, root })).toEqual([]);
+    expect(verifyResultSpan(validPromoted().find((r) => r.id === promotedResult)!, root)).toBeNull();
+
+    // Missing span fails.
+    const missingSpan = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      const attrs = { ...(r.attributes as Record<string, unknown>) };
+      delete attrs.span;
+      return { ...r, attributes: attrs };
+    }) as Rec[];
+    expect(intakeProblems(missingSpan, [], new Map(), {}, { allowPromoted: true, root }).length).toBeGreaterThan(0);
+
+    // Wrong layer_sha256 fails.
+    const wrongHash = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      const span = { ...(r.attributes.span as Record<string, unknown>), layer_sha256: "f".repeat(64) };
+      return { ...r, attributes: { ...r.attributes, span } };
+    }) as Rec[];
+    expect(intakeProblems(wrongHash, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("not registered"))).toBe(true);
+
+    // Layer belonging to a different source_id fails.
+    const wrongSource = validPromoted().map((r) =>
+      r.id === promotedResult ? { ...r, source_ids: [otherSource] } : r,
+    ) as Rec[];
+    wrongSource.push({ ...sourceRec, id: otherSource });
+    expect(intakeProblems(wrongSource, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("not registered"))).toBe(true);
+
+    // Shifted byte offsets fail in verifyResultSpan (while preserving byteSpan >= codePointSpan).
+    const wrongByteOffsets = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      const span = {
+        ...(r.attributes.span as Record<string, unknown>),
+        byte_start: validSlice.byte_start + 1,
+        byte_end: validSlice.byte_end + 1,
+      };
+      return { ...r, attributes: { ...r.attributes, span } };
+    }) as Rec[];
+    expect(intakeProblems(wrongByteOffsets, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("byte offsets"))).toBe(true);
+
+    // Shifted code point offsets fail exact slice match.
+    const wrongCpOffsets = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      const span = {
+        ...(r.attributes.span as Record<string, unknown>),
+        start: validSlice.start + 1,
+        end: validSlice.end + 1,
+        byte_start: validSlice.byte_start + 1,
+        byte_end: validSlice.byte_end + 1,
+      };
+      return { ...r, attributes: { ...r.attributes, span } };
+    }) as Rec[];
+    expect(intakeProblems(wrongCpOffsets, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("does not match layer slice"))).toBe(true);
+
+    // Text mismatch between slice and printed_value / span.exact fails.
+    const textMismatch = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      return { ...r, attributes: { ...r.attributes, printed_value: "0.999" } };
+    }) as Rec[];
+    expect(intakeProblems(textMismatch, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("printed_value"))).toBe(true);
+
+    // Non-needs_review status fails.
+    const checkedResult = validPromoted().map((r) =>
+      r.id === promotedResult ? { ...r, status: "source_checked" } : r,
+    ) as Rec[];
+    expect(intakeProblems(checkedResult, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("promoted result"))).toBe(true);
+
+    // Bare evaluation without result fails even with --promoted.
+    const bareEval = validPromoted().filter((r) => r.id !== promotedResult);
+    expect(intakeProblems(bareEval, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("promoted evaluation"))).toBe(true);
+
+    // CLI passes with --promoted --root and fails without --promoted.
+    const batchFile = join(root, "promoted.jsonl");
+    writeFileSync(batchFile, validPromoted().map((r) => JSON.stringify(r)).join("\n") + "\n");
+    expect(() =>
+      execFileSync("npx", ["tsx", "scripts/agents/intake-check.ts", "--promoted", "--root", root, batchFile], { stdio: "pipe" }),
+    ).not.toThrow();
+    expect(() =>
+      execFileSync("npx", ["tsx", "scripts/agents/intake-check.ts", "--root", root, batchFile], { stdio: "pipe" }),
+    ).toThrow();
   });
 });

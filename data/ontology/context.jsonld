@@ -319,6 +319,10 @@
       "@id": "rb:candidateDenominator",
       "@nest": "attributes"
     },
+    "candidate_id": {
+      "@id": "rb:candidateId",
+      "@nest": "attributes"
+    },
     "candidate_identity_by_metric": {
       "@id": "rb:candidateIdentityByMetric",
       "@nest": "attributes"
@@ -1247,6 +1251,11 @@
       "@nest": "attributes",
       "@type": "@json"
     },
+    "pipeline_table": {
+      "@id": "rb:pipelineTable",
+      "@nest": "attributes",
+      "@type": "@json"
+    },
     "pipeline_version": {
       "@id": "rb:pipelineVersion",
       "@nest": "attributes"
@@ -1875,6 +1884,11 @@
     "source_warnings": {
       "@id": "rb:sourceWarnings",
       "@nest": "attributes"
+    },
+    "span": {
+      "@id": "rb:span",
+      "@nest": "attributes",
+      "@type": "@json"
     },
     "species": {
       "@id": "rb:species",
