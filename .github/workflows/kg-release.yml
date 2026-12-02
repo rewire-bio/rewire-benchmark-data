@@ -60,6 +60,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # The Python release.yml builds with (see the comment there).
+      - uses: actions/setup-python@v5
+        if: steps.release.outputs.build == 'true'
+        with:
+          python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
         if: steps.release.outputs.build == 'true'
       - run: npm ci
