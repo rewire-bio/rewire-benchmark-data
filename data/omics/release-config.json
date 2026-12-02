@@ -1,8 +1,11 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-02T11:23:59.000Z",
-  "source_revision": "a6ee8459bf4ef8427b9ba8aa27ba78a2c0ee674c",
+  "released_at": "2026-12-02T15:07:57.000Z",
+  "source_revision": "5636366b851c0069f6a8c8855f15443dbcaaf098",
   "changelog": [
-    "Estimate boards from release-served judgements and store groups on use cases (#521)"
+    "Fail when a discrepancy ID stops being reported without a reason (#522)",
+    "Write the prepared serving SQLite file from kb and compare it in CI (#524)",
+    "Publish the serving file kb/serving.py writes, with the TypeScript builder as a blocking check (#526)",
+    "Compare discrepancy configurations per test and require tied variants to agree (#525)"
   ]
 }
