@@ -1002,15 +1002,103 @@ class RulesV4Test(unittest.TestCase):
         self.assertEqual(index.members(ID.union1), {ID.modelA, ID.modelB})
 
     def test_one_configuration_per_study(self) -> None:
-        # Study 3 tested B as a 650M configuration on 4 subsets and a 15B one on 1 extra subset.
+        # Study 3 tested B as a 650M configuration on 4 subsets of protocol and a 15B one on 1 subset of protocol2.
+        # Under per-test selection, each task keeps its own configuration instead of dropping protocol2.
         graph = pairs([(ID.study1, True, 3, ID.protocol, ID.modelB), (ID.study2, True, 3, ID.protocol, ID.modelB),
                        (ID.study3, False, 4, ID.protocol, ID["b-650M"]), (ID.study3, True, 1, ID.protocol2, ID["b-15B"])])
         for node in (ID["b-650M"], ID["b-15B"]):
             record(graph, node, RB.Configuration, configurationOf=ID.modelB)
         [found] = [d for d in self.derive(graph) if d["rule"] == "ordering-reversal"]
         [outlier] = [s for s in found["studies"] if s["role"] == "outlier"]
-        self.assertEqual((outlier["configurations"]["modelB"], outlier["comparisons_total"], outlier["verdict"]),
-                         ("b-650M", 4, "modelB"))
+        self.assertEqual((outlier["comparisons_total"], outlier["higher"], outlier["verdict"]),
+                         (5, {"modelA": 1, "modelB": 4}, "modelB"))
+        by_protocol = {c.protocol: c.config_b for c in contradictions.comparisons(
+            contradictions.Index(graph, build.infer(graph, self.ontology), self.ontology)
+        ) if c.study == ID.study3}
+        self.assertEqual(by_protocol, {ID.protocol: ID["b-650M"], ID.protocol2: ID["b-15B"]})
+
+    def test_context_length_does_not_win_tie_break(self) -> None:
+        graph = pairs([(ID.study1, False, 1, ID.protocol, ID["cfg-z-context"]),
+                       (ID.study1, True, 1, ID.protocol, ID["cfg-a-plain"])])
+        record(graph, ID["cfg-a-plain"], RB.Configuration, configurationOf=ID.modelB)
+        record(graph, ID["cfg-z-context"], RB.Configuration, configurationOf=ID.modelB)
+        graph.set((ID["cfg-a-plain"], RDFS.label, Literal("HyenaDNA")))
+        graph.set((ID["cfg-z-context"], RDFS.label, Literal("HyenaDNA-450K, long sequence")))
+        index = contradictions.Index(graph, set(), self.ontology)
+        self.assertIsNone(index.size(ID["cfg-z-context"]))
+        # Both stay tied candidates rather than the context length picking one; they agree here.
+        [comp] = contradictions.comparisons(index)
+        self.assertEqual((comp.config_b, comp.single), (ID["cfg-a-plain"], False))
+
+    def test_candidate_configurations(self) -> None:
+        # Study-wide count picks cadd-1-7 over cadd-1-6 even when cadd-1-6 has larger size, better score and lower IRI.
+        g = rdflib.Graph()
+        record(g, ID.study1, RB.Source)
+        record(g, ID.modelA, RB.Model)
+        record(g, ID.modelB, RB.Model)
+        record(g, ID.data, RB.Dataset)
+        record(g, ID.protocol, RB.Protocol)
+        record(g, ID.protocol2, RB.Protocol)
+        record(g, ID["cadd-1-6"], RB.Configuration, configurationOf=ID.modelB)
+        record(g, ID["cadd-1-7"], RB.Configuration, configurationOf=ID.modelB)
+        g.set((ID["cadd-1-6"], RDFS.label, Literal("CADD 1.6 500M")))
+        g.set((ID["cadd-1-7"], RDFS.label, Literal("CADD 1.7")))
+        scored(g, "a1", ID.modelA, ID.study1, "0.70", "q1", protocol=ID.protocol)
+        scored(g, "b16", ID["cadd-1-6"], ID.study1, "0.95", "q1", protocol=ID.protocol)
+        scored(g, "b17", ID["cadd-1-7"], ID.study1, "0.80", "q1", protocol=ID.protocol)
+        scored(g, "a2", ID.modelA, ID.study1, "0.70", "q1", protocol=ID.protocol2)
+        scored(g, "b17-p2", ID["cadd-1-7"], ID.study1, "0.82", "q1", protocol=ID.protocol2)
+        comps = {c.protocol: c.config_b for c in contradictions.comparisons(contradictions.Index(g, set(), self.ontology))}
+        self.assertEqual(comps[ID.protocol], ID["cadd-1-7"])
+
+        # Parameter size decides when local and study counts tie.
+        g = rdflib.Graph()
+        record(g, ID.study1, RB.Source)
+        record(g, ID.modelA, RB.Model)
+        record(g, ID.modelB, RB.Model)
+        record(g, ID.data, RB.Dataset)
+        record(g, ID.protocol, RB.Protocol)
+        record(g, ID["cfg-a-small"], RB.Configuration, configurationOf=ID.modelB)
+        record(g, ID["cfg-z-large"], RB.Configuration, configurationOf=ID.modelB)
+        g.set((ID["cfg-a-small"], RDFS.label, Literal("Model 50M")))
+        g.set((ID["cfg-z-large"], RDFS.label, Literal("Model 650M")))
+        scored(g, "a", ID.modelA, ID.study1, "0.70", "q1")
+        scored(g, "s", ID["cfg-a-small"], ID.study1, "0.95", "q1")
+        scored(g, "l", ID["cfg-z-large"], ID.study1, "0.80", "q1")
+        [comp] = contradictions.comparisons(contradictions.Index(g, set(), self.ontology))
+        self.assertEqual(comp.config_b, ID["cfg-z-large"])
+
+        # Tied candidates: compared when every candidate gives the same answer, left out otherwise.
+        for direction, v_a, v_b, compared in (("higher", "0.75", "0.90", True), ("lower", "0.40", "0.15", True),
+                                              ("higher", "0.40", "0.90", False)):
+            g = rdflib.Graph()
+            record(g, ID.study1, RB.Source)
+            record(g, ID.modelA, RB.Model)
+            record(g, ID.modelB, RB.Model)
+            record(g, ID.data, RB.Dataset)
+            record(g, ID.protocol, RB.Protocol)
+            record(g, ID["cfg-a"], RB.Configuration, configurationOf=ID.modelB)
+            record(g, ID["cfg-b"], RB.Configuration, configurationOf=ID.modelB)
+            scored(g, "a", ID.modelA, ID.study1, "0.50", "q1", direction=direction)
+            scored(g, "ca", ID["cfg-a"], ID.study1, v_a, "q1", direction=direction)
+            scored(g, "cb", ID["cfg-b"], ID.study1, v_b, "q1", direction=direction)
+            index = contradictions.Index(g, set(), self.ontology)
+            comps = contradictions.comparisons(index)
+            if compared:
+                [comp] = comps
+                self.assertEqual((direction, comp.better(0.01), comp.single), (direction, ID.modelB, False))
+            else:
+                self.assertEqual((comps, sum(index.undecided.values())), ([], 1))
+
+    def test_variant_dependent_comparisons_count_against_a_side(self) -> None:
+        from collections import Counter
+        from decimal import Decimal
+        rules = {"tie_tolerance": 0.01, "verdict": {"min_comparisons": 2, "consistency": 0.75}}
+        items = [contradictions.Comparison(ID.study1, ID.protocol, None, ID.modelA, ID.modelB, Decimal("0.5"),
+                                           Decimal("0.9"), True, (), (), True) for _ in range(6)]
+        undecided = lambda n: Counter({(ID.study1, ID.modelA, ID.modelB): n})
+        self.assertEqual(contradictions.verdicts(items, rules, undecided(13)), {ID.study1: None})
+        self.assertEqual(contradictions.verdicts(items, rules, undecided(1)), {ID.study1: ID.modelB})
 
     def test_companions_are_one_study(self) -> None:
         graph = disagreement()
