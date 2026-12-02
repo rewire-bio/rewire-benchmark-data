@@ -1,0 +1,83 @@
+{
+  "source": {
+    "name": "ModernGENA preprint (bioRxiv v1)",
+    "description": "Primary preprint PDF for ModernGENA benchmark evaluation.",
+    "status": "discovered",
+    "facets": {
+      "areas": ["dna-genomes"],
+      "contexts": ["research"]
+    },
+    "attributes": {
+      "url": "https://doi.org/10.64898/2026.04.21.719816",
+      "artifact_url": "https://www.biorxiv.org/content/10.64898/2026.04.21.719816v1.full.pdf",
+      "doi": "10.64898/2026.04.21.719816",
+      "version": "bioRxiv v1",
+      "publication_status": "preprint",
+      "media_type": "application/pdf",
+      "retrieved_at": "2026-11-26T00:00:00Z",
+      "artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "candidates": [
+    {
+      "candidate_id": "1111222233334444",
+      "system_name": "Evo 2 7B",
+      "checkpoint": "evo2_7b_base",
+      "training_setting": "zero_shot",
+      "procedure": "Zero-shot variant effect scoring on ClinVar missense SNVs",
+      "dataset": "ClinVar missense SNVs",
+      "split": "heldout",
+      "metric": "auroc",
+      "metric_direction": "higher",
+      "unit": "unitless",
+      "printed_value": "0.904",
+      "numeric_value": "0.904",
+      "source_locator": "Table 1, row 'Evo 2 7B', column 'AUROC'"
+    },
+    {
+      "candidate_id": "1111222233335555",
+      "system_name": "Evo 2 7B",
+      "checkpoint": "evo2_7b_base",
+      "training_setting": "zero_shot",
+      "procedure": "Zero-shot variant effect scoring on ClinVar missense SNVs",
+      "dataset": "ClinVar missense SNVs",
+      "split": "heldout",
+      "metric": "auprc",
+      "metric_direction": "higher",
+      "unit": "unitless",
+      "printed_value": "0.871",
+      "numeric_value": "0.871",
+      "source_locator": "Table 1, row 'Evo 2 7B', column 'AUPRC'"
+    },
+    {
+      "candidate_id": "2222333344445555",
+      "system_name": "Nucleotide Transformer v2 500M",
+      "checkpoint": "nt_v2_500m_multi_species",
+      "training_setting": "zero_shot",
+      "procedure": "Zero-shot variant effect scoring on ClinVar missense SNVs",
+      "dataset": "ClinVar missense SNVs",
+      "split": "heldout",
+      "metric": "auroc",
+      "metric_direction": "higher",
+      "unit": "unitless",
+      "printed_value": "0.842",
+      "numeric_value": "0.842",
+      "source_locator": "Table 1, row 'Nucleotide Transformer v2 500M', column 'AUROC'"
+    },
+    {
+      "candidate_id": "2222333344446666",
+      "system_name": "Nucleotide Transformer v2 500M",
+      "checkpoint": "nt_v2_500m_multi_species",
+      "training_setting": "zero_shot",
+      "procedure": "Zero-shot variant effect scoring on ClinVar missense SNVs",
+      "dataset": "ClinVar missense SNVs",
+      "split": "heldout",
+      "metric": "auprc",
+      "metric_direction": "higher",
+      "unit": "unitless",
+      "printed_value": "0.798",
+      "numeric_value": "0.798",
+      "source_locator": "Table 1, row 'Nucleotide Transformer v2 500M', column 'AUPRC'"
+    }
+  ]
+}

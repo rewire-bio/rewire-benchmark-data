@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { addBatch, applyChanges, loadRecords, provenanceFileFor, readKind, recordChanges, recordFile, recordSha256, reshardStore, shardOf, storeDigests } from "../scripts/omics/records";
+import { addBatch, addBatchDetailed, applyChanges, loadRecords, provenanceFileFor, readKind, recordChanges, recordFile, recordSha256, reshardStore, shardOf, storeDigests } from "../scripts/omics/records";
 import type { RecordEntry } from "../scripts/omics/schema";
 import { recordsById } from "./helpers/records";
 
@@ -105,13 +105,55 @@ describe("canonical record store", () => {
     });
   });
 
-  it("appends a batch and rejects duplicate IDs", () => {
+  it("skips identical records when adding a batch twice and leaves store and provenance unchanged", () => {
     const root = store([record("test-source", "source"), record("a-model", "model")]);
     const batch = path.join(root, "batch.jsonl");
-    fs.writeFileSync(batch, JSON.stringify(record("c-model", "model")) + "\n");
-    expect(addBatch(batch, "data/omics/test-batch", root)).toBe(1);
+    const cModel = record("c-model", "model");
+    fs.writeFileSync(batch, JSON.stringify(cModel) + "\n");
+    expect(addBatchDetailed(batch, "data/omics/test-batch", root)).toEqual({
+      added: 1, skipped: 0, addedIds: ["c-model"],
+    });
     expect(loadRecords(root)).toHaveLength(3);
-    expect(() => addBatch(batch, "data/omics/test-batch", root)).toThrow("cannot replace or duplicate");
+
+    const modelBytesBefore = fs.readFileSync(recordFile(cModel, root));
+    const provBytesBefore = fs.readFileSync(provenanceFileFor("c-model", root));
+    expect(addBatchDetailed(batch, "data/omics/test-batch-2", root)).toEqual({
+      added: 0, skipped: 1, addedIds: [],
+    });
+    expect(addBatch(batch, "data/omics/test-batch-2", root)).toBe(0);
+    expect(fs.readFileSync(recordFile(cModel, root))).toEqual(modelBytesBefore);
+    expect(fs.readFileSync(provenanceFileFor("c-model", root))).toEqual(provBytesBefore);
+  });
+
+  it("rejects a duplicate ID whose content differs and names the differing fields", () => {
+    const root = store([record("test-source", "source"), record("a-model", "model")]);
+    const batch = path.join(root, "batch.jsonl");
+    const modified = record("a-model", "model", {
+      name: "renamed-model",
+      attributes: { version: "v2" },
+    });
+    fs.writeFileSync(batch, JSON.stringify(modified) + "\n");
+    const storeBefore = fs.readFileSync(recordFile(modified, root));
+    const provBefore = fs.readFileSync(provenanceFileFor("a-model", root));
+    expect(() => addBatch(batch, "data/omics/test-batch", root)).toThrow(/cannot replace or duplicate record: a-model \(differs in attributes\.version, name\)/);
+    expect(fs.readFileSync(recordFile(modified, root))).toEqual(storeBefore);
+    expect(fs.readFileSync(provenanceFileFor("a-model", root))).toEqual(provBefore);
+  });
+
+  it("adds new records while skipping already-present identical ones in the same batch", () => {
+    const existing = record("a-model", "model");
+    const root = store([record("test-source", "source"), existing]);
+    const batch = path.join(root, "batch.jsonl");
+    const fresh = record("d-model", "model");
+    fs.writeFileSync(batch, [existing, fresh].map((r) => JSON.stringify(r) + "\n").join(""));
+    expect(addBatchDetailed(batch, "data/omics/mixed-batch", root)).toEqual({
+      added: 1, skipped: 1, addedIds: ["d-model"],
+    });
+    expect(loadRecords(root)).toHaveLength(3);
+    const provA = JSON.parse(fs.readFileSync(provenanceFileFor("a-model", root), "utf8").split("\n").find((l) => l.includes('"a-model"'))!);
+    const provD = JSON.parse(fs.readFileSync(provenanceFileFor("d-model", root), "utf8").split("\n").find((l) => l.includes('"d-model"'))!);
+    expect(provA.added_in).toBe("test");
+    expect(provD.added_in).toBe("data/omics/mixed-batch");
   });
 
   it("rejects records in the wrong file", () => {
