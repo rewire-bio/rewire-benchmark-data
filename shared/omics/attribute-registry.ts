@@ -690,6 +690,10 @@ export const attributeRegistry = {
     version: "text",
   },
   use_case: {
+    board_group: "text",
+    board_group_label: "text",
+    board_group_order: "integer",
+    board_order: "integer",
     citation_locators: "json",
     clinical_scope: "text",
     collection_plan: "json",
@@ -707,6 +711,7 @@ export const attributeRegistry = {
     review: "review",
     search_terms: "texts",
     setting: "text",
+    short_label: "text",
     slug: "text",
   },
 } as const;

@@ -6,10 +6,13 @@ models' records, {model: {"name", "kind", "status"}}, as read_groups returns the
 """
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import sys
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -272,14 +275,192 @@ class Grades(unittest.TestCase):
 
 class Groups(unittest.TestCase):
     def test_board_groups_filter_present_slugs_preserving_order(self):
+        use_cases = [
+            {"slug": "protein-variant-effect-prediction", "board_group": "protein", "board_group_label": "Proteins",
+             "board_group_order": 2, "board_order": 1, "short_label": "Protein variant effects"},
+            {"slug": "brca1-brca2-germline-interpretation", "board_group": "variant", "board_group_label": "Variant interpretation",
+             "board_group_order": 1, "board_order": 2, "short_label": "BRCA1/BRCA2"},
+            {"slug": "missense-pp3-bp4-calibrated-evidence", "board_group": "variant", "board_group_label": "Variant interpretation",
+             "board_group_order": 1, "board_order": 1, "short_label": "Missense PP3/BP4"},
+        ]
         sample = [
             {"use_case": "brca1-brca2-germline-interpretation"},
             {"use_case": "protein-variant-effect-prediction"},
         ]
-        groups = board.board_groups(sample)
+        groups = board.board_groups(sample, use_cases)
         self.assertEqual([g["id"] for g in groups], ["variant", "protein"])
+        self.assertEqual(groups[0]["label"], "Variant interpretation")
         self.assertEqual(groups[0]["use_cases"], [["brca1-brca2-germline-interpretation", "BRCA1/BRCA2"]])
         self.assertEqual(groups[1]["use_cases"], [["protein-variant-effect-prediction", "Protein variant effects"]])
+
+    def test_board_groups_rejects_missing_attributes(self):
+        base = {
+            "slug": "uc-a", "board_group": "variant", "board_group_label": "Variant interpretation",
+            "board_group_order": 0, "board_order": 0, "short_label": "UC A",
+        }
+        # Zero is a valid order, not missing.
+        groups = board.board_groups([{"use_case": "uc-a"}], [base])
+        self.assertEqual(groups[0]["use_cases"], [["uc-a", "UC A"]])
+        # Missing on a use case without a board is allowed.
+        groups = board.board_groups([{"use_case": "uc-a"}], [base, {"slug": "uc-no-board"}])
+        self.assertEqual(len(groups), 1)
+        for field in ("board_group", "board_group_label", "board_group_order", "board_order", "short_label"):
+            bad = dict(base)
+            bad[field] = None
+            with self.assertRaisesRegex(ValueError, field):
+                board.board_groups([{"use_case": "uc-a"}], [bad])
+
+    def test_board_groups_rejects_conflicting_label_or_order(self):
+        first = {
+            "slug": "uc-a", "board_group": "variant", "board_group_label": "Variant interpretation",
+            "board_group_order": 1, "board_order": 1, "short_label": "UC A",
+        }
+        bad_label = {
+            "slug": "uc-b", "board_group": "variant", "board_group_label": "Variants",
+            "board_group_order": 1, "board_order": 2, "short_label": "UC B",
+        }
+        with self.assertRaisesRegex(ValueError, "conflicting labels"):
+            board.board_groups([{"use_case": "uc-a"}, {"use_case": "uc-b"}], [first, bad_label])
+        bad_order = {
+            "slug": "uc-b", "board_group": "variant", "board_group_label": "Variant interpretation",
+            "board_group_order": 2, "board_order": 2, "short_label": "UC B",
+        }
+        with self.assertRaisesRegex(ValueError, "conflicting orders"):
+            board.board_groups([{"use_case": "uc-a"}, {"use_case": "uc-b"}], [first, bad_order])
+
+
+class ServedUseCases(unittest.TestCase):
+    def test_withheld_judgement_results_do_not_reach_the_board(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "kb.sqlite"
+            uc_path = Path(tmp) / "use-cases.json"
+            out_with = Path(tmp) / "boards-served.json"
+            out_without = Path(tmp) / "boards-own.json"
+            db = sqlite3.connect(db_path)
+            db.executescript("""
+                CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
+                CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+                CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
+                CREATE TABLE claim (id TEXT PRIMARY KEY, field TEXT, value TEXT, previous_value TEXT, target_id TEXT, relevance TEXT, rationale TEXT, source_locator TEXT);
+                CREATE TABLE source (id TEXT PRIMARY KEY, doi TEXT);
+                CREATE TABLE source_study (source_id TEXT PRIMARY KEY, study_id TEXT);
+                CREATE TABLE observation_v (id TEXT, study_id TEXT, assessment_id TEXT, metric TEXT, unit TEXT, metric_qualifier TEXT,
+                    aggregation TEXT, scoring_conditions TEXT, evaluation_id TEXT, root_id TEXT, root_name TEXT, direction TEXT,
+                    value REAL, status TEXT, origin TEXT);
+            """)
+            extra = json.dumps({
+                "board_group": "variant", "board_group_label": "Variant interpretation",
+                "board_group_order": 1, "board_order": 1, "short_label": "Test UC",
+            })
+            db.execute("INSERT INTO record VALUES ('uc', 'use_case', 'Test use case', 'source_checked', ?)", (extra,))
+            db.execute("INSERT INTO use_case VALUES ('uc', 'test-uc')")
+            for i, (test, relevance, status) in enumerate([("t1", "direct", "source_checked"), ("t2", "proxy", "source_checked")]):
+                db.execute("INSERT INTO link VALUES ('uc', ?, 'assessed_by', ?, NULL)", (i, test))
+                db.execute("INSERT INTO record VALUES (?, 'claim', ?, ?, '{}')", (f"j-{test}", f"j-{test}", status))
+                db.execute("INSERT INTO claim VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL)", (f"j-{test}", f"links:assessed_by:{test}", test, relevance))
+                db.execute("INSERT INTO link VALUES (?, 0, 'subject', 'uc', NULL)", (f"j-{test}",))
+            for sid, doi in (("src1", "10.1/s1"), ("src2", "10.1/s2")):
+                db.execute("INSERT INTO source VALUES (?, ?)", (sid, doi))
+                db.execute("INSERT INTO source_study VALUES (?, ?)", (sid, f"doi:{doi}"))
+            for mid in ("a", "b", "c"):
+                db.execute("INSERT INTO record VALUES (?, 'model', ?, 'source_checked', '{}')", (mid, mid.upper()))
+            # t1 (s1): a vs b; e_excluded is on t1 but omitted from served evaluation_ids (e.g. excluded evaluation).
+            # t2 (s2): a, b, c; its judgement is marked source_checked in the store, but withheld in use-cases.json.
+            obs = [
+                ("r0", "doi:10.1/s1", "t1", "e0", "a", "A", 0.9),
+                ("r1", "doi:10.1/s1", "t1", "e1", "b", "B", 0.8),
+                ("r2", "doi:10.1/s1", "t1", "e_excluded", "c", "C", 0.7),
+                ("r3", "doi:10.1/s2", "t2", "e2", "a", "A", 0.9),
+                ("r4", "doi:10.1/s2", "t2", "e3", "b", "B", 0.8),
+                ("r5", "doi:10.1/s2", "t2", "e4", "c", "C", 0.7),
+            ]
+            for oid, study, test, eid, root, name, val in obs:
+                db.execute("INSERT INTO observation_v VALUES (?, ?, ?, 'auroc', NULL, NULL, NULL, NULL, ?, ?, ?, 'higher', ?, 'source_checked', 'author_reported')",
+                           (oid, study, test, eid, root, name, val))
+            db.commit()
+            db.close()
+
+            uc_path.write_text(json.dumps({
+                "schema_version": "1.0",
+                "release_id": "2026-12-01-aaaaaaaaaaaa",
+                "input_sha256": "0" * 64,
+                "use_cases": [{"id": "uc", "slug": "test-uc"}],
+                "mappings": [
+                    {"id": "j-t1", "use_case_id": "uc", "lifecycle": "active", "relevance": "direct",
+                     "protocol_id": "t1", "evaluation_ids": ["e0", "e1"]},
+                    {"id": "j-t2", "use_case_id": "uc", "lifecycle": "needs_review", "relevance": "proxy",
+                     "protocol_id": "t2", "evaluation_ids": ["e2", "e3", "e4"],
+                     "reason": "Withheld: pinned evidence changed since review."},
+                ],
+            }))
+
+            old_argv = sys.argv
+            try:
+                sys.argv = ["board.py", "--db", str(db_path), "--use-cases", str(uc_path), "--out", str(out_with)]
+                buf_with = io.StringIO()
+                with redirect_stdout(buf_with):
+                    board.main()
+
+                sys.argv = ["board.py", "--db", str(db_path), "--out", str(out_without)]
+                buf_without = io.StringIO()
+                with redirect_stdout(buf_without):
+                    board.main()
+            finally:
+                sys.argv = old_argv
+
+            self.assertIn("own judgement rule", buf_without.getvalue())
+            self.assertNotIn("own judgement rule", buf_with.getvalue())
+
+            own_board = json.loads(out_without.read_text())["boards"][0]
+            self.assertEqual([r["model_id"] for r in own_board["rows"]], ["a", "b", "c"])
+
+            served_data = json.loads(out_with.read_text())
+            served_board = served_data["boards"][0]
+            self.assertEqual(served_board["rows"], [])
+            self.assertEqual(served_board["counts"]["studies"], 1)
+            self.assertEqual(served_board["counts"]["models"], 2)
+            self.assertEqual({x["model_id"] for x in served_board["not_ranked"]}, {"a", "b"})
+            self.assertEqual(served_data["groups"], [{"id": "variant", "label": "Variant interpretation", "use_cases": [["test-uc", "Test UC"]]}])
+
+    def test_needs_review_result_on_served_evaluation_does_not_reach_the_board(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
+            CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+            CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
+            CREATE TABLE claim (id TEXT PRIMARY KEY, field TEXT, value TEXT, previous_value TEXT, target_id TEXT, relevance TEXT, rationale TEXT, source_locator TEXT);
+            CREATE TABLE observation_v (id TEXT, study_id TEXT, assessment_id TEXT, metric TEXT, unit TEXT, metric_qualifier TEXT,
+                aggregation TEXT, scoring_conditions TEXT, evaluation_id TEXT, root_id TEXT, root_name TEXT, direction TEXT,
+                value REAL, status TEXT, origin TEXT);
+        """)
+        for mid in ("a", "b", "c"):
+            db.execute("INSERT INTO record VALUES (?, 'model', ?, 'source_checked', '{}')", (mid, mid.upper()))
+        obs = [
+            ("r0", "doi:10.1/s1", "t1", "e0", "a", "A", 0.9, "source_checked"),
+            ("r1", "doi:10.1/s1", "t1", "e1", "b", "B", 0.8, "reproduced"),
+            ("r2", "doi:10.1/s1", "t1", "e2", "c", "C", 0.7, "needs_review"),
+        ]
+        for oid, study, test, eid, root, name, val, status in obs:
+            db.execute("INSERT INTO observation_v VALUES (?, ?, ?, 'auroc', NULL, NULL, NULL, NULL, ?, ?, ?, 'higher', ?, ?, 'author_reported')",
+                       (oid, study, test, eid, root, name, val, status))
+        groups, records = board.read_groups(db, "uc", served_evaluations={"e0", "e1", "e2"})
+        self.assertEqual(set(records), {"a", "b"})
+        self.assertEqual(groups[("doi:10.1/s1", ("t1", "auroc", None, None, None, None, None), "higher")], {"a": 0.9, "b": 0.8})
+
+    def test_read_use_cases_keeps_excluded_only_when_requested(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
+            CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+        """)
+        db.execute("INSERT INTO record VALUES ('uc1', 'use_case', 'Active UC', 'source_checked', '{}')")
+        db.execute("INSERT INTO use_case VALUES ('uc1', 'active-uc')")
+        db.execute("INSERT INTO record VALUES ('uc2', 'use_case', 'Excluded UC', 'excluded', '{}')")
+        db.execute("INSERT INTO use_case VALUES ('uc2', 'excluded-uc')")
+        self.assertEqual([u["slug"] for u in board.read_use_cases(db)], ["active-uc"])
+        self.assertEqual([u["slug"] for u in board.read_use_cases(db, include_excluded=True)], ["active-uc", "excluded-uc"])
 
 
 if __name__ == "__main__":
