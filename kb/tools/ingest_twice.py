@@ -4,8 +4,9 @@ Usage:
     python3 kb/tools/ingest_twice.py [--fixture kb/tests/fixtures/ingest_twice.json]
 
 Each stage turns the previous stage's outputs into deterministic records using
-the content-derived ID functions in kb/identity.py. Later ingestion nodes can
-append stages (for example grounding, review or store writing) to the pipeline.
+the study key, source key and content-derived ID functions in kb/identity.py.
+Later ingestion nodes can append stages (for example grounding, review or
+store writing) to the pipeline.
 """
 from __future__ import annotations
 
@@ -25,33 +26,48 @@ import identity  # noqa: E402
 DEFAULT_FIXTURE = KB_DIR / "tests" / "fixtures" / "ingest_twice.json"
 
 
-def stage_source(fixture: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
-    raw = fixture["source"]
-    skey = identity.source_key(raw)
-    sid = identity.source_id(skey)
-    record = {
-        "id": sid,
-        "kind": "source",
-        "name": raw["name"],
-        "description": raw["description"],
-        "status": raw.get("status", "discovered"),
-        "facets": raw.get("facets", {}),
-        "source_ids": [],
-        "links": [],
-        "attributes": dict(raw["attributes"]),
-    }
-    return skey, sid, record
+def stage_sources(fixture: dict[str, Any]) -> tuple[dict[str, tuple[str, str, str]], list[dict[str, Any]]]:
+    raw_sources = fixture.get("sources")
+    if raw_sources is None:
+        raw_sources = {"paper": fixture["source"]}
+    source_meta: dict[str, tuple[str, str, str]] = {}
+    records: list[dict[str, Any]] = []
+    for ref, raw in raw_sources.items():
+        st_key = identity.study_key(raw)
+        skey = identity.source_key(raw)
+        sid = identity.source_id(skey)
+        source_meta[ref] = (st_key, skey, sid)
+        records.append({
+            "id": sid,
+            "kind": "source",
+            "name": raw["name"],
+            "description": raw["description"],
+            "status": raw.get("status", "discovered"),
+            "facets": raw.get("facets", {}),
+            "source_ids": [],
+            "links": [],
+            "attributes": dict(raw["attributes"]),
+        })
+    return source_meta, records
+
+
+def _candidate_source(row: dict[str, Any], source_meta: dict[str, tuple[str, str, str]]) -> tuple[str, str]:
+    ref = row.get("source")
+    if ref is None:
+        ref = next(iter(source_meta))
+    _, skey, sid = source_meta[ref]
+    return skey, sid
 
 
 def stage_configurations(
-    skey: str,
-    sid: str,
+    source_meta: dict[str, tuple[str, str, str]],
     candidates: list[dict[str, Any]],
-) -> tuple[dict[tuple[str, str, str], str], list[dict[str, Any]]]:
-    ids: dict[tuple[str, str, str], str] = {}
+) -> tuple[dict[tuple[str, str, str, str], str], list[dict[str, Any]]]:
+    ids: dict[tuple[str, str, str, str], str] = {}
     records: list[dict[str, Any]] = []
     for row in candidates:
-        key = (row["system_name"], row.get("checkpoint", ""), row.get("training_setting", ""))
+        skey, sid = _candidate_source(row, source_meta)
+        key = (skey, row["system_name"], row.get("checkpoint", ""), row.get("training_setting", ""))
         if key in ids:
             continue
         cid = identity.configuration_id(
@@ -81,14 +97,15 @@ def stage_configurations(
 
 
 def stage_protocols(
-    skey: str,
-    sid: str,
+    source_meta: dict[str, tuple[str, str, str]],
     candidates: list[dict[str, Any]],
-) -> tuple[dict[tuple[str, str, str, str, str], str], list[dict[str, Any]]]:
-    ids: dict[tuple[str, str, str, str, str], str] = {}
+) -> tuple[dict[tuple[str, str, str, str, str, str], str], list[dict[str, Any]]]:
+    ids: dict[tuple[str, str, str, str, str, str], str] = {}
     records: list[dict[str, Any]] = []
     for row in candidates:
+        skey, sid = _candidate_source(row, source_meta)
         key = (
+            skey,
             row["procedure"],
             row.get("dataset", ""),
             row.get("metric", ""),
@@ -129,16 +146,17 @@ def stage_protocols(
 
 
 def stage_evaluations(
-    sid: str,
+    source_meta: dict[str, tuple[str, str, str]],
     candidates: list[dict[str, Any]],
-    config_ids: dict[tuple[str, str, str], str],
-    proto_ids: dict[tuple[str, str, str, str, str], str],
+    config_ids: dict[tuple[str, str, str, str], str],
+    proto_ids: dict[tuple[str, str, str, str, str, str], str],
 ) -> tuple[dict[tuple[str, str], str], list[dict[str, Any]]]:
     ids: dict[tuple[str, str], str] = {}
     records: list[dict[str, Any]] = []
     for row in candidates:
-        cid = config_ids[(row["system_name"], row.get("checkpoint", ""), row.get("training_setting", ""))]
-        pid = proto_ids[(row["procedure"], row.get("dataset", ""), row.get("metric", ""), row.get("unit", ""), row.get("split", ""))]
+        skey, sid = _candidate_source(row, source_meta)
+        cid = config_ids[(skey, row["system_name"], row.get("checkpoint", ""), row.get("training_setting", ""))]
+        pid = proto_ids[(skey, row["procedure"], row.get("dataset", ""), row.get("metric", ""), row.get("unit", ""), row.get("split", ""))]
         pair = (pid, cid)
         if pair in ids:
             continue
@@ -169,17 +187,17 @@ def stage_evaluations(
 
 
 def stage_results(
-    skey: str,
-    sid: str,
+    source_meta: dict[str, tuple[str, str, str]],
     candidates: list[dict[str, Any]],
-    config_ids: dict[tuple[str, str, str], str],
-    proto_ids: dict[tuple[str, str, str, str, str], str],
+    config_ids: dict[tuple[str, str, str, str], str],
+    proto_ids: dict[tuple[str, str, str, str, str, str], str],
     eval_ids: dict[tuple[str, str], str],
 ) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for row in candidates:
-        cid = config_ids[(row["system_name"], row.get("checkpoint", ""), row.get("training_setting", ""))]
-        pid = proto_ids[(row["procedure"], row.get("dataset", ""), row.get("metric", ""), row.get("unit", ""), row.get("split", ""))]
+        skey, sid = _candidate_source(row, source_meta)
+        cid = config_ids[(skey, row["system_name"], row.get("checkpoint", ""), row.get("training_setting", ""))]
+        pid = proto_ids[(skey, row["procedure"], row.get("dataset", ""), row.get("metric", ""), row.get("unit", ""), row.get("split", ""))]
         eid = eval_ids[(pid, cid)]
         rid = identity.result_id(
             source_key=skey,
@@ -212,12 +230,12 @@ def stage_results(
 def build_records(fixture: dict[str, Any]) -> list[dict[str, Any]]:
     """Run all build stages and return records sorted by ID."""
     candidates = fixture["candidates"]
-    skey, sid, src_record = stage_source(fixture)
-    config_ids, config_records = stage_configurations(skey, sid, candidates)
-    proto_ids, proto_records = stage_protocols(skey, sid, candidates)
-    eval_ids, eval_records = stage_evaluations(sid, candidates, config_ids, proto_ids)
-    result_records = stage_results(skey, sid, candidates, config_ids, proto_ids, eval_ids)
-    all_records = [src_record, *config_records, *proto_records, *eval_records, *result_records]
+    source_meta, src_records = stage_sources(fixture)
+    config_ids, config_records = stage_configurations(source_meta, candidates)
+    proto_ids, proto_records = stage_protocols(source_meta, candidates)
+    eval_ids, eval_records = stage_evaluations(source_meta, candidates, config_ids, proto_ids)
+    result_records = stage_results(source_meta, candidates, config_ids, proto_ids, eval_ids)
+    all_records = [*src_records, *config_records, *proto_records, *eval_records, *result_records]
     all_records.sort(key=lambda r: r["id"])
     return all_records
 
@@ -236,6 +254,26 @@ def run_twice(fixture_path: Path = DEFAULT_FIXTURE) -> tuple[bytes, bytes, list[
     return serialise_jsonl(records_one), serialise_jsonl(records_two), records_one
 
 
+def check_invariants(fixture_path: Path = DEFAULT_FIXTURE) -> None:
+    """Verify study/source split and bioRxiv re-download invariance on the fixture."""
+    fixture = json.loads(fixture_path.read_text("utf-8"))
+    source_meta, _ = stage_sources(fixture)
+    if "paper" in source_meta and "supplement" in source_meta:
+        paper_study, paper_skey, paper_sid = source_meta["paper"]
+        supp_study, supp_skey, supp_sid = source_meta["supplement"]
+        if paper_study != supp_study:
+            raise AssertionError(f"paper and supplement study keys differ: {paper_study} vs {supp_study}")
+        if paper_skey == supp_skey or paper_sid == supp_sid:
+            raise AssertionError("paper and supplement must have distinct source keys and source IDs")
+    if "redownloaded_paper" in fixture:
+        ids_before = [r["id"] for r in build_records(fixture)]
+        redownloaded = json.loads(json.dumps(fixture))
+        redownloaded["sources"]["paper"] = redownloaded["redownloaded_paper"]
+        ids_after = [r["id"] for r in build_records(redownloaded)]
+        if ids_before != ids_after:
+            raise AssertionError("redownloading the bioRxiv PDF changed record IDs")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify deterministic ingestion from a fixture.")
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
@@ -248,6 +286,7 @@ def main() -> int:
     if len(ids) != len(set(ids)):
         print("ERROR: duplicate record IDs produced", file=sys.stderr)
         return 1
+    check_invariants(args.fixture)
     digest = hashlib.sha256(first).hexdigest()
     print(f"ingest_twice OK: {len(records)} records, sha256={digest}, bytes={len(first)}")
     return 0

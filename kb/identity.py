@@ -1,4 +1,4 @@
-"""Stable source keys and content-derived IDs for new catalogue records.
+"""Study keys, source keys and content-derived IDs for new catalogue records.
 
 Usage for store audit:
     python3 kb/identity.py [--sources data/entities/sources.jsonl]
@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import glob
 import hashlib
 import json
 import re
@@ -41,6 +42,7 @@ TRACKING_PARAMS = frozenset({
 })
 
 _DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
+_DOI_RESOLVER_URL_RE = re.compile(r"^https?://(?:dx\.)?doi\.org/10\.\d{4,9}/\S+$", re.IGNORECASE)
 _RXIV_DOI_RE = re.compile(r"^(10\.(?:1101|64898)/\d{4}\.\d{2}\.\d{2}\.\d+?)(?:v(\d+))?$")
 _ARXIV_DOI_RE = re.compile(r"^(10\.48550/arxiv\.(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z-]+)?/\d{7}))(?:v(\d+))?$")
 _HEX40_RE = re.compile(r"^[0-9a-f]{40}$", re.IGNORECASE)
@@ -254,8 +256,12 @@ def _extract_repo_key(attrs: Mapping[str, Any]) -> str | None:
     return None
 
 
-def source_key_with_kind(source: Mapping[str, Any]) -> tuple[str, str]:
-    """Return `(tier, key)` for a source record or attribute mapping.
+def study_key_with_kind(source: Mapping[str, Any]) -> tuple[str, str]:
+    """Return `(tier, key)` identifying the study (work) for a source record or attribute mapping.
+
+    All files belonging to one paper or preprint version share the same study key.
+    The leaderboard (`kb/board.py`), the disagreement finder (`kb/discrepancies.py`),
+    and the "one paper counted as two studies" audit should group studies by this key.
 
     Precedence rule:
     1. A DOI with its version where the source has one (normalised: lower case,
@@ -282,8 +288,11 @@ def source_key_with_kind(source: Mapping[str, Any]) -> tuple[str, str]:
     return "address_hash", key
 
 
-def source_key(source: Mapping[str, Any]) -> str:
-    """Return a source's stable identity key.
+def study_key(source: Mapping[str, Any]) -> str:
+    """Return the stable study key identifying the work (shared by all files of one paper).
+
+    The leaderboard, the disagreement finder, and the "one paper counted as two
+    studies" audit should count studies by this key.
 
     Precedence rule:
     1. A DOI with its version where the source has one (normalised: lower case,
@@ -292,6 +301,90 @@ def source_key(source: Mapping[str, Any]) -> str:
     3. Else a repository address with a commit.
     4. Else a normalised address (scheme, host case, trailing slash, tracking
        parameters and fragment removed) with the content hash.
+    """
+    return study_key_with_kind(source)[1]
+
+
+def _extract_archive_member(attrs: Mapping[str, Any]) -> str:
+    raw = attrs.get("artifact_member")
+    if not isinstance(raw, str) or not raw.strip():
+        raw = attrs.get("archive_member")
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    member = raw.strip()
+    while member.startswith("./"):
+        member = member[2:]
+    return member.lstrip("/")
+
+
+def _extract_artifact_address(attrs: Mapping[str, Any]) -> str:
+    for field in ("artifact_url", "retrieval_url", "original_artifact_url", "url", "original_url"):
+        val = attrs.get(field)
+        if not isinstance(val, str) or not val.strip():
+            continue
+        cleaned = val.strip()
+        # A bare doi.org link identifies the work, not a specific file within it.
+        if _DOI_RESOLVER_URL_RE.match(cleaned):
+            continue
+        return normalise_address(cleaned)
+    return ""
+
+
+def _extract_artifact_role(source: Mapping[str, Any], attrs: Mapping[str, Any]) -> str:
+    for obj, field in (
+        (attrs, "source_type"),
+        (attrs, "role"),
+        (attrs, "source_role"),
+        (attrs, "artifact_role"),
+        (source, "role"),
+    ):
+        val = obj.get(field)
+        if isinstance(val, str) and val.strip():
+            return re.sub(r"[\s_-]+", " ", val.strip().lower()).strip()
+    return ""
+
+
+def source_key_with_kind(source: Mapping[str, Any]) -> tuple[str, str]:
+    """Return `(qualifier_kind, key)` identifying one file or page of a study.
+
+    Starts from `study_key(source)` and adds what distinguishes this artifact
+    within the study, in this order:
+    1. An archive member path when the record has one (`artifact_member` or
+       `archive_member`).
+    2. Else the artifact's address normalised (excluding bare DOI resolver links,
+       so a paper's HTML, PDF and supplementary files differ while two downloads
+       of the same file share one key).
+    3. Else a role the record states (`source_type` or `role`, such as main text
+       or supplement 1).
+    4. Else the content hash (`artifact_sha256`), only when nothing else
+       distinguishes the artifact within the study.
+
+    When `study_key` is already in the `address_hash` tier and no archive member
+    is present, the study key already holds the normalised address and hash.
+    """
+    attrs = _attrs_of(source)
+    study_tier, st_key = study_key_with_kind(source)
+    member = _extract_archive_member(attrs)
+    if member:
+        return "member", f"{st_key}|member:{member}"
+    if study_tier == "address_hash":
+        return "address_hash", st_key
+    addr = _extract_artifact_address(attrs)
+    if addr:
+        return "address", f"{st_key}|addr:{addr}"
+    role = _extract_artifact_role(source, attrs)
+    if role:
+        return "role", f"{st_key}|role:{role}"
+    content_hash = str(attrs.get("artifact_sha256") or "").strip().lower()
+    if content_hash:
+        return "hash", f"{st_key}|sha256:{content_hash}"
+    return "study", st_key
+
+
+def source_key(source: Mapping[str, Any]) -> str:
+    """Return the stable key identifying one file or page of a study.
+
+    See `source_key_with_kind` for the full precedence rule.
     """
     return source_key_with_kind(source)[1]
 
@@ -431,48 +524,177 @@ def result_id(
     return _digest_id("result", ["result", source_key, place[0], place[1], metric, system_name])
 
 
-def audit_sources(sources_path: str = "data/entities/sources.jsonl") -> dict[str, Any]:
-    """Compute source keys across the store and summarise key kinds and shared groups."""
-    counts: collections.Counter[str] = collections.Counter()
-    groups: dict[str, list[str]] = collections.defaultdict(list)
-    total = 0
+def _board_studies(sources: list[dict[str, Any]]) -> dict[str, str]:
+    """Reproduce `kb/migrate.py`'s `source_study` grouping (same `doi` attribute or `companion_of`)."""
+    parent: dict[str, str] = {}
+
+    def find(node: str) -> str:
+        while parent.setdefault(node, node) != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    for record in sources:
+        sid = record["id"]
+        find(sid)
+        doi = (record.get("attributes") or {}).get("doi")
+        if isinstance(doi, str) and doi:
+            parent[find(sid)] = find("doi:" + doi.lower())
+        for link in record.get("links") or []:
+            if link.get("relation") == "companion_of":
+                parent[find(sid)] = find(link["target_id"])
+    return {record["id"]: find(record["id"]) for record in sources}
+
+
+def audit_sources(
+    sources_path: str = "data/entities/sources.jsonl",
+    results_glob: str = "data/evidence/results/*.jsonl",
+) -> dict[str, Any]:
+    """Compute study keys and source keys across the store and summarise groups and board splits."""
+    sources: list[dict[str, Any]] = []
     with open(sources_path, encoding="utf-8") as handle:
         for line in handle:
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            total += 1
-            kind, key = source_key_with_kind(record)
-            counts[kind] += 1
-            groups[key].append(record["id"])
-    shared = {k: v for k, v in groups.items() if len(v) > 1}
-    top20 = sorted(shared.items(), key=lambda item: (-len(item[1]), item[0]))[:20]
+            if line.strip():
+                sources.append(json.loads(line))
+
+    study_counts: collections.Counter[str] = collections.Counter()
+    study_groups: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+    source_counts: collections.Counter[str] = collections.Counter()
+    source_groups: dict[str, list[str]] = collections.defaultdict(list)
+
+    for record in sources:
+        st_kind, st_key = study_key_with_kind(record)
+        study_counts[st_kind] += 1
+        study_groups[st_key].append(record)
+        src_kind, src_key = source_key_with_kind(record)
+        source_counts[src_kind] += 1
+        source_groups[src_key].append(record["id"])
+
+    group_sizes = [len(v) for v in study_groups.values()]
+    size_dist = {
+        "1": sum(1 for n in group_sizes if n == 1),
+        "2": sum(1 for n in group_sizes if n == 2),
+        "3_to_5": sum(1 for n in group_sizes if 3 <= n <= 5),
+        "gt_5": sum(1 for n in group_sizes if n > 5),
+    }
+    top5_studies = sorted(study_groups.items(), key=lambda item: (-len(item[1]), item[0]))[:5]
+
+    shared_sources = {k: v for k, v in source_groups.items() if len(v) > 1}
+    sorted_shared_sources = sorted(shared_sources.items(), key=lambda item: (-len(item[1]), item[0]))
+    top30_shared_sources = sorted_shared_sources[:30]
+
+    results_per_source: dict[str, set[str]] = collections.defaultdict(set)
+    for path in sorted(glob.glob(results_glob)):
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                result = json.loads(line)
+                for sid in result.get("source_ids") or []:
+                    results_per_source[sid].add(result["id"])
+
+    board_study = _board_studies(sources)
+    split_groups = []
+    for st_key, recs in study_groups.items():
+        if len(recs) < 2:
+            continue
+        board_ids = {board_study[r["id"]] for r in recs}
+        if len(board_ids) > 1:
+            result_ids: set[str] = set()
+            for r in recs:
+                result_ids |= results_per_source[r["id"]]
+            split_groups.append({
+                "study_key": st_key,
+                "result_count": len(result_ids),
+                "board_study_count": len(board_ids),
+                "source_count": len(recs),
+                "sources": [
+                    {
+                        "id": r["id"],
+                        "results": len(results_per_source[r["id"]]),
+                        "board_study": board_study[r["id"]],
+                    }
+                    for r in recs
+                ],
+            })
+    split_groups.sort(key=lambda item: (-item["result_count"], -item["source_count"], item["study_key"]))
+
     return {
-        "total": total,
-        "counts_by_kind": dict(counts),
-        "distinct_keys": len(groups),
-        "shared_keys": len(shared),
-        "records_in_shared_keys": sum(len(v) for v in shared.values()),
-        "top_20_shared": [{"key": k, "count": len(v), "source_ids": v} for k, v in top20],
+        "total": len(sources),
+        "study_keys": {
+            "counts_by_kind": dict(study_counts),
+            "distinct": len(study_groups),
+            "size_distribution": size_dist,
+            "exact_sizes": dict(sorted(collections.Counter(group_sizes).items())),
+            "top_5_largest": [
+                {
+                    "study_key": st_key,
+                    "count": len(recs),
+                    "records": [
+                        {
+                            "id": r["id"],
+                            "name": r.get("name", ""),
+                            "artifact_url": (r.get("attributes") or {}).get("artifact_url"),
+                            "url": (r.get("attributes") or {}).get("url"),
+                            "artifact_member": (r.get("attributes") or {}).get("artifact_member")
+                            or (r.get("attributes") or {}).get("archive_member"),
+                        }
+                        for r in recs
+                    ],
+                }
+                for st_key, recs in top5_studies
+            ],
+        },
+        "source_keys": {
+            "counts_by_kind": dict(source_counts),
+            "distinct": len(source_groups),
+            "shared_keys": len(shared_sources),
+            "records_in_shared_keys": sum(len(v) for v in shared_sources.values()),
+            "top_30_shared": [{"key": k, "count": len(v), "source_ids": v} for k, v in top30_shared_sources],
+            "remaining_shared_count": max(0, len(sorted_shared_sources) - len(top30_shared_sources)),
+        },
+        "board_split": {
+            "split_study_keys": len(split_groups),
+            "with_results": sum(1 for g in split_groups if g["result_count"] > 0),
+            "top_20_by_results": split_groups[:20],
+        },
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Audit source identity keys across the source store.")
+    parser = argparse.ArgumentParser(description="Audit study and source identity keys across the store.")
     parser.add_argument("--sources", default="data/entities/sources.jsonl")
+    parser.add_argument("--results-glob", default="data/evidence/results/*.jsonl")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
-    summary = audit_sources(args.sources)
+    summary = audit_sources(args.sources, args.results_glob)
     if args.json:
         print(json.dumps(summary, indent=2))
         return
+    st = summary["study_keys"]
+    src = summary["source_keys"]
+    bs = summary["board_split"]
     print(f"Total sources: {summary['total']}")
-    print(f"By kind: {summary['counts_by_kind']}")
-    print(f"Distinct keys: {summary['distinct_keys']}")
-    print(f"Shared keys: {summary['shared_keys']} ({summary['records_in_shared_keys']} records)")
-    print("Top 20 shared groups:")
-    for i, group in enumerate(summary["top_20_shared"], 1):
+    print(f"Study keys: {st['distinct']} (by kind: {st['counts_by_kind']})")
+    print(f"Study group size distribution: {st['size_distribution']} (exact: {st['exact_sizes']})")
+    print("Top 5 largest study groups:")
+    for i, group in enumerate(st["top_5_largest"], 1):
+        print(f"  {i}. {group['count']}  {group['study_key']}")
+        for r in group["records"]:
+            print(f"       {r['id']}  member={r['artifact_member']!r}  aurl={r['artifact_url']!r}")
+    print(f"Source keys: {src['distinct']} (by kind: {src['counts_by_kind']})")
+    print(f"Shared source keys: {src['shared_keys']} ({src['records_in_shared_keys']} records)")
+    print("Top shared source key groups:")
+    for i, group in enumerate(src["top_30_shared"], 1):
         print(f"  {i:2d}. {group['count']:2d}  {group['key']}  ({', '.join(group['source_ids'])})")
+    if src["remaining_shared_count"]:
+        print(f"  ... plus {src['remaining_shared_count']} more shared source keys.")
+    print(f"Study keys split into multiple board studies: {bs['split_study_keys']} ({bs['with_results']} with results)")
+    print("Top 20 split study keys by result count:")
+    for i, group in enumerate(bs["top_20_by_results"], 1):
+        print(f"  {i:2d}. results={group['result_count']}  board_studies={group['board_study_count']}  sources={group['source_count']}  {group['study_key']}")
+        for r in group["sources"]:
+            print(f"       {r['id']} (results={r['results']}, board_study={r['board_study']})")
 
 
 if __name__ == "__main__":
