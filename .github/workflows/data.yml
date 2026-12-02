@@ -152,6 +152,55 @@ jobs:
       - run: npm run use-cases:check-pages
       - run: npm run boards
 
+  # Builds both serving SQLite files on pull requests and compares every table on content.
+  # The same serving file is written by two programs until the cutover. This job is the only thing
+  # that stops them drifting apart, so it runs on pull requests, on a queued merge and on main.
+  serving-comparison:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build release, store database, and both serving SQLite files
+        run: |
+          npm run omics:release
+          release=$(node -p "require('./public/omics/manifest.json').release_id")
+          python3 kb/migrate.py --out "$RUNNER_TEMP/kb.sqlite"
+          mkdir -p public/kg
+          python3 kb/discrepancies.py --db "$RUNNER_TEMP/kb.sqlite" --release "$release" --out public/kg/discrepancies.json
+          npm run serving -- --require-discrepancies
+          python3 kb/serving.py \
+            --db "$RUNNER_TEMP/kb.sqlite" \
+            --release-dir "public/omics/releases/$release" \
+            --discrepancies public/kg/discrepancies.json \
+            --out "$RUNNER_TEMP/kb-catalogue-$release.sqlite"
+      - name: Compare serving SQLite files
+        run: |
+          release=$(node -p "require('./public/omics/manifest.json').release_id")
+          set +e
+          output=$(python3 kb/tools/compare_serving.py --ignore-meta-key generator_sha256 \
+            "public/serving/catalogue-$release.sqlite" \
+            "$RUNNER_TEMP/kb-catalogue-$release.sqlite" 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          {
+            echo "### Serving comparison ($release)"
+            echo ""
+            echo '```'
+            printf '%s\n' "$output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::kb/serving.py differs from scripts/serving/sqlite.ts for $release (exit $status); see the job summary."
+            exit "$status"
+          fi
+
   release:
     runs-on: ubuntu-latest
     outputs:
