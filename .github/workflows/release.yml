@@ -37,8 +37,9 @@ env:
   NODE_OPTIONS: --max-old-space-size=8192
   RDF_KG_MCP: git+https://github.com/rewire-bio/rdf-kg-mcp@v0.4.0
   # Which builder's prepared SQLite file is published: kb (kb/serving.py) or typescript
-  # (scripts/serving/sqlite.ts). Both always run and the release stops if their files differ in
-  # content. Set typescript to publish the old builder's file again (docs/serving-contract.md).
+  # (scripts/serving/sqlite.ts). Both always run. With kb, the release stops if their files differ
+  # in content or kb/serving.py fails. With typescript, the old builder's file is published and a
+  # difference or a failure of kb/serving.py is only a warning (docs/serving-contract.md).
   SERVING_BUILDER: kb
 
 jobs:

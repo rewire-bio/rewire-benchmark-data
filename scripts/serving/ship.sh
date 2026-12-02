@@ -11,7 +11,8 @@
 #       serving:publish and the release checks read them, and checks the receipt matches the file.
 #   scripts/serving/ship.sh compare <release>
 #       compares the two files on content, ignoring only meta.generator_sha256, and exits non-zero
-#       on any difference. Adds the output to the GitHub job summary when there is one.
+#       on any difference. With SERVING_BUILDER=typescript a difference, or a failure of
+#       kb/serving.py in build, is a warning: that setting must work when the new core is broken. Adds the output to the GitHub job summary when there is one.
 #
 # SERVING_WORK defaults to $RUNNER_TEMP/serving, or kb/build/serving outside GitHub Actions.
 set -eu
@@ -29,11 +30,23 @@ case "$command" in
     if [ $# -gt 0 ] && [ "$1" != -- ]; then discrepancies=$1; shift; fi
     [ $# -gt 0 ] && [ "$1" = -- ] && shift
     mkdir -p "$work/kb" "$work/typescript"
-    # The new core first: it is the file that ships by default, and it fails faster.
+    # The new core first: it is the file that ships by default, and it fails faster. When the
+    # old builder's file ships (SERVING_BUILDER=typescript), a failure of the new core is a
+    # warning: that setting is the way back when kb/serving.py itself is what is broken.
+    kb_status=0
     if [ -n "$discrepancies" ]; then
-      python3 kb/serving.py --db "$db" --release-dir "public/omics/releases/$release" --discrepancies "$discrepancies" --out "$work/kb/catalogue-$release.sqlite"
+      python3 kb/serving.py --db "$db" --release-dir "public/omics/releases/$release" --discrepancies "$discrepancies" --out "$work/kb/catalogue-$release.sqlite" || kb_status=$?
     else
-      python3 kb/serving.py --db "$db" --release-dir "public/omics/releases/$release" --out "$work/kb/catalogue-$release.sqlite"
+      python3 kb/serving.py --db "$db" --release-dir "public/omics/releases/$release" --out "$work/kb/catalogue-$release.sqlite" || kb_status=$?
+    fi
+    if [ "$kb_status" -ne 0 ]; then
+      rm -f "$work/kb/catalogue-$release.sqlite" "$work/kb/catalogue-$release.json"
+      if [ "${SERVING_BUILDER:-kb}" = typescript ]; then
+        echo "::warning::kb/serving.py failed for $release (exit $kb_status); the old builder's file ships and the two are not compared."
+      else
+        echo "::error::kb/serving.py failed for $release (exit $kb_status). Set SERVING_BUILDER to typescript to publish the old builder's file."
+        exit "$kb_status"
+      fi
     fi
     npm run serving -- "$@"
     mv "public/serving/catalogue-$release.sqlite" "public/serving/catalogue-$release.json" "$work/typescript/"
@@ -68,6 +81,10 @@ EOF
   compare)
     [ $# -eq 1 ] || { echo "Usage: $0 compare <release>" >&2; exit 2; }
     release=$1
+    if [ ! -f "$work/kb/catalogue-$release.sqlite" ] && [ "${SERVING_BUILDER:-kb}" = typescript ]; then
+      echo "::warning::No file from kb/serving.py for $release, so nothing to compare. The old builder's file ships."
+      exit 0
+    fi
     set +e
     output=$(python3 kb/tools/compare_serving.py --ignore-meta-key generator_sha256 \
       "$work/typescript/catalogue-$release.sqlite" "$work/kb/catalogue-$release.sqlite" 2>&1)
@@ -82,6 +99,10 @@ EOF
         printf '%s\n' "$output"
         echo '```'
       } >> "$GITHUB_STEP_SUMMARY"
+    fi
+    if [ "$status" -ne 0 ] && [ "${SERVING_BUILDER:-kb}" = typescript ]; then
+      echo "::warning::kb/serving.py and scripts/serving/sqlite.ts wrote different files for $release (exit $status). The old builder's file ships; see the job summary."
+      exit 0
     fi
     if [ "$status" -ne 0 ]; then
       echo "::error::kb/serving.py and scripts/serving/sqlite.ts wrote different files for $release (exit $status); see the job summary."
