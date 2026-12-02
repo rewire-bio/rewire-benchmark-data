@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-01T23:30:51.000Z",
-  "source_revision": "aece3951d2bdd91299619f41ab83ab1edbbb06ec",
+  "released_at": "2026-12-02T10:45:55.000Z",
+  "source_revision": "bbdc80baefc10bc6f40d901d2a442fd81136db10",
   "changelog": [
-    "Update GPN-Star: licence from #491 (#494)"
+    "Put each use case's board in the graph as a table (#500)"
   ]
 }
