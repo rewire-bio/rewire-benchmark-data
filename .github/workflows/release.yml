@@ -128,6 +128,7 @@ jobs:
             npm run kg:bundle
             npm run kg:verify
           fi
+          npm run discrepancies:stage
           # The prepared file with the discrepancies, then the website package.
           npm run serving -- --require-discrepancies
           # Every page of every use case must fit the website's response budget, read from the
@@ -161,6 +162,11 @@ jobs:
       - name: Refuse a release that withholds reviewed use-case mappings
         if: steps.pending.outputs.release == 'true'
         run: node scripts/release/next.mjs withheld "${{ steps.candidate.outputs.previous }}" "${{ steps.candidate.outputs.next }}"
+      - name: Refuse a release where a discrepancy ID stops being reported without a reason
+        if: steps.pending.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 kb/check_discrepancy_ids.py --previous "${{ steps.candidate.outputs.previous }}" --current public/kg/discrepancies.json
       # Types, tests, the store, SHACL, Python and KG tests already passed in "Benchmark data
       # checks" for this commit. The build itself refuses to change an archived file.
       - name: Check the packaging and prepared file
