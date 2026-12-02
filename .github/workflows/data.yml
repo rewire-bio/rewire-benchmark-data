@@ -130,6 +130,10 @@ jobs:
         run: |
           python3 kb/discrepancies.py --release unreleased --out kb/build/discrepancies.json
           python3 -c "import json; ids = [d['id'] for d in json.load(open('kb/build/discrepancies.json'))['discrepancies']]; assert len(ids) == len(set(ids)), 'duplicate discrepancy IDs'; print(len(ids), 'discrepancies')"
+      - name: Check that no discrepancy ID stops being reported without a reason
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 kb/check_discrepancy_ids.py --previous latest --current kb/build/discrepancies.json
 
   # Builds the release files from this commit (about a minute), pages every use case at 20 and
   # 100 evaluations per page, and builds and checks the served boards, so a change that would
