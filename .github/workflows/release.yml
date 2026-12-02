@@ -119,14 +119,15 @@ jobs:
             mkdir -p public/kg
             python3 kb/discrepancies.py --db "$RUNNER_TEMP/kb.sqlite" --release "$candidate" --out public/kg/discrepancies.json
             reused=true
-          else
+          fi
+          # The use-case boards (docs/boards.md), written under public/omics so the website package
+          # below lists them as public/omics/boards/<id>.json. Before the bundle, which copies them.
+          python3 kb/board.py --db "$RUNNER_TEMP/kb.sqlite" --manifest public/omics/manifest.json
+          npm run boards:check
+          if [ "${FULL_BUILD:-false}" = true ]; then
             npm run kg:bundle
             npm run kg:verify
           fi
-          # The use-case boards (docs/boards.md), written under public/omics so the website package
-          # below lists them as public/omics/boards/<id>.json.
-          python3 kb/board.py --db "$RUNNER_TEMP/kb.sqlite" --manifest public/omics/manifest.json
-          npm run boards:check
           # The prepared file with the discrepancies, then the website package.
           npm run serving -- --require-discrepancies
           # Every page of every use case must fit the website's response budget, read from the

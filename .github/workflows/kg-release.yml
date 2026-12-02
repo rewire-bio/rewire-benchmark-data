@@ -71,6 +71,26 @@ jobs:
         run: |
           npm run omics:release
           cmp public/omics/manifest.json "data/omics/releases/$RELEASE.json"
+      # The boards go into the graph as tables (scripts/kg/release_graph.py). They are the file the
+      # release published and the website reads, not a second computation. A release from before
+      # boards has no such file, and its bundle has no tables. The build runs from the release's own
+      # commit, so a release cut before the graph build read boards has none either.
+      - name: Fetch the boards the release serves
+        if: steps.release.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.release.outputs.id }}
+        run: |
+          mkdir -p public/omics/boards
+          asset="public.omics.boards.$RELEASE.json.gz"
+          # Only a release with no such asset goes without tables. A download that fails stops the
+          # run, because a published bundle is never replaced.
+          if gh release view "serving/$RELEASE" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qxF "$asset"; then
+            gh release download "serving/$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$RUNNER_TEMP/boards"
+            gunzip -c "$RUNNER_TEMP/boards/$asset" > "public/omics/boards/$RELEASE.json"
+          else
+            echo "::notice::Release $RELEASE has no boards file; the bundle will have no board tables."
+          fi
       - name: Build the bundle and check its format
         if: steps.release.outputs.build == 'true'
         run: |

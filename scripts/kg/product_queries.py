@@ -404,9 +404,69 @@ RESULTS_FOR_MODEL = f"""SELECT ?configuration ?name ?protocol ?protocolName ?met
 }} ORDER BY ?protocol ?metric ?metricQualifier ?configuration ?result"""
 
 
+QB_DATASET = "<http://purl.org/linked-data/cube#dataSet>"
+
+BOARD_FOR_USE_CASE = f"""
+SELECT ?number ?row ?name ?positionLow ?positionHigh ?strength ?strengthLow ?strengthHigh ?studies ?comparisons ?opponents ?basis
+       (GROUP_CONCAT(DISTINCT STR(?model); separator=" ") AS ?models) WHERE {{
+  GRAPH {RELEASE_GRAPH} {{
+    ?board a rb:Board ; rb:boardUseCase $use_case .
+    ?row {QB_DATASET} ?board ; rb:boardRow ?number ; rb:boardName ?name ; rb:positionLow ?positionLow ; rb:positionHigh ?positionHigh ;
+         rb:strength ?strength ; rb:strengthLow ?strengthLow ; rb:strengthHigh ?strengthHigh ;
+         rb:studyCount ?studies ; rb:comparisonCount ?comparisons ; rb:opponentCount ?opponents ; rb:boardBasis ?basis .
+    OPTIONAL {{ ?row rb:boardModel ?model }}
+  }}
+}} GROUP BY ?number ?row ?name ?positionLow ?positionHigh ?strength ?strengthLow ?strengthHigh ?studies ?comparisons ?opponents ?basis
+ORDER BY ?number"""
+
+BOARDS_FOR_MODEL = f"""
+SELECT ?useCase ?slug ?board ?row ?positionLow ?positionHigh ?strength ?studies ?basis (COUNT(DISTINCT ?other) AS ?rows) WHERE {{
+  GRAPH {RELEASE_GRAPH} {{
+    ?row rb:boardModel $model ; {QB_DATASET} ?board ; rb:positionLow ?positionLow ; rb:positionHigh ?positionHigh ;
+         rb:strength ?strength ; rb:studyCount ?studies ; rb:boardBasis ?basis .
+    ?board rb:boardUseCase ?useCase .
+    ?other {QB_DATASET} ?board .
+  }}
+  OPTIONAL {{ ?useCase rb:slug ?slug }}
+}} GROUP BY ?useCase ?slug ?board ?row ?positionLow ?positionHigh ?strength ?studies ?basis
+ORDER BY ?positionLow ?positionHigh ?useCase"""
+
+
 # Bundle format: rdf-kg-mcp docs/bundle-format.md, "Named queries". No parameter is used in a
 # SELECT list or in BOUND(); an optional one appears only as FILTER(COALESCE(?x = $p, true)).
 QUERIES = [
+    {
+        "name": "board_for_use_case",
+        "title": "The order of models for a use case across studies",
+        "description": "The rows of \"Order across studies\" on the use case's page, in the page's order (number): each model "
+        "compared in two or more studies, with the range of positions it holds when one study is left out "
+        "(positionLow to positionHigh, 1 is first), its strength from 0 to 1 with the same range, how many "
+        "studies, comparisons and opponents it rests on, and whether it rests mostly on one study (basis). "
+        "models is the record or records the row stands for, separated by spaces, and empty when none is public. The order is the one the "
+        "release computed from its database (docs/boards.md); the graph copies it. Strength is comparable "
+        "inside one board only. No rows means the release orders nothing for the use case: fewer than two "
+        "models were compared in two or more studies. For the sources behind a row, read rb:boardSource on it.",
+        "sparql": BOARD_FOR_USE_CASE,
+        "params": [
+            {"name": "use_case", "type": "iri", "required": True,
+             "description": "The use case record, e.g. id:use-case-splicing-follow-up. Look it up by rb:slug; "
+             "do not build it from the website slug."},
+        ],
+    },
+    {
+        "name": "boards_for_model",
+        "title": "Every use case a model is ordered on, with its position",
+        "description": "One row per board that ranks the model: the use case and its slug, the model's range "
+        "of positions there, its strength, how many studies compared it, and rows, the number of models that "
+        "board orders, so a position can be read as 2 of 13. Best positions first. No rows means no board "
+        "ranks the record: it was compared in fewer than two studies, or it is a configuration whose model "
+        "is the record the row stands for.",
+        "sparql": BOARDS_FOR_MODEL,
+        "params": [
+            {"name": "model", "type": "iri", "required": True,
+             "description": "A model or method record, e.g. id:discovery-model-alphafold-3."},
+        ],
+    },
     {
         "name": "rank_for_use_case",
         "title": "Ranked configurations for a use case, on its one comparable protocol",
