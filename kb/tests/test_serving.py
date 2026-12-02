@@ -6,7 +6,9 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -493,6 +495,24 @@ class ServingTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             serving.build_serving_sqlite(kb_path, rel_dir, None, bare)
         self.assertNotIn("discrepancies_sha256", json.loads(bare.with_suffix(".json").read_text("utf-8")))
+
+    def test_the_same_inputs_give_the_same_bytes(self) -> None:
+        # serving:publish refuses a rebuild by the same generator whose bytes differ from the
+        # published file, so the file must not depend on hash seeds or run order.
+        release_id = "2026-12-02-abc123def456"
+        kb_path = self.dir / "kb.sqlite"
+        _build_temp_kb(_mini_store(), kb_path)
+        rel_dir, disc_file = _write_release_fixtures(self.dir, release_id)
+        digests = []
+        for seed in ("1", "2"):
+            out = self.dir / seed / f"catalogue-{release_id}.sqlite"
+            subprocess.run(
+                [sys.executable, str(KB_DIR / "serving.py"), "--db", str(kb_path), "--release-dir", str(rel_dir),
+                 "--discrepancies", str(disc_file), "--out", str(out)],
+                check=True, capture_output=True, env={**os.environ, "PYTHONHASHSEED": seed},
+            )
+            digests.append(json.loads(out.with_suffix(".json").read_text("utf-8"))["sha256"])
+        self.assertEqual(digests[0], digests[1])
 
 
 if __name__ == "__main__":

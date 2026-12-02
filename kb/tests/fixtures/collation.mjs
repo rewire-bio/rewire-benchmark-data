@@ -12,7 +12,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const fixtureFile = path.join(here, "collation.json");
 export const hanFile = path.join(here, "..", "..", "collation_han.txt");
 
-const SYMBOLS = " _-‐–—,;:!¡?¿.。·'\"()[]{}§¶@*/\\&#%‰†‡•′`^°©®→↑↓∂∆∇∈∏∑+±÷×<=>¬|¦~−∗√∞∩∪∫≈≡≤≥⊂⊃⋆¢$£¥€";
+const SYMBOLS = "\t\n\x0b\x0c\r _-‐–—,;:!¡?¿.。·'\"()[]{}§¶@*/\\&#%‰†‡•′`^°©®→↑↓∂∆∇∈∏∑+±÷×<=>¬|¦~−∗√∞∩∪∫≈≡≤≥⊂⊃⋆¢$£¥€";
 const MARKS = "̸̷̵゙゚̧̨̛̣̓̔́̀̆̂̌̊͂̈̋̃̇̄ͅ";
 const COMPAT = "¹²³⁰⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉ªºᵃⁿµ…″℃™ ‑（），：；％＋ａＡｚＺ";
 
@@ -53,6 +53,8 @@ export const cases = [
   "あ", "い", "の", "ゆ", "が", "か", "は", "ば", "ぱ", "ん", "Anna Xie (ゆい)", "Anna Xie (yui)", "NienieのPan",
   "一", "丁", "下", "不", "中", "亜", "龥", "机器复习", "机器比我会学习", "不想在双非读医", "书斌 曹", "林克da魔王", "林克大大大魔王x1", "王爱媛", "王子木", "黄龙", "郭润楠 郭",
   "（番茄学术高武，你管这叫天坑专业）", "(番茄", "（a", "(a", "，", ",",
+  // line breaks and tabs in today's names
+  "Track @1bp\n(log1p scale pearsonr)", "Track @1bp (log1p scale pearsonr)", "Track @1bp\t(x)", "Track @1bp\r\n(x)", "learn\n [submission r9nT]", "learn [submission r9nT]",
   // case
   "ab", "Ab", "aB", "AB", "a1", "A1",
   // every symbol, accent and compatibility form kb/collation.py lists

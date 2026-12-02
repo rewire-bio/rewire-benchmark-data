@@ -8,7 +8,7 @@ levels for the characters listed below. Their orders were read from Node, and
 `kb/tests/fixtures/collation.mjs` writes the cases `kb/tests/test_collation.py`
 checks against.
 
-Handled: printable ASCII; the symbols in SYMBOLS; Latin letters with the accents in
+Handled: printable ASCII, tab, line feed, vertical tab, form feed and carriage return; the symbols in SYMBOLS; Latin letters with the accents in
 MARKS; ł, ø, æ and ß and their capitals; the Greek alphabet; Hangul; hiragana other
 than the small kana; the CJK Unified Ideographs block (4E00 to 9FFF, in the order
 of HAN_ORDER_FILE); the compatibility forms in COMPAT; and the zero-width characters
@@ -25,7 +25,7 @@ HAN_ORDER_FILE = Path(__file__).resolve().parent / "collation_han.txt"
 
 # Primary order of the symbols, from Node. Spaces and punctuation sort before digits,
 # digits before letters, Latin before Greek, Greek before Hangul, hiragana and Han.
-SYMBOLS = " _-‐–—,;:!¡?¿.。·'\"()[]{}§¶@*/\\&#%‰†‡•′`^°©®→↑↓∂∆∇∈∏∑+±÷×<=>¬|¦~−∗√∞∩∪∫≈≡≤≥⊂⊃⋆¢$£¥€"
+SYMBOLS = "\t\n\x0b\x0c\r _-‐–—,;:!¡?¿.。·'\"()[]{}§¶@*/\\&#%‰†‡•′`^°©®→↑↓∂∆∇∈∏∑+±÷×<=>¬|¦~−∗√∞∩∪∫≈≡≤≥⊂⊃⋆¢$£¥€"
 SYMBOL_RANK = {ch: i for i, ch in enumerate(SYMBOLS)}
 
 # Accents in ICU's secondary order, from Node.
