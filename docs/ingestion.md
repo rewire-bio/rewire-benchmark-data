@@ -51,7 +51,7 @@ Not yet automatic in this stage:
 - **Automated record promotion out of `needs_review` and release filtering.** Running automated source verification (`needs_review` to `source_checked` or `reproduced`) and excluding unreviewed promoted entities before cutting a release. Currently no automated tool clears `needs_review` on promoted records.
 
 > [!IMPORTANT]
-> Hard precondition before adding promoted batches to the main store: `publicRecords` in `scripts/omics/schema.ts` currently blocks only unverified `result` records (`status` not in `source_checked`, `reproduced`, `superseded`) and would still pass `needs_review` `configuration`, `protocol`, `dataset_subset`, and `evaluation` records into a release bundle until `publicRecords` is updated to gate all promoted `needs_review` records.
+> Precondition enforced before adding promoted batches to the main store: `publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py` now gate promoted `needs_review` records across releases, the knowledge graph, the serving database, boards, and discrepancy checks. A `needs_review` `evaluation` is public only if at least one of its results is public, and a `needs_review` `configuration`, `protocol`, or `dataset_subset` is public only if at least one public evaluation links to it.
 
 These downstream stages continue to follow [collection.md](collection.md) and [release.md](release.md).
 

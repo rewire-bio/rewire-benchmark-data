@@ -97,6 +97,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from queries import public_ids  # noqa: E402
 from search import squash  # noqa: E402
 
 SCHEMA_VERSION = 1
@@ -117,13 +118,30 @@ IGNORED_CONDITION_KEYS = frozenset({
 NOT_A_MODEL, ONE_STUDY, NOT_CONNECTED, TOO_FEW = "not a model record", "one study", "not compared with the main group", "no second model to rank"
 
 
-def read_use_cases(db, include_excluded=False):
+def db_public_ids(db):
+    """Public record IDs from kb/queries.py when the database carries record_source and link."""
+    has_sources = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'record_source'").fetchone()
+    has_links = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'link'").fetchone()
+    if not (has_sources and has_links):
+        return None
+    return public_ids(
+        db.execute("SELECT id, kind, NULL, status FROM record").fetchall(),
+        db.execute("SELECT record_id, source_id FROM record_source ORDER BY record_id, position").fetchall(),
+        db.execute("SELECT from_id, relation, to_id FROM link ORDER BY from_id, position").fetchall(),
+    )
+
+
+def read_use_cases(db, include_excluded=False, public=None):
     """Use-case ids, slugs, titles and board-group metadata from the database."""
     where = "" if include_excluded else "WHERE r.status != 'excluded' "
+    if not include_excluded and public is None:
+        public = db_public_ids(db)
     out = []
     for use_case_id, slug, title, extra in db.execute(
         f"SELECT u.id, u.slug, r.name, r.extra FROM use_case u JOIN record r ON r.id = u.id {where}ORDER BY u.slug"
     ).fetchall():
+        if not include_excluded and public is not None and use_case_id not in public:
+            continue
         attrs = json.loads(extra) if extra else {}
         out.append({
             "id": use_case_id,
@@ -206,7 +224,7 @@ def load_served_evaluations(path):
     return dict(served), artifact.get("release_id")
 
 GROUP_QUERY = """
-SELECT o.study_id, o.assessment_id, o.metric, o.unit, o.metric_qualifier, o.aggregation, o.scoring_conditions,
+SELECT o.id, o.evaluation_id, o.study_id, o.assessment_id, o.metric, o.unit, o.metric_qualifier, o.aggregation, o.scoring_conditions,
        (SELECT group_concat(to_id, ' ') FROM (SELECT to_id FROM link WHERE from_id = o.evaluation_id AND relation = 'data' ORDER BY to_id)) AS data,
        o.root_id, o.root_name, o.direction, o.value
 FROM link l JOIN observation_v o ON o.assessment_id = l.to_id
@@ -219,7 +237,7 @@ ORDER BY o.id
 """
 
 SERVED_QUERY = """
-SELECT o.id, o.study_id, o.assessment_id, o.metric, o.unit, o.metric_qualifier, o.aggregation, o.scoring_conditions,
+SELECT o.id, o.evaluation_id, o.study_id, o.assessment_id, o.metric, o.unit, o.metric_qualifier, o.aggregation, o.scoring_conditions,
        (SELECT group_concat(to_id, ' ') FROM (SELECT to_id FROM link WHERE from_id = o.evaluation_id AND relation = 'data' ORDER BY to_id)) AS data,
        o.root_id, o.root_name, o.direction, o.value
 FROM observation_v o
@@ -243,10 +261,12 @@ def condition_key(conditions):
     return "\x00" + json.dumps({k: v for k, v in value.items() if k not in IGNORED_CONDITION_KEYS}, sort_keys=True)
 
 
-def read_groups(db, use_case_id, served_evaluations=None):
+def read_groups(db, use_case_id, served_evaluations=None, public=None):
     """The use case's comparison groups as {(study, test key, direction): {root: best value}}, and the roots' records."""
     groups = collections.defaultdict(dict)
     records = {}
+    if public is None:
+        public = db_public_ids(db)
     if served_evaluations is None:
         rows = db.execute(GROUP_QUERY, (use_case_id,)).fetchall()
     else:
@@ -259,8 +279,10 @@ def read_groups(db, use_case_id, served_evaluations=None):
             query = SERVED_QUERY.format(placeholders=",".join("?" * len(chunk)))
             rows_with_id.extend(db.execute(query, chunk).fetchall())
         rows_with_id.sort(key=lambda row: row[0])
-        rows = [row[1:] for row in rows_with_id]
-    for study, assessment, metric, unit, qualifier, aggregation, conditions, data, root, name, direction, value in rows:
+        rows = rows_with_id
+    for oid, eid, study, assessment, metric, unit, qualifier, aggregation, conditions, data, root, name, direction, value in rows:
+        if public is not None and (oid not in public or eid not in public or assessment not in public or root not in public):
+            continue
         records[root] = {"name": name}
         key = (study, (assessment, metric, unit, qualifier, aggregation, condition_key(conditions), data), direction)
         best = groups[key].get(root)
@@ -528,8 +550,8 @@ def study_sources(db, study_ids):
     return out
 
 
-def board(db, use_case_id, slug, title, release_id, released_at, served_evaluations=None):
-    groups, records = read_groups(db, use_case_id, served_evaluations=served_evaluations)
+def board(db, use_case_id, slug, title, release_id, released_at, served_evaluations=None, public=None):
+    groups, records = read_groups(db, use_case_id, served_evaluations=served_evaluations, public=public)
     rows, left_out, counts = rank(groups, records)
     studies = {s for row in rows for s in row["studies"]} | {s for x in left_out for s in x["study_ids"]}
     return {
@@ -564,14 +586,15 @@ def main():
         print("No --use-cases given; using board.py's own judgement rule.")
     out = args.out or (f"public/omics/boards/{release_id}.json" if args.manifest else "kb/build/boards.json")
     db = sqlite3.connect(args.db)
-    use_cases = read_use_cases(db, include_excluded=served is None)
+    public = db_public_ids(db)
+    use_cases = read_use_cases(db, include_excluded=served is None, public=public)
     boards = []
     for u in use_cases:
         use_case_id, slug, title = u["id"], u["slug"], u["title"]
         if args.use_case and slug != args.use_case:
             continue
         uc_evals = None if served is None else served.get(use_case_id, set())
-        b = board(db, use_case_id, slug, title, release_id, released_at, served_evaluations=uc_evals)
+        b = board(db, use_case_id, slug, title, release_id, released_at, served_evaluations=uc_evals, public=public)
         boards.append(b)
         print(f"{slug}: {b['summary']}")
         if args.use_case:
