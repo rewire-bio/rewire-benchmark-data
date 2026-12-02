@@ -1,13 +1,16 @@
 /** End-to-end tests for kb/ingest.py using the TypeScript archive, layers, extract, and records tools. */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyObjects, readManifest } from "../scripts/archive/manifest";
 import { loadRecords } from "../scripts/omics/records";
+
+const execFileAsync = promisify(execFile);
 
 const roots: string[] = [];
 const servers: http.Server[] = [];
@@ -106,7 +109,8 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
     });
 
     const outGated = path.join(root, "kb/build/gated");
-    execFileSync("python3", ["kb/ingest.py", `${base}/gated`, "--root", root, "--out", outGated, "--date", "2026-12-02"], {
+    // Must be async so the in-process HTTP server can answer requests while Python runs.
+    await execFileAsync("python3", ["kb/ingest.py", `${base}/gated`, "--root", root, "--out", outGated, "--date", "2026-12-02"], {
       cwd: repoRoot,
     });
     const gatedReceipt = JSON.parse(fs.readFileSync(path.join(outGated, "ingest.json"), "utf8"));
@@ -115,7 +119,7 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
     expect(gatedReceipt.totals.candidate_cells).toBe(0);
 
     const outPdf = path.join(root, "kb/build/pdf");
-    execFileSync("python3", ["kb/ingest.py", `${base}/paper.pdf`, "--root", root, "--out", outPdf, "--date", "2026-12-02"], {
+    await execFileAsync("python3", ["kb/ingest.py", `${base}/paper.pdf`, "--root", root, "--out", outPdf, "--date", "2026-12-02"], {
       cwd: repoRoot,
     });
     const pdfReceipt = JSON.parse(fs.readFileSync(path.join(outPdf, "ingest.json"), "utf8"));
