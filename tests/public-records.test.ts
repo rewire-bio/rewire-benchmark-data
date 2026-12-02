@@ -1,0 +1,137 @@
+import { execFileSync } from "node:child_process";
+import { describe, expect, it } from "vitest";
+import { publicRecords, type RecordEntry } from "../scripts/omics/schema";
+import { currentRecords } from "../shared/omics/current";
+import { fixture } from "./fixtures/catalogue";
+
+function rec(
+  id: string,
+  kind: RecordEntry["kind"],
+  status: RecordEntry["status"],
+  links: RecordEntry["links"] = [],
+  source_ids: string[] = kind === "source" ? [] : ["src-1"],
+): RecordEntry {
+  return {
+    id,
+    kind,
+    name: id,
+    description: "Test record.",
+    status,
+    facets: { areas: ["genomics"] },
+    source_ids,
+    links,
+    attributes: {},
+  };
+}
+
+function promotedBatch(resultStatus: RecordEntry["status"] = "needs_review"): RecordEntry[] {
+  return [
+    rec("src-1", "source", "source_checked"),
+    rec("prot-1", "protocol", "needs_review"),
+    rec("sub-1", "dataset_subset", "needs_review", [{ relation: "used_in", target_id: "prot-1" }]),
+    rec("cfg-1", "configuration", "needs_review"),
+    rec("eval-1", "evaluation", "needs_review", [
+      { relation: "system", target_id: "cfg-1" },
+      { relation: "assessment", target_id: "prot-1" },
+      { relation: "data", target_id: "sub-1" },
+    ]),
+    rec("res-1", "result", resultStatus, [{ relation: "evaluation", target_id: "eval-1" }]),
+  ];
+}
+
+function pythonPublicIds(records: RecordEntry[]): string[] {
+  const payload = JSON.stringify({
+    rows: records.map((r) => [r.id, r.kind, r.name, r.status]),
+    sources: records.flatMap((r) => r.source_ids.map((s) => [r.id, s])),
+    links: records.flatMap((r) => r.links.map((l) => [r.id, l.relation, l.target_id])),
+  });
+  const out = execFileSync(
+    "python3",
+    [
+      "-c",
+      "import json, sys; sys.path.insert(0, 'kb'); from queries import public_ids; d = json.load(sys.stdin); print(json.dumps(sorted(public_ids(d['rows'], d['sources'], d['links']))))",
+    ],
+    { input: payload, encoding: "utf8" },
+  );
+  return JSON.parse(out) as string[];
+}
+
+describe("publicRecords", () => {
+  it("keeps a promoted-shaped needs_review batch out until a result is checked", () => {
+    expect(publicRecords(promotedBatch("needs_review")).map((r) => r.id)).toEqual(["src-1"]);
+    expect(publicRecords(promotedBatch("source_checked")).map((r) => r.id)).toEqual([
+      "src-1",
+      "prot-1",
+      "sub-1",
+      "cfg-1",
+      "eval-1",
+      "res-1",
+    ]);
+  });
+
+  it("handles disputed results, mixed results, and non-promoted kinds", () => {
+    expect(publicRecords(promotedBatch("disputed")).map((r) => r.id)).toEqual(["src-1"]);
+
+    const mixed = [
+      ...promotedBatch("needs_review"),
+      rec("res-2", "result", "source_checked", [{ relation: "evaluation", target_id: "eval-1" }]),
+    ];
+    expect(publicRecords(mixed).map((r) => r.id)).toEqual([
+      "src-1",
+      "prot-1",
+      "sub-1",
+      "cfg-1",
+      "eval-1",
+      "res-2",
+    ]);
+
+    const otherKinds = [
+      rec("src-1", "source", "source_checked"),
+      rec("mod-1", "model", "needs_review"),
+      rec("ds-1", "dataset", "needs_review"),
+      rec("base-1", "baseline", "needs_review", [{ relation: "implemented_by", target_id: "mod-1" }]),
+      rec("clm-1", "claim", "needs_review", [{ relation: "subject", target_id: "mod-1" }]),
+      rec("uc-1", "use_case", "needs_review"),
+    ];
+    expect(publicRecords(otherKinds).map((r) => r.id)).toEqual([
+      "src-1",
+      "mod-1",
+      "ds-1",
+      "base-1",
+      "clm-1",
+      "uc-1",
+    ]);
+  });
+
+  it("matches kb/queries.py public_ids on the fixture store", () => {
+    const baseFixture = currentRecords(fixture().records) as RecordEntry[];
+    const tsIds = publicRecords(baseFixture).map((r) => r.id).sort();
+    expect(tsIds).toEqual(pythonPublicIds(baseFixture));
+
+    const combined: RecordEntry[] = [
+      ...baseFixture,
+      ...promotedBatch("needs_review"),
+      rec("src-bad", "source", "disputed"),
+      rec("res-bad-src", "result", "source_checked", [{ relation: "evaluation", target_id: "eval-2" }], ["src-bad"]),
+      rec("eval-2", "evaluation", "needs_review", [
+        { relation: "system", target_id: "cfg-2" },
+        { relation: "assessment", target_id: "prot-2" },
+        { relation: "data", target_id: "sub-2" },
+      ]),
+      rec("cfg-2", "configuration", "needs_review"),
+      rec("prot-2", "protocol", "needs_review"),
+      rec("sub-2", "dataset_subset", "needs_review"),
+    ];
+    const combinedTsIds = publicRecords(combined).map((r) => r.id).sort();
+    expect(combinedTsIds).toEqual(pythonPublicIds(combined));
+    expect(combinedTsIds).not.toContain("eval-1");
+    expect(combinedTsIds).not.toContain("cfg-1");
+    expect(combinedTsIds).not.toContain("prot-1");
+    expect(combinedTsIds).not.toContain("sub-1");
+    expect(combinedTsIds).not.toContain("res-1");
+    expect(combinedTsIds).not.toContain("eval-2");
+    expect(combinedTsIds).not.toContain("cfg-2");
+    expect(combinedTsIds).not.toContain("prot-2");
+    expect(combinedTsIds).not.toContain("sub-2");
+  });
+});
