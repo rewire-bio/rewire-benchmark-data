@@ -121,17 +121,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run omics:release
       - run: python3 kb/migrate.py --check
       - run: python3 kb/curate.py
-      - run: |
-          release_id=$(node -p "require('./public/omics/manifest.json').release_id")
-          python3 kb/board.py --use-cases "public/omics/releases/$release_id/use-cases.json"
+      - run: python3 kb/board.py
       - name: Duplicate rules against the store
         run: python3 -m unittest discover -s kb/tests
       - name: Find discrepancies from the database
@@ -139,9 +131,9 @@ jobs:
           python3 kb/discrepancies.py --release unreleased --out kb/build/discrepancies.json
           python3 -c "import json; ids = [d['id'] for d in json.load(open('kb/build/discrepancies.json'))['discrepancies']]; assert len(ids) == len(set(ids)), 'duplicate discrepancy IDs'; print(len(ids), 'discrepancies')"
 
-  # Builds the release files from this commit (about a minute) and pages every use case at 20
-  # and 100 evaluations per page, so a change that would make a use case unservable fails here,
-  # before a release is cut from it.
+  # Builds the release files from this commit (about a minute), pages every use case at 20 and
+  # 100 evaluations per page, and builds and checks the served boards, so a change that would
+  # make a use case unservable or break the boards fails here before a release is cut from it.
   use-case-pages:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -154,6 +146,7 @@ jobs:
       - run: npm ci
       - run: npm run omics:release
       - run: npm run use-cases:check-pages
+      - run: npm run boards
 
   release:
     runs-on: ubuntu-latest

@@ -28,8 +28,11 @@ How a board is built
    (leaderboard imports) are compared without the keys that name the submission, the system's own
    configuration or the result's own counts (IGNORED_CONDITION_KEYS); otherwise every submission
    would fall in a group of its own.
-2. In a group a model's value is its best configuration. Results marked disputed, excluded or
-   superseded, results copied from another paper, and metrics with no stated direction are left out.
+2. In a group a model's value is its best configuration. With --use-cases, only results whose
+   status is source_checked or reproduced count (so needs_review, disputed, excluded and superseded
+   results are left out). Without --use-cases, results marked disputed, excluded or superseded are
+   left out. In both modes, results copied from another paper and metrics with no stated direction
+   are left out.
 3. Studies. A result's study can name several studies joined by " + " (its sources belong to more
    than one). Study names that share a part are one study, so one piece of work is counted once.
 4. Duplicates. Records whose names are the same once case, spaces and punctuation are ignored
@@ -114,12 +117,12 @@ IGNORED_CONDITION_KEYS = frozenset({
 NOT_A_MODEL, ONE_STUDY, NOT_CONNECTED, TOO_FEW = "not a model record", "one study", "not compared with the main group", "no second model to rank"
 
 
-def read_use_cases(db):
+def read_use_cases(db, include_excluded=False):
     """Use-case ids, slugs, titles and board-group metadata from the database."""
+    where = "" if include_excluded else "WHERE r.status != 'excluded' "
     out = []
     for use_case_id, slug, title, extra in db.execute(
-        "SELECT u.id, u.slug, r.name, r.extra FROM use_case u JOIN record r ON r.id = u.id "
-        "WHERE r.status != 'excluded' ORDER BY u.slug"
+        f"SELECT u.id, u.slug, r.name, r.extra FROM use_case u JOIN record r ON r.id = u.id {where}ORDER BY u.slug"
     ).fetchall():
         attrs = json.loads(extra) if extra else {}
         out.append({
@@ -139,17 +142,52 @@ def board_groups(boards, use_cases):
     slugs = {b["use_case"] for b in boards}
     grouped = collections.defaultdict(list)
     meta = {}
+    seen_groups = {}
     for u in use_cases:
         slug = u.get("slug")
-        gid, label, short = u.get("board_group"), u.get("board_group_label"), u.get("short_label")
-        if slug not in slugs or not gid or not label or not short:
+        gid = u.get("board_group")
+        label = u.get("board_group_label")
+        group_order = u.get("board_group_order")
+        board_order = u.get("board_order")
+        short = u.get("short_label")
+        has_board = slug in slugs
+        if has_board:
+            missing = []
+            if not gid:
+                missing.append("board_group")
+            if not label:
+                missing.append("board_group_label")
+            if group_order is None:
+                missing.append("board_group_order")
+            if board_order is None:
+                missing.append("board_order")
+            if not short:
+                missing.append("short_label")
+            if missing:
+                raise ValueError(f"Use case {slug!r} is missing board group attribute(s): {', '.join(missing)}")
+        if gid:
+            prev = seen_groups.get(gid)
+            if prev is None:
+                seen_groups[gid] = [label or None, group_order, slug]
+            else:
+                prev_label, prev_order, prev_slug = prev
+                if label and prev_label and label != prev_label:
+                    raise ValueError(
+                        f"Board group {gid!r} has conflicting labels: {prev_label!r} ({prev_slug}) vs {label!r} ({slug})"
+                    )
+                if group_order is not None and prev_order is not None and group_order != prev_order:
+                    raise ValueError(
+                        f"Board group {gid!r} has conflicting orders: {prev_order!r} ({prev_slug}) vs {group_order!r} ({slug})"
+                    )
+                if not prev_label and label:
+                    prev[0] = label
+                if prev_order is None and group_order is not None:
+                    prev[1] = group_order
+        if not has_board:
             continue
-        order = u.get("board_group_order")
         if gid not in meta:
-            meta[gid] = (order, label)
-        elif order is not None and (meta[gid][0] is None or order < meta[gid][0]):
-            meta[gid] = (order, meta[gid][1])
-        grouped[gid].append((u.get("board_order"), slug, short))
+            meta[gid] = (group_order, label)
+        grouped[gid].append((board_order, slug, short))
     groups = []
     for gid, (group_order, label) in sorted(meta.items(), key=lambda item: (item[1][0] is None, item[1][0] or 0, item[0])):
         items = sorted(grouped[gid], key=lambda x: (x[0] is None, x[0] or 0, x[1]))
@@ -526,7 +564,7 @@ def main():
         print("No --use-cases given; using board.py's own judgement rule.")
     out = args.out or (f"public/omics/boards/{release_id}.json" if args.manifest else "kb/build/boards.json")
     db = sqlite3.connect(args.db)
-    use_cases = read_use_cases(db)
+    use_cases = read_use_cases(db, include_excluded=served is None)
     boards = []
     for u in use_cases:
         use_case_id, slug, title = u["id"], u["slug"], u["title"]
