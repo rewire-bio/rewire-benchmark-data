@@ -21,9 +21,9 @@ docs/design/discrepancy-rules-v4.html):
                      margin. A group without such a reference is skipped.
 
 A comparison is two systems' values in one group of results from one study: same protocol,
-dataset, metric, unit, qualifier, split and direction. Each study uses one tested configuration
-per model for all its groups (the one with the most results), so a model's sizes or checkpoints
-are not mixed across metrics. Copied results (an rb:originalEvaluation link, or origin
+dataset, metric, unit, qualifier, split and direction. Each group uses one tested configuration
+per model (the one with the most results in that group), so one group does not mix
+configurations when a model has several on the same test. Copied results (an rb:originalEvaluation link, or origin
 paper_compilation) are left out, so a compilation never counts as a second study. Sources that
 share a result are one study, and so are sources with one DOI (a paper and its supplement),
 files from one GitHub repository, and sources joined by rb:companionOf (a paper's repository,
@@ -94,6 +94,30 @@ DISPUTED = concept("status", "disputed")
 # A model size in a configuration's name or attributes: 650M, 1.6B, 15 billion.
 SIZE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(k|m|b|t|thousand|million|billion|trillion)(?![a-z])", re.I)
 SIZE_UNITS = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9, "t": 1e12, "trillion": 1e12}
+CONTEXT_LENGTH_NUMBERS = frozenset({"1", "2", "4", "8", "16", "32", "131", "160", "450"})
+CONTEXT_LENGTH_AFTER = re.compile(r"^\s*(?:[-_,;()]|\s)*(?:bp|nt|tokens?|base|seqlen|long\s+sequence|sequence\s+length)\b", re.I)
+COUNT_WORDS_AFTER = re.compile(r"^\s*(?:[a-z0-9-]+\s+){0,4}(?:cells|transcriptomes|species|mammals)\b", re.I)
+
+
+def is_non_parameter_size(text: str, match: re.Match[str]) -> bool:
+    """Reject thousands or millions tokens that name context lengths, counts or identifiers rather than parameter counts."""
+    number, unit = match.group(1), match.group(2).lower()
+    before, after = text[:match.start()], text[match.end():]
+    if unit == "k" and after and (after[0].isdigit() or after[0] == "_"):
+        return True
+    if unit == "m" and re.search(r"phylop[-_\s]*$", before, re.I):
+        return True
+    if unit in ("m", "million") and COUNT_WORDS_AFTER.match(after):
+        return True
+    if unit in ("k", "m"):
+        if re.search(r"seqlen[-_\s]*$", before, re.I) or CONTEXT_LENGTH_AFTER.match(after):
+            return True
+        # Distinguish sequence-window tags on DNA/RNA models from genuine K/M parameter counts (such as HyenaDNA-436K or ViroHyena-1M).
+        if unit == "k" and number in CONTEXT_LENGTH_NUMBERS and re.search(r"\b(?:hyena(?:dna)?|caduceus|evo[- ]*1(?:\.\d+)?|lamar)\b", text, re.I):
+            return True
+        if unit == "m" and number == "1" and re.search(r"\bhyenadna\b", text, re.I):
+            return True
+    return False
 # A finding a reviewer is working on stays on the public list whatever its scope.
 PUBLIC_STATES = ("investigating", "reported-upstream", "awaiting-correction", "confirmed-error")
 REVIEW_FIELD = "discrepancy_review"
@@ -461,8 +485,10 @@ class Index:
             return None
         for prop in (RDFS.label, RB.modelVersion, RB.checkpoint, RB.reportedName):
             for value in self.g.objects(system, prop):
-                if match := SIZE.search(str(value)):
-                    return float(match.group(1)) * SIZE_UNITS[match.group(2).lower()]
+                text = str(value)
+                for match in SIZE.finditer(text):
+                    if not is_non_parameter_size(text, match):
+                        return float(match.group(1)) * SIZE_UNITS[match.group(2).lower()]
         return None
 
     def direction(self, result: URIRef) -> bool | None:
@@ -474,11 +500,9 @@ class Index:
 
 
 def comparisons(index: Index) -> list[Comparison]:
-    """Every pair of systems in every group of one study's results. Each study uses one tested
-    system per resolved model for all of its groups (issue #206): the one with the most results in
-    that study, then the larger model size, then the IRI. Taking the best value per group would mix
-    a model's sizes or checkpoints, a different one per metric. A combined system is never compared
-    with one of its own members (issue #204)."""
+    """Every pair of systems in every group of one study's results. Each group uses one tested
+    system per resolved model: the one with the most results in that group, then the larger model
+    size, then the IRI. A combined system is never compared with one of its own members (issue #204)."""
     g = index.g
     rows = []
     for result in g.subjects(RDF.type, RB.Result):
@@ -512,14 +536,14 @@ def comparisons(index: Index) -> list[Comparison]:
 
     counts: dict[tuple, Counter] = defaultdict(Counter)
     for key, system, tested, *_ in rows:
-        counts[(key[0], system)][tested] += 1
+        counts[(key, system)][tested] += 1
     chosen = {
-        study_system: min(tested, key=lambda t: (-tested[t], -(index.size(t) or 0), str(t)))
-        for study_system, tested in counts.items()
+        group_system: min(tested, key=lambda t: (-tested[t], -(index.size(t) or 0), str(t)))
+        for group_system, tested in counts.items()
     }
     groups: dict[tuple, dict[URIRef, list]] = defaultdict(lambda: defaultdict(list))
     for key, system, tested, number, result, reviewed in rows:
-        if chosen[(key[0], system)] == tested:
+        if chosen[(key, system)] == tested:
             groups[key][system].append((number, result, reviewed))
 
     found = []
@@ -535,7 +559,7 @@ def comparisons(index: Index) -> list[Comparison]:
                     (va, ra, rev_a), (vb, rb_, rev_b) = best[a], best[b]
                     found.append(Comparison(study, protocol, metric, a, b, va, vb, higher, ra, rb_, rev_a and rev_b,
                                             dataset, unit, qualifier, split, aggregation, conditions,
-                                            chosen[(study, a)], chosen[(study, b)]))
+                                            chosen[(key, a)], chosen[(key, b)]))
     return found
 
 

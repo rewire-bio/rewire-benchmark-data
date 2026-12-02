@@ -1002,15 +1002,32 @@ class RulesV4Test(unittest.TestCase):
         self.assertEqual(index.members(ID.union1), {ID.modelA, ID.modelB})
 
     def test_one_configuration_per_study(self) -> None:
-        # Study 3 tested B as a 650M configuration on 4 subsets and a 15B one on 1 extra subset.
+        # Study 3 tested B as a 650M configuration on 4 subsets of protocol and a 15B one on 1 subset of protocol2.
+        # Under per-test selection, each task keeps its own configuration instead of dropping protocol2.
         graph = pairs([(ID.study1, True, 3, ID.protocol, ID.modelB), (ID.study2, True, 3, ID.protocol, ID.modelB),
                        (ID.study3, False, 4, ID.protocol, ID["b-650M"]), (ID.study3, True, 1, ID.protocol2, ID["b-15B"])])
         for node in (ID["b-650M"], ID["b-15B"]):
             record(graph, node, RB.Configuration, configurationOf=ID.modelB)
         [found] = [d for d in self.derive(graph) if d["rule"] == "ordering-reversal"]
         [outlier] = [s for s in found["studies"] if s["role"] == "outlier"]
-        self.assertEqual((outlier["configurations"]["modelB"], outlier["comparisons_total"], outlier["verdict"]),
-                         ("b-650M", 4, "modelB"))
+        self.assertEqual((outlier["comparisons_total"], outlier["higher"], outlier["verdict"]),
+                         (5, {"modelA": 1, "modelB": 4}, "modelB"))
+        by_protocol = {c.protocol: c.config_b for c in contradictions.comparisons(
+            contradictions.Index(graph, build.infer(graph, self.ontology), self.ontology)
+        ) if c.study == ID.study3}
+        self.assertEqual(by_protocol, {ID.protocol: ID["b-650M"], ID.protocol2: ID["b-15B"]})
+
+    def test_context_length_does_not_win_tie_break(self) -> None:
+        graph = pairs([(ID.study1, False, 1, ID.protocol, ID["cfg-z-context"]),
+                       (ID.study1, True, 1, ID.protocol, ID["cfg-a-plain"])])
+        record(graph, ID["cfg-a-plain"], RB.Configuration, configurationOf=ID.modelB)
+        record(graph, ID["cfg-z-context"], RB.Configuration, configurationOf=ID.modelB)
+        graph.set((ID["cfg-a-plain"], RDFS.label, Literal("HyenaDNA")))
+        graph.set((ID["cfg-z-context"], RDFS.label, Literal("HyenaDNA-450K, long sequence")))
+        index = contradictions.Index(graph, set(), self.ontology)
+        self.assertIsNone(index.size(ID["cfg-z-context"]))
+        [comp] = contradictions.comparisons(index)
+        self.assertEqual(comp.config_b, ID["cfg-a-plain"])
 
     def test_companions_are_one_study(self) -> None:
         graph = disagreement()
