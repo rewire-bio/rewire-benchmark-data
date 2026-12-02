@@ -205,7 +205,7 @@ describe("problems by record", () => {
     let layerSha = "";
     const tree = layerOf(rawBytes, { mediaType: "text/html" });
     for (const { node } of walk(tree)) {
-      if (node.layer && !node.grid) {
+      if (node.layer) {
         layerText = node.layer.bytes.toString("utf8");
         layerSha = node.layer.output_sha256;
         break;

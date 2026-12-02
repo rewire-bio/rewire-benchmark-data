@@ -113,7 +113,7 @@ for (const spec of specs) {
   let gridBytes = Buffer.alloc(0);
   let gridSha = "";
   for (const { node } of walk(tree)) {
-    if (node.layer && !node.grid && textBytes.length === 0) {
+    if (node.layer && textBytes.length === 0) {
       textBytes = node.layer.bytes;
       textSha = node.layer.output_sha256;
     }
