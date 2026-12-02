@@ -24,11 +24,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { adoptFile, cacheRoot, hasObject } from "./objects";
+import { adoptFile, cacheRoot, hasObject, putObject, sha256 as sha256Bytes } from "./objects";
 import { readManifest, upsertRow } from "./manifest";
 import { appendReceipt, latestBySource, readReceipts } from "./receipts";
 import { routeChain, type RouteInput } from "./routes";
-import { groupByUrl, readWorkList, type WorkItem } from "../../shared/archive/worklist";
+import { groupByUrl, readWorkList, sourceClassOf, type WorkItem } from "../../shared/archive/worklist";
 import { checkArtifact, type ArtifactCheck } from "../../shared/archive/artifact";
 import { hasPdftotext } from "../../shared/archive/layers/pdf";
 import {
@@ -105,6 +105,8 @@ export interface FetchOptions {
   hostBackoffLimit?: number;
   /** Stop after this many URL groups. Used for a pilot, not the full run. */
   limit?: number;
+  /** Restrict to these source IDs when set. */
+  sources?: string[];
   /** Try sources whose latest receipt is a failure again. */
   retryFailed?: boolean;
   /** Fetch as usual and write nothing: no object, no manifest row, no
@@ -374,8 +376,11 @@ export function removedSources(root: string): Set<string> {
 export function planRun(
   root: string,
   retryFailed: boolean,
+  sourceFilter?: string[],
 ): { todo: WorkItem[]; heldSources: number; failedSources: number; notArtifactSources: number; removedSources: number; items: WorkItem[] } {
-  const { items } = readWorkList(root);
+  const allowed = sourceFilter && sourceFilter.length ? new Set(sourceFilter) : null;
+  const all = readWorkList(root);
+  const items = allowed ? all.items.filter((item) => allowed.has(item.source_id)) : all.items;
   const latest = latestBySource(readReceipts(root));
   const removed = removedSources(root);
   const todo: WorkItem[] = [];
@@ -611,7 +616,7 @@ export async function runFetch(options: FetchOptions = {}): Promise<FetchSummary
   // cache depends on it, because an object lands by rename.
   fs.rmSync(path.join(cacheRoot(root), "incoming"), { recursive: true, force: true });
 
-  const plan = planRun(root, options.retryFailed ?? false);
+  const plan = planRun(root, options.retryFailed ?? false, options.sources);
   const { todo, heldSources, failedSources, notArtifactSources } = plan;
   const groups = [...groupByUrl(todo).values()];
   const planned = options.limit ? groups.slice(0, options.limit) : groups;
@@ -680,4 +685,228 @@ export async function runFetch(options: FetchOptions = {}): Promise<FetchSummary
 
   summary.hosts_stopped = [...fetcher.stoppedHosts].sort();
   return summary;
+}
+
+export interface FetchUrlOptions {
+  root?: string;
+  route?: Route;
+  url?: string;
+  doi?: string | null;
+  hasDoi?: boolean;
+  delayMs?: number;
+  maxBytes?: number;
+  requestTimeoutMs?: number;
+  pdftotext?: boolean;
+}
+
+export interface FetchUrlResult {
+  outcome: Outcome;
+  reason: Reason | null;
+  route: Route;
+  requested_url: string;
+  final_url: string | null;
+  http_status: number | null;
+  content_type: string | null;
+  bytes: number | null;
+  sha256: string | null;
+  media_type: string | null;
+  layer_class: string | null;
+  characters: number | null;
+  signals: string[];
+  temp_file: string | null;
+}
+
+/** Fetch a single URL or DOI route using the archive fetcher and artifact check without writing to the store. */
+export async function fetchUrlOnce(options: FetchUrlOptions): Promise<FetchUrlResult> {
+  const root = options.root ?? ".";
+  const route = options.route ?? "direct";
+  const step = routeChain.find((entry) => entry.route === route);
+  if (!step) throw new Error(`Unknown archive route: ${route}`);
+  const fetcher = new Fetcher({
+    root,
+    delayMs: options.delayMs ?? 2000,
+    maxBytes: options.maxBytes ?? 64 * 1024 * 1024,
+    requestTimeoutMs: options.requestTimeoutMs ?? 120_000,
+    hostBackoffLimit: 3,
+  });
+  const fallbackReq = options.url || (options.doi ? `https://doi.org/${options.doi}` : "");
+  const resolved = await step.resolve({
+    url: options.url ?? "",
+    doi: options.doi ?? null,
+    getJson: fetcher.getJson,
+  });
+  if (!resolved.url) {
+    return {
+      outcome: "failed",
+      reason: resolved.reason,
+      route,
+      requested_url: fallbackReq,
+      final_url: null,
+      http_status: null,
+      content_type: null,
+      bytes: null,
+      sha256: null,
+      media_type: null,
+      layer_class: null,
+      characters: null,
+      signals: [],
+      temp_file: null,
+    };
+  }
+  const downloaded = await fetcher.download(resolved.url);
+  if ("error" in downloaded) {
+    return {
+      outcome: "failed",
+      reason: downloaded.error,
+      route,
+      requested_url: resolved.url,
+      final_url: null,
+      http_status: downloaded.status,
+      content_type: null,
+      bytes: null,
+      sha256: null,
+      media_type: null,
+      layer_class: null,
+      characters: null,
+      signals: [],
+      temp_file: null,
+    };
+  }
+  const mediaType = mediaTypeOf(downloaded.content_type);
+  const check = checkArtifact({
+    bytes: fs.readFileSync(downloaded.file),
+    mediaType,
+    finalUrl: downloaded.final_url,
+    requestedUrl: resolved.url,
+    hasDoi: options.hasDoi ?? Boolean(options.doi),
+    pdftotext: options.pdftotext ?? hasPdftotext(),
+  });
+  return {
+    outcome: check.terminal ? "stored" : "not_artifact",
+    reason: check.reason,
+    route,
+    requested_url: resolved.url,
+    final_url: downloaded.final_url,
+    http_status: downloaded.status,
+    content_type: downloaded.content_type,
+    bytes: downloaded.bytes,
+    sha256: downloaded.sha256,
+    media_type: mediaType,
+    layer_class: check.layerClass,
+    characters: check.characters,
+    signals: check.signals,
+    temp_file: downloaded.file,
+  };
+}
+
+export interface AdoptOptions {
+  root?: string;
+  file: string;
+  sourceId: string;
+  origin: string;
+  requestedUrl?: string | null;
+  mediaType?: string;
+  classify?: LicenceClassifier;
+  removeSource?: boolean;
+  receipt?: {
+    httpStatus: number | null;
+    contentType: string | null;
+    route: Route;
+    outcome: Exclude<Outcome, "failed">;
+    reason: Reason | null;
+  };
+}
+
+/** Store a file on disk in the archive cache and manifest, optionally appending a fetch receipt. */
+export async function adoptFileRecord(options: AdoptOptions): Promise<{
+  sha256: string;
+  bytes: number;
+  media_type: string;
+  written: boolean;
+  manifest_added: boolean;
+  manifest_changed: boolean;
+  archive_tier: string;
+  visibility: string;
+}> {
+  const root = options.root ?? ".";
+  const raw = fs.readFileSync(options.file);
+  const digest = sha256Bytes(raw);
+  const mediaType = mediaTypeOf(options.mediaType ?? options.receipt?.contentType);
+  const written = options.removeSource
+    ? adoptFile(options.file, digest, root).written
+    : putObject(raw, root).written;
+  const classified = options.classify?.({
+    sourceIds: [options.sourceId],
+    url: options.origin,
+    mediaType,
+  });
+  const tier = classified?.archive_tier ?? defaultArchiveTier;
+  const now = utcNow();
+  const upsert = await upsertRow(
+    {
+      sha256: digest,
+      bytes: raw.length,
+      media_type: mediaType,
+      layer: "exact-bytes",
+      origin: options.origin,
+      requested_url: options.requestedUrl && options.requestedUrl !== options.origin ? options.requestedUrl : null,
+      first_seen_at: now,
+      store: "local-cache",
+      mirrors: [],
+      visibility: visibilityOf(tier),
+      archive_tier: tier,
+      observed_licence: classified?.observed_licence ?? null,
+      exposure: classified?.exposure ?? "policy",
+      derived_from: null,
+      derivation: null,
+      previous_path: null,
+      source_ids: [options.sourceId],
+    },
+    root,
+  );
+  if (options.receipt && (written || upsert.changed)) {
+    let host = "";
+    try {
+      host = new URL(options.requestedUrl || options.origin).host;
+    } catch {
+      host = "";
+    }
+    const cls = sourceClassOf(host);
+    appendReceipt(
+      {
+        schema_version: 1,
+        source_id: options.sourceId,
+        requested_url: options.requestedUrl || options.origin,
+        final_url: options.origin,
+        http_status: options.receipt.httpStatus,
+        fetched_at: now,
+        content_type: options.receipt.contentType,
+        bytes: raw.length,
+        sha256: digest,
+        route: options.receipt.route,
+        routes_tried: [
+          {
+            route: options.receipt.route,
+            url: options.requestedUrl || options.origin,
+            status: options.receipt.httpStatus,
+            reason: options.receipt.reason,
+          },
+        ],
+        outcome: options.receipt.outcome,
+        reason: options.receipt.reason,
+        source_class: cls,
+      },
+      root,
+    );
+  }
+  return {
+    sha256: digest,
+    bytes: raw.length,
+    media_type: mediaType,
+    written,
+    manifest_added: upsert.added,
+    manifest_changed: upsert.changed,
+    archive_tier: tier,
+    visibility: visibilityOf(tier),
+  };
 }

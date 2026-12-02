@@ -25,6 +25,7 @@ import {
   layerText,
   layersForObject,
   layersForSource,
+  layersOfObject,
   readRegistry,
   readUnsupported,
   registryPath,
@@ -34,6 +35,7 @@ import {
   unsupportedPath,
   writeRegistry,
   writeUnsupported,
+  type BuildProblem,
   type CoverageResult,
   type LayerRecord,
   type ReceiptFact,
@@ -202,17 +204,93 @@ function printThresholds(): number {
   return 0;
 }
 
+function updateObjects(root: string, argv: string[]): number {
+  let effectiveRoot = root;
+  let json = false;
+  const keys: string[] = [];
+  for (let at = 0; at < argv.length; at += 1) {
+    const arg = argv[at];
+    if (arg === "--root") effectiveRoot = argv[++at] ?? effectiveRoot;
+    else if (arg === "--object") keys.push(argv[++at] ?? "");
+    else if (arg === "--json") json = true;
+    else throw new Error(`Unknown option ${arg} for update`);
+  }
+  const uniqueKeys = [...new Set(keys.filter(Boolean))];
+  if (!uniqueKeys.length) throw new Error("update requires at least one --object <sha256>");
+  const manifest = readManifest(effectiveRoot);
+  let records: LayerRecord[] = readRegistry(effectiveRoot);
+  let unsupported: BuildProblem[] = readUnsupported(effectiveRoot);
+  const addedLayers: LayerRecord[] = [];
+  const addedUnsupported: BuildProblem[] = [];
+  const unreadable: BuildProblem[] = [];
+
+  for (const key of uniqueKeys) {
+    const row = manifest.get(key);
+    if (!row) throw new Error(`Object ${key} is not in the manifest`);
+    const existingRecords = records.filter((r) => r.object_sha256 === key);
+    const existingUnsupported = unsupported.filter((u) => u.object_sha256 === key);
+    const sortedSources = [...row.source_ids].sort();
+    if (existingRecords.length || existingUnsupported.length) {
+      records = records.map((r) =>
+        r.object_sha256 === key ? { ...r, source_ids: sortedSources, store: row.store, visibility: row.visibility } : r,
+      );
+      continue;
+    }
+    if (!hasObject(key, effectiveRoot)) {
+      unreadable.push({ object_sha256: key, container_path: null, reason: "the bytes are not in the object cache" });
+      continue;
+    }
+    const built = layersOfObject(row, readObject(key, effectiveRoot));
+    records = [...records, ...built.records];
+    unsupported = [...unsupported, ...built.unsupported];
+    addedLayers.push(...built.records);
+    addedUnsupported.push(...built.unsupported);
+    unreadable.push(...built.unreadable);
+  }
+
+  const nextRegistryText = serialiseRegistry(records);
+  const regPath = registryPath(effectiveRoot);
+  const prevRegistryText = fs.existsSync(regPath) ? fs.readFileSync(regPath, "utf8") : "";
+  if (nextRegistryText !== prevRegistryText) writeRegistry(records, effectiveRoot);
+
+  const nextUnsupportedText = serialiseUnsupported(unsupported);
+  const unsupPath = unsupportedPath(effectiveRoot);
+  const prevUnsupportedText = fs.existsSync(unsupPath) ? fs.readFileSync(unsupPath, "utf8") : "";
+  if (nextUnsupportedText !== prevUnsupportedText) writeUnsupported(unsupported, effectiveRoot);
+
+  if (json) {
+    console.log(
+      JSON.stringify(
+        {
+          objects: uniqueKeys,
+          registry_changed: nextRegistryText !== prevRegistryText,
+          unsupported_changed: nextUnsupportedText !== prevUnsupportedText,
+          added_layers: addedLayers.length,
+          added_unsupported: addedUnsupported.length,
+          unreadable,
+        },
+        null,
+        2,
+      ),
+    );
+  } else {
+    console.log(`updated ${uniqueKeys.length} object(s): +${addedLayers.length} layers, +${addedUnsupported.length} unsupported`);
+  }
+  return unreadable.length ? 1 : 0;
+}
+
 function main(argv: string[]): number {
   const root = process.cwd();
   const [command, ...rest] = argv;
   if (command === "build") return build(root);
   if (command === "check") return check(root);
+  if (command === "update") return updateObjects(root, rest);
   if (command === "coverage") return coverageTable(root);
   if (command === "surface") return surface(root);
   if (command === "thresholds") return printThresholds();
   if (command === "show" && rest[0]) return show(root, rest[0]);
   console.error(
-    "usage: npm run layers -- build | check | coverage | surface | thresholds\n       npm run layers -- show <source id or object sha256>",
+    "usage: npm run layers -- build | check | update --object <sha256> | coverage | surface | thresholds\n       npm run layers -- show <source id or object sha256>",
   );
   return 2;
 }

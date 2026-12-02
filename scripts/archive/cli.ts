@@ -34,13 +34,14 @@ import { parseArgs } from "node:util";
 import { readManifest, verifyObjects } from "./manifest";
 import { cacheContents, hasObject } from "./objects";
 import { latestBySource, readReceipts } from "./receipts";
-import { runFetch } from "./fetch";
+import { adoptFileRecord, fetchUrlOnce, runFetch } from "./fetch";
 import { uploadObjects } from "./upload";
 import { pullObjects } from "./pull";
 import { publishObjects } from "./publish";
 import { reclassifyObjects } from "./reclassify";
 import { readWorkList, summarise } from "../../shared/archive/worklist";
-import { licenceClassifier } from "../licence/map";
+import { type Outcome, type Reason, type Route } from "../../shared/archive/schema";
+import { licenceClassifier, licenceMapPath } from "../licence/map";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -56,6 +57,21 @@ const { values, positionals } = parseArgs({
     key: { type: "string", multiple: true },
     "sources-from": { type: "string" },
     from: { type: "string" },
+    url: { type: "string" },
+    doi: { type: "string" },
+    route: { type: "string" },
+    "has-doi": { type: "boolean" },
+    file: { type: "string" },
+    "source-id": { type: "string" },
+    origin: { type: "string" },
+    "requested-url": { type: "string" },
+    "media-type": { type: "string" },
+    "http-status": { type: "string" },
+    "content-type": { type: "string" },
+    outcome: { type: "string" },
+    reason: { type: "string" },
+    receipt: { type: "boolean" },
+    "remove-source": { type: "boolean" },
     "dry-run": { type: "boolean" },
     "no-mark": { type: "boolean" },
     json: { type: "boolean" },
@@ -93,6 +109,8 @@ function worklist(): void {
   if (rest > 0) print(`  ${String(rest).padStart(5)}  further hosts`);
 }
 
+const safeClassify = () => (fs.existsSync(licenceMapPath(root)) ? licenceClassifier(root) : undefined);
+
 async function fetchCommand(): Promise<void> {
   const summary = await runFetch({
     root,
@@ -101,15 +119,62 @@ async function fetchCommand(): Promise<void> {
     maxBytes: number("max-bytes"),
     requestTimeoutMs: number("timeout-ms"),
     limit: number("limit"),
+    sources: values.source,
     retryFailed: values["retry-failed"] ?? false,
     dryRun: values["dry-run"] ?? false,
     // The licence map decides the tier a new object is recorded at. Without
     // it every row would land at the private default, which is safe but says
     // nothing. A licence never decides whether the bytes are fetched.
-    classify: licenceClassifier(root),
+    classify: safeClassify(),
     log: values.quiet ? undefined : (line) => console.error(line),
   });
   print(summary);
+}
+
+async function fetchUrlCommand(): Promise<number> {
+  const route = (values.route ?? "direct") as Route;
+  const result = await fetchUrlOnce({
+    root,
+    route,
+    url: values.url,
+    doi: values.doi ?? null,
+    hasDoi: values["has-doi"],
+    delayMs: number("delay-ms"),
+    maxBytes: number("max-bytes"),
+    requestTimeoutMs: number("timeout-ms"),
+  });
+  print(result);
+  return 0;
+}
+
+async function adoptCommand(): Promise<number> {
+  if (!values.file || !values["source-id"] || !values.origin) {
+    throw new Error("adopt requires --file, --source-id, and --origin");
+  }
+  const outcome = (values.outcome ?? "stored") as Exclude<Outcome, "failed">;
+  const statusRaw = values["http-status"];
+  const httpStatus = statusRaw !== undefined ? Number(statusRaw) : null;
+  const result = await adoptFileRecord({
+    root,
+    file: values.file,
+    sourceId: values["source-id"],
+    origin: values.origin,
+    requestedUrl: values["requested-url"] ?? null,
+    mediaType: values["media-type"],
+    classify: safeClassify(),
+    removeSource: values["remove-source"] ?? false,
+    receipt: values.receipt
+      ? {
+          httpStatus: httpStatus !== null && Number.isFinite(httpStatus) ? httpStatus : null,
+          contentType: values["content-type"] ?? null,
+          route: (values.route ?? "direct") as Route,
+          outcome,
+          reason: (values.reason as Reason | undefined) ?? null,
+        }
+      : undefined,
+  });
+  print(result);
+  return 0;
 }
 
 /** The whole check lives in ./manifest as verifyObjects(), so a test can call
@@ -315,6 +380,10 @@ async function main(): Promise<number> {
     case "fetch":
       await fetchCommand();
       return 0;
+    case "fetch-url":
+      return await fetchUrlCommand();
+    case "adopt":
+      return await adoptCommand();
     case "verify": {
       const result = verify();
       print(result);

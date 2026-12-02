@@ -398,9 +398,19 @@ function writeCheckedAgainstShapes(ids: () => string[], write: () => void, what:
 }
 
 if (process.argv[1]?.endsWith("records.ts")) {
-  const [command, ...args] = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const command = rawArgs[0];
+  let root = ".";
+  const args: string[] = [];
+  for (let at = 1; at < rawArgs.length; at += 1) {
+    if (rawArgs[at] === "--root" && at + 1 < rawArgs.length) {
+      root = rawArgs[++at];
+    } else {
+      args.push(rawArgs[at]);
+    }
+  }
   const usage = "Usage: npm run records -- check | descriptions [--json] | add <batch.jsonl> <batch-dir> | change <review-path> <batch-dir> <id>... | change <review-path> <batch-dir> --changes <changes.jsonl> | reshard";
-  if (command === "check") console.log(`${loadRecords().length} records match their provenance.`);
+  if (command === "check") console.log(`${loadRecords(root).length} records match their provenance.`);
   else if (command === "descriptions") {
     // Every description the check rejects, with counts by kind and rule (issue #88).
     const problems = descriptionProblems(recordFiles().flatMap((file) => readJsonl(file)) as RecordEntry[]);
@@ -416,11 +426,15 @@ if (process.argv[1]?.endsWith("records.ts")) {
   }
   else if (command === "add" && args.length === 2) {
     let result: AddBatchResult = { added: 0, skipped: 0, addedIds: [] };
-    writeCheckedAgainstShapes(
-      () => result.addedIds,
-      () => { result = addBatchDetailed(args[0], args[1]); },
-      "The batch",
-    );
+    if (root === ".") {
+      writeCheckedAgainstShapes(
+        () => result.addedIds,
+        () => { result = addBatchDetailed(args[0], args[1], root); },
+        "The batch",
+      );
+    } else {
+      result = addBatchDetailed(args[0], args[1], root);
+    }
     console.log(
       result.skipped
         ? `Added ${result.added} records; skipped ${result.skipped} already present.`

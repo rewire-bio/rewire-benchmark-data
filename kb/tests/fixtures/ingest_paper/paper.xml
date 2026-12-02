@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE article PUBLIC "-//NLM//DTD JATS (Z39.96) Journal Archiving and Interchange DTD v1.3 20210610//EN" "JATS-archivearticle1-3.dtd">
+<article article-type="research-article">
+  <front>
+    <journal-meta>
+      <journal-title-group>
+        <journal-title>Synthetic Benchmark Journal</journal-title>
+      </journal-title-group>
+    </journal-meta>
+    <article-meta>
+      <article-id pub-id-type="doi">10.9999/rewire.fixture.ingest.1</article-id>
+      <article-id pub-id-type="pmcid">PMC9999999</article-id>
+      <title-group>
+        <article-title>Synthetic benchmark evaluation of genomic sequence models</article-title>
+      </title-group>
+      <abstract>
+        <p>We evaluate synthetic genomic foundation models on two held-out regulatory sequence tasks to provide a self-contained test fixture for deterministic table extraction and archival provenance tracking. All model names, dataset splits, and numerical metrics reported in this synthetic manuscript are fabricated strictly for software verification.</p>
+      </abstract>
+    </article-meta>
+  </front>
+  <body>
+    <sec id="sec-intro">
+      <title>Introduction</title>
+      <p>Reproducible extraction of benchmark metrics from structured scientific tables requires unambiguous headers, explicit row labels, and stable byte-level archival of primary XML documents. This synthetic article contains two benchmark result tables across distinct sequence modeling tasks. No real biological measurements or published studies are represented here.</p>
+      <p>To verify that layer generation thresholds and sanity checks handle realistic article lengths without falling below minimum character counts, we include full descriptive paragraphs for both experimental protocols, dataset construction, and evaluation criteria.</p>
+    </sec>
+    <sec id="sec-results">
+      <title>Results</title>
+      <p>Table 1 summarizes binary classification performance on the synthetic enhancer activity split across three sequence models. Table 2 reports rank correlation and calibration scores on the synthetic promoter expression regression task.</p>
+      <table-wrap id="tab1">
+        <label>Table 1</label>
+        <caption>
+          <p>Classification performance on synthetic enhancer held-out sequences.</p>
+        </caption>
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>AUROC</th>
+              <th>AUPRC</th>
+              <th>Accuracy</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>SynthDNA-Base</td>
+              <td>0.912</td>
+              <td>0.874</td>
+              <td>86.4%</td>
+              <td>zero-shot</td>
+            </tr>
+            <tr>
+              <td>SynthDNA-Large</td>
+              <td>0.938 ± 0.011</td>
+              <td>0.901</td>
+              <td>89.2%</td>
+              <td>fine-tuned</td>
+            </tr>
+            <tr>
+              <td>LinearKmer-Ref</td>
+              <td>0.741</td>
+              <td>-</td>
+              <td>71.0%</td>
+              <td></td>
+            </tr>
+          </tbody>
+        </table>
+      </table-wrap>
+      <table-wrap id="tab2">
+        <label>Table 2</label>
+        <caption>
+          <p>Regression correlation on synthetic promoter activity measurements.</p>
+        </caption>
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Spearman</th>
+              <th>Pearson</th>
+              <th>RMSE</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>SynthDNA-Base</td>
+              <td>0.642</td>
+              <td>0.658</td>
+              <td>0.415</td>
+            </tr>
+            <tr>
+              <td>SynthDNA-Large</td>
+              <td>0.719</td>
+              <td>0.734 ± 0.018</td>
+              <td>0.362</td>
+            </tr>
+          </tbody>
+        </table>
+      </table-wrap>
+    </sec>
+  </body>
+</article>

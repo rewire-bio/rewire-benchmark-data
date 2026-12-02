@@ -1,0 +1,272 @@
+name: Paper ingestion
+# Archives one submitted paper, builds its text layers, and runs the deterministic table reader.
+# Triggered when an issue is labelled `paper`, when a file is pushed under `inbox/`, on pull
+# requests touching the ingestion files, or via manual dispatch.
+#
+# Opens no pull request and writes no result records. In live mode it commits only source records,
+# provenance entries, archive manifest rows, fetch receipts, and layer registry additions through
+# the existing store and archive tools.
+
+on:
+  issues:
+    types: [labeled]
+  push:
+    branches: [main]
+    paths:
+      - "inbox/**"
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number (ignored in dry-run, which reads kb/tests/fixtures/ingest_paper)
+        default: ""
+      input:
+        description: DOI, PMCID, URL, or repository path (for manual dispatch without an issue)
+        default: ""
+      mode:
+        description: "dry-run: fixture, no network or GitHub writes. report-only: real run, uploads receipt without committing. live: commits source records and archive manifest rows."
+        type: choice
+        options: [dry-run, report-only, live]
+        default: dry-run
+  pull_request:
+    paths:
+      - kb/ingest.py
+      - kb/identity.py
+      - kb/tools/ingest_twice.py
+      - kb/tools/ingest_issue.py
+      - kb/tests/fixtures/ingest_paper/**
+      - inbox/**
+      - .github/workflows/ingest.yml
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ingest-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'issues' && (github.event.label.name == 'paper' && format('issue-{0}', github.event.issue.number) || format('label-{0}', github.run_id)) || inputs.issue && format('issue-{0}', inputs.issue) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ingest:
+    if: github.event_name != 'issues' || github.event.label.name == 'paper'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MODE: ${{ github.event_name == 'issues' && 'live' || github.event_name == 'push' && 'live' || github.event_name == 'pull_request' && 'dry-run' || inputs.mode }}
+      ISSUE: ${{ github.event.issue.number || inputs.issue }}
+      INPUT: ${{ inputs.input }}
+    steps:
+      - name: Token for the rewire-bot app
+        id: app
+        if: env.MODE == 'live'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-issues: write
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Install poppler-utils for PDF text layers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q poppler-utils >/dev/null
+          pdftotext -v 2>&1 | head -1
+
+      - name: Configure git author as the bot
+        if: steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      - name: Resolve target(s) to ingest
+        id: targets
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ingest"
+          if [ "$MODE" = "dry-run" ]; then
+            echo "kb/tests/fixtures/ingest_paper" > "$RUNNER_TEMP/ingest/targets.txt"
+            exit 0
+          fi
+          if [ -n "$INPUT" ]; then
+            echo "$INPUT" > "$RUNNER_TEMP/ingest/targets.txt"
+            exit 0
+          fi
+          if [ -n "$ISSUE" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" --jq '.body // ""' > "$RUNNER_TEMP/ingest/issue_body.txt"
+            gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" > "$RUNNER_TEMP/ingest/issue_comments.json"
+            target=$(python3 kb/tools/ingest_issue.py extract --body-file "$RUNNER_TEMP/ingest/issue_body.txt")
+            if [ -z "$target" ]; then
+              echo "missing=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "$target" > "$RUNNER_TEMP/ingest/targets.txt"
+            exit 0
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            git diff --name-only --diff-filter=AM "$BEFORE" HEAD -- inbox/ | grep -v '^inbox/README\.md$' > "$RUNNER_TEMP/ingest/targets.txt" || true
+          elif [ "$GITHUB_EVENT_NAME" = "pull_request" ] && [ -n "$BASE_REF" ]; then
+            git fetch --quiet --depth=1 origin "$BASE_REF"
+            git diff --name-only --diff-filter=AM "origin/$BASE_REF" HEAD -- inbox/ | grep -v '^inbox/README\.md$' > "$RUNNER_TEMP/ingest/targets.txt" || true
+          fi
+
+      - name: Comment when issue body has no DOI, URL, or file
+        if: steps.targets.outputs.missing == 'true' && env.ISSUE != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+        run: |
+          if [ "$MODE" = "dry-run" ]; then exit 0; fi
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "No DOI, PMCID, web address, or attached file was found in the issue body. Please add one and re-apply the \`paper\` label."
+
+      - name: Run ingestion
+        if: steps.targets.outputs.missing != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ ! -s "$RUNNER_TEMP/ingest/targets.txt" ]; then
+            echo "No inbox targets to ingest."
+            exit 0
+          fi
+          mkdir -p ingest-out
+          if [ "$MODE" = "dry-run" ]; then
+            dry_root="$RUNNER_TEMP/dry-store"
+            mkdir -p "$dry_root/data/entities"
+            : > "$dry_root/data/entities/sources.jsonl"
+            python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$dry_root" --out ingest-out/fixture --date 2026-12-02
+            cp ingest-out/fixture/ingest.json ingest-out/ingest.json
+            cp ingest-out/fixture/candidates.jsonl ingest-out/candidates.jsonl
+            exit 0
+          fi
+          index=0
+          while IFS= read -r target; do
+            [ -z "$target" ] && continue
+            index=$((index + 1))
+            sub="ingest-out/item-$index"
+            python3 kb/ingest.py "$target" --out "$sub"
+            if [ "$index" = 1 ]; then
+              cp "$sub/ingest.json" ingest-out/ingest.json
+              cp "$sub/candidates.jsonl" ingest-out/candidates.jsonl
+            fi
+          done < "$RUNNER_TEMP/ingest/targets.txt"
+
+      - name: Commit source records and archive manifest rows
+        id: commit
+        if: steps.targets.outputs.missing != 'true' && env.MODE == 'live'
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          if [ -z "$(git status --porcelain data)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Store unchanged after ingestion."
+            exit 0
+          fi
+          unexpected=$(git status --porcelain | grep -vE '^( M|\?\?) (data/entities/sources\.jsonl$|data/provenance/records/|data/archive/objects/|data/omics/audits/[0-9-]+-archive-fetch\.receipts\.jsonl$|data/omics/layers/)' || true)
+          if [ -n "$unexpected" ]; then
+            echo "::error::Ingestion changed unexpected files:"
+            echo "$unexpected"
+            exit 1
+          fi
+          if [ -z "$TOKEN" ]; then
+            echo "::error::REWIRE_BOT token is required to push changes in live mode."
+            exit 1
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          git add data/entities/sources.jsonl data/provenance/records data/archive/objects
+          [ -d data/omics/audits ] && git add data/omics/audits || true
+          [ -d data/omics/layers ] && git add data/omics/layers || true
+          git commit -m "Ingest source records and archive manifest rows"
+          git remote set-url origin "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY"
+          if [ -n "$ISSUE" ]; then
+            branch="ingest/issue-$ISSUE"
+            git push origin "HEAD:refs/heads/$branch"
+            echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            for attempt in 1 2 3 4 5; do
+              if git push origin HEAD:main; then break; fi
+              if [ "$attempt" = 5 ]; then echo "::error::Could not push after $attempt attempts."; exit 1; fi
+              sleep $((attempt * 5))
+              git fetch origin main
+              git rebase origin/main
+            done
+          else
+            git push origin "HEAD:$GITHUB_REF"
+          fi
+
+      - name: Comment on the issue with the plain-word receipt
+        if: steps.targets.outputs.missing != 'true' && env.ISSUE != '' && env.MODE != 'dry-run'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          [ -f ingest-out/ingest.json ] || exit 0
+          changed_flag=""
+          rerun_flag=""
+          if [ "${{ steps.commit.outputs.changed }}" = "true" ]; then
+            changed_flag="--changed"
+          fi
+          branch_note=""
+          if [ -n "${{ steps.commit.outputs.branch }}" ]; then
+            branch_note="Committed to branch \`${{ steps.commit.outputs.branch }}\`."
+          fi
+          already=$(python3 kb/tools/ingest_issue.py check-comments \
+            --comments-file "$RUNNER_TEMP/ingest/issue_comments.json" \
+            --receipt ingest-out/ingest.json)
+          if [ "$already" = "true" ] && [ "${{ steps.commit.outputs.changed }}" != "true" ]; then
+            rerun_flag="--unchanged-rerun"
+          fi
+          python3 kb/tools/ingest_issue.py format \
+            --receipt ingest-out/ingest.json \
+            $changed_flag \
+            $rerun_flag \
+            --run-url "$RUN_URL" \
+            --branch-note "$branch_note" > "$RUNNER_TEMP/ingest/comment.md"
+          if [ "$MODE" = "report-only" ]; then
+            cat "$RUNNER_TEMP/ingest/comment.md"
+          else
+            gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/ingest/comment.md"
+          fi
+
+      - name: Write workflow summary
+        if: always()
+        run: |
+          if [ -f ingest-out/ingest.json ]; then
+            python3 kb/tools/ingest_issue.py format --receipt ingest-out/ingest.json >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No ingest receipt produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload ingestion outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ingest-${{ github.run_id }}
+          path: ingest-out
+          if-no-files-found: ignore
+          retention-days: 30
