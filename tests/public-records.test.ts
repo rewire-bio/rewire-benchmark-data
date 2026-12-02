@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { publicRecords, type RecordEntry } from "../scripts/omics/schema";
 import { currentRecords } from "../shared/omics/current";
+import { buildUseCaseArtifact, deriveUseCaseInputs } from "../shared/omics/use-cases";
 import { fixture } from "./fixtures/catalogue";
 
 function rec(
@@ -133,5 +134,71 @@ describe("publicRecords", () => {
     expect(combinedTsIds).not.toContain("cfg-2");
     expect(combinedTsIds).not.toContain("prot-2");
     expect(combinedTsIds).not.toContain("sub-2");
+  });
+
+  it("keeps non-public needs_review evaluations out of draft use-case mappings", () => {
+    const review = {
+      method: "automated_source_review",
+      actor: "fixture",
+      reviewed_at: "2026-12-02T00:00:00Z",
+      note: "Fixture review.",
+    };
+    const records: RecordEntry[] = [
+      { ...rec("src-1", "source", "source_checked"), attributes: { url: "https://example.org/p", version: "1", retrieved_at: "2026-12-02" } },
+      rec("prot-1", "protocol", "source_checked"),
+      rec("ds-1", "dataset", "source_checked"),
+      rec("cfg-pub", "configuration", "source_checked"),
+      rec("eval-pub", "evaluation", "source_checked", [
+        { relation: "system", target_id: "cfg-pub" },
+        { relation: "assessment", target_id: "prot-1" },
+        { relation: "data", target_id: "ds-1" },
+      ]),
+      rec("res-pub", "result", "source_checked", [{ relation: "evaluation", target_id: "eval-pub" }]),
+      rec("cfg-nr", "configuration", "needs_review"),
+      rec("eval-nr", "evaluation", "needs_review", [
+        { relation: "system", target_id: "cfg-nr" },
+        { relation: "assessment", target_id: "prot-1" },
+        { relation: "data", target_id: "ds-1" },
+      ]),
+      rec("res-nr", "result", "needs_review", [{ relation: "evaluation", target_id: "eval-nr" }]),
+      {
+        ...rec("uc-1", "use_case", "source_checked", [{ relation: "assessed_by", target_id: "prot-1" }]),
+        attributes: {
+          slug: "test-uc",
+          question: "Which model?",
+          decision: "Rank",
+          inputs: ["seq"],
+          output: "AUROC",
+          setting: "Zero-shot",
+          exclusions: [],
+          clinical_scope: "Research",
+          evidence_gaps: [],
+          citation_locators: [{ source_id: "src-1", locator: "Section 1" }],
+          review,
+        },
+      },
+      {
+        ...rec("clm-1", "claim", "needs_review", [{ relation: "subject", target_id: "uc-1" }]),
+        attributes: {
+          field: "links:assessed_by:prot-1",
+          value: "prot-1",
+          endpoint: "AUROC",
+          relevance: "direct",
+          rationale: "Draft mapping.",
+          citation_locators: [{ source_id: "src-1", locator: "Table 1" }],
+          reason: "Pending review.",
+        },
+      },
+    ];
+    const published = publicRecords(records);
+    expect(published.map((r) => r.id)).not.toContain("eval-nr");
+    const inputs = deriveUseCaseInputs({ records: records as never, published: published as never });
+    expect(inputs.mappings[0].lifecycle).toBe("draft");
+    expect(inputs.mappings[0].evaluation_ids).toEqual(["eval-pub"]);
+    const artifact = buildUseCaseArtifact(
+      { schema_version: "1.1", release_id: "2026-12-02-000000000000", released_at: "2026-12-02T00:00:00Z", records: published as never, coverage: {} },
+      inputs,
+    );
+    expect(artifact.mappings[0].evaluation_ids).toEqual(["eval-pub"]);
   });
 });

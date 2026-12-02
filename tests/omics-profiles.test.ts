@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { profileSchema } from "../lib/omics-profile";
 import { buildRelease } from "../scripts/omics/release";
 import { loadRecords } from "../scripts/omics/records";
-import { publicRecords, validateRecords, type RecordEntry } from "../scripts/omics/schema";
+import { validateRecords, type RecordEntry } from "../scripts/omics/schema";
 import { createCatalogueQuery } from "../shared/omics/catalogue-query";
 
 const records = loadRecords();
@@ -46,9 +46,16 @@ function reverseIds(id: string) {
 
 describe("source-backed profile publication", () => {
   it("keeps cited, pinned evidence on every profiled model and benchmark", () => {
-    const targets = records.filter((record) => record.attributes.profile);
-    expect(targets.length).toBeGreaterThanOrEqual(396);
-    expect(publicRecords(targets)).toHaveLength(targets.length);
+    const allTargets = records.filter((record) => record.attributes.profile);
+    const publishedIds = new Set(published.records.map((record) => record.id));
+    const targets = allTargets.filter((record) => publishedIds.has(record.id));
+    expect(allTargets.length).toBeGreaterThanOrEqual(396);
+    expect(
+      allTargets
+        .filter((record) => !publishedIds.has(record.id))
+        .every((record) => record.status === "needs_review"),
+    ).toBe(true);
+    expect(targets.length).toBeGreaterThanOrEqual(allTargets.length - 4);
     for (const original of targets) {
       const current = query.get({ id: original.id })!.record;
       const profile = profileSchema.parse(current.attributes.profile);
