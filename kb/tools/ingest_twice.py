@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +24,10 @@ if str(KB_DIR) not in sys.path:
     sys.path.insert(0, str(KB_DIR))
 
 import identity  # noqa: E402
+import ingest as kb_ingest  # noqa: E402
 
 DEFAULT_FIXTURE = KB_DIR / "tests" / "fixtures" / "ingest_twice.json"
+DEFAULT_PAPER_FIXTURE = KB_DIR / "tests" / "fixtures" / "ingest_paper"
 
 
 def stage_sources(fixture: dict[str, Any]) -> tuple[dict[str, tuple[str, str, str]], list[dict[str, Any]]]:
@@ -274,9 +278,65 @@ def check_invariants(fixture_path: Path = DEFAULT_FIXTURE) -> None:
             raise AssertionError("redownloading the bioRxiv PDF changed record IDs")
 
 
+def _init_temp_git_store(root: Path) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / ".gitignore").write_text("/data/archive/cache/\nkb/build/\n", encoding="utf-8")
+    (root / "data" / "entities").mkdir(parents=True, exist_ok=True)
+    (root / "data" / "entities" / "sources.jsonl").write_text("", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.email", "test@rewire.it"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "Test Runner"], cwd=root, check=True)
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "init"], cwd=root, check=True)
+
+
+def check_ingest_paper_twice(paper_dir: Path = DEFAULT_PAPER_FIXTURE) -> dict[str, Any]:
+    """Run kb/ingest.py twice on the committed fixture paper without network access."""
+    with tempfile.TemporaryDirectory(prefix="ingest-twice-") as tmp:
+        tmp_path = Path(tmp)
+        repo_root = tmp_path / "store"
+        _init_temp_git_store(repo_root)
+        out1 = tmp_path / "out1"
+        out2 = tmp_path / "out2"
+
+        receipt1 = kb_ingest.ingest(str(paper_dir), out_dir=out1, root=repo_root, date_str="2026-12-02")
+        if receipt1["totals"]["tables"] != 2 or receipt1["totals"]["candidate_cells"] < 1:
+            raise AssertionError(f"expected 2 tables and candidates from {paper_dir}, got {receipt1['totals']}")
+        if receipt1["used_for_tables"][0]["copy_kind"] != "jats_xml":
+            raise AssertionError(f"expected jats_xml to be used for tables, got {receipt1['used_for_tables']}")
+
+        sources_after_1 = kb_ingest.load_sources(repo_root)
+        if len(sources_after_1) != 1:
+            raise AssertionError(f"expected 1 source record after first run, got {len(sources_after_1)}")
+
+        subprocess.run(["git", "add", "."], cwd=repo_root, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "after run 1"], cwd=repo_root, check=True)
+
+        receipt2 = kb_ingest.ingest(str(paper_dir), out_dir=out2, root=repo_root, date_str="2026-12-02")
+        cand1 = (out1 / "candidates.jsonl").read_bytes()
+        cand2 = (out2 / "candidates.jsonl").read_bytes()
+        if cand1 != cand2:
+            raise AssertionError("candidates.jsonl differed between first and second ingest runs")
+        if receipt1["output_sha256"] != receipt2["output_sha256"]:
+            raise AssertionError("ingest.json receipt hash differed between first and second ingest runs")
+        if (out1 / "ingest.json").read_bytes() != (out2 / "ingest.json").read_bytes():
+            raise AssertionError("ingest.json bytes differed between first and second ingest runs")
+
+        sources_after_2 = kb_ingest.load_sources(repo_root)
+        if len(sources_after_2) != 1:
+            raise AssertionError(f"second run added duplicate source record: {len(sources_after_2)}")
+
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=repo_root, capture_output=True, text=True, check=True)
+        if status.stdout.strip():
+            raise AssertionError(f"second ingest run dirtied git status: {status.stdout}")
+
+        return receipt1
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Verify deterministic ingestion from a fixture.")
+    parser = argparse.ArgumentParser(description="Verify deterministic ingestion from fixtures.")
     parser.add_argument("--fixture", type=Path, default=DEFAULT_FIXTURE)
+    parser.add_argument("--paper-fixture", type=Path, default=DEFAULT_PAPER_FIXTURE)
     args = parser.parse_args()
     first, second, records = run_twice(args.fixture)
     if first != second:
@@ -287,8 +347,13 @@ def main() -> int:
         print("ERROR: duplicate record IDs produced", file=sys.stderr)
         return 1
     check_invariants(args.fixture)
+    paper_receipt = check_ingest_paper_twice(args.paper_fixture)
     digest = hashlib.sha256(first).hexdigest()
-    print(f"ingest_twice OK: {len(records)} records, sha256={digest}, bytes={len(first)}")
+    print(
+        f"ingest_twice OK: {len(records)} fixture records (sha256={digest}), "
+        f"paper fixture {paper_receipt['totals']['tables']} tables / "
+        f"{paper_receipt['totals']['candidate_cells']} candidates (sha256={paper_receipt['output_sha256']})"
+    )
     return 0
 
 
