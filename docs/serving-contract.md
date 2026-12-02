@@ -7,6 +7,8 @@ npm run build            # release, then npm run serving and the website package
 npm run serving          # public/serving/catalogue-<release>.sqlite and its .json receipt
 npm run serving:parity   # every answer must equal the live engine's for the same release
 npm run serving:publish  # GitHub Release asset on tag serving/<release> (CI does this on main)
+python3 kb/serving.py --db kb/build/kb.sqlite --release-dir public/omics/releases/<release> --discrepancies public/kg/discrepancies.json --out <file>
+python3 kb/tools/compare_serving.py <old.sqlite> <new.sqlite>
 ```
 
 ## Why SQLite
@@ -49,6 +51,7 @@ A record cites a source when the source's ID appears in its `source_ids`, its li
 
 - `tests/prepared-catalogue.test.ts` builds the file from the canonical store, checks counts and runs the parity checks without use cases. It checks the source index against a brute-force scan of the store, its paging, and that a 3.0 file reads as having no source records. It also rewrites that file into the contract 2 layout and runs the same parity checks on it.
 - `npm run serving:parity` (CI, after the build) also checks that the discrepancy tables hold exactly the knowledge-graph build's findings for the release. It runs over 2,600 parity checks on the real release, including use cases, the busiest records and sources, several cursor pages, filters, comparisons and missing IDs.
+- `kb/tools/compare_serving.py` compares the serving files built by `scripts/serving/sqlite.ts` and `kb/serving.py` table by table and row by row on schema and content (ignoring SQLite page layout, internal row order, gzip framing headers and JSON whitespace, while checking JSON key order and number formatting). `kb/serving.py` writes the SHA-256 of the Python generator files in `meta.generator_sha256`, so CI passes `--ignore-meta-key generator_sha256` when comparing cross-generator builds. `release.yml` runs both builders and posts comparison output as a warning and job summary without blocking the release; `data.yml` runs the comparison on pull requests in `serving-comparison`.
 - `npm run serving:publish` never replaces a published asset. It compares receipts: a build by the same generator must be byte-identical, and a build by a later generator leaves the published asset in place.
 
 The website pins the asset by tag, file name and SHA-256 in `benchmark-data.lock.json`, verifies it at image build time and copies it into the image.

@@ -177,6 +177,32 @@ jobs:
           git add -A data website
           npm run verify:package
           npm run serving:parity
+      - name: Build and compare the new core serving file
+        if: steps.pending.outputs.release == 'true'
+        run: |
+          release=$(node -p "require('./public/omics/manifest.json').release_id")
+          python3 kb/serving.py \
+            --db "$RUNNER_TEMP/kb.sqlite" \
+            --release-dir "public/omics/releases/$release" \
+            --discrepancies public/kg/discrepancies.json \
+            --out "$RUNNER_TEMP/kb-catalogue-$release.sqlite"
+          set +e
+          output=$(python3 kb/tools/compare_serving.py --ignore-meta-key generator_sha256 \
+            "public/serving/catalogue-$release.sqlite" \
+            "$RUNNER_TEMP/kb-catalogue-$release.sqlite" 2>&1)
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          {
+            echo "### Serving comparison ($release)"
+            echo ""
+            echo '```'
+            printf '%s\n' "$output"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::kb/serving.py differs from scripts/serving/sqlite.ts for $release (exit $status); see the job summary."
+          fi
       # The build ran beside the checks. Find the newest commit pushed to main that this build
       # contains (a release commit on top of it starts no checks) and wait for its checks.
       - name: Wait for the data checks on the commit this release was built from
