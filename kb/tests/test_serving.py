@@ -430,6 +430,45 @@ class ServingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             serving.build_serving_sqlite(kb_path, rel_dir, other_disc, self.dir / "bad2.sqlite")
 
+    def test_receipt_matches_the_typescript_receipt(self) -> None:
+        release_id = "2026-12-02-abc123def456"
+        kb_path = self.dir / "kb.sqlite"
+        _build_temp_kb(_mini_store(), kb_path)
+        rel_dir, disc_file = _write_release_fixtures(self.dir, release_id)
+        out_path = self.dir / "serving" / f"catalogue-{release_id}.sqlite"
+        with contextlib.redirect_stdout(io.StringIO()):
+            counts = serving.build_serving_sqlite(kb_path, rel_dir, disc_file, out_path)
+
+        receipt_file = self.dir / "serving" / f"catalogue-{release_id}.json"
+        text = receipt_file.read_text("utf-8")
+        receipt = json.loads(text)
+        # The order and layout of JSON.stringify(receipt, null, 2) in scripts/serving/sqlite.ts.
+        self.assertEqual(
+            list(receipt),
+            ["serving_contract_version", "release_id", "file", "bytes", "sha256", "generator_sha256", "counts", "discrepancies_sha256"],
+        )
+        self.assertTrue(text.startswith('{\n  "serving_contract_version": "3.5",\n  "release_id": '))
+        self.assertTrue(text.endswith("}\n"))
+        data = out_path.read_bytes()
+        self.assertEqual(receipt["file"], out_path.name)
+        self.assertEqual(receipt["bytes"], len(data))
+        self.assertEqual(receipt["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(receipt["discrepancies_sha256"], hashlib.sha256(disc_file.read_bytes()).hexdigest())
+        db = sqlite3.connect(out_path)
+        try:
+            meta = dict(db.execute("SELECT key, value FROM meta").fetchall())
+        finally:
+            db.close()
+        self.assertEqual(receipt["generator_sha256"], meta["generator_sha256"])
+        self.assertEqual(receipt["counts"], counts)
+        self.assertEqual(json.dumps(receipt["counts"], separators=(",", ":")), meta["counts_json"])
+
+        # Without discrepancies the receipt has no discrepancies hash, as in sqlite.ts.
+        bare = self.dir / "bare" / f"catalogue-{release_id}.sqlite"
+        with contextlib.redirect_stdout(io.StringIO()):
+            serving.build_serving_sqlite(kb_path, rel_dir, None, bare)
+        self.assertNotIn("discrepancies_sha256", json.loads(bare.with_suffix(".json").read_text("utf-8")))
+
 
 if __name__ == "__main__":
     unittest.main()

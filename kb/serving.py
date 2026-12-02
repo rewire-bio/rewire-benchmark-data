@@ -2285,9 +2285,42 @@ def build_serving_sqlite(
     db.execute("VACUUM")
     db.close()
 
-    size_mb = out_path.stat().st_size / 1e6
-    print(f"Prepared {release_id}: {size_mb:.0f} MB in {time.time() - started:.0f} s")
+    receipt = write_receipt(out_path, release_id, metadata["generator_sha256"], counts, discrepancies_path)
+    print(f"Prepared {release_id}: {receipt['bytes'] / 1e6:.0f} MB in {time.time() - started:.0f} s, sha256 {receipt['sha256']}")
     return counts
+
+
+def write_receipt(
+    out_path: Path,
+    release_id: str,
+    generator: str,
+    counts: dict[str, int],
+    discrepancies_path: Path | None,
+) -> dict[str, Any]:
+    """Write the receipt scripts/serving/sqlite.ts writes, with the same fields in the same order.
+
+    serving:publish, next.mjs pending and kg-release.yml read it beside the file, and the
+    website's lock pins `file` and `sha256`.
+    """
+    digest = hashlib.sha256()
+    size = 0
+    with out_path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+            size += len(block)
+    receipt: dict[str, Any] = {
+        "serving_contract_version": PREPARED_CONTRACT_VERSION,
+        "release_id": release_id,
+        "file": out_path.name,
+        "bytes": size,
+        "sha256": digest.hexdigest(),
+        "generator_sha256": generator,
+        "counts": counts,
+    }
+    if discrepancies_path is not None:
+        receipt["discrepancies_sha256"] = hashlib.sha256(discrepancies_path.read_bytes()).hexdigest()
+    out_path.with_suffix(".json").write_text(json.dumps(receipt, indent=2, ensure_ascii=False) + "\n", "utf-8")
+    return receipt
 
 
 def main(argv: list[str] | None = None) -> int:
