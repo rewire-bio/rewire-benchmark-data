@@ -36,6 +36,11 @@ concurrency:
 env:
   NODE_OPTIONS: --max-old-space-size=8192
   RDF_KG_MCP: git+https://github.com/rewire-bio/rdf-kg-mcp@v0.4.0
+  # Which builder's prepared SQLite file is published: kb (kb/serving.py) or typescript
+  # (scripts/serving/sqlite.ts). Both always run. With kb, the release stops if their files differ
+  # in content or kb/serving.py fails. With typescript, the old builder's file is published and a
+  # difference or a failure of kb/serving.py is only a warning (docs/serving-contract.md).
+  SERVING_BUILDER: kb
 
 jobs:
   release:
@@ -68,6 +73,11 @@ jobs:
           # Match the website image: the prepared SQLite file's bytes depend on Node's bundled SQLite.
           node-version: 24
           cache: npm
+      # kb/serving.py's sort order and the file's bytes depend on the Python version
+      # (unicodedata, the bundled SQLite). 3.14 is what these checks have run on so far.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
       - uses: astral-sh/setup-uv@v6
       - run: npm ci
       # A release whose commit reached main but whose files were never published stops every
@@ -129,8 +139,11 @@ jobs:
             npm run kg:verify
           fi
           npm run discrepancies:stage
-          # The prepared file with the discrepancies, then the website package.
-          npm run serving -- --require-discrepancies
+          # The prepared file with the discrepancies, then the website package. Both builders write
+          # it; SERVING_BUILDER picks the one in public/serving, which every later step checks and
+          # publishes. The two are compared before anything is committed.
+          scripts/serving/ship.sh build "$candidate" "$RUNNER_TEMP/kb.sqlite" public/kg/discrepancies.json -- --require-discrepancies
+          scripts/serving/ship.sh select "$SERVING_BUILDER" "$candidate"
           # Every page of every use case must fit the website's response budget, read from the
           # prepared file the website serves; a release that cannot be served is not published.
           npm run use-cases:check-pages
@@ -167,6 +180,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 kb/check_discrepancy_ids.py --previous "${{ steps.candidate.outputs.previous }}" --current public/kg/discrepancies.json
+      # The file that is not published is the check on the one that is: any difference in content,
+      # other than meta.generator_sha256, stops the release here, before anything is committed.
+      - name: Compare the prepared files of both builders
+        if: steps.pending.outputs.release == 'true'
+        run: scripts/serving/ship.sh compare "${{ steps.candidate.outputs.next }}"
       # Types, tests, the store, SHACL, Python and KG tests already passed in "Benchmark data
       # checks" for this commit. The build itself refuses to change an archived file.
       - name: Check the packaging and prepared file
@@ -176,36 +194,8 @@ jobs:
           # and the release files, which are ignored, must not be.
           git add -A data website
           npm run verify:package
+          # The published file, from the builder SERVING_BUILDER names, against the live engine.
           npm run serving:parity
-      # The release ships the old builder's file. Nothing here may stop it: a difference is a
-      # warning and so is a failure of the new builder itself.
-      - name: Build and compare the new core serving file
-        if: steps.pending.outputs.release == 'true'
-        continue-on-error: true
-        run: |
-          release=$(node -p "require('./public/omics/manifest.json').release_id")
-          python3 kb/serving.py \
-            --db "$RUNNER_TEMP/kb.sqlite" \
-            --release-dir "public/omics/releases/$release" \
-            --discrepancies public/kg/discrepancies.json \
-            --out "$RUNNER_TEMP/kb-catalogue-$release.sqlite"
-          set +e
-          output=$(python3 kb/tools/compare_serving.py --ignore-meta-key generator_sha256 \
-            "public/serving/catalogue-$release.sqlite" \
-            "$RUNNER_TEMP/kb-catalogue-$release.sqlite" 2>&1)
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          {
-            echo "### Serving comparison ($release)"
-            echo ""
-            echo '```'
-            printf '%s\n' "$output"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$status" -ne 0 ]; then
-            echo "::warning::kb/serving.py differs from scripts/serving/sqlite.ts for $release (exit $status); see the job summary."
-          fi
       # The build ran beside the checks. Find the newest commit pushed to main that this build
       # contains (a release commit on top of it starts no checks) and wait for its checks.
       - name: Wait for the data checks on the commit this release was built from

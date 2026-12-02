@@ -6,7 +6,9 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -353,6 +355,31 @@ class ServingTests(unittest.TestCase):
             ["s1", "s2"],
         )
 
+    def test_js_dumps_writes_nan_and_infinity_as_null(self) -> None:
+        # JSON.stringify([NaN, Infinity, -Infinity, {a: NaN}]) === '[null,null,null,{"a":null}]'
+        nan, inf = float("nan"), float("inf")
+        self.assertEqual(serving.js_dumps([nan, inf, -inf, {"a": nan}]), '[null,null,null,{"a":null}]')
+        self.assertEqual(serving.js_dumps(nan), "null")
+
+    def test_js_dumps_refuses_integers_javascript_cannot_hold(self) -> None:
+        limit = 2**53 - 1
+        self.assertEqual(serving.js_dumps([limit, -limit]), f"[{limit},{-limit}]")
+        for value in (limit + 1, -limit - 1, 10**30):
+            with self.assertRaises(serving.UnsafeIntegerError):
+                serving.js_dumps({"n": value})
+
+    def test_a_record_with_an_unsafe_integer_is_refused_by_name(self) -> None:
+        records = _mini_store()
+        target = next(r for r in records if r["kind"] == "source")
+        target["attributes"]["page_count"] = 2**53
+        kb_path = self.dir / "kb.sqlite"
+        _build_temp_kb(records, kb_path)
+        with self.assertRaises(serving.UnsafeIntegerError) as caught:
+            serving.load_public_records(kb_path)
+        self.assertIn(target["id"], str(caught.exception))
+        self.assertIn("attributes.page_count", str(caught.exception))
+        self.assertIn(str(2**53), str(caught.exception))
+
     def test_record_encoder_distinguishes_stripped_refs_from_full_records(self) -> None:
         recs = _mini_store()
         enc = serving.RecordEncoder(recs)
@@ -429,6 +456,63 @@ class ServingTests(unittest.TestCase):
         other_disc.write_text(json.dumps({"release_id": "2026-12-01-000000000000", "schema_version": 5, "discrepancies": []}), "utf-8")
         with self.assertRaises(ValueError):
             serving.build_serving_sqlite(kb_path, rel_dir, other_disc, self.dir / "bad2.sqlite")
+
+    def test_receipt_matches_the_typescript_receipt(self) -> None:
+        release_id = "2026-12-02-abc123def456"
+        kb_path = self.dir / "kb.sqlite"
+        _build_temp_kb(_mini_store(), kb_path)
+        rel_dir, disc_file = _write_release_fixtures(self.dir, release_id)
+        out_path = self.dir / "serving" / f"catalogue-{release_id}.sqlite"
+        with contextlib.redirect_stdout(io.StringIO()):
+            counts = serving.build_serving_sqlite(kb_path, rel_dir, disc_file, out_path)
+
+        receipt_file = self.dir / "serving" / f"catalogue-{release_id}.json"
+        text = receipt_file.read_text("utf-8")
+        receipt = json.loads(text)
+        # The order and layout of JSON.stringify(receipt, null, 2) in scripts/serving/sqlite.ts.
+        self.assertEqual(
+            list(receipt),
+            ["serving_contract_version", "release_id", "file", "bytes", "sha256", "generator_sha256", "counts", "discrepancies_sha256"],
+        )
+        self.assertTrue(text.startswith('{\n  "serving_contract_version": "3.5",\n  "release_id": '))
+        self.assertTrue(text.endswith("}\n"))
+        data = out_path.read_bytes()
+        self.assertEqual(receipt["file"], out_path.name)
+        self.assertEqual(receipt["bytes"], len(data))
+        self.assertEqual(receipt["sha256"], hashlib.sha256(data).hexdigest())
+        self.assertEqual(receipt["discrepancies_sha256"], hashlib.sha256(disc_file.read_bytes()).hexdigest())
+        db = sqlite3.connect(out_path)
+        try:
+            meta = dict(db.execute("SELECT key, value FROM meta").fetchall())
+        finally:
+            db.close()
+        self.assertEqual(receipt["generator_sha256"], meta["generator_sha256"])
+        self.assertEqual(receipt["counts"], counts)
+        self.assertEqual(json.dumps(receipt["counts"], separators=(",", ":")), meta["counts_json"])
+
+        # Without discrepancies the receipt has no discrepancies hash, as in sqlite.ts.
+        bare = self.dir / "bare" / f"catalogue-{release_id}.sqlite"
+        with contextlib.redirect_stdout(io.StringIO()):
+            serving.build_serving_sqlite(kb_path, rel_dir, None, bare)
+        self.assertNotIn("discrepancies_sha256", json.loads(bare.with_suffix(".json").read_text("utf-8")))
+
+    def test_the_same_inputs_give_the_same_bytes(self) -> None:
+        # serving:publish refuses a rebuild by the same generator whose bytes differ from the
+        # published file, so the file must not depend on hash seeds or run order.
+        release_id = "2026-12-02-abc123def456"
+        kb_path = self.dir / "kb.sqlite"
+        _build_temp_kb(_mini_store(), kb_path)
+        rel_dir, disc_file = _write_release_fixtures(self.dir, release_id)
+        digests = []
+        for seed in ("1", "2"):
+            out = self.dir / seed / f"catalogue-{release_id}.sqlite"
+            subprocess.run(
+                [sys.executable, str(KB_DIR / "serving.py"), "--db", str(kb_path), "--release-dir", str(rel_dir),
+                 "--discrepancies", str(disc_file), "--out", str(out)],
+                check=True, capture_output=True, env={**os.environ, "PYTHONHASHSEED": seed},
+            )
+            digests.append(json.loads(out.with_suffix(".json").read_text("utf-8"))["sha256"])
+        self.assertEqual(digests[0], digests[1])
 
 
 if __name__ == "__main__":
