@@ -131,9 +131,9 @@ jobs:
           python3 kb/discrepancies.py --release unreleased --out kb/build/discrepancies.json
           python3 -c "import json; ids = [d['id'] for d in json.load(open('kb/build/discrepancies.json'))['discrepancies']]; assert len(ids) == len(set(ids)), 'duplicate discrepancy IDs'; print(len(ids), 'discrepancies')"
 
-  # Builds the release files from this commit (about a minute) and pages every use case at 20
-  # and 100 evaluations per page, so a change that would make a use case unservable fails here,
-  # before a release is cut from it.
+  # Builds the release files from this commit (about a minute), pages every use case at 20 and
+  # 100 evaluations per page, and builds and checks the served boards, so a change that would
+  # make a use case unservable or break the boards fails here before a release is cut from it.
   use-case-pages:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -146,6 +146,7 @@ jobs:
       - run: npm ci
       - run: npm run omics:release
       - run: npm run use-cases:check-pages
+      - run: npm run boards
 
   release:
     runs-on: ubuntu-latest

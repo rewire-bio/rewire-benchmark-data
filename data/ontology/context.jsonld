@@ -273,6 +273,24 @@
       "@id": "rb:blinding",
       "@nest": "attributes"
     },
+    "board_group": {
+      "@id": "rb:boardGroup",
+      "@nest": "attributes"
+    },
+    "board_group_label": {
+      "@id": "rb:boardGroupLabel",
+      "@nest": "attributes"
+    },
+    "board_group_order": {
+      "@id": "rb:boardGroupOrder",
+      "@nest": "attributes",
+      "@type": "xsd:integer"
+    },
+    "board_order": {
+      "@id": "rb:boardOrder",
+      "@nest": "attributes",
+      "@type": "xsd:integer"
+    },
     "bootstrap_replicates": {
       "@id": "rb:bootstrapReplicates",
       "@nest": "attributes",
@@ -1761,6 +1779,10 @@
     },
     "setting": {
       "@id": "rb:setting",
+      "@nest": "attributes"
+    },
+    "short_label": {
+      "@id": "rb:shortLabel",
       "@nest": "attributes"
     },
     "single_substitutions": {
