@@ -46,7 +46,8 @@ export function encoding(type: string): Encoding {
     case "record-ids": return { kind: "record", list: true };
     case "texts":
     case "entity-kinds": return { kind: "literal", list: true };
-    case "json": return { kind: "literal", datatype: "rdf:JSON" };
+    case "json":
+    case "span": return { kind: "literal", datatype: "rdf:JSON" };
     case "uncertainty": return { kind: "node", node: "uncertainty" };
     case "coverage": return { kind: "node", node: "coverage" };
     case "reported-population": return { kind: "node", node: "reported-population" };

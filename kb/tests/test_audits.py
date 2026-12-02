@@ -14,6 +14,7 @@ from pathlib import Path
 
 from kb import audit
 from kb.audits import Audit, AuditContext, AuditResult, Finding, finding_id
+from kb.audits.duplicate_evaluation_metric import AUDIT as DUPLICATE_EVALUATION_METRIC
 from kb.audits.folds_share_identifiers import AUDIT as FOLDS_SHARE_IDENTIFIERS
 from kb.audits.forbidden_use_case_tie import AUDIT as FORBIDDEN_USE_CASE_TIE
 from kb.audits.mislabeled_model_kind import AUDIT as MISLABELED_MODEL_KIND
@@ -602,6 +603,39 @@ class AuditUnitTests(unittest.TestCase):
             res_empty = FOLDS_SHARE_IDENTIFIERS.run(AuditContext(db=db, root=root, archive_cache=empty_cache))
             self.assertEqual(res_empty.status, "not checked")
             self.assertIn("private archive", res_empty.reason or "")
+
+    def test_duplicate_evaluation_metric_positive_near_miss_and_missing(self) -> None:
+        empty_db = sqlite3.connect(":memory:")
+        self.addCleanup(empty_db.close)
+        missing = DUPLICATE_EVALUATION_METRIC.run(AuditContext(db=empty_db, root=Path(".")))
+        self.assertEqual(missing.status, "not checked")
+
+        db = self._mem_db()
+        db.executemany(
+            "INSERT INTO record (id, kind, name, status, extra) VALUES (?, ?, ?, ?, ?)",
+            [
+                ("eval-1", "evaluation", "Eval 1", "needs_review", "{}"),
+                ("res-a", "result", "Res A", "needs_review", "{}"),
+                ("res-b", "result", "Res B", "needs_review", "{}"),
+                ("res-diff-qual", "result", "Res C", "needs_review", "{}"),
+                ("res-superseded", "result", "Res D", "superseded", "{}"),
+            ],
+        )
+        db.execute("INSERT INTO evaluation (id) VALUES ('eval-1')")
+        db.executemany(
+            "INSERT INTO observation (id, evaluation_id, metric, metric_qualifier) VALUES (?, ?, ?, ?)",
+            [
+                ("res-a", "eval-1", "auroc", None),
+                ("res-b", "eval-1", "auroc", None),
+                ("res-diff-qual", "eval-1", "auroc", "Dataset B"),
+                ("res-superseded", "eval-1", "auroc", None),
+            ],
+        )
+        res = DUPLICATE_EVALUATION_METRIC.run(AuditContext(db=db, root=Path(".")))
+        self.assertEqual(res.status, "checked")
+        self.assertEqual(len(res.findings), 1)
+        self.assertEqual(res.findings[0].record_ids, ["eval-1", "res-a", "res-b"])
+        self.assertEqual(res.findings[0].values["metric"], "auroc")
 
     def test_runner_baseline_and_advisory(self) -> None:
         self.assertEqual(finding_id("a1", ["r2", "r1"]), finding_id("a1", ["r1", "r2"]))

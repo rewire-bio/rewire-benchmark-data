@@ -59,7 +59,7 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
     });
     const receipt1 = JSON.parse(fs.readFileSync(path.join(out1, "ingest.json"), "utf8"));
     expect(receipt1.study_key).toBe("doi:10.9999/rewire.fixture.ingest.1");
-    expect(receipt1.totals).toEqual({ sources: 1, tables: 2, candidate_cells: 14 });
+    expect(receipt1.totals).toEqual({ sources: 1, tables: 3, candidate_cells: 27 });
     expect(receipt1.used_for_tables[0].copy_kind).toBe("jats_xml");
     expect(receipt1.tool_versions.pipeline).toBe("ts-archive-layers-extract");
 
@@ -87,6 +87,66 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
 
     const status = execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim();
     expect(status).toBe("");
+
+    const prom1 = path.join(root, "kb/build/prom1");
+    const prom2 = path.join(root, "kb/build/prom2");
+    execFileSync(
+      "python3",
+      ["kb/promote.py", out1, "--root", root, "--out", prom1, "--store-commit", "ts-test-commit", "--no-label"],
+      { cwd: repoRoot },
+    );
+    execFileSync(
+      "python3",
+      ["kb/promote.py", out1, "--root", root, "--out", prom2, "--store-commit", "ts-test-commit", "--no-label"],
+      { cwd: repoRoot },
+    );
+    expect(fs.readFileSync(path.join(prom2, "batch.jsonl"))).toEqual(fs.readFileSync(path.join(prom1, "batch.jsonl")));
+    expect(fs.readFileSync(path.join(prom2, "promote.json"))).toEqual(fs.readFileSync(path.join(prom1, "promote.json")));
+
+    const promReceipt = JSON.parse(fs.readFileSync(path.join(prom1, "promote.json"), "utf8"));
+    expect(promReceipt.totals.records).toBe(26);
+    expect(promReceipt.totals.results_created).toBe(14);
+    expect(promReceipt.tables.map((t: { shape: string }) => t.shape)).toEqual([
+      "systems_in_rows",
+      "systems_in_columns",
+      "refused",
+    ]);
+
+    execFileSync(
+      "npx",
+      ["tsx", "scripts/agents/intake-check.ts", "--promoted", "--root", root, path.join(prom1, "batch.jsonl")],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+
+    const addOut1 = execFileSync(
+      "npx",
+      ["tsx", "scripts/omics/records.ts", "add", "--root", root, path.join(prom1, "batch.jsonl"), "fixture-promote-1"],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    expect(addOut1).toContain("Added 26 records.");
+    expect(loadRecords(root)).toHaveLength(27);
+
+    execFileSync("git", ["add", "data"], { cwd: root });
+    execFileSync("git", ["commit", "-q", "-m", "promoted"], { cwd: root });
+
+    const prom3 = path.join(root, "kb/build/prom3");
+    execFileSync(
+      "python3",
+      ["kb/promote.py", out1, "--root", root, "--out", prom3, "--store-commit", "ts-test-commit", "--no-label"],
+      { cwd: repoRoot },
+    );
+    expect(fs.readFileSync(path.join(prom3, "batch.jsonl"))).toEqual(fs.readFileSync(path.join(prom1, "batch.jsonl")));
+    const promReceipt3 = JSON.parse(fs.readFileSync(path.join(prom3, "promote.json"), "utf8"));
+    expect(promReceipt3.totals.needs_parent).toBe(3);
+    expect(promReceipt3.totals.configurations_new).toBe(0);
+
+    const addOut2 = execFileSync(
+      "npx",
+      ["tsx", "scripts/omics/records.ts", "add", "--root", root, path.join(prom3, "batch.jsonl"), "fixture-promote-1"],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    expect(addOut2).toContain("Added 0 records; skipped 26 already present.");
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).trim()).toBe("");
   });
 
   it("refuses a paywalled page honestly without spoofing and ingests a PDF with zero candidates", async () => {
