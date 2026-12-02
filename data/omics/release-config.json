@@ -1,6 +1,12 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-02T15:44:11.000Z",
-  "source_revision": "e900ad0191ad7d76a2943cb676548321bc2f5fc5",
-  "changelog": []
+  "released_at": "2026-12-02T23:13:17.000Z",
+  "source_revision": "1906184328cd6f42aaf48d9d5bf8fa128ff5579b",
+  "changelog": [
+    "Add content-derived record identity and idempotent batch add (#530)",
+    "Add Python content audits, baseline, and CI check (#531)",
+    "Add deterministic paper ingestion command and inbox workflow (#532)",
+    "Promote ingested table candidates into needs_review records (#533)",
+    "Join split-study source pairs into single studies (#535)"
+  ]
 }
