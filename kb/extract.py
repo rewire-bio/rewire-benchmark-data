@@ -1772,6 +1772,7 @@ def extract_markup_candidates(
         "layer_text": layer_text,
         "layer_sha256": layer_sha,
         "grid_sha256": grid_sha,
+        "grid_bytes": grid_bytes,
         "layer_entries": layer_entries,
         "tables": len(grid["tables"]),
         "candidates": candidates,

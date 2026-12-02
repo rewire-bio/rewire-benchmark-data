@@ -365,13 +365,31 @@ describe("problems by record", () => {
     wrongSource.push({ ...sourceRec, id: otherSource });
     expect(intakeProblems(wrongSource, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("not registered"))).toBe(true);
 
-    // Shifted byte offsets fail.
-    const wrongOffsets = validPromoted().map((r) => {
+    // Shifted byte offsets fail in verifyResultSpan (while preserving byteSpan >= codePointSpan).
+    const wrongByteOffsets = validPromoted().map((r) => {
       if (r.id !== promotedResult) return r;
-      const span = { ...(r.attributes.span as Record<string, unknown>), byte_start: validSlice.byte_start + 1 };
+      const span = {
+        ...(r.attributes.span as Record<string, unknown>),
+        byte_start: validSlice.byte_start + 1,
+        byte_end: validSlice.byte_end + 1,
+      };
       return { ...r, attributes: { ...r.attributes, span } };
     }) as Rec[];
-    expect(intakeProblems(wrongOffsets, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("byte offsets"))).toBe(true);
+    expect(intakeProblems(wrongByteOffsets, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("byte offsets"))).toBe(true);
+
+    // Shifted code point offsets fail exact slice match.
+    const wrongCpOffsets = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      const span = {
+        ...(r.attributes.span as Record<string, unknown>),
+        start: validSlice.start + 1,
+        end: validSlice.end + 1,
+        byte_start: validSlice.byte_start + 1,
+        byte_end: validSlice.byte_end + 1,
+      };
+      return { ...r, attributes: { ...r.attributes, span } };
+    }) as Rec[];
+    expect(intakeProblems(wrongCpOffsets, [], new Map(), {}, { allowPromoted: true, root }).some((p) => p.includes("does not match layer slice"))).toBe(true);
 
     // Text mismatch between slice and printed_value / span.exact fails.
     const textMismatch = validPromoted().map((r) => {
