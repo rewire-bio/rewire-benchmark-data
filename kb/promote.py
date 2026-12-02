@@ -542,6 +542,17 @@ def _header_has_system_axis_word(text: str) -> bool:
     return any(tok in SYSTEM_AXIS_WORDS for tok in tokens)
 
 
+def _labels_that_are_systems(labels: list[str], paper_system_labels) -> list[str]:
+    """Labels on an axis that are themselves systems of this paper (rows of another table's system axis).
+
+    When the caption names one system and the rows are to be read as its conditions, a row that is
+    itself a system means the table compares systems: its numbers belong to the rows, not to the
+    system in the caption. Such a table is refused rather than read as conditions.
+    """
+    known = {_normalise_key(lbl) for lbl in paper_system_labels if lbl and lbl.strip()}
+    return [lbl for lbl in labels if _normalise_key(lbl) in known]
+
+
 def _match_caption_systems(caption: str, candidates: list[str]) -> list[str]:
     """Return distinct normalised system labels from other tables mentioned as whole tokens in caption."""
     clean_cap = re.sub(r"\s+", " ", caption or "").strip()
@@ -1225,6 +1236,23 @@ def _classify_table_shape(
                 "matched_caption_systems": [],
             }
         cap_sys = _match_caption_systems(caption, list(paper_system_labels))
+        system_rows = _labels_that_are_systems(row_labels, paper_system_labels)
+        if len(cap_sys) == 1 and system_rows:
+            return {
+                "shape": "refused",
+                "reason": (
+                    f"row_axis_not_identified: stub header {stub_headers!r} has no system-axis word, the caption "
+                    f"names {cap_sys[0]!r}, and row label(s) {system_rows[:5]!r} are themselves systems of this paper, "
+                    "so the rows cannot be read as conditions of one system"
+                ),
+                "caption_metric": None,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": cap_sys,
+            }
         if len(cap_sys) == 1:
             return {
                 "shape": "conditions_in_rows",
@@ -1274,6 +1302,23 @@ def _classify_table_shape(
                 "matched_caption_systems": [],
             }
         cap_sys = _match_caption_systems(caption, list(paper_system_labels))
+        system_cols = _labels_that_are_systems(col_leafs, paper_system_labels)
+        if len(cap_sys) == 1 and system_cols:
+            return {
+                "shape": "refused",
+                "reason": (
+                    f"column_axis_not_identified: the caption names {cap_sys[0]!r} and column header(s) "
+                    f"{system_cols[:5]!r} are themselves systems of this paper, so the columns cannot be read as "
+                    "conditions of one system"
+                ),
+                "caption_metric": None,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": cap_sys,
+            }
         if len(cap_sys) == 1:
             return {
                 "shape": "conditions_in_columns",

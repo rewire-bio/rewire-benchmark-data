@@ -293,6 +293,49 @@ class PromoteUnitTests(unittest.TestCase):
             )
             self.assertEqual(res_both["shape"], "refused")
 
+    def test_a_comparison_table_is_not_read_as_conditions_of_the_system_in_its_caption(self) -> None:
+        # An empty stub header, baselines as rows, and a caption that names only the paper's method.
+        # Reading the rows as conditions would put each baseline's numbers on that method.
+        def rows(labels: list[str], caption: str) -> list[dict]:
+            return [
+                {
+                    "anchor": {"caption": caption, "label": "Table 2"},
+                    "row_label": label,
+                    "column_header": ["AUROC"],
+                    "model": {"decided": None},
+                    "metric": {"decided": None},
+                }
+                for label in labels
+            ]
+
+        metrics = {"auroc": ["auroc"]}
+        systems = ["DeepNovo", "Basset", "DeepSEA"]
+        comparison = kb_promote._classify_table_shape(
+            rows(["DeepNovo", "Basset", "DeepSEA"], "Comparison of DeepNovo with existing methods."),
+            metric_labels=metrics,
+            paper_system_labels=systems,
+        )
+        self.assertEqual(comparison["shape"], "refused")
+        self.assertIn("are themselves systems of this paper", comparison["reason"])
+        self.assertIsNone(comparison["fixed_system"])
+
+        # One baseline row is enough: its numbers would still land on the wrong system.
+        one_baseline = kb_promote._classify_table_shape(
+            rows(["Short reads", "Basset"], "Performance of DeepNovo by read length."),
+            metric_labels=metrics,
+            paper_system_labels=systems,
+        )
+        self.assertEqual(one_baseline["shape"], "refused")
+
+        # Rows that are not systems are still read as conditions of the one system the caption names.
+        conditions = kb_promote._classify_table_shape(
+            rows(["Original samples", "Adversarial samples"], "Performance of DeepNovo under perturbation."),
+            metric_labels=metrics,
+            paper_system_labels=systems,
+        )
+        self.assertEqual(conditions["shape"], "conditions_in_rows")
+        self.assertEqual(conditions["fixed_system"], "DeepNovo")
+
     def test_axis_rules_multi_stub_intervals_and_already_in_store(self) -> None:
         with tempfile.TemporaryDirectory(prefix="promote-multi-") as tmp:
             t = Path(tmp)
