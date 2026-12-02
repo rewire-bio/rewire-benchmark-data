@@ -153,8 +153,10 @@ jobs:
       - run: npm run boards
 
   # Builds both serving SQLite files on pull requests and compares every table on content.
+  # The same serving file is written by two programs until the cutover. This job is the only thing
+  # that stops them drifting apart, so it runs on pull requests, on a queued merge and on main.
   serving-comparison:
-    if: github.event_name == 'pull_request'
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

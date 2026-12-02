@@ -177,8 +177,11 @@ jobs:
           git add -A data website
           npm run verify:package
           npm run serving:parity
+      # The release ships the old builder's file. Nothing here may stop it: a difference is a
+      # warning and so is a failure of the new builder itself.
       - name: Build and compare the new core serving file
         if: steps.pending.outputs.release == 'true'
+        continue-on-error: true
         run: |
           release=$(node -p "require('./public/omics/manifest.json').release_id")
           python3 kb/serving.py \
