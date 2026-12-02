@@ -207,19 +207,76 @@ export function writeStore(records: RecordEntry[], provenance: Map<string, Prove
   writeGrouped([...provenance.values()].map((row) => [provenanceFileFor(row.id, root), row]));
 }
 
-/** Append a reviewed batch of new records. Existing IDs are never replaced. */
-export function addBatch(batchFile: string, batchDir: string, root = "."): number {
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== typeof b) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => deepEqual(v, b[i]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const keysA = Object.keys(a);
+    const keysB = Object.keys(b);
+    if (keysA.length !== keysB.length) return false;
+    return keysA.every((key) => Object.prototype.hasOwnProperty.call(b, key) && deepEqual(a[key], b[key]));
+  }
+  return false;
+}
+
+function differingFields(a: Record<string, unknown>, b: Record<string, unknown>, prefix = ""): string[] {
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+  const diffs: string[] = [];
+  for (const key of keys) {
+    const fieldPath = prefix ? `${prefix}.${key}` : key;
+    const hasA = Object.prototype.hasOwnProperty.call(a, key);
+    const hasB = Object.prototype.hasOwnProperty.call(b, key);
+    if (!hasA || !hasB) {
+      diffs.push(fieldPath);
+      continue;
+    }
+    const va = a[key];
+    const vb = b[key];
+    if (deepEqual(va, vb)) continue;
+    if (isPlainObject(va) && isPlainObject(vb)) diffs.push(...differingFields(va, vb, fieldPath));
+    else diffs.push(fieldPath);
+  }
+  return diffs;
+}
+
+export type AddBatchResult = { added: number; skipped: number; addedIds: string[] };
+
+/** Append a reviewed batch of new records. Records already in the store with
+ * identical content are skipped; existing IDs with different content fail. */
+export function addBatchDetailed(batchFile: string, batchDir: string, root = "."): AddBatchResult {
   const existing = loadRecords(root);
-  const ids = new Set(existing.map((record) => record.id));
+  const existingById = new Map(existing.map((record) => [record.id, record]));
   const provenance = readProvenance(root);
-  const additions = readJsonl(batchFile).map((value) => recordSchema.parse(value));
-  for (const record of additions) {
-    if (ids.has(record.id)) throw new Error(`Batch cannot replace or duplicate record: ${record.id}`);
-    ids.add(record.id);
+  const parsed = readJsonl(batchFile).map((value) => recordSchema.parse(value));
+  const seenInBatch = new Map<string, RecordEntry>();
+  const additions: RecordEntry[] = [];
+  let skipped = 0;
+  for (const record of parsed) {
+    const prior = existingById.get(record.id) ?? seenInBatch.get(record.id);
+    if (prior) {
+      if (deepEqual(prior, record)) {
+        skipped += 1;
+        continue;
+      }
+      const diffs = differingFields(
+        prior as unknown as Record<string, unknown>,
+        record as unknown as Record<string, unknown>,
+      );
+      throw new Error(`Batch cannot replace or duplicate record: ${record.id} (differs in ${diffs.join(", ")})`);
+    }
+    seenInBatch.set(record.id, record);
+    additions.push(record);
     provenance.set(record.id, {
       id: record.id, sha256: recordSha256(record), added_in: batchDir, added_by: "records:add", changed_by: [],
     });
   }
+  if (!additions.length) return { added: 0, skipped, addedIds: [] };
   validateVocabularies(readMapping(), additions, loadSchemes());
   validateAttributes(additions);
   validateDescriptions([...existing, ...additions]);
@@ -227,7 +284,12 @@ export function addBatch(batchFile: string, batchDir: string, root = "."): numbe
   validateConcerns([...existing, ...additions]);
   validateRecords([...existing, ...additions]);
   writeStore([...existing, ...additions], provenance, root);
-  return additions.length;
+  return { added: additions.length, skipped, addedIds: additions.map((record) => record.id) };
+}
+
+/** Append a reviewed batch of new records, returning how many were added. */
+export function addBatch(batchFile: string, batchDir: string, root = "."): number {
+  return addBatchDetailed(batchFile, batchDir, root).added;
 }
 
 /** Record a reviewed change to existing records after editing them in place. */
@@ -316,20 +378,23 @@ function writeCheckedAgainstShapes(ids: () => string[], write: () => void, what:
     for (const file of storeFiles()) if (!before.has(file)) fs.rmSync(file);
     for (const [file, bytes] of before) fs.writeFileSync(file, bytes);
   };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "records-shapes-"));
+  let dir = "";
   try {
     write();
-    fs.writeFileSync(path.join(dir, "ids.txt"), ids().join("\n") + "\n");
+    const checkedIds = ids();
+    if (!checkedIds.length) return;
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "records-shapes-"));
+    fs.writeFileSync(path.join(dir, "ids.txt"), checkedIds.join("\n") + "\n");
     execFileSync("npm", ["run", "-s", "kg", "--", "subset", path.join(dir, "ids.txt"), dir], { stdio: "inherit" });
     execFileSync("npm", ["run", "-s", "kg:build", "--", "--shapes-only", "--kg-dir", dir, "--context", path.join(dir, "context.txt")], { stdio: "inherit" });
   } catch (error) {
     restore();
-    fs.rmSync(dir, { recursive: true, force: true });
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
     if (!(error as { status?: number }).status) console.error(error);
     console.error(`${what} failed validation; the store is unchanged.`);
     process.exit(1);
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  if (dir) fs.rmSync(dir, { recursive: true, force: true });
 }
 
 if (process.argv[1]?.endsWith("records.ts")) {
@@ -350,13 +415,17 @@ if (process.argv[1]?.endsWith("records.ts")) {
     }
   }
   else if (command === "add" && args.length === 2) {
-    let added = 0;
+    let result: AddBatchResult = { added: 0, skipped: 0, addedIds: [] };
     writeCheckedAgainstShapes(
-      () => readJsonl(args[0]).map((value: RecordEntry) => value.id),
-      () => { added = addBatch(args[0], args[1]); },
+      () => result.addedIds,
+      () => { result = addBatchDetailed(args[0], args[1]); },
       "The batch",
     );
-    console.log(`Added ${added} records.`);
+    console.log(
+      result.skipped
+        ? `Added ${result.added} records; skipped ${result.skipped} already present.`
+        : `Added ${result.added} records.`,
+    );
   }
   else if (command === "change" && args[2] === "--changes" && args.length === 4) {
     // A changes file (rdf-kg-mcp draft_export): the store is edited here, not in place beforehand.

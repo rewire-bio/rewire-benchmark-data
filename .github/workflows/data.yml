@@ -130,6 +130,8 @@ jobs:
       - run: python3 kb/board.py
       - name: Duplicate rules against the store
         run: python3 -m unittest discover -s kb/tests
+      - name: Deterministic record identity on fixture
+        run: python3 kb/tools/ingest_twice.py
       - name: Find discrepancies from the database
         run: |
           python3 kb/discrepancies.py --release unreleased --out kb/build/discrepancies.json
