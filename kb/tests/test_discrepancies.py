@@ -242,9 +242,164 @@ class PerTestConfigurationAndSizeParser(unittest.TestCase):
         self.assertEqual(ix.size(discrepancies.ID + "cfg-param"), 436000.0)
         for non_param in ("cfg-z-context", "cfg-caduceus", "cfg-cells", "cfg-species", "cfg-token"):
             self.assertIsNone(ix.size(discrepancies.ID + non_param))
-        [item] = discrepancies.comparisons(ix)
-        self.assertEqual(discrepancies.local(item.config_b), "cfg-a-plain")
-        self.assertEqual(float(item.value_b), 0.80)
+        # Without a size the two configurations stay tied candidates. They disagree against m-a
+        # (0.80 and 0.60 against 0.70), so the comparison is left out rather than decided by the
+        # context length.
+        self.assertEqual(discrepancies.comparisons(ix), [])
+        self.assertEqual(sum(ix.undecided.values()), 1)
+
+    def _run_tie_break(self, configs: list[tuple[str, str]], rows: list[tuple[str, str, str, str, str]], direction: str = "higher") -> list:
+        db = self._fixture_db()
+        records = [
+            ("src-1", "source", "S1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-a", "model", "Model A", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-b", "model", "Model B", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("p1", "protocol", "Protocol 1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("p2", "protocol", "Protocol 2", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("d1", "dataset", "Dataset 1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+        ]
+        for cid, label in configs:
+            records.append((cid, "configuration", label, "d", "source_checked", "{}", "[]", "{}", "{}"))
+        for rec in records:
+            db.execute("INSERT INTO record VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rec)
+        for cid, _ in configs:
+            db.execute("INSERT INTO system (id) VALUES (?)", (cid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'configuration_of', 'm-b', NULL)", (cid,))
+        db.execute("INSERT INTO source (id, doi, url, retrieved_at) VALUES ('src-1', '10.1/s1', 'https://example.org/s1', '2026-01-01')")
+        db.execute("INSERT INTO source_study VALUES ('src-1', 'doi:10.1/s1')")
+
+        for i, (eid, sys_id, pid, qualifier, val) in enumerate(rows):
+            rid = f"r-{i}"
+            db.execute("INSERT INTO record VALUES (?, 'evaluation', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (eid, eid))
+            db.execute("INSERT INTO record VALUES (?, 'result', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (rid, rid))
+            db.execute("INSERT INTO evaluation (id, origin, system_id, assessment_id) VALUES (?, 'author_reported', ?, ?)", (eid, sys_id, pid))
+            db.execute("INSERT INTO link VALUES (?, 0, 'system', ?, NULL)", (eid, sys_id))
+            db.execute("INSERT INTO link VALUES (?, 1, 'assessment', ?, NULL)", (eid, pid))
+            db.execute("INSERT INTO link VALUES (?, 2, 'data', 'd1', NULL)", (eid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'evaluation', ?, NULL)", (rid, eid))
+            db.execute("INSERT INTO record_source VALUES (?, 0, 'src-1')", (rid,))
+            db.execute(
+                "INSERT INTO observation (id, metric, direction, unit, value, value_text, metric_qualifier, evaluation_id) "
+                "VALUES (?, 'auroc', ?, 'unitless', ?, ?, ?, ?)",
+                (rid, direction, float(val), val, qualifier, eid),
+            )
+
+        g = discrepancies.Graph(db)
+        default_dir = discrepancies.HIGHER if direction == "higher" else discrepancies.LOWER
+        ix = discrepancies.Index(g, {"https://benchmarks.rewire.it/vocab/metric/auroc": default_dir})
+        return sorted(discrepancies.comparisons(ix), key=lambda c: (c.protocol, c.qualifier))
+
+    def test_tie_break_study_wide_count_beats_size_and_iri(self):
+        # Two versions of a tool tie at 1 result on p1, but cadd-1-7 also appears on p2 (3 results study-wide vs 1).
+        items = self._run_tie_break(
+            [("cadd-1-6", "CADD 1.6 500M"), ("cadd-1-7", "CADD 1.7")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.70"),
+                ("e2", "cadd-1-6", "p1", "q1", "0.95"),
+                ("e3", "cadd-1-7", "p1", "q1", "0.80"),
+                ("e4", "m-a", "p2", "q1", "0.70"),
+                ("e5", "cadd-1-7", "p2", "q1", "0.82"),
+                ("e6", "m-a", "p2", "q2", "0.70"),
+                ("e7", "cadd-1-7", "p2", "q2", "0.84"),
+            ],
+        )
+        by_protocol = {discrepancies.local(c.protocol): discrepancies.local(c.config_b) for c in items}
+        self.assertEqual(by_protocol, {"p1": "cadd-1-7", "p2": "cadd-1-7"})
+
+    def test_tie_break_size_beats_best_value_and_iri(self):
+        items = self._run_tie_break(
+            [("cfg-a-small", "Model 50M"), ("cfg-z-large", "Model 650M")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.70"),
+                ("e2", "cfg-a-small", "p1", "q1", "0.95"),
+                ("e3", "cfg-z-large", "p1", "q1", "0.80"),
+            ],
+        )
+        [item] = items
+        self.assertEqual(discrepancies.local(item.config_b), "cfg-z-large")
+
+    def test_candidates_that_agree_give_one_comparison(self):
+        for direction, base, v_a, v_b in (("higher", "0.70", "0.75", "0.90"), ("lower", "0.50", "0.40", "0.15")):
+            items = self._run_tie_break(
+                [("cfg-a", "Model B variant one"), ("cfg-b", "Model B variant two")],
+                [
+                    ("e1", "m-a", "p1", "q1", base),
+                    ("e2", "cfg-a", "p1", "q1", v_a),
+                    ("e3", "cfg-b", "p1", "q1", v_b),
+                ],
+                direction=direction,
+            )
+            [item] = items
+            self.assertFalse(item.single)
+            self.assertEqual(discrepancies.local(item.better(0.01)), "m-b")
+            self.assertEqual(discrepancies.local(item.config_b), "cfg-a")
+            self.assertEqual(sorted(discrepancies.local(r) for r in item.results_b), ["r-1", "r-2"])
+
+    def test_candidates_that_disagree_leave_the_comparison_out(self):
+        items = self._run_tie_break(
+            [("cfg-a", "Model B variant one"), ("cfg-b", "Model B variant two")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.70"),
+                ("e2", "cfg-a", "p1", "q1", "0.60"),
+                ("e3", "cfg-b", "p1", "q1", "0.90"),
+            ],
+        )
+        self.assertEqual(items, [])
+
+    def test_candidates_that_all_tie_give_a_tie(self):
+        [item] = self._run_tie_break(
+            [("cfg-a", "Model B variant one"), ("cfg-b", "Model B variant two")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.700"),
+                ("e2", "cfg-a", "p1", "q1", "0.701"),
+                ("e3", "cfg-b", "p1", "q1", "0.699"),
+            ],
+        )
+        self.assertIsNone(item.better(0.01))
+
+    def test_single_candidate_is_compared_as_before(self):
+        [item] = self._run_tie_break(
+            [("cfg-a", "Model B variant one")],
+            [("e1", "m-a", "p1", "q1", "0.70"), ("e2", "cfg-a", "p1", "q1", "0.60")],
+        )
+        self.assertTrue(item.single)
+        self.assertEqual((float(item.value_a), float(item.value_b)), (0.70, 0.60))
+        self.assertEqual(discrepancies.local(item.better(0.01)), "m-a")
+
+
+def comparison(study: str, value_a: str, value_b: str, single: bool = True) -> "discrepancies.Comparison":
+    from decimal import Decimal
+    return discrepancies.Comparison(study, "p1", "auroc", "A", "B", Decimal(value_a), Decimal(value_b), True,
+                                    ("ra",), ("rb",), True, single=single)
+
+
+class VariantDependentComparisons(unittest.TestCase):
+    RULES = {"tie_tolerance": 0.01, "verdict": {"min_comparisons": 2, "consistency": 0.75}}
+
+    def test_variant_dependent_comparisons_count_against_a_side(self):
+        from collections import Counter
+        items = [comparison("s1", "0.5", "0.9") for _ in range(6)]
+        self.assertEqual(discrepancies.verdicts(items, self.RULES, Counter({("s1", "A", "B"): 13})), {"s1": None})
+        self.assertEqual(discrepancies.verdicts(items, self.RULES, Counter({("s1", "A", "B"): 1})), {"s1": "B"})
+        self.assertEqual(discrepancies.verdicts(items, self.RULES), {"s1": "B"})
+
+    def test_gap_rule_skips_comparisons_with_several_candidates(self):
+        class Kinds:
+            kind: dict = {}
+
+        class FakeIndex:
+            g = Kinds()
+            baselines: set = set()
+
+            def anchors(self, protocol):
+                return [protocol]
+
+        rules = {"gap_outlier": {"min_studies": 3, "margin": 0.10}}
+        found = [comparison("s1", "0.50", "0.50"), comparison("s2", "0.50", "0.51"), comparison("s3", "0.50", "0.90")]
+        [finding] = discrepancies.gap_outliers(found, FakeIndex(), rules)
+        self.assertEqual(finding.outlier, "s3")
+        found[2] = comparison("s3", "0.50", "0.90", single=False)
+        self.assertEqual(discrepancies.gap_outliers(found, FakeIndex(), rules), [])
 
 
 if __name__ == "__main__":
