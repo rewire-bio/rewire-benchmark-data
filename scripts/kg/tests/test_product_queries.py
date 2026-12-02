@@ -517,7 +517,7 @@ class ReleaseGraphTest(unittest.TestCase):
 
     def test_release_terms_are_declared_and_stay_out_of_the_reasoner(self) -> None:
         vocab = rdflib.Graph().parse(build.VOCABULARY, format="turtle")
-        for predicate in release_graph.PREDICATES:
+        for predicate in release_graph.PREDICATES | release_graph.BOARD_PREDICATES:
             self.assertIn((predicate, RDFS.label, None), vocab, predicate)
             self.assertEqual(list(vocab.subjects(RDFS.subPropertyOf, predicate)), [], predicate)
             self.assertEqual(list(vocab.objects(predicate, RDFS.subPropertyOf)), [], predicate)
@@ -530,9 +530,103 @@ class ReleaseGraphTest(unittest.TestCase):
         self.assertEqual(release_graph.run_receipts(fixture.asserted), set(fixture.release.triples((None, RB.runReceipt, None))))
 
 
+class BoardsInTheGraphTest(unittest.TestCase):
+    RELEASE = "2026-01-01-000000000000"
+
+    def boards_file(self, **changes) -> dict:
+        row = lambda model, positions, strength, interval, studies: {
+            "model_id": model, "record_ids": [model], "name": model.upper(), "positions": positions, "strength": strength,
+            "interval": interval, "studies": studies, "opponents": 1, "comparisons": sum(studies.values()),
+            "basis": "several studies"}
+        return {
+            "schema_version": 1, "release_id": self.RELEASE,
+            "boards": [{
+                "use_case": "the-use-case", "use_case_id": "use-case", "title": "A use case", "method": "Bradley-Terry.",
+                "summary": "Orders 2 models.", "counts": {"studies": 2, "groups": 3},
+                "rows": [row("model-a", [1, 2], 0.895, [0.6, 0.9], {"doi:10.1/a": 2, "other": 1}),
+                         row("model-b", [1, 2], 0.105, [0.1, 0.4], {"doi:10.1/a": 2, "other": 1})],
+                "not_ranked": [{"model_id": "config-withheld", "name": "Tool withheld", "reason": "one study", "study_ids": ["other"]}],
+                "studies": {"doi:10.1/a": {"source_ids": ["paper", "supplement"], "dois": ["10.1/a"]},
+                            "other": {"source_ids": ["other-paper", "not-a-public-source"], "dois": []}},
+            }],
+            **changes,
+        }
+
+    def fixture(self, boards_file: dict | None = None) -> Fixture:
+        fixture = Fixture()
+        triples, self.counts = release_graph.boards(fixture.asserted, boards_file or self.boards_file(), self.RELEASE)
+        for triple in triples:
+            fixture.release.add(triple)
+        self.triples = triples
+        return fixture
+
+    def test_every_row_of_the_file_is_one_observation_in_one_table(self) -> None:
+        fixture = self.fixture()
+        qb = release_graph.QB
+        [board] = fixture.release.subjects(RDF.type, qb.DataSet)
+        self.assertIn((board, RB.boardUseCase, ID["use-case"]), fixture.release)
+        # No label on a board or a row: the server indexes every labelled node for search.
+        self.assertEqual(list(fixture.release.subject_objects(RDFS.label)), [])
+        self.assertEqual(sorted(int(n) for n in fixture.release.objects(None, RB.boardRow)), [1, 2])
+        self.assertIn((board, qb.structure, RB.boardStructure), fixture.release)
+        self.assertEqual(len(list(fixture.release.subjects(qb.dataSet, board))), 2)
+        self.assertEqual(self.counts, {"boards": 1, "board_rows": 2, "board_rows_without_a_record": 0,
+                                       "board_sources_not_in_graph": 2})
+        [row] = fixture.release.subjects(RB.boardModel, ID["model-a"])
+        # The number as the file prints it, and sources only where the graph has the record.
+        self.assertEqual(fixture.release.value(row, RB.strength).n3(), '"0.895"^^<http://www.w3.org/2001/XMLSchema#decimal>')
+        self.assertEqual(set(fixture.release.objects(row, RB.boardSource)), {ID.paper, ID.supplement, ID["other-paper"]})
+        rb_terms = {p for _, p, _ in self.triples if str(p).startswith(str(RB))}
+        self.assertLessEqual(rb_terms, release_graph.BOARD_PREDICATES)
+
+    def test_the_named_query_returns_the_rows_of_the_file_in_order(self) -> None:
+        fixture = self.fixture()
+        rows = fixture.run("board_for_use_case", use_case=ID["use-case"])
+        expected = self.boards_file()["boards"][0]["rows"]
+        self.assertEqual([(str(r["name"]), int(r["positionLow"]), int(r["positionHigh"]), str(r["strength"]), int(r["studies"]),
+                           str(r["models"])) for r in rows],
+                         [(e["name"], e["positions"][0], e["positions"][1], str(e["strength"]), len(e["studies"]),
+                           str(ID[e["model_id"]])) for e in expected])
+        self.assertEqual(fixture.run("board_for_use_case", use_case=ID["other-use-case"]), [])
+
+    def test_a_model_finds_the_boards_that_rank_it(self) -> None:
+        fixture = self.fixture()
+        [row] = fixture.run("boards_for_model", model=ID["model-b"])
+        self.assertEqual((row["useCase"], int(row["positionLow"]), int(row["positionHigh"]), int(row["rows"])), (ID["use-case"], 1, 2, 2))
+        self.assertEqual(fixture.run("boards_for_model", model=ID["config-withheld"]), [])
+
+    def test_a_file_that_does_not_fit_the_release_stops_the_build(self) -> None:
+        asserted = Fixture().asserted
+        with self.assertRaisesRegex(release_graph.ReleaseGraphError, "is for release"):
+            release_graph.boards(asserted, self.boards_file(release_id="2026-01-02-000000000000"), self.RELEASE)
+        broken = self.boards_file()
+        broken["boards"][0]["use_case_id"] = "no-such-use-case"
+        with self.assertRaisesRegex(release_graph.ReleaseGraphError, "use case no-such-use-case is not in the asserted graph"):
+            release_graph.boards(asserted, broken, self.RELEASE)
+        broken = self.boards_file()
+        broken["boards"][0]["rows"][1]["positions"] = [2, 3]
+        with self.assertRaisesRegex(release_graph.ReleaseGraphError, "holds positions 2 to 3 of 2"):
+            release_graph.boards(asserted, broken, self.RELEASE)
+        broken = self.boards_file()
+        del broken["boards"][0]["studies"]["other"]
+        with self.assertRaisesRegex(release_graph.ReleaseGraphError, "names study other, which the board does not list"):
+            release_graph.boards(asserted, broken, self.RELEASE)
+        broken = self.boards_file()
+        broken["boards"][0]["rows"][1]["model_id"] = "model-a"
+        with self.assertRaisesRegex(release_graph.ReleaseGraphError, "has two rows"):
+            release_graph.boards(asserted, broken, self.RELEASE)
+
+    def test_a_release_without_a_boards_file_has_no_tables(self) -> None:
+        self.assertIsNone(build.load_boards("1999-01-01-000000000000", None))
+        triples, counts = release_graph.release_triples(Fixture().asserted, None, "unreleased", None)
+        self.assertNotIn("boards", counts)
+        self.assertEqual({p for _, p, _ in triples}, {RB.runReceipt})
+
+
 class QueryFormatTest(unittest.TestCase):
     def test_no_composite_score_and_no_parameter_in_a_select_list(self) -> None:
-        self.assertEqual(list(QUERIES), ["rank_for_use_case", "gaps", "recipe_for", "results_for_model", "provenance"])
+        self.assertEqual(list(QUERIES), ["board_for_use_case", "boards_for_model", "rank_for_use_case", "gaps", "recipe_for",
+                                         "results_for_model", "provenance"])
         for query in product_queries.QUERIES:
             self.assertIn(query, build.NAMED_QUERIES)
         columns = QUERIES["rank_for_use_case"]["sparql"].split("WHERE", 1)[0]

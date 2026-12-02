@@ -8,9 +8,10 @@ Usage:
                         [--db kb/build/kb.sqlite] [--discrepancies FILE]
 
 Each named query of the graph bundle (scripts/kg/build.py NAMED_QUERIES: the four discrepancy
-queries and the five of scripts/kg/product_queries.py) has a function here with the same
+queries and five of scripts/kg/product_queries.py) has a function here with the same
 parameters, returning rows as dicts with the columns the SPARQL query selects, in the same order.
-The comparison with the graph is kb/tools/compare_queries.py.
+The comparison with the graph is kb/tools/compare_queries.py. The two board queries of the graph
+(board_for_use_case, boards_for_model) have none: they return the boards file kb/board.py writes.
 
 Records holds the rdf-kg-mcp tools the agents call besides the queries: search (ranked as
 rdf-kg-mcp ranks, see kb/search.py), describe_resource (one record with its links out and in, by
