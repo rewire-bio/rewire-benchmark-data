@@ -163,10 +163,12 @@ describe("publicRecords", () => {
       rec("res-nr", "result", "needs_review", [{ relation: "evaluation", target_id: "eval-nr" }]),
       {
         ...rec("uc-1", "use_case", "source_checked", [{ relation: "assessed_by", target_id: "prot-1" }]),
+        facets: { areas: ["genomics"], contexts: ["research"] },
         attributes: {
           slug: "test-uc",
           question: "Which model?",
           decision: "Rank",
+          intended_users: ["Researchers"],
           inputs: ["seq"],
           output: "AUROC",
           setting: "Zero-shot",
