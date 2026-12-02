@@ -1,6 +1,6 @@
 {
   "command": "npm run spans -- measure",
-  "produced": "2026-11-27",
+  "produced": "2026-12-02",
   "documents": [
     "maintenance/reports/span-resolution-2026-11-18.md",
     "docs/adr/0002-claim-extraction.html"
@@ -8,93 +8,93 @@
   "inputs": [
     {
       "path": "data/entities/sources.jsonl",
-      "sha256": "ccf38e92e2437b36cfa2811a52b2fd16d0e46bfe115cf8a273b21ec4636b356e",
-      "lines": 3478
+      "sha256": "ccc962d357f61234291d5ce9424f0e113f412a592cce400d9923f8c64db1c206",
+      "lines": 3484
     },
     {
       "path": "data/evidence/results/0.jsonl",
-      "sha256": "612689437624adf4dbd3ceac67234fb005602b830f76cf2b0965b89290570b3a",
-      "lines": 3383
+      "sha256": "e024d270fb06f68cd6a462a2d44ede8b42734d263a9c048608b019e9cb6fbd8a",
+      "lines": 3404
     },
     {
       "path": "data/evidence/results/1.jsonl",
-      "sha256": "6447fbc6fe52516e7506bea7ebcc4ccc702639bcd123f97cc3466836ef2c876a",
-      "lines": 3281
+      "sha256": "50a2140a4c063c0123d36dfb6a3072d9a662959ffa14f87e6ed057b8d5dbf5b5",
+      "lines": 3307
     },
     {
       "path": "data/evidence/results/2.jsonl",
-      "sha256": "be39d35cc3d1fc03d7696197198554346539973087213b389fa409c8e07571d2",
-      "lines": 3353
+      "sha256": "f450ade714fa528a7e39c402ee52599af51ea7049028c103f74faf3283fff82d",
+      "lines": 3383
     },
     {
       "path": "data/evidence/results/3.jsonl",
-      "sha256": "a59e520215a55853cf81dde4403d9858e0f1a1c9502f231c7a0e65e685a4ae5c",
-      "lines": 3325
+      "sha256": "d14e2752e226232995ea12bb3bb10190ba66678ff974281df7020ba93962b05e",
+      "lines": 3349
     },
     {
       "path": "data/evidence/results/4.jsonl",
-      "sha256": "00f8690cdfcca4e2d587e811a8fc9998cbb4cefc1e67db1e12d3e564cdf979e4",
-      "lines": 3293
+      "sha256": "9ecbc808eb9604766a189d835a5a31d4fca2a9b1c011b3f60adb9a27f5abbcdd",
+      "lines": 3324
     },
     {
       "path": "data/evidence/results/5.jsonl",
-      "sha256": "b372448457e63435bbbd836222e00b23301a76b12eaee51e28726a202bf56f55",
-      "lines": 3310
+      "sha256": "fccfbcf5c9fc6448447218df859c3e89f27fb7e45eb94fd9d3e204f6eecf1b32",
+      "lines": 3338
     },
     {
       "path": "data/evidence/results/6.jsonl",
-      "sha256": "8e31a9b50022fe36b0cf1ebc2a0f148a3a0c6db57b87a468418d40e363c0ac6e",
-      "lines": 3327
+      "sha256": "7df69a4a50af99df1976f06c052427f9cf1b763f5f31371d9dbf103ad99ec253",
+      "lines": 3353
     },
     {
       "path": "data/evidence/results/7.jsonl",
-      "sha256": "2abce03a8098c8f8647926cbd8f7d64546326c3e603b47b4c79a738a189ef3db",
-      "lines": 3165
+      "sha256": "e8d9c2c4fccf5aa3f956dbec936b711d4938c614dc81fbfceb40fb2e06b8f66f",
+      "lines": 3197
     },
     {
       "path": "data/evidence/results/8.jsonl",
-      "sha256": "1776c3dbe060ef0fe78f7731faf40190acf6d165741e130f1395b606f23e8b4a",
-      "lines": 3310
+      "sha256": "cb46d429a8517c8e41320f77aac3df3a911e894734446c9bcc172903440c98db",
+      "lines": 3331
     },
     {
       "path": "data/evidence/results/9.jsonl",
-      "sha256": "ac2ed4441356e3419fdeb9b9cc27db71dfa6144e76eb6c865ca16a25e8143791",
-      "lines": 3236
+      "sha256": "9cf66f34217cd76276db11d32112c23c19da9ddc6ab683317f864f93b5e0e9d4",
+      "lines": 3262
     },
     {
       "path": "data/evidence/results/a.jsonl",
-      "sha256": "67e3ce3f177c73777fc04c1ae42a9f32cf0a2bb88f56f095b876f53657771dec",
-      "lines": 3269
+      "sha256": "cd15eaa5a3d1bf3c2193719cbf79156de688fc8f5a214706054469bc07a6e4d3",
+      "lines": 3301
     },
     {
       "path": "data/evidence/results/b.jsonl",
-      "sha256": "98adead207fafd9ff14205681f413939d43062050d1423c68ca9ec3e37962108",
-      "lines": 3285
+      "sha256": "36b49b8c438dd231c1f9f6dfd33d09b0d3a98c35fc367a4a9b35d476b5d0875e",
+      "lines": 3311
     },
     {
       "path": "data/evidence/results/c.jsonl",
-      "sha256": "48f2790f7e6b1ee975ff402666aa048790ca21f94319e609beafcbdde3ac6570",
-      "lines": 3300
+      "sha256": "ff4af6718944401a629ce5c8cd75a37cc38f119f4fa1cf13407e0860cb5db686",
+      "lines": 3329
     },
     {
       "path": "data/evidence/results/d.jsonl",
-      "sha256": "cde26d000ee5f8a839e5fe0bbc1d4694e0a4059dfe62d915dbc44743f14f1f35",
-      "lines": 3356
+      "sha256": "3cc64aa74ca3e9864fe84ec47ff1f5652e858d16307fde19710687559ff56947",
+      "lines": 3390
     },
     {
       "path": "data/evidence/results/e.jsonl",
-      "sha256": "3216c21af700dcca45ff5ed141611cb68e012f8f8a4ca5b8186c4c988c9f311d",
-      "lines": 3268
+      "sha256": "bf9c93002b5e32138bf9e0df3ca7e0da57e888426063f42185bb91221e4cb8b6",
+      "lines": 3298
     },
     {
       "path": "data/evidence/results/f.jsonl",
-      "sha256": "cbd1e9861edeccba5e9973f9ff9316b83597a1bbfe1f020a3e97170866bb52d7",
-      "lines": 3417
+      "sha256": "f3f49e0e0094fcae65f8dae270637d56c68bf86c76da93b07f44eda5bbdaefa6",
+      "lines": 3441
     },
     {
       "path": "data/omics/layers/registry.jsonl",
-      "sha256": "cb92dfe389f0ce4bbad0553067943b1523fdfa730a2c6a8d347504ee8c3c0fa5",
-      "lines": 4794
+      "sha256": "8f430a32ff8642798255b08335853ce6e663b67752bc39075c4ba5aff83a7c22",
+      "lines": 4806
     },
     {
       "path": "scripts/omics/spans/cli.ts",
@@ -266,42 +266,42 @@
     }
   ],
   "figures": {
-    "locators": 52878,
-    "resolved": 17699,
-    "resolved_pct": 33.5,
-    "refused": 35179,
-    "value_exact": 16158,
+    "locators": 53318,
+    "resolved": 17707,
+    "resolved_pct": 33.2,
+    "refused": 35611,
+    "value_exact": 16166,
     "value_exact_pct": 91.3,
-    "value_present": 17694,
+    "value_present": 17702,
     "value_present_pct": 100,
     "value_partial": 0,
     "value_in_image": 3,
     "wrong_commits": 2,
     "wider_than_value": 1536,
-    "layers_read": 429,
-    "layers_astral": 25,
-    "astral_points": 2429,
-    "grids_read": 169,
+    "layers_read": 438,
+    "layers_astral": 30,
+    "astral_points": 2813,
+    "grids_read": 178,
     "later_layer": 2202,
     "reason.no_column_geometry": 4216,
-    "reason.no_column_geometry.pct": 8,
+    "reason.no_column_geometry.pct": 7.9,
     "reason.no_capture": 448,
     "reason.no_capture.pct": 0.8,
-    "reason.row_key_unmatched": 3751,
+    "reason.row_key_unmatched": 3767,
     "reason.row_key_unmatched.pct": 7.1,
     "reason.no_resolver_for_kind": 3571,
-    "reason.no_resolver_for_kind.pct": 6.8,
+    "reason.no_resolver_for_kind.pct": 6.7,
     "reason.layer_not_readable": 4216,
-    "reason.layer_not_readable.pct": 8,
-    "reason.anchor_not_found": 2794,
+    "reason.layer_not_readable.pct": 7.9,
+    "reason.anchor_not_found": 2848,
     "reason.anchor_not_found.pct": 5.3,
-    "reason.row_ambiguous": 482,
+    "reason.row_ambiguous": 492,
     "reason.row_ambiguous.pct": 0.9,
-    "reason.column_not_found": 10220,
-    "reason.column_not_found.pct": 19.3,
+    "reason.column_not_found": 10560,
+    "reason.column_not_found.pct": 19.8,
     "reason.no_anchor": 634,
     "reason.no_anchor.pct": 1.2,
-    "reason.column_ambiguous": 192,
+    "reason.column_ambiguous": 204,
     "reason.column_ambiguous.pct": 0.4,
     "reason.no_column_in_locator": 126,
     "reason.no_column_in_locator.pct": 0.2,
@@ -312,7 +312,7 @@
     "reason.quote_not_found": 61,
     "reason.quote_not_found.pct": 0.1,
     "reason.row_not_found": 2514,
-    "reason.row_not_found.pct": 4.8,
+    "reason.row_not_found.pct": 4.7,
     "reason.column_merged": 40,
     "reason.column_merged.pct": 0.1,
     "reason.cell_empty": 178,
@@ -340,9 +340,9 @@
     "kind.table_cell.value_present": 1715,
     "kind.table_cell.value_in_image": 0,
     "kind.table_cell.no_value": 0,
-    "kind.grid_cell.spans": 3767,
-    "kind.grid_cell.value_exact": 3543,
-    "kind.grid_cell.value_present": 3767,
+    "kind.grid_cell.spans": 3775,
+    "kind.grid_cell.value_exact": 3551,
+    "kind.grid_cell.value_present": 3775,
     "kind.grid_cell.value_in_image": 0,
     "kind.grid_cell.no_value": 0,
     "kind.json_value.spans": 1845,
@@ -390,11 +390,11 @@
     "class.table_unquoted_row.resolved_pct": 9.9,
     "class.table_unquoted_row.value_exact": 739,
     "class.table_unquoted_row.value_present": 739,
-    "class.table_row_col.locators": 20540,
-    "class.table_row_col.resolved": 5831,
-    "class.table_row_col.resolved_pct": 28.4,
-    "class.table_row_col.value_exact": 5519,
-    "class.table_row_col.value_present": 5831,
+    "class.table_row_col.locators": 20980,
+    "class.table_row_col.resolved": 5839,
+    "class.table_row_col.resolved_pct": 27.8,
+    "class.table_row_col.value_exact": 5527,
+    "class.table_row_col.value_present": 5839,
     "class.sheet_cell.locators": 4542,
     "class.sheet_cell.resolved": 983,
     "class.sheet_cell.resolved_pct": 21.6,
@@ -427,15 +427,15 @@
     "class.roman_table.value_present": 50,
     "bucket.partial.locators": 3212,
     "bucket.partial.resolved": 1569,
-    "bucket.full.locators": 40464,
-    "bucket.full.resolved": 15709,
-    "bucket.residue.locators": 8792,
+    "bucket.full.locators": 40786,
+    "bucket.full.resolved": 15717,
+    "bucket.residue.locators": 8910,
     "bucket.residue.resolved": 389,
     "bucket.unanchored.locators": 410,
     "bucket.unanchored.resolved": 32,
-    "legacy.resolved": 17661,
-    "legacy.value_present": 17649,
-    "legacy.value_exact": 16158,
+    "legacy.resolved": 17669,
+    "legacy.value_present": 17657,
+    "legacy.value_exact": 16166,
     "legacy.wrong_commits": 7,
     "legacy.kind.quote.spans": 80,
     "legacy.kind.quote.no_value": 7
