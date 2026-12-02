@@ -3,28 +3,34 @@
 Usage:
     python3 kb/promote.py <ingest-dir> [--out <dir>] [--root <dir>] [--db <kb.sqlite>]
                           [--store-commit <sha>] [--label | --no-label] [--replies <json>]
-                          [--no-audit] [--add] [--batch-name <dir>] [--json]
+                          [--no-audit] [--json]
 
 Pipeline stages per table:
-1. Shape classification from model and metric lookups (row/column orientation,
-   caption-metric conditions, and deterministic refusal of non-result tables).
+1. Two-pass deterministic shape classification from metric lookups, declared axis header
+   words (`model`, `method`, `tool`, `approach`, `predictor`, `algorithm`, `classifier`,
+   `system`, and plurals), and single-system cross-table caption mentions.
 2. Deterministic exclusion of non-result cells (missing spans, non-numeric cells,
-   parameter/hyperparameter/dataset-size columns, delta/summary rows).
-3. System resolution via exact or normalised (kb/search.py squash via
-   kb/duplicates.py) matching within the same paper first, then store models.
-   Unresolved labels become new unparented configurations flagged in the receipt.
-4. Protocol and dataset subset resolution: high-confidence reader or cached
-   caption/header-only label match (no numeric values ever sent), else a new
-   single-table protocol marked as unlinked to any shared task.
-5. Deterministic record emission with kb/identity.py IDs and status needs_review.
-6. Pre-write validation (attribute registry, vocabularies, descriptions, C1/C2/C3,
-   and kb/audit.py with the batch applied cleanly gating placeholder/setting audits).
-7. Deterministic batch.jsonl and promote.json receipt (no timestamps in hashed data).
+   unclassified interval cells, parameter/hyperparameter/dataset-size columns, delta/summary rows).
+3. Study-scoped configurations (`configuration_id(source_key=study_key, system_name=label)`)
+   with `links: []` (reused only within the same study with the same printed label). Exact or
+   normalised store matches (`kb/duplicates.py` and `kb/search.py`) are recorded in `promote.json`
+   with `applied: False`.
+4. Protocol and dataset subset resolution per `(table, condition)` across all stub columns:
+   high-confidence reader or cached caption/header-only label match (content-hashed without
+   `store_commit`), else a new single-table protocol marked unlinked to any shared task.
+5. Recognition of existing study results already in the store by hand (`already_in_store`)
+   while keeping idempotent re-promotion byte-identical.
+6. Pre-write validation (attribute registry, vocabularies, descriptions, C1/C2/C3, unique
+   active `(evaluation, metric, condition)`, and `kb/audit.py` gates).
+7. Deterministic `batch.jsonl` and `promote.json` receipt (`output_sha256` excludes machine
+   environment metadata such as `python` and `store_commit`).
 """
 from __future__ import annotations
 
 import argparse
 import collections
+from decimal import Decimal, InvalidOperation
+import gzip
 import hashlib
 import json
 import os
@@ -64,6 +70,28 @@ HIGH_CONFIDENCE_THRESHOLD = 0.85
 
 ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 DECIMAL_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
+
+# Single declared word list identifying a system axis on a table stub or group header.
+SYSTEM_AXIS_WORDS = frozenset(
+    {
+        "model",
+        "models",
+        "method",
+        "methods",
+        "tool",
+        "tools",
+        "approach",
+        "approaches",
+        "predictor",
+        "predictors",
+        "algorithm",
+        "algorithms",
+        "classifier",
+        "classifiers",
+        "system",
+        "systems",
+    }
+)
 
 # Non-result labels detected deterministically before or after vocabulary lookup.
 NON_RESULT_ROW_EXACT = frozenset(
@@ -306,6 +334,11 @@ def _is_non_result_row(label: str) -> bool:
         return False
     if norm in NON_RESULT_ROW_EXACT:
         return True
+    if re.match(
+        r"^(?:mean|average|avg|test(?:\s+set)?|validation(?:\s+set)?|val(?:\s+set)?|train(?:\s+set)?|change|delta|diff)\b(?:\s*\([^)]*\))?$",
+        norm,
+    ):
+        return True
     sq = kb_search.squash(label)
     return sq in {"change", "pctchange", "relativechange", "pvalue", "samplesize", "datasetsize"}
 
@@ -420,18 +453,120 @@ def _unit_for_cell(
     return "unitless", None
 
 
-def _parse_uncertainty(spread: str | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+def _decimal_key(value: str | None) -> Decimal | None:
+    if not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s or not DECIMAL_RE.match(s):
+        return None
+    try:
+        return Decimal(s)
+    except InvalidOperation:
+        return None
+
+
+def _parse_ci_spread(body: str, printed: str) -> dict[str, Any] | None:
+    ci_re = re.match(
+        r"^(?:(\d+(?:\.\d+)?)\s*%\s*)?(?:(confidence|credible)\s+interval|ci|cri)\b[:\s-]*(.+)$",
+        body,
+        re.IGNORECASE,
+    )
+    if not ci_re:
+        return None
+    bounds = kb_extract._split_bounds(ci_re.group(3).strip())
+    if not bounds:
+        return None
+    lo = kb_extract._number_from(re.sub(r"%\s*$", "", bounds[0]).strip())
+    hi = kb_extract._number_from(re.sub(r"%\s*$", "", bounds[1]).strip())
+    if lo is None or hi is None or not DECIMAL_RE.match(lo) or not DECIMAL_RE.match(hi):
+        return None
+    utype = "credible_interval" if (ci_re.group(2) or "").lower() == "credible" else "confidence_interval"
+    out: dict[str, Any] = {
+        "type": utype,
+        "lower": lo,
+        "upper": hi,
+        "printed": printed,
+    }
+    if ci_re.group(1):
+        try:
+            lvl = float(ci_re.group(1)) / 100.0
+            if 0.0 < lvl < 1.0:
+                out["level"] = lvl
+        except ValueError:
+            pass
+    return out
+
+
+def _has_unlabelled_interval_bounds(body: str) -> bool:
+    bounds = kb_extract._split_bounds(body.strip())
+    if not bounds:
+        return False
+    lo = kb_extract._number_from(re.sub(r"%\s*$", "", bounds[0]).strip())
+    hi = kb_extract._number_from(re.sub(r"%\s*$", "", bounds[1]).strip())
+    return bool(lo is not None and hi is not None and DECIMAL_RE.match(lo) and DECIMAL_RE.match(hi))
+
+
+def _parse_uncertainty(
+    spread: str | None,
+    printed_value: str | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+    """Parse cell uncertainty or return an explicit refusal reason when an interval cannot be verified."""
     if not spread:
-        return None, {"uncertainty": {"reason": "unextracted"}}
-    cleaned = re.sub(r"[\u2212\u2010-\u2015]", "-", spread).strip()
+        pv = re.sub(r"\s+", " ", (printed_value or "")).strip()
+        tail_m = re.match(r"^(.+?)\s*(?:\(([^()]+)\)|\{([^{}]+)\}|\[([^\[\]]+)\])\s*%?$", pv)
+        if tail_m:
+            body = (tail_m.group(2) or tail_m.group(3) or tail_m.group(4) or "").strip()
+            ci_obj = _parse_ci_spread(body, body)
+            if ci_obj is not None:
+                return ci_obj, None, None
+            if _has_unlabelled_interval_bounds(body):
+                return None, None, f"unclassified_interval:{pv}"
+        return None, {"uncertainty": {"reason": "unextracted"}}, None
+
+    cleaned = re.sub(r"[\u2212\u2010-\u2015]", "-", re.sub(r"\s+", " ", spread)).strip()
     if DECIMAL_RE.match(cleaned) and not cleaned.startswith("-"):
-        return {"type": "unresolved_spread", "value": cleaned.lstrip("+")}, None
-    lead = re.match(r"^([+]?\d+(?:\.\d+)?)\s*(.+)$", cleaned)
-    if lead and not lead.group(1).startswith("-"):
-        val = lead.group(1).lstrip("+")
-        if DECIMAL_RE.match(val):
-            return {"type": "unresolved_spread", "value": val, "printed": spread}, None
-    return None, {"uncertainty": {"reason": "unreported", "note": spread}}
+        return {"type": "unresolved_spread", "value": cleaned.lstrip("+")}, None, None
+    pct_dec = re.match(r"^([+]?\d+(?:\.\d+)?)\s*%$", cleaned)
+    if pct_dec:
+        return {"type": "unresolved_spread", "value": pct_dec.group(1).lstrip("+"), "printed": spread}, None, None
+    ci_obj = _parse_ci_spread(cleaned, spread)
+    if ci_obj is not None:
+        return ci_obj, None, None
+    if _has_unlabelled_interval_bounds(cleaned):
+        return None, None, f"unclassified_interval:{spread}"
+    return None, None, f"unparsed_uncertainty:{spread}"
+
+
+def _header_has_system_axis_word(text: str) -> bool:
+    tokens = re.findall(r"[a-z0-9]+", text.lower())
+    return any(tok in SYSTEM_AXIS_WORDS for tok in tokens)
+
+
+def _match_caption_systems(caption: str, candidates: list[str]) -> list[str]:
+    """Return distinct normalised system labels from other tables mentioned as whole tokens in caption."""
+    clean_cap = re.sub(r"\s+", " ", caption or "").strip()
+    if not clean_cap or not candidates:
+        return []
+    ordered = sorted({c.strip() for c in candidates if c.strip()}, key=lambda s: (-len(s), s))
+    occupied: list[tuple[int, int]] = []
+    hits_by_norm: dict[str, str] = {}
+    for lbl in ordered:
+        norm = _normalise_key(lbl)
+        if len(norm) < 2:
+            continue
+        pat = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(lbl)}(?![A-Za-z0-9_-])", re.IGNORECASE)
+        for m in pat.finditer(clean_cap):
+            span = (m.start(), m.end())
+            if any(not (span[1] <= a or span[0] >= b) for a, b in occupied):
+                continue
+            occupied.append(span)
+            hits_by_norm.setdefault(norm, lbl)
+            break
+    return list(hits_by_norm.values())
+
+
+def _collapse_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
 
 
 class StoreIndex:
@@ -450,6 +585,7 @@ class StoreIndex:
         self.kinds: dict[str, str] = {}
         self.names: dict[str, str] = {}
         self.reported_names: dict[str, list[str]] = collections.defaultdict(list)
+        self.reported_names_exact: dict[str, str] = {}
         for rid, kind, name, status, extra_s in self.db.execute(
             "SELECT id, kind, name, status, extra FROM record"
         ).fetchall():
@@ -460,11 +596,20 @@ class StoreIndex:
                 extra = json.loads(extra_s)
                 rep = extra.get("reported_name")
                 if isinstance(rep, str):
+                    self.reported_names_exact[rid] = rep
                     sq = kb_search.squash(rep)
                     if sq:
                         self.reported_names[sq].append(rid)
 
-        self.aliases = dict(self.db.execute("SELECT from_id, to_id FROM link WHERE relation = 'alias_of'").fetchall())
+        self.links_from: dict[str, list[dict[str, str]]] = collections.defaultdict(list)
+        self.aliases: dict[str, str] = {}
+        for fid, rel, tid in self.db.execute(
+            "SELECT from_id, relation, to_id FROM link ORDER BY from_id, position"
+        ).fetchall():
+            self.links_from[fid].append({"relation": rel, "target_id": tid})
+            if rel == "alias_of":
+                self.aliases[fid] = tid
+
         self.record_sources: dict[str, set[str]] = collections.defaultdict(set)
         for rid, sid in self.db.execute("SELECT record_id, source_id FROM record_source").fetchall():
             self.record_sources[rid].add(sid)
@@ -486,6 +631,8 @@ class StoreIndex:
                     "description": desc or "",
                     "sources": self.record_sources.get(rid, set()),
                 }
+        self._study_results_key: frozenset[str] | None = None
+        self._study_results_by_metric_val: dict[tuple[str, Decimal], list[dict[str, Any]]] = collections.defaultdict(list)
 
     def close(self) -> None:
         self.db.close()
@@ -524,66 +671,179 @@ class StoreIndex:
     def same_study_ids(self, source_ids: set[str]) -> set[str]:
         return set(self.study_sources) | source_ids
 
-    def resolve_system(
+    def same_study_configuration(
         self,
         label: str,
         *,
         paper_source_ids: set[str],
-        batch_configs: dict[str, dict[str, Any]],
+        config_id: str,
     ) -> dict[str, Any] | None:
+        """Reuse an existing configuration ONLY in the same study with the exact same printed label."""
+        study_sids = self.same_study_ids(paper_source_ids)
+        target_exact = _collapse_ws(label)
+        if config_id in self.existing_ids and self.kinds.get(config_id) == "configuration":
+            if self.statuses.get(config_id) not in ("excluded", "superseded"):
+                if self.record_sources.get(config_id, set()) & study_sids:
+                    rep = _collapse_ws(self.reported_names_exact.get(config_id, "") or self.names.get(config_id, ""))
+                    if rep == target_exact:
+                        return {"id": config_id, "links": list(self.links_from.get(config_id, []))}
+
         sq = kb_search.squash(label)
-        if not sq:
-            return None
-        exact_target = _normalise_key(label)
-
-        # 1a. Configurations already emitted in this batch (cross-table sharing in same paper).
-        if sq in batch_configs:
-            rec = batch_configs[sq]
-            return {"id": rec["id"], "kind": rec["kind"], "via": "same_batch"}
-
-        # 1b. Existing configuration or model belonging to the same paper / study.
-        paper_sids = self.same_study_ids(paper_source_ids)
         cand_ids = list(self.dupes.names.get(sq, [])) + list(self.reported_names.get(sq, []))
-        for target_kind in ("configuration", "model"):
-            exact_matches: set[str] = set()
-            norm_matches: set[str] = set()
-            for raw_id in cand_ids:
-                if self.statuses.get(raw_id) in ("excluded", "superseded"):
-                    continue
-                if self.kinds.get(raw_id) != target_kind:
-                    continue
-                if not (self.record_sources.get(raw_id, set()) & paper_sids):
-                    continue
-                can_id = self.canonical(raw_id)
-                if self.statuses.get(can_id) in ("excluded", "superseded"):
-                    continue
-                norm_matches.add(can_id)
-                if _normalise_key(self.names.get(raw_id, "")) == exact_target:
-                    exact_matches.add(can_id)
-            chosen = exact_matches if len(exact_matches) == 1 else norm_matches if len(norm_matches) == 1 else set()
-            if len(chosen) == 1:
-                resolved = next(iter(chosen))
-                return {"id": resolved, "kind": self.kinds.get(resolved, target_kind), "via": "same_paper"}
-
-        # 2. Store-wide exact or normalised model match (never loose match, never another paper's configuration).
-        exact_models: set[str] = set()
-        norm_models: set[str] = set()
-        for raw_id in cand_ids:
+        for raw_id in sorted(set(cand_ids)):
             if self.statuses.get(raw_id) in ("excluded", "superseded"):
                 continue
-            if self.kinds.get(raw_id) != "model":
+            if self.kinds.get(raw_id) != "configuration":
+                continue
+            if not (self.record_sources.get(raw_id, set()) & study_sids):
+                continue
+            rep = _collapse_ws(self.reported_names_exact.get(raw_id, ""))
+            name = _collapse_ws(self.names.get(raw_id, ""))
+            if rep == target_exact or name == target_exact:
+                return {"id": raw_id, "links": list(self.links_from.get(raw_id, []))}
+        return None
+
+    def suggest_system_matches(
+        self,
+        label: str,
+        *,
+        paper_source_ids: set[str],
+        own_config_id: str,
+    ) -> list[dict[str, Any]]:
+        """Record exact/normalised store matches for review without linking or applying them."""
+        sq = kb_search.squash(label)
+        if not sq:
+            return []
+        exact_target = _normalise_key(label)
+        paper_sids = self.same_study_ids(paper_source_ids)
+        cand_ids = sorted(set(self.dupes.names.get(sq, [])) | set(self.reported_names.get(sq, [])))
+        suggestions: list[dict[str, Any]] = []
+        seen_targets: set[str] = set()
+
+        for raw_id in cand_ids:
+            if raw_id == own_config_id:
+                continue
+            if self.statuses.get(raw_id) in ("excluded", "superseded"):
+                continue
+            kind = self.kinds.get(raw_id)
+            if kind not in ("model", "configuration"):
+                continue
+            same_paper = bool(self.record_sources.get(raw_id, set()) & paper_sids)
+            if kind == "configuration" and not same_paper:
                 continue
             can_id = self.canonical(raw_id)
-            if self.statuses.get(can_id) in ("excluded", "superseded") or self.kinds.get(can_id) != "model":
+            if can_id == own_config_id or can_id in seen_targets:
                 continue
-            norm_models.add(can_id)
-            if _normalise_key(self.names.get(raw_id, "")) == exact_target:
-                exact_models.add(can_id)
+            can_kind = self.kinds.get(can_id, kind)
+            if self.statuses.get(can_id) in ("excluded", "superseded") or can_kind not in ("model", "configuration"):
+                continue
+            seen_targets.add(can_id)
+            raw_name = self.names.get(raw_id, "")
+            raw_rep = self.reported_names_exact.get(raw_id, "")
+            is_exact = _normalise_key(raw_name) == exact_target or (raw_rep and _normalise_key(raw_rep) == exact_target)
+            via = ("same_paper_" if same_paper else "store_") + f"{can_kind}_" + ("exact" if is_exact else "normalised")
+            suggestions.append(
+                {
+                    "reported_name": label,
+                    "configuration_id": own_config_id,
+                    "suggested_target_id": can_id,
+                    "suggested_target_kind": can_kind,
+                    "suggested_target_name": self.names.get(can_id, raw_name),
+                    "match_type": "exact" if is_exact else "normalised",
+                    "via": via,
+                    "applied": False,
+                }
+            )
+        return suggestions
 
-        if len(exact_models) == 1:
-            return {"id": next(iter(exact_models)), "kind": "model", "via": "store_model_exact"}
-        if len(exact_models) == 0 and len(norm_models) == 1:
-            return {"id": next(iter(norm_models)), "kind": "model", "via": "store_model_normalised"}
+    def _ensure_study_results(self, paper_source_ids: set[str]) -> None:
+        study_sids = frozenset(self.same_study_ids(paper_source_ids))
+        if self._study_results_key == study_sids:
+            return
+        self._study_results_key = study_sids
+        self._study_results_by_metric_val = collections.defaultdict(list)
+        if not study_sids:
+            return
+        placeholders = ", ".join("?" for _ in study_sids)
+        rows = self.db.execute(
+            f"""
+            SELECT DISTINCT
+                r.id,
+                r.name,
+                o.metric,
+                o.value_text,
+                o.source_locator,
+                s.id,
+                s.name,
+                s.extra
+            FROM record r
+            JOIN record_source rs ON rs.record_id = r.id
+            JOIN observation o ON o.id = r.id
+            LEFT JOIN evaluation e ON e.id = o.evaluation_id
+            LEFT JOIN record s ON s.id = e.system_id
+            WHERE r.kind = 'result'
+              AND (r.status IS NULL OR r.status NOT IN ('excluded', 'superseded'))
+              AND rs.source_id IN ({placeholders})
+              AND o.metric IS NOT NULL
+              AND o.value_text IS NOT NULL
+            ORDER BY r.id ASC
+            """,
+            sorted(study_sids),
+        ).fetchall()
+        for rid, rname, metric, val_text, sloc, sys_id, sys_name, sys_extra_s in rows:
+            dec = _decimal_key(val_text)
+            if dec is None:
+                continue
+            labels: list[str] = []
+            for cand in (sys_name,):
+                if isinstance(cand, str) and cand.strip():
+                    labels.append(cand.strip())
+            if sys_extra_s:
+                ex = json.loads(sys_extra_s)
+                rep = ex.get("reported_name")
+                if isinstance(rep, str) and rep.strip():
+                    labels.append(rep.strip())
+            if isinstance(rname, str) and "·" in rname:
+                head = rname.split("·", 1)[0].strip()
+                if head:
+                    labels.append(head)
+            norm_set = {_normalise_key(l) for l in labels if _normalise_key(l)}
+            sq_set = {kb_search.squash(l) for l in labels if kb_search.squash(l)}
+            self._study_results_by_metric_val[(metric, dec.normalize())].append(
+                {
+                    "id": rid,
+                    "norm_labels": norm_set,
+                    "sq_labels": sq_set,
+                    "locator": sloc or "",
+                    "name": rname or "",
+                    "system_id": sys_id,
+                }
+            )
+
+    def find_existing_study_result(
+        self,
+        *,
+        paper_source_ids: set[str],
+        match_labels: list[str],
+        metric: str,
+        numeric_value: str,
+        exclude_ids: set[str] | None = None,
+    ) -> str | None:
+        """Return an existing result ID on the same study matching metric, numeric value, and label."""
+        dec = _decimal_key(numeric_value)
+        if dec is None:
+            return None
+        self._ensure_study_results(paper_source_ids)
+        candidates = self._study_results_by_metric_val.get((metric, dec.normalize()), [])
+        if not candidates:
+            return None
+        target_norms = {_normalise_key(l) for l in match_labels if _normalise_key(l)}
+        target_sqs = {kb_search.squash(l) for l in match_labels if kb_search.squash(l)}
+        for entry in candidates:
+            if exclude_ids and entry["id"] in exclude_ids:
+                continue
+            if target_norms & entry["norm_labels"] or target_sqs & entry["sq_labels"]:
+                return entry["id"]
         return None
 
 
@@ -711,54 +971,189 @@ def _call_anthropic_label(
     }
 
 
+def _read_cached_artifact_bytes(sha256: str, root: Path) -> bytes | None:
+    if not sha256:
+        return None
+    cache_roots: list[Path] = [root / "data" / "archive" / "cache"]
+    env_cache = os.environ.get("ARCHIVE_CACHE")
+    if env_cache:
+        cache_roots.append(Path(env_cache))
+    for base in cache_roots:
+        gz = base / sha256[:2] / f"{sha256}.gz"
+        if gz.is_file():
+            raw = gzip.decompress(gz.read_bytes())
+            if sha256_bytes(raw) == sha256:
+                return raw
+    return None
+
+
+def _load_table_grids(
+    ingest_receipt: dict[str, Any],
+    root: Path,
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """Load parsed XML/HTML table grids from local cached objects when available."""
+    grids: dict[tuple[str, int], dict[str, Any]] = {}
+    for src in ingest_receipt.get("sources") or []:
+        sid = src.get("source_id")
+        sha = src.get("artifact_sha256")
+        via = (src.get("obtained_via") or "").lower()
+        mtype = (src.get("media_type") or "").lower()
+        if not sid or not sha:
+            continue
+        if via == "pdf" or "pdf" in mtype:
+            continue
+        raw = _read_cached_artifact_bytes(sha, root)
+        if raw is None:
+            continue
+        is_html = via == "html" or "html" in mtype
+        copy_kind = "html" if is_html else "xml"
+        text, _ = kb_extract.decode_text_bytes(raw)
+        if not text.strip():
+            continue
+        doc, _ = kb_extract.grid_of(text, copy_kind, sha)
+        for t in doc.get("tables") or []:
+            grids[(sid, int(t["index"]))] = t
+    return grids
+
+
+def _cand_row(c: dict[str, Any]) -> int | None:
+    pos = c.get("position")
+    if isinstance(pos, dict) and isinstance(pos.get("row"), int):
+        return pos["row"]
+    return c.get("row") if isinstance(c.get("row"), int) else None
+
+
+def _cand_col(c: dict[str, Any]) -> int | None:
+    pos = c.get("position")
+    if isinstance(pos, dict) and isinstance(pos.get("column"), int):
+        return pos["column"]
+    return c.get("column") if isinstance(c.get("column"), int) else None
+
+
+def _table_stub_info(
+    rows: list[dict[str, Any]],
+    *,
+    grid_table: dict[str, Any] | None,
+    metric_labels: dict[str, list[str]],
+) -> dict[str, Any]:
+    """Extract column headers, stub columns, and row stub texts for one table."""
+    cand_cols = {col for c in rows if (col := _cand_col(c)) is not None}
+    if grid_table is not None:
+        h_rows, raw_headers, _, _ = kb_extract._headers_of(grid_table)
+        headers_levels = [kb_extract.heading_levels(path) for path in raw_headers]
+        ncols = int(grid_table["columns"])
+        stub_cols: list[int] = [0] if ncols > 0 else []
+        for col in range(1, ncols):
+            lvls = headers_levels[col] if col < len(headers_levels) else []
+            leaf = lvls[0] if lvls else ""
+            if (
+                col in cand_cols
+                or (leaf and _lookup_metric(metric_labels, leaf) is not None)
+                or (leaf and _is_non_result_col(leaf))
+            ):
+                break
+            has_body_text = any(
+                ((kb_extract._cell_at(grid_table, r, col) or {}).get("text") or "").strip()
+                for r in range(h_rows, int(grid_table["rows"]))
+            )
+            if has_body_text or leaf:
+                stub_cols.append(col)
+            else:
+                break
+        stub_headers = [
+            " / ".join(dict.fromkeys(headers_levels[c])) if c < len(headers_levels) and headers_levels[c] else ""
+            for c in stub_cols
+        ]
+        # Data columns are columns outside the stub block.
+        data_col_indices = [c for c in sorted(cand_cols) if c not in stub_cols]
+        if not data_col_indices:
+            data_col_indices = [c for c in range(ncols) if c not in stub_cols]
+        col_paths = [headers_levels[c] for c in data_col_indices if c < len(headers_levels) and headers_levels[c]]
+        col_leafs = [p[0].strip() for p in col_paths if p and p[0].strip()]
+        row_stubs: dict[int, list[str]] = {}
+        for r in range(h_rows, int(grid_table["rows"])):
+            vals = [
+                re.sub(r"\s+", " ", ((kb_extract._cell_at(grid_table, r, c) or {}).get("text") or "")).strip()
+                for c in stub_cols
+            ]
+            row_stubs[r] = vals
+        return {
+            "stub_cols": stub_cols,
+            "stub_headers": stub_headers,
+            "col_paths": col_paths,
+            "col_leafs": col_leafs,
+            "row_stubs": row_stubs,
+        }
+
+    # Fallback when cached grid XML/HTML is unavailable (synthetic ingest dirs).
+    col_paths_fb: list[list[str]] = []
+    seen_col_keys: set[tuple[str, ...]] = set()
+    col_leafs_fb: list[str] = []
+    seen_leafs: set[str] = set()
+    row_stubs_fb: dict[int, list[str]] = {}
+    for c in rows:
+        lvls = kb_extract.heading_levels(c.get("column_header") or [])
+        if lvls:
+            tk = tuple(lvls)
+            if tk not in seen_col_keys:
+                seen_col_keys.add(tk)
+                col_paths_fb.append(lvls)
+            leaf = lvls[0].strip()
+            if leaf and leaf not in seen_leafs:
+                seen_leafs.add(leaf)
+                col_leafs_fb.append(leaf)
+        r_idx = _cand_row(c)
+        rl = re.sub(r"\s+", " ", c.get("row_label") or "").strip()
+        if r_idx is not None and r_idx not in row_stubs_fb:
+            row_stubs_fb[r_idx] = [rl]
+    return {
+        "stub_cols": [0],
+        "stub_headers": [],
+        "col_paths": col_paths_fb,
+        "col_leafs": col_leafs_fb,
+        "row_stubs": row_stubs_fb,
+    }
+
+
 def _classify_table_shape(
     rows: list[dict[str, Any]],
     *,
     metric_labels: dict[str, list[str]],
-    store: StoreIndex,
-    paper_source_ids: set[str],
-    batch_configs: dict[str, dict[str, Any]],
+    grid_table: dict[str, Any] | None = None,
+    stub_header: str | None = None,
+    paper_system_labels: list[str] | set[str] | frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
+    """Deterministically classify table shape using metric lookups, axis headers, and caption systems."""
     caption = rows[0]["anchor"].get("caption", "") if rows else ""
-    table_label = rows[0]["anchor"].get("label", "") if rows else ""
+    stub_info = _table_stub_info(rows, grid_table=grid_table, metric_labels=metric_labels)
+    stub_headers: list[str] = list(stub_info["stub_headers"])
+    if stub_header is not None and not stub_headers:
+        stub_headers = [stub_header]
+    stub_cols: list[int] = list(stub_info["stub_cols"])
 
     row_labels: list[str] = []
     seen_rows: set[str] = set()
-    col_leafs: list[str] = []
-    seen_cols: set[str] = set()
     for c in rows:
-        rl = c.get("row_label", "").strip()
+        rl = (c.get("row_label") or "").strip()
         if rl and rl not in seen_rows:
             seen_rows.add(rl)
             row_labels.append(rl)
-        levels = kb_extract.heading_levels(c.get("column_header") or [])
-        leaf = levels[0].strip() if levels else ""
-        if leaf and leaf not in seen_cols:
-            seen_cols.add(leaf)
-            col_leafs.append(leaf)
+
+    col_leafs: list[str] = list(stub_info["col_leafs"])
+    col_paths: list[list[str]] = list(stub_info["col_paths"])
 
     row_metric_hits = sum(
         1 for lbl in row_labels if not _is_non_result_row(lbl) and _lookup_metric(metric_labels, lbl) is not None
     )
     col_metric_hits = sum(
-        1
-        for lbl in col_leafs
-        if not _is_non_result_col(lbl) and _lookup_metric(metric_labels, lbl) is not None
-    )
-    row_system_hits = sum(
-        1
-        for lbl in row_labels
-        if not _is_non_result_row(lbl)
-        and store.resolve_system(lbl, paper_source_ids=paper_source_ids, batch_configs=batch_configs) is not None
-    )
-    col_system_hits = sum(
-        1
-        for lbl in col_leafs
-        if not _is_non_result_col(lbl)
-        and store.resolve_system(lbl, paper_source_ids=paper_source_ids, batch_configs=batch_configs) is not None
+        1 for lbl in col_leafs if not _is_non_result_col(lbl) and _lookup_metric(metric_labels, lbl) is not None
     )
     col_non_result = sum(1 for lbl in col_leafs if _is_non_result_col(lbl))
     row_non_result = sum(1 for lbl in row_labels if _is_non_result_row(lbl))
+
+    sys_stub_pos = next((i for i, h in enumerate(stub_headers) if _header_has_system_axis_word(h)), None)
+    col_parent_headers = [lvl for path in col_paths for lvl in path[1:]]
+    col_axis_has_word = any(_header_has_system_axis_word(h) for h in col_parent_headers)
 
     if col_metric_hits > 0 and row_metric_hits > 0 and col_metric_hits >= 2 and row_metric_hits >= 2:
         return {
@@ -768,90 +1163,172 @@ def _classify_table_shape(
                 f"columns ({col_metric_hits}/{len(col_leafs)}) resolve to metric concepts"
             ),
             "caption_metric": None,
+            "fixed_system": None,
+            "stub_headers": stub_headers,
+            "stub_cols": stub_cols,
+            "sys_stub_pos": None,
+            "row_stubs": stub_info["row_stubs"],
+            "matched_caption_systems": [],
         }
 
+    # Determine metric axis cleanly (metrics_in_columns vs metrics_in_rows).
+    metric_axis: str | None = None
+    cap_metric_key: str | None = None
+    cap_metric_phrase: str | None = None
     if col_metric_hits > 0 and row_metric_hits == 0:
         if NON_RESULT_TABLE_CAPTION_RE.search(caption) and col_non_result >= col_metric_hits:
             return {
                 "shape": "refused",
                 "reason": "non_result_table: caption indicates dataset or hyperparameter summary",
                 "caption_metric": None,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": [],
             }
-        return {
-            "shape": "systems_in_rows",
-            "reason": (
-                f"{col_metric_hits}/{len(col_leafs)} column headers resolve to metrics; "
-                f"0/{len(row_labels)} row labels are metrics ({row_system_hits} row systems resolved)"
-            ),
-            "caption_metric": None,
-        }
+        metric_axis = "columns"
+    elif row_metric_hits > 0 and col_metric_hits == 0:
+        metric_axis = "rows"
+    elif col_metric_hits > row_metric_hits:
+        metric_axis = "columns"
+    elif row_metric_hits > col_metric_hits:
+        metric_axis = "rows"
+    else:
+        cap_metrics = _metric_hits_in_text(caption, metric_labels)
+        if len(cap_metrics) == 1 and not NON_RESULT_TABLE_CAPTION_RE.search(caption):
+            cap_metric_key, cap_metric_phrase = cap_metrics[0]
+            if sys_stub_pos is not None and not col_axis_has_word:
+                metric_axis = "columns"
+            elif col_axis_has_word and sys_stub_pos is None:
+                metric_axis = "rows"
 
-    if row_metric_hits > 0 and col_metric_hits == 0:
-        return {
-            "shape": "systems_in_columns",
-            "reason": (
-                f"transposed table: {row_metric_hits}/{len(row_labels)} row labels resolve to metrics; "
-                f"0/{len(col_leafs)} column headers are metrics ({col_system_hits} column systems resolved)"
-            ),
-            "caption_metric": None,
-        }
-
-    if col_metric_hits > row_metric_hits:
-        return {
-            "shape": "systems_in_rows",
-            "reason": (
-                f"column headers resolve to metrics more often ({col_metric_hits} vs {row_metric_hits})"
-            ),
-            "caption_metric": None,
-        }
-    if row_metric_hits > col_metric_hits:
-        return {
-            "shape": "systems_in_columns",
-            "reason": (
-                f"transposed table: row labels resolve to metrics more often ({row_metric_hits} vs {col_metric_hits})"
-            ),
-            "caption_metric": None,
-        }
-
-    # Neither axis resolves directly to metric names: check caption metric + resolved model axis.
-    cap_metrics = _metric_hits_in_text(caption, metric_labels)
-    if len(cap_metrics) == 1 and not NON_RESULT_TABLE_CAPTION_RE.search(caption):
-        cap_metric_key, cap_metric_phrase = cap_metrics[0]
-        if row_system_hits > col_system_hits and row_system_hits >= max(1, len(row_labels) // 2):
+    if metric_axis == "columns":
+        if sys_stub_pos is not None:
+            metric_desc = (
+                f"caption metric {cap_metric_key} ({cap_metric_phrase!r})"
+                if cap_metric_key
+                else f"{col_metric_hits}/{len(col_leafs)} column headers resolve to metrics"
+            )
             return {
                 "shape": "systems_in_rows",
                 "reason": (
-                    f"{row_system_hits}/{len(row_labels)} row labels resolve to systems; "
-                    f"columns name conditions under caption metric {cap_metric_key} ({cap_metric_phrase!r})"
+                    f"{metric_desc}; stub header {stub_headers[sys_stub_pos]!r} identifies system rows"
                 ),
                 "caption_metric": cap_metric_key,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": sys_stub_pos,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": [],
             }
-        if col_system_hits > row_system_hits and col_system_hits >= max(1, len(col_leafs) // 2):
+        cap_sys = _match_caption_systems(caption, list(paper_system_labels))
+        if len(cap_sys) == 1:
+            return {
+                "shape": "conditions_in_rows",
+                "reason": (
+                    f"{col_metric_hits}/{len(col_leafs)} column headers resolve to metrics; "
+                    f"stub header {stub_headers!r} has no system-axis word and caption names one system {cap_sys[0]!r}"
+                ),
+                "caption_metric": cap_metric_key,
+                "fixed_system": cap_sys[0],
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": cap_sys,
+            }
+        return {
+            "shape": "refused",
+            "reason": (
+                f"row_axis_not_identified: stub header {stub_headers!r} has no system-axis word "
+                f"and caption matched {len(cap_sys)} system(s) ({cap_sys})"
+            ),
+            "caption_metric": None,
+            "fixed_system": None,
+            "stub_headers": stub_headers,
+            "stub_cols": stub_cols,
+            "sys_stub_pos": None,
+            "row_stubs": stub_info["row_stubs"],
+            "matched_caption_systems": cap_sys,
+        }
+
+    if metric_axis == "rows":
+        if col_axis_has_word:
+            metric_desc = (
+                f"caption metric {cap_metric_key} ({cap_metric_phrase!r})"
+                if cap_metric_key
+                else f"transposed table: {row_metric_hits}/{len(row_labels)} row labels resolve to metrics"
+            )
             return {
                 "shape": "systems_in_columns",
+                "reason": f"{metric_desc}; column group header identifies system columns",
+                "caption_metric": cap_metric_key,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": [],
+            }
+        cap_sys = _match_caption_systems(caption, list(paper_system_labels))
+        if len(cap_sys) == 1:
+            return {
+                "shape": "conditions_in_columns",
                 "reason": (
-                    f"{col_system_hits}/{len(col_leafs)} column headers resolve to systems; "
-                    f"rows name conditions under caption metric {cap_metric_key} ({cap_metric_phrase!r})"
+                    f"transposed table: {row_metric_hits}/{len(row_labels)} row labels resolve to metrics; "
+                    f"column group header has no system-axis word and caption names one system {cap_sys[0]!r}"
                 ),
                 "caption_metric": cap_metric_key,
+                "fixed_system": cap_sys[0],
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": cap_sys,
             }
+        return {
+            "shape": "refused",
+            "reason": (
+                f"column_axis_not_identified: column headers {col_paths!r} have no system-axis group word "
+                f"and caption matched {len(cap_sys)} system(s) ({cap_sys})"
+            ),
+            "caption_metric": None,
+            "fixed_system": None,
+            "stub_headers": stub_headers,
+            "stub_cols": stub_cols,
+            "sys_stub_pos": None,
+            "row_stubs": stub_info["row_stubs"],
+            "matched_caption_systems": cap_sys,
+        }
 
     if NON_RESULT_TABLE_CAPTION_RE.search(caption) or (
         col_non_result > 0 and col_non_result == len(col_leafs)
     ) or (row_non_result > 0 and row_non_result == len(row_labels)):
         return {
             "shape": "refused",
-            "reason": "non_result_table: dataset composition, counts, or hyperparameters with no metric or system axis",
+            "reason": "non_result_table: dataset composition, counts, or hyperparameters with no metric axis",
             "caption_metric": None,
+            "fixed_system": None,
+            "stub_headers": stub_headers,
+            "stub_cols": stub_cols,
+            "sys_stub_pos": None,
+            "row_stubs": stub_info["row_stubs"],
+            "matched_caption_systems": [],
         }
 
     return {
         "shape": "refused",
-        "reason": (
-            f"unrecognised_table_shape: 0/{len(col_leafs)} column metric hits, "
-            f"0/{len(row_labels)} row metric hits, {col_system_hits} column systems, {row_system_hits} row systems"
-        ),
+        "reason": f"no_metric_axis: 0/{len(col_leafs)} column metric hits, 0/{len(row_labels)} row metric hits",
         "caption_metric": None,
+        "fixed_system": None,
+        "stub_headers": stub_headers,
+        "stub_cols": stub_cols,
+        "sys_stub_pos": None,
+        "row_stubs": stub_info["row_stubs"],
+        "matched_caption_systems": [],
     }
 
 
@@ -998,6 +1475,7 @@ def _validate_records_python(
     problems: list[str] = []
     seen_ids: set[str] = set()
     by_id: dict[str, dict[str, Any]] = {}
+    seen_eval_metrics: dict[tuple[str, str, tuple[str, ...]], str] = {}
     for rec in records:
         rid = rec["id"]
         if rid in seen_ids:
@@ -1068,7 +1546,112 @@ def _validate_records_python(
             eval_links = [l for l in (rec.get("links") or []) if l["relation"] == "evaluation"]
             if len(eval_links) != 1 or eval_links[0]["target_id"] not in (set(by_id) | existing_ids):
                 problems.append(f"{rid}: result evaluation link invalid")
+            if len(eval_links) == 1 and isinstance(m, str) and m:
+                cond_sig = (
+                    str(attrs.get("metric_qualifier") or "").strip(),
+                    str(attrs.get("aggregation") or "").strip(),
+                    canonical_dumps(attrs["scoring_conditions"]) if "scoring_conditions" in attrs else "",
+                    str(attrs.get("conditioning") or "").strip(),
+                    str(attrs.get("split") or "").strip(),
+                    str(attrs.get("seed") or "").strip(),
+                    str(attrs.get("label_scope") or "").strip(),
+                    str(attrs.get("criterion") or "").strip(),
+                    str(attrs.get("metric_implementation") or "").strip(),
+                )
+                em_key = (eval_links[0]["target_id"], m, cond_sig)
+                if em_key in seen_eval_metrics:
+                    problems.append(
+                        f"{rid}: duplicate active result on {eval_links[0]['target_id']} for metric {m!r} "
+                        f"and condition (already {seen_eval_metrics[em_key]})"
+                    )
+                else:
+                    seen_eval_metrics[em_key] = rid
     return problems
+
+
+def insert_records_into_db(
+    conn: sqlite3.Connection,
+    root: Path,
+    records: list[dict[str, Any]],
+    *,
+    paper_source_ids: set[str] = frozenset(),
+) -> None:
+    """Insert promoted records into an open SQLite DB (audit/test helper only; never writes store files)."""
+    known = {"id", "kind", "name", "description", "status", "facets", "source_ids", "links", "attributes"}
+    inserts = {
+        table: f"INSERT INTO {table} (id, {', '.join(c for _, c, _ in cols)}) VALUES (?{', ?' * len(cols)})"
+        for table, cols in kb_migrate.COLUMNS.items()
+    }
+    existing_db_ids = {r[0] for r in conn.execute("SELECT id FROM record").fetchall()}
+    to_insert = list(records)
+    sources_file = root / "data" / "entities" / "sources.jsonl"
+    if paper_source_ids and sources_file.is_file():
+        for line in sources_file.read_text("utf-8").splitlines():
+            if not line.strip():
+                continue
+            srec = json.loads(line)
+            if srec.get("id") in paper_source_ids and srec["id"] not in existing_db_ids:
+                to_insert.append(srec)
+
+    for r in to_insert:
+        if r["id"] in existing_db_ids:
+            continue
+        existing_db_ids.add(r["id"])
+        attrs = r.get("attributes") or {}
+        table = kb_migrate.TABLE_OF[r["kind"]]
+        mapped = {a for a, _, _ in kb_migrate.COLUMNS[table]}
+        extra = {k: v for k, v in attrs.items() if k not in mapped}
+        top_extra = {k: v for k, v in r.items() if k not in known}
+        conn.execute(
+            "INSERT INTO record VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                r["id"],
+                r["kind"],
+                r.get("name"),
+                r.get("description"),
+                r.get("status"),
+                kb_migrate.dumps(r["facets"]) if "facets" in r else None,
+                kb_migrate.dumps(list(attrs)),
+                kb_migrate.dumps(extra),
+                kb_migrate.dumps(top_extra) if top_extra else None,
+            ),
+        )
+        row = [r["id"]]
+        for attr, _, sql in kb_migrate.COLUMNS[table]:
+            val = attrs.get(attr)
+            if attr not in attrs:
+                row.append(None)
+            elif sql == "JSON" or not isinstance(val, (str, int)) or isinstance(val, bool) or (sql == "INTEGER") != isinstance(val, int):
+                row.append("\x00" + kb_migrate.dumps(val))
+            else:
+                row.append(val)
+        conn.execute(inserts[table], row)
+        conn.executemany(
+            "INSERT INTO record_source VALUES (?, ?, ?)",
+            [(r["id"], i, s) for i, s in enumerate(r.get("source_ids") or [])],
+        )
+        conn.executemany(
+            "INSERT INTO link VALUES (?, ?, ?, ?, ?)",
+            [
+                (
+                    r["id"],
+                    i,
+                    lk["relation"],
+                    lk["target_id"],
+                    kb_migrate.dumps({k: v for k, v in lk.items() if k not in ("relation", "target_id")}) or None,
+                )
+                for i, lk in enumerate(r.get("links") or [])
+            ],
+        )
+    conn.execute("DELETE FROM source_study")
+    conn.execute("DELETE FROM study")
+    conn.execute("DROP INDEX IF EXISTS observation_evaluation")
+    conn.execute("DROP INDEX IF EXISTS evaluation_system")
+    conn.execute("DROP INDEX IF EXISTS evaluation_assessment")
+    conn.execute("DROP VIEW IF EXISTS observation_v")
+    conn.commit()
+    kb_migrate.derive(conn)
+    conn.commit()
 
 
 def _run_batch_audit(
@@ -1090,81 +1673,7 @@ def _run_batch_audit(
         shutil.copy2(db_path, tmp_db)
         conn = sqlite3.connect(tmp_db)
         try:
-            known = {"id", "kind", "name", "description", "status", "facets", "source_ids", "links", "attributes"}
-            inserts = {
-                table: f"INSERT INTO {table} (id, {', '.join(c for _, c, _ in cols)}) VALUES (?{', ?' * len(cols)})"
-                for table, cols in kb_migrate.COLUMNS.items()
-            }
-            existing_db_ids = {r[0] for r in conn.execute("SELECT id FROM record").fetchall()}
-            to_insert = list(records)
-            sources_file = root / "data" / "entities" / "sources.jsonl"
-            if paper_source_ids and sources_file.is_file():
-                for line in sources_file.read_text("utf-8").splitlines():
-                    if not line.strip():
-                        continue
-                    srec = json.loads(line)
-                    if srec.get("id") in paper_source_ids and srec["id"] not in existing_db_ids:
-                        to_insert.append(srec)
-
-            for r in to_insert:
-                if r["id"] in existing_db_ids:
-                    continue
-                existing_db_ids.add(r["id"])
-                attrs = r.get("attributes") or {}
-                table = kb_migrate.TABLE_OF[r["kind"]]
-                mapped = {a for a, _, _ in kb_migrate.COLUMNS[table]}
-                extra = {k: v for k, v in attrs.items() if k not in mapped}
-                top_extra = {k: v for k, v in r.items() if k not in known}
-                conn.execute(
-                    "INSERT INTO record VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        r["id"],
-                        r["kind"],
-                        r.get("name"),
-                        r.get("description"),
-                        r.get("status"),
-                        kb_migrate.dumps(r["facets"]) if "facets" in r else None,
-                        kb_migrate.dumps(list(attrs)),
-                        kb_migrate.dumps(extra),
-                        kb_migrate.dumps(top_extra) if top_extra else None,
-                    ),
-                )
-                row = [r["id"]]
-                for attr, _, sql in kb_migrate.COLUMNS[table]:
-                    val = attrs.get(attr)
-                    if attr not in attrs:
-                        row.append(None)
-                    elif sql == "JSON" or not isinstance(val, (str, int)) or isinstance(val, bool) or (sql == "INTEGER") != isinstance(val, int):
-                        row.append("\x00" + kb_migrate.dumps(val))
-                    else:
-                        row.append(val)
-                conn.execute(inserts[table], row)
-                conn.executemany(
-                    "INSERT INTO record_source VALUES (?, ?, ?)",
-                    [(r["id"], i, s) for i, s in enumerate(r.get("source_ids") or [])],
-                )
-                conn.executemany(
-                    "INSERT INTO link VALUES (?, ?, ?, ?, ?)",
-                    [
-                        (
-                            r["id"],
-                            i,
-                            lk["relation"],
-                            lk["target_id"],
-                            kb_migrate.dumps({k: v for k, v in lk.items() if k not in ("relation", "target_id")}) or None,
-                        )
-                        for i, lk in enumerate(r.get("links") or [])
-                    ],
-                )
-            conn.execute("DELETE FROM source_study")
-            conn.execute("DELETE FROM study")
-            conn.execute("DROP INDEX IF EXISTS observation_evaluation")
-            conn.execute("DROP INDEX IF EXISTS evaluation_system")
-            conn.execute("DROP INDEX IF EXISTS evaluation_assessment")
-            conn.execute("DROP VIEW IF EXISTS observation_v")
-            conn.commit()
-            kb_migrate.derive(conn)
-            conn.commit()
+            insert_records_into_db(conn, root, records, paper_source_ids=paper_source_ids)
             after_results = kb_audit.run_audits(conn, root)
         finally:
             conn.close()
@@ -1194,84 +1703,6 @@ def _run_batch_audit(
     }
 
 
-def add_batch_py(batch_file: Path, batch_name: str, root: Path) -> dict[str, Any]:
-    """Idempotent pure-Python equivalent of `npm run records -- add` for offline CI/testing."""
-    sharded = {"evaluation", "result", "claim"}
-    prov_dir = root / "data" / "provenance" / "records"
-
-    def shard_of(rid: str) -> str:
-        return hashlib.sha256(rid.encode("utf-8")).hexdigest()[:1]
-
-    def target_file(rec: dict[str, Any]) -> Path:
-        kind = rec["kind"]
-        folder = "evidence" if kind in sharded else "entities"
-        plural = kind.replace("_", "-") + "s"
-        if kind in sharded:
-            return root / "data" / folder / plural / f"{shard_of(rec['id'])}.jsonl"
-        return root / "data" / folder / f"{plural}.jsonl"
-
-    by_file: dict[Path, dict[str, dict[str, Any]]] = {}
-    existing_ids: dict[str, dict[str, Any]] = {}
-    for rec_row in [json.loads(l) for l in batch_file.read_text("utf-8").splitlines() if l.strip()]:
-        tf = target_file(rec_row)
-        if tf not in by_file:
-            loaded: dict[str, dict[str, Any]] = {}
-            if tf.is_file():
-                for line in tf.read_text("utf-8").splitlines():
-                    if line.strip():
-                        obj = json.loads(line)
-                        loaded[obj["id"]] = obj
-                        existing_ids[obj["id"]] = obj
-            by_file[tf] = loaded
-
-    prov_by_file: dict[Path, dict[str, dict[str, Any]]] = {}
-    added = 0
-    skipped = 0
-    batch_rows = [json.loads(l) for l in batch_file.read_text("utf-8").splitlines() if l.strip()]
-    for rec in batch_rows:
-        rid = rec["id"]
-        tf = target_file(rec)
-        bucket = by_file[tf]
-        if rid in bucket:
-            if bucket[rid] == rec:
-                skipped += 1
-                continue
-            raise ValueError(f"Batch cannot replace differing existing record: {rid}")
-        bucket[rid] = rec
-        added += 1
-        pf = prov_dir / f"{shard_of(rid)}.jsonl"
-        if pf not in prov_by_file:
-            pload: dict[str, dict[str, Any]] = {}
-            if pf.is_file():
-                for line in pf.read_text("utf-8").splitlines():
-                    if line.strip():
-                        pobj = json.loads(line)
-                        pload[pobj["id"]] = pobj
-            prov_by_file[pf] = pload
-        prov_by_file[pf][rid] = {
-            "id": rid,
-            "sha256": sha256_bytes(js_dumps(rec).encode("utf-8")),
-            "added_in": batch_name,
-            "added_by": "records:add",
-            "changed_by": [],
-        }
-
-    if added == 0:
-        return {"added": 0, "skipped": skipped}
-
-    for tf, bucket in by_file.items():
-        tf.parent.mkdir(parents=True, exist_ok=True)
-        lines = [js_dumps(bucket[k]) + "\n" for k in sorted(bucket)]
-        tf.write_text("".join(lines), encoding="utf-8")
-
-    for pf, pbucket in prov_by_file.items():
-        pf.parent.mkdir(parents=True, exist_ok=True)
-        lines = [js_dumps(pbucket[k]) + "\n" for k in sorted(pbucket)]
-        pf.write_text("".join(lines), encoding="utf-8")
-
-    return {"added": added, "skipped": skipped}
-
-
 def promote(
     ingest_dir: str | Path,
     *,
@@ -1283,8 +1714,6 @@ def promote(
     replies_path: str | Path | None = None,
     label_cache_dir: str | Path | None = None,
     run_audit: bool = True,
-    add_to_store: bool = False,
-    batch_name: str | None = None,
 ) -> dict[str, Any]:
     ingest_path = Path(ingest_dir).resolve()
     out_path = Path(out_dir).resolve() if out_dir is not None else ingest_path
@@ -1332,9 +1761,10 @@ def promote(
     valid_origins = _load_valid_concepts("origin")
     valid_missingness = _load_valid_concepts("missingness")
 
+    table_grids = _load_table_grids(ingest_receipt, root_path)
+
     store = StoreIndex(root_path, Path(db_path).resolve() if db_path else None, study_key)
     try:
-        # Group candidates by table cleanly in document order.
         table_groups: dict[tuple[str, str, int, str, str], list[dict[str, Any]]] = collections.OrderedDict()
         for c in candidates:
             anc = c.get("anchor") or {}
@@ -1347,12 +1777,70 @@ def promote(
             )
             table_groups.setdefault(key, []).append(c)
 
+        # Pass 1: classify tables with declared axis header words and gather paper systems.
+        pass1_shapes: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
+        paper_system_labels: list[str] = []
+        seen_sys_norm: set[str] = set()
+        for tkey, rows in table_groups.items():
+            source_id, _, table_index, _, _ = tkey
+            gtable = table_grids.get((source_id, table_index))
+            s_info = _classify_table_shape(
+                rows,
+                metric_labels=metric_labels,
+                grid_table=gtable,
+            )
+            pass1_shapes[tkey] = s_info
+            shape1 = s_info["shape"]
+            if shape1 == "systems_in_rows":
+                sys_pos = s_info["sys_stub_pos"]
+                row_stubs = s_info["row_stubs"]
+                for r in rows:
+                    r_idx = _cand_row(r)
+                    vals = row_stubs.get(r_idx, [r.get("row_label", "")]) if r_idx is not None else [r.get("row_label", "")]
+                    if sys_pos is not None and sys_pos < len(vals):
+                        lbl = _strip_footnote_marks(vals[sys_pos])
+                    else:
+                        lbl = _strip_footnote_marks(r.get("row_label") or "")
+                    if lbl and not _is_non_result_row(lbl) and _normalise_key(lbl) not in seen_sys_norm:
+                        seen_sys_norm.add(_normalise_key(lbl))
+                        paper_system_labels.append(lbl)
+            elif shape1 == "systems_in_columns":
+                for r in rows:
+                    levels = kb_extract.heading_levels(r.get("column_header") or [])
+                    leaf = _strip_footnote_marks(levels[0].strip()) if levels else ""
+                    if leaf and not _is_non_result_col(leaf) and _normalise_key(leaf) not in seen_sys_norm:
+                        seen_sys_norm.add(_normalise_key(leaf))
+                        paper_system_labels.append(leaf)
+
+        # Pass 2: resolve condition tables whose caption names one system from Pass 1.
+        table_shapes: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
+        for tkey, rows in table_groups.items():
+            s_info = pass1_shapes[tkey]
+            if s_info["shape"] == "refused" and (
+                s_info["reason"].startswith("row_axis_not_identified")
+                or s_info["reason"].startswith("column_axis_not_identified")
+            ):
+                source_id, _, table_index, _, _ = tkey
+                s_info = _classify_table_shape(
+                    rows,
+                    metric_labels=metric_labels,
+                    grid_table=table_grids.get((source_id, table_index)),
+                    paper_system_labels=paper_system_labels,
+                )
+            table_shapes[tkey] = s_info
+
         records_by_id: dict[str, dict[str, Any]] = {}
-        batch_configs_by_squash: dict[str, dict[str, Any]] = {}
-        needs_parent: dict[str, dict[str, Any]] = {}
+        used_configs: dict[str, dict[str, Any]] = {}
+        suggestions_by_config: dict[str, list[dict[str, Any]]] = {}
+        seen_eval_metrics: set[tuple[str, str, str]] = set()
         table_reports: list[dict[str, Any]] = []
         label_calls = 0
         label_cache_hits = 0
+        proto_reused_events = 0
+        proto_created_ids: set[str] = set()
+        ds_created_ids: set[str] = set()
+        eval_created_ids: set[str] = set()
+        results_emitted = 0
 
         totals = {
             "tables_seen": len(table_groups),
@@ -1361,9 +1849,12 @@ def promote(
             "candidate_cells": len(candidates),
             "kept_cells": 0,
             "excluded_cells": 0,
+            "already_in_store_cells": 0,
             "records": 0,
             "configurations_new": 0,
+            "configurations_reused": 0,
             "systems_resolved": 0,
+            "systems_suggestions": 0,
             "needs_parent": 0,
             "protocols_created": 0,
             "protocols_reused": 0,
@@ -1372,21 +1863,21 @@ def promote(
             "results_created": 0,
         }
 
-        for (source_id, anchor_kind, table_index, t_label, caption), rows in table_groups.items():
+        for tkey, rows in table_groups.items():
+            source_id, anchor_kind, table_index, t_label, caption = tkey
             src_info = source_by_id.get(source_id)
             if src_info is None:
                 raise ValueError(f"Candidate references unknown source_id {source_id} not in ingest.json")
             source_key = src_info["source_key"]
 
-            shape_info = _classify_table_shape(
-                rows,
-                metric_labels=metric_labels,
-                store=store,
-                paper_source_ids=paper_source_ids,
-                batch_configs=batch_configs_by_squash,
-            )
+            shape_info = table_shapes[tkey]
             shape = shape_info["shape"]
             caption_metric = shape_info["caption_metric"]
+            fixed_system = shape_info.get("fixed_system")
+            stub_headers = shape_info.get("stub_headers") or []
+            stub_cols = shape_info.get("stub_cols") or [0]
+            sys_stub_pos = shape_info.get("sys_stub_pos")
+            row_stubs = shape_info.get("row_stubs") or {}
 
             if shape == "refused":
                 totals["tables_refused"] += 1
@@ -1397,12 +1888,16 @@ def promote(
                         "table_index": table_index,
                         "label": t_label,
                         "caption": caption,
+                        "stub_header": stub_headers,
+                        "matched_caption_systems": shape_info.get("matched_caption_systems", []),
                         "shape": "refused",
                         "shape_reason": shape_info["reason"],
                         "systems_resolved": [],
                         "systems_new": [],
+                        "system_suggestions": [],
                         "protocols": [],
                         "kept_cells": [],
+                        "already_in_store": [],
                         "excluded_cells": [
                             {
                                 "candidate_id": r["candidate_id"],
@@ -1413,19 +1908,20 @@ def promote(
                             }
                             for r in rows
                         ],
-                        "totals": {"candidates": len(rows), "kept": 0, "excluded": len(rows)},
+                        "totals": {"candidates": len(rows), "kept": 0, "excluded": len(rows), "already_in_store": 0},
                     }
                 )
                 continue
 
-            in_rows = shape == "systems_in_rows"
             excluded_cells: list[dict[str, Any]] = []
-            # Tuple: (cand, sys_lbl, metric_key, metric_heading, cond_key, unit_key, unit_detail, direction_key)
-            prepared_cells: list[tuple[dict[str, Any], str, str, str, str, str, str | None, str]] = []
+            # Tuple: (cand, sys_lbl, metric_key, metric_heading, cond_key, unit_key, unit_detail, dir_key, unc_obj, unc_missing, rl_raw)
+            prepared_cells: list[tuple[dict[str, Any], str, str, str, str, str, str | None, str, dict[str, Any] | None, dict[str, Any] | None, str]] = []
 
             for c in rows:
                 cid = c["candidate_id"]
                 rl = (c.get("row_label") or "").strip()
+                r_idx = _cand_row(c)
+                stub_vals = row_stubs.get(r_idx, [rl]) if r_idx is not None else [rl]
                 levels = kb_extract.heading_levels(c.get("column_header") or [])
                 leaf = levels[0].strip() if levels else ""
 
@@ -1452,26 +1948,91 @@ def promote(
                     exclude("span_text_mismatch")
                     continue
 
-                if caption_metric is None:
-                    sys_lbl = rl if in_rows else leaf
-                    raw_metric_levels = levels if in_rows else ([rl] if rl else [])
+                unc_obj, unc_missing, unc_err = _parse_uncertainty(c.get("uncertainty_printed"), pv)
+                if unc_err is not None:
+                    exclude(unc_err)
+                    continue
+
+                non_res_stub = next((sv for sv in stub_vals if sv and _is_non_result_row(sv)), None)
+                if non_res_stub is not None:
+                    exclude(f"non_result_row:{non_res_stub}")
+                    continue
+
+                if shape == "systems_in_rows":
+                    sys_lbl = (
+                        stub_vals[sys_stub_pos]
+                        if sys_stub_pos is not None and sys_stub_pos < len(stub_vals)
+                        else rl
+                    ).strip()
                     if not sys_lbl:
                         exclude("missing_system_label")
                         continue
-                    if _is_non_result_row(sys_lbl):
-                        exclude(f"non_result_row:{sys_lbl}")
+                    sec_parts: list[str] = []
+                    for i in range(len(stub_vals)):
+                        if i == sys_stub_pos:
+                            continue
+                        val = stub_vals[i].strip()
+                        if not val:
+                            continue
+                        hdr = stub_headers[i].strip() if i < len(stub_headers) else ""
+                        sec_parts.append(f"{hdr}: {val}" if hdr else val)
+                    sec_cond = "; ".join(sec_parts)
+
+                    if caption_metric is None:
+                        if not levels:
+                            exclude("missing_metric_heading")
+                            continue
+                        if any(_is_non_result_col(m) for m in levels):
+                            exclude(f"non_result_column_or_metric:{levels[0]}")
+                            continue
+                        matched_metric: str | None = None
+                        matched_metric_heading = levels[0]
+                        matched_idx = 0
+                        for idx_lvl, mlvl in enumerate(levels):
+                            dec = _lookup_metric(metric_labels, mlvl)
+                            if dec and dec in valid_metrics:
+                                matched_metric = dec
+                                matched_metric_heading = mlvl
+                                matched_idx = idx_lvl
+                                break
+                        if not matched_metric:
+                            exclude(f"unresolved_metric:{levels[0]}")
+                            continue
+                        cond_parts = [p.strip() for i_lvl, p in enumerate(levels) if i_lvl != matched_idx and p.strip()]
+                        hdr_cond = " / ".join(reversed(cond_parts))
+                    else:
+                        if leaf and (_is_non_result_col(leaf) or _is_non_result_row(leaf)):
+                            exclude(f"non_result_condition:{leaf}")
+                            continue
+                        matched_metric = caption_metric
+                        matched_metric_heading = caption_metric
+                        hdr_cond = " / ".join(reversed([p.strip() for p in levels if p.strip()]))
+                    cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
+
+                elif shape == "conditions_in_rows":
+                    assert fixed_system is not None
+                    sys_lbl = fixed_system
+                    stub_cond_parts: list[str] = []
+                    for i, val in enumerate(stub_vals):
+                        clean_val = val.strip()
+                        if not clean_val:
+                            continue
+                        hdr = stub_headers[i].strip() if i < len(stub_headers) else ""
+                        stub_cond_parts.append(f"{hdr}: {clean_val}" if hdr else clean_val)
+                    row_cond = "; ".join(stub_cond_parts)
+                    if not row_cond:
+                        exclude("missing_condition_label")
                         continue
-                    if not raw_metric_levels:
+                    if not levels:
                         exclude("missing_metric_heading")
                         continue
-                    if any(_is_non_result_col(m) for m in raw_metric_levels):
-                        exclude(f"non_result_column_or_metric:{raw_metric_levels[0]}")
+                    if any(_is_non_result_col(m) for m in levels):
+                        exclude(f"non_result_column_or_metric:{levels[0]}")
                         continue
-
-                    matched_metric: str | None = None
-                    matched_metric_heading = raw_metric_levels[0]
+                    matched_metric = None
+                    matched_metric_heading = levels[0]
                     matched_idx = 0
-                    for idx_lvl, mlvl in enumerate(raw_metric_levels):
+                    for idx_lvl, mlvl in enumerate(levels):
                         dec = _lookup_metric(metric_labels, mlvl)
                         if dec and dec in valid_metrics:
                             matched_metric = dec
@@ -1479,25 +2040,60 @@ def promote(
                             matched_idx = idx_lvl
                             break
                     if not matched_metric:
-                        exclude(f"unresolved_metric:{raw_metric_levels[0]}")
+                        exclude(f"unresolved_metric:{levels[0]}")
                         continue
-                    cond_parts = [p.strip() for i_lvl, p in enumerate(raw_metric_levels) if i_lvl != matched_idx and p.strip()]
-                    cond_key = " / ".join(reversed(cond_parts))
-                else:
-                    sys_lbl = rl if in_rows else leaf
-                    cond_lbl = leaf if in_rows else rl
+                    cond_parts = [p.strip() for i_lvl, p in enumerate(levels) if i_lvl != matched_idx and p.strip()]
+                    hdr_cond = " / ".join(reversed(cond_parts))
+                    cond_key = " | ".join(p for p in [row_cond, hdr_cond] if p)
+
+                elif shape == "systems_in_columns":
+                    sys_lbl = leaf
                     if not sys_lbl:
                         exclude("missing_system_label")
                         continue
-                    if _is_non_result_row(sys_lbl):
-                        exclude(f"non_result_row:{sys_lbl}")
+                    if _is_non_result_col(sys_lbl) or _is_non_result_row(sys_lbl):
+                        exclude(f"non_result_column_or_metric:{sys_lbl}")
                         continue
-                    if cond_lbl and (_is_non_result_col(cond_lbl) or _is_non_result_row(cond_lbl)):
-                        exclude(f"non_result_condition:{cond_lbl}")
+                    if not rl:
+                        exclude("missing_metric_heading")
                         continue
-                    matched_metric = caption_metric
-                    matched_metric_heading = caption_metric
-                    cond_key = cond_lbl
+                    if _is_non_result_row(rl) or _is_non_result_col(rl):
+                        exclude(f"non_result_column_or_metric:{rl}")
+                        continue
+                    matched_metric = _lookup_metric(metric_labels, rl)
+                    if not matched_metric or matched_metric not in valid_metrics:
+                        exclude(f"unresolved_metric:{rl}")
+                        continue
+                    matched_metric_heading = rl
+                    cond_parts = [
+                        p.strip()
+                        for p in levels[1:]
+                        if p.strip() and not _header_has_system_axis_word(p)
+                    ]
+                    cond_key = " / ".join(reversed(cond_parts))
+
+                else:  # conditions_in_columns
+                    assert fixed_system is not None
+                    sys_lbl = fixed_system
+                    col_cond = " / ".join(reversed([p.strip() for p in levels if p.strip()]))
+                    if not col_cond:
+                        exclude("missing_condition_label")
+                        continue
+                    if leaf and (_is_non_result_col(leaf) or _is_non_result_row(leaf)):
+                        exclude(f"non_result_condition:{leaf}")
+                        continue
+                    if not rl:
+                        exclude("missing_metric_heading")
+                        continue
+                    if _is_non_result_row(rl) or _is_non_result_col(rl):
+                        exclude(f"non_result_column_or_metric:{rl}")
+                        continue
+                    matched_metric = _lookup_metric(metric_labels, rl)
+                    if not matched_metric or matched_metric not in valid_metrics:
+                        exclude(f"unresolved_metric:{rl}")
+                        continue
+                    matched_metric_heading = rl
+                    cond_key = col_cond
 
                 dir_key = metric_directions.get(matched_metric) or (c.get("direction") or {}).get("decided") or "unknown"
                 if dir_key not in valid_directions:
@@ -1514,7 +2110,19 @@ def promote(
                     valid_units=valid_units,
                 )
                 prepared_cells.append(
-                    (c, sys_lbl, matched_metric, matched_metric_heading, cond_key, unit_key, unit_detail, dir_key)
+                    (
+                        c,
+                        sys_lbl,
+                        matched_metric,
+                        matched_metric_heading,
+                        cond_key,
+                        unit_key,
+                        unit_detail,
+                        dir_key,
+                        unc_obj,
+                        unc_missing,
+                        rl,
+                    )
                 )
 
             if not prepared_cells:
@@ -1526,25 +2134,31 @@ def promote(
                         "table_index": table_index,
                         "label": t_label,
                         "caption": caption,
+                        "stub_header": stub_headers,
+                        "matched_caption_systems": shape_info.get("matched_caption_systems", []),
                         "shape": "refused",
                         "shape_reason": f"{shape_info['reason']}; zero valid result cells remained after filtering",
                         "systems_resolved": [],
                         "systems_new": [],
+                        "system_suggestions": [],
                         "protocols": [],
                         "kept_cells": [],
+                        "already_in_store": [],
                         "excluded_cells": excluded_cells,
-                        "totals": {"candidates": len(rows), "kept": 0, "excluded": len(excluded_cells)},
+                        "totals": {"candidates": len(rows), "kept": 0, "excluded": len(excluded_cells), "already_in_store": 0},
                     }
                 )
                 continue
 
             totals["tables_promoted"] += 1
             table_locator_base = t_label.rstrip(".:, ") or f"Table {table_index + 1}"
+            in_rows = shape in ("systems_in_rows", "conditions_in_rows")
 
-            # Step 2: Resolve systems for this table.
+            # Prepare study-scoped configurations (no cross-paper model matching by name).
             sys_resolved_report: list[dict[str, Any]] = []
             sys_new_report: list[dict[str, Any]] = []
-            sys_map: dict[str, str] = {}
+            sys_suggestions_report: list[dict[str, Any]] = []
+            sys_cfg_by_label: dict[str, dict[str, Any]] = {}
             seen_sys_labels: list[str] = []
             for item in prepared_cells:
                 lbl = item[1]
@@ -1552,61 +2166,44 @@ def promote(
                     seen_sys_labels.append(lbl)
 
             for lbl in seen_sys_labels:
-                resolved = store.resolve_system(
-                    lbl, paper_source_ids=paper_source_ids, batch_configs=batch_configs_by_squash
+                cfg_id = kb_identity.configuration_id(source_key=source_key, system_name=lbl)
+                existing_cfg = store.same_study_configuration(
+                    lbl, paper_source_ids=paper_source_ids, config_id=cfg_id
                 )
-                if resolved is not None:
-                    sys_map[lbl] = resolved["id"]
-                    if resolved["via"] != "same_batch":
-                        sys_resolved_report.append(
-                            {
-                                "label": lbl,
-                                "target_id": resolved["id"],
-                                "target_kind": resolved["kind"],
-                                "via": resolved["via"],
-                            }
-                        )
-                else:
-                    cfg_id = kb_identity.configuration_id(source_key=source_key, system_name=lbl)
-                    row_loc = f"{table_locator_base}, row '{lbl}'" if in_rows else f"{table_locator_base}, column '{lbl}'"
-                    if cfg_id not in records_by_id:
-                        cfg_rec = _build_configuration_record(
-                            config_id=cfg_id,
-                            label=lbl,
-                            source_id=source_id,
-                            locator=row_loc,
-                        )
-                        records_by_id[cfg_id] = cfg_rec
-                        sq = kb_search.squash(lbl)
-                        if sq:
-                            batch_configs_by_squash[sq] = cfg_rec
-                        needs_parent[cfg_id] = {
-                            "id": cfg_id,
-                            "reported_name": lbl,
-                            "source_id": source_id,
-                            "table_index": table_index,
-                        }
-                    sys_map[lbl] = cfg_id
-                    sys_new_report.append({"label": lbl, "id": cfg_id, "needs_parent": True})
+                resolved_id = existing_cfg["id"] if existing_cfg is not None else cfg_id
+                loc_kind = "row" if shape == "systems_in_rows" else "column" if shape == "systems_in_columns" else "caption"
+                row_loc = f"{table_locator_base}, {loc_kind} '{lbl}'"
+                cfg_rec = _build_configuration_record(
+                    config_id=resolved_id,
+                    label=lbl,
+                    source_id=source_id,
+                    locator=row_loc,
+                )
+                sys_cfg_by_label[lbl] = {
+                    "id": resolved_id,
+                    "record": cfg_rec,
+                    "reused_same_study": existing_cfg is not None,
+                    "suggestions": store.suggest_system_matches(
+                        lbl, paper_source_ids=paper_source_ids, own_config_id=resolved_id
+                    ),
+                }
 
             # Step 3: Resolve or create one protocol + dataset_subset per (table, condition).
-            cells_by_cond: dict[str, list[tuple[dict[str, Any], str, str, str, str, str, str | None, str]]] = collections.OrderedDict()
+            cells_by_cond: dict[str, list[Any]] = collections.OrderedDict()
             for item in prepared_cells:
                 cells_by_cond.setdefault(item[4], []).append(item)
 
             proto_reports: list[dict[str, Any]] = []
             kept_reports: list[dict[str, Any]] = []
+            already_in_store_list: list[dict[str, Any]] = []
+            emitted_sys_labels: set[str] = set()
 
             for cond_key, cond_cells in cells_by_cond.items():
                 cond_locator = f"{table_locator_base}, {cond_key}" if cond_key else table_locator_base
                 unique_metrics = list(dict.fromkeys(it[3] for it in cond_cells))
                 unique_systems = list(dict.fromkeys(it[1] for it in cond_cells))
 
-                # Reader lookup agreement check across cells in this protocol group.
-                assess_decided = {
-                    (it[0].get("assessment") or {}).get("decided")
-                    for it in cond_cells
-                }
+                assess_decided = {(it[0].get("assessment") or {}).get("decided") for it in cond_cells}
                 proto_id: str | None = None
                 proto_action = ""
                 matched_shared = False
@@ -1618,7 +2215,7 @@ def promote(
                             proto_action = "reused_reader"
                             matched_shared = True
 
-                # Optional label stage (captions/names only, never numbers, frozen shortlist).
+                # Optional label stage (keyed on frozen shortlist content, never store_commit).
                 if proto_id is None and label_enabled:
                     shortlist, _all_proto_ids = _shortlist_protocols_at_commit(
                         root=root_path,
@@ -1634,7 +2231,6 @@ def promote(
                     if shortlist:
                         query_payload = {
                             "prompt_version": PROMPT_VERSION,
-                            "store_commit": commit,
                             "table_label": t_label,
                             "caption": caption,
                             "condition": cond_key,
@@ -1666,6 +2262,7 @@ def promote(
                                 proto_action = "reused_label_stage"
                                 matched_shared = True
 
+                proto_rec: dict[str, Any] | None = None
                 if proto_id is None:
                     proto_parts = [p for p in [caption.strip(), t_label.strip(), ", ".join(unique_metrics)] if p]
                     procedure_str = "; ".join(proto_parts) if proto_parts else f"Table {table_index + 1}"
@@ -1674,21 +2271,19 @@ def promote(
                         procedure=procedure_str,
                         split=cond_key,
                     )
-                    if proto_id not in records_by_id:
-                        records_by_id[proto_id] = _build_protocol_record(
-                            proto_id=proto_id,
-                            source_id=source_id,
-                            table_index=table_index,
-                            table_label=t_label,
-                            caption=caption,
-                            condition=cond_key,
-                            metric_headers=unique_metrics,
-                            table_locator=cond_locator,
-                        )
-                        totals["protocols_created"] += 1
+                    proto_rec = _build_protocol_record(
+                        proto_id=proto_id,
+                        source_id=source_id,
+                        table_index=table_index,
+                        table_label=t_label,
+                        caption=caption,
+                        condition=cond_key,
+                        metric_headers=unique_metrics,
+                        table_locator=cond_locator,
+                    )
                     proto_action = "created"
                 else:
-                    totals["protocols_reused"] += 1
+                    proto_reused_events += 1
 
                 ds_rec = _build_dataset_subset_record(
                     source_key=source_key,
@@ -1700,55 +2295,90 @@ def promote(
                     table_locator=cond_locator,
                 )
                 ds_id = ds_rec["id"]
-                if ds_id not in records_by_id and ds_id not in store.existing_ids:
-                    records_by_id[ds_id] = ds_rec
-                    totals["dataset_subsets_created"] += 1
+                proto_name = proto_rec["name"] if proto_rec is not None else store.names.get(proto_id, proto_id)
 
-                proto_name = (
-                    records_by_id[proto_id]["name"]
-                    if proto_id in records_by_id
-                    else store.names.get(proto_id, proto_id)
-                )
-                proto_reports.append(
-                    {
-                        "condition": cond_key or None,
-                        "id": proto_id,
-                        "action": proto_action,
-                        "dataset_id": ds_id,
-                        "name": proto_name,
-                        "matched_to_shared_task": matched_shared,
-                    }
-                )
-
-                # Step 4: Evaluations and Results for kept cells.
-                for c, sys_lbl, metric_key, metric_heading, _, unit_key, unit_detail, dir_key in cond_cells:
-                    sys_target = sys_map[sys_lbl]
+                cond_emitted_any = False
+                for c, sys_lbl, metric_key, metric_heading, _, unit_key, unit_detail, dir_key, unc_obj, unc_missing, rl in cond_cells:
+                    sys_info = sys_cfg_by_label[sys_lbl]
+                    sys_target = sys_info["id"]
                     eval_id = kb_identity.evaluation_id(protocol_id=proto_id, configuration_id=sys_target)
-                    # Guard against evaluation_id collision when a reused protocol + stored model
-                    # already exists from another paper.
-                    if eval_id in store.existing_ids and not (
-                        store.record_sources.get(eval_id, set()) & store.same_study_ids(paper_source_ids)
-                    ):
-                        scoped_cfg_id = kb_identity.configuration_id(
-                            source_key=source_key,
-                            system_name=sys_lbl,
-                            configuration_of=sys_target,
-                        )
-                        if scoped_cfg_id not in records_by_id:
-                            records_by_id[scoped_cfg_id] = _build_configuration_record(
-                                config_id=scoped_cfg_id,
-                                label=sys_lbl,
-                                source_id=source_id,
-                                locator=cond_locator,
-                                parent_model_id=sys_target,
-                            )
-                        sys_target = scoped_cfg_id
-                        eval_id = kb_identity.evaluation_id(protocol_id=proto_id, configuration_id=sys_target)
+                    cid = c["candidate_id"]
+                    loc_str = c.get("source_locator") or cond_locator
+                    res_id = kb_identity.result_id(
+                        source_key=source_key,
+                        candidate_id=cid,
+                        locator=loc_str,
+                        metric=metric_key,
+                        system_name=sys_lbl,
+                    )
 
-                    if eval_id not in records_by_id and eval_id not in store.existing_ids:
-                        eval_desc = (
-                            f"Evaluation of {sys_lbl} under {proto_name[:250].rstrip('.')}."
+                    # Recognise hand-entered results already present in the store (excluding exact re-promotion ID).
+                    if res_id not in store.existing_ids:
+                        match_labels = (
+                            [sys_lbl]
+                            if shape == "systems_in_columns"
+                            else ([rl] if shape == "conditions_in_rows" else [rl, sys_lbl])
                         )
+                        existing_id = store.find_existing_study_result(
+                            paper_source_ids=paper_source_ids,
+                            match_labels=match_labels,
+                            metric=metric_key,
+                            numeric_value=c["numeric_value"],
+                            exclude_ids={res_id},
+                        )
+                        if existing_id is not None:
+                            already_in_store_list.append(
+                                {
+                                    "candidate_id": cid,
+                                    "existing_id": existing_id,
+                                    "row_label": rl,
+                                    "system": sys_lbl,
+                                    "metric": metric_key,
+                                    "numeric_value": c["numeric_value"],
+                                    "printed_value": c["printed_value"],
+                                }
+                            )
+                            totals["already_in_store_cells"] += 1
+                            continue
+
+                    em_key = (eval_id, metric_key, cond_key)
+                    if em_key in seen_eval_metrics:
+                        excluded_cells.append(
+                            {
+                                "candidate_id": cid,
+                                "row_label": rl,
+                                "column_header": c.get("column_header") or [],
+                                "printed_value": c.get("printed_value", ""),
+                                "reason": f"duplicate_evaluation_metric:{metric_key}",
+                            }
+                        )
+                        continue
+                    seen_eval_metrics.add(em_key)
+
+                    cond_emitted_any = True
+                    emitted_sys_labels.add(sys_lbl)
+
+                    if sys_target not in records_by_id:
+                        records_by_id[sys_target] = sys_info["record"]
+                        used_configs[sys_target] = {
+                            "id": sys_target,
+                            "reported_name": sys_lbl,
+                            "source_id": source_id,
+                            "table_index": table_index,
+                        }
+                        if sys_info["suggestions"]:
+                            suggestions_by_config[sys_target] = sys_info["suggestions"]
+
+                    if proto_rec is not None and proto_id not in records_by_id:
+                        records_by_id[proto_id] = proto_rec
+                        proto_created_ids.add(proto_id)
+
+                    if ds_id not in records_by_id:
+                        records_by_id[ds_id] = ds_rec
+                        ds_created_ids.add(ds_id)
+
+                    if eval_id not in records_by_id:
+                        eval_desc = f"Evaluation of {sys_lbl} under {proto_name[:250].rstrip('.')}."
                         records_by_id[eval_id] = {
                             "id": eval_id,
                             "kind": "evaluation",
@@ -1774,17 +2404,8 @@ def promote(
                                 "source_locator": cond_locator,
                             },
                         }
-                        totals["evaluations_created"] += 1
+                        eval_created_ids.add(eval_id)
 
-                    cid = c["candidate_id"]
-                    loc_str = c.get("source_locator") or cond_locator
-                    res_id = kb_identity.result_id(
-                        source_key=source_key,
-                        candidate_id=cid,
-                        locator=loc_str,
-                        metric=metric_key,
-                        system_name=sys_lbl,
-                    )
                     res_attrs: dict[str, Any] = {
                         "candidate_id": cid,
                         "metric": metric_key,
@@ -1795,9 +2416,10 @@ def promote(
                         "span": c["span"],
                         "unit": unit_key,
                     }
+                    if cond_key:
+                        res_attrs["metric_qualifier"] = cond_key
                     if unit_detail:
                         res_attrs["unit_detail"] = unit_detail
-                    unc_obj, unc_missing = _parse_uncertainty(c.get("uncertainty_printed"))
                     res_missing: dict[str, Any] = {
                         "checkpoint_revision": {"reason": "unextracted"},
                         "eligible_count": {"reason": "unextracted"},
@@ -1821,7 +2443,7 @@ def promote(
                         "links": [{"relation": "evaluation", "target_id": eval_id}],
                         "attributes": res_attrs,
                     }
-                    totals["results_created"] += 1
+                    results_emitted += 1
                     totals["kept_cells"] += 1
                     kept_reports.append(
                         {
@@ -1831,11 +2453,42 @@ def promote(
                             "system": sys_lbl,
                             "system_id": sys_target,
                             "metric": metric_key,
+                            "condition": cond_key or None,
                             "unit": unit_key,
                             "numeric_value": c["numeric_value"],
                             "printed_value": c["printed_value"],
                         }
                     )
+
+                if cond_emitted_any:
+                    proto_reports.append(
+                        {
+                            "condition": cond_key or None,
+                            "id": proto_id,
+                            "action": proto_action,
+                            "dataset_id": ds_id,
+                            "name": proto_name,
+                            "matched_to_shared_task": matched_shared,
+                        }
+                    )
+
+            for lbl in seen_sys_labels:
+                if lbl not in emitted_sys_labels:
+                    continue
+                sinfo = sys_cfg_by_label[lbl]
+                if sinfo["reused_same_study"]:
+                    sys_resolved_report.append(
+                        {
+                            "label": lbl,
+                            "target_id": sinfo["id"],
+                            "target_kind": "configuration",
+                            "via": "same_study_exact_label",
+                        }
+                    )
+                else:
+                    sys_new_report.append({"label": lbl, "id": sinfo["id"], "needs_parent": True})
+                if sinfo["suggestions"]:
+                    sys_suggestions_report.extend(sinfo["suggestions"])
 
             totals["excluded_cells"] += len(excluded_cells)
             table_reports.append(
@@ -1844,30 +2497,58 @@ def promote(
                     "table_index": table_index,
                     "label": t_label,
                     "caption": caption,
+                    "stub_header": stub_headers,
+                    "matched_caption_systems": shape_info.get("matched_caption_systems", []),
                     "shape": shape,
                     "shape_reason": shape_info["reason"],
+                    "fixed_system": fixed_system,
                     "systems_resolved": sys_resolved_report,
                     "systems_new": sys_new_report,
+                    "system_suggestions": sys_suggestions_report,
                     "protocols": proto_reports,
                     "kept_cells": kept_reports,
+                    "already_in_store": already_in_store_list,
                     "excluded_cells": excluded_cells,
                     "totals": {
                         "candidates": len(rows),
                         "kept": len(kept_reports),
                         "excluded": len(excluded_cells),
+                        "already_in_store": len(already_in_store_list),
                     },
                 }
             )
 
         ordered_records = [records_by_id[k] for k in sorted(records_by_id)]
-        resolved_systems_all = {
-            r["label"]
-            for t in table_reports
-            for r in t["systems_resolved"]
-        }
-        totals["configurations_new"] = sum(1 for r in ordered_records if r["kind"] == "configuration")
-        totals["systems_resolved"] = len(resolved_systems_all)
-        totals["needs_parent"] = len(needs_parent)
+        needs_parent_list: list[dict[str, Any]] = []
+        for cfg_id, cfg_meta in sorted(used_configs.items()):
+            eff_links = (
+                store.links_from.get(cfg_id, [])
+                if cfg_id in store.existing_ids
+                else (records_by_id[cfg_id].get("links") or [])
+            )
+            has_parent = any(
+                lk.get("relation") in ("configuration_of", "variant_of", "family")
+                for lk in eff_links
+            )
+            if not has_parent:
+                needs_parent_list.append(cfg_meta)
+
+        totals["configurations_new"] = sum(
+            1 for r in ordered_records if r["kind"] == "configuration" and r["id"] not in store.existing_ids
+        )
+        totals["configurations_reused"] = sum(
+            1 for r in ordered_records if r["kind"] == "configuration" and r["id"] in store.existing_ids
+        )
+        totals["systems_resolved"] = totals["configurations_reused"]
+        totals["systems_suggestions"] = sum(len(v) for v in suggestions_by_config.values())
+        totals["needs_parent"] = len(needs_parent_list)
+        totals["protocols_created"] = sum(1 for pid in proto_created_ids if pid not in store.existing_ids)
+        totals["protocols_reused"] = proto_reused_events + sum(
+            1 for pid in proto_created_ids if pid in store.existing_ids
+        )
+        totals["dataset_subsets_created"] = sum(1 for did in ds_created_ids if did not in store.existing_ids)
+        totals["evaluations_created"] = sum(1 for eid in eval_created_ids if eid not in store.existing_ids)
+        totals["results_created"] = results_emitted
         totals["records"] = len(ordered_records)
 
         val_errors = _validate_records_python(
@@ -1888,7 +2569,11 @@ def promote(
             audit_report = _run_batch_audit(
                 store.db_path, root_path, ordered_records, paper_source_ids=paper_source_ids
             )
-            for gate_audit in ("placeholder-or-contradictory-value", "setting-class-mismatch"):
+            for gate_audit in (
+                "placeholder-or-contradictory-value",
+                "setting-class-mismatch",
+                "duplicate-evaluation-metric",
+            ):
                 bad = audit_report["new_findings"].get(gate_audit, [])
                 if bad:
                     raise ValueError(
@@ -1905,22 +2590,19 @@ def promote(
             "study_key": study_key,
             "ingest_output_sha256": ingest_receipt.get("output_sha256"),
             "candidates_sha256": ingest_receipt.get("candidates_sha256"),
-            "store_commit": commit,
             "tool_versions": {
                 "kb_promote": KB_PROMOTE_VERSION,
                 "kb_extract": "1",
                 "kb_identity": "1",
-                "python": platform.python_version(),
                 "label_stage": label_skip_reason,
             },
             "label_stage": {
                 "enabled": label_enabled,
                 "reason": label_skip_reason,
-                "store_commit": commit,
                 "calls": label_calls,
                 "cache_hits": label_cache_hits,
             },
-            "needs_parent": [needs_parent[k] for k in sorted(needs_parent)],
+            "needs_parent": needs_parent_list,
             "tables": table_reports,
             "totals": totals,
             "checks": {
@@ -1930,35 +2612,17 @@ def promote(
             },
             "batch_sha256": batch_sha256,
         }
-        if add_to_store and ordered_records:
-            resolved_batch_name = batch_name or f"data/omics/promote-{sha256_bytes(study_key.encode('utf-8'))[:12]}"
-            tsx_bin = (
-                root_path / "node_modules" / ".bin" / "tsx"
-                if (root_path / "node_modules" / ".bin" / "tsx").is_file()
-                else REPO_ROOT / "node_modules" / ".bin" / "tsx"
-            )
-            if tsx_bin.is_file():
-                cmd = [
-                    str(tsx_bin),
-                    str(REPO_ROOT / "scripts" / "omics" / "records.ts"),
-                    "add",
-                    "--root",
-                    str(root_path),
-                    str(batch_file.resolve()),
-                    resolved_batch_name,
-                ]
-                res_add = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True)
-                if res_add.returncode != 0:
-                    raise RuntimeError(f"records add failed: {res_add.stderr}\n{res_add.stdout}")
-                receipt["checks"]["store_add"] = {"method": "records.ts", "batch": resolved_batch_name}
-            else:
-                add_res = add_batch_py(batch_file, resolved_batch_name, root_path)
-                receipt["checks"]["store_add"] = {"method": "python-idempotent", "batch": resolved_batch_name, **add_res}
-
         output_sha256 = sha256_bytes(canonical_dumps(receipt).encode("utf-8"))
-        receipt["output_sha256"] = output_sha256
-        (out_path / "promote.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        return receipt
+        receipt_out = {
+            **receipt,
+            "output_sha256": output_sha256,
+            "environment": {
+                "store_commit": commit,
+                "python": platform.python_version(),
+            },
+        }
+        (out_path / "promote.json").write_text(json.dumps(receipt_out, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return receipt_out
     finally:
         store.close()
 
@@ -1975,8 +2639,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--replies", help="Path to offline label-stage replies JSON for testing")
     parser.add_argument("--label-cache", help="Directory for cached label-stage responses")
     parser.add_argument("--no-audit", action="store_true", help="Skip kb/audit.py check on the promoted batch")
-    parser.add_argument("--add", action="store_true", help="Add promoted batch to store idempotently after checks")
-    parser.add_argument("--batch-name", help="Provenance added_in batch label when --add is set")
     parser.add_argument("--json", action="store_true", help="Print full promote.json receipt as JSON")
     args = parser.parse_args(argv)
 
@@ -1990,8 +2652,6 @@ def main(argv: list[str] | None = None) -> int:
         replies_path=args.replies,
         label_cache_dir=args.label_cache,
         run_audit=not args.no_audit,
-        add_to_store=args.add,
-        batch_name=args.batch_name,
     )
     if args.json:
         print(json.dumps(receipt, indent=2, sort_keys=True))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -74,6 +75,8 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(len(recs), 26)
             for rec in recs:
                 self.assertEqual(rec["status"], "needs_review")
+                if rec["kind"] == "configuration":
+                    self.assertEqual(rec["links"], [])
                 if rec["kind"] == "protocol":
                     self.assertIn("task_link_exemption", rec["attributes"])
                     self.assertFalse(rec["attributes"]["pipeline_table"]["matched_to_shared_task"])
@@ -84,12 +87,47 @@ class PromoteUnitTests(unittest.TestCase):
                     self.assertTrue(span.get("layer_sha256"))
                     self.assertTrue(span.get("exact"))
 
-            added_first = kb_promote.add_batch_py(t / "prom1" / "batch.jsonl", "batch-1", root)
-            self.assertEqual(added_first, {"added": 26, "skipped": 0})
-            added_second = kb_promote.add_batch_py(t / "prom1" / "batch.jsonl", "batch-1", root)
-            self.assertEqual(added_second, {"added": 0, "skipped": 26})
+            # Output hash excludes store_commit and python version (placed under unhashed environment).
+            self.assertEqual(p1["environment"]["store_commit"], "commit-1")
+            p_other_commit = kb_promote.promote(
+                ing_dir,
+                out_dir=t / "prom_commit2",
+                root=root,
+                store_commit="commit-2",
+                use_label_stage=False,
+                run_audit=True,
+            )
+            self.assertEqual(p1["output_sha256"], p_other_commit["output_sha256"])
 
-    def test_system_resolution_priority_and_no_loose_match(self) -> None:
+            # Simulate prom1 added into the store SQLite copy, then promote again:
+            # batch.jsonl is byte-identical and needs_parent still reports 3 unparented records.
+            updated_db = t / "updated.sqlite"
+            orig_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                conn = sqlite3.connect(updated_db)
+                kb_promote.kb_migrate.load(conn)
+                kb_promote.kb_migrate.derive(conn)
+                conn.commit()
+                kb_promote.insert_records_into_db(conn, root, recs)
+                conn.close()
+            finally:
+                os.chdir(orig_cwd)
+
+            p_after = kb_promote.promote(
+                ing_dir,
+                out_dir=t / "prom_after",
+                root=root,
+                db_path=updated_db,
+                store_commit="commit-2",
+                use_label_stage=False,
+                run_audit=True,
+            )
+            self.assertEqual((t / "prom1" / "batch.jsonl").read_bytes(), (t / "prom_after" / "batch.jsonl").read_bytes())
+            self.assertEqual(p_after["totals"]["configurations_new"], 0)
+            self.assertEqual(p_after["totals"]["needs_parent"], 3)
+
+    def test_no_cross_paper_model_matching_and_suggestions_unapplied(self) -> None:
         with tempfile.TemporaryDirectory(prefix="promote-sys-") as tmp:
             t = Path(tmp)
             root = t / "store"
@@ -171,21 +209,25 @@ class PromoteUnitTests(unittest.TestCase):
             recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
             new_configs = {r["attributes"]["reported_name"]: r for r in recs if r["kind"] == "configuration"}
 
-            # SynthDNA-Base matches model-exact-synthbase by normalised name across Table 1 and Table 2.
-            self.assertNotIn("SynthDNA-Base", new_configs)
-            # SynthDNA-Large and LinearKmer-Ref do NOT link loosely to LinearKmer or foreign config.
+            # Every system becomes a study-scoped configuration with no parent link;
+            # normalised/exact matches are recorded as unapplied suggestions only.
+            self.assertIn("SynthDNA-Base", new_configs)
             self.assertIn("SynthDNA-Large", new_configs)
             self.assertIn("LinearKmer-Ref", new_configs)
             for cfg in new_configs.values():
                 self.assertEqual(cfg["links"], [])
-            # Verify no evaluation links to LinearKmer or foreign config.
             evals = [r for r in recs if r["kind"] == "evaluation"]
             sys_targets = {lk["target_id"] for e in evals for lk in e["links"] if lk["relation"] == "system"}
-            self.assertIn("model-exact-synthbase", sys_targets)
+            self.assertNotIn("model-exact-synthbase", sys_targets)
             self.assertNotIn("model-loose-prefix", sys_targets)
             self.assertNotIn("configuration-otherpaper0000000001", sys_targets)
-            self.assertEqual(receipt["totals"]["systems_resolved"], 1)
-            self.assertEqual(receipt["totals"]["needs_parent"], 2)
+            self.assertEqual(receipt["totals"]["needs_parent"], 3)
+
+            t0_sugg = receipt["tables"][0]["system_suggestions"]
+            synth_sugg = [s for s in t0_sugg if s["reported_name"] == "SynthDNA-Base"]
+            self.assertTrue(synth_sugg)
+            self.assertEqual(synth_sugg[0]["suggested_target_id"], "model-exact-synthbase")
+            self.assertFalse(synth_sugg[0]["applied"])
 
     def test_drops_cell_without_span_and_refuses_ambiguous_shape(self) -> None:
         with tempfile.TemporaryDirectory(prefix="promote-span-") as tmp:
@@ -232,9 +274,6 @@ class PromoteUnitTests(unittest.TestCase):
             res = kb_promote._classify_table_shape(
                 ambiguous_rows,
                 metric_labels={},
-                store=mock.Mock(resolve_system=mock.Mock(return_value=None)),
-                paper_source_ids=set(),
-                batch_configs={},
             )
             self.assertEqual(res["shape"], "refused")
 
@@ -251,13 +290,198 @@ class PromoteUnitTests(unittest.TestCase):
             res_both = kb_promote._classify_table_shape(
                 both_metrics_rows,
                 metric_labels={"auroc": ["auroc"], "spearman": ["spearman-correlation"]},
-                store=mock.Mock(resolve_system=mock.Mock(return_value=None)),
-                paper_source_ids=set(),
-                batch_configs={},
             )
             self.assertEqual(res_both["shape"], "refused")
 
-    def test_label_stage_is_number_free_and_cache_frozen_to_store_commit(self) -> None:
+    def test_axis_rules_multi_stub_intervals_and_already_in_store(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-multi-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "multi.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Main comparison across systems.</caption>
+  <thead><tr><th>Model</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>AlphaNet</td><td>0.915 [0.90, 0.93]</td></tr>
+    <tr><td>BetaNet</td><td>0.880 (95% CI 0.85-0.91)</td></tr>
+    <tr><td>Mean</td><td>0.897</td></tr>
+    <tr><td>Average</td><td>0.897</td></tr>
+    <tr><td>Test</td><td>0.900</td></tr>
+    <tr><td>Validation</td><td>0.890</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. Feature extractor comparison for AlphaNet across datasets.</caption>
+  <thead><tr><th>Feature extractor</th><th>Dataset</th><th>MCC</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>ProtBert</td><td>DS1</td><td>0.51</td><td>0.82</td></tr>
+    <tr><td>ESM-2</td><td>DS1</td><td>0.63</td><td>0.88</td></tr>
+    <tr><td>ProtBert</td><td>DS2</td><td>0.49</td><td>0.79</td></tr>
+    <tr><td>ESM-2</td><td>DS2</td><td>0.67</td><td>0.91</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3. Model performance on SJC using different loss functions.</caption>
+  <thead><tr><th>Loss functions</th><th>MCC</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>Focal Loss</td><td>0.52</td><td>0.91</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 4. Unmarked transposed runs.</caption>
+  <thead><tr><th>Metric</th><th>Run A</th><th>Run B</th></tr></thead>
+  <tbody>
+    <tr><td>AUROC</td><td>0.70</td><td>0.71</td></tr>
+  </tbody>
+</table>
+</body></html>
+""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            ing_rec = kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-02")
+            receipt = kb_promote.promote(
+                ing_dir,
+                out_dir=t / "prom",
+                root=root,
+                use_label_stage=False,
+                run_audit=True,
+            )
+            shapes = [tb["shape"] for tb in receipt["tables"]]
+            self.assertEqual(shapes, ["systems_in_rows", "conditions_in_rows", "refused", "refused"])
+
+            # Table 1: unlabelled interval refused, explicit 95% CI preserved, Mean/Average/Test/Validation excluded.
+            t0_excl = {e["row_label"]: e["reason"] for e in receipt["tables"][0]["excluded_cells"]}
+            self.assertTrue(t0_excl["AlphaNet"].startswith("unclassified_interval:"))
+            for bad_row in ("Mean", "Average", "Test", "Validation"):
+                self.assertEqual(t0_excl[bad_row], f"non_result_row:{bad_row}")
+
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            beta_res = [r for r in recs if r["kind"] == "result" and r["attributes"]["printed_value"].startswith("0.880")]
+            self.assertEqual(len(beta_res), 1)
+            self.assertEqual(beta_res[0]["attributes"]["uncertainty"]["type"], "confidence_interval")
+            self.assertEqual(beta_res[0]["attributes"]["uncertainty"]["lower"], "0.85")
+            self.assertEqual(beta_res[0]["attributes"]["uncertainty"]["upper"], "0.91")
+
+            # Table 2: multi-stub conditions produce 4 protocols (no duplicate evaluation metric).
+            t1 = receipt["tables"][1]
+            self.assertEqual(t1["fixed_system"], "AlphaNet")
+            self.assertEqual(len(t1["protocols"]), 4)
+            self.assertEqual(t1["totals"]["kept"], 8)
+
+            # Table 3 & 4: refused with row_axis_not_identified / column_axis_not_identified + receipt context.
+            t2 = receipt["tables"][2]
+            self.assertTrue(t2["shape_reason"].startswith("row_axis_not_identified"))
+            self.assertEqual(t2["stub_header"], ["Loss functions"])
+            self.assertIn("loss functions", t2["caption"])
+            t3 = receipt["tables"][3]
+            self.assertTrue(t3["shape_reason"].startswith("column_axis_not_identified"))
+
+            # Reject duplicate active results on the same evaluation, metric, and condition.
+            sample_res = beta_res[0]
+            dup_res = json.loads(json.dumps(sample_res))
+            dup_res["id"] = sample_res["id"] + "-dup"
+            val_errs = kb_promote._validate_records_python(
+                recs + [dup_res],
+                valid_metrics={"auroc", "matthews-correlation-coefficient"},
+                valid_units={"fraction", "unitless"},
+                valid_directions={"higher"},
+                valid_origins={"unreported"},
+                valid_missingness={"unextracted", "unreported"},
+                metric_directions={"auroc": "higher", "matthews-correlation-coefficient": "higher"},
+                existing_ids=set(),
+            )
+            self.assertTrue(any("duplicate active result" in e for e in val_errs))
+
+            # Hand-entered result already in store for BetaNet (0.880 AUROC) -> skipped as already_in_store.
+            sid = ing_rec["sources"][0]["source_id"]
+            hand_records = [
+                {
+                    "id": "model-hand-betanet",
+                    "kind": "model",
+                    "name": "BetaNet",
+                    "description": "BetaNet reference model.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": [sid],
+                    "links": [],
+                    "attributes": {"depth_tier": 1, "entity_level": "model", "access": "open_weights"},
+                },
+                {
+                    "id": "protocol-hand-main",
+                    "kind": "protocol",
+                    "name": "Hand main protocol",
+                    "description": "Hand protocol.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": [sid],
+                    "links": [],
+                    "attributes": {"protocol": "Hand main"},
+                },
+                {
+                    "id": "evaluation-hand-betanet",
+                    "kind": "evaluation",
+                    "name": "BetaNet hand eval",
+                    "description": "Hand evaluation.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": [sid],
+                    "links": [
+                        {"relation": "system", "target_id": "model-hand-betanet"},
+                        {"relation": "assessment", "target_id": "protocol-hand-main"},
+                    ],
+                    "attributes": {"origin": "unreported"},
+                },
+                {
+                    "id": "result-hand-betanet-auroc",
+                    "kind": "result",
+                    "name": "BetaNet · AUROC",
+                    "description": "Hand AUROC.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": [sid],
+                    "links": [{"relation": "evaluation", "target_id": "evaluation-hand-betanet"}],
+                    "attributes": {
+                        "metric": "auroc",
+                        "metric_direction": "higher",
+                        "unit": "fraction",
+                        "numeric_value": "0.88",
+                        "printed_value": "0.880",
+                        "source_locator": "Table 1, row BetaNet",
+                    },
+                },
+            ]
+            hand_db = t / "hand.sqlite"
+            orig_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+                conn = sqlite3.connect(hand_db)
+                kb_promote.kb_migrate.load(conn)
+                kb_promote.kb_migrate.derive(conn)
+                conn.commit()
+                kb_promote.insert_records_into_db(conn, root, hand_records, paper_source_ids={sid})
+                conn.close()
+            finally:
+                os.chdir(orig_cwd)
+
+            rec_hand = kb_promote.promote(
+                ing_dir,
+                out_dir=t / "prom_hand",
+                root=root,
+                db_path=hand_db,
+                use_label_stage=False,
+                run_audit=True,
+            )
+            t0_ais = rec_hand["tables"][0]["already_in_store"]
+            self.assertEqual(len(t0_ais), 1)
+            self.assertEqual(t0_ais[0]["existing_id"], "result-hand-betanet-auroc")
+            self.assertEqual(rec_hand["totals"]["already_in_store_cells"], 1)
+
+    def test_label_stage_is_number_free_and_cache_ignores_commit(self) -> None:
         with tempfile.TemporaryDirectory(prefix="promote-label-") as tmp:
             t = Path(tmp)
             root = t / "store"
@@ -329,10 +553,35 @@ class PromoteUnitTests(unittest.TestCase):
             for cell_val in ("0.912", "0.874", "0.938", "0.642", "0.734", "0.415"):
                 self.assertNotIn(cell_val, payload_text)
 
-            # Now mutate store at a newer commit (simulating this paper's records added to main);
-            # calling promote again frozen to frozen_commit hits the cache with 0 API calls.
-            kb_promote.add_batch_py(t / "prom1" / "batch.jsonl", "batch-label-1", root)
-            _git_commit_all(root, "add promoted paper records")
+            # Advance store commit with this paper's own records committed (still excluded from shortlist).
+            _write_jsonl(
+                root / "data" / "entities" / "protocols.jsonl",
+                [
+                    {
+                        "id": proto_id,
+                        "kind": "protocol",
+                        "name": "Classification performance on synthetic enhancer held-out sequences",
+                        "description": "Synthetic enhancer classification protocol measuring AUROC, AUPRC, and Accuracy.",
+                        "status": "reviewed",
+                        "facets": {},
+                        "source_ids": [other_source],
+                        "links": [],
+                        "attributes": {},
+                    },
+                    {
+                        "id": "protocol-same-paper-added",
+                        "kind": "protocol",
+                        "name": "Same paper new protocol",
+                        "description": "Same paper protocol that must be excluded from shortlist.",
+                        "status": "needs_review",
+                        "facets": {},
+                        "source_ids": [json.loads((ing_dir / "ingest.json").read_text("utf-8"))["sources"][0]["source_id"]],
+                        "links": [],
+                        "attributes": {},
+                    },
+                ],
+            )
+            newer_commit = _git_commit_all(root, "add promoted paper records")
 
             with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}), mock.patch.object(
                 kb_promote, "_call_anthropic_label", side_effect=AssertionError("cache should have been hit")
@@ -341,7 +590,7 @@ class PromoteUnitTests(unittest.TestCase):
                     ing_dir,
                     out_dir=t / "prom2",
                     root=root,
-                    store_commit=frozen_commit,
+                    store_commit=newer_commit,
                     label_cache_dir=cache_dir,
                     run_audit=False,
                 )

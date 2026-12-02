@@ -8,8 +8,10 @@ available (TypeScript pipeline) or absent (CI `kb` job offline fallback).
 from __future__ import annotations
 
 import bisect
+from decimal import Decimal
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -318,13 +320,20 @@ def html_boundary(name: str) -> int:
 
 
 def decode_text_bytes(raw: bytes) -> tuple[str, str]:
-    """Decode bytes matching shared/archive/layers/classify.ts (UTF-8 / UTF-16 BOM)."""
+    """Decode bytes matching shared/archive/layers/classify.ts (UTF-8 / UTF-16 BOM / latin-1)."""
     if raw.startswith(b"\xef\xbb\xbf"):
         return raw[3:].decode("utf-8", errors="replace"), "utf-8-bom"
     if raw.startswith(b"\xff\xfe"):
         return raw[2:].decode("utf-16-le", errors="replace"), "utf-16le"
     if raw.startswith(b"\xfe\xff"):
         return raw[2:].decode("utf-16-be", errors="replace"), "utf-16be"
+    if 0 not in raw:
+        try:
+            return raw.decode("utf-8", errors="strict"), "utf-8"
+        except UnicodeDecodeError:
+            high = sum(1 for byte in raw if byte >= 0x80)
+            if high * 20 <= len(raw):
+                return raw.decode("latin-1"), "latin-1"
     return raw.decode("utf-8", errors="replace"), "utf-8"
 
 
@@ -1037,13 +1046,27 @@ def _number_from(text: str) -> str | None:
             val = float(f"{mantissa}e{sci.group(2)}")
         except ValueError:
             return None
-        return f"{val:g}" if abs(val) < 1e16 else str(val)
+        if not math.isfinite(val):
+            return None
+        if val == 0.0:
+            return "0"
+        if 1e-6 <= abs(val) < 1e21:
+            if val.is_integer():
+                return str(int(val))
+            rep = repr(val)
+            if "e" not in rep.lower():
+                return rep
+            dec = format(Decimal(rep), "f")
+            return dec.rstrip("0").rstrip(".") if "." in dec else dec
+        return repr(val).replace("e-0", "e-").replace("e+0", "e+")
     plain = re.match(r"^([+-]?\d*\.?\d+(?:[eE][-+]?\d+)?)$", clean)
     if not plain:
         return None
     try:
-        float(plain.group(1))
+        pval = float(plain.group(1))
     except ValueError:
+        return None
+    if not math.isfinite(pval):
         return None
     num = plain.group(1)
     return num[1:] if num.startswith("+") else num

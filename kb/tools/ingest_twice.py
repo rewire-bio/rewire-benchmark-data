@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,7 @@ for _p in (str(REPO_ROOT), str(KB_DIR)):
 
 import identity  # noqa: E402
 import ingest as kb_ingest  # noqa: E402
+import migrate as kb_migrate  # noqa: E402
 import promote as kb_promote  # noqa: E402
 
 DEFAULT_FIXTURE = KB_DIR / "tests" / "fixtures" / "ingest_twice.json"
@@ -368,16 +371,41 @@ def check_ingest_paper_twice(paper_dir: Path = DEFAULT_PAPER_FIXTURE) -> dict[st
                 if not rec["attributes"].get("span") or not rec["attributes"].get("candidate_id"):
                     raise AssertionError(f"promoted result missing span or candidate_id: {rec['id']}")
 
-        add1 = kb_promote.add_batch_py(prom1_dir / "batch.jsonl", "fixture-promote-1", repo_root)
-        if add1 != {"added": 26, "skipped": 0}:
-            raise AssertionError(f"unexpected first add result: {add1}")
+        tsx_bin = REPO_ROOT / "node_modules" / ".bin" / "tsx"
+        updated_db: Path | None = None
+        if tsx_bin.is_file():
+            cmd1 = [
+                str(tsx_bin),
+                str(REPO_ROOT / "scripts" / "omics" / "records.ts"),
+                "add",
+                "--root",
+                str(repo_root),
+                str((prom1_dir / "batch.jsonl").resolve()),
+                "fixture-promote-1",
+            ]
+            r_add1 = subprocess.run(cmd1, cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+            if "Added 26 records." not in r_add1.stdout:
+                raise AssertionError(f"unexpected first add output: {r_add1.stdout}")
 
-        subprocess.run(["git", "add", "."], cwd=repo_root, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "after promote add 1"], cwd=repo_root, check=True)
+            subprocess.run(["git", "add", "."], cwd=repo_root, check=True)
+            subprocess.run(["git", "commit", "-q", "-m", "after promote add 1"], cwd=repo_root, check=True)
 
-        add1_again = kb_promote.add_batch_py(prom1_dir / "batch.jsonl", "fixture-promote-1", repo_root)
-        if add1_again != {"added": 0, "skipped": 26}:
-            raise AssertionError(f"adding same batch a second time was not idempotent: {add1_again}")
+            r_add1_again = subprocess.run(cmd1, cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+            if "Added 0 records; skipped 26" not in r_add1_again.stdout:
+                raise AssertionError(f"adding same batch a second time was not idempotent: {r_add1_again.stdout}")
+        else:
+            updated_db = tmp_path / "updated.sqlite"
+            orig_cwd = Path.cwd()
+            try:
+                os.chdir(repo_root)
+                conn = sqlite3.connect(updated_db)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+                kb_promote.insert_records_into_db(conn, repo_root, prom_records)
+                conn.close()
+            finally:
+                os.chdir(orig_cwd)
 
         receipt2 = kb_ingest.ingest(str(paper_dir), out_dir=out2, root=repo_root, date_str="2026-12-02")
         if len(kb_ingest.load_sources(repo_root)) != 1:
@@ -389,17 +417,31 @@ def check_ingest_paper_twice(paper_dir: Path = DEFAULT_PAPER_FIXTURE) -> dict[st
             out2,
             out_dir=prom2_dir,
             root=repo_root,
+            db_path=updated_db,
             store_commit="fixture-store-commit",
             use_label_stage=False,
             run_audit=True,
         )
-        if prom2["totals"]["systems_resolved"] != 3 or prom2["totals"]["configurations_new"] != 0:
-            raise AssertionError(f"second promote did not resolve stored fixture configs: {prom2['totals']}")
+        if (prom2_dir / "batch.jsonl").read_bytes() != (prom1_dir / "batch.jsonl").read_bytes():
+            raise AssertionError("second promote batch.jsonl differed from first after adding batch to store")
+        if prom2["totals"]["configurations_new"] != 0 or prom2["totals"]["needs_parent"] != 3:
+            raise AssertionError(f"unexpected needs_parent or configurations_new after store update: {prom2['totals']}")
         if prom2["totals"]["kept_cells"] != 14:
             raise AssertionError(f"second promote kept cell count changed: {prom2['totals']}")
-        add2 = kb_promote.add_batch_py(prom2_dir / "batch.jsonl", "fixture-promote-1", repo_root)
-        if add2 != {"added": 0, "skipped": prom2["totals"]["records"]}:
-            raise AssertionError(f"second add should skip all existing records, got {add2}")
+
+        if tsx_bin.is_file():
+            cmd2 = [
+                str(tsx_bin),
+                str(REPO_ROOT / "scripts" / "omics" / "records.ts"),
+                "add",
+                "--root",
+                str(repo_root),
+                str((prom2_dir / "batch.jsonl").resolve()),
+                "fixture-promote-1",
+            ]
+            r_add2 = subprocess.run(cmd2, cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+            if f"Added 0 records; skipped {prom2['totals']['records']}" not in r_add2.stdout:
+                raise AssertionError(f"second add should skip all existing records, got {r_add2.stdout}")
 
         status = subprocess.run(["git", "status", "--porcelain"], cwd=repo_root, capture_output=True, text=True, check=True)
         if status.stdout.strip():

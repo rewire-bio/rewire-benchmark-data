@@ -199,6 +199,46 @@ jobs:
       # No release carries audit files now, so the comparison above leaves the audit tables empty.
       - name: Compare both builders on a fixture release with audit files
         run: npx tsx scripts/serving/audit-fixture.ts "$RUNNER_TEMP/audit-fixture"
+      - name: Verify Python and TypeScript reader parity on fixture and pinned sources
+        run: |
+          npx tsx scripts/archive/cli.ts pull --from release \
+            --key a0fbca1f8aaedc9aa0594faa3d7f69da4aa5301119bf5e4eabfb7e6b8c80491f \
+            --key 7ec2df8c931cad81b408934d8da55ad35978d7907a34dad3877407c2447c9e94 \
+            --key 54fe4db6f35c03d0d4f3ef4da720eb26a832199372c56d0956609ff07af750ee \
+            --key 5ff537854494ba9db1e1b29f69ecc14acb2ad0a334d2987f3c5e9bba1ad311c5 \
+            --key 09c67fcaf7b367d74500db5fd015968389371dcb9ee5a37ccc83241aa63c0f80 \
+            --key b843d9b8b2e7ee9323c0236a727bf45a2a910830e8270a760c31cc1384a576a9 \
+            --key b76fff917addd0e9ff8a2fc843496132ecf832d3ceef248e3edf2dbc78baab5f
+          python3 kb/tools/check_reader_parity.py --root .
+      - name: Verify ingest, promote, intake-check, and records add on fixture and real paper
+        run: |
+          SCRATCH="$RUNNER_TEMP/promote-scratch"
+          rm -rf "$SCRATCH"
+          mkdir -p "$SCRATCH"
+          git archive HEAD | tar -x -C "$SCRATCH"
+          mkdir -p "$SCRATCH/kb/build" "$SCRATCH/data/archive"
+          cp "$RUNNER_TEMP/kb.sqlite" "$SCRATCH/kb/build/kb.sqlite"
+          cp -r "$PWD/data/archive/cache" "$SCRATCH/data/archive/cache"
+          git -C "$SCRATCH" init -q
+          git -C "$SCRATCH" config user.email "ci@rewire.it"
+          git -C "$SCRATCH" config user.name "CI Verification"
+
+          python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$SCRATCH" --out "$RUNNER_TEMP/ci_fix_ing" --date 2026-12-02
+          python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_fix_prom1" --no-label
+          npx tsx scripts/agents/intake-check.ts --promoted --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl"
+          npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" ci-fixture-promote
+          (cd "$SCRATCH" && python3 kb/migrate.py --out "$SCRATCH/kb/build/kb.sqlite")
+          python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_fix_prom2" --no-label
+          cmp -s "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" "$RUNNER_TEMP/ci_fix_prom2/batch.jsonl"
+          npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom2/batch.jsonl" ci-fixture-promote | grep -q "Added 0 records;"
+
+          mkdir -p "$RUNNER_TEMP/ci_real_raw"
+          gzip -dc "data/archive/cache/54/54fe4db6f35c03d0d4f3ef4da720eb26a832199372c56d0956609ff07af750ee.gz" > "$RUNNER_TEMP/ci_real_raw/btaf417.xml"
+          python3 kb/ingest.py "$RUNNER_TEMP/ci_real_raw/btaf417.xml" --root "$SCRATCH" --out "$RUNNER_TEMP/ci_real_ing" --date 2026-12-02
+          python3 kb/promote.py "$RUNNER_TEMP/ci_real_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_real_prom" --no-label
+          npx tsx scripts/agents/intake-check.ts --promoted --root "$SCRATCH" "$RUNNER_TEMP/ci_real_prom/batch.jsonl"
+          npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_real_prom/batch.jsonl" ci-real-paper-promote
+          rm -rf "$SCRATCH"
 
   release:
     runs-on: ubuntu-latest

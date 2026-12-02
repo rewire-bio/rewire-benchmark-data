@@ -112,6 +112,12 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
       "refused",
     ]);
 
+    execFileSync(
+      "npx",
+      ["tsx", "scripts/agents/intake-check.ts", "--promoted", "--root", root, path.join(prom1, "batch.jsonl")],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+
     const addOut1 = execFileSync(
       "npx",
       ["tsx", "scripts/omics/records.ts", "add", "--root", root, path.join(prom1, "batch.jsonl"), "fixture-promote-1"],
@@ -123,9 +129,20 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
     execFileSync("git", ["add", "data"], { cwd: root });
     execFileSync("git", ["commit", "-q", "-m", "promoted"], { cwd: root });
 
+    const prom3 = path.join(root, "kb/build/prom3");
+    execFileSync(
+      "python3",
+      ["kb/promote.py", out1, "--root", root, "--out", prom3, "--store-commit", "ts-test-commit", "--no-label"],
+      { cwd: repoRoot },
+    );
+    expect(fs.readFileSync(path.join(prom3, "batch.jsonl"))).toEqual(fs.readFileSync(path.join(prom1, "batch.jsonl")));
+    const promReceipt3 = JSON.parse(fs.readFileSync(path.join(prom3, "promote.json"), "utf8"));
+    expect(promReceipt3.totals.needs_parent).toBe(3);
+    expect(promReceipt3.totals.configurations_new).toBe(0);
+
     const addOut2 = execFileSync(
       "npx",
-      ["tsx", "scripts/omics/records.ts", "add", "--root", root, path.join(prom1, "batch.jsonl"), "fixture-promote-1"],
+      ["tsx", "scripts/omics/records.ts", "add", "--root", root, path.join(prom3, "batch.jsonl"), "fixture-promote-1"],
       { cwd: repoRoot, encoding: "utf8" },
     );
     expect(addOut2).toContain("Added 0 records; skipped 26 already present.");

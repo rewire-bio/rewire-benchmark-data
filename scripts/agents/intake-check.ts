@@ -22,11 +22,19 @@
  * --json prints {records: {<id>: [problems]}, batch: [problems]} instead, so that a record with
  * problems can be dropped and the rest kept; `batch` holds problems no record of the batch is named in. */
 import fs from "node:fs";
+import path from "node:path";
 import { attributeIssues, normalizeAttributes } from "../../shared/omics/attributes";
 import { deriveTier, tierKinds } from "../../shared/omics/depth-tier";
 import { spanSchema } from "../../shared/omics/locator";
+import { isGrid, sliceSpan } from "../../shared/omics/layers/index";
+import { readRegistry } from "../../shared/omics/layers/registry";
+import type { LayerRecord } from "../../shared/omics/layers/types";
+import { layerOf, walk } from "../../shared/archive/layers/index";
+import type { ManifestRow } from "../../shared/archive/schema";
 import { relationAllows } from "../../shared/omics/relations";
 import { validateSnapshot } from "../../shared/omics/validation";
+import { readManifest } from "../archive/manifest";
+import { readObject } from "../archive/objects";
 import { controlledValues, loadSchemes, type Scheme } from "../omics/vocab";
 import { ZodError } from "zod";
 
@@ -203,7 +211,100 @@ export function releaseProblems(records: Rec[], storedSources: Rec[] = [], store
   }
 }
 
-export type IntakeOptions = { allowPromoted?: boolean };
+export type IntakeOptions = { allowPromoted?: boolean; root?: string };
+
+export type SpanVerifyCache = {
+  registry: LayerRecord[];
+  manifest: Map<string, ManifestRow>;
+  layerTextByKey: Map<string, string>;
+};
+
+export function createSpanVerifyCache(root = "."): SpanVerifyCache {
+  return {
+    registry: readRegistry(root),
+    manifest: readManifest(root),
+    layerTextByKey: new Map<string, string>(),
+  };
+}
+
+/** Verify that a promoted result span binds cryptographically to a registered layer for its source. */
+export function verifyResultSpan(
+  record: Rec,
+  root = ".",
+  cache?: SpanVerifyCache,
+): string | null {
+  const parsed = spanSchema.safeParse(record.attributes.span);
+  if (!parsed.success) {
+    return "promoted result requires a valid span";
+  }
+  const span = parsed.data;
+  const printed = record.attributes.printed_value;
+  if (typeof printed !== "string" || printed.length === 0) {
+    return "promoted result requires a non-empty printed_value";
+  }
+  const sourceIds = Array.isArray(record.source_ids) ? record.source_ids : [];
+  if (sourceIds.length === 0) {
+    return "promoted result requires source_ids";
+  }
+
+  const activeCache = cache ?? createSpanVerifyCache(root);
+  const layerRec = activeCache.registry.find(
+    (entry) =>
+      !isGrid(entry)
+      && entry.layer_sha256 === span.layer_sha256
+      && entry.source_ids.some((sid) => sourceIds.includes(sid)),
+  );
+  if (!layerRec) {
+    return `span layer_sha256 ${span.layer_sha256} is not registered for any of the result's source_ids`;
+  }
+
+  const textKey = `${layerRec.object_sha256}\u0000${layerRec.layer_sha256}`;
+  let text = activeCache.layerTextByKey.get(textKey);
+  if (text === undefined) {
+    const row = activeCache.manifest.get(layerRec.object_sha256);
+    if (!row) {
+      return `object ${layerRec.object_sha256} for span layer ${span.layer_sha256} is missing from archive manifest`;
+    }
+    let rawBytes: Buffer;
+    try {
+      rawBytes = readObject(layerRec.object_sha256, root);
+    } catch (error) {
+      return `cannot read archived object ${layerRec.object_sha256}: ${(error as Error).message}`;
+    }
+    try {
+      const tree = layerOf(rawBytes, { mediaType: row.media_type });
+      for (const { node } of walk(tree)) {
+        if (node.layer && node.layer.output_sha256 === layerRec.layer_sha256) {
+          text = node.layer.bytes.toString("utf8");
+          break;
+        }
+      }
+    } catch (error) {
+      return `cannot derive layer ${span.layer_sha256} from object ${layerRec.object_sha256}: ${(error as Error).message}`;
+    }
+    if (text === undefined) {
+      return `re-deriving object ${layerRec.object_sha256} did not reproduce layer ${span.layer_sha256}`;
+    }
+    activeCache.layerTextByKey.set(textKey, text);
+  }
+
+  let sliced;
+  try {
+    sliced = sliceSpan(text, span.start, span.end);
+  } catch (error) {
+    return `span [${span.start}, ${span.end}) out of range for layer ${span.layer_sha256}: ${(error as Error).message}`;
+  }
+  if (sliced.exact !== span.exact) {
+    return `span exact ${JSON.stringify(span.exact)} does not match layer slice ${JSON.stringify(sliced.exact)}`;
+  }
+  if (sliced.exact !== printed) {
+    return `span exact ${JSON.stringify(sliced.exact)} does not match printed_value ${JSON.stringify(printed)}`;
+  }
+  if (sliced.byte_start !== span.byte_start || sliced.byte_end !== span.byte_end) {
+    return `span byte offsets [${span.byte_start}, ${span.byte_end}) do not match layer byte offsets [${sliced.byte_start}, ${sliced.byte_end})`;
+  }
+  return null;
+}
 
 const INTAKE_ENTITY_KINDS = new Set(["model", "method", "benchmark", "dataset", "source"]);
 const PROMOTED_AUX_KINDS = new Set(["configuration", "protocol", "dataset_subset"]);
@@ -248,21 +349,32 @@ export function intakeProblems(
 ): string[] {
   const problems: string[] = [...releaseProblems(records, storedSources, storedTargets)];
   const after = normalizeAttributes(records);
-  const promoted = promotedContext(records);
+  const allowPromoted = options.allowPromoted === true;
+  const root = options.root ?? ".";
+  const promoted = allowPromoted ? promotedContext(records) : null;
+  const spanCache = allowPromoted && records.some((r) => r.kind === "result") ? createSpanVerifyCache(root) : undefined;
   records.forEach((record, i) => {
-    if (record.kind === "result") {
-      if (!promoted.validResults.has(record.id))
-        problems.push(`${record.id}: promoted result requires status needs_review, candidate_id, a resolved span, and source_ids`);
+    if (!allowPromoted) {
+      if (!INTAKE_ENTITY_KINDS.has(record.kind))
+        problems.push(`${record.id}: kind ${record.kind} is not an entity the intake agent may add`);
+    } else if (record.kind === "result") {
+      if (!promoted!.validResults.has(record.id)) {
+        problems.push(`${record.id}: promoted result requires status needs_review, candidate_id, a valid span, and source_ids`);
+      } else {
+        const spanProblem = verifyResultSpan(record, root, spanCache);
+        if (spanProblem) problems.push(`${record.id}: ${spanProblem}`);
+      }
     } else if (record.kind === "evaluation") {
       const ok = record.status === "needs_review"
         && Array.isArray(record.source_ids) && record.source_ids.length > 0
-        && (options.allowPromoted || promoted.evalsWithValidResult.has(record.id));
-      if (!ok) problems.push(`${record.id}: kind evaluation is not an entity the intake agent may add unless promoted with span-bound results`);
+        && promoted!.evalsWithValidResult.has(record.id);
+      if (!ok) problems.push(`${record.id}: promoted evaluation requires status needs_review, source_ids, and a span-bound result`);
     } else if (PROMOTED_AUX_KINDS.has(record.kind)) {
-      const linkedOk = options.allowPromoted || promoted.linkedByPromotedEval.has(record.id);
-      const okBase = record.status === "needs_review" && Array.isArray(record.source_ids) && record.source_ids.length > 0 && linkedOk;
+      const okBase = record.status === "needs_review"
+        && Array.isArray(record.source_ids) && record.source_ids.length > 0
+        && promoted!.linkedByPromotedEval.has(record.id);
       if (!okBase) {
-        problems.push(`${record.id}: kind ${record.kind} is not an entity the intake agent may add`);
+        problems.push(`${record.id}: promoted ${record.kind} requires status needs_review, source_ids, and a link from a promoted evaluation`);
       } else if (record.kind === "protocol" && !record.links.some((l) => TASK_LINK_RELATIONS.has(l.relation))) {
         const hasExemption = typeof record.attributes.task_link_exemption === "string" && record.attributes.task_link_exemption.trim().length > 0;
         const hasPipeline = typeof record.attributes.pipeline_table === "object" && record.attributes.pipeline_table !== null;
@@ -287,22 +399,35 @@ export function intakeProblems(
 
 /** Every record ID in the store: the provenance log lists each record once, evidence included. */
 export function storedIds(root = "."): Set<string> {
-  const dir = `${root}/data/provenance/records`;
+  const dir = path.join(root, "data", "provenance", "records");
   const ids = new Set<string>();
   if (!fs.existsSync(dir)) return ids;
   for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")))
-    for (const line of fs.readFileSync(`${dir}/${file}`, "utf8").split("\n"))
+    for (const line of fs.readFileSync(path.join(dir, file), "utf8").split("\n"))
       if (line) ids.add((JSON.parse(line) as { id: string }).id);
   return ids;
 }
 
 if (process.argv[1]?.endsWith("intake-check.ts")) {
   const args = process.argv.slice(2);
-  const json = args.includes("--json");
-  const allowPromoted = args.includes("--promoted");
-  const files = args.filter((a) => a !== "--json" && a !== "--promoted");
+  let json = false;
+  let allowPromoted = false;
+  let root = ".";
+  const files: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--json") json = true;
+    else if (a === "--promoted") allowPromoted = true;
+    else if (a === "--root") {
+      if (i + 1 >= args.length) {
+        console.error("--root requires a directory argument");
+        process.exit(1);
+      }
+      root = args[++i];
+    } else files.push(a);
+  }
   if (!files.length) {
-    console.error("Usage: npx tsx scripts/agents/intake-check.ts [--json] [--promoted] <batch.jsonl>...");
+    console.error("Usage: npx tsx scripts/agents/intake-check.ts [--json] [--promoted] [--root <dir>] <batch.jsonl>...");
     process.exit(1);
   }
   // A changes file (records change --changes) holds {id, base_sha256, sha256, record} lines; check the records.
@@ -313,19 +438,20 @@ if (process.argv[1]?.endsWith("intake-check.ts")) {
     return value.record;
   };
   const records = files.flatMap((file) => fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => unwrap(JSON.parse(line)) as Rec));
-  const sourcesFile = "data/entities/sources.jsonl";
+  const sourcesFile = path.join(root, "data", "entities", "sources.jsonl");
   const stored = fs.existsSync(sourcesFile)
     ? fs.readFileSync(sourcesFile, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Rec)
     : [];
   // The kind of every stored entity, for links from the batch to records already in the store.
   const targets = new Map<string, { kind: string }>();
-  for (const file of fs.existsSync("data/entities") ? fs.readdirSync("data/entities").filter((f) => f.endsWith(".jsonl")) : [])
-    for (const line of fs.readFileSync(`data/entities/${file}`, "utf8").split("\n"))
+  const entitiesDir = path.join(root, "data", "entities");
+  for (const file of fs.existsSync(entitiesDir) ? fs.readdirSync(entitiesDir).filter((f) => f.endsWith(".jsonl")) : [])
+    for (const line of fs.readFileSync(path.join(entitiesDir, file), "utf8").split("\n"))
       if (line) {
         const { id, kind } = JSON.parse(line) as Rec;
         targets.set(id, { kind });
       }
-  const problems = intakeProblems(records, stored, targets, { ids: storedIds(), changed }, { allowPromoted });
+  const problems = intakeProblems(records, stored, targets, { ids: storedIds(root), changed }, { allowPromoted, root });
   if (json) console.log(JSON.stringify(problemsByRecord(records, problems), null, 1));
   else for (const p of problems) console.error(p);
   const summary = problems.length ? `${problems.length} problems in ${records.length} records.` : `${records.length} records pass the intake checks.`;
