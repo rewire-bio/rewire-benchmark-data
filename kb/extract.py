@@ -276,8 +276,8 @@ TABLE_PREFIX_RE = re.compile(r"^\s*(?:table|tab\.?)\s*", re.IGNORECASE)
 TABLE_TRAILING_PUNCT_RE = re.compile(r"[.:,\s]+$")
 CAPTION_TABLE_ID_RE = re.compile(r"^\s*(?:table|tab\.?)\s*([A-Za-z]?[0-9]+[A-Za-z]?(?:\.[0-9]+)?)\b", re.IGNORECASE)
 PARENTHETICAL_UNIT_RE = re.compile(r"\(([^()]{1,24})\)\s*$")
-SYSTEM_KINDS = frozenset({"model", "method", "configuration", "pipeline", "service"})
-ASSESSMENT_KINDS = frozenset({"benchmark", "task", "protocol"})
+SYSTEM_KINDS = ("model", "method", "configuration", "pipeline", "service")
+ASSESSMENT_KINDS = ("benchmark", "task", "protocol")
 
 UNIT_SUFFIXES: dict[str, re.Pattern[str]] = {
     "angstrom": re.compile(r"\s*(?:\u00c5|angstroms?)$", re.IGNORECASE),
@@ -1336,9 +1336,9 @@ def decide_cell(
         undecided.append(
             {
                 "field": "metric",
-                "reason": header_reason,
+                "reason": header_reason or "no_header_marked",
                 "evidence": "",
-                "decide": "which metric this column reports, which requires reading the heading above it",
+                "decide": "which quantity this column reports, from the table's caption and the surrounding text, since the markup marks no heading over it",
             }
         )
     else:
@@ -1363,7 +1363,7 @@ def decide_cell(
                     "field": "metric",
                     "reason": "concept_ambiguous" if ambig else "no_concept_matched",
                     "evidence": " | ".join(metric_levels),
-                    "decide": f"which concept of data/vocab/metric.ttl the heading {json.dumps(m_printed)} names, or that it names none",
+                    "decide": f"which concept of data/vocab/metric.ttl the heading {json.dumps(m_printed, ensure_ascii=False)} names, or that it names none",
                 }
             )
 
@@ -1399,7 +1399,11 @@ def decide_cell(
                 "field": "unit",
                 "reason": "concept_ambiguous" if b_cnt > 1 else "no_unit_printed",
                 "evidence": leaf,
-                "decide": "which concept of data/vocab/unit.ttl this column's values carry",
+                "decide": (
+                    "which concept of data/vocab/unit.ttl this column's values carry; "
+                    "the document prints no unit mark, and percent against fraction against "
+                    "unitless on a proportion metric is the convention question ADR 0002 leaves to a person"
+                ),
             }
         )
 
@@ -1424,7 +1428,7 @@ def decide_cell(
                     "field": "model",
                     "reason": "record_ambiguous" if s_cnt > 1 else "no_record_matched",
                     "evidence": system_text,
-                    "decide": f"which stored system record the printed name {json.dumps(system_text)} is, or that it is a new one",
+                    "decide": f"which stored {', '.join(SYSTEM_KINDS)} record the printed name {json.dumps(system_text, ensure_ascii=False)} is, or that it is a new one",
                 }
             )
 
@@ -1449,7 +1453,10 @@ def decide_cell(
                     "field": "assessment",
                     "reason": "record_ambiguous" if a_cnt > 1 else "no_record_matched",
                     "evidence": assessment_text,
-                    "decide": "which benchmark, task or protocol record this caption names",
+                    "decide": (
+                        "which benchmark, task or protocol record this caption names, "
+                        "which needs the caption read as a sentence rather than matched as a name"
+                    ),
                 }
             )
 
@@ -1481,8 +1488,7 @@ def anchor_of(anchor: dict[str, Any]) -> dict[str, str] | None:
 
 
 def _quote_value(value: str) -> str:
-    escaped = value.replace("\\", "\\\\").replace("'", "\\'")
-    return f"'{escaped}'"
+    return f'"{value}"' if "'" in value else f"'{value}'"
 
 
 def _render_locator(
@@ -1491,10 +1497,15 @@ def _render_locator(
     selectors: list[dict[str, Any]],
     qualifiers: list[dict[str, str]],
 ) -> str:
-    parts = [a["raw"] for a in anchors]
+    parts: list[str] = []
+    for a in anchors:
+        if a.get("kind") == "sheet":
+            parts.append(f"sheet {_quote_value(a['value'])}")
+        else:
+            parts.append(a["raw"])
     if address:
         if address.get("kind") == "sheet_cell":
-            parts.append(f"!{address['value']}")
+            parts.append(f"cell {address['value']}")
         elif address.get("raw"):
             parts.append(address["raw"])
     for sel in selectors:
