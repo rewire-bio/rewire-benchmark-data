@@ -67,7 +67,7 @@ import { indexLayer, type LayerIndex } from "../../../shared/omics/spans/offsets
 import { readKind } from "../records";
 
 const usage = [
-  "Usage: npm run extract -- <source id> [--batch <name>] [--date <YYYY-MM-DD>] [--out <dir>] [--json]",
+  "Usage: npm run extract -- <source id> [--batch <name>] [--date <YYYY-MM-DD>] [--out <dir>] [--root <dir>] [--json]",
   "                        [--label] [--model <id>] [--effort <level>] [--replies <file>]",
   "       npm run extract -- label-measure --heldout <tsv> --max-questions <n> [--plan] [--out <dir>]",
   "                                        [--shortlist-method lexical|search] [--shortlist-max <n>]",
@@ -82,6 +82,7 @@ interface Options {
   batch: string | null;
   date: string;
   out: string;
+  root: string;
   json: boolean;
   /** Run the one stage that asks a language model which record each table is about. Off by
    * default: the deterministic pass is the baseline and is measured without it. */
@@ -98,6 +99,7 @@ function parseArgs(argv: string[]): Options {
   let batch: string | null = null;
   let date = "";
   let out = "data/omics";
+  let root = ".";
   let json = false;
   let label = false;
   let model = DEFAULT_MODEL;
@@ -108,6 +110,7 @@ function parseArgs(argv: string[]): Options {
     if (arg === "--batch") batch = argv[++at] ?? "";
     else if (arg === "--date") date = argv[++at] ?? "";
     else if (arg === "--out") out = argv[++at] ?? out;
+    else if (arg === "--root") root = argv[++at] ?? root;
     else if (arg === "--json") json = true;
     else if (arg === "--label") label = true;
     else if (arg === "--model") model = argv[++at] ?? model;
@@ -123,7 +126,7 @@ function parseArgs(argv: string[]): Options {
   if (date === "") date = new Date().toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error(`${usage}\n--date takes YYYY-MM-DD; got ${date}`);
   if (replies !== null && !label) throw new Error(`${usage}\n--replies is for --label and does nothing without it`);
-  return { sourceId, batch, date, out, json, label, model, effort, replies };
+  return { sourceId, batch, date, out, root, json, label, model, effort, replies };
 }
 
 /** One line per distinct question, with the candidates that ask it.
@@ -303,13 +306,14 @@ async function main(argv: string[]): Promise<void> {
   }
 
   const options = parseArgs(argv);
-  const sources = readKind("source");
+  const sources = readKind("source", options.root);
   const source = sources.find((record) => record.id === options.sourceId);
   if (!source) throw new Error(`No source record is called ${options.sourceId}`);
 
   const kinds = new Set<string>([...systemKinds, ...assessmentKinds]);
-  const named = [...kinds].sort().flatMap((kind) => readKind(kind));
-  const { candidates, tally } = extractSource(options.sourceId, buildDecider(named));
+  const named = [...kinds].sort().flatMap((kind) => readKind(kind, options.root));
+  const vocabRoot = fs.existsSync(path.join(options.root, "data", "vocab")) ? options.root : ".";
+  const { candidates, tally } = extractSource(options.sourceId, buildDecider(named, vocabRoot), options.root);
 
   const batch = options.batch ?? `extract-${options.sourceId}-${options.date}`;
   const folder = path.join(options.out, batch);
