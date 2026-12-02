@@ -21,9 +21,13 @@ docs/design/discrepancy-rules-v4.html):
                      margin. A group without such a reference is skipped.
 
 A comparison is two systems' values in one group of results from one study: same protocol,
-dataset, metric, unit, qualifier, split and direction. Each study uses one tested configuration
-per model for all its groups (the one with the most results), so a model's sizes or checkpoints
-are not mixed across metrics. Copied results (an rb:originalEvaluation link, or origin
+dataset, metric, unit, qualifier, split and direction. A model's candidates in a group are its
+configurations still tied after most results in this group, most results in the whole study and
+larger model parameter count. A comparison has an answer only when every candidate pair gives the
+same answer (all one way, or all ties); one whose answer depends on the variant counts in a
+study's verdict as favouring neither model. So a study takes a side on two models only when that
+holds for at least three quarters of its comparisons of them whichever variant of each tool is
+picked. Copied results (an rb:originalEvaluation link, or origin
 paper_compilation) are left out, so a compilation never counts as a second study. Sources that
 share a result are one study, and so are sources with one DOI (a paper and its supplement),
 files from one GitHub repository, and sources joined by rb:companionOf (a paper's repository,
@@ -94,6 +98,30 @@ DISPUTED = concept("status", "disputed")
 # A model size in a configuration's name or attributes: 650M, 1.6B, 15 billion.
 SIZE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(k|m|b|t|thousand|million|billion|trillion)(?![a-z])", re.I)
 SIZE_UNITS = {"k": 1e3, "thousand": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "billion": 1e9, "t": 1e12, "trillion": 1e12}
+CONTEXT_LENGTH_NUMBERS = frozenset({"1", "2", "4", "8", "16", "32", "131", "160", "450"})
+CONTEXT_LENGTH_AFTER = re.compile(r"^\s*(?:[-_,;()]|\s)*(?:bp|nt|tokens?|base|seqlen|long\s+sequence|sequence\s+length)\b", re.I)
+COUNT_WORDS_AFTER = re.compile(r"^\s*(?:[a-z0-9-]+\s+){0,4}(?:cells|transcriptomes|species|mammals)\b", re.I)
+
+
+def is_non_parameter_size(text: str, match: re.Match[str]) -> bool:
+    """Reject thousands or millions tokens that name context lengths, counts or identifiers rather than parameter counts."""
+    number, unit = match.group(1), match.group(2).lower()
+    before, after = text[:match.start()], text[match.end():]
+    if unit == "k" and after and (after[0].isdigit() or after[0] == "_"):
+        return True
+    if unit == "m" and re.search(r"phylop[-_\s]*$", before, re.I):
+        return True
+    if unit in ("m", "million") and COUNT_WORDS_AFTER.match(after):
+        return True
+    if unit in ("k", "m"):
+        if re.search(r"seqlen[-_\s]*$", before, re.I) or CONTEXT_LENGTH_AFTER.match(after):
+            return True
+        # Distinguish sequence-window tags on DNA/RNA models from genuine K/M parameter counts (such as HyenaDNA-436K or ViroHyena-1M).
+        if unit == "k" and number in CONTEXT_LENGTH_NUMBERS and re.search(r"\b(?:hyena(?:dna)?|caduceus|evo[- ]*1(?:\.\d+)?|lamar)\b", text, re.I):
+            return True
+        if unit == "m" and number == "1" and re.search(r"\bhyenadna\b", text, re.I):
+            return True
+    return False
 # A finding a reviewer is working on stays on the public list whatever its scope.
 PUBLIC_STATES = ("investigating", "reported-upstream", "awaiting-correction", "confirmed-error")
 REVIEW_FIELD = "discrepancy_review"
@@ -146,6 +174,14 @@ def load_rules(path: Path = RULES) -> dict:
     return json.loads(path.read_text("utf-8"))
 
 
+def outcome(value_a: Decimal, value_b: Decimal, higher_is_better: bool, tolerance: float) -> str | None:
+    """"a" or "b" for the better value, or None for a tie within tolerance of the larger magnitude."""
+    scale = max(abs(value_a), abs(value_b))
+    if scale == 0 or abs(value_a - value_b) / scale <= Decimal(str(tolerance)):
+        return None
+    return "a" if (value_a > value_b) == higher_is_better else "b"
+
+
 @dataclass(frozen=True)
 class Comparison:
     """Two systems' best values in one group of one study's results."""
@@ -169,13 +205,14 @@ class Comparison:
     # The tested systems (configurations, or the model itself) whose rows the values come from.
     config_a: URIRef | None = None
     config_b: URIRef | None = None
+    # False when either system had several tied configurations in this group; the values are then
+    # one candidate's and only the win, loss or tie (the same for every candidate pair) is meaningful.
+    single: bool = True
 
     def better(self, tolerance: float) -> URIRef | None:
         """The better system, or None for a tie within tolerance of the larger magnitude."""
-        scale = max(abs(self.value_a), abs(self.value_b))
-        if scale == 0 or abs(self.value_a - self.value_b) / scale <= Decimal(str(tolerance)):
-            return None
-        return self.a if (self.value_a > self.value_b) == self.higher_is_better else self.b
+        side = outcome(self.value_a, self.value_b, self.higher_is_better, tolerance)
+        return None if side is None else self.a if side == "a" else self.b
 
     def relative_gap(self, reference: URIRef) -> float | None:
         """(system - reference) / |reference|, signed so that positive means the other system is
@@ -283,6 +320,7 @@ class Index:
         self.study_keys = self._study_keys()
         self.excluded = self._excluded()
         self.baselines = self._baselines()
+        self.undecided: Counter = Counter()
 
     def label(self, node: URIRef) -> str:
         return str(self.g.value(node, RDFS.label) or str(node).removeprefix(ID))
@@ -461,8 +499,10 @@ class Index:
             return None
         for prop in (RDFS.label, RB.modelVersion, RB.checkpoint, RB.reportedName):
             for value in self.g.objects(system, prop):
-                if match := SIZE.search(str(value)):
-                    return float(match.group(1)) * SIZE_UNITS[match.group(2).lower()]
+                text = str(value)
+                for match in SIZE.finditer(text):
+                    if not is_non_parameter_size(text, match):
+                        return float(match.group(1)) * SIZE_UNITS[match.group(2).lower()]
         return None
 
     def direction(self, result: URIRef) -> bool | None:
@@ -473,12 +513,16 @@ class Index:
         return True if direction == HIGHER else False if direction == LOWER else None
 
 
-def comparisons(index: Index) -> list[Comparison]:
-    """Every pair of systems in every group of one study's results. Each study uses one tested
-    system per resolved model for all of its groups (issue #206): the one with the most results in
-    that study, then the larger model size, then the IRI. Taking the best value per group would mix
-    a model's sizes or checkpoints, a different one per metric. A combined system is never compared
-    with one of its own members (issue #204)."""
+def comparisons(index: Index, tolerance: float | None = None) -> list[Comparison]:
+    """Every pair of systems in every group of one study's results. A model's candidates in a group
+    are its tested configurations still tied after, in order: most results in this group, most
+    results in the whole study, larger model parameter count. A comparison counts only when its
+    answer does not depend on the candidate: A is better only if every candidate of A beats every
+    candidate of B, a tie only if every candidate pair ties; otherwise the comparison is left out
+    and counted in `index.undecided`, which the verdict counts as favouring neither system. With
+    several candidates the values shown are the first candidate's by IRI, the
+    results are every candidate's, and `single` is false so the gap rule, which reads values, skips
+    it. A combined system is never compared with one of its own members. (issue #204)."""
     g = index.g
     rows = []
     for result in g.subjects(RDF.type, RB.Result):
@@ -511,49 +555,72 @@ def comparisons(index: Index) -> list[Comparison]:
         rows.append((key, resolved[0], tested, number, result, resolved[1]))
 
     counts: dict[tuple, Counter] = defaultdict(Counter)
+    study_counts: dict[tuple, Counter] = defaultdict(Counter)
     for key, system, tested, *_ in rows:
-        counts[(key[0], system)][tested] += 1
-    chosen = {
-        study_system: min(tested, key=lambda t: (-tested[t], -(index.size(t) or 0), str(t)))
-        for study_system, tested in counts.items()
-    }
-    groups: dict[tuple, dict[URIRef, list]] = defaultdict(lambda: defaultdict(list))
+        counts[(key, system)][tested] += 1
+        study_counts[(key[0], system)][tested] += 1
+    candidates: dict[tuple, set] = {}
+    for (key, system), tested in counts.items():
+        study_count = study_counts[(key[0], system)]
+        rank = {t: (-tested[t], -study_count[t], -(index.size(t) or 0)) for t in tested}
+        top = min(rank.values())
+        candidates[(key, system)] = {t for t, r in rank.items() if r == top}
+    groups: dict[tuple, dict] = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     for key, system, tested, number, result, reviewed in rows:
-        if chosen[(key[0], system)] == tested:
-            groups[key][system].append((number, result, reviewed))
+        if tested in candidates[(key, system)]:
+            groups[key][system][tested].append((number, result, reviewed))
 
+    if tolerance is None:
+        tolerance = load_rules()["tie_tolerance"]
+    index.undecided = Counter()
     found = []
     for key, by_system in groups.items():
         study, protocol, dataset, metric, unit, qualifier, split, aggregation, conditions, higher = key
-        best = {}
-        for system, items in by_system.items():
-            value = (max if higher else min)(number for number, _, _ in items)
-            best[system] = (value, tuple(sorted(r for n, r, _ in items if n == value)), all(rev for _, _, rev in items))
-        for a in sorted(best):
-            for b in sorted(best):
+        options = {}
+        for system, by_tested in by_system.items():
+            options[system] = []
+            for tested in sorted(by_tested, key=str):
+                items = by_tested[tested]
+                value = (max if higher else min)(number for number, _, _ in items)
+                options[system].append((tested, value, tuple(sorted(r for n, r, _ in items if n == value)),
+                                        all(rev for _, _, rev in items)))
+        for a in sorted(options):
+            for b in sorted(options):
                 if a < b and b not in index.members(a) and a not in index.members(b):
-                    (va, ra, rev_a), (vb, rb_, rev_b) = best[a], best[b]
-                    found.append(Comparison(study, protocol, metric, a, b, va, vb, higher, ra, rb_, rev_a and rev_b,
+                    sides = {outcome(va, vb, higher, tolerance) for _, va, _, _ in options[a] for _, vb, _, _ in options[b]}
+                    if len(sides) != 1:
+                        index.undecided[(study, a, b)] += 1
+                        continue
+                    (ta, va, _, _), (tb, vb, _, _) = options[a][0], options[b][0]
+                    ra = tuple(r for _, _, results, _ in options[a] for r in results)
+                    rb_ = tuple(r for _, _, results, _ in options[b] for r in results)
+                    reviewed = all(rev for *_, rev in options[a] + options[b])
+                    found.append(Comparison(study, protocol, metric, a, b, va, vb, higher, ra, rb_, reviewed,
                                             dataset, unit, qualifier, split, aggregation, conditions,
-                                            chosen[(study, a)], chosen[(study, b)]))
+                                            ta, tb, len(options[a]) == 1 and len(options[b]) == 1))
     return found
 
 
-def verdicts(items: list[Comparison], rules: dict) -> dict[URIRef, URIRef | None]:
+def verdicts(items: list[Comparison], rules: dict, undecided: Counter | None = None) -> dict[URIRef, URIRef | None]:
     """Each study's answer for one pair of systems: the system that scored better in at least the
-    verdict share of its untied comparisons, or None for a split. A study with fewer untied
+    verdict share of its comparisons, or None for a split. The share counts, in its denominator,
+    the comparisons left out because their answer depends on which tied configuration is picked
+    (`undecided`, keyed by study and pair), so a study takes a side only when that side holds for
+    the share of all its comparisons whichever variant is picked. A study with fewer untied
     comparisons than the minimum gives no verdict and is left out."""
     r, tolerance = rules["verdict"], rules["tie_tolerance"]
-    by_study: dict[URIRef, list[URIRef]] = defaultdict(list)
+    by_study: dict = defaultdict(list)
     for c in items:
         if (winner := c.better(tolerance)) is not None:
             by_study[c.study].append(winner)
+    pair = (items[0].a, items[0].b) if items else None
     found = {}
     for study, winners in by_study.items():
         if len(winners) < r["min_comparisons"]:
             continue
         top, count = Counter(winners).most_common(1)[0]
-        found[study] = top if count / len(winners) >= r["consistency"] else None
+        total = len(winners) + (undecided or {}).get((study, *pair), 0)
+        found[study] = top if count / total >= r["consistency"] else None
     return found
 
 
@@ -572,7 +639,7 @@ def ordering_reversals(pairs: dict, index: Index, rules: dict) -> list[Finding]:
     tolerance = rules["tie_tolerance"]
     findings = []
     for (a, b), items in pairs.items():
-        verdict = verdicts(items, rules)
+        verdict = verdicts(items, rules, index.undecided)
         decided = {s: v for s, v in verdict.items() if v is not None}
         decisive = lambda study: [c for c in items if c.study == study and c.better(tolerance)]
         if len(decided) == 2:
@@ -619,10 +686,13 @@ def gap_outliers(found: list[Comparison], index: Index, rules: dict) -> list[Fin
     """Per comparison group (a protocol, or a task or benchmark it sits within, and one metric),
     take a reference system every study in the group measured, preferring a named baseline. For
     each other system, compare each study's median relative gap to the reference with the other
-    studies'. A pair and study that fire on several anchors keep the most specific one."""
+    studies'. A pair and study that fire on several anchors keep the most specific one. Only
+    comparisons with one candidate configuration per system are used, since a gap reads a value."""
     r = rules["gap_outlier"]
     groups: dict[tuple, list[Comparison]] = defaultdict(list)
     for c in found:
+        if not c.single:
+            continue
         for anchor in index.anchors(c.protocol):
             groups[(anchor, c.metric)].append(c)
     best: dict[tuple, Finding] = {}
@@ -952,7 +1022,7 @@ def derive(asserted: rdflib.Graph, inferred: set[tuple], ontology: rdflib.Graph,
     """The derived graph's statements, and the same discrepancies as JSON-ready dicts."""
     rules = rules or load_rules()
     index = Index(asserted, inferred, ontology)
-    found = comparisons(index)
+    found = comparisons(index, rules["tie_tolerance"])
     pairs: dict[tuple, list[Comparison]] = defaultdict(list)
     for c in found:
         pairs[(c.a, c.b)].append(c)

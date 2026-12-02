@@ -111,5 +111,296 @@ class ConditionsAndAggregation(unittest.TestCase):
         )
 
 
+class PerTestConfigurationAndSizeParser(unittest.TestCase):
+    def _fixture_db(self) -> sqlite3.Connection:
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, description TEXT, status TEXT, facets TEXT, attribute_order TEXT, extra TEXT, top_extra TEXT);
+            CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
+            CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
+            CREATE TABLE source_study (source_id TEXT, study_id TEXT);
+        """)
+        for table, cols in discrepancies.COLUMNS.items():
+            col_names = ["id TEXT PRIMARY KEY"]
+            if table == "system":
+                col_names += ["parent_id TEXT", "root_id TEXT"]
+            elif table == "evaluation":
+                col_names += ["origin TEXT", "adaptation TEXT", "system_id TEXT", "assessment_id TEXT"]
+            elif table == "source":
+                col_names += ["doi TEXT", "url TEXT", "retrieved_at TEXT"]
+            elif table == "observation":
+                col_names += ["metric TEXT", "direction TEXT", "unit TEXT", "value REAL", "value_text TEXT", "printed_value TEXT",
+                              "metric_qualifier TEXT", "aggregation TEXT", "scoring_conditions TEXT", "source_locator TEXT", "evaluation_id TEXT", "study_id TEXT"]
+            seen = {c.split()[0] for c in col_names}
+            for _, col, sql_t in cols:
+                if col not in seen:
+                    seen.add(col)
+                    col_names.append(f"{col} {sql_t}")
+            db.execute(f"CREATE TABLE {table} ({', '.join(col_names)})")
+        return db
+
+    def test_two_configurations_on_two_tasks_in_one_study(self):
+        db = self._fixture_db()
+        for rec in [
+            ("src-1", "source", "S1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-a", "model", "Model A", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-b", "model", "Model B", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-short", "configuration", "Model B short", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-long", "configuration", "Model B long", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("p-short", "protocol", "Short protocol", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("p-long", "protocol", "Long protocol", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("d-short", "dataset", "Short dataset", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("d-long", "dataset", "Long dataset", "d", "source_checked", "{}", "[]", "{}", "{}"),
+        ]:
+            db.execute("INSERT INTO record VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rec)
+        for sid in ("cfg-short", "cfg-long"):
+            db.execute("INSERT INTO system (id) VALUES (?)", (sid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'configuration_of', 'm-b', NULL)", (sid,))
+        db.execute("INSERT INTO source (id, doi, url, retrieved_at) VALUES ('src-1', '10.1/s1', 'https://example.org/s1', '2026-01-01')")
+        db.execute("INSERT INTO source_study VALUES ('src-1', 'doi:10.1/s1')")
+
+        # Two short-task rows for cfg-short vs m-a, and four long-task rows (two qualifiers) for cfg-long vs m-a.
+        rows = [
+            ("e1", "m-a", "p-short", "d-short", "s1", "0.70"),
+            ("e2", "cfg-short", "p-short", "d-short", "s1", "0.80"),
+            ("e3", "m-a", "p-long", "d-long", "s1", "0.90"),
+            ("e4", "cfg-long", "p-long", "d-long", "s1", "0.60"),
+            ("e5", "cfg-long", "p-long", "d-long", "s2", "0.65"),
+            ("e6", "m-a", "p-long", "d-long", "s2", "0.85"),
+        ]
+        for i, (eid, sys_id, pid, did, qualifier, val) in enumerate(rows):
+            rid = f"r-{i}"
+            db.execute("INSERT INTO record VALUES (?, 'evaluation', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (eid, eid))
+            db.execute("INSERT INTO record VALUES (?, 'result', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (rid, rid))
+            db.execute("INSERT INTO evaluation (id, origin, system_id, assessment_id) VALUES (?, 'author_reported', ?, ?)", (eid, sys_id, pid))
+            db.execute("INSERT INTO link VALUES (?, 0, 'system', ?, NULL)", (eid, sys_id))
+            db.execute("INSERT INTO link VALUES (?, 1, 'assessment', ?, NULL)", (eid, pid))
+            db.execute("INSERT INTO link VALUES (?, 2, 'data', ?, NULL)", (eid, did))
+            db.execute("INSERT INTO link VALUES (?, 0, 'evaluation', ?, NULL)", (rid, eid))
+            db.execute("INSERT INTO record_source VALUES (?, 0, 'src-1')", (rid,))
+            db.execute(
+                "INSERT INTO observation (id, metric, direction, unit, value, value_text, metric_qualifier, evaluation_id) "
+                "VALUES (?, 'auroc', 'higher', 'unitless', ?, ?, ?, ?)",
+                (rid, float(val), val, qualifier, eid),
+            )
+
+        g = discrepancies.Graph(db)
+        ix = discrepancies.Index(g, {"https://benchmarks.rewire.it/vocab/metric/auroc": discrepancies.HIGHER})
+        items = sorted(discrepancies.comparisons(ix), key=lambda c: (c.protocol, c.qualifier))
+        self.assertEqual(len(items), 3)
+        by_protocol = {discrepancies.local(c.protocol): discrepancies.local(c.config_b) for c in items}
+        self.assertEqual(by_protocol, {"p-long": "cfg-long", "p-short": "cfg-short"})
+
+    def test_context_length_does_not_win_tie_break_or_parse_as_size(self):
+        db = self._fixture_db()
+        for rec in [
+            ("src-1", "source", "S1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-a", "model", "Model A", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-b", "model", "Model B", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-a-plain", "configuration", "HyenaDNA (eQTL discrimination)", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-z-context", "configuration", "HyenaDNA-450K, long sequence (eQTL discrimination)", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-param", "configuration", "HyenaDNA-436K", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-caduceus", "configuration", "Caduceus-Ph-131K", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-cells", "configuration", "scGPT 33 million blood cells", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-species", "configuration", "phyloP-241m.plus.score", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("cfg-token", "configuration", "Arm1 f=0.15 k_sigma=0 [submission 0k3l3k]", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("p1", "protocol", "Protocol 1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("d1", "dataset", "Dataset 1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+        ]:
+            db.execute("INSERT INTO record VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rec)
+        for sid in ("cfg-a-plain", "cfg-z-context"):
+            db.execute("INSERT INTO system (id) VALUES (?)", (sid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'configuration_of', 'm-b', NULL)", (sid,))
+        for sid in ("cfg-param", "cfg-caduceus", "cfg-cells", "cfg-species", "cfg-token"):
+            db.execute("INSERT INTO system (id) VALUES (?)", (sid,))
+        db.execute("INSERT INTO source (id, doi, url, retrieved_at) VALUES ('src-1', '10.1/s1', 'https://example.org/s1', '2026-01-01')")
+        db.execute("INSERT INTO source_study VALUES ('src-1', 'doi:10.1/s1')")
+
+        for i, (eid, sys_id, val) in enumerate([
+            ("e1", "m-a", "0.70"),
+            ("e2", "cfg-a-plain", "0.80"),
+            ("e3", "cfg-z-context", "0.60"),
+        ]):
+            rid = f"r-{i}"
+            db.execute("INSERT INTO record VALUES (?, 'evaluation', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (eid, eid))
+            db.execute("INSERT INTO record VALUES (?, 'result', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (rid, rid))
+            db.execute("INSERT INTO evaluation (id, origin, system_id, assessment_id) VALUES (?, 'author_reported', ?, 'p1')", (eid, sys_id))
+            db.execute("INSERT INTO link VALUES (?, 0, 'system', ?, NULL)", (eid, sys_id))
+            db.execute("INSERT INTO link VALUES (?, 1, 'assessment', 'p1', NULL)", (eid,))
+            db.execute("INSERT INTO link VALUES (?, 2, 'data', 'd1', NULL)", (eid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'evaluation', ?, NULL)", (rid, eid))
+            db.execute("INSERT INTO record_source VALUES (?, 0, 'src-1')", (rid,))
+            db.execute(
+                "INSERT INTO observation (id, metric, direction, unit, value, value_text, evaluation_id) "
+                "VALUES (?, 'auroc', 'higher', 'unitless', ?, ?, ?)",
+                (rid, float(val), val, eid),
+            )
+
+        g = discrepancies.Graph(db)
+        ix = discrepancies.Index(g, {"https://benchmarks.rewire.it/vocab/metric/auroc": discrepancies.HIGHER})
+        self.assertEqual(ix.size(discrepancies.ID + "cfg-param"), 436000.0)
+        for non_param in ("cfg-z-context", "cfg-caduceus", "cfg-cells", "cfg-species", "cfg-token"):
+            self.assertIsNone(ix.size(discrepancies.ID + non_param))
+        # Without a size the two configurations stay tied candidates. They disagree against m-a
+        # (0.80 and 0.60 against 0.70), so the comparison is left out rather than decided by the
+        # context length.
+        self.assertEqual(discrepancies.comparisons(ix), [])
+        self.assertEqual(sum(ix.undecided.values()), 1)
+
+    def _run_tie_break(self, configs: list[tuple[str, str]], rows: list[tuple[str, str, str, str, str]], direction: str = "higher") -> list:
+        db = self._fixture_db()
+        records = [
+            ("src-1", "source", "S1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-a", "model", "Model A", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("m-b", "model", "Model B", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("p1", "protocol", "Protocol 1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("p2", "protocol", "Protocol 2", "d", "source_checked", "{}", "[]", "{}", "{}"),
+            ("d1", "dataset", "Dataset 1", "d", "source_checked", "{}", "[]", "{}", "{}"),
+        ]
+        for cid, label in configs:
+            records.append((cid, "configuration", label, "d", "source_checked", "{}", "[]", "{}", "{}"))
+        for rec in records:
+            db.execute("INSERT INTO record VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rec)
+        for cid, _ in configs:
+            db.execute("INSERT INTO system (id) VALUES (?)", (cid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'configuration_of', 'm-b', NULL)", (cid,))
+        db.execute("INSERT INTO source (id, doi, url, retrieved_at) VALUES ('src-1', '10.1/s1', 'https://example.org/s1', '2026-01-01')")
+        db.execute("INSERT INTO source_study VALUES ('src-1', 'doi:10.1/s1')")
+
+        for i, (eid, sys_id, pid, qualifier, val) in enumerate(rows):
+            rid = f"r-{i}"
+            db.execute("INSERT INTO record VALUES (?, 'evaluation', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (eid, eid))
+            db.execute("INSERT INTO record VALUES (?, 'result', ?, 'd', 'source_checked', '{}', '[]', '{}', '{}')", (rid, rid))
+            db.execute("INSERT INTO evaluation (id, origin, system_id, assessment_id) VALUES (?, 'author_reported', ?, ?)", (eid, sys_id, pid))
+            db.execute("INSERT INTO link VALUES (?, 0, 'system', ?, NULL)", (eid, sys_id))
+            db.execute("INSERT INTO link VALUES (?, 1, 'assessment', ?, NULL)", (eid, pid))
+            db.execute("INSERT INTO link VALUES (?, 2, 'data', 'd1', NULL)", (eid,))
+            db.execute("INSERT INTO link VALUES (?, 0, 'evaluation', ?, NULL)", (rid, eid))
+            db.execute("INSERT INTO record_source VALUES (?, 0, 'src-1')", (rid,))
+            db.execute(
+                "INSERT INTO observation (id, metric, direction, unit, value, value_text, metric_qualifier, evaluation_id) "
+                "VALUES (?, 'auroc', ?, 'unitless', ?, ?, ?, ?)",
+                (rid, direction, float(val), val, qualifier, eid),
+            )
+
+        g = discrepancies.Graph(db)
+        default_dir = discrepancies.HIGHER if direction == "higher" else discrepancies.LOWER
+        ix = discrepancies.Index(g, {"https://benchmarks.rewire.it/vocab/metric/auroc": default_dir})
+        return sorted(discrepancies.comparisons(ix), key=lambda c: (c.protocol, c.qualifier))
+
+    def test_tie_break_study_wide_count_beats_size_and_iri(self):
+        # Two versions of a tool tie at 1 result on p1, but cadd-1-7 also appears on p2 (3 results study-wide vs 1).
+        items = self._run_tie_break(
+            [("cadd-1-6", "CADD 1.6 500M"), ("cadd-1-7", "CADD 1.7")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.70"),
+                ("e2", "cadd-1-6", "p1", "q1", "0.95"),
+                ("e3", "cadd-1-7", "p1", "q1", "0.80"),
+                ("e4", "m-a", "p2", "q1", "0.70"),
+                ("e5", "cadd-1-7", "p2", "q1", "0.82"),
+                ("e6", "m-a", "p2", "q2", "0.70"),
+                ("e7", "cadd-1-7", "p2", "q2", "0.84"),
+            ],
+        )
+        by_protocol = {discrepancies.local(c.protocol): discrepancies.local(c.config_b) for c in items}
+        self.assertEqual(by_protocol, {"p1": "cadd-1-7", "p2": "cadd-1-7"})
+
+    def test_tie_break_size_beats_best_value_and_iri(self):
+        items = self._run_tie_break(
+            [("cfg-a-small", "Model 50M"), ("cfg-z-large", "Model 650M")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.70"),
+                ("e2", "cfg-a-small", "p1", "q1", "0.95"),
+                ("e3", "cfg-z-large", "p1", "q1", "0.80"),
+            ],
+        )
+        [item] = items
+        self.assertEqual(discrepancies.local(item.config_b), "cfg-z-large")
+
+    def test_candidates_that_agree_give_one_comparison(self):
+        for direction, base, v_a, v_b in (("higher", "0.70", "0.75", "0.90"), ("lower", "0.50", "0.40", "0.15")):
+            items = self._run_tie_break(
+                [("cfg-a", "Model B variant one"), ("cfg-b", "Model B variant two")],
+                [
+                    ("e1", "m-a", "p1", "q1", base),
+                    ("e2", "cfg-a", "p1", "q1", v_a),
+                    ("e3", "cfg-b", "p1", "q1", v_b),
+                ],
+                direction=direction,
+            )
+            [item] = items
+            self.assertFalse(item.single)
+            self.assertEqual(discrepancies.local(item.better(0.01)), "m-b")
+            self.assertEqual(discrepancies.local(item.config_b), "cfg-a")
+            self.assertEqual(sorted(discrepancies.local(r) for r in item.results_b), ["r-1", "r-2"])
+
+    def test_candidates_that_disagree_leave_the_comparison_out(self):
+        items = self._run_tie_break(
+            [("cfg-a", "Model B variant one"), ("cfg-b", "Model B variant two")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.70"),
+                ("e2", "cfg-a", "p1", "q1", "0.60"),
+                ("e3", "cfg-b", "p1", "q1", "0.90"),
+            ],
+        )
+        self.assertEqual(items, [])
+
+    def test_candidates_that_all_tie_give_a_tie(self):
+        [item] = self._run_tie_break(
+            [("cfg-a", "Model B variant one"), ("cfg-b", "Model B variant two")],
+            [
+                ("e1", "m-a", "p1", "q1", "0.700"),
+                ("e2", "cfg-a", "p1", "q1", "0.701"),
+                ("e3", "cfg-b", "p1", "q1", "0.699"),
+            ],
+        )
+        self.assertIsNone(item.better(0.01))
+
+    def test_single_candidate_is_compared_as_before(self):
+        [item] = self._run_tie_break(
+            [("cfg-a", "Model B variant one")],
+            [("e1", "m-a", "p1", "q1", "0.70"), ("e2", "cfg-a", "p1", "q1", "0.60")],
+        )
+        self.assertTrue(item.single)
+        self.assertEqual((float(item.value_a), float(item.value_b)), (0.70, 0.60))
+        self.assertEqual(discrepancies.local(item.better(0.01)), "m-a")
+
+
+def comparison(study: str, value_a: str, value_b: str, single: bool = True) -> "discrepancies.Comparison":
+    from decimal import Decimal
+    return discrepancies.Comparison(study, "p1", "auroc", "A", "B", Decimal(value_a), Decimal(value_b), True,
+                                    ("ra",), ("rb",), True, single=single)
+
+
+class VariantDependentComparisons(unittest.TestCase):
+    RULES = {"tie_tolerance": 0.01, "verdict": {"min_comparisons": 2, "consistency": 0.75}}
+
+    def test_variant_dependent_comparisons_count_against_a_side(self):
+        from collections import Counter
+        items = [comparison("s1", "0.5", "0.9") for _ in range(6)]
+        self.assertEqual(discrepancies.verdicts(items, self.RULES, Counter({("s1", "A", "B"): 13})), {"s1": None})
+        self.assertEqual(discrepancies.verdicts(items, self.RULES, Counter({("s1", "A", "B"): 1})), {"s1": "B"})
+        self.assertEqual(discrepancies.verdicts(items, self.RULES), {"s1": "B"})
+
+    def test_gap_rule_skips_comparisons_with_several_candidates(self):
+        class Kinds:
+            kind: dict = {}
+
+        class FakeIndex:
+            g = Kinds()
+            baselines: set = set()
+
+            def anchors(self, protocol):
+                return [protocol]
+
+        rules = {"gap_outlier": {"min_studies": 3, "margin": 0.10}}
+        found = [comparison("s1", "0.50", "0.50"), comparison("s2", "0.50", "0.51"), comparison("s3", "0.50", "0.90")]
+        [finding] = discrepancies.gap_outliers(found, FakeIndex(), rules)
+        self.assertEqual(finding.outlier, "s3")
+        found[2] = comparison("s3", "0.50", "0.90", single=False)
+        self.assertEqual(discrepancies.gap_outliers(found, FakeIndex(), rules), [])
+
+
 if __name__ == "__main__":
     unittest.main()
