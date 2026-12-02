@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-02T10:45:55.000Z",
-  "source_revision": "bbdc80baefc10bc6f40d901d2a442fd81136db10",
+  "released_at": "2026-12-02T11:23:59.000Z",
+  "source_revision": "a6ee8459bf4ef8427b9ba8aa27ba78a2c0ee674c",
   "changelog": [
-    "Put each use case's board in the graph as a table (#500)"
+    "Estimate boards from release-served judgements and store groups on use cases (#521)"
   ]
 }
