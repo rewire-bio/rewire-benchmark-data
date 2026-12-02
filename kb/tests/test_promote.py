@@ -454,6 +454,17 @@ class PromoteUnitTests(unittest.TestCase):
                         "source_locator": "Table 1, row BetaNet",
                     },
                 },
+                {
+                    "id": "configuration-hand-alphanet",
+                    "kind": "configuration",
+                    "name": "AlphaNet",
+                    "description": "Pre-existing hand configuration for AlphaNet.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": [sid],
+                    "links": [{"relation": "configuration_of", "target_id": "model-hand-betanet"}],
+                    "attributes": {"configuration_type": "reported_configuration", "reported_name": "AlphaNet"},
+                },
             ]
             hand_db = t / "hand.sqlite"
             orig_cwd = Path.cwd()
@@ -480,6 +491,18 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(len(t0_ais), 1)
             self.assertEqual(t0_ais[0]["existing_id"], "result-hand-betanet-auroc")
             self.assertEqual(rec_hand["totals"]["already_in_store_cells"], 1)
+            hand_batch = [json.loads(line) for line in (t / "prom_hand" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            self.assertNotIn("configuration-hand-alphanet", {r["id"] for r in hand_batch})
+            hand_eval_sys = {
+                lk["target_id"]
+                for r in hand_batch
+                if r["kind"] == "evaluation"
+                for lk in r["links"]
+                if lk["relation"] == "system"
+            }
+            self.assertEqual(hand_eval_sys, {"configuration-hand-alphanet"})
+            self.assertEqual(rec_hand["totals"]["configurations_reused"], 1)
+            self.assertEqual(rec_hand["totals"]["needs_parent"], 0)
 
     def test_label_stage_is_number_free_and_cache_ignores_commit(self) -> None:
         with tempfile.TemporaryDirectory(prefix="promote-label-") as tmp:

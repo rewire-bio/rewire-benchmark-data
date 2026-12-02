@@ -2171,6 +2171,11 @@ def promote(
                     lbl, paper_source_ids=paper_source_ids, config_id=cfg_id
                 )
                 resolved_id = existing_cfg["id"] if existing_cfg is not None else cfg_id
+                emit_record = existing_cfg is None or (
+                    resolved_id == cfg_id
+                    and store.statuses.get(cfg_id) == "needs_review"
+                    and not existing_cfg["links"]
+                )
                 loc_kind = "row" if shape == "systems_in_rows" else "column" if shape == "systems_in_columns" else "caption"
                 row_loc = f"{table_locator_base}, {loc_kind} '{lbl}'"
                 cfg_rec = _build_configuration_record(
@@ -2182,6 +2187,7 @@ def promote(
                 sys_cfg_by_label[lbl] = {
                     "id": resolved_id,
                     "record": cfg_rec,
+                    "emit_record": emit_record,
                     "reused_same_study": existing_cfg is not None,
                     "suggestions": store.suggest_system_matches(
                         lbl, paper_source_ids=paper_source_ids, own_config_id=resolved_id
@@ -2358,8 +2364,9 @@ def promote(
                     cond_emitted_any = True
                     emitted_sys_labels.add(sys_lbl)
 
-                    if sys_target not in records_by_id:
+                    if sys_info["emit_record"] and sys_target not in records_by_id:
                         records_by_id[sys_target] = sys_info["record"]
+                    if sys_target not in used_configs:
                         used_configs[sys_target] = {
                             "id": sys_target,
                             "reported_name": sys_lbl,
@@ -2537,7 +2544,7 @@ def promote(
             1 for r in ordered_records if r["kind"] == "configuration" and r["id"] not in store.existing_ids
         )
         totals["configurations_reused"] = sum(
-            1 for r in ordered_records if r["kind"] == "configuration" and r["id"] in store.existing_ids
+            1 for cid in used_configs if cid in store.existing_ids
         )
         totals["systems_resolved"] = totals["configurations_reused"]
         totals["systems_suggestions"] = sum(len(v) for v in suggestions_by_config.values())
