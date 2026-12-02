@@ -138,8 +138,8 @@ describe("publicRecords", () => {
 
   it("keeps non-public needs_review evaluations out of draft use-case mappings", () => {
     const review = {
-      method: "automated_source_review",
-      actor: "fixture",
+      method: ["automated-source-review"],
+      reviewer_note: "fixture",
       reviewed_at: "2026-12-02T00:00:00Z",
       note: "Fixture review.",
     };
