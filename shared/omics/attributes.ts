@@ -12,6 +12,7 @@
 import { z } from "zod";
 import { attributeRegistry } from "./attribute-registry.js";
 import { entityKinds } from "./entity-kinds.js";
+import { spanSchema } from "./locator.js";
 
 export const missingReasons = ["unreported", "unextracted", "unavailable", "inapplicable", "conflicting"] as const;
 export type MissingReason = (typeof missingReasons)[number];
@@ -177,6 +178,7 @@ export const attributeTypes = {
   concept: text,
   concepts: z.array(text),
   json,
+  span: spanSchema,
   "missing-metadata": missingMetadataSchema,
   uncertainty: uncertaintySchema,
   coverage: coverageSchema,

@@ -24,12 +24,23 @@
 import fs from "node:fs";
 import { attributeIssues, normalizeAttributes } from "../../shared/omics/attributes";
 import { deriveTier, tierKinds } from "../../shared/omics/depth-tier";
+import { spanSchema } from "../../shared/omics/locator";
 import { relationAllows } from "../../shared/omics/relations";
 import { validateSnapshot } from "../../shared/omics/validation";
 import { controlledValues, loadSchemes, type Scheme } from "../omics/vocab";
 import { ZodError } from "zod";
 
-type Rec = { id: string; kind: string; links: { relation: string; target_id: string }[]; facets: { areas?: string[] }; attributes: Record<string, unknown> };
+type Rec = {
+  id: string;
+  kind: string;
+  name?: string;
+  description?: string;
+  status?: string;
+  source_ids?: string[];
+  links: { relation: string; target_id: string }[];
+  facets: { areas?: string[] };
+  attributes: Record<string, unknown>;
+};
 
 /** What the per-record checks know of the store. Without `ids` the store is unknown, so an ID
  * already in it and a source in neither the batch nor the store are not reported. `changed` are
@@ -135,11 +146,12 @@ export function problemsByRecord(records: Rec[], problems: string[]): { records:
  * source records the batch cites but does not add, in source_ids or anywhere else in a record
  * (an existing record's profile cites sources of its own). */
 export function releaseProblems(records: Rec[], storedSources: Rec[] = [], storedTargets: Map<string, { kind: string }> = new Map()): string[] {
-  // A link to a record already in the store is checked here, against that record's kind, and left
-  // out of the snapshot below: the stored record would bring its own links and sources with it.
-  // records -- add checks the whole store again.
+  // Check links pointing outside the batch against stored target kinds, then supply minimal
+  // stubs for those referenced stored targets so snapshot validation still verifies evaluation
+  // link completeness without dragging stored links and sources into the batch check.
   const own = new Set(records.map((r) => r.id));
   const problems: string[] = [];
+  const referencedTargets = new Map<string, string>();
   records = records.map((record) => {
     const stored = record.links.filter((l) => !own.has(l.target_id));
     for (const link of stored) {
@@ -147,8 +159,10 @@ export function releaseProblems(records: Rec[], storedSources: Rec[] = [], store
       if (!target) problems.push(`${record.id}: link ${link.relation} to ${link.target_id}, which is neither in the batch nor in the store`);
       else if (!relationAllows(link.relation, record.kind, target.kind))
         problems.push(`${record.id}: relation ${link.relation} cannot link a ${record.kind} to a ${target.kind} (${link.target_id})`);
+      else if (target.kind !== "evaluation") referencedTargets.set(link.target_id, target.kind);
     }
-    return stored.length ? { ...record, links: record.links.filter((l) => own.has(l.target_id)) } : record;
+    const keptLinks = record.links.filter((l) => own.has(l.target_id) || referencedTargets.has(l.target_id));
+    return keptLinks.length === record.links.length ? record : { ...record, links: keptLinks };
   });
   if (problems.length) return problems;
   const text = records.map((r) => JSON.stringify(r)).join("\n");
@@ -156,7 +170,29 @@ export function releaseProblems(records: Rec[], storedSources: Rec[] = [], store
     ...records.flatMap((r) => (r as unknown as { source_ids: string[] }).source_ids ?? []),
     ...storedSources.filter((s) => text.includes(`"${s.id}"`)).map((s) => s.id),
   ]);
+  const stubAttributes = (kind: string): Record<string, unknown> => {
+    if (kind === "model") return { entity_level: "checkpoint" };
+    if (kind === "benchmark") return { entity_level: "suite" };
+    if (kind === "baseline") return { applicability: "proposed" };
+    return {};
+  };
   const visible = [...records, ...storedSources.filter((s) => cited.has(s.id) && !own.has(s.id))];
+  const seenVisible = new Set(visible.map((r) => r.id));
+  for (const [targetId, targetKind] of referencedTargets) {
+    if (seenVisible.has(targetId)) continue;
+    seenVisible.add(targetId);
+    visible.push({
+      id: targetId,
+      kind: targetKind,
+      name: targetId,
+      description: "",
+      status: "discovered",
+      facets: {},
+      source_ids: [],
+      links: [],
+      attributes: stubAttributes(targetKind),
+    });
+  }
   try {
     validateSnapshot({ schema_version: "1.1", release_id: "2026-01-01-000000000000", released_at: "2026-01-01T00:00:00Z", records: visible, coverage: {} });
     return [];
@@ -167,17 +203,75 @@ export function releaseProblems(records: Rec[], storedSources: Rec[] = [], store
   }
 }
 
+export type IntakeOptions = { allowPromoted?: boolean };
+
+const INTAKE_ENTITY_KINDS = new Set(["model", "method", "benchmark", "dataset", "source"]);
+const PROMOTED_AUX_KINDS = new Set(["configuration", "protocol", "dataset_subset"]);
+const TASK_LINK_RELATIONS = new Set(["evaluates_task", "part_of", "parent"]);
+
+function promotedContext(records: Rec[]) {
+  const validResults = new Set<string>();
+  const evalsWithValidResult = new Set<string>();
+  for (const record of records) {
+    if (record.kind !== "result") continue;
+    const okStatus = record.status === "needs_review";
+    const okCand = typeof record.attributes.candidate_id === "string" && record.attributes.candidate_id.trim().length > 0;
+    const okSpan = spanSchema.safeParse(record.attributes.span).success;
+    const okSources = Array.isArray(record.source_ids) && record.source_ids.length > 0;
+    if (okStatus && okCand && okSpan && okSources) {
+      validResults.add(record.id);
+      for (const link of record.links) {
+        if (link.relation === "evaluation") evalsWithValidResult.add(link.target_id);
+      }
+    }
+  }
+  const linkedByPromotedEval = new Set<string>();
+  for (const record of records) {
+    if (record.kind !== "evaluation") continue;
+    const okStatus = record.status === "needs_review";
+    const okSources = Array.isArray(record.source_ids) && record.source_ids.length > 0;
+    if (okStatus && okSources && evalsWithValidResult.has(record.id)) {
+      for (const link of record.links) {
+        if (["system", "assessment", "data"].includes(link.relation)) linkedByPromotedEval.add(link.target_id);
+      }
+    }
+  }
+  return { validResults, evalsWithValidResult, linkedByPromotedEval };
+}
+
 export function intakeProblems(
   records: Rec[],
   storedSources: Rec[] = [],
   storedTargets: Map<string, { kind: string }> = new Map(),
   store: StoreFacts = {},
+  options: IntakeOptions = {},
 ): string[] {
   const problems: string[] = [...releaseProblems(records, storedSources, storedTargets)];
   const after = normalizeAttributes(records);
+  const promoted = promotedContext(records);
   records.forEach((record, i) => {
-    if (!["model", "method", "benchmark", "dataset", "source"].includes(record.kind))
+    if (record.kind === "result") {
+      if (!promoted.validResults.has(record.id))
+        problems.push(`${record.id}: promoted result requires status needs_review, candidate_id, a resolved span, and source_ids`);
+    } else if (record.kind === "evaluation") {
+      const ok = record.status === "needs_review"
+        && Array.isArray(record.source_ids) && record.source_ids.length > 0
+        && (options.allowPromoted || promoted.evalsWithValidResult.has(record.id));
+      if (!ok) problems.push(`${record.id}: kind evaluation is not an entity the intake agent may add unless promoted with span-bound results`);
+    } else if (PROMOTED_AUX_KINDS.has(record.kind)) {
+      const linkedOk = options.allowPromoted || promoted.linkedByPromotedEval.has(record.id);
+      const okBase = record.status === "needs_review" && Array.isArray(record.source_ids) && record.source_ids.length > 0 && linkedOk;
+      if (!okBase) {
+        problems.push(`${record.id}: kind ${record.kind} is not an entity the intake agent may add`);
+      } else if (record.kind === "protocol" && !record.links.some((l) => TASK_LINK_RELATIONS.has(l.relation))) {
+        const hasExemption = typeof record.attributes.task_link_exemption === "string" && record.attributes.task_link_exemption.trim().length > 0;
+        const hasPipeline = typeof record.attributes.pipeline_table === "object" && record.attributes.pipeline_table !== null;
+        if (!hasExemption || !hasPipeline)
+          problems.push(`${record.id}: unlinked promoted protocol requires task_link_exemption and pipeline_table`);
+      }
+    } else if (!INTAKE_ENTITY_KINDS.has(record.kind)) {
       problems.push(`${record.id}: kind ${record.kind} is not an entity the intake agent may add`);
+    }
     if (after[i] !== record) problems.push(`${record.id}: normalizeAttributes would rewrite its attributes (check C13)`);
     for (const issue of attributeIssues(record)) problems.push(`${record.id}: ${issue}`);
     const review = record.attributes.review as Record<string, unknown> | undefined;
@@ -205,9 +299,10 @@ export function storedIds(root = "."): Set<string> {
 if (process.argv[1]?.endsWith("intake-check.ts")) {
   const args = process.argv.slice(2);
   const json = args.includes("--json");
-  const files = args.filter((a) => a !== "--json");
+  const allowPromoted = args.includes("--promoted");
+  const files = args.filter((a) => a !== "--json" && a !== "--promoted");
   if (!files.length) {
-    console.error("Usage: npx tsx scripts/agents/intake-check.ts [--json] <batch.jsonl>...");
+    console.error("Usage: npx tsx scripts/agents/intake-check.ts [--json] [--promoted] <batch.jsonl>...");
     process.exit(1);
   }
   // A changes file (records change --changes) holds {id, base_sha256, sha256, record} lines; check the records.
@@ -230,7 +325,7 @@ if (process.argv[1]?.endsWith("intake-check.ts")) {
         const { id, kind } = JSON.parse(line) as Rec;
         targets.set(id, { kind });
       }
-  const problems = intakeProblems(records, stored, targets, { ids: storedIds(), changed });
+  const problems = intakeProblems(records, stored, targets, { ids: storedIds(), changed }, { allowPromoted });
   if (json) console.log(JSON.stringify(problemsByRecord(records, problems), null, 1));
   else for (const p of problems) console.error(p);
   const summary = problems.length ? `${problems.length} problems in ${records.length} records.` : `${records.length} records pass the intake checks.`;

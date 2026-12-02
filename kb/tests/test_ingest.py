@@ -43,7 +43,7 @@ class IngestTests(unittest.TestCase):
 
             r1 = kb_ingest.ingest(str(PAPER_FIXTURE), out_dir=out1, root=root, date_str="2026-12-01")
             self.assertEqual(r1["study_key"], "doi:10.9999/rewire.fixture.ingest.1")
-            self.assertEqual(r1["totals"], {"sources": 1, "tables": 2, "candidate_cells": 14})
+            self.assertEqual(r1["totals"], {"sources": 1, "tables": 3, "candidate_cells": 27})
             self.assertEqual(r1["used_for_tables"][0]["copy_kind"], "jats_xml")
             self.assertEqual(len(kb_ingest.load_sources(root)), 1)
 
@@ -65,7 +65,7 @@ class IngestTests(unittest.TestCase):
             _init_store(root)
             out = tmp_path / "out"
             r = kb_ingest.ingest(str(PAPER_FIXTURE / "paper.html"), out_dir=out, root=root, date_str="2026-12-02")
-            self.assertEqual(r["totals"], {"sources": 1, "tables": 2, "candidate_cells": 14})
+            self.assertEqual(r["totals"], {"sources": 1, "tables": 3, "candidate_cells": 27})
             self.assertEqual(r["used_for_tables"][0]["copy_kind"], "html")
 
     def test_pdf_yields_zero_candidates_with_no_grid_reason(self) -> None:

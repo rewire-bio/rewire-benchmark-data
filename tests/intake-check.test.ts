@@ -157,4 +157,147 @@ describe("problems by record", () => {
       batch: [],
     });
   });
+
+  it("accepts promoted evaluations and results with span + candidate_id, while still refusing bare ones", () => {
+    const promotedSource = "intake-check-promoted-source";
+    const promotedCfg = "configuration-00000000000000000001";
+    const promotedProto = "protocol-00000000000000000001";
+    const promotedSubset = "dataset-subset-0000000000000001";
+    const promotedEval = "evaluation-00000000000000000001";
+    const promotedResult = "result-00000000000000000001";
+    const sourceRec = {
+      ...batch().find((r) => r.id === SOURCE)!,
+      id: promotedSource,
+    };
+    const validPromoted = (): Rec[] => [
+      sourceRec,
+      {
+        id: promotedCfg,
+        kind: "configuration",
+        name: "SynthDNA-Base",
+        description: "SynthDNA-Base; settings beyond the label are not extracted.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [],
+        attributes: {
+          configuration_type: "reported_configuration",
+          reported_name: "SynthDNA-Base",
+          source_locator: "Table 1, row SynthDNA-Base",
+          missing_metadata: { checkpoint_revision: { reason: "unextracted" }, parameters: { reason: "unextracted" } },
+        },
+      },
+      {
+        id: promotedProto,
+        kind: "protocol",
+        name: "Table 1: Enhancer classification",
+        description: "Classification protocol for synthetic enhancers.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [],
+        attributes: {
+          protocol: "Classification protocol for synthetic enhancers",
+          pipeline_table: { created_from: "single_table", matched_to_shared_task: false, source_id: promotedSource, table_index: 0 },
+          source_locator: "Table 1",
+          task_link_exemption: "Created automatically by kb/promote.py from one table; not matched to any shared task.",
+        },
+      },
+      {
+        id: promotedSubset,
+        kind: "dataset_subset",
+        name: "Table 1 synthetic split",
+        description: "Source-defined evaluation cohort for Table 1.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [],
+        attributes: {
+          source_locator: "Table 1",
+          missing_metadata: { split_manifest: { reason: "unextracted" } },
+        },
+      },
+      {
+        id: promotedEval,
+        kind: "evaluation",
+        name: "SynthDNA-Base: Table 1",
+        description: "Evaluation of SynthDNA-Base under Table 1.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [
+          { relation: "assessment", target_id: promotedProto },
+          { relation: "data", target_id: promotedSubset },
+          { relation: "system", target_id: promotedCfg },
+        ],
+        attributes: {
+          comparison: { protocol_id: promotedProto },
+          origin: "unreported",
+          protocol: "Table 1: Enhancer classification",
+          source_locator: "Table 1",
+          missing_metadata: {
+            budget: { reason: "unreported" },
+            checkpoint_revision: { reason: "unextracted" },
+            split_manifest: { reason: "unextracted" },
+          },
+        },
+      },
+      {
+        id: promotedResult,
+        kind: "result",
+        name: "SynthDNA-Base: AUROC on Table 1",
+        description: "Promoted numeric cell 0.912 for auroc.",
+        status: "needs_review",
+        facets: {},
+        source_ids: [promotedSource],
+        links: [{ relation: "evaluation", target_id: promotedEval }],
+        attributes: {
+          candidate_id: "75b33dbd0e027d67",
+          metric: "auroc",
+          metric_direction: "higher",
+          numeric_value: "0.912",
+          printed_value: "0.912",
+          source_locator: "Table 1, row SynthDNA-Base, column AUROC",
+          span: {
+            layer_sha256: "f".repeat(64),
+            start: 100,
+            end: 105,
+            byte_start: 100,
+            byte_end: 105,
+            exact: "0.912",
+            prefix: "SynthDNA-Base ",
+            suffix: " 0.874",
+          },
+          unit: "unitless",
+          missing_metadata: {
+            checkpoint_revision: { reason: "unextracted" },
+            eligible_count: { reason: "unextracted" },
+            reported_population: { reason: "unextracted" },
+            scored_count: { reason: "unreported" },
+            uncertainty: { reason: "unextracted" },
+          },
+        },
+      },
+    ];
+
+    expect(intakeProblems(validPromoted(), new Set())).toEqual([]);
+
+    const missingSpan = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      const attrs = { ...(r.attributes as Record<string, unknown>) };
+      delete attrs.span;
+      return { ...r, attributes: attrs };
+    }) as Rec[];
+    expect(intakeProblems(missingSpan, new Set()).length).toBeGreaterThan(0);
+
+    const reviewedResult = validPromoted().map((r) =>
+      r.id === promotedResult ? { ...r, status: "reviewed" } : r,
+    ) as Rec[];
+    expect(intakeProblems(reviewedResult, new Set()).some((p) => p.includes("promoted result") || p.includes("must not contain"))).toBe(true);
+
+    const bareEval = validPromoted()
+      .filter((r) => r.id !== promotedResult)
+      .map((r) => r);
+    expect(intakeProblems(bareEval, new Set()).some((p) => p.includes("evaluation") || p.includes("must not contain"))).toBe(true);
+  });
 });
