@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "method": "automated_source_review",
+  "review_methods": [
+    "source-hash-verification",
+    "deterministic-table-parse",
+    "independent-cell-check",
+    "scope-review"
+  ],
+  "reviewer": "Claude independent verification subagent; automated, no human review claimed",
+  "reviewed_at": "2026-12-02T13:35:00Z",
+  "scope": "Deterministic HTML and JATS XML extraction of 1240 new records and 83 record updates across MassSpecGym in the Wild v2 (arXiv:2606.19624v2) and eight primary MS/MS papers.",
+  "limitations": [
+    "Automated extraction and independent subagent verification; no human scientific review and no new model execution.",
+    "arXiv HTML renderings are hashed at retrieval time; PDF SHA-256 is additionally verified for arXiv:2606.19624v2 and arXiv:2410.23326v1."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "e4b7fdf840facf48390282509e4a7c5f794c4e7ca463a10c1e1489a5d634e2ee",
+    "changes.jsonl": "f392506ddb49849c0a52c9ce52eac2ba416215dc9b610264de75d5d45883b92c",
+    "extract/build_batch.py": "9cbd7b4c01480c2d54a03bcf90a3d61846c208fc8372c4ea83ef3e54ada1c05d",
+    "notes.md": "99e364674592730f9d5c013691dd5af5da3a05adebf711f2d839c4c61fb9c4da"
+  },
+  "source_artifacts": {
+    "msgwild-v2-20261202-source-bohde2025-diffms": "2b7099451be5563200b81a009013ec0067ae2721fa1131989177176878e934f9",
+    "msgwild-v2-20261202-source-bohde2026-frigid-v3": "1c3a8ea412d553beb522bf27b4c554250ce20fb1ab6f19038044c918366e5934",
+    "msgwild-v2-20261202-source-han2025-ms-bart": "c608ce6af99dfa6d559b914c67ef3074b5f739ca6f023c6809fcca7cb71fe454",
+    "msgwild-v2-20261202-source-liu2026-v2": "c6de5fafa7f03099c5321ff250fd86eb8ff39d1a46840085d43bddbf40709578",
+    "msgwild-v2-20261202-source-manjrekar2026-foam": "c9843f4fd00e4646c307dafa932496b42d5eab8f83196f971fe867e80d901efd",
+    "msgwild-v2-20261202-source-wang2025-madgen": "58b18b916ebaec635590925501e15dc55dc8445e7b8a4357bc4006a25dd1fea9"
+  }
+}

@@ -25,16 +25,16 @@ describe("use-case mapping gaps links (2026-11-27)", () => {
     expect(byUseCase("use-case-mass-spectrum-molecule-shortlisting")).toBe(8);
   });
 
-  it("leaves out method-linked, concerned, unreviewed, formula-conditioned and out-of-scope protocols", () => {
+  it("leaves out method-linked, concerned, formula-conditioned and out-of-scope protocols", () => {
     const linked = new Set(inputs.mappings.map((m) => `${m.use_case_id}|${m.protocol_id}`));
     for (const [useCase, protocol] of [
       ["use-case-cell-type-annotation-transfer", "scfoundation-2024-supp-table4-task-zheng68k"],
       ["use-case-cell-type-annotation-transfer", "scfoundation-2024-supp-table4-task-segerstolpe"],
       ["use-case-phenotype-perturbation-selection", "pheno-20261022-protocol-song2025-simple-hit-classification"],
-      ["use-case-mass-spectrum-molecule-shortlisting", "paper-protocol-a18b4bc79049513fb7"],
       ["use-case-mass-spectrum-molecule-shortlisting", "msalign-2026-table3-task-nplib1-formula-supplied-r-1"],
       ["use-case-splicing-follow-up", "rna-splicing-20261011-fortier2026-protocol-barbosa-clinvar"],
       ["use-case-genetic-perturbation-response", "lit-cells-networks-20261011-perturbench-v4-protocol-srivatsan20"],
     ]) expect(linked.has(`${useCase}|${protocol}`), protocol).toBe(false);
+    expect(linked.has("use-case-mass-spectrum-molecule-shortlisting|paper-protocol-a18b4bc79049513fb7")).toBe(true);
   });
 });
