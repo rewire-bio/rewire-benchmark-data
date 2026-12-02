@@ -4,11 +4,13 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { verifyObjects, readManifest } from "../scripts/archive/manifest";
 import { loadRecords } from "../scripts/omics/records";
+import { hasPdftotext } from "../shared/archive/layers/index";
 
 const execFileAsync = promisify(execFile);
 
@@ -89,7 +91,9 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
 
   it("refuses a paywalled page honestly without spoofing and ingests a PDF with zero candidates", async () => {
     const root = initStore();
-    const pdfBytes = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n");
+    const pdfBytes = zlib.gunzipSync(
+      fs.readFileSync(path.join(repoRoot, "data/omics/lit-rna-other-20261011-khoo2026/artifacts/2610.02249v1.pdf.gz")),
+    );
     const pdfHash = createHash("sha256").update(pdfBytes).digest("hex");
     let seenUserAgent = "";
     const base = await serve((req, res) => {
@@ -127,6 +131,9 @@ describe("kb/ingest.py with archive, layers, extract, and records CLIs", () => {
     expect(pdfReceipt.totals.candidate_cells).toBe(0);
     expect(pdfReceipt.sources[0].artifact_sha256).toBe(pdfHash);
     expect(readManifest(root).has(pdfHash)).toBe(true);
-    expect(pdfReceipt.refusals.some((r: { reason: string }) => r.reason === "no_grid_for_normaliser")).toBe(true);
+    const expectedPdfReason = hasPdftotext()
+      ? (r: { reason: string }) => r.reason === "no_grid_for_normaliser"
+      : (r: { reason: string }) => r.reason.includes("pdftotext is not installed");
+    expect(pdfReceipt.refusals.some(expectedPdfReason)).toBe(true);
   });
 });

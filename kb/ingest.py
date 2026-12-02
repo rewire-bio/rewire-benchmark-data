@@ -1008,7 +1008,14 @@ def ts_update_layers(object_hashes: list[str], root: Path) -> None:
         raise RuntimeError(f"layers update failed: {proc.stderr.strip() or proc.stdout.strip()}")
 
 
-def ts_extract_source(source_id: str, root: Path, date_str: str) -> tuple[list[dict[str, Any]], int, list[dict[str, Any]]]:
+def ts_extract_source(
+    source_id: str,
+    root: Path,
+    date_str: str,
+    *,
+    obj_sha: str | None = None,
+    copy_kind: str = "unknown",
+) -> tuple[list[dict[str, Any]], int, list[dict[str, Any]]]:
     with tempfile.TemporaryDirectory(prefix="ingest-extract-") as tmp:
         proc = run_tsx([
             "scripts/omics/extract/cli.ts",
@@ -1039,6 +1046,20 @@ def ts_extract_source(source_id: str, root: Path, date_str: str) -> tuple[list[d
                 "reason": sk.get("reason", "skipped"),
                 "detail": f"normaliser={sk.get('normaliser')}",
             })
+        if obj_sha and not tally.get("layers") and not refusals:
+            unsup_path = root / "data" / "omics" / "layers" / "unsupported.jsonl"
+            if unsup_path.is_file():
+                for line in unsup_path.read_text("utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    row = json.loads(line)
+                    if row.get("object_sha256") == obj_sha:
+                        refusals.append({
+                            "copy_kind": copy_kind,
+                            "target": source_id,
+                            "reason": row.get("reason", "unsupported"),
+                            "detail": f"object={obj_sha[:12]}",
+                        })
         return candidates, tables_count, refusals
 
 
@@ -1749,7 +1770,13 @@ def ingest(
             if item["obtained_via"] == "pdf":
                 saw_pdf = True
             if use_ts:
-                cands, tables_count, ext_refusals = ts_extract_source(sid, root, extract_date)
+                cands, tables_count, ext_refusals = ts_extract_source(
+                    sid,
+                    root,
+                    extract_date,
+                    obj_sha=item["artifact_sha256"],
+                    copy_kind=item["obtained_via"],
+                )
             else:
                 cands, tables_count, ext_refusals = py_extract_source(
                     source_id=sid,
