@@ -1,11 +1,14 @@
 """Estimate a leaderboard for each use case from results that were never measured side by side.
 
 Usage: python3 kb/board.py [--db kb/build/kb.sqlite] [--out <file>]
-                           [--manifest public/omics/manifest.json] [--use-case <slug>]
+                           [--manifest public/omics/manifest.json]
+                           [--use-cases <file>] [--use-case <slug>]
 
 Without --manifest the boards go to kb/build/boards.json, for release "unreleased". With it they
 name the release and its date, and go to public/omics/boards/<release_id>.json, which the release
-packages for the website.
+packages for the website. With --use-cases, boards are estimated only from the active direct or
+proxy judgements and served evaluations in that release file; without it, board.py uses its own
+judgement query over the database and prints that it is doing so.
 
 Two papers rarely run the same test on the same models, so their numbers cannot be put in one
 column. What can be compared is the order inside one study: when a study measures two models on
@@ -16,12 +19,15 @@ docs/boards.md describes the output for readers; the rules are stated here.
 How a board is built
 
 1. A comparison group is one study's results on one test: same protocol, data, metric, unit,
-   qualifier, aggregation and scoring conditions. Only results inside a group are compared. A test
-   feeds a use case's board only when the use case's relevance judgement for it is direct or proxy
-   and not withdrawn: a test judged outside_scope is linked for the record, not as evidence.
-   Scoring conditions recorded as a structured value (leaderboard imports) are compared without the
-   keys that name the submission, the system's own configuration or the result's own counts
-   (IGNORED_CONDITION_KEYS); otherwise every submission would fall in a group of its own.
+   qualifier, aggregation and scoring conditions. Only results inside a group are compared. With
+   --use-cases, a test feeds a use case's board only through the evaluations listed on active
+   direct or proxy mappings in that use-cases file (which already excludes withdrawn, draft,
+   outside_scope, unreviewed and concern-withheld judgements, as well as excluded evaluations).
+   Without --use-cases, a test feeds a board when the use case's relevance judgement for it is
+   direct or proxy and not excluded or superseded. Scoring conditions recorded as a structured value
+   (leaderboard imports) are compared without the keys that name the submission, the system's own
+   configuration or the result's own counts (IGNORED_CONDITION_KEYS); otherwise every submission
+   would fall in a group of its own.
 2. In a group a model's value is its best configuration. Results marked disputed, excluded or
    superseded, results copied from another paper, and metrics with no stated direction are left out.
 3. Studies. A result's study can name several studies joined by " + " (its sources belong to more
@@ -106,67 +112,60 @@ IGNORED_CONDITION_KEYS = frozenset({
     "tp", "fp", "fn", "n_called_dup", "n_called_del", "classification", "clashes",
 })
 NOT_A_MODEL, ONE_STUDY, NOT_CONNECTED, TOO_FEW = "not a model record", "one study", "not compared with the main group", "no second model to rank"
-GROUPS = [
-    ("variant", "Variant interpretation", [
-        ["missense-pp3-bp4-calibrated-evidence", "Missense PP3/BP4"],
-        ["brca1-brca2-germline-interpretation", "BRCA1/BRCA2"],
-        ["rare-disease-candidate-ranking", "Rare disease ranking"],
-        ["somatic-small-variant-oncogenicity", "Somatic oncogenicity"],
-        ["egfr-nsclc-actionability-resistance-evidence", "EGFR in NSCLC"],
-        ["unresolved-rare-disease-reanalysis", "Rare disease reanalysis"],
-    ]),
-    ("protein", "Proteins", [
-        ["protein-variant-effect-prediction", "Protein variant effects"],
-        ["protein-variant-stability", "Protein stability"],
-        ["protein-representation-property-prediction", "Protein probing"],
-        ["protein-function-annotation", "Protein function"],
-        ["protein-design-quality", "Protein design"],
-        ["structural-hypotheses-experiments", "Structural hypotheses"],
-        ["de-novo-binder-design", "Binder design"],
-        ["rhodopsin-wavelength-transfer", "Rhodopsin wavelength"],
-        ["rna-structure-prediction", "RNA structure"],
-        ["glycan-property-prediction", "Glycan properties"],
-        ["lead-optimisation-affinity-ranking", "Affinity ranking"],
-        ["hit-discovery-virtual-screening", "Virtual screening"],
-    ]),
-    ("regulatory", "Regulation and splicing", [
-        ["genomic-sequence-element-annotation", "Genomic annotation"],
-        ["regulatory-variant-gene-follow-up", "Regulatory variants"],
-        ["splicing-follow-up", "Splicing follow-up"],
-        ["patient-rna-splicing-validation", "Patient RNA splicing"],
-        ["plant-promoter-reporters", "Plant promoters"],
-        ["utr-translation-baselines", "UTR translation"],
-    ]),
-    ("cells", "Cells", [
-        ["cell-type-annotation-transfer", "Cell type annotation"],
-        ["single-cell-data-integration", "Single-cell integration"],
-        ["genetic-perturbation-response", "Perturbation response"],
-        ["phenotype-perturbation-selection", "Phenotype screens"],
-        ["therapeutic-target-validation", "Target validation"],
-    ]),
-    ("diagnostics", "Sequencing and diagnostics", [
-        ["tumour-dna-somatic-variant-detection", "Somatic variant calling"],
-        ["cnv-detection-characterisation", "CNV detection"],
-        ["tumour-rna-fusion-detection", "RNA fusions"],
-        ["diagnostic-dna-pathogen-identification", "DNA pathogens"],
-        ["diagnostic-rna-pathogen-detection", "RNA pathogens"],
-        ["viral-microbial-sequence-classification", "Viral & microbial"],
-        ["diagnostic-genomics-model-execution", "Running models"],
-        ["plasma-ctdna-fragmentomics", "ctDNA fragments"],
-        ["plasma-ctdna-methylation", "ctDNA methylation"],
-        ["mass-spectrum-molecule-shortlisting", "Mass spectra"],
-    ]),
-]
 
 
-def board_groups(boards):
+def read_use_cases(db):
+    """Use-case ids, slugs, titles and board-group metadata from the database."""
+    out = []
+    for use_case_id, slug, title, extra in db.execute(
+        "SELECT u.id, u.slug, r.name, r.extra FROM use_case u JOIN record r ON r.id = u.id "
+        "WHERE r.status != 'excluded' ORDER BY u.slug"
+    ).fetchall():
+        attrs = json.loads(extra) if extra else {}
+        out.append({
+            "id": use_case_id,
+            "slug": slug,
+            "title": title,
+            "board_group": attrs.get("board_group"),
+            "board_group_label": attrs.get("board_group_label"),
+            "board_group_order": attrs.get("board_group_order"),
+            "board_order": attrs.get("board_order"),
+            "short_label": attrs.get("short_label"),
+        })
+    return out
+
+
+def board_groups(boards, use_cases):
     slugs = {b["use_case"] for b in boards}
+    grouped = collections.defaultdict(list)
+    meta = {}
+    for u in use_cases:
+        slug = u.get("slug")
+        gid, label, short = u.get("board_group"), u.get("board_group_label"), u.get("short_label")
+        if slug not in slugs or not gid or not label or not short:
+            continue
+        order = u.get("board_group_order")
+        if gid not in meta:
+            meta[gid] = (order, label)
+        elif order is not None and (meta[gid][0] is None or order < meta[gid][0]):
+            meta[gid] = (order, meta[gid][1])
+        grouped[gid].append((u.get("board_order"), slug, short))
     groups = []
-    for gid, label, pairs in GROUPS:
-        present = [[slug, short] for slug, short in pairs if slug in slugs]
-        if present:
-            groups.append({"id": gid, "label": label, "use_cases": present})
+    for gid, (group_order, label) in sorted(meta.items(), key=lambda item: (item[1][0] is None, item[1][0] or 0, item[0])):
+        items = sorted(grouped[gid], key=lambda x: (x[0] is None, x[0] or 0, x[1]))
+        groups.append({"id": gid, "label": label, "use_cases": [[slug, short] for _, slug, short in items]})
     return groups
+
+
+def load_served_evaluations(path):
+    """Return ({use_case_id: set of served evaluation_ids}, release_id) from a release's use-cases.json."""
+    with open(path) as handle:
+        artifact = json.load(handle)
+    served = collections.defaultdict(set)
+    for mapping in artifact.get("mappings", []):
+        if mapping.get("lifecycle") == "active" and mapping.get("relevance") in ("direct", "proxy"):
+            served[mapping["use_case_id"]].update(mapping.get("evaluation_ids", []))
+    return dict(served), artifact.get("release_id")
 
 GROUP_QUERY = """
 SELECT o.study_id, o.assessment_id, o.metric, o.unit, o.metric_qualifier, o.aggregation, o.scoring_conditions,
@@ -179,6 +178,16 @@ WHERE l.from_id = ? AND l.relation = 'assessed_by' AND o.value IS NOT NULL AND o
               WHERE s.to_id = l.from_id AND c.field = 'links:assessed_by:' || l.to_id
                 AND c.relevance IN ('direct', 'proxy') AND cr.status NOT IN ('excluded', 'superseded'))
 ORDER BY o.id
+"""
+
+SERVED_QUERY = """
+SELECT o.id, o.study_id, o.assessment_id, o.metric, o.unit, o.metric_qualifier, o.aggregation, o.scoring_conditions,
+       (SELECT group_concat(to_id, ' ') FROM (SELECT to_id FROM link WHERE from_id = o.evaluation_id AND relation = 'data' ORDER BY to_id)) AS data,
+       o.root_id, o.root_name, o.direction, o.value
+FROM observation_v o
+WHERE o.evaluation_id IN ({placeholders})
+  AND o.value IS NOT NULL AND o.direction IN ('higher', 'lower')
+  AND o.status IN ('source_checked', 'reproduced') AND o.origin != 'paper_compilation' AND o.root_id IS NOT NULL
 """
 
 
@@ -196,11 +205,24 @@ def condition_key(conditions):
     return "\x00" + json.dumps({k: v for k, v in value.items() if k not in IGNORED_CONDITION_KEYS}, sort_keys=True)
 
 
-def read_groups(db, use_case_id):
+def read_groups(db, use_case_id, served_evaluations=None):
     """The use case's comparison groups as {(study, test key, direction): {root: best value}}, and the roots' records."""
     groups = collections.defaultdict(dict)
     records = {}
-    for study, assessment, metric, unit, qualifier, aggregation, conditions, data, root, name, direction, value in db.execute(GROUP_QUERY, (use_case_id,)):
+    if served_evaluations is None:
+        rows = db.execute(GROUP_QUERY, (use_case_id,)).fetchall()
+    else:
+        eval_ids = sorted(served_evaluations)
+        if not eval_ids:
+            return {}, {}
+        rows_with_id = []
+        for i in range(0, len(eval_ids), 500):
+            chunk = eval_ids[i:i + 500]
+            query = SERVED_QUERY.format(placeholders=",".join("?" * len(chunk)))
+            rows_with_id.extend(db.execute(query, chunk).fetchall())
+        rows_with_id.sort(key=lambda row: row[0])
+        rows = [row[1:] for row in rows_with_id]
+    for study, assessment, metric, unit, qualifier, aggregation, conditions, data, root, name, direction, value in rows:
         records[root] = {"name": name}
         key = (study, (assessment, metric, unit, qualifier, aggregation, condition_key(conditions), data), direction)
         best = groups[key].get(root)
@@ -468,8 +490,8 @@ def study_sources(db, study_ids):
     return out
 
 
-def board(db, use_case_id, slug, title, release_id, released_at):
-    groups, records = read_groups(db, use_case_id)
+def board(db, use_case_id, slug, title, release_id, released_at, served_evaluations=None):
+    groups, records = read_groups(db, use_case_id, served_evaluations=served_evaluations)
     rows, left_out, counts = rank(groups, records)
     studies = {s for row in rows for s in row["studies"]} | {s for x in left_out for s in x["study_ids"]}
     return {
@@ -485,6 +507,7 @@ def main():
     parser.add_argument("--db", default="kb/build/kb.sqlite")
     parser.add_argument("--out")
     parser.add_argument("--manifest", help="the release's public/omics/manifest.json, for its id and date")
+    parser.add_argument("--use-cases", help="the release's use-cases.json, for served judgements and evaluations")
     parser.add_argument("--use-case")
     args = parser.parse_args()
     if args.use_case and args.manifest:
@@ -494,13 +517,23 @@ def main():
         with open(args.manifest) as handle:
             manifest = json.load(handle)
         release_id, released_at = manifest["release_id"], manifest["released_at"]
+    served = None
+    if args.use_cases:
+        served, uc_release_id = load_served_evaluations(args.use_cases)
+        if args.manifest and uc_release_id and uc_release_id != release_id:
+            parser.error(f"--use-cases is for release {uc_release_id}, not {release_id}")
+    else:
+        print("No --use-cases given; using board.py's own judgement rule.")
     out = args.out or (f"public/omics/boards/{release_id}.json" if args.manifest else "kb/build/boards.json")
     db = sqlite3.connect(args.db)
+    use_cases = read_use_cases(db)
     boards = []
-    for use_case_id, slug, title in db.execute("SELECT u.id, u.slug, r.name FROM use_case u JOIN record r ON r.id = u.id ORDER BY u.slug").fetchall():
+    for u in use_cases:
+        use_case_id, slug, title = u["id"], u["slug"], u["title"]
         if args.use_case and slug != args.use_case:
             continue
-        b = board(db, use_case_id, slug, title, release_id, released_at)
+        uc_evals = None if served is None else served.get(use_case_id, set())
+        b = board(db, use_case_id, slug, title, release_id, released_at, served_evaluations=uc_evals)
         boards.append(b)
         print(f"{slug}: {b['summary']}")
         if args.use_case:
@@ -512,8 +545,9 @@ def main():
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "w") as handle:
         json.dump({"schema_version": SCHEMA_VERSION, "release_id": release_id, "released_at": released_at,
-                   "method": METHOD, "groups": board_groups(boards), "boards": boards}, handle, indent=1, ensure_ascii=False)
+                   "method": METHOD, "groups": board_groups(boards, use_cases), "boards": boards}, handle, indent=1, ensure_ascii=False)
         handle.write("\n")
+    db.close()
 
 
 if __name__ == "__main__":

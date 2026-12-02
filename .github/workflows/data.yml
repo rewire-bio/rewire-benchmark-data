@@ -121,9 +121,17 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run omics:release
       - run: python3 kb/migrate.py --check
       - run: python3 kb/curate.py
-      - run: python3 kb/board.py
+      - run: |
+          release_id=$(node -p "require('./public/omics/manifest.json').release_id")
+          python3 kb/board.py --use-cases "public/omics/releases/$release_id/use-cases.json"
       - name: Duplicate rules against the store
         run: python3 -m unittest discover -s kb/tests
       - name: Find discrepancies from the database

@@ -256,6 +256,30 @@ rb:blinding a owl:DatatypeProperty ;
     schema:domainIncludes rb:Result ;
     schema:rangeIncludes xsd:string .
 
+rb:boardGroup a owl:DatatypeProperty ;
+    rdfs:label "board group"@en ;
+    rdfs:comment "The board_group attribute of use case records."@en ;
+    schema:domainIncludes rb:UseCase ;
+    schema:rangeIncludes xsd:string .
+
+rb:boardGroupLabel a owl:DatatypeProperty ;
+    rdfs:label "board group label"@en ;
+    rdfs:comment "The board_group_label attribute of use case records."@en ;
+    schema:domainIncludes rb:UseCase ;
+    schema:rangeIncludes xsd:string .
+
+rb:boardGroupOrder a owl:DatatypeProperty ;
+    rdfs:label "board group order"@en ;
+    rdfs:comment "The board_group_order attribute of use case records."@en ;
+    schema:domainIncludes rb:UseCase ;
+    schema:rangeIncludes xsd:integer .
+
+rb:boardOrder a owl:DatatypeProperty ;
+    rdfs:label "board order"@en ;
+    rdfs:comment "The board_order attribute of use case records."@en ;
+    schema:domainIncludes rb:UseCase ;
+    schema:rangeIncludes xsd:integer .
+
 rb:bootstrapReplicates a owl:DatatypeProperty ;
     rdfs:label "bootstrap replicates"@en ;
     rdfs:comment "The bootstrap_replicates attribute of protocol records."@en ;
@@ -2166,6 +2190,12 @@ rb:sequenceLengthBp a owl:DatatypeProperty ;
 rb:setting a owl:DatatypeProperty ;
     rdfs:label "setting"@en ;
     rdfs:comment "The setting attribute of use case records."@en ;
+    schema:domainIncludes rb:UseCase ;
+    schema:rangeIncludes xsd:string .
+
+rb:shortLabel a owl:DatatypeProperty ;
+    rdfs:label "short label"@en ;
+    rdfs:comment "The short_label attribute of use case records."@en ;
     schema:domainIncludes rb:UseCase ;
     schema:rangeIncludes xsd:string .
 

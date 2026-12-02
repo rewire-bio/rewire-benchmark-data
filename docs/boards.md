@@ -105,6 +105,8 @@ through its `source_ids`.
 ## Building it locally
 
 `python3 kb/migrate.py && python3 kb/board.py` writes `kb/build/boards.json` for release `unreleased`
-in about 8 seconds. `--use-case <slug>` prints one board. `npm run boards` writes and checks the
-release's file after `npm run omics:release`. The tests are `kb/tests/test_board.py` and
-`tests/boards.test.ts`.
+in about 8 seconds, using its own judgement rule over the store when `--use-cases` is omitted.
+Pass `--use-cases public/omics/releases/<release_id>/use-cases.json` to estimate boards only from
+the judgements and evaluations served by that release. `--use-case <slug>` prints one board.
+`npm run boards` writes and checks the release's file after `npm run omics:release`. The tests are
+`kb/tests/test_board.py` and `tests/boards.test.ts`.
