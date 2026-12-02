@@ -71,6 +71,33 @@ The asserted graph holds every public record, including relevance judgements the
 
 Nothing in this graph is inferred, and no record's status, value or links change. The build fails if `use-cases.json` is missing for a release, is for another release, or names a judgement, evaluation, use case or method the asserted graph does not have. A bundle built before a release is cut (`release_id` `unreleased`) has run receipts only, so the ranking and gap queries return nothing useful on it.
 
+
+### Boards as tables
+
+The release graph also holds each use case's board ([boards.md](boards.md)) as a table in the
+[RDF Data Cube](https://www.w3.org/TR/vocab-data-cube/) vocabulary. `kb/board.py` computes the
+order once, from the database, and the release publishes it as a file. The graph build copies
+that file. It does not rank anything, so the graph and the website cannot disagree.
+
+| Statement | Meaning |
+| --- | --- |
+| `<board> a qb:DataSet, rb:Board` | One board, at `https://benchmarks.rewire.it/board/<slug>` |
+| `<board> rb:boardUseCase <use case>` | The use case it orders models for |
+| `<row> a qb:Observation ; qb:dataSet <board>` | One ranked row |
+| `<row> rb:boardModel <record>` | The record the row stands for; several when records of one model were merged |
+| `<row> rb:boardRow`, `rb:positionLow`, `rb:positionHigh` | Its place in the table, and the range of positions it holds when one study is left out |
+| `<row> rb:strength`, `rb:strengthLow`, `rb:strengthHigh` | Its strength from 0 to 1 and the same range |
+| `<row> rb:boardSource <source>` | Each source of a study the model was compared in |
+
+`rb:boardStructure` in `data/ontology/rb.ttl` declares the columns. Two named queries read the
+tables: `board_for_use_case` returns a use case's rows in the page's order, and `boards_for_model`
+returns every board that ranks a model. For example, on release 2026-12-01-c49b46a36945
+`boards_for_model` for `id:discovery-model-alphafold-3` returns three rows: first of 3 on
+structural hypotheses, first or second of 2 on RNA structure, second of 2 on virtual screening.
+
+Models left without a row are counted on the board (`rb:unrankedCount`) and not listed. The
+comparisons inside each study that the order is estimated from are not in the graph as tables yet.
+
 ## Named queries for ranking, gaps, recipes, model results and provenance
 
 `scripts/kg/product_queries.py` adds five named queries to the manifest. They answer the main product questions without hand-written SPARQL.

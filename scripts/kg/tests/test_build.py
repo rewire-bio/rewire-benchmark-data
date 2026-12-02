@@ -918,7 +918,8 @@ class DiscrepancyTest(unittest.TestCase):
         names = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
         self.assertEqual({q["name"] for q in build.NAMED_QUERIES},
                          {"open_discrepancies", "discrepancies_for_system", "discrepancy_history",
-                          "contested_results_for_use_case", "rank_for_use_case", "gaps", "recipe_for",
+                          "contested_results_for_use_case", "board_for_use_case", "boards_for_model",
+                          "rank_for_use_case", "gaps", "recipe_for",
                           "results_for_model", "provenance"})
         for query in build.NAMED_QUERIES:
             self.assertLessEqual(set(query), {"name", "title", "sparql", "description", "params"}, query["name"])

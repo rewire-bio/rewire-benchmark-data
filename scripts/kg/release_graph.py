@@ -17,6 +17,20 @@ evidence:
   <record>    rb:runReceipt                <source>       the source of a run receipt on an executed,
                                                            full-protocol run-recipe instruction of the record
 
+The release's boards (kb/board.py, docs/boards.md) are copied in the same way, as tables in the
+RDF Data Cube vocabulary. A board is a qb:DataSet and each ranked row a qb:Observation:
+
+  <board>     rb:boardUseCase              <use case>     the use case the board orders models for
+  <row>       qb:dataSet                   <board>
+  <row>       rb:boardModel                <model>        each record the row stands for
+  <row>       rb:boardRow                                 the row's place in the table, 1 first
+  <row>       rb:positionLow, rb:positionHigh             the range of positions the row holds
+  <row>       rb:strength, rb:strengthLow, rb:strengthHigh
+  <row>       rb:boardSource               <source>       each source of a study the row was compared in
+
+The order is computed once, by kb/board.py from the database. Nothing here ranks anything: the
+graph carries the rows the website shows.
+
 Nothing here is inferred and no record's status, value or links are changed. A bundle built
 without a release (release_id "unreleased") has run receipts only.
 """
@@ -24,9 +38,10 @@ without a release (release_id "unreleased") has run receipts only.
 from __future__ import annotations
 
 import json
+from urllib.parse import quote
 
 import rdflib
-from rdflib import RDF, URIRef
+from rdflib import RDF, RDFS, XSD, Literal, URIRef
 
 RB = rdflib.Namespace("https://benchmarks.rewire.it/vocab#")
 ID = "https://benchmarks.rewire.it/id/"
@@ -36,6 +51,13 @@ ANCHOR_PREDICATES = {
     "experimental_ceiling": RB.servedExperimentalCeiling,
 }
 PREDICATES = {RB.servedEvaluation, RB.servedBaseline, *ANCHOR_PREDICATES.values(), RB.runReceipt}
+QB = rdflib.Namespace("http://purl.org/linked-data/cube#")
+BOARD = "https://benchmarks.rewire.it/board/"
+BOARD_PREDICATES = {
+    RB.boardUseCase, RB.boardModel, RB.boardSource, RB.boardMethod, RB.boardSummary, RB.boardBasis, RB.boardRow,
+    RB.positionLow, RB.positionHigh, RB.strength, RB.strengthLow, RB.strengthHigh,
+    RB.comparisonCount, RB.opponentCount, RB.studyCount, RB.comparisonGroupCount, RB.unrankedCount,
+}
 
 
 class ReleaseGraphError(Exception):
@@ -115,14 +137,92 @@ def served(asserted: rdflib.Graph, artifact: dict, release_id: str) -> set[tuple
     return triples
 
 
-def release_triples(asserted: rdflib.Graph, artifact: dict | None, release_id: str) -> tuple[set[tuple], dict]:
+def integer(value) -> Literal:
+    return Literal(int(value), datatype=XSD.integer)
+
+
+def decimal(value) -> Literal:
+    # The number as the boards file prints it, so 0.895 does not become 0.89500000000000002.
+    return Literal(repr(float(value)) if isinstance(value, float) else str(value), datatype=XSD.decimal)
+
+
+def boards(asserted: rdflib.Graph, boards_file: dict, release_id: str) -> tuple[set[tuple], dict]:
+    """The release's boards as Data Cube tables. Fails if the file is for another release, if a
+    row is malformed, or if a board's use case is not in the asserted graph. A row's record or
+    source that the asserted graph does not have (a record that is not public) is left unlinked
+    and counted."""
+    if boards_file.get("release_id") != release_id:
+        raise ReleaseGraphError(f"the boards file is for release {boards_file.get('release_id')}, not {release_id}")
+    triples: set[tuple] = set()
+    problems: list[str] = []
+    counts = {"boards": 0, "board_rows": 0, "board_rows_without_a_record": 0, "board_sources_not_in_graph": 0}
+    for board in boards_file.get("boards", []):
+        slug = board["use_case"]
+        use_case = URIRef(ID + board["use_case_id"])
+        if (use_case, RDF.type, RB.UseCase) not in asserted:
+            problems.append(f"board {slug}: use case {board['use_case_id']} is not in the asserted graph")
+            continue
+        node = URIRef(BOARD + quote(slug, safe=""))
+        counts["boards"] += 1
+        triples |= {
+            (node, RDF.type, QB.DataSet), (node, RDF.type, RB.Board), (node, QB.structure, RB.boardStructure),
+            (node, RDFS.label, Literal(board["title"])), (node, RB.boardUseCase, use_case),
+            (node, RB.boardMethod, Literal(board["method"])), (node, RB.boardSummary, Literal(board["summary"])),
+            (node, RB.studyCount, integer(board["counts"]["studies"])),
+            (node, RB.comparisonGroupCount, integer(board["counts"]["groups"])),
+            (node, RB.unrankedCount, integer(len(board.get("not_ranked", [])))),
+        }
+        studies = board.get("studies", {})
+        seen: set[str] = set()
+        for number, row in enumerate(board.get("rows", []), start=1):
+            low, high = row["positions"]
+            strength_low, strength_high = row["interval"]
+            if row["model_id"] in seen:
+                problems.append(f"board {slug}: {row['model_id']} has two rows")
+            seen.add(row["model_id"])
+            if not 1 <= low <= high <= len(board["rows"]):
+                problems.append(f"board {slug}: {row['model_id']} holds positions {low} to {high} of {len(board['rows'])}")
+            observation = URIRef(f"{node}/{quote(row['model_id'], safe='')}")
+            counts["board_rows"] += 1
+            triples |= {
+                (observation, RDF.type, QB.Observation), (observation, QB.dataSet, node),
+                (observation, RDFS.label, Literal(row["name"])), (observation, RB.boardUseCase, use_case),
+                (observation, RB.boardRow, integer(number)), (observation, RB.positionLow, integer(low)), (observation, RB.positionHigh, integer(high)),
+                (observation, RB.strength, decimal(row["strength"])),
+                (observation, RB.strengthLow, decimal(strength_low)), (observation, RB.strengthHigh, decimal(strength_high)),
+                (observation, RB.comparisonCount, integer(row["comparisons"])),
+                (observation, RB.opponentCount, integer(row["opponents"])),
+                (observation, RB.studyCount, integer(len(row["studies"]))),
+                (observation, RB.boardBasis, Literal(row["basis"])),
+            }
+            records = [URIRef(ID + r) for r in row["record_ids"] if (URIRef(ID + r), RDF.type, None) in asserted]
+            if not records:
+                counts["board_rows_without_a_record"] += 1
+            triples |= {(observation, RB.boardModel, record) for record in records}
+            for study in row["studies"]:
+                for source_id in studies.get(study, {}).get("source_ids", []):
+                    source = URIRef(ID + source_id)
+                    if (source, RDF.type, RB.Source) in asserted:
+                        triples.add((observation, RB.boardSource, source))
+                    else:
+                        counts["board_sources_not_in_graph"] += 1
+    if problems:
+        raise ReleaseGraphError("the boards file does not match the asserted graph:\n  " + "\n  ".join(problems[:20]))
+    return triples, counts
+
+
+def release_triples(asserted: rdflib.Graph, artifact: dict | None, release_id: str,
+                    boards_file: dict | None = None) -> tuple[set[tuple], dict]:
     """The release graph and its counts. `artifact` is the release's use-cases.json, or None for a
-    bundle built without a release."""
+    bundle built without a release. `boards_file` is the release's boards file, or None when the
+    release has none."""
     receipts = run_receipts(asserted)
     use_cases = served(asserted, artifact, release_id) if artifact is not None else set()
+    board_triples, board_counts = boards(asserted, boards_file, release_id) if boards_file is not None else (set(), {})
     evaluations = {(s, o) for s, p, o in use_cases if p == RB.servedEvaluation}
     anchor_predicates = set(ANCHOR_PREDICATES.values())
-    return receipts | use_cases, {
+    return receipts | use_cases | board_triples, {
+        **board_counts,
         "use_cases": artifact is not None,
         "served_judgements": len({s for s, _ in evaluations}),
         "served_evaluations": len(evaluations),

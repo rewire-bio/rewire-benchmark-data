@@ -10,7 +10,8 @@ vocabulary (data/ontology/rb.ttl) and the pinned external vocabularies
   discrepancies.json  the same discrepancies as JSON, for the website; not part of the bundle
   release.nq       what the release serves (scripts/kg/release_graph.py): the evaluations behind
                    each active relevance judgement, baseline methods and run receipts, in the
-                   release named graph. Read from the release's use-cases.json
+                   release named graph. Read from the release's use-cases.json. Also the
+                   release's boards as Data Cube tables, when public/omics/boards/<id>.json exists
   ontology/        the vocabulary files the server loads into the ontology graph
   manifest.json    bundle format 1.0 (see rewire-bio/rdf-kg-mcp docs/bundle-format.md)
 
@@ -498,7 +499,15 @@ def load_use_cases(release_id: str, path: Path | None) -> dict | None:
     return json.loads(path.read_text("utf-8"))
 
 
-def build(kg_dir: Path, use_cases: Path | None = None) -> dict:
+def load_boards(release_id: str, path: Path | None) -> dict | None:
+    """The release's boards file (kb/board.py). Releases before boards have none, and so does a
+    bundle built before a release is cut, so a missing file is not an error."""
+    if path is None:
+        path = ROOT / "public" / "omics" / "boards" / f"{release_id}.json"
+    return json.loads(path.read_text("utf-8")) if path.exists() else None
+
+
+def build(kg_dir: Path, use_cases: Path | None = None, boards: Path | None = None) -> dict:
     started = time.monotonic()
     manifest_path = kg_dir / "manifest.json"
     exported = json.loads(manifest_path.read_text("utf-8"))
@@ -537,12 +546,14 @@ def build(kg_dir: Path, use_cases: Path | None = None) -> dict:
 
     try:
         release, release_counts = release_graph.release_triples(
-            asserted, load_use_cases(exported["release_id"], use_cases), exported["release_id"])
+            asserted, load_use_cases(exported["release_id"], use_cases), exported["release_id"],
+            load_boards(exported["release_id"], boards))
     except release_graph.ReleaseGraphError as error:
         raise BuildError(str(error)) from error
     print(f"Release graph: {release_counts['served_evaluations']} served evaluations of "
           f"{release_counts['served_judgements']} judgements, {release_counts['served_baselines']} baseline methods, "
-          f"{release_counts['served_anchors']} protocol anchors, {release_counts['run_receipts']} run receipts", file=sys.stderr)
+          f"{release_counts['served_anchors']} protocol anchors, {release_counts['run_receipts']} run receipts, "
+          f"{release_counts.get('board_rows', 0)} rows of {release_counts.get('boards', 0)} boards", file=sys.stderr)
 
     (kg_dir / "inferred.nq").write_text(nquads(inferred, GRAPHS["inferred"]), "utf-8")
     (kg_dir / "release.nq").write_text(nquads(release, GRAPHS["release"]), "utf-8")
@@ -592,7 +603,11 @@ def build(kg_dir: Path, use_cases: Path | None = None) -> dict:
             "(rb:servedBaseline), each protocol's reviewed floor, conventional baseline and ceiling anchors "
             "(rb:servedNullBaseline, rb:servedConventionalBaseline, rb:servedExperimentalCeiling), and the sources of "
             "run receipts on executed full-protocol run recipes (rb:runReceipt). A judgement in the asserted graph "
-            "with no served evaluation is withheld.",
+            "with no served evaluation is withheld. Also the release's boards as RDF Data Cube tables: a board is a "
+            "qb:DataSet about one use case (rb:boardUseCase) and each ranked row a qb:Observation with its model "
+            "(rb:boardModel), its range of positions (rb:positionLow, rb:positionHigh), its strength and the sources "
+            "of the studies it was compared in (rb:boardSource). The order is copied from the boards file the "
+            "website reads, not computed in the graph.",
         },
         "files": dict(sorted(files.items())),
         "prefixes": {
@@ -671,6 +686,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--kg-dir", default=str(ROOT / "public" / "kg"))
     parser.add_argument("--use-cases", help="the release's use-cases.json (default public/omics/releases/<id>/use-cases.json)")
+    parser.add_argument("--boards", help="the release's boards file (default public/omics/boards/<id>.json, if there)")
     parser.add_argument("--shapes-only", action="store_true", help="SHACL on the asserted graph, no inference")
     parser.add_argument("--context", help="with --shapes-only: file of record IRIs present only as link targets")
     parser.add_argument("--shard", help="with --shapes-only, check only group I of N targeted shapes (I/N)")
@@ -693,7 +709,7 @@ def main() -> None:
                 file=sys.stderr,
             )
             return
-        build(Path(args.kg_dir), Path(args.use_cases) if args.use_cases else None)
+        build(Path(args.kg_dir), Path(args.use_cases) if args.use_cases else None, Path(args.boards) if args.boards else None)
     except BuildError as error:
         print(f"Knowledge-graph build failed: {error}", file=sys.stderr)
         sys.exit(1)
