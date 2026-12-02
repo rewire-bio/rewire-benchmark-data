@@ -21,15 +21,14 @@ import re
 import sqlite3
 import sys
 import time
-import unicodedata
 from collections import defaultdict
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
 KB_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(KB_DIR))
+from collation import collator_key_numeric, locale_key_simple  # noqa: E402
 from discrepancies import js_string  # noqa: E402
 from migrate import COLUMNS, TABLE_OF  # noqa: E402
 from queries import public_ids  # noqa: E402
@@ -73,10 +72,6 @@ EVIDENCE_COLUMNS = [
     "extraction_artifact_url", "extraction_artifact_sha256",
 ]
 EVIDENCE_STORED = [c for c in EVIDENCE_COLUMNS if c not in EVIDENCE_DERIVED_FIELDS]
-
-# Ordering for Intl.Collator("en", { numeric: true }) punctuation/symbol primary weights.
-_PUNCT_ORDER = " _-‐‑–—,;:!?.。·'’\"()[]{}@*/\\&#%†‡′`^→↑↓∆+×<=>|~−∗≤≥⋆$"
-_PUNCT_RANK = {c: i for i, c in enumerate(_PUNCT_ORDER)}
 
 _MISSING_TEXT_RE = re.compile(r"^(unknown|unreported|unextracted|unavailable|not[ _](reported|applicable|yet_extracted).*)$")
 _ADMIN_FIELD_RE = re.compile(
@@ -193,75 +188,6 @@ def _b64url(text: str) -> str:
 
 def encode_uri_component(s: str) -> str:
     return quote(s, safe="-_.!~*'()")
-
-
-@lru_cache(maxsize=200_000)
-def _char_uca(ch: str) -> tuple[tuple[int, int], tuple[int, int]]:
-    cat = unicodedata.category(ch)
-    if ch in _PUNCT_RANK:
-        return (1, _PUNCT_RANK[ch]), (0, ord(ch))
-    if cat[0] in ("Z", "P", "S"):
-        return (1, len(_PUNCT_RANK) + ord(ch)), (0, ord(ch))
-    lower = ch.lower()
-    group = 3 if "a" <= lower <= "z" else 4
-    return (group, ord(lower)), (0 if ch.islower() else 1, ord(ch))
-
-
-@lru_cache(maxsize=100_000)
-def locale_key_simple(s: str) -> tuple:
-    """Match Intl.Collator('en') without numeric collation (localeCompare)."""
-    norm = unicodedata.normalize("NFKD", s)
-    primary: list[tuple[int, int]] = []
-    secondary: list[tuple[int, ...]] = []
-    tertiary: list[tuple[int, int]] = []
-    for ch in norm:
-        if unicodedata.combining(ch):
-            if secondary:
-                secondary[-1] = secondary[-1] + (ord(ch),)
-            continue
-        if "0" <= ch <= "9":
-            primary.append((2, int(ch)))
-            secondary.append(())
-            tertiary.append((0, ord(ch)))
-            continue
-        p, t = _char_uca(ch)
-        primary.append(p)
-        secondary.append(())
-        tertiary.append(t)
-    return (primary, secondary, tertiary)
-
-
-@lru_cache(maxsize=100_000)
-def collator_key_numeric(s: str) -> tuple:
-    """Match new Intl.Collator('en', { numeric: true })."""
-    norm = unicodedata.normalize("NFKD", s)
-    primary: list[tuple[int, int]] = []
-    secondary: list[tuple[int, ...]] = []
-    tertiary: list[tuple[int, int]] = []
-    i = 0
-    n = len(norm)
-    while i < n:
-        ch = norm[i]
-        if unicodedata.combining(ch):
-            if secondary:
-                secondary[-1] = secondary[-1] + (ord(ch),)
-            i += 1
-            continue
-        if "0" <= ch <= "9":
-            j = i
-            while j < n and "0" <= norm[j] <= "9":
-                j += 1
-            primary.append((2, int(norm[i:j])))
-            secondary.append(())
-            tertiary.append((0, -(j - i)))
-            i = j
-            continue
-        i += 1
-        p, t = _char_uca(ch)
-        primary.append(p)
-        secondary.append(())
-        tertiary.append(t)
-    return (primary, secondary, tertiary)
 
 
 def record_reference(rec: dict[str, Any]) -> dict[str, Any]:
@@ -1166,7 +1092,8 @@ def build_evidence_and_summary(
         "facts": len(facts),
         "facts_by_status": facts_by_status,
     }
-    sorted_sources = {k: evidence_sources[k] for k in sorted(evidence_sources, key=_utf16_key)}
+    # sqlite.ts sorts these with localeCompare.
+    sorted_sources = {k: evidence_sources[k] for k in sorted(evidence_sources, key=locale_key_simple)}
     return packed_rows_out, sorted_sources, summary
 
 
@@ -1211,15 +1138,18 @@ def build_source_records(engine: CatalogueEngine) -> list[tuple[str, str, int, i
         attrs = rec["attributes"]
         metric = str(attrs.get("metric") if attrs.get("metric") is not None else "")
         qual = str(attrs.get("metric_qualifier") if attrs.get("metric_qualifier") is not None else "")
-        return (collator_key_numeric(ev_name), ev_id, collator_key_numeric(metric), collator_key_numeric(qual), rec["id"])
+        return (
+            collator_key_numeric(ev_name), locale_key_simple(ev_id), collator_key_numeric(metric),
+            collator_key_numeric(qual), locale_key_simple(rec["id"]),
+        )
 
     def name_key(rec: dict[str, Any]) -> tuple:
-        return (collator_key_numeric(rec["name"]), rec["id"])
+        return (collator_key_numeric(rec["name"]), locale_key_simple(rec["id"]))
 
     out: list[tuple[str, str, int, int, bytes]] = []
     for sid in sorted(citing.keys(), key=_utf16_key):
         items = citing[sid]
-        kinds = sorted({r["kind"] for r in items}, key=lambda k: (ENTITY_KIND_RANK.get(k, len(ENTITY_KINDS)), k))
+        kinds = sorted({r["kind"] for r in items}, key=lambda k: (ENTITY_KIND_RANK.get(k, len(ENTITY_KINDS)), locale_key_simple(k)))
         for pos, kind in enumerate(kinds):
             group = [r for r in items if r["kind"] == kind]
             group.sort(key=result_key if kind == "result" else name_key)
@@ -2104,7 +2034,8 @@ def _fallback_readiness(records: list[dict[str, Any]], by_id: dict[str, dict[str
 
 
 def generator_sha256() -> str:
-    files = [KB_DIR / "serving.py", KB_DIR / "migrate.py", KB_DIR / "queries.py", KB_DIR / "discrepancies.py"]
+    files = [KB_DIR / "serving.py", KB_DIR / "migrate.py", KB_DIR / "queries.py", KB_DIR / "discrepancies.py",
+             KB_DIR / "collation.py", KB_DIR / "collation_han.txt"]
     joined = "\n".join(p.read_text("utf-8") for p in files)
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()
 
