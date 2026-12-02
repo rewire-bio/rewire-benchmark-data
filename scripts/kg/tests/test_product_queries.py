@@ -565,6 +565,9 @@ class BoardsInTheGraphTest(unittest.TestCase):
         qb = release_graph.QB
         [board] = fixture.release.subjects(RDF.type, qb.DataSet)
         self.assertIn((board, RB.boardUseCase, ID["use-case"]), fixture.release)
+        # No label on a board or a row: the server indexes every labelled node for search.
+        self.assertEqual(list(fixture.release.subject_objects(RDFS.label)), [])
+        self.assertEqual(sorted(int(n) for n in fixture.release.objects(None, RB.boardRow)), [1, 2])
         self.assertIn((board, qb.structure, RB.boardStructure), fixture.release)
         self.assertEqual(len(list(fixture.release.subjects(qb.dataSet, board))), 2)
         self.assertEqual(self.counts, {"boards": 1, "board_rows": 2, "board_rows_without_a_record": 0,
@@ -603,6 +606,10 @@ class BoardsInTheGraphTest(unittest.TestCase):
         broken = self.boards_file()
         broken["boards"][0]["rows"][1]["positions"] = [2, 3]
         with self.assertRaisesRegex(release_graph.ReleaseGraphError, "holds positions 2 to 3 of 2"):
+            release_graph.boards(asserted, broken, self.RELEASE)
+        broken = self.boards_file()
+        del broken["boards"][0]["studies"]["other"]
+        with self.assertRaisesRegex(release_graph.ReleaseGraphError, "names study other, which the board does not list"):
             release_graph.boards(asserted, broken, self.RELEASE)
         broken = self.boards_file()
         broken["boards"][0]["rows"][1]["model_id"] = "model-a"

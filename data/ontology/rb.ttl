@@ -433,18 +433,19 @@ rb:Board a owl:Class ; rdfs:label "board" ;
     rdfs:comment "The order of models for one use case, estimated from comparisons inside each study. Also a qb:DataSet." .
 rb:boardStructure a qb:DataStructureDefinition ; rdfs:label "board structure" ;
     rdfs:comment "The columns of a board: one row per use case and model, with its range of positions and its strength." ;
-    qb:component [ qb:dimension rb:boardUseCase ], [ qb:dimension rb:boardModel ],
+    qb:component [ qb:dimension rb:boardUseCase ; qb:componentAttachment qb:DataSet ], [ qb:dimension rb:boardRow ],
+        [ qb:attribute rb:boardModel ], [ qb:attribute rb:boardName ],
         [ qb:measure rb:positionLow ], [ qb:measure rb:positionHigh ], [ qb:measure rb:strength ],
         [ qb:attribute rb:strengthLow ], [ qb:attribute rb:strengthHigh ], [ qb:attribute rb:comparisonCount ],
         [ qb:attribute rb:opponentCount ], [ qb:attribute rb:studyCount ], [ qb:attribute rb:boardBasis ],
-        [ qb:attribute rb:boardSource ], [ qb:attribute rb:boardRow ] .
+        [ qb:attribute rb:boardSource ] .
 rb:boardUseCase a owl:ObjectProperty, qb:DimensionProperty ; rdfs:label "board use case" ;
-    rdfs:comment "Board, or a row of one, to the use case it orders models for." .
-rb:boardModel a owl:ObjectProperty, qb:DimensionProperty ; rdfs:label "board model" ;
+    rdfs:comment "Board to the use case it orders models for. Stated once, on the board, for all its rows." .
+rb:boardModel a owl:ObjectProperty, qb:AttributeProperty ; rdfs:label "board model" ;
     rdfs:comment "Board row to a record it stands for. A row has several when records of the same model were merged." .
 rb:boardSource a owl:ObjectProperty, qb:AttributeProperty ; rdfs:label "board source" ;
     rdfs:comment "Board row to a source of a study the model was compared in." .
-rb:boardRow a owl:DatatypeProperty, qb:AttributeProperty ; rdfs:label "board row" ;
+rb:boardRow a owl:DatatypeProperty, qb:DimensionProperty ; rdfs:label "board row" ;
     rdfs:comment "The row's place in the board as the release orders it, 1 first. Rows with equal strength keep the release's order." .
 rb:positionLow a owl:DatatypeProperty, qb:MeasureProperty ; rdfs:label "position, low" ;
     rdfs:comment "The best position the row holds when the order is refitted leaving one study out. 1 is first." .
@@ -461,7 +462,11 @@ rb:comparisonCount a owl:DatatypeProperty, qb:AttributeProperty ; rdfs:label "co
 rb:opponentCount a owl:DatatypeProperty, qb:AttributeProperty ; rdfs:label "opponent count" ;
     rdfs:comment "How many other models the row was compared with." .
 rb:studyCount a owl:DatatypeProperty, qb:AttributeProperty ; rdfs:label "study count" ;
-    rdfs:comment "On a row, how many studies compared the model. On a board, how many studies it draws on." .
+    rdfs:comment "How many studies compared the row's model." .
+rb:boardStudyCount a owl:DatatypeProperty ; rdfs:label "board study count" ;
+    rdfs:comment "How many studies the board draws on." .
+rb:boardName a owl:DatatypeProperty, qb:AttributeProperty ; rdfs:label "board name" ;
+    rdfs:comment "On a board, the use case's title. On a row, the model's name as the board shows it. Kept apart from rdfs:label so that boards and rows are not found as if they were records." .
 rb:comparisonGroupCount a owl:DatatypeProperty ; rdfs:label "comparison group count" ;
     rdfs:comment "How many groups of results that can be compared with each other the board draws on." .
 rb:unrankedCount a owl:DatatypeProperty ; rdfs:label "unranked count" ;

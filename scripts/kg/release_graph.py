@@ -21,6 +21,9 @@ The release's boards (kb/board.py, docs/boards.md) are copied in the same way, a
 RDF Data Cube vocabulary. A board is a qb:DataSet and each ranked row a qb:Observation:
 
   <board>     rb:boardUseCase              <use case>     the use case the board orders models for
+  <board>, <row> rb:boardName                             the use case's title, the model's name. Not
+                                                           rdfs:label: a label would put boards and rows
+                                                           in the search index beside the records
   <row>       qb:dataSet                   <board>
   <row>       rb:boardModel                <model>        each record the row stands for
   <row>       rb:boardRow                                 the row's place in the table, 1 first
@@ -41,7 +44,7 @@ import json
 from urllib.parse import quote
 
 import rdflib
-from rdflib import RDF, RDFS, XSD, Literal, URIRef
+from rdflib import RDF, XSD, Literal, URIRef
 
 RB = rdflib.Namespace("https://benchmarks.rewire.it/vocab#")
 ID = "https://benchmarks.rewire.it/id/"
@@ -55,6 +58,7 @@ QB = rdflib.Namespace("http://purl.org/linked-data/cube#")
 BOARD = "https://benchmarks.rewire.it/board/"
 BOARD_PREDICATES = {
     RB.boardUseCase, RB.boardModel, RB.boardSource, RB.boardMethod, RB.boardSummary, RB.boardBasis, RB.boardRow,
+    RB.boardName, RB.boardStudyCount,
     RB.positionLow, RB.positionHigh, RB.strength, RB.strengthLow, RB.strengthHigh,
     RB.comparisonCount, RB.opponentCount, RB.studyCount, RB.comparisonGroupCount, RB.unrankedCount,
 }
@@ -143,7 +147,7 @@ def integer(value) -> Literal:
 
 def decimal(value) -> Literal:
     # The number as the boards file prints it, so 0.895 does not become 0.89500000000000002.
-    return Literal(repr(float(value)) if isinstance(value, float) else str(value), datatype=XSD.decimal)
+    return Literal(format(value, "f") if isinstance(value, float) and "e" in repr(value) else str(value), datatype=XSD.decimal)
 
 
 def boards(asserted: rdflib.Graph, boards_file: dict, release_id: str) -> tuple[set[tuple], dict]:
@@ -166,9 +170,9 @@ def boards(asserted: rdflib.Graph, boards_file: dict, release_id: str) -> tuple[
         counts["boards"] += 1
         triples |= {
             (node, RDF.type, QB.DataSet), (node, RDF.type, RB.Board), (node, QB.structure, RB.boardStructure),
-            (node, RDFS.label, Literal(board["title"])), (node, RB.boardUseCase, use_case),
+            (node, RB.boardName, Literal(board["title"])), (node, RB.boardUseCase, use_case),
             (node, RB.boardMethod, Literal(board["method"])), (node, RB.boardSummary, Literal(board["summary"])),
-            (node, RB.studyCount, integer(board["counts"]["studies"])),
+            (node, RB.boardStudyCount, integer(board["counts"]["studies"])),
             (node, RB.comparisonGroupCount, integer(board["counts"]["groups"])),
             (node, RB.unrankedCount, integer(len(board.get("not_ranked", [])))),
         }
@@ -186,7 +190,7 @@ def boards(asserted: rdflib.Graph, boards_file: dict, release_id: str) -> tuple[
             counts["board_rows"] += 1
             triples |= {
                 (observation, RDF.type, QB.Observation), (observation, QB.dataSet, node),
-                (observation, RDFS.label, Literal(row["name"])), (observation, RB.boardUseCase, use_case),
+                (observation, RB.boardName, Literal(row["name"])),
                 (observation, RB.boardRow, integer(number)), (observation, RB.positionLow, integer(low)), (observation, RB.positionHigh, integer(high)),
                 (observation, RB.strength, decimal(row["strength"])),
                 (observation, RB.strengthLow, decimal(strength_low)), (observation, RB.strengthHigh, decimal(strength_high)),
@@ -200,6 +204,8 @@ def boards(asserted: rdflib.Graph, boards_file: dict, release_id: str) -> tuple[
                 counts["board_rows_without_a_record"] += 1
             triples |= {(observation, RB.boardModel, record) for record in records}
             for study in row["studies"]:
+                if study not in studies:
+                    problems.append(f"board {slug}: {row['model_id']} names study {study}, which the board does not list")
                 for source_id in studies.get(study, {}).get("source_ids", []):
                     source = URIRef(ID + source_id)
                     if (source, RDF.type, RB.Source) in asserted:

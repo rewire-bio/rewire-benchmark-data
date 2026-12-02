@@ -411,7 +411,7 @@ SELECT ?number ?row ?name ?positionLow ?positionHigh ?strength ?strengthLow ?str
        (GROUP_CONCAT(DISTINCT STR(?model); separator=" ") AS ?models) WHERE {{
   GRAPH {RELEASE_GRAPH} {{
     ?board a rb:Board ; rb:boardUseCase $use_case .
-    ?row {QB_DATASET} ?board ; rb:boardRow ?number ; rdfs:label ?name ; rb:positionLow ?positionLow ; rb:positionHigh ?positionHigh ;
+    ?row {QB_DATASET} ?board ; rb:boardRow ?number ; rb:boardName ?name ; rb:positionLow ?positionLow ; rb:positionHigh ?positionHigh ;
          rb:strength ?strength ; rb:strengthLow ?strengthLow ; rb:strengthHigh ?strengthHigh ;
          rb:studyCount ?studies ; rb:comparisonCount ?comparisons ; rb:opponentCount ?opponents ; rb:boardBasis ?basis .
     OPTIONAL {{ ?row rb:boardModel ?model }}
@@ -442,7 +442,7 @@ QUERIES = [
         "compared in two or more studies, with the range of positions it holds when one study is left out "
         "(positionLow to positionHigh, 1 is first), its strength from 0 to 1 with the same range, how many "
         "studies, comparisons and opponents it rests on, and whether it rests mostly on one study (basis). "
-        "models is the record or records the row stands for, separated by spaces. The order is the one the "
+        "models is the record or records the row stands for, separated by spaces, and empty when none is public. The order is the one the "
         "release computed from its database (docs/boards.md); the graph copies it. Strength is comparable "
         "inside one board only. No rows means the release orders nothing for the use case: fewer than two "
         "models were compared in two or more studies. For the sources behind a row, read rb:boardSource on it.",
@@ -459,8 +459,8 @@ QUERIES = [
         "description": "One row per board that ranks the model: the use case and its slug, the model's range "
         "of positions there, its strength, how many studies compared it, and rows, the number of models that "
         "board orders, so a position can be read as 2 of 13. Best positions first. No rows means no board "
-        "ranks the record: it was compared in fewer than two studies, or it is a configuration and its model "
-        "is the record to ask about.",
+        "ranks the record: it was compared in fewer than two studies, or it is a configuration whose model "
+        "is the record the row stands for.",
         "sparql": BOARDS_FOR_MODEL,
         "params": [
             {"name": "model", "type": "iri", "required": True,

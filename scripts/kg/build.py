@@ -613,6 +613,7 @@ def build(kg_dir: Path, use_cases: Path | None = None, boards: Path | None = Non
         "prefixes": {
             **mapping["prefixes"],
             "id": ID,
+            "qb": "http://purl.org/linked-data/cube#",
             "skos": "http://www.w3.org/2004/02/skos/core#",
             **{p.stem: f"https://benchmarks.rewire.it/vocab/{p.stem}/" for p in sorted(VOCAB_DIR.glob("*.ttl"))},
         },

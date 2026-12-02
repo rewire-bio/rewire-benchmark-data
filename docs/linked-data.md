@@ -82,25 +82,33 @@ that file. It does not rank anything, so the graph and the website cannot disagr
 | Statement | Meaning |
 | --- | --- |
 | `<board> a qb:DataSet, rb:Board` | One board, at `https://benchmarks.rewire.it/board/<slug>` |
-| `<board> rb:boardUseCase <use case>` | The use case it orders models for |
+| `<board> rb:boardUseCase <use case>` | The use case it orders models for, stated once for all its rows |
+| `<board> rb:boardName`, `<row> rb:boardName` | The use case's title and the model's name. Not `rdfs:label`, so a search for a model finds its record and not a row |
 | `<row> a qb:Observation ; qb:dataSet <board>` | One ranked row |
-| `<row> rb:boardModel <record>` | The record the row stands for; several when records of one model were merged |
-| `<row> rb:boardRow`, `rb:positionLow`, `rb:positionHigh` | Its place in the table, and the range of positions it holds when one study is left out |
+| `<row> rb:boardModel <record>` | The record the row stands for; several when records of one model were merged, none when no record is public |
+| `<row> rb:boardRow` | Its place in the table, 1 first. This is the row's dimension: one value, always there |
+| `<row> rb:positionLow`, `rb:positionHigh` | The range of positions it holds when one study is left out |
 | `<row> rb:strength`, `rb:strengthLow`, `rb:strengthHigh` | Its strength from 0 to 1 and the same range |
 | `<row> rb:boardSource <source>` | Each source of a study the model was compared in |
 
 `rb:boardStructure` in `data/ontology/rb.ttl` declares the columns. Two named queries read the
 tables: `board_for_use_case` returns a use case's rows in the page's order, and `boards_for_model`
-returns every board that ranks a model. For example, on release 2026-12-01-c49b46a36945
+returns every board that ranks a model. For example, on the boards of release 2026-12-01-c49b46a36945
 `boards_for_model` for `id:discovery-model-alphafold-3` returns three rows: first of 3 on
 structural hypotheses, first or second of 2 on RNA structure, second of 2 on virtual screening.
+
+A bundle has the tables only when its release was cut from a commit whose graph build reads the
+boards file. The bundle of 2026-12-01-c49b46a36945 was cut before that and has none.
+
+The tables use the Data Cube terms but do not meet every constraint of the specification: no
+`rb:` property declares a range, a rule of this vocabulary (see the header of `rb.ttl`).
 
 Models left without a row are counted on the board (`rb:unrankedCount`) and not listed. The
 comparisons inside each study that the order is estimated from are not in the graph as tables yet.
 
 ## Named queries for ranking, gaps, recipes, model results and provenance
 
-`scripts/kg/product_queries.py` adds five named queries to the manifest. They answer the main product questions without hand-written SPARQL.
+`scripts/kg/product_queries.py` adds seven named queries to the manifest: the five below and the two board queries above. They answer the main product questions without hand-written SPARQL.
 
 | Query | Parameters | Returns |
 | --- | --- | --- |
