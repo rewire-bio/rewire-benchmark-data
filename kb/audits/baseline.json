@@ -1,21 +1,7 @@
 {
   "schema_version": "1",
   "audits": {
-    "split-studies": [
-      "split-studies-0b8b643f7c0f137a",
-      "split-studies-10bbd35666828d6a",
-      "split-studies-29ee8d080c71360c",
-      "split-studies-31cf0fd852cd1660",
-      "split-studies-6a4df30bed483b26",
-      "split-studies-889613e34a67ac3c",
-      "split-studies-890a724e2ab0e74a",
-      "split-studies-c355d03192ae528b",
-      "split-studies-de41c100ef7f4cef",
-      "split-studies-e14d2fde1431e5fa",
-      "split-studies-e14e0d56ecef7f0d",
-      "split-studies-e875857bde49c679",
-      "split-studies-eda4f0a9ea8acb30"
-    ],
+    "split-studies": [],
     "unparented-configurations": [
       "unparented-configurations-0002e812c9443bb1",
       "unparented-configurations-00224f73555f7bda",
