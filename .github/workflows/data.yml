@@ -192,6 +192,9 @@ jobs:
           scripts/serving/ship.sh select kb "$release"
       - name: Check kb/serving.py's file against the live query engine
         run: npm run serving:parity
+      # No release carries audit files now, so the comparison above leaves the audit tables empty.
+      - name: Compare both builders on a fixture release with audit files
+        run: npx tsx scripts/serving/audit-fixture.ts "$RUNNER_TEMP/audit-fixture"
 
   release:
     runs-on: ubuntu-latest
