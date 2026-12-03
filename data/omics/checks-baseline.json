@@ -18,7 +18,7 @@
     "metric_concepts": 275,
     "unit_concepts": 27
   },
-  "total_findings": 1245,
+  "total_findings": 1246,
   "checks": {
     "C1": {
       "title": "unit for metric",
@@ -96,9 +96,9 @@
     },
     "C15": {
       "title": "Undeclared cross-study table compilation",
-      "findings": 0,
+      "findings": 1,
       "rules": {
-        "undeclared-study-copy": 0
+        "undeclared-study-copy": 1
       },
       "context": {}
     },
