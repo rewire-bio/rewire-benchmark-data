@@ -494,8 +494,9 @@ jobs:
               if r["kind"] == "configuration":
                   rep = str((r.get("attributes") or {}).get("reported_name") or "").lower()
                   tgt = parent_lk["id"] if "linearkmer" in rep else parent_synth["id"]
+                  wrong_tgt = parent_synth["id"] if "linearkmer" in rep else parent_lk["id"]
                   r_g["links"] = [{"relation": "configuration_of", "target_id": tgt}]
-                  r_w["links"] = [{"relation": "configuration_of", "target_id": parent_synth["id"]}]
+                  r_w["links"] = [{"relation": "configuration_of", "target_id": wrong_tgt}]
               grounded.append(r_g)
               wrong_model.append(r_w)
           (prom_out / "combined_add.jsonl").write_text(
@@ -628,15 +629,42 @@ jobs:
             cat "$RUNNER_TEMP/verify-ungrounded.err"
             grep -q "not grounded" "$RUNNER_TEMP/verify-ungrounded.err"
 
-            # 3. Hand-written verdict with no archive bytes locally must fail naming the unavailable archive object.
+            # 3. Hand-written verdict and missing archive bytes must fail naming the unavailable archive object.
             git -C "$SCRATCH_VERIFY" checkout -- data/entities/configurations.jsonl
             rm -rf "$SCRATCH_VERIFY/data/archive"
+            python3 - "$SCRATCH_VERIFY" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          for vp in sorted((Path(sys.argv[1]) / "data/omics/reviews/table-verdicts").rglob("*.json")):
+              doc = json.loads(vp.read_text("utf-8"))
+              doc.setdefault("readers", {}).setdefault("deterministic", {})["digest"] = "0" * 64
+              vp.write_text(json.dumps(doc), encoding="utf-8")
+          PY
             if python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY" 2> "$RUNNER_TEMP/verify-noarchive.err"; then
-              echo "Expected check_pr_public_records.py to fail when archive bytes are missing." >&2
+              echo "Expected check_pr_public_records.py to fail when verdict is hand-written without archive bytes." >&2
               exit 1
             fi
             cat "$RUNNER_TEMP/verify-noarchive.err"
             grep -q "archive object" "$RUNNER_TEMP/verify-noarchive.err"
+            python3 - "$SCRATCH_VERIFY" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          for vp in sorted((Path(sys.argv[1]) / "data/omics/reviews/table-verdicts").rglob("*.json")):
+              doc = json.loads(vp.read_text("utf-8"))
+              doc.setdefault("readers", {}).setdefault("model", {})["id"] = "hand-written"
+              doc["readers"]["model"]["mode"] = "hand-written"
+              vp.write_text(json.dumps(doc), encoding="utf-8")
+          PY
+            if python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY" 2> "$RUNNER_TEMP/verify-handwritten.err"; then
+              echo "Expected check_pr_public_records.py to fail on hand-written verdict mode." >&2
+              exit 1
+            fi
+            cat "$RUNNER_TEMP/verify-handwritten.err"
+            grep -q "'live'" "$RUNNER_TEMP/verify-handwritten.err"
           ) &
           verify_pid=$!
 
