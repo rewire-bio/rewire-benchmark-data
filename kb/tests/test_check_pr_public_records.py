@@ -106,6 +106,19 @@ class CheckPrPublicRecordsTests(unittest.TestCase):
         self.assertFalse(on("http://europepmc.org/a", allow))
         self.assertFalse(on("https://zenodo.org/records/1/files/paper.xml", allow))
         self.assertFalse(on("", allow))
+        for origin in (
+            "https://www.ebi.ac.uk/europepmc/../biostudies/files/x",
+            "https://www.ebi.ac.uk/europepmc/%2e%2e/biostudies/files/x",
+            "https://www.ebi.ac.uk/europepmc/%252e%252e/biostudies/files/x",
+            "https://www.ebi.ac.uk//europepmc/x",
+            "https://europepmc.org:443.evil.example/",
+            "https://europepmc.org:8443/x",
+            "https://europepmc.org@evil.example/x",
+            "https://user:pw@europepmc.org/x",
+        ):
+            self.assertFalse(on(origin, allow), origin)
+        self.assertTrue(on("https://europepmc.org:443/x", allow))
+        self.assertTrue(on("https://EUROPEPMC.ORG./x", allow))
 
     def test_committed_allowlist_has_no_open_upload_hosts(self) -> None:
         entries = {

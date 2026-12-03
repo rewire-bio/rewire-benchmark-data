@@ -70,15 +70,24 @@ def _origin_on_allowlist(origin: str, allowlist: set[str]) -> bool:
     name under the entry (an S3 bucket called "x.pmc-oa-opendata").
     """
     parsed = urllib.parse.urlparse(origin)
-    if parsed.scheme != "https":
+    if parsed.scheme != "https" or parsed.username or parsed.password:
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if port not in (None, 443):
         return False
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return False
+    path = urllib.parse.unquote(parsed.path or "/")
+    if "\\" in path or "%" in path or "/../" in path + "/" or "/./" in path + "/" or "//" in path:
+        return False
     for entry in allowlist:
         entry_host, slash, prefix = entry.partition("/")
         if host == entry_host:
-            if not slash or (parsed.path or "/").startswith("/" + prefix):
+            if not slash or path.startswith("/" + prefix):
                 return True
         elif not slash and host.endswith("." + entry_host) and not entry_host.endswith(SHARED_HOST_SUFFIXES):
             return True
