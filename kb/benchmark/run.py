@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import platform
 import shutil
@@ -326,9 +327,11 @@ def run_benchmark(
     out_dir: Path,
     fetch_release: bool = False,
     resume: bool = False,
+    workers: int = 0,
 ) -> dict[str, Any]:
     t_run_start = time.perf_counter()
     active_stages = stages if stages is not None else list(ALL_STAGES)
+    effective_workers = min(4, os.cpu_count() or 1) if workers <= 0 else workers
     papers = load_selected_papers(papers_path, split=split)
     snapshot = StoreSnapshot.load(root)
     input_hashes = compute_input_hashes(root)
@@ -352,7 +355,7 @@ def run_benchmark(
 
     metrics: dict[str, Any] = {}
     cost_stages: dict[str, Any] = {}
-    cost_section: dict[str, Any] = {"workers": 1, "stages": cost_stages}
+    cost_section: dict[str, Any] = {"workers": effective_workers, "stages": cost_stages}
     stage_status: dict[str, dict[str, Any]] = {}
 
     def build_and_write_scorecard() -> dict[str, Any]:
@@ -460,6 +463,7 @@ def run_benchmark(
                     checkpoint_dir=out_dir,
                     resume=resume,
                     input_hash_base=paper_input_hash_base,
+                    workers=effective_workers,
                 )
                 p_wall = time.perf_counter() - t_p0
                 cost_stages["papers_1_2_3_6_7"] = {
@@ -511,6 +515,7 @@ def run_benchmark(
                         base_db_path=base_db_path,
                         snapshot=snapshot,
                         scratch_dir=scratch_dir,
+                        workers=effective_workers,
                     )
                     s4_wall = time.perf_counter() - t_s4
                     metrics["stage4"] = s4_res["stage4"]
@@ -544,6 +549,7 @@ def run_benchmark(
                         checkpoint_dir=out_dir,
                         resume=resume,
                         input_hash_base=input_hashes,
+                        workers=effective_workers,
                     )
                     s5_wall = time.perf_counter() - t_s5
                     metrics["stage5"] = s5_res["stage5"]
@@ -591,6 +597,7 @@ def main() -> int:
     parser.add_argument("--papers", type=Path, default=PAPERS_PATH, help="Path to papers.jsonl")
     parser.add_argument("--fetch-release", action="store_true", help="Fetch public GitHub Release objects if missing locally")
     parser.add_argument("--resume", action="store_true", help="Skip papers and stages whose saved outputs match input hashes")
+    parser.add_argument("--workers", type=int, default=0, help="Worker processes (0 selects min(4, cpu_count))")
     args = parser.parse_args()
 
     try:
@@ -618,6 +625,7 @@ def main() -> int:
         out_dir=args.out,
         fetch_release=args.fetch_release,
         resume=args.resume,
+        workers=args.workers,
     )
     print(f"Wrote scorecard to {args.out / 'scorecard.json'} (hash={scorecard['scorecard_sha256']})")
     if scorecard.get("failed_stages"):

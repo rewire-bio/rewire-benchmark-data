@@ -450,7 +450,12 @@ def _expand_study_sources_in_db(conn: sqlite3.Connection, seed_sources: set[str]
     return expanded
 
 
-def strip_study_from_sqlite(conn: sqlite3.Connection, study_sources: set[str]) -> set[str]:
+def strip_study_from_sqlite(
+    conn: sqlite3.Connection,
+    study_sources: set[str],
+    *,
+    commit: bool = True,
+) -> set[str]:
     """Delete a study's own evidence records from kb.sqlite while preserving root catalogue records."""
     if not study_sources:
         return set()
@@ -509,8 +514,45 @@ def strip_study_from_sqlite(conn: sqlite3.Connection, study_sources: set[str]) -
                 ("record", "id"),
             ):
                 conn.execute(f"DELETE FROM {table} WHERE {col} IN ({cph})", chunk)
-    conn.commit()
+    if commit:
+        conn.commit()
     return remove_ids
+
+
+class IsolatedSqliteConnectionProxy:
+    """Wrap a SQLite connection so inner commit, rollback, and close do not end a savepoint."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, parameters: Any = ()) -> sqlite3.Cursor:
+        return self._conn.execute(sql, parameters)
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> sqlite3.Cursor:
+        return self._conn.executemany(sql, seq_of_parameters)
+
+    def commit(self) -> None:
+        pass
+
+    def rollback(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+def clone_sqlite_to_memory(db_path: Path) -> sqlite3.Connection:
+    """Load an existing SQLite database file into an isolated in-memory connection."""
+    mem = sqlite3.connect(":memory:")
+    src = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        src.backup(mem)
+    finally:
+        src.close()
+    return mem
 
 
 def _symlink_if_exists(src: Path, dst: Path) -> None:
@@ -524,13 +566,15 @@ def prepare_paper_workspace(
     *,
     root: Path,
     base_db_path: Path,
-    snapshot: StoreSnapshot,
+    snapshot: StoreSnapshot | None = None,
     source_id: str,
     archive_key: str,
     raw_bytes: bytes,
     obj_meta: dict[str, Any],
     work_dir: Path,
     strip_sources: set[str] | None = None,
+    study_sources_override: set[str] | None = None,
+    mem_conn: sqlite3.Connection | None = None,
 ) -> tuple[str, Path, set[str]]:
     """Create an isolated workspace root with store_minus_paper sqlite and materialized paper input."""
     if work_dir.exists():
@@ -555,18 +599,27 @@ def prepare_paper_workspace(
     ):
         (work_dir / rel).mkdir(parents=True, exist_ok=True)
 
-    # Place the isolated SQLite copy outside the symlinked kb directory so we
-    # never write stray files into the repository's kb/build tree.
+    if study_sources_override is not None:
+        study_sources = set(study_sources_override)
+    elif snapshot is not None:
+        study_sources = snapshot.study_companion_sources(strip_sources or {source_id})
+    else:
+        study_sources = set(strip_sources or {source_id})
+
+    # Place the SQLite path outside the symlinked kb directory so we never write
+    # stray files into the repository's kb/build tree. When mem_conn is supplied,
+    # strip inside the caller's savepoint without copying the database file.
     db_path = work_dir / "_db/kb.sqlite"
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(base_db_path, db_path)
-
-    study_sources = snapshot.study_companion_sources(strip_sources or {source_id})
-    conn = sqlite3.connect(db_path)
-    try:
-        removed_ids = strip_study_from_sqlite(conn, study_sources)
-    finally:
-        conn.close()
+    if mem_conn is not None:
+        removed_ids = strip_study_from_sqlite(mem_conn, study_sources, commit=False)
+    else:
+        shutil.copyfile(base_db_path, db_path)
+        conn = sqlite3.connect(db_path)
+        try:
+            removed_ids = strip_study_from_sqlite(conn, study_sources)
+        finally:
+            conn.close()
 
     ext = extension_for_object(obj_meta, raw_bytes)
     rel_target = f"inbox/{source_id}{ext}"

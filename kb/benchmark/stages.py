@@ -1,8 +1,9 @@
 """Benchmark stage evaluators (Stages 1 to 7) for the paper intake pipeline."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import collections
+import concurrent.futures
 import copy
 import json
 import os
@@ -19,10 +20,16 @@ import time
 import tracemalloc
 from typing import Any
 
+BENCH_DIR = Path(__file__).resolve().parent
+if str(BENCH_DIR) not in sys.path:
+    sys.path.insert(0, str(BENCH_DIR))
+
 from common import (
+    IsolatedSqliteConnectionProxy,
     REPO_ROOT,
     StoreSnapshot,
     atomic_write_json,
+    clone_sqlite_to_memory,
     detect_fetch_refused,
     load_archive_index,
     load_work_dir_source_records,
@@ -30,6 +37,7 @@ from common import (
     prepare_paper_workspace,
     read_archive_bytes,
     sha256_canonical,
+    strip_study_from_sqlite,
 )
 from gold import PARENT_RELS, build_stage4_gold, build_stage5_known_findings, is_massspecgym_source
 
@@ -37,12 +45,14 @@ KB_DIR = REPO_ROOT / "kb"
 if str(KB_DIR) not in sys.path:
     sys.path.insert(0, str(KB_DIR))
 
+import audit as kb_audit  # noqa: E402
 import discrepancies as kb_disc  # noqa: E402
 import ground as kb_ground  # noqa: E402
 import grounding_rules as kb_gr  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
 import paper_pipeline as kb_pp  # noqa: E402
 import promote as kb_promote  # noqa: E402
+import queries as kb_queries  # noqa: E402
 import verify as kb_verify  # noqa: E402
 
 BENCHMARK_DATE = "2026-12-03"
@@ -72,26 +82,18 @@ SEEDED_FAULT_DEFS: list[tuple[str, str, tuple[str, ...]]] = [
     ("value_drift_30pct", "a value moved 30 percent from the store value", ("cross-study-value-drift",)),
 ]
 
-TS_CHECKS_RUNNER = r"""
-import fs from "node:fs";
-import path from "node:path";
-import { loadInput } from "./scripts/omics/checks/cli";
-import { ciAndTopkSanity } from "./scripts/omics/checks/ci_and_topk_sanity";
-import { undeclaredCompilation } from "./scripts/omics/checks/undeclared_compilation";
-import { unmarkedControlWinner } from "./scripts/omics/checks/unmarked_control_winner";
-
+TS_CHECKS_RUNNER_BODY = r"""
 const reqPath = process.argv[2];
 const req = JSON.parse(fs.readFileSync(reqPath, "utf8"));
 const base = loadInput(req.root || ".");
-const baseIds = new Set(base.records.map((r) => r.id));
 
 const checks = [ciAndTopkSanity, undeclaredCompilation, unmarkedControlWinner];
-const out = {};
+const out: Record<string, unknown[]> = {};
 
 for (const sc of req.scenarios) {
   const remove = new Set(sc.remove_ids || []);
   const add = sc.add_records || [];
-  const addIds = new Set(add.map((r) => r.id));
+  const addIds = new Set(add.map((r: { id: string }) => r.id));
   const recs = base.records.filter((r) => !remove.has(r.id) && !addIds.has(r.id)).concat(add);
   const input = {
     records: recs,
@@ -110,6 +112,18 @@ for (const sc of req.scenarios) {
 }
 fs.writeFileSync(req.out_path, JSON.stringify(out));
 """
+
+
+def _render_ts_checks_runner(root: Path) -> str:
+    checks_dir = root.resolve() / "scripts/omics/checks"
+    header = "\n".join([
+        'import fs from "node:fs";',
+        f'import {{ loadInput }} from {json.dumps((checks_dir / "cli").as_posix())};',
+        f'import {{ ciAndTopkSanity }} from {json.dumps((checks_dir / "ci_and_topk_sanity").as_posix())};',
+        f'import {{ undeclaredCompilation }} from {json.dumps((checks_dir / "undeclared_compilation").as_posix())};',
+        f'import {{ unmarkedControlWinner }} from {json.dumps((checks_dir / "unmarked_control_winner").as_posix())};',
+    ])
+    return header + "\n" + TS_CHECKS_RUNNER_BODY
 
 
 def _peak_rss_mb() -> float:
@@ -377,54 +391,601 @@ def _dedupe_records_by_id(records: list[dict[str, Any]]) -> list[dict[str, Any]]
     return out
 
 
+class _BaseKnowledgeBaseCache:
+    """Pre-parsed base SQLite rows so workers rebuild KnowledgeBaseIndex per paper in under a second."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.records: dict[str, dict[str, Any]] = {}
+        for rid, kind, name, desc, status, extra_s in conn.execute(
+            "SELECT id, kind, name, description, status, extra FROM record"
+        ).fetchall():
+            self.records[rid] = {
+                "id": rid,
+                "kind": kind,
+                "name": name or "",
+                "description": desc or "",
+                "status": status or "",
+                "extra": json.loads(extra_s) if extra_s else {},
+            }
+
+        self.links_by_from: dict[str, list[dict[str, str]]] = collections.defaultdict(list)
+        for fid, rel, tid in conn.execute(
+            "SELECT from_id, relation, to_id FROM link ORDER BY from_id, position"
+        ).fetchall():
+            self.links_by_from[fid].append({"relation": rel, "target_id": tid})
+
+        self.record_sources: dict[str, set[str]] = collections.defaultdict(set)
+        for rid, sid in conn.execute("SELECT record_id, source_id FROM record_source").fetchall():
+            self.record_sources[rid].add(sid)
+
+        self.source_study: dict[str, str] = {}
+        for sid, st in conn.execute("SELECT source_id, study_id FROM source_study").fetchall():
+            self.source_study[sid] = st
+
+        system_reported_name: dict[str, str] = {}
+        for sid, rep_name in conn.execute("SELECT id, reported_name FROM system").fetchall():
+            if rep_name and not str(rep_name).startswith("\x00"):
+                system_reported_name[sid] = str(rep_name)
+
+        self.base_store_records: dict[str, dict[str, Any]] = {}
+        for rid, rec in self.records.items():
+            attrs = dict(rec["extra"])
+            if rid in system_reported_name and not attrs.get("reported_name"):
+                attrs["reported_name"] = system_reported_name[rid]
+            self.base_store_records[rid] = {
+                "id": rid,
+                "kind": rec["kind"],
+                "name": rec["name"],
+                "description": rec["description"],
+                "status": rec["status"],
+                "source_ids": sorted(self.record_sources.get(rid, ())),
+                "links": list(self.links_by_from.get(rid, ())),
+                "attributes": attrs,
+            }
+
+        self.obs_rows: list[tuple[Any, ...]] = []
+        q = """
+            SELECT o.id, o.metric, o.direction, o.unit, o.value, o.printed_value, o.metric_qualifier,
+                   o.uncertainty, ov.status, ov.study_id, o.evaluation_id, ov.origin, ov.adaptation,
+                   ov.system_id, ov.root_id, ov.root_kind, ov.assessment_id
+            FROM observation o
+            JOIN observation_v ov ON ov.id = o.id
+            ORDER BY o.id
+        """
+        for row in conn.execute(q).fetchall():
+            (
+                oid, metric, direction, unit, val, printed, qual,
+                raw_unc, status, study_id, eval_id, origin, adaptation,
+                sys_id, root_id, _root_kind, _assess_id,
+            ) = row
+            if val is None or not root_id:
+                continue
+            obs_extra = self.records.get(oid, {}).get("extra", {})
+            ci = kb_pp._parse_ci(printed or "", raw_unc if raw_unc is not None else obs_extra.get("uncertainty"))
+            self.obs_rows.append((
+                oid, metric, direction, unit or "", float(val), printed or "", qual or "",
+                status or "", study_id or "", eval_id or "", origin or "", adaptation or "",
+                sys_id or "", root_id, ci,
+            ))
+
+
+def _populate_fast_kb_index(
+    idx: kb_pp.KnowledgeBaseIndex,
+    cache: _BaseKnowledgeBaseCache,
+    conn: sqlite3.Connection,
+    current_study_key: str,
+    removed_ids: set[str],
+) -> None:
+    """Populate a KnowledgeBaseIndex matching kb_pp.KnowledgeBaseIndex(conn, current_study_key)."""
+    idx.conn = conn
+    idx.current_study_key = current_study_key
+    idx.records = {rid: rec for rid, rec in cache.records.items() if rid not in removed_ids}
+
+    idx.links_from = collections.defaultdict(list)
+    idx.aliases = {}
+    links_lost_target: set[str] = set()
+    for fid, lnks in cache.links_by_from.items():
+        if fid in removed_ids:
+            continue
+        if removed_ids and any(l["target_id"] in removed_ids for l in lnks):
+            links_lost_target.add(fid)
+            filtered = [l for l in lnks if l["target_id"] not in removed_ids]
+        else:
+            filtered = lnks
+        if filtered:
+            idx.links_from[fid] = filtered
+            for l in filtered:
+                if l["relation"] == "alias_of":
+                    idx.aliases[fid] = l["target_id"]
+
+    idx.record_sources = collections.defaultdict(set)
+    for rid, sids in cache.record_sources.items():
+        if rid not in removed_ids:
+            idx.record_sources[rid] = set(sids)
+
+    idx.source_study = {sid: st for sid, st in cache.source_study.items() if sid not in removed_ids}
+
+    idx.excluded_eval_ids = set()
+    idx.concerned_target_ids = set()
+    idx.use_cases_by_protocol = collections.defaultdict(list)
+    idx.use_cases_by_target = collections.defaultdict(list)
+    idx.store_records = {}
+    idx.dataset_by_squash = collections.defaultdict(set)
+
+    for rid, rec in idx.records.items():
+        kind = rec["kind"]
+        status = rec["status"]
+        extra = rec["extra"]
+        if kind == "source":
+            for concern in extra.get("evidence_concerns") or []:
+                if isinstance(concern, dict):
+                    for tid in concern.get("applies_to") or []:
+                        idx.concerned_target_ids.add(str(tid))
+        elif kind == "claim" and status not in kb_pp.CONCERN_STATUSES:
+            for ex in extra.get("excluded_evaluations") or []:
+                if isinstance(ex, dict) and ex.get("id"):
+                    idx.excluded_eval_ids.add(str(ex["id"]))
+                elif isinstance(ex, str) and ex:
+                    idx.excluded_eval_ids.add(ex)
+        elif kind == "use_case" and status not in kb_pp.CONCERN_STATUSES:
+            for ex in extra.get("excluded_evaluations") or []:
+                if isinstance(ex, dict) and ex.get("id"):
+                    idx.excluded_eval_ids.add(str(ex["id"]))
+                elif isinstance(ex, str) and ex:
+                    idx.excluded_eval_ids.add(ex)
+            for lnk in idx.links_from.get(rid, []):
+                if lnk["relation"] == "assessed_by":
+                    idx.use_cases_by_protocol[lnk["target_id"]].append(rec)
+                idx.use_cases_by_target[lnk["target_id"]].append(rec)
+
+        if rid in links_lost_target:
+            base_srec = cache.base_store_records[rid]
+            idx.store_records[rid] = {**base_srec, "links": list(idx.links_from.get(rid, ()))}
+        else:
+            idx.store_records[rid] = cache.base_store_records[rid]
+
+    idx.ground_index = kb_ground.build_store_index(idx.store_records)
+
+    for rid, rec in idx.records.items():
+        if rec["kind"] not in ("dataset", "dataset_subset") or rec["status"] in kb_pp.CONCERN_STATUSES:
+            continue
+        canon = idx.canonical(rid)
+        if idx.records.get(canon, {}).get("status") in kb_pp.CONCERN_STATUSES:
+            continue
+        if idx.records.get(canon, {}).get("kind") not in ("dataset", "dataset_subset"):
+            continue
+        for cand in [rec["name"], rec["extra"].get("short_name", "")]:
+            if isinstance(cand, str) and cand.strip():
+                sq = kb_pp.kb_search.squash(cand)
+                if sq:
+                    idx.dataset_by_squash[sq].add(canon)
+
+    idx.eval_data_canon = {}
+    idx.eval_task = {}
+    idx.dataset_tasks = collections.defaultdict(set)
+    idx.protocol_task = {}
+    idx.task_to_use_cases = collections.defaultdict(list)
+    for fid, lnks in idx.links_from.items():
+        rec = idx.records.get(fid)
+        if not rec or rec["status"] in kb_pp.CONCERN_STATUSES:
+            continue
+        if rec["kind"] == "protocol":
+            for l in lnks:
+                if l["relation"] == "evaluates_task":
+                    t_id = idx.canonical(l["target_id"])
+                    idx.protocol_task[fid] = t_id
+                    for uc in idx.use_cases_by_protocol.get(fid, []):
+                        idx.task_to_use_cases[t_id].append(uc)
+                    break
+    for fid, lnks in idx.links_from.items():
+        rec = idx.records.get(fid)
+        if not rec or rec["status"] in kb_pp.CONCERN_STATUSES:
+            continue
+        if rec["kind"] == "evaluation":
+            ds_id = next((l["target_id"] for l in lnks if l["relation"] == "data"), None)
+            pr_id = next((l["target_id"] for l in lnks if l["relation"] == "assessment"), None)
+            task_id = idx.protocol_task.get(pr_id or "", "")
+            if ds_id:
+                ds_canon = idx.resolve_dataset_canonical(ds_id)
+                idx.eval_data_canon[fid] = ds_canon
+                if task_id:
+                    idx.dataset_tasks[ds_canon].add(task_id)
+            if task_id:
+                idx.eval_task[fid] = task_id
+
+    idx.other_obs = []
+    idx.obs_by_study_root_metric = collections.defaultdict(list)
+    idx.other_studies_with_root = collections.defaultdict(set)
+    idx.obs_by_root_dataset_metric = collections.defaultdict(list)
+    idx.obs_by_task_or_dataset = collections.defaultdict(list)
+
+    for (
+        oid, metric, direction, unit, val, printed, qual,
+        status, study_id, eval_id, origin, adaptation,
+        sys_id, root_id, ci,
+    ) in cache.obs_rows:
+        if study_id == current_study_key:
+            continue
+        if oid in removed_ids or eval_id in removed_ids or sys_id in removed_ids or root_id in removed_ids:
+            continue
+        sys_extra = idx.records.get(sys_id, {}).get("extra", {})
+        eval_rec = idx.records.get(eval_id, {})
+        obs_rec = idx.records.get(oid, {})
+        split_val = str(eval_rec.get("extra", {}).get("split") or "").strip().lower()
+        is_concerned = (
+            status in kb_pp.CONCERN_STATUSES
+            or eval_rec.get("status") in kb_pp.CONCERN_STATUSES
+            or eval_id in idx.excluded_eval_ids
+            or eval_id in idx.concerned_target_ids
+            or oid in idx.concerned_target_ids
+            or sys_id in idx.concerned_target_ids
+            or bool(eval_rec.get("extra", {}).get("evidence_concerns"))
+            or bool(obs_rec.get("extra", {}).get("evidence_concerns"))
+        )
+        is_control = bool(sys_extra.get("method_role"))
+        ds_canon = idx.eval_data_canon.get(eval_id, "")
+        task_id = idx.eval_task.get(eval_id, "")
+        entry = {
+            "id": oid,
+            "metric": metric,
+            "direction": direction,
+            "unit": unit,
+            "value": val,
+            "printed_value": printed,
+            "metric_qualifier": qual,
+            "status": status,
+            "study_id": study_id,
+            "evaluation_id": eval_id,
+            "origin": origin,
+            "adaptation": adaptation,
+            "system_id": sys_id,
+            "root_id": root_id,
+            "dataset_canon": ds_canon,
+            "split": split_val,
+            "task_id": task_id,
+            "is_concerned": is_concerned,
+            "is_control": is_control,
+            "ci": ci,
+        }
+        idx.other_obs.append(entry)
+        if not is_concerned and origin != "paper_compilation" and not is_control:
+            idx.other_studies_with_root[root_id].add(study_id)
+            idx.obs_by_study_root_metric[(study_id, root_id, metric)].append(entry)
+            if ds_canon:
+                idx.obs_by_root_dataset_metric[(root_id, ds_canon, metric)].append(entry)
+                idx.obs_by_task_or_dataset[f"ds:{ds_canon}"].append(entry)
+            if task_id:
+                idx.obs_by_task_or_dataset[f"task:{task_id}"].append(entry)
+
+
+class _BaseDiscCache:
+    """Pre-loaded discrepancy Graph components for fast per-paper and per-fault overlays."""
+
+    def __init__(self, conn: sqlite3.Connection) -> None:
+        self.rows = conn.execute("SELECT id, kind, name, status FROM record").fetchall()
+        self.sources = conn.execute("SELECT record_id, source_id FROM record_source ORDER BY record_id, position").fetchall()
+        self.links = conn.execute("SELECT from_id, relation, to_id FROM link ORDER BY from_id, position").fetchall()
+        self.base_graph = kb_disc.Graph(conn)
+        self.base_all_ids = {r[0] for r in self.rows}
+
+
+def _build_fast_disc_graph(
+    disc_cache: _BaseDiscCache,
+    mem_conn: sqlite3.Connection,
+    removed_ids: set[str],
+    clean_records: list[dict[str, Any]],
+    extra_sources: list[dict[str, Any]],
+) -> kb_disc.Graph:
+    """Construct kb_disc.Graph for (base_db - removed_ids + inserted) without copying SQLite."""
+    existing_remaining = disc_cache.base_all_ids - removed_ids
+    to_insert: list[dict[str, Any]] = []
+    for r in clean_records + extra_sources:
+        rid = r["id"]
+        if rid not in existing_remaining:
+            existing_remaining.add(rid)
+            to_insert.append(r)
+
+    new_rows = [row for row in disc_cache.rows if row[0] not in removed_ids]
+    new_sources = [row for row in disc_cache.sources if row[0] not in removed_ids]
+    new_links = [row for row in disc_cache.links if row[0] not in removed_ids and row[2] not in removed_ids]
+    links_lost_target = {row[0] for row in disc_cache.links if row[0] not in removed_ids and row[2] in removed_ids}
+
+    for r in to_insert:
+        new_rows.append((r["id"], r["kind"], r.get("name"), r.get("status")))
+        for sid in r.get("source_ids") or []:
+            new_sources.append((r["id"], sid))
+        for lk in r.get("links") or []:
+            new_links.append((r["id"], lk["relation"], lk["target_id"]))
+
+    public = kb_queries.public_ids(new_rows, new_sources, new_links)
+    keep_from_base = (public & disc_cache.base_graph.public_ids) - removed_ids - links_lost_target
+    keep_iris = {kb_disc.node(rid) for rid in keep_from_base}
+
+    facts: dict[str, dict[str, Any]] = {
+        pred: {subj: vals for subj, vals in by_subj.items() if subj in keep_iris}
+        for pred, by_subj in disc_cache.base_graph.facts.items()
+    }
+    kind_map = {subj: k for subj, k in disc_cache.base_graph.kind.items() if subj in keep_iris}
+
+    need_encode = public - keep_from_base
+    if need_encode:
+        to_insert_by_id = {r["id"]: r for r in to_insert}
+        new_sets: dict[str, dict[str, set[Any]]] = collections.defaultdict(lambda: collections.defaultdict(set))
+        new_lists: dict[str, dict[str, list[Any]]] = collections.defaultdict(lambda: collections.defaultdict(list))
+        for rid in sorted(need_encode):
+            rec = to_insert_by_id.get(rid)
+            if rec is None:
+                rec = kb_migrate.rebuild(mem_conn, rid)
+            if rid in links_lost_target and rid not in to_insert_by_id:
+                rec = {
+                    **rec,
+                    "links": [l for l in (rec.get("links") or []) if l.get("target_id") not in removed_ids],
+                }
+            subject = kb_disc.node(rid)
+            kind_map[subject] = rec["kind"]
+            name = rec.get("name")
+            if isinstance(name, str) and name != "":
+                new_sets["label"][subject].add(name)
+            status = rec.get("status")
+            if status:
+                new_sets["status"][subject].add(kb_disc.iri(kb_disc.concept("status", status)))
+            for sid in rec.get("source_ids") or []:
+                new_sets["source"][subject].add(kb_disc.node(sid))
+            for lk in rec.get("links") or []:
+                rel = lk.get("relation") or ""
+                tid = lk.get("target_id") or ""
+                if rel in kb_disc.LINKS or rel == "source":
+                    new_sets[rel][subject].add(kb_disc.node(tid))
+            for attr, val in (rec.get("attributes") or {}).items():
+                if attr not in kb_disc.ATTRIBUTES:
+                    continue
+                how = kb_disc.ATTRIBUTES[attr]
+                for item in kb_disc.exported(val, how):
+                    if how == "json":
+                        new_lists[attr][subject].append(item)
+                    else:
+                        new_sets[attr][subject].add(item)
+        for pred, by_subj in new_sets.items():
+            dst = facts.setdefault(pred, {})
+            for subj, svals in by_subj.items():
+                dst[subj] = sorted(svals)
+        for pred, by_subj in new_lists.items():
+            dst = facts.setdefault(pred, {})
+            for subj, lvals in by_subj.items():
+                dst[subj] = lvals
+
+    g = object.__new__(kb_disc.Graph)
+    g.kind = kind_map
+    g.facts = facts
+    g.public_ids = public
+    return g
+
+
+class _WorkerContext:
+    """Per-process reusable in-memory SQLite database and parsed base caches."""
+
+    def __init__(
+        self,
+        *,
+        root: Path,
+        base_db_path: Path,
+        sources_by_id: dict[str, dict[str, Any]],
+        objs_by_sha: dict[str, dict[str, Any]],
+        load_disc_cache: bool = False,
+    ) -> None:
+        self.root = root
+        self.mem_conn = clone_sqlite_to_memory(base_db_path)
+        self.base_kb_cache = _BaseKnowledgeBaseCache(self.mem_conn)
+        self.base_disc_cache: _BaseDiscCache | None = _BaseDiscCache(self.mem_conn) if load_disc_cache else None
+        self.sources_by_id = sources_by_id
+        self.objs_by_sha = objs_by_sha
+
+    def ensure_disc_cache(self) -> _BaseDiscCache:
+        if self.base_disc_cache is None:
+            self.base_disc_cache = _BaseDiscCache(self.mem_conn)
+        return self.base_disc_cache
+
+    def close(self) -> None:
+        self.mem_conn.close()
+
+
+_POOL_WORKER_CTX: _WorkerContext | None = None
+
+
+def _init_pool_worker(
+    root: Path,
+    base_db_path: Path,
+    sources_by_id: dict[str, dict[str, Any]],
+    objs_by_sha: dict[str, dict[str, Any]],
+    load_disc_cache: bool,
+) -> None:
+    global _POOL_WORKER_CTX
+    _POOL_WORKER_CTX = _WorkerContext(
+        root=root,
+        base_db_path=base_db_path,
+        sources_by_id=sources_by_id,
+        objs_by_sha=objs_by_sha,
+        load_disc_cache=load_disc_cache,
+    )
+
+
+@contextmanager
+def _patch_worker_db(
+    worker_ctx: _WorkerContext,
+    db_sentinel: Path,
+    removed_ids: set[str],
+):
+    """Route pipeline DB reads and batch audit through worker_ctx.mem_conn inside a SAVEPOINT."""
+    orig_records_cls = kb_promote.kb_queries.Records
+    orig_open_kb = kb_pp._open_kb_connection
+    orig_kb_index_cls = kb_pp.KnowledgeBaseIndex
+    orig_batch_audit = kb_promote._run_batch_audit
+    mem_conn = worker_ctx.mem_conn
+    sentinel_resolved = db_sentinel.resolve()
+
+    def _matches_sentinel(raw_path: str | Path | None) -> bool:
+        if raw_path is None:
+            return False
+        try:
+            return Path(raw_path).resolve() == sentinel_resolved
+        except OSError:
+            return Path(raw_path) == db_sentinel
+
+    class _WorkerRecords(orig_records_cls):  # type: ignore[misc, valid-type]
+        def __init__(self, db_path: str = "kb/build/kb.sqlite", discrepancies: str | None = None) -> None:
+            if _matches_sentinel(db_path):
+                self.db_path = db_path
+                self.discrepancies_path = discrepancies
+                self.db = IsolatedSqliteConnectionProxy(mem_conn)  # type: ignore[assignment]
+                mapping = json.loads((kb_queries.ROOT / "data" / "ontology" / "mapping.json").read_text("utf-8"))
+                prefixes = {**mapping["prefixes"], **kb_queries.PREFIXES, "skos": "http://www.w3.org/2004/02/skos/core#"}
+                self.prefixes = prefixes
+                self.namespaces = sorted(((ns, p) for p, ns in prefixes.items()), key=lambda x: -len(x[0]))
+                self.kind_class = {kind: entry["types"][0] for kind, entry in mapping["classes"].items()}
+            else:
+                super().__init__(db_path, discrepancies=discrepancies)
+
+    def _worker_open_kb(root_dir: Path, db_path: Path | None):
+        if _matches_sentinel(db_path):
+            return IsolatedSqliteConnectionProxy(mem_conn), None
+        return orig_open_kb(root_dir, db_path)
+
+    class _FastKnowledgeBaseIndex(orig_kb_index_cls):  # type: ignore[misc, valid-type]
+        def __init__(self, conn: sqlite3.Connection, current_study_key: str) -> None:
+            if getattr(conn, "_conn", None) is mem_conn or conn is mem_conn:
+                _populate_fast_kb_index(self, worker_ctx.base_kb_cache, conn, current_study_key, removed_ids)
+            else:
+                super().__init__(conn, current_study_key)
+
+    def _worker_batch_audit(
+        db_path: Path,
+        root_dir: Path,
+        records: list[dict[str, Any]],
+        *,
+        paper_source_ids: set[str] = frozenset(),
+    ) -> dict[str, Any]:
+        if not _matches_sentinel(db_path):
+            return orig_batch_audit(db_path, root_dir, records, paper_source_ids=paper_source_ids)
+        proxy = IsolatedSqliteConnectionProxy(mem_conn)
+        before_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
+        mem_conn.execute("SAVEPOINT bench_audit")
+        try:
+            kb_promote.insert_records_into_db(proxy, root_dir, records, paper_source_ids=paper_source_ids)  # type: ignore[arg-type]
+            after_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
+        finally:
+            mem_conn.execute("ROLLBACK TO SAVEPOINT bench_audit")
+            mem_conn.execute("RELEASE SAVEPOINT bench_audit")
+
+        def finding_sigs(results: list[kb_audit.AuditResult]) -> dict[str, tuple[str, dict[tuple[str, tuple[str, ...]], dict[str, Any]]]]:
+            out = {}
+            for res in results:
+                sigs = {(f.rule, tuple(f.record_ids)): {"rule": f.rule, "record_ids": f.record_ids, "action": f.action} for f in res.findings}
+                out[res.audit_id] = (res.status, sigs)
+            return out
+
+        b_map = finding_sigs(before_results)
+        a_map = finding_sigs(after_results)
+        new_findings: dict[str, list[dict[str, Any]]] = {}
+        batch_ids = {r["id"] for r in records}
+        for aid in sorted(a_map):
+            _a_status, a_sigs = a_map[aid]
+            _, b_sigs = b_map.get(aid, ("not checked", {}))
+            added = [v for k, v in sorted(a_sigs.items()) if k not in b_sigs and (set(v["record_ids"]) & batch_ids)]
+            if added:
+                new_findings[aid] = added
+        return {
+            "checked": True,
+            "new_findings": new_findings,
+            "statuses": {aid: a_map[aid][0] for aid in sorted(a_map)},
+        }
+
+    kb_promote.kb_queries.Records = _WorkerRecords  # type: ignore[misc]
+    kb_pp._open_kb_connection = _worker_open_kb
+    kb_pp.KnowledgeBaseIndex = _FastKnowledgeBaseIndex  # type: ignore[misc]
+    kb_promote._run_batch_audit = _worker_batch_audit
+    try:
+        yield
+    finally:
+        kb_promote.kb_queries.Records = orig_records_cls  # type: ignore[misc]
+        kb_pp._open_kb_connection = orig_open_kb
+        kb_pp.KnowledgeBaseIndex = orig_kb_index_cls  # type: ignore[misc]
+        kb_promote._run_batch_audit = orig_batch_audit
+
+
+def _build_paper_gold_bundle(sid: str, snapshot: StoreSnapshot) -> dict[str, Any]:
+    all_checked = [r for r in snapshot.results_by_source.get(sid, []) if r.get("status") in ("source_checked", "reproduced")]
+    gold_results = snapshot.checked_gold_results(sid)
+    attachments_by_id = {r["id"]: _extract_store_attachment(r, snapshot) for r in gold_results}
+    return {
+        "study_sources": sorted(snapshot.study_companion_sources({sid})),
+        "excluded_promoted": len(all_checked) - len(gold_results),
+        "gold_results": gold_results,
+        "attachments_by_id": attachments_by_id,
+    }
+
+
 def _run_paper_pipeline_isolated(
     *,
     root: Path,
     base_db_path: Path,
-    snapshot: StoreSnapshot,
+    snapshot: StoreSnapshot | None = None,
     source_id: str,
     archive_key: str,
     raw_bytes: bytes,
     obj_meta: dict[str, Any],
     run_dir: Path,
     strip_sources: set[str] | None = None,
+    study_sources_override: set[str] | None = None,
+    worker_ctx: _WorkerContext | None = None,
     measure_memory: bool = True,
 ) -> dict[str, Any]:
     work_dir = run_dir / "work"
     out_dir = run_dir / "out"
-    t_prep0 = time.perf_counter()
-    rel_target, db_path, removed_ids = prepare_paper_workspace(
-        root=root,
-        base_db_path=base_db_path,
-        snapshot=snapshot,
-        source_id=source_id,
-        archive_key=archive_key,
-        raw_bytes=raw_bytes,
-        obj_meta=obj_meta,
-        work_dir=work_dir,
-        strip_sources=strip_sources,
-    )
-    t_prep = time.perf_counter() - t_prep0
-
-    peak_bytes = 0
-    if measure_memory:
-        tracemalloc.start()
-    t0 = time.perf_counter()
+    mem_conn = worker_ctx.mem_conn if worker_ctx is not None else None
+    if mem_conn is not None:
+        mem_conn.execute("SAVEPOINT bench_paper")
     try:
-        with _time_pipeline_substeps() as sub_t:
-            receipt = kb_pp.run_paper_pipeline(
-                target=rel_target,
-                out_dir=out_dir,
-                root=work_dir,
-                db_path=db_path,
-                date_str=BENCHMARK_DATE,
-                store_commit="",
-            )
-    finally:
-        elapsed_s = time.perf_counter() - t0
+        t_prep0 = time.perf_counter()
+        rel_target, db_path, removed_ids = prepare_paper_workspace(
+            root=root,
+            base_db_path=base_db_path,
+            snapshot=snapshot,
+            source_id=source_id,
+            archive_key=archive_key,
+            raw_bytes=raw_bytes,
+            obj_meta=obj_meta,
+            work_dir=work_dir,
+            strip_sources=strip_sources,
+            study_sources_override=study_sources_override,
+            mem_conn=mem_conn,
+        )
+        t_prep = time.perf_counter() - t_prep0
+
+        peak_bytes = 0
         if measure_memory:
-            _, peak_bytes = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
+            tracemalloc.start()
+        t0 = time.perf_counter()
+        patch_ctx = _patch_worker_db(worker_ctx, db_path, removed_ids) if worker_ctx is not None else nullcontext()
+        try:
+            with patch_ctx:
+                with _time_pipeline_substeps() as sub_t:
+                    receipt = kb_pp.run_paper_pipeline(
+                        target=rel_target,
+                        out_dir=out_dir,
+                        root=work_dir,
+                        db_path=db_path,
+                        date_str=BENCHMARK_DATE,
+                        store_commit="",
+                    )
+        finally:
+            elapsed_s = time.perf_counter() - t0
+            if measure_memory:
+                _, peak_bytes = tracemalloc.get_traced_memory()
+                tracemalloc.stop()
+    finally:
+        if mem_conn is not None:
+            mem_conn.execute("ROLLBACK TO SAVEPOINT bench_paper")
+            mem_conn.execute("RELEASE SAVEPOINT bench_paper")
 
     ingest_json = json.loads((out_dir / "ingest.json").read_text(encoding="utf-8"))
     candidates = [
@@ -446,6 +1007,12 @@ def _run_paper_pipeline_isolated(
         snapshot=snapshot,
         source_ids=set(ingest_source_ids),
     )
+    if snapshot is None and worker_ctx is not None:
+        have_src = {r["id"] for r in source_records}
+        for isid in sorted(set(ingest_source_ids)):
+            if isid not in have_src and isid in worker_ctx.sources_by_id:
+                source_records.append(worker_ctx.sources_by_id[isid])
+        source_records.sort(key=lambda r: r["id"])
 
     # Tool-agnostic hash excludes ingest tool_versions (python minor version).
     tool_agnostic_summary = {
@@ -518,18 +1085,22 @@ def _evaluate_single_paper(
     paper: dict[str, Any],
     root: Path,
     base_db_path: Path,
-    snapshot: StoreSnapshot,
-    objs_by_sha: dict[str, dict[str, Any]],
+    snapshot: StoreSnapshot | None = None,
+    objs_by_sha: dict[str, dict[str, Any]] | None = None,
     scratch_dir: Path,
     repeats: int,
     input_hash: str,
     measure_memory: bool = True,
+    worker_ctx: _WorkerContext | None = None,
+    gold_bundle: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     sid = paper["source_id"]
     stratum = paper["stratum"]
     split = paper["split"]
     key = paper["archive_key"]
     raw_bytes = read_archive_bytes(key, root)
+    if objs_by_sha is None:
+        objs_by_sha = worker_ctx.objs_by_sha if worker_ctx is not None else {}
     obj_meta = objs_by_sha.get(key, {"sha256": key, "media_type": paper.get("media_type", ""), "origin": paper.get("origin", "")})
 
     if raw_bytes is None:
@@ -539,6 +1110,7 @@ def _evaluate_single_paper(
             "stratum": stratum,
             "input_hash": input_hash,
             "cache_missing": True,
+            "worker_peak_rss_mb": round(_peak_rss_mb(), 3),
             "stage1_paper": {
                 "source_id": sid,
                 "split": split,
@@ -548,6 +1120,11 @@ def _evaluate_single_paper(
                 "zero_yield_reason": "cache_missing",
             },
         }
+
+    if gold_bundle is None:
+        assert snapshot is not None
+        gold_bundle = _build_paper_gold_bundle(sid, snapshot)
+    study_sources_override = set(gold_bundle["study_sources"])
 
     run_dir_1 = scratch_dir / "papers" / sid / "run1"
     res1 = _run_paper_pipeline_isolated(
@@ -559,6 +1136,8 @@ def _evaluate_single_paper(
         raw_bytes=raw_bytes,
         obj_meta=obj_meta,
         run_dir=run_dir_1,
+        study_sources_override=study_sources_override,
+        worker_ctx=worker_ctx,
         measure_memory=measure_memory,
     )
 
@@ -577,6 +1156,8 @@ def _evaluate_single_paper(
             raw_bytes=raw_bytes,
             obj_meta=obj_meta,
             run_dir=run_dir_2,
+            study_sources_override=study_sources_override,
+            worker_ctx=worker_ctx,
             measure_memory=False,
         )
         repeat_elapsed_s = res2["total_with_prep_s"]
@@ -635,9 +1216,8 @@ def _evaluate_single_paper(
         "zero_yield_reason": z_reason,
     }
 
-    all_checked = [r for r in snapshot.results_by_source.get(sid, []) if r.get("status") in ("source_checked", "reproduced")]
-    gold_results = snapshot.checked_gold_results(sid)
-    excluded_promoted = len(all_checked) - len(gold_results)
+    gold_results = gold_bundle["gold_results"]
+    excluded_promoted = int(gold_bundle["excluded_promoted"])
 
     cands = res1["candidates"]
     used_cand_indices: set[int] = set()
@@ -742,7 +1322,7 @@ def _evaluate_single_paper(
 
         used_prom_ids.add(prom_match["id"])
         matched_and_promoted += 1
-        s_fields = _extract_store_attachment(s_rec, snapshot)
+        s_fields = gold_bundle["attachments_by_id"][s_rec["id"]]
         p_fields = _extract_promoted_attachment(prom_match, prom_by_id)
         for field in attach_fields:
             st = attach_counts[field]
@@ -802,7 +1382,25 @@ def _evaluate_single_paper(
         "paper_hash_entry": paper_hash_entry,
         "cost_row": cost_row,
         "promoted_cache_entry": promoted_cache_entry,
+        "worker_peak_rss_mb": round(_peak_rss_mb(), 3),
     }
+
+
+def _evaluate_paper_task(task: tuple[dict[str, Any], dict[str, Any], Path, Path, Path, int, str]) -> dict[str, Any]:
+    paper, gold_bundle, root, base_db_path, scratch_dir, repeats, input_hash = task
+    assert _POOL_WORKER_CTX is not None
+    return _evaluate_single_paper(
+        paper=paper,
+        root=root,
+        base_db_path=base_db_path,
+        snapshot=None,
+        objs_by_sha=_POOL_WORKER_CTX.objs_by_sha,
+        scratch_dir=scratch_dir,
+        repeats=repeats,
+        input_hash=input_hash,
+        worker_ctx=_POOL_WORKER_CTX,
+        gold_bundle=gold_bundle,
+    )
 
 
 def run_papers_stages_1_2_3_6_7(
@@ -816,12 +1414,16 @@ def run_papers_stages_1_2_3_6_7(
     checkpoint_dir: Path | None = None,
     resume: bool = False,
     input_hash_base: dict[str, Any] | None = None,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Run Stages 1, 2, 3, 6, and 7 on the selected papers."""
     t_stage_start = time.perf_counter()
     objs_by_sha, _ = load_archive_index(root)
 
-    paper_results: list[dict[str, Any]] = []
+    results_by_sid: dict[str, dict[str, Any]] = {}
+    ckpt_paths: dict[str, Path] = {}
+    todo_tasks: list[tuple[dict[str, Any], dict[str, Any], Path, Path, Path, int, str]] = []
+    todo_has_bytes = False
     for paper in papers:
         sid = paper["source_id"]
         key = paper["archive_key"]
@@ -833,28 +1435,71 @@ def run_papers_stages_1_2_3_6_7(
             **(input_hash_base or {}),
         })
         ckpt_path = (checkpoint_dir / "papers" / f"{sid}.json") if checkpoint_dir is not None else None
+        if ckpt_path is not None:
+            ckpt_paths[sid] = ckpt_path
         if resume and ckpt_path is not None and ckpt_path.is_file():
             try:
                 saved = json.loads(ckpt_path.read_text(encoding="utf-8"))
                 if saved.get("input_hash") == paper_input_hash:
-                    paper_results.append(saved)
+                    results_by_sid[sid] = saved
                     continue
             except (OSError, json.JSONDecodeError):
                 pass
+        if cache_present:
+            todo_has_bytes = True
+        gold_bundle = _build_paper_gold_bundle(sid, snapshot)
+        todo_tasks.append((paper, gold_bundle, root, base_db_path, scratch_dir, repeats, paper_input_hash))
 
-        res = _evaluate_single_paper(
-            paper=paper,
-            root=root,
-            base_db_path=base_db_path,
-            snapshot=snapshot,
-            objs_by_sha=objs_by_sha,
-            scratch_dir=scratch_dir,
-            repeats=repeats,
-            input_hash=paper_input_hash,
-        )
-        if ckpt_path is not None:
-            atomic_write_json(ckpt_path, res, indent=None)
-        paper_results.append(res)
+    if todo_tasks:
+        if workers > 1 and len(todo_tasks) > 1 and todo_has_bytes:
+            max_workers = min(workers, len(todo_tasks))
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=max_workers,
+                initializer=_init_pool_worker,
+                initargs=(root, base_db_path, snapshot.sources_by_id, objs_by_sha, False),
+            ) as executor:
+                futs = {executor.submit(_evaluate_paper_task, task): task[0]["source_id"] for task in todo_tasks}
+                for fut in concurrent.futures.as_completed(futs):
+                    res = fut.result()
+                    sid = res["source_id"]
+                    if sid in ckpt_paths:
+                        atomic_write_json(ckpt_paths[sid], res, indent=None)
+                    results_by_sid[sid] = res
+        else:
+            wctx = (
+                _WorkerContext(
+                    root=root,
+                    base_db_path=base_db_path,
+                    sources_by_id=snapshot.sources_by_id,
+                    objs_by_sha=objs_by_sha,
+                    load_disc_cache=False,
+                )
+                if todo_has_bytes
+                else None
+            )
+            try:
+                for paper, gold_bundle, t_root, t_db, t_scratch, t_repeats, p_hash in todo_tasks:
+                    res = _evaluate_single_paper(
+                        paper=paper,
+                        root=t_root,
+                        base_db_path=t_db,
+                        snapshot=snapshot,
+                        objs_by_sha=objs_by_sha,
+                        scratch_dir=t_scratch,
+                        repeats=t_repeats,
+                        input_hash=p_hash,
+                        worker_ctx=wctx,
+                        gold_bundle=gold_bundle,
+                    )
+                    sid = res["source_id"]
+                    if sid in ckpt_paths:
+                        atomic_write_json(ckpt_paths[sid], res, indent=None)
+                    results_by_sid[sid] = res
+            finally:
+                if wctx is not None:
+                    wctx.close()
+
+    paper_results = [results_by_sid[p["source_id"]] for p in papers]
 
     coverage_by_stratum: dict[str, dict[str, Any]] = collections.defaultdict(
         lambda: {
@@ -1054,7 +1699,7 @@ def run_papers_stages_1_2_3_6_7(
         "mean_wall_seconds": round(sum(elapsed_list) / len(elapsed_list), 3) if elapsed_list else 0.0,
         "max_wall_seconds": round(max(elapsed_list), 3) if elapsed_list else 0.0,
         "max_python_alloc_mb": round(max((r["peak_py_mb"] for r in cost_rows), default=0.0), 3),
-        "process_peak_rss_mb": round(_peak_rss_mb(), 3),
+        "process_peak_rss_mb": round(max([_peak_rss_mb()] + [float(pr.get("worker_peak_rss_mb") or 0.0) for pr in paper_results]), 3),
         "breakdown_seconds": breakdown_totals,
         "per_paper": cost_rows,
     }
@@ -1091,16 +1736,32 @@ def _build_masked_ground_records(
     return masked
 
 
+_DECIDE_CFG_STORE: Any = None
+
+
+def _init_decide_cfg_worker(store: Any) -> None:
+    global _DECIDE_CFG_STORE
+    _DECIDE_CFG_STORE = store
+
+
+def _decide_cfg_chunk(cfgs: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    assert _DECIDE_CFG_STORE is not None
+    return [(cfg["id"], kb_ground.decide_configuration(cfg, _DECIDE_CFG_STORE)) for cfg in cfgs]
+
+
 def _score_decide_configuration(
     cases: list[dict[str, Any]],
     store: Any,
+    *,
+    dec_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    dec_by_id: dict[str, dict[str, Any]] = {}
-    for c in cases:
-        cfg = c["stripped_record"]
-        cid = cfg["id"]
-        if cid not in dec_by_id:
-            dec_by_id[cid] = kb_ground.decide_configuration(cfg, store)
+    if dec_by_id is None:
+        dec_by_id = {}
+        for c in cases:
+            cfg = c["stripped_record"]
+            cid = cfg["id"]
+            if cid not in dec_by_id:
+                dec_by_id[cid] = kb_ground.decide_configuration(cfg, store)
 
     correct = 0
     wrong = 0
@@ -1206,6 +1867,7 @@ def run_stage4_grounding(
     base_db_path: Path,
     snapshot: StoreSnapshot,
     scratch_dir: Path,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Evaluate kb/ground.py decide_configuration and verify name rule (default and strict) on Stage 4 gold."""
     del base_db_path, scratch_dir
@@ -1222,8 +1884,31 @@ def run_stage4_grounding(
     t_idx = time.perf_counter() - t_idx0
 
     t_dec0 = time.perf_counter()
-    dc_pre, wrong_pre = _score_decide_configuration(pre_cases, store)
-    dc_cur, wrong_cur = _score_decide_configuration(cur_cases, store)
+    unique_cfg_map: dict[str, dict[str, Any]] = {}
+    for c in pre_cases + cur_cases:
+        cfg = c["stripped_record"]
+        unique_cfg_map.setdefault(cfg["id"], cfg)
+    dec_by_id: dict[str, dict[str, Any]] = {}
+    unique_cfgs = [unique_cfg_map[cid] for cid in sorted(unique_cfg_map)]
+    if workers > 1 and len(unique_cfgs) >= 50:
+        max_workers = min(workers, len(unique_cfgs))
+        n_chunks = max_workers * 4
+        chunk_size = max(1, (len(unique_cfgs) + n_chunks - 1) // n_chunks)
+        chunks = [unique_cfgs[i : i + chunk_size] for i in range(0, len(unique_cfgs), chunk_size)]
+        with concurrent.futures.ProcessPoolExecutor(
+            max_workers=max_workers,
+            initializer=_init_decide_cfg_worker,
+            initargs=(store,),
+        ) as executor:
+            for chunk_res in executor.map(_decide_cfg_chunk, chunks):
+                for cid, dec in chunk_res:
+                    dec_by_id[cid] = dec
+    else:
+        for cfg in unique_cfgs:
+            dec_by_id[cfg["id"]] = kb_ground.decide_configuration(cfg, store)
+
+    dc_pre, wrong_pre = _score_decide_configuration(pre_cases, store, dec_by_id=dec_by_id)
+    dc_cur, wrong_cur = _score_decide_configuration(cur_cases, store, dec_by_id=dec_by_id)
     t_dec = time.perf_counter() - t_dec0
 
     pub_ids = kb_gr._compute_public_ids_from_dict(snapshot.records_by_id)
@@ -1295,24 +1980,37 @@ def _run_discrepancies_with_records(
     paper_source_ids: set[str],
     directions: dict[str, str],
     rules: dict[str, Any],
+    worker_ctx: _WorkerContext | None = None,
+    removed_ids: set[str] | None = None,
+    extra_sources: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     clean_records = _dedupe_records_by_id(records)
-    tmp_db = db_path.parent / "disc_tmp.sqlite"
-    shutil.copyfile(db_path, tmp_db)
-    prev_cwd = Path.cwd()
     inserted_ids = {r["id"] for r in clean_records}
-    try:
-        os.chdir(work_dir)
-        conn = sqlite3.connect(tmp_db)
+    if worker_ctx is not None and removed_ids is not None:
+        g = _build_fast_disc_graph(
+            worker_ctx.ensure_disc_cache(),
+            worker_ctx.mem_conn,
+            removed_ids,
+            clean_records,
+            list(extra_sources or []),
+        )
+        derived = kb_disc.derive(g, directions, rules)
+    else:
+        tmp_db = db_path.parent / "disc_tmp.sqlite"
+        shutil.copyfile(db_path, tmp_db)
+        prev_cwd = Path.cwd()
         try:
-            kb_promote.insert_records_into_db(conn, work_dir, clean_records, paper_source_ids=paper_source_ids)
-            derived = kb_disc.derive(kb_disc.Graph(conn), directions, rules)
+            os.chdir(work_dir)
+            conn = sqlite3.connect(tmp_db)
+            try:
+                kb_promote.insert_records_into_db(conn, work_dir, clean_records, paper_source_ids=paper_source_ids)
+                derived = kb_disc.derive(kb_disc.Graph(conn), directions, rules)
+            finally:
+                conn.close()
         finally:
-            conn.close()
-    finally:
-        os.chdir(prev_cwd)
-        if tmp_db.exists():
-            tmp_db.unlink()
+            os.chdir(prev_cwd)
+            if tmp_db.exists():
+                tmp_db.unlink()
 
     hits: list[dict[str, Any]] = []
     for item in derived.report:
@@ -1342,7 +2040,7 @@ def _run_ts_checks_batch(
     ts_script = scratch_dir / "_run_c14_c16.ts"
     req_path = scratch_dir / "_c14_c16_req.json"
     out_path = scratch_dir / "_c14_c16_out.json"
-    ts_script.write_text(TS_CHECKS_RUNNER, encoding="utf-8")
+    ts_script.write_text(_render_ts_checks_runner(root), encoding="utf-8")
     req_path.write_text(
         json.dumps({"root": str(root), "out_path": str(out_path), "scenarios": scenarios}, ensure_ascii=False),
         encoding="utf-8",
@@ -1355,6 +2053,9 @@ def _run_ts_checks_batch(
         check=False,
     )
     if proc.returncode != 0 or not out_path.exists():
+        sys.stderr.write(
+            f"[benchmark] ts checks runner failed (rc={proc.returncode}): {(proc.stderr or proc.stdout or '').strip()[:500]}\n"
+        )
         return None
     raw_out = json.loads(out_path.read_text(encoding="utf-8"))
     # Filter findings to those touching an injected record or study source
@@ -1722,6 +2423,258 @@ def _inject_fault(
     return None
 
 
+def _evaluate_single_kf_item(
+    task: tuple[
+        str,
+        str,
+        list[str],
+        list[str],
+        dict[str, Any],
+        Path,
+        Path,
+        Path,
+        dict[str, str],
+        dict[str, Any],
+        str,
+    ],
+    worker_ctx: _WorkerContext,
+) -> tuple[tuple[str, str], dict[str, Any], dict[str, Any] | None, dict[str, Any], float, float, str]:
+    sid, akey, strip_list, study_sources_list, obj_meta, root, base_db_path, scratch_dir, directions, disc_rules, kf_input_hash = task
+    raw_bytes = read_archive_bytes(akey, root)
+    assert raw_bytes is not None
+    strip_set = set(strip_list)
+    run_dir = scratch_dir / "kf" / f"{sid}_{akey[:10]}"
+    t_p0 = time.perf_counter()
+    res = _run_paper_pipeline_isolated(
+        root=root,
+        base_db_path=base_db_path,
+        snapshot=None,
+        source_id=sid,
+        archive_key=akey,
+        raw_bytes=raw_bytes,
+        obj_meta=obj_meta,
+        run_dir=run_dir,
+        strip_sources=strip_set,
+        study_sources_override=set(study_sources_list),
+        worker_ctx=worker_ctx,
+        measure_memory=False,
+    )
+    item_pipe_s = time.perf_counter() - t_p0
+
+    qc_findings = res["receipt"]["qc_findings"]
+    kept = int(res["receipt"]["promote"]["kept_cells"])
+    disc_hits: list[dict[str, Any]] = []
+    paper_src_ids = set(res["ingest_source_ids"]) | strip_set
+    ts_sc: dict[str, Any] | None = None
+    item_disc_s = 0.0
+    if kept > 0:
+        source_recs = list(res["source_records"])
+        full_recs = _dedupe_records_by_id(list(res["linked_records"]) + source_recs)
+        t_d0 = time.perf_counter()
+        disc_hits = _run_discrepancies_with_records(
+            root=root,
+            work_dir=res["work_dir"],
+            db_path=res["db_path"],
+            records=full_recs,
+            paper_source_ids=paper_src_ids,
+            directions=directions,
+            rules=disc_rules,
+            worker_ctx=worker_ctx,
+            removed_ids=set(res["removed_ids"]),
+            extra_sources=source_recs,
+        )
+        item_disc_s = time.perf_counter() - t_d0
+        ts_sc = {
+            "name": f"kf::{sid}::{akey}",
+            "remove_ids": sorted(res["removed_ids"]),
+            "add_records": full_recs,
+            "paper_source_ids": sorted(paper_src_ids),
+        }
+    shutil.rmtree(run_dir, ignore_errors=True)
+    run_res = {
+        "status": "evaluated",
+        "tables": int(res["receipt"]["ingest"]["tables"]),
+        "candidates": int(res["receipt"]["ingest"]["candidate_cells"]),
+        "kept_cells": kept,
+        "qc_findings": qc_findings,
+        "disc_hits": disc_hits,
+    }
+    cost_row = {
+        "source_id": sid,
+        "archive_key": akey,
+        "kept_cells": kept,
+        "pipeline_s": round(item_pipe_s, 4),
+        "discrepancies_s": round(item_disc_s, 4),
+        "breakdown_s": res["breakdown_s"],
+    }
+    return (sid, akey), run_res, ts_sc, cost_row, item_pipe_s, item_disc_s, kf_input_hash
+
+
+def _evaluate_kf_task(
+    task: tuple[
+        str,
+        str,
+        list[str],
+        list[str],
+        dict[str, Any],
+        Path,
+        Path,
+        Path,
+        dict[str, str],
+        dict[str, Any],
+        str,
+    ],
+) -> tuple[tuple[str, str], dict[str, Any], dict[str, Any] | None, dict[str, Any], float, float, str]:
+    assert _POOL_WORKER_CTX is not None
+    return _evaluate_single_kf_item(task, _POOL_WORKER_CTX)
+
+
+def _evaluate_single_clean_test(
+    task: tuple[
+        str,
+        dict[str, Any],
+        dict[str, Any],
+        Path,
+        dict[str, str],
+        dict[str, Any],
+    ],
+    worker_ctx: _WorkerContext,
+) -> dict[str, Any]:
+    sid, entry, donors, root, directions, disc_rules = task
+    paper_rng = random.Random(sha256_canonical({"seed": SEED, "sid": sid}))
+    source_recs = list(entry.get("source_records") or [])
+    full_recs = _dedupe_records_by_id(list(entry["linked_records"]) + source_recs)
+    removed_ids = set(entry["removed_ids"])
+    p_src_ids = {sid} | set(entry.get("ingest_source_ids") or []) | {str(r["id"]) for r in source_recs if r.get("id")}
+
+    local_ts_scenarios: list[dict[str, Any]] = [{
+        "name": f"clean::{sid}",
+        "remove_ids": sorted(entry["removed_ids"]),
+        "add_records": full_recs,
+        "paper_source_ids": sorted(p_src_ids),
+    }]
+    local_unmod_flags: list[dict[str, Any]] = []
+    local_unmod_counts: collections.Counter[str] = collections.Counter()
+    for f in entry["qc_findings"]:
+        rule = f["rule"]
+        local_unmod_counts[rule] += 1
+        local_unmod_flags.append({
+            "source_id": sid,
+            "check": rule,
+            "severity": f.get("severity"),
+            "summary": f.get("summary"),
+            "record_ids": f.get("record_ids", []),
+        })
+
+    t_cd0 = time.perf_counter()
+    clean_disc = _run_discrepancies_with_records(
+        root=root,
+        work_dir=root,
+        db_path=Path("unused"),
+        records=full_recs,
+        paper_source_ids=p_src_ids,
+        directions=directions,
+        rules=disc_rules,
+        worker_ctx=worker_ctx,
+        removed_ids=removed_ids,
+        extra_sources=source_recs,
+    )
+    clean_disc_s = time.perf_counter() - t_cd0
+    for d in clean_disc:
+        local_unmod_counts[f"discrepancies:{d['rule']}"] += 1
+        local_unmod_flags.append({
+            "source_id": sid,
+            "check": f"discrepancies:{d['rule']}",
+            "severity": d.get("severity"),
+            "summary": d.get("summary"),
+            "record_ids": d.get("record_ids", []),
+        })
+
+    p_index = object.__new__(kb_pp.KnowledgeBaseIndex)
+    _populate_fast_kb_index(
+        p_index,
+        worker_ctx.base_kb_cache,
+        worker_ctx.mem_conn,
+        entry["paper"]["source_id"],
+        removed_ids,
+    )
+
+    fault_gqc_s = 0.0
+    fault_disc_s = 0.0
+    fault_hits: list[dict[str, Any]] = []
+    for fk, _fdesc, exp_checks in SEEDED_FAULT_DEFS:
+        t_fg0 = time.perf_counter()
+        mutated_batch = _inject_fault(fk, entry["batch_records"], p_index, donors, paper_rng)
+        if mutated_batch is None:
+            continue
+        grounded = kb_pp.ground_promoted_batch(mutated_batch, p_index)
+        qcf = kb_pp.run_paper_qc(grounded, p_index)
+        fault_gqc_s += time.perf_counter() - t_fg0
+
+        fault_recs = _dedupe_records_by_id(list(grounded["linked_records"]) + source_recs)
+        t_fd0 = time.perf_counter()
+        disc_h = _run_discrepancies_with_records(
+            root=root,
+            work_dir=root,
+            db_path=Path("unused"),
+            records=fault_recs,
+            paper_source_ids=p_src_ids,
+            directions=directions,
+            rules=disc_rules,
+            worker_ctx=worker_ctx,
+            removed_ids=removed_ids,
+            extra_sources=source_recs,
+        )
+        fault_disc_s += time.perf_counter() - t_fd0
+        raised_rules = {f["rule"] for f in qcf}
+        non_info_rules = {f["rule"] for f in qcf if f.get("severity") in ("high", "medium")}
+        if disc_h:
+            raised_rules.add("discrepancies")
+            non_info_rules.add("discrepancies")
+
+        sc_name = f"fault::{sid}::{fk}"
+        fault_hits.append({
+            "fault_key": fk,
+            "sc_name": sc_name,
+            "exp_checks": exp_checks,
+            "raised_rules": sorted(raised_rules),
+            "non_info_rules": sorted(non_info_rules),
+        })
+        local_ts_scenarios.append({
+            "name": sc_name,
+            "remove_ids": sorted(entry["removed_ids"]),
+            "add_records": fault_recs,
+            "paper_source_ids": sorted(p_src_ids),
+            "_raised_rules": sorted(raised_rules),
+            "_non_info_rules": sorted(non_info_rules),
+        })
+
+    return {
+        "sid": sid,
+        "ts_scenarios": local_ts_scenarios,
+        "unmod_flags": local_unmod_flags,
+        "unmod_counts": dict(local_unmod_counts),
+        "clean_disc_s": clean_disc_s,
+        "fault_gqc_s": fault_gqc_s,
+        "fault_disc_s": fault_disc_s,
+        "fault_hits": fault_hits,
+    }
+
+
+def _evaluate_clean_test_task(
+    task: tuple[
+        str,
+        dict[str, Any],
+        dict[str, Any],
+        Path,
+        dict[str, str],
+        dict[str, Any],
+    ],
+) -> dict[str, Any]:
+    assert _POOL_WORKER_CTX is not None
+    return _evaluate_single_clean_test(task, _POOL_WORKER_CTX)
+
+
 def run_stage5_quality_checks(
     *,
     root: Path,
@@ -1732,10 +2685,9 @@ def run_stage5_quality_checks(
     checkpoint_dir: Path | None = None,
     resume: bool = False,
     input_hash_base: dict[str, Any] | None = None,
+    workers: int = 1,
 ) -> dict[str, Any]:
     """Run Stage 5 quality check evaluations (known findings, MassSpecGym row, seeded faults, false alarms)."""
-    from common import strip_study_from_sqlite
-
     t_stage5_start = time.perf_counter()
     t_kf_pipe = 0.0
     t_kf_disc = 0.0
@@ -1754,9 +2706,13 @@ def run_stage5_quality_checks(
     for bucket in ("discrepancy_review_cases", "alphagenome_off_by_one", "bergquist_copy_of_pejaver", "evidence_concerns", "massspecgym_design_set"):
         kf_items.extend(known[bucket])
 
+    kf_order: list[tuple[str, str]] = []
+    kf_seen: set[tuple[str, str]] = set()
     kf_run_cache: dict[tuple[str, str], dict[str, Any]] = {}
-    ts_scenarios: list[dict[str, Any]] = []
-    kf_cost_rows: list[dict[str, Any]] = []
+    kf_ts_by_key: dict[tuple[str, str], dict[str, Any] | None] = {}
+    kf_cost_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    kf_ckpt_paths: dict[tuple[str, str], Path] = {}
+    todo_kf: list[Any] = []
 
     for item in kf_items:
         sid = item.get("source_id")
@@ -1764,15 +2720,18 @@ def run_stage5_quality_checks(
         if not sid or not akey:
             continue
         cache_k = (sid, akey)
-        if cache_k in kf_run_cache:
+        if cache_k in kf_seen:
             continue
+        kf_seen.add(cache_k)
+        kf_order.append(cache_k)
+
         raw_bytes = read_archive_bytes(akey, root)
         if raw_bytes is None:
             kf_run_cache[cache_k] = {"status": "cache_missing", "checks_raised": [], "qc_findings": [], "disc_hits": []}
             continue
 
         strip_set = set(item.get("all_source_ids") or [sid])
-        # Note: when running Bergquist copy of Pejaver, strip ONLY Bergquist (not Pejaver)
+        # When running Bergquist copy of Pejaver, strip ONLY Bergquist (not Pejaver).
         if item["category"] == "bergquist_copy_of_pejaver":
             strip_set = {sid}
 
@@ -1783,105 +2742,104 @@ def run_stage5_quality_checks(
             **(input_hash_base or {}),
         })
         kf_ckpt = (checkpoint_dir / "stage5_kf" / f"{sid}_{akey[:12]}.json") if checkpoint_dir is not None else None
+        if kf_ckpt is not None:
+            kf_ckpt_paths[cache_k] = kf_ckpt
         if resume and kf_ckpt is not None and kf_ckpt.is_file():
             try:
                 saved = json.loads(kf_ckpt.read_text(encoding="utf-8"))
                 if saved.get("input_hash") == kf_input_hash:
                     kf_run_cache[cache_k] = saved["run_res"]
                     if saved.get("ts_scenario"):
-                        ts_scenarios.append(saved["ts_scenario"])
+                        kf_ts_by_key[cache_k] = saved["ts_scenario"]
                     if saved.get("cost_row"):
-                        kf_cost_rows.append(saved["cost_row"])
+                        kf_cost_by_key[cache_k] = saved["cost_row"]
                     continue
             except (OSError, json.JSONDecodeError):
                 pass
 
+        study_sources = snapshot.study_companion_sources(strip_set)
         obj_meta = objs_by_sha.get(akey, {"sha256": akey, "media_type": "", "origin": ""})
-        run_dir = scratch_dir / "kf" / f"{sid}_{akey[:10]}"
-        t_p0 = time.perf_counter()
-        res = _run_paper_pipeline_isolated(
-            root=root,
-            base_db_path=base_db_path,
-            snapshot=snapshot,
-            source_id=sid,
-            archive_key=akey,
-            raw_bytes=raw_bytes,
-            obj_meta=obj_meta,
-            run_dir=run_dir,
-            strip_sources=strip_set,
-            measure_memory=False,
-        )
-        item_pipe_s = time.perf_counter() - t_p0
-        t_kf_pipe += item_pipe_s
+        todo_kf.append((
+            sid,
+            akey,
+            sorted(strip_set),
+            sorted(study_sources),
+            obj_meta,
+            root,
+            base_db_path,
+            scratch_dir,
+            directions,
+            disc_rules,
+            kf_input_hash,
+        ))
 
-        qc_findings = res["receipt"]["qc_findings"]
-        kept = int(res["receipt"]["promote"]["kept_cells"])
-        disc_hits: list[dict[str, Any]] = []
-        paper_src_ids = set(res["ingest_source_ids"]) | strip_set
-        ts_sc: dict[str, Any] | None = None
-        item_disc_s = 0.0
-        if kept > 0:
-            full_recs = _dedupe_records_by_id(list(res["linked_records"]) + list(res["source_records"]))
-            t_d0 = time.perf_counter()
-            disc_hits = _run_discrepancies_with_records(
-                root=root,
-                work_dir=res["work_dir"],
-                db_path=res["db_path"],
-                records=full_recs,
-                paper_source_ids=paper_src_ids,
-                directions=directions,
-                rules=disc_rules,
-            )
-            item_disc_s = time.perf_counter() - t_d0
-            t_kf_disc += item_disc_s
-            ts_sc = {
-                "name": f"kf::{sid}::{akey}",
-                "remove_ids": sorted(res["removed_ids"]),
-                "add_records": full_recs,
-                "paper_source_ids": sorted(paper_src_ids),
-            }
-            ts_scenarios.append(ts_sc)
-        shutil.rmtree(run_dir, ignore_errors=True)
-        run_res = {
-            "status": "evaluated",
-            "tables": int(res["receipt"]["ingest"]["tables"]),
-            "candidates": int(res["receipt"]["ingest"]["candidate_cells"]),
-            "kept_cells": kept,
-            "qc_findings": qc_findings,
-            "disc_hits": disc_hits,
-        }
-        kf_run_cache[cache_k] = run_res
-        cost_row = {
-            "source_id": sid,
-            "archive_key": akey,
-            "kept_cells": kept,
-            "pipeline_s": round(item_pipe_s, 4),
-            "discrepancies_s": round(item_disc_s, 4),
-            "breakdown_s": res["breakdown_s"],
-        }
-        kf_cost_rows.append(cost_row)
-        if kf_ckpt is not None:
-            atomic_write_json(
-                kf_ckpt,
-                {
-                    "input_hash": kf_input_hash,
-                    "run_res": run_res,
-                    "ts_scenario": ts_sc,
-                    "cost_row": cost_row,
-                },
-                indent=None,
-            )
-
-    # Unmodified clean test papers baseline & seeded fault injection
     clean_test_sids = _find_clean_test_papers(paper_promoted_cache, known, snapshot)
     rng = random.Random(SEED)
 
-    base_conn = sqlite3.connect(base_db_path)
-    try:
-        global_index = kb_pp.KnowledgeBaseIndex(base_conn, "__stage5_donors__")
-        donors = _find_store_donors(global_index)
-    finally:
-        base_conn.close()
+    serial_wctx: _WorkerContext | None = None
+    if todo_kf:
+        if workers > 1 and len(todo_kf) > 1:
+            max_workers = min(workers, len(todo_kf))
+            with concurrent.futures.ProcessPoolExecutor(
+                max_workers=max_workers,
+                initializer=_init_pool_worker,
+                initargs=(root, base_db_path, snapshot.sources_by_id, objs_by_sha, True),
+            ) as executor:
+                futs = {executor.submit(_evaluate_kf_task, task): (task[0], task[1]) for task in todo_kf}
+                for fut in concurrent.futures.as_completed(futs):
+                    ck, run_res, ts_sc, cost_row, item_pipe_s, item_disc_s, kf_hash = fut.result()
+                    t_kf_pipe += item_pipe_s
+                    t_kf_disc += item_disc_s
+                    kf_run_cache[ck] = run_res
+                    kf_ts_by_key[ck] = ts_sc
+                    kf_cost_by_key[ck] = cost_row
+                    if ck in kf_ckpt_paths:
+                        atomic_write_json(
+                            kf_ckpt_paths[ck],
+                            {
+                                "input_hash": kf_hash,
+                                "run_res": run_res,
+                                "ts_scenario": ts_sc,
+                                "cost_row": cost_row,
+                            },
+                            indent=None,
+                        )
+        else:
+            serial_wctx = _WorkerContext(
+                root=root,
+                base_db_path=base_db_path,
+                sources_by_id=snapshot.sources_by_id,
+                objs_by_sha=objs_by_sha,
+                load_disc_cache=True,
+            )
+            for task in todo_kf:
+                ck, run_res, ts_sc, cost_row, item_pipe_s, item_disc_s, kf_hash = _evaluate_single_kf_item(
+                    task, serial_wctx
+                )
+                t_kf_pipe += item_pipe_s
+                t_kf_disc += item_disc_s
+                kf_run_cache[ck] = run_res
+                kf_ts_by_key[ck] = ts_sc
+                kf_cost_by_key[ck] = cost_row
+                if ck in kf_ckpt_paths:
+                    atomic_write_json(
+                        kf_ckpt_paths[ck],
+                        {
+                            "input_hash": kf_hash,
+                            "run_res": run_res,
+                            "ts_scenario": ts_sc,
+                            "cost_row": cost_row,
+                        },
+                        indent=None,
+                    )
+
+    ts_scenarios: list[dict[str, Any]] = []
+    kf_cost_rows: list[dict[str, Any]] = []
+    for ck in kf_order:
+        if kf_ts_by_key.get(ck):
+            ts_scenarios.append(kf_ts_by_key[ck])  # type: ignore[arg-type]
+        if ck in kf_cost_by_key:
+            kf_cost_rows.append(kf_cost_by_key[ck])
 
     unmodified_flags_pool: list[dict[str, Any]] = []
     unmodified_counts_by_rule: collections.Counter[str] = collections.Counter()
@@ -1891,130 +2849,91 @@ def run_stage5_quality_checks(
     }
     seeded_ts_meta: dict[str, tuple[str, tuple[str, ...]]] = {}
 
-    # Also register unmodified clean test papers for TS C14-C16
-    for sid in clean_test_sids:
-        entry = paper_promoted_cache[sid]
-        paper = entry["paper"]
-        raw_bytes = read_archive_bytes(paper["archive_key"], root)
-        obj_meta = objs_by_sha.get(paper["archive_key"], {"sha256": paper["archive_key"], "media_type": paper.get("media_type", ""), "origin": paper.get("origin", "")})
-        clean_ws_parent = scratch_dir / "stage5_clean" / sid
-        work_dir = clean_ws_parent / "work"
-        if raw_bytes is not None:
-            _, db_path, _ = prepare_paper_workspace(
-                root=root,
-                base_db_path=base_db_path,
-                snapshot=snapshot,
-                source_id=sid,
-                archive_key=paper["archive_key"],
-                raw_bytes=raw_bytes,
-                obj_meta=obj_meta,
-                work_dir=work_dir,
-            )
-        else:
-            work_dir.mkdir(parents=True, exist_ok=True)
-            (work_dir / "data/entities").mkdir(parents=True, exist_ok=True)
-            db_path = clean_ws_parent / "_db/kb.sqlite"
-            db_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(base_db_path, db_path)
-            s_conn = sqlite3.connect(db_path)
-            try:
-                strip_study_from_sqlite(s_conn, snapshot.study_companion_sources({sid}))
-            finally:
-                s_conn.close()
-
-        source_recs = list(entry.get("source_records") or [])
-        if source_recs:
-            src_jsonl = work_dir / "data/entities/sources.jsonl"
-            src_jsonl.parent.mkdir(parents=True, exist_ok=True)
-            src_jsonl.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in source_recs), encoding="utf-8")
-
-        full_recs = _dedupe_records_by_id(list(entry["linked_records"]) + source_recs)
-        p_src_ids = {sid} | set(entry.get("ingest_source_ids") or []) | {str(r["id"]) for r in source_recs if r.get("id")}
-        ts_scenarios.append({
-            "name": f"clean::{sid}",
-            "remove_ids": sorted(entry["removed_ids"]),
-            "add_records": full_recs,
-            "paper_source_ids": sorted(p_src_ids),
-        })
-        for f in entry["qc_findings"]:
-            rule = f["rule"]
-            unmodified_counts_by_rule[rule] += 1
-            unmodified_flags_pool.append({
-                "source_id": sid,
-                "check": rule,
-                "severity": f.get("severity"),
-                "summary": f.get("summary"),
-                "record_ids": f.get("record_ids", []),
-            })
-        t_cd0 = time.perf_counter()
-        clean_disc = _run_discrepancies_with_records(
-            root=root,
-            work_dir=work_dir,
-            db_path=db_path,
-            records=full_recs,
-            paper_source_ids=p_src_ids,
-            directions=directions,
-            rules=disc_rules,
-        )
-        t_clean_disc += time.perf_counter() - t_cd0
-        for d in clean_disc:
-            unmodified_counts_by_rule[f"discrepancies:{d['rule']}"] += 1
-            unmodified_flags_pool.append({
-                "source_id": sid,
-                "check": f"discrepancies:{d['rule']}",
-                "severity": d.get("severity"),
-                "summary": d.get("summary"),
-                "record_ids": d.get("record_ids", []),
-            })
-
-        # Inject each of the 8 faults one at a time into this clean test paper's promoted batch
-        p_conn = sqlite3.connect(db_path)
-        try:
-            p_index = kb_pp.KnowledgeBaseIndex(p_conn, entry["paper"]["source_id"])
-            for fk, _fdesc, exp_checks in SEEDED_FAULT_DEFS:
-                t_fg0 = time.perf_counter()
-                mutated_batch = _inject_fault(fk, entry["batch_records"], p_index, donors, rng)
-                if mutated_batch is None:
-                    continue
-                seeded_results_by_fault[fk]["injected"] += 1
-                grounded = kb_pp.ground_promoted_batch(mutated_batch, p_index)
-                qcf = kb_pp.run_paper_qc(grounded, p_index)
-                t_fault_gqc += time.perf_counter() - t_fg0
-
-                fault_recs = _dedupe_records_by_id(list(grounded["linked_records"]) + source_recs)
-                t_fd0 = time.perf_counter()
-                disc_h = _run_discrepancies_with_records(
+    try:
+        if clean_test_sids:
+            if serial_wctx is None:
+                donor_wctx = _WorkerContext(
                     root=root,
-                    work_dir=work_dir,
-                    db_path=db_path,
-                    records=fault_recs,
-                    paper_source_ids=p_src_ids,
-                    directions=directions,
-                    rules=disc_rules,
+                    base_db_path=base_db_path,
+                    sources_by_id=snapshot.sources_by_id,
+                    objs_by_sha=objs_by_sha,
+                    load_disc_cache=(workers <= 1),
                 )
-                t_fault_disc += time.perf_counter() - t_fd0
-                raised_rules = {f["rule"] for f in qcf}
-                non_info_rules = {f["rule"] for f in qcf if f.get("severity") in ("high", "medium")}
-                if disc_h:
-                    raised_rules.add("discrepancies")
-                    non_info_rules.add("discrepancies")
-                for rr in raised_rules:
-                    seeded_results_by_fault[fk]["by_check"][rr] += 1
+            else:
+                donor_wctx = serial_wctx
+            try:
+                global_index = object.__new__(kb_pp.KnowledgeBaseIndex)
+                _populate_fast_kb_index(
+                    global_index,
+                    donor_wctx.base_kb_cache,
+                    donor_wctx.mem_conn,
+                    "__stage5_donors__",
+                    set(),
+                )
+                donors = _find_store_donors(global_index)
+            finally:
+                if workers > 1 and donor_wctx is not serial_wctx:
+                    donor_wctx.close()
+                    donor_wctx = None  # type: ignore[assignment]
+                    if serial_wctx is not None:
+                        serial_wctx.close()
+                        serial_wctx = None
 
-                # Stash TS check request; finalize raised_expected after TS batch runs if available
-                sc_name = f"fault::{sid}::{fk}"
-                seeded_ts_meta[sc_name] = (fk, exp_checks)
-                ts_scenarios.append({
-                    "name": sc_name,
-                    "remove_ids": sorted(entry["removed_ids"]),
-                    "add_records": fault_recs,
-                    "paper_source_ids": sorted(p_src_ids),
-                    "_raised_rules": sorted(raised_rules),
-                    "_non_info_rules": sorted(non_info_rules),
-                })
-        finally:
-            p_conn.close()
-            shutil.rmtree(clean_ws_parent, ignore_errors=True)
+            clean_tasks = [
+                (sid, paper_promoted_cache[sid], donors, root, directions, disc_rules)
+                for sid in clean_test_sids
+            ]
+            clean_out_by_sid: dict[str, dict[str, Any]] = {}
+            if workers > 1 and len(clean_tasks) > 1:
+                if serial_wctx is not None:
+                    serial_wctx.close()
+                    serial_wctx = None
+                max_workers = min(workers, len(clean_tasks))
+                with concurrent.futures.ProcessPoolExecutor(
+                    max_workers=max_workers,
+                    initializer=_init_pool_worker,
+                    initargs=(root, base_db_path, snapshot.sources_by_id, objs_by_sha, True),
+                ) as executor:
+                    futs = {executor.submit(_evaluate_clean_test_task, task): task[0] for task in clean_tasks}
+                    for fut in concurrent.futures.as_completed(futs):
+                        res_ct = fut.result()
+                        clean_out_by_sid[res_ct["sid"]] = res_ct
+            else:
+                if donor_wctx is None:
+                    donor_wctx = _WorkerContext(
+                        root=root,
+                        base_db_path=base_db_path,
+                        sources_by_id=snapshot.sources_by_id,
+                        objs_by_sha=objs_by_sha,
+                        load_disc_cache=True,
+                    )
+                    serial_wctx = donor_wctx
+                else:
+                    donor_wctx.ensure_disc_cache()
+                    if serial_wctx is None:
+                        serial_wctx = donor_wctx
+                for task in clean_tasks:
+                    res_ct = _evaluate_single_clean_test(task, donor_wctx)
+                    clean_out_by_sid[res_ct["sid"]] = res_ct
+
+            for sid in clean_test_sids:
+                res_ct = clean_out_by_sid[sid]
+                t_clean_disc += res_ct["clean_disc_s"]
+                t_fault_gqc += res_ct["fault_gqc_s"]
+                t_fault_disc += res_ct["fault_disc_s"]
+                unmodified_flags_pool.extend(res_ct["unmod_flags"])
+                for k, cnt in res_ct["unmod_counts"].items():
+                    unmodified_counts_by_rule[k] += cnt
+                ts_scenarios.extend(res_ct["ts_scenarios"])
+                for fh in res_ct["fault_hits"]:
+                    fk = fh["fault_key"]
+                    seeded_results_by_fault[fk]["injected"] += 1
+                    for rr in fh["raised_rules"]:
+                        seeded_results_by_fault[fk]["by_check"][rr] += 1
+                    seeded_ts_meta[fh["sc_name"]] = (fk, tuple(fh["exp_checks"]))
+    finally:
+        if serial_wctx is not None:
+            serial_wctx.close()
 
     # Execute TS checks (C14-C16) in one batch subprocess if node_modules/.bin/tsx exists
     ts_payload_scenarios = [
