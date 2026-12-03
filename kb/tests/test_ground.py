@@ -256,6 +256,16 @@ def _config_record(
 
 
 class GroundingUnitTests(unittest.TestCase):
+    def test_control_roles_on_names_that_look_like_controls(self) -> None:
+        role = ground._classify_control_role
+        for label in ("PPI-Oracle", "Stability Oracle", "Random Forest", "Random-Init", "SimCLR + random forest"):
+            self.assertIsNone(role(label), label)
+        for label in ("Random", "Shuffled", "Shuffled labels", "Permuted labels", "Null model", "Majority class"):
+            self.assertEqual(role(label), "null_control", label)
+            self.assertEqual(ground._classify_baseline_or_method(label)[2], "null_control", label)
+        for label in ("Oracle", "Upper bound", "Ground truth"):
+            self.assertEqual(role(label), "oracle_control", label)
+
     def test_shared_rules_parity_with_verify(self) -> None:
         self.assertIs(verify._reported_name_matches_parent, grounding_rules._reported_name_matches_parent)
         self.assertIs(verify.VERSION_VARIANT_TAIL_TOKENS, grounding_rules.VERSION_VARIANT_TAIL_TOKENS)

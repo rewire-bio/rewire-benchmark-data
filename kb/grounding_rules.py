@@ -24,8 +24,8 @@ VERSION_VARIANT_TAIL_TOKENS = frozenset({
     "msa", "st", "rnn", "cnn", "gpt", "bert", "promoter", "star", "spatial",
     "evotuned", "turbo", "mini", "nano", "preview", "pro", "ultra", "plus",
     "max", "lite", "flash", "instruct", "chat", "s", "x", "c", "r",
-    "fine", "tuned", "finetuned", "finetune", "probe", "probed", "probing",
-    "ensemble", "ensembles", "with", "without", "forest", "init",
+    # A different thing altogether, not a way of using the parent: "Random Forest" is not "Random".
+    "forest", "init",
 })
 
 TAIL_ONLY_BLOCKED_TOKENS = frozenset({
@@ -95,9 +95,9 @@ def _is_param_size_token(raw_tok: str) -> bool:
     return False
 
 
-def _is_version_or_variant_tail_token(raw_tok: str, parent_token_set: set[str]) -> bool:
+def _is_version_or_variant_tail_token(raw_tok: str, parent_token_set: set[str], strict: bool = False) -> bool:
     tl = raw_tok.lower()
-    if tl in TAIL_ONLY_BLOCKED_TOKENS:
+    if strict and tl in TAIL_ONLY_BLOCKED_TOKENS:
         return True
     if re.fullmatch(r"\d+(?:\.\d+)*", tl):
         return True
@@ -125,14 +125,20 @@ def _fused_numeral_case_conflict(
     return single_prefix.isupper() != multi_prefix.isupper()
 
 
-def _tail_has_disallowed_modifier(tail_str: str, raw_tail: list[str], p_set: set[str]) -> bool:
-    if "+" in tail_str or "_" in tail_str:
+def _tail_has_disallowed_modifier(tail_str: str, raw_tail: list[str], p_set: set[str], strict: bool = False) -> bool:
+    if strict and ("+" in tail_str or "_" in tail_str):
         return True
-    return any(_is_version_or_variant_tail_token(rt, p_set) for rt in raw_tail)
+    return any(_is_version_or_variant_tail_token(rt, p_set, strict) for rt in raw_tail)
 
 
-def _reported_name_matches_parent(reported_name: str, parent_aliases: list[str]) -> bool:
-    """Return True iff `reported_name` matches a parent name/alias without an extra version, variant, or modifier tail."""
+def _reported_name_matches_parent(reported_name: str, parent_aliases: list[str], strict: bool = False) -> bool:
+    """Return True iff `reported_name` matches a parent name or alias with no version or variant tail.
+
+    A version or variant tail names a different model, so it never matches. An adaptation tail
+    ("fine-tuned", "probed", "ensemble", "+ MLP", "_LLR") names the same model used another way:
+    it matches here, which is what checks an existing link, and does not match when `strict`,
+    which is what decides a new link by rule.
+    """
     clean_r, spans_r = _norm_model_raw_token_spans(reported_name)
     raw_r = [tok for _, _, tok in spans_r]
     r_tok = [t.lower() for t in raw_r]
@@ -149,8 +155,9 @@ def _reported_name_matches_parent(reported_name: str, parent_aliases: list[str])
         if clean_r.lower() == clean_p.lower():
             return True
         if r_tok == p_tok:
-            if ("+" in clean_r and not clean_r.endswith("++") and "+" not in clean_p) or (
-                "_" in clean_r and "_" not in clean_p and r_tok[0] != p_tok[0]
+            if strict and (
+                ("+" in clean_r and not clean_r.endswith("++") and "+" not in clean_p)
+                or ("_" in clean_r and "_" not in clean_p and r_tok[0] != p_tok[0])
             ):
                 continue
             return True
@@ -175,7 +182,7 @@ def _reported_name_matches_parent(reported_name: str, parent_aliases: list[str])
         if raw_tail is not None:
             tail_str = clean_r[prefix_end:]
             p_set = set(p_tok)
-            if not _tail_has_disallowed_modifier(tail_str, raw_tail, p_set):
+            if not _tail_has_disallowed_modifier(tail_str, raw_tail, p_set, strict):
                 return True
     return False
 

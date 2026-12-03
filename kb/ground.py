@@ -139,8 +139,8 @@ CLASSICAL_PART_RE = re.compile(
 # Tightened null/oracle control patterns so composites ("SimCLR + random forest"),
 # random-init ablations ("Random-Init"), and classical trees ("Random Forest") do not get null_control.
 STANDALONE_NULL_CONTROL_RE = re.compile(
-    r"^(?:random|dummy|null\s+control|chance(?:\s+baseline)?|shuffle[d]?(?:\s+control)?|"
-    r"permuted(?:\s+control)?|majority\s+class|zero\s+rule|mean\s+baseline)(?:\s*\([^)]*\))?$",
+    r"^(?:random|dummy|null\s+control|chance(?:\s+baseline)?|shuffle[d]?(?:\s+(?:control|labels?))?|"
+    r"permuted(?:\s+(?:control|labels?))?|null\s+model|majority\s+class|zero\s+rule|mean\s+baseline)(?:\s*\([^)]*\))?$",
     re.IGNORECASE,
 )
 PHRASE_NULL_CONTROL_RE = re.compile(
@@ -156,7 +156,7 @@ ORACLE_CONTROL_RE = re.compile(
     r"\btheoretical\s+(?:ceiling|upper\s+bound)\b|\brandom\s+homolog\s+pairing\s+ceiling\b|\bleaked\b)",
     re.IGNORECASE,
 )
-NOT_ORACLE_MODEL_RE = re.compile(r"\bstability\s+oracle\b", re.IGNORECASE)
+NOT_ORACLE_MODEL_RE = re.compile(r"\bstability\s+oracle\b|\b[\w.]+-oracle\b", re.IGNORECASE)
 INTRO_VERB_RE = re.compile(
     r"\b(?:we|this\s+(?:study|work|paper)|here\s+we)\s+(?:also\s+|hereby\s+)?"
     r"(?:propose|introduce|present|develop|design|build|construct|train|release|report)\b",
@@ -716,7 +716,7 @@ def _match_rule_1(
                 exact_alias = alias
                 break
             if r_squash == p_squash and not squash_alias:
-                if _gr._reported_name_matches_parent(reported_name, [alias]):
+                if _gr._reported_name_matches_parent(reported_name, [alias], strict=True):
                     squash_alias = alias
                 else:
                     blocked_notes.append(
@@ -825,7 +825,7 @@ def _match_rule_2(
         same_study = _is_same_study(cfg_rec, info, store)
         if info.kind == "pipeline" and not same_study:
             continue
-        if not _gr._reported_name_matches_parent(reported_name, info.verify_aliases):
+        if not _gr._reported_name_matches_parent(reported_name, info.verify_aliases, strict=True):
             continue
         token_forms = info.same_study_token_forms if same_study else info.base_token_forms
         matched_cp: tuple[str, str, str] | None = None
@@ -1427,7 +1427,7 @@ def _match_rule_3(
     mismatched: list[dict[str, Any]] = []
     for mid, reasons in sorted(matched_ids.items()):
         info = store.models_by_id[mid]
-        if _gr._reported_name_matches_parent(reported_name, info.verify_aliases):
+        if _gr._reported_name_matches_parent(reported_name, info.verify_aliases, strict=True):
             verified.append((mid, ", ".join(reasons)))
         else:
             mismatched.append({
@@ -1511,7 +1511,7 @@ def _classify_baseline_or_method(
 
     # 1. Ablation marker in the name (e.g. 2OMe-LM-exclude-LM, Model w/o X, Random-Init)
     if ABLATION_RE.search(clean):
-        return True, f"ablation variant indicated by name ({clean!r})", None
+        return True, f"ablation variant indicated by name ({clean!r})", role if role == "null_control" else None
 
     # 2. Standalone or unambiguous control role
     if role == "null_control":
@@ -1779,7 +1779,7 @@ def decide_configuration(
     if len(r1_hits) == 1:
         mid, alias = r1_hits[0]
         info = store.models_by_id[mid]
-        if _gr._reported_name_matches_parent(reported_name, info.verify_aliases):
+        if _gr._reported_name_matches_parent(reported_name, info.verify_aliases, strict=True):
             # Record checkpoint in Rule 1 only when the reported name itself explicitly matches a checkpoint name.
             r_low = _gr._norm_model_tokens(reported_name)
             matched_cp = None
