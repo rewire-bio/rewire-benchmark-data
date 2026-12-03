@@ -1402,6 +1402,7 @@ def _build_configuration_record(
         "links": links,
         "attributes": {
             "configuration_type": "reported_configuration",
+            "promoted_by": "kb/promote.py",
             "reported_name": label,
             "provenance_note": f"System label read from {locator}.",
             "source_locator": locator,
@@ -1465,6 +1466,7 @@ def _build_protocol_record(
         "source_ids": [source_id],
         "links": [],
         "attributes": {
+            "promoted_by": "kb/promote.py",
             "protocol": procedure_summary,
             "pipeline_table": pipeline_meta,
             "source_locator": table_locator,
@@ -1500,6 +1502,7 @@ def _build_dataset_subset_record(
         "source_ids": [source_id],
         "links": [],
         "attributes": {
+            "promoted_by": "kb/promote.py",
             "source_locator": table_locator,
             "missing_metadata": {"split_manifest": {"reason": "unextracted"}},
         },
@@ -2452,6 +2455,7 @@ def promote(
                                     "split_manifest": {"reason": "unextracted"},
                                 },
                                 "origin": "unreported",
+                                "promoted_by": "kb/promote.py",
                                 "protocol": proto_name[:500],
                                 "source_locator": cond_locator,
                             },
@@ -2464,6 +2468,7 @@ def promote(
                         "metric_direction": dir_key,
                         "numeric_value": c["numeric_value"],
                         "printed_value": c["printed_value"],
+                        "promoted_by": "kb/promote.py",
                         "source_locator": loc_str,
                         "span": c["span"],
                         "unit": unit_key,

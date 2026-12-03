@@ -222,7 +222,8 @@ function main() {
     fs.readFileSync("data/omics/release-config.json", "utf8"),
   );
   const reviewedUseCases = loadUseCases(records);
-  const profiles = records
+  const visible = publicRecords(records);
+  const profiles = visible
     .filter((record) => record.attributes.profile)
     .map((record) => record.attributes.profile as OmicsProfile);
   const factStates = [
@@ -234,7 +235,7 @@ function main() {
     "unclassified",
   ];
   const facts = profiles.flatMap((profile) => profile.facts);
-  const benchmarkCounts = benchmarkCoverage(publicRecords(records));
+  const benchmarkCounts = benchmarkCoverage(visible);
   const output = buildRelease(
     records,
     audit.released_at,
@@ -269,10 +270,10 @@ function main() {
         evaluations_with_verified_recipe_links: records.filter(
           (record) => record.attributes.reproduction,
         ).length,
-        top_level_benchmarks: publicRecords(records).filter(
+        top_level_benchmarks: visible.filter(
           (record) => record.kind === "benchmark",
         ).length,
-        official_documentation_or_gap: publicRecords(records).filter(
+        official_documentation_or_gap: visible.filter(
           (record) =>
             record.kind === "benchmark" && record.attributes.run_documentation,
         ).length,

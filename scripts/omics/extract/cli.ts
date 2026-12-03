@@ -27,9 +27,10 @@
  *                                       from the frozen file's captions alone.
  *
  * This writes files and never writes the store. ADR 0002 decision 6: candidates are files,
- * never records, because `publicRecords` blocks only `excluded` and `disputed` and a
- * candidate-ish status would be exported to the published bundle. A candidate that is not a
- * record cannot leak.
+ * never records, because the schema allows no candidate status and unpromoted rows belong
+ * outside the store until reviewed (`publicRecords` blocks non-checked results and
+ * unreviewed evaluations, configurations, protocols and dataset subsets). A candidate that
+ * is not a record cannot leak.
  *
  * The batch folder is `data/omics/<batch>/`, which is where every batch in this repository
  * lives, and the candidate files sit under `extract/` in it, which is the path ADR 0002

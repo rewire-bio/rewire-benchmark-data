@@ -118,12 +118,15 @@ IGNORED_CONDITION_KEYS = frozenset({
 NOT_A_MODEL, ONE_STUDY, NOT_CONNECTED, TOO_FEW = "not a model record", "one study", "not compared with the main group", "no second model to rank"
 
 
+PUBLIC_ID_TABLES = ("record", "record_source", "link")
+
+
 def db_public_ids(db):
-    """Public record IDs from kb/queries.py when the database carries record_source and link."""
-    has_sources = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'record_source'").fetchone()
-    has_links = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'link'").fetchone()
-    if not (has_sources and has_links):
-        return None
+    """Public record IDs from kb/queries.py; raises if any table it needs is missing."""
+    existing = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    missing = [table for table in PUBLIC_ID_TABLES if table not in existing]
+    if missing:
+        raise ValueError(f"Cannot compute public record IDs: missing table(s): {', '.join(missing)}")
     return public_ids(
         db.execute("SELECT id, kind, NULL, status FROM record").fetchall(),
         db.execute("SELECT record_id, source_id FROM record_source ORDER BY record_id, position").fetchall(),
@@ -140,7 +143,7 @@ def read_use_cases(db, include_excluded=False, public=None):
     for use_case_id, slug, title, extra in db.execute(
         f"SELECT u.id, u.slug, r.name, r.extra FROM use_case u JOIN record r ON r.id = u.id {where}ORDER BY u.slug"
     ).fetchall():
-        if not include_excluded and public is not None and use_case_id not in public:
+        if not include_excluded and use_case_id not in public:
             continue
         attrs = json.loads(extra) if extra else {}
         out.append({
@@ -281,7 +284,7 @@ def read_groups(db, use_case_id, served_evaluations=None, public=None):
         rows_with_id.sort(key=lambda row: row[0])
         rows = rows_with_id
     for oid, eid, study, assessment, metric, unit, qualifier, aggregation, conditions, data, root, name, direction, value in rows:
-        if public is not None and (oid not in public or eid not in public or assessment not in public or root not in public):
+        if oid not in public or eid not in public or assessment not in public or root not in public:
             continue
         records[root] = {"name": name}
         key = (study, (assessment, metric, unit, qualifier, aggregation, condition_key(conditions), data), direction)

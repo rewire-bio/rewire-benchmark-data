@@ -1353,6 +1353,10 @@
       "@nest": "attributes",
       "@type": "@json"
     },
+    "promoted_by": {
+      "@id": "rb:promotedBy",
+      "@nest": "attributes"
+    },
     "proposed_protocol_id": {
       "@id": "rb:proposedProtocolId",
       "@nest": "attributes"

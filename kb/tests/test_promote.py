@@ -75,6 +75,7 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(len(recs), 26)
             for rec in recs:
                 self.assertEqual(rec["status"], "needs_review")
+                self.assertEqual(rec["attributes"].get("promoted_by"), "kb/promote.py")
                 if rec["kind"] == "configuration":
                     self.assertEqual(rec["links"], [])
                 if rec["kind"] == "protocol":
