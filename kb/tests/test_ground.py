@@ -5,12 +5,14 @@ from __future__ import annotations
 import copy
 import gzip
 import hashlib
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 KB_DIR = Path(__file__).resolve().parents[1]
@@ -183,6 +185,8 @@ for rf in by_rec_file:
 for pf in by_prov_file:
     subset = sorted((pr for rid, pr in provs.items() if prov_file_of[rid] == pf), key=lambda pr: pr["id"])
     pf.write_text("".join(json.dumps(pr, ensure_ascii=False, separators=(",", ":")) + "\\n" for pr in subset), "utf-8")
+print("Wrote 0 quads: 0 records to check, 0 link targets.")
+print(f"Recorded changes to {len(change_rows)} records from {changes_file}.")
 """
     script_path.write_text(code.strip() + "\n", encoding="utf-8")
     return [sys.executable, str(script_path)]
@@ -708,18 +712,67 @@ class GroundingUnitTests(unittest.TestCase):
             self.assertEqual(files_before, files_after)
 
             fake_records_cmd = _write_fake_records_cli(root / "fake_records.py")
-            # Apply parent links via records -- change stand-in.
-            g_applied = ground.ground_batch(
-                ing_dir,
-                prom_dir,
-                root=scratch,
-                decision_dir=dec_dir,
-                out_dir=root / "g_apply",
-                apply=True,
-                batch_name="ci-fixture-ground",
-                date_str="2026-12-03",
-                records_cmd=fake_records_cmd,
-            )
+            # Redirecting child stdout keeps `kb/ground.py --json` output clean during --apply.
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                cli_rc = ground.main(
+                    [
+                        str(ing_dir),
+                        str(prom_dir),
+                        "--root",
+                        str(scratch),
+                        "--decision-dir",
+                        str(dec_dir),
+                        "--out",
+                        str(root / "g_apply"),
+                        "--date",
+                        "2026-12-03",
+                        "--json",
+                    ]
+                )
+            self.assertEqual(cli_rc, 0)
+            cli_payload = json.loads(stdout_buf.getvalue())
+            self.assertEqual(cli_payload["counts"]["grounded"], 3)
+
+            # Apply parent links via records -- change stand-in while ensuring child stdout goes to stderr.
+            def _apply_via_json_stdout_check() -> dict:
+                out_buf = io.StringIO()
+                err_buf = io.StringIO()
+                orig_apply = ground.apply_grounding_decisions
+
+                def _wrapped_apply(*args, **kwargs):
+                    kwargs["records_cmd"] = fake_records_cmd
+                    return orig_apply(*args, **kwargs)
+
+                ground.apply_grounding_decisions = _wrapped_apply
+                try:
+                    with redirect_stdout(out_buf), redirect_stderr(err_buf):
+                        rc = ground.main(
+                            [
+                                str(ing_dir),
+                                str(prom_dir),
+                                "--root",
+                                str(scratch),
+                                "--decision-dir",
+                                str(dec_dir),
+                                "--out",
+                                str(root / "g_apply"),
+                                "--apply",
+                                "--batch-name",
+                                "ci-fixture-ground",
+                                "--date",
+                                "2026-12-03",
+                                "--json",
+                            ]
+                        )
+                    self.assertEqual(rc, 0)
+                finally:
+                    ground.apply_grounding_decisions = orig_apply
+                self.assertIn("Recorded changes to 1 records", err_buf.getvalue())
+                return json.loads(out_buf.getvalue())
+
+            g_applied = _apply_via_json_stdout_check()
             self.assertEqual(len(g_applied["applied_ids"]), 3)
 
             # Applying a second time is idempotent and changes nothing.

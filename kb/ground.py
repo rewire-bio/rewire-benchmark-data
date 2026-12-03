@@ -1886,7 +1886,15 @@ def apply_grounding_decisions(
                 cmd.extend(["--root", str(root)])
             if check_shapes:
                 cmd.append("--shapes")
-            subprocess.run(cmd, check=True)
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            if proc.stdout:
+                sys.stderr.write(proc.stdout)
+            if proc.stderr:
+                sys.stderr.write(proc.stderr)
+            if proc.returncode != 0:
+                raise subprocess.CalledProcessError(
+                    proc.returncode, cmd, output=proc.stdout, stderr=proc.stderr
+                )
             applied_ids.append(cid)
             batch_updates[cid] = next_rec
             # Update cached line for subsequent decisions in the same file
