@@ -1,7 +1,8 @@
 import { defineConfig } from "vitest/config";
 
-// Integration files that rebuild a full release or the prepared SQLite file. Pull requests
-// run without them (npm run test:fast); main and releases run everything (npm test).
+// Integration files that rebuild a full release or the prepared SQLite file. A pull request that
+// changes only records runs without them (npm run test:fast); one that changes code, main and
+// releases run everything (npm test).
 const fullOnly = [
   "tests/prepared-catalogue.test.ts",
   "tests/omics-data.test.ts",
