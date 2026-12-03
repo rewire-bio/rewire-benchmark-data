@@ -10,15 +10,15 @@
     "C13 stands at 0 and blocks in default selective mode."
   ],
   "commit": "",
-  "run_date": "2026-11-25",
+  "run_date": "2026-12-03",
   "store": {
-    "records": 94096,
-    "results": 52878,
-    "sources": 1555,
+    "records": 97615,
+    "results": 53318,
+    "sources": 3484,
     "metric_concepts": 275,
     "unit_concepts": 27
   },
-  "total_findings": 1045,
+  "total_findings": 1245,
   "checks": {
     "C1": {
       "title": "unit for metric",
@@ -27,7 +27,7 @@
         "unit-scope-note": 298
       },
       "context": {
-        "results_with_unit_and_metric": 52878,
+        "results_with_unit_and_metric": 53318,
         "unit_concepts_with_scope_note": 3,
         "scope_note_findings": 298
       }
@@ -57,7 +57,7 @@
         "null-numeric-value": 386
       },
       "context": {
-        "results_with_both_values": 52492,
+        "results_with_both_values": 52932,
         "results_skipped": 386
       }
     },
@@ -68,9 +68,9 @@
         "same-artifact-and-url": 0
       },
       "context": {
-        "sources": 1555,
-        "sources_with_an_artifact_hash": 1522,
-        "artifact_hashes_held_by_more_than_one_source": 224
+        "sources": 3484,
+        "sources_with_an_artifact_hash": 3451,
+        "artifact_hashes_held_by_more_than_one_source": 306
       }
     },
     "C13": {
@@ -80,9 +80,35 @@
         "would-be-rewritten": 0
       },
       "context": {
-        "records": 94096,
+        "records": 97615,
         "kinds": 17
       }
+    },
+    "C14": {
+      "title": "Confidence interval, top-k monotonicity and domain bounds",
+      "findings": 200,
+      "rules": {
+        "point-outside-ci": 7,
+        "topk-monotonicity": 0,
+        "domain-bounds": 193
+      },
+      "context": {}
+    },
+    "C15": {
+      "title": "Undeclared cross-study table compilation",
+      "findings": 0,
+      "rules": {
+        "undeclared-study-copy": 0
+      },
+      "context": {}
+    },
+    "C16": {
+      "title": "Unmarked oracle, null or leaked control configuration",
+      "findings": 0,
+      "rules": {
+        "unmarked-control-config": 0
+      },
+      "context": {}
     }
   }
 }

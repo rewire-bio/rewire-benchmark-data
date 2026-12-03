@@ -1,0 +1,12 @@
+{
+  "total_changes": 12,
+  "counts": {
+    "paper_compilation": 6,
+    "control_roles": 0,
+    "same_data_as": 0,
+    "protocol_links": 0,
+    "orphan_configs": 0,
+    "split_isolation": 0,
+    "audit_checklist": 39
+  }
+}

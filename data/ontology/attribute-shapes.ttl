@@ -33,6 +33,7 @@ rbs:BaselineAttributes a sh:NodeShape ;
 rbs:BenchmarkAttributes a sh:NodeShape ;
     sh:targetClass rb:Benchmark ;
     sh:property
+        [ sh:path rb:auditChecklist ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
         [ sh:path rb:benchmarkResearch ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
         [ sh:path rb:benchmarkTasks ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
         [ sh:path rb:checkpointRevisions ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
@@ -238,6 +239,7 @@ rbs:DatasetAttributes a sh:NodeShape ;
         [ sh:path rb:sourceLocator ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:species ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:split ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
+        [ sh:path rb:splitIsolation ; sh:maxCount 1 ; sh:node [ sh:class skos:Concept ; sh:property [ sh:path skos:inScheme ; sh:hasValue <https://benchmarks.rewire.it/vocab/split-isolation/> ; sh:minCount 1 ] ] ] ,
         [ sh:path rb:splitManifestSha256 ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:splitSeeds ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:subset ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
@@ -299,6 +301,7 @@ rbs:DatasetSubsetAttributes a sh:NodeShape ;
         [ sh:path rb:split ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:splitCounts ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
         [ sh:path rb:splitHashes ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
+        [ sh:path rb:splitIsolation ; sh:maxCount 1 ; sh:node [ sh:class skos:Concept ; sh:property [ sh:path skos:inScheme ; sh:hasValue <https://benchmarks.rewire.it/vocab/split-isolation/> ; sh:minCount 1 ] ] ] ,
         [ sh:path rb:splitManifest ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:splitManifestHash ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:splitSeed ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
@@ -402,6 +405,7 @@ rbs:EvaluationAttributes a sh:NodeShape ;
         [ sh:path rb:sourceLocator ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:sourceTable ; sh:maxCount 1 ; sh:datatype xsd:integer ] ,
         [ sh:path rb:split ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
+        [ sh:path rb:splitIsolation ; sh:maxCount 1 ; sh:node [ sh:class skos:Concept ; sh:property [ sh:path skos:inScheme ; sh:hasValue <https://benchmarks.rewire.it/vocab/split-isolation/> ; sh:minCount 1 ] ] ] ,
         [ sh:path rb:splitManifest ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:ties ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
         [ sh:path rb:timingSeconds ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
@@ -544,6 +548,7 @@ rbs:ProtocolAttributes a sh:NodeShape ;
         [ sh:path rb:sourceEvaluationIndex ; sh:maxCount 1 ; sh:datatype xsd:integer ] ,
         [ sh:path rb:sourceLocator ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:sourceTable ; sh:maxCount 1 ; sh:datatype xsd:integer ] ,
+        [ sh:path rb:splitIsolation ; sh:maxCount 1 ; sh:node [ sh:class skos:Concept ; sh:property [ sh:path skos:inScheme ; sh:hasValue <https://benchmarks.rewire.it/vocab/split-isolation/> ; sh:minCount 1 ] ] ] ,
         [ sh:path rb:splitReplicates ; sh:maxCount 1 ; sh:datatype xsd:integer ] ,
         [ sh:path rb:splitSeeds ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:successThreshold ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
@@ -724,6 +729,7 @@ rbs:TaskAttributes a sh:NodeShape ;
 rbs:UseCaseAttributes a sh:NodeShape ;
     sh:targetClass rb:UseCase ;
     sh:property
+        [ sh:path rb:auditChecklist ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
         [ sh:path rb:boardGroup ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:boardGroupLabel ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:boardGroupOrder ; sh:maxCount 1 ; sh:datatype xsd:integer ] ,
