@@ -260,9 +260,13 @@ class TestStageScoringAndFaults(unittest.TestCase):
                 "stage2": {"recall_exact_printed": 0.4, "recall_numeric_equivalent": 0.45},
                 "stage4": {
                     "implementations": {
-                        "ground_promoted_batch": {
+                        "decide_configuration": {
                             "pre554_configurations": {"accuracy_among_decisions": 0.9, "abstention_rate": 0.2}
-                        }
+                        },
+                        "verify_name_rule": {
+                            "default": {"strict": False, "pre554_configurations": {"pass_rate": 0.7}},
+                            "strict": {"strict": True, "pre554_configurations": {"pass_rate": 0.6}},
+                        },
                     },
                     "wrong_parent_total": 10,
                 },
@@ -288,10 +292,10 @@ class TestStageScoringAndFaults(unittest.TestCase):
 
         # Higher abstention rate above tolerance (+0.01) fails
         bad_abs = json.loads(json.dumps(base_sc))
-        bad_abs["metrics"]["stage4"]["implementations"]["ground_promoted_batch"]["pre554_configurations"]["abstention_rate"] = 0.25
+        bad_abs["metrics"]["stage4"]["implementations"]["decide_configuration"]["pre554_configurations"]["abstention_rate"] = 0.25
         v_abs = bench_check.compare_against_baseline(bad_abs, baseline)
         self.assertFalse(v_abs["passed"])
-        self.assertEqual(v_abs["regressions"][0]["key"], "stage4.ground_promoted_batch.pre554_configurations.abstention_rate")
+        self.assertEqual(v_abs["regressions"][0]["key"], "stage4.decide_configuration.pre554_configurations.abstention_rate")
 
     def test_run_benchmark_smoke_on_mock_repo(self) -> None:
         import gzip
@@ -358,6 +362,255 @@ class TestStageScoringAndFaults(unittest.TestCase):
             self.assertEqual(sc["metrics"]["stage1"]["by_stratum"]["html_403"]["zero_yield_reasons"].get("fetch_refused"), 1)
             self.assertEqual(sc["metrics"]["stage2"]["matched_exact_printed"], 1)
             self.assertEqual(sc["metrics"]["stage6"]["hashes_equal"], 2)
+            for st_num in ("1", "2", "3", "6", "7"):
+                self.assertTrue((out_dir / f"stage-{st_num}.json").is_file())
+            self.assertTrue((out_dir / "papers" / "mock-xml.json").is_file())
+
+    def _build_git_fixture_repo(self, td: str) -> tuple[Path, Path]:
+        import gzip
+        import subprocess
+
+        xml_bytes = (REPO_ROOT / "kb/tests/fixtures/ingest_paper/paper.xml").read_bytes()
+        xml_sha = bench_common.sha256_bytes(xml_bytes)
+
+        root = Path(td) / "repo"
+        root.mkdir()
+        for rel in ("kb", "prompts", "shared", "scripts", "data/vocab", "data/ontology"):
+            if (REPO_ROOT / rel).exists():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(REPO_ROOT / rel, root / rel)
+        for rel in ("data/entities", "data/evidence/evaluations", "data/evidence/results", "data/evidence/claims", "data/archive/objects", "data/omics/layers"):
+            (root / rel).mkdir(parents=True, exist_ok=True)
+
+        gz_path = root / "data/archive/cache" / xml_sha[:2] / f"{xml_sha}.gz"
+        gz_path.parent.mkdir(parents=True, exist_ok=True)
+        gz_path.write_bytes(gzip.compress(xml_bytes))
+        (root / "data/archive/objects/0.jsonl").write_text(
+            json.dumps({"sha256": xml_sha, "media_type": "application/xml", "bytes": len(xml_bytes), "source_ids": ["mock-xml"], "mirrors": [], "origin": "https://example.org/p.xml"}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/sources.jsonl").write_text(
+            json.dumps({"id": "mock-xml", "kind": "source", "name": "Mock XML", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"doi": "10.1000/xml"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/models.jsonl").write_text(
+            json.dumps({"id": "model-synthdna", "kind": "model", "name": "SynthDNA", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"reported_name": "SynthDNA"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/configurations.jsonl").write_text(
+            json.dumps({"id": "cfg-mock", "kind": "configuration", "name": "SynthDNA-Base", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "configuration_of", "target_id": "model-synthdna"}], "attributes": {"reported_name": "SynthDNA-Base"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/datasets.jsonl").write_text("", encoding="utf-8")
+        (root / "data/evidence/evaluations/0.jsonl").write_text(
+            json.dumps({"id": "ev-mock", "kind": "evaluation", "name": "E1", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "system", "target_id": "cfg-mock"}], "attributes": {"comparison": {"split": "test"}}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/evidence/results/0.jsonl").write_text(
+            json.dumps({"id": "res-mock", "kind": "result", "name": "R1", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "evaluation", "target_id": "ev-mock"}], "attributes": {"metric": "auroc", "metric_direction": "higher", "unit": "fraction", "printed_value": "0.912", "numeric_value": "0.912", "source_locator": "Table 1, row 1"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / ".gitignore").write_text("data/archive/cache/\n__pycache__/\n", encoding="utf-8")
+
+        subprocess.run(["git", "init"], cwd=str(root), check=True, capture_output=True)
+        subprocess.run(
+            ["git", "add", ".gitignore", "kb", "prompts", "shared", "scripts", "data/vocab", "data/ontology", "data/entities", "data/evidence", "data/archive/objects"],
+            cwd=str(root),
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "seed"],
+            cwd=str(root),
+            check=True,
+            capture_output=True,
+        )
+
+        papers_path = Path(td) / "papers.jsonl"
+        papers_path.write_text(
+            json.dumps({"source_id": "mock-xml", "doi": "10.1000/xml", "archive_key": xml_sha, "stratum": "jats_xml", "subtype": "jats_table_grid", "split": "test", "number_of_gold_results": 1, "mirrors": [], "media_type": "application/xml"}) + "\n",
+            encoding="utf-8",
+        )
+        return root, papers_path
+
+    def test_stage5_discrepancies_and_clean_git_status_on_fixture(self) -> None:
+        import subprocess
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._build_git_fixture_repo(td)
+            snap = bench_common.StoreSnapshot.load(root)
+            base_db = bench_common.build_base_sqlite(root, Path(td) / "base.sqlite")
+            raw_bytes = (REPO_ROOT / "kb/tests/fixtures/ingest_paper/paper.xml").read_bytes()
+            res = bench_stages._run_paper_pipeline_isolated(
+                root=root,
+                base_db_path=base_db,
+                snapshot=snap,
+                source_id="mock-xml",
+                archive_key=bench_common.sha256_bytes(raw_bytes),
+                raw_bytes=raw_bytes,
+                obj_meta={"media_type": "application/xml"},
+                run_dir=Path(td) / "run_iso",
+            )
+            self.assertTrue(res["source_records"])
+            for r in res["source_records"]:
+                self.assertIn("id", r)
+                self.assertEqual(r["kind"], "source")
+            # Must not raise KeyError: 'id' when passing linked_records + source_records.
+            directions = bench_stages.kb_disc.default_directions(REPO_ROOT / "data/vocab/metric.ttl")
+            rules = bench_stages.kb_disc.load_rules(REPO_ROOT)
+            hits = bench_stages._run_discrepancies_with_records(
+                root=root,
+                work_dir=res["work_dir"],
+                db_path=res["db_path"],
+                records=res["linked_records"] + res["source_records"],
+                paper_source_ids=set(res["ingest_source_ids"]) | {"mock-xml"},
+                directions=directions,
+                rules=rules,
+            )
+            self.assertIsInstance(hits, list)
+
+            out_dir = Path(td) / "bench_out"
+            sc = bench_run.run_benchmark(
+                root=root,
+                papers_path=papers_path,
+                split="all",
+                stages=["1", "2", "3", "5", "6", "7"],
+                out_dir=out_dir,
+            )
+            self.assertEqual(sc["failed_stages"], [])
+            self.assertEqual(sc["metrics"]["stage5"]["seeded_faults"]["clean_test_papers"], ["mock-xml"])
+            self.assertGreater(sc["metrics"]["stage5"]["seeded_faults"]["total_injected"], 0)
+            self.assertTrue((out_dir / "stage-5.json").is_file())
+            self.assertTrue((out_dir / "samples" / "qc_false_alarms.jsonl").is_file())
+            status_out = subprocess.check_output(["git", "status", "--porcelain"], cwd=str(root), text=True)
+            self.assertEqual(status_out.strip(), "", f"Expected clean git status, got:\n{status_out}")
+
+    def test_stage4_decide_configuration_and_verifier_strengths(self) -> None:
+        import ground as kb_ground
+
+        records_by_id = {
+            "model-synth": {
+                "id": "model-synth",
+                "kind": "model",
+                "name": "SynthDNA",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"reported_name": "SynthDNA"},
+            },
+            "cfg-exact": {
+                "id": "cfg-exact",
+                "kind": "configuration",
+                "name": "SynthDNA",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"reported_name": "SynthDNA"},
+            },
+            "cfg-adapt": {
+                "id": "cfg-adapt",
+                "kind": "configuration",
+                "name": "SynthDNA (fine-tuned)",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"reported_name": "SynthDNA (fine-tuned)"},
+            },
+        }
+        store = kb_ground.build_store_index({"model-synth": records_by_id["model-synth"]})
+        cases = [
+            {
+                "dataset": "pre554_configurations",
+                "case_id": "cfg-exact",
+                "reported_name": "SynthDNA",
+                "gold_parent_id": "model-synth",
+                "gold_root_id": "model-synth",
+                "gold_root_name": "SynthDNA",
+                "stripped_record": records_by_id["cfg-exact"],
+            },
+            {
+                "dataset": "pre554_configurations",
+                "case_id": "cfg-adapt",
+                "reported_name": "SynthDNA (fine-tuned)",
+                "gold_parent_id": "model-synth",
+                "gold_root_id": "model-synth",
+                "gold_root_name": "SynthDNA",
+                "stripped_record": records_by_id["cfg-adapt"],
+            },
+        ]
+        dc_sum, wrong = bench_stages._score_decide_configuration(cases, store)
+        self.assertEqual(dc_sum["correct_parent"], 1)
+        self.assertEqual(dc_sum["abstained"], 1)
+        self.assertEqual(wrong, [])
+
+        vr_def, _ = bench_stages._score_verifier_name_rule(cases, records_by_id, strict=False)
+        vr_str, _ = bench_stages._score_verifier_name_rule(cases, records_by_id, strict=True)
+        self.assertEqual(vr_def["matched"], 2)
+        self.assertEqual(vr_str["matched"], 1)
+        self.assertEqual(vr_str["rejected"], 1)
+
+    def test_stage_failure_resilience_and_resume(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._build_git_fixture_repo(td)
+            out_dir = Path(td) / "out_resume"
+
+            def boom(**_kwargs):
+                raise RuntimeError("synthetic stage4 crash")
+
+            with mock.patch.object(bench_run, "run_stage4_grounding", side_effect=boom):
+                sc1 = bench_run.run_benchmark(
+                    root=root,
+                    papers_path=papers_path,
+                    split="all",
+                    stages=["1", "4", "6", "7"],
+                    out_dir=out_dir,
+                )
+
+            self.assertEqual(sc1["failed_stages"], ["stage4"])
+            self.assertEqual(sc1["stage_status"]["stage4"]["status"], "failed")
+            self.assertIn("synthetic stage4 crash", sc1["stage_status"]["stage4"]["error"]["message"])
+            self.assertEqual(sc1["stage_status"]["stage1"]["status"], "ok")
+            self.assertEqual(sc1["stage_status"]["stage6"]["status"], "ok")
+            self.assertTrue((out_dir / "stage-4.json").is_file())
+            self.assertTrue((out_dir / "scorecard.json").is_file())
+
+            fake_s4 = {
+                "stage4": {
+                    "implementations": {
+                        "decide_configuration": {
+                            "pre554_configurations": {"total": 1, "correct_parent": 1, "wrong_parent": 0, "abstained": 0, "decisions": 1, "accuracy_among_decisions": 1.0, "abstention_rate": 0.0},
+                            "curation_grounding": {"total": 0, "correct_parent": 0, "wrong_parent": 0, "abstained": 0, "decisions": 0, "accuracy_among_decisions": 0.0, "abstention_rate": 0.0},
+                        },
+                        "verify_name_rule": {
+                            "default": {"strict": False, "pre554_configurations": {"total": 1, "matched": 1, "rejected": 0, "pass_rate": 1.0}, "curation_grounding": {"total": 0, "matched": 0, "rejected": 0, "pass_rate": 0.0}},
+                            "strict": {"strict": True, "pre554_configurations": {"total": 1, "matched": 1, "rejected": 0, "pass_rate": 1.0}, "curation_grounding": {"total": 0, "matched": 0, "rejected": 0, "pass_rate": 0.0}},
+                        },
+                    },
+                    "wrong_parent_total": 0,
+                },
+                "wrong_parents": [],
+            }
+            with mock.patch.object(bench_run, "run_stage4_grounding", return_value=fake_s4), mock.patch.object(
+                bench_run, "run_papers_stages_1_2_3_6_7", side_effect=AssertionError("should be skipped by --resume")
+            ):
+                sc2 = bench_run.run_benchmark(
+                    root=root,
+                    papers_path=papers_path,
+                    split="all",
+                    stages=["1", "4", "6", "7"],
+                    out_dir=out_dir,
+                    resume=True,
+                )
+            self.assertEqual(sc2["failed_stages"], [])
+            self.assertTrue(sc2["stage_status"]["stage1"].get("resumed"))
+            self.assertFalse(sc2["stage_status"]["stage4"].get("resumed", False))
 
 
 if __name__ == "__main__":

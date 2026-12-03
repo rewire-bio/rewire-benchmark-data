@@ -73,12 +73,25 @@ def _trace_active_root(
                 cur = sup
                 continue
             return None
+        alias_nxt = next(
+            (l["target_id"] for l in (rec.get("links") or []) if l.get("relation") == "alias_of"),
+            None,
+        )
+        if alias_nxt and alias_nxt not in seen:
+            alias_rec = records_by_id.get(alias_nxt)
+            if (
+                alias_rec
+                and alias_rec.get("status") not in ("superseded", "excluded")
+                and alias_rec.get("kind") in ("model", "method", "pipeline", "service")
+            ):
+                cur = alias_nxt
+                continue
         if rec.get("kind") in ("model", "method", "pipeline", "service"):
             return cur
         nxt = next(
             (l["target_id"] for l in (rec.get("links") or []) if l.get("relation") in DIRECT_PARENT_RELS),
             None,
-        ) or next((l["target_id"] for l in (rec.get("links") or []) if l.get("relation") == "alias_of"), None)
+        )
         if not nxt:
             return None
         cur = nxt

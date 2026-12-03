@@ -1,6 +1,7 @@
 """Benchmark stage evaluators (Stages 1 to 7) for the paper intake pipeline."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import collections
 import copy
 import json
@@ -21,20 +22,24 @@ from typing import Any
 from common import (
     REPO_ROOT,
     StoreSnapshot,
+    atomic_write_json,
     detect_fetch_refused,
     load_archive_index,
+    load_work_dir_source_records,
     materialize_filtered_jsonl_store,
     prepare_paper_workspace,
     read_archive_bytes,
     sha256_canonical,
 )
-from gold import build_stage4_gold, build_stage5_known_findings, is_massspecgym_source
+from gold import PARENT_RELS, build_stage4_gold, build_stage5_known_findings, is_massspecgym_source
 
 KB_DIR = REPO_ROOT / "kb"
 if str(KB_DIR) not in sys.path:
     sys.path.insert(0, str(KB_DIR))
 
 import discrepancies as kb_disc  # noqa: E402
+import ground as kb_ground  # noqa: E402
+import grounding_rules as kb_gr  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
 import paper_pipeline as kb_pp  # noqa: E402
 import promote as kb_promote  # noqa: E402
@@ -86,7 +91,8 @@ const out = {};
 for (const sc of req.scenarios) {
   const remove = new Set(sc.remove_ids || []);
   const add = sc.add_records || [];
-  const recs = base.records.filter((r) => !remove.has(r.id)).concat(add);
+  const addIds = new Set(add.map((r) => r.id));
+  const recs = base.records.filter((r) => !remove.has(r.id) && !addIds.has(r.id)).concat(add);
   const input = {
     records: recs,
     results: recs.filter((r) => r.kind === "result"),
@@ -94,7 +100,6 @@ for (const sc of req.scenarios) {
     metrics: base.metrics,
     units: base.units,
   };
-  const addIds = new Set(add.map((r) => r.id));
   const findings = [];
   for (const chk of checks) {
     for (const f of chk.run(input)) {
@@ -289,6 +294,89 @@ def _extract_promoted_attachment(res: dict[str, Any], by_id: dict[str, dict[str,
     }
 
 
+@contextmanager
+def _time_pipeline_substeps():
+    """Record wall seconds for substeps inside kb_pp.run_paper_pipeline without editing pipeline code."""
+    timings: dict[str, float] = {
+        "ingest": 0.0,
+        "promote": 0.0,
+        "kb_index": 0.0,
+        "ground": 0.0,
+        "qc": 0.0,
+    }
+    orig_ingest = kb_pp.kb_ingest.ingest
+    orig_promote = kb_pp.kb_promote.promote
+    orig_idx = kb_pp.KnowledgeBaseIndex
+    orig_ground = kb_pp.ground_promoted_batch
+    orig_qc = kb_pp.run_paper_qc
+
+    def timed_ingest(*args: Any, **kwargs: Any) -> Any:
+        t0 = time.perf_counter()
+        try:
+            return orig_ingest(*args, **kwargs)
+        finally:
+            timings["ingest"] += time.perf_counter() - t0
+
+    def timed_promote(*args: Any, **kwargs: Any) -> Any:
+        t0 = time.perf_counter()
+        try:
+            return orig_promote(*args, **kwargs)
+        finally:
+            timings["promote"] += time.perf_counter() - t0
+
+    class TimedKnowledgeBaseIndex(orig_idx):  # type: ignore[misc, valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            t0 = time.perf_counter()
+            try:
+                super().__init__(*args, **kwargs)
+            finally:
+                timings["kb_index"] += time.perf_counter() - t0
+
+    def timed_ground(*args: Any, **kwargs: Any) -> Any:
+        t0 = time.perf_counter()
+        try:
+            return orig_ground(*args, **kwargs)
+        finally:
+            timings["ground"] += time.perf_counter() - t0
+
+    def timed_qc(*args: Any, **kwargs: Any) -> Any:
+        t0 = time.perf_counter()
+        try:
+            return orig_qc(*args, **kwargs)
+        finally:
+            timings["qc"] += time.perf_counter() - t0
+
+    kb_pp.kb_ingest.ingest = timed_ingest
+    kb_pp.kb_promote.promote = timed_promote
+    kb_pp.KnowledgeBaseIndex = TimedKnowledgeBaseIndex
+    kb_pp.ground_promoted_batch = timed_ground
+    kb_pp.run_paper_qc = timed_qc
+    try:
+        yield timings
+    finally:
+        kb_pp.kb_ingest.ingest = orig_ingest
+        kb_pp.kb_promote.promote = orig_promote
+        kb_pp.KnowledgeBaseIndex = orig_idx
+        kb_pp.ground_promoted_batch = orig_ground
+        kb_pp.run_paper_qc = orig_qc
+
+
+def _dedupe_records_by_id(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for rec in records:
+        if not isinstance(rec, dict):
+            raise ValueError(f"Expected record dict, got {type(rec).__name__}")
+        rid = rec.get("id")
+        if not rid or not rec.get("kind"):
+            raise ValueError(f"Record missing required 'id' or 'kind': keys={sorted(rec.keys())}")
+        rid_s = str(rid)
+        if rid_s not in seen:
+            seen.add(rid_s)
+            out.append(rec)
+    return out
+
+
 def _run_paper_pipeline_isolated(
     *,
     root: Path,
@@ -300,9 +388,11 @@ def _run_paper_pipeline_isolated(
     obj_meta: dict[str, Any],
     run_dir: Path,
     strip_sources: set[str] | None = None,
+    measure_memory: bool = True,
 ) -> dict[str, Any]:
     work_dir = run_dir / "work"
     out_dir = run_dir / "out"
+    t_prep0 = time.perf_counter()
     rel_target, db_path, removed_ids = prepare_paper_workspace(
         root=root,
         base_db_path=base_db_path,
@@ -314,20 +404,27 @@ def _run_paper_pipeline_isolated(
         work_dir=work_dir,
         strip_sources=strip_sources,
     )
+    t_prep = time.perf_counter() - t_prep0
 
-    tracemalloc.start()
+    peak_bytes = 0
+    if measure_memory:
+        tracemalloc.start()
     t0 = time.perf_counter()
-    receipt = kb_pp.run_paper_pipeline(
-        target=rel_target,
-        out_dir=out_dir,
-        root=work_dir,
-        db_path=db_path,
-        date_str=BENCHMARK_DATE,
-        store_commit="",
-    )
-    elapsed_s = time.perf_counter() - t0
-    _, peak_bytes = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
+    try:
+        with _time_pipeline_substeps() as sub_t:
+            receipt = kb_pp.run_paper_pipeline(
+                target=rel_target,
+                out_dir=out_dir,
+                root=work_dir,
+                db_path=db_path,
+                date_str=BENCHMARK_DATE,
+                store_commit="",
+            )
+    finally:
+        elapsed_s = time.perf_counter() - t0
+        if measure_memory:
+            _, peak_bytes = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
 
     ingest_json = json.loads((out_dir / "ingest.json").read_text(encoding="utf-8"))
     candidates = [
@@ -339,6 +436,16 @@ def _run_paper_pipeline_isolated(
     linked_records = [
         json.loads(l) for l in (out_dir / "linked_batch.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
+    ingest_source_ids = [
+        str(s["source_id"])
+        for s in (ingest_json.get("sources") or [])
+        if isinstance(s, dict) and s.get("source_id")
+    ]
+    source_records = load_work_dir_source_records(
+        work_dir,
+        snapshot=snapshot,
+        source_ids=set(ingest_source_ids),
+    )
 
     # Tool-agnostic hash excludes ingest tool_versions (python minor version).
     tool_agnostic_summary = {
@@ -349,17 +456,29 @@ def _run_paper_pipeline_isolated(
         "qc_findings": receipt.get("qc_findings", []),
     }
 
+    breakdown_s = {
+        "workspace_prep": round(t_prep, 4),
+        "ingest": round(sub_t["ingest"], 4),
+        "promote": round(sub_t["promote"], 4),
+        "kb_index": round(sub_t["kb_index"], 4),
+        "ground": round(sub_t["ground"], 4),
+        "qc": round(sub_t["qc"], 4),
+    }
+
     return {
         "receipt": receipt,
         "ingest_json": ingest_json,
         "candidates": candidates,
         "batch_records": batch_records,
         "linked_records": linked_records,
-        "ingest_sources": ingest_json.get("sources") or [],
+        "source_records": source_records,
+        "ingest_source_ids": ingest_source_ids,
         "removed_ids": removed_ids,
         "db_path": db_path,
         "work_dir": work_dir,
         "elapsed_s": round(elapsed_s, 4),
+        "total_with_prep_s": round(elapsed_s + t_prep, 4),
+        "breakdown_s": breakdown_s,
         "peak_py_mb": round(peak_bytes / (1024.0 * 1024.0), 3),
         "hashes": {
             "ingest_output_sha256": receipt["ingest"].get("output_sha256", ""),
@@ -394,6 +513,298 @@ def _classify_zero_yield(paper: dict[str, Any], raw_bytes: bytes | None, obj_met
     return "layer_present_but_no_grid"
 
 
+def _evaluate_single_paper(
+    *,
+    paper: dict[str, Any],
+    root: Path,
+    base_db_path: Path,
+    snapshot: StoreSnapshot,
+    objs_by_sha: dict[str, dict[str, Any]],
+    scratch_dir: Path,
+    repeats: int,
+    input_hash: str,
+    measure_memory: bool = True,
+) -> dict[str, Any]:
+    sid = paper["source_id"]
+    stratum = paper["stratum"]
+    split = paper["split"]
+    key = paper["archive_key"]
+    raw_bytes = read_archive_bytes(key, root)
+    obj_meta = objs_by_sha.get(key, {"sha256": key, "media_type": paper.get("media_type", ""), "origin": paper.get("origin", "")})
+
+    if raw_bytes is None:
+        return {
+            "source_id": sid,
+            "split": split,
+            "stratum": stratum,
+            "input_hash": input_hash,
+            "cache_missing": True,
+            "stage1_paper": {
+                "source_id": sid,
+                "split": split,
+                "stratum": stratum,
+                "tables": 0,
+                "candidates": 0,
+                "zero_yield_reason": "cache_missing",
+            },
+        }
+
+    run_dir_1 = scratch_dir / "papers" / sid / "run1"
+    res1 = _run_paper_pipeline_isolated(
+        root=root,
+        base_db_path=base_db_path,
+        snapshot=snapshot,
+        source_id=sid,
+        archive_key=key,
+        raw_bytes=raw_bytes,
+        obj_meta=obj_meta,
+        run_dir=run_dir_1,
+        measure_memory=measure_memory,
+    )
+
+    repeat_checked = 0
+    repeat_equal = 0
+    repeat_mismatch: dict[str, Any] | None = None
+    repeat_elapsed_s = 0.0
+    if repeats >= 2:
+        run_dir_2 = scratch_dir / "papers" / sid / "run2"
+        res2 = _run_paper_pipeline_isolated(
+            root=root,
+            base_db_path=base_db_path,
+            snapshot=snapshot,
+            source_id=sid,
+            archive_key=key,
+            raw_bytes=raw_bytes,
+            obj_meta=obj_meta,
+            run_dir=run_dir_2,
+            measure_memory=False,
+        )
+        repeat_elapsed_s = res2["total_with_prep_s"]
+        repeat_checked = 1
+        diff_fields = [k for k in res1["hashes"] if res1["hashes"][k] != res2["hashes"][k]]
+        if not diff_fields:
+            repeat_equal = 1
+        else:
+            repeat_mismatch = {"source_id": sid, "diff_fields": diff_fields}
+        shutil.rmtree(run_dir_2, ignore_errors=True)
+
+    shutil.rmtree(run_dir_1, ignore_errors=True)
+
+    paper_hash_entry = {
+        "split": split,
+        "stratum": stratum,
+        "archive_key": key,
+        **res1["hashes"],
+    }
+
+    kept_cells = int(res1["receipt"]["promote"]["kept_cells"])
+    promoted_cache_entry: dict[str, Any] | None = None
+    if split == "test" and not is_massspecgym_source(sid) and kept_cells > 0:
+        promoted_cache_entry = {
+            "paper": paper,
+            "batch_records": res1["batch_records"],
+            "linked_records": res1["linked_records"],
+            "source_records": res1["source_records"],
+            "ingest_source_ids": res1["ingest_source_ids"],
+            "qc_findings": res1["receipt"]["qc_findings"],
+            "removed_ids": sorted(res1["removed_ids"]),
+        }
+
+    cost_row = {
+        "source_id": sid,
+        "split": split,
+        "stratum": stratum,
+        "elapsed_s": res1["elapsed_s"],
+        "total_with_prep_s": res1["total_with_prep_s"],
+        "repeat_elapsed_s": round(repeat_elapsed_s, 4),
+        "breakdown_s": res1["breakdown_s"],
+        "peak_py_mb": res1["peak_py_mb"],
+        "candidates": res1["receipt"]["ingest"]["candidate_cells"],
+        "kept_cells": kept_cells,
+    }
+
+    tables_n = int(res1["receipt"]["ingest"]["tables"])
+    cands_n = int(res1["receipt"]["ingest"]["candidate_cells"])
+    z_reason = None if cands_n > 0 else _classify_zero_yield(paper, raw_bytes, obj_meta, res1["ingest_json"])
+    stage1_paper = {
+        "source_id": sid,
+        "split": split,
+        "stratum": stratum,
+        "tables": tables_n,
+        "candidates": cands_n,
+        "zero_yield_reason": z_reason,
+    }
+
+    all_checked = [r for r in snapshot.results_by_source.get(sid, []) if r.get("status") in ("source_checked", "reproduced")]
+    gold_results = snapshot.checked_gold_results(sid)
+    excluded_promoted = len(all_checked) - len(gold_results)
+
+    cands = res1["candidates"]
+    used_cand_indices: set[int] = set()
+    matches_for_paper: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+    paper_matched_exact = 0
+    paper_matched_equiv = 0
+
+    for s_rec in gold_results:
+        exact_idx = None
+        equiv_idx = None
+        for idx_c, cand in enumerate(cands):
+            if idx_c in used_cand_indices:
+                continue
+            kind = _cell_match_kind(s_rec, cand)
+            if kind == "exact_printed":
+                exact_idx = idx_c
+                break
+            if kind == "numeric_equivalent" and equiv_idx is None:
+                equiv_idx = idx_c
+        chosen = exact_idx if exact_idx is not None else equiv_idx
+        if chosen is not None:
+            used_cand_indices.add(chosen)
+            mk = "exact_printed" if exact_idx is not None else "numeric_equivalent"
+            matches_for_paper.append((s_rec, cands[chosen], mk))
+            if mk == "exact_printed":
+                paper_matched_exact += 1
+            else:
+                paper_matched_equiv += 1
+
+    paper_gold_n = len(gold_results)
+    paper_matched_total = len(matches_for_paper)
+    per_paper_cell_row = {
+        "source_id": sid,
+        "split": split,
+        "stratum": stratum,
+        "gold_results": paper_gold_n,
+        "pipeline_candidates": len(cands),
+        "matched_exact_printed": paper_matched_exact,
+        "matched_total": paper_matched_total,
+        "recall_exact": round(paper_matched_exact / paper_gold_n, 4) if paper_gold_n else 0.0,
+        "recall_numeric_equiv": round(paper_matched_total / paper_gold_n, 4) if paper_gold_n else 0.0,
+    }
+
+    unmatched_pool_rows: list[dict[str, Any]] = []
+    for idx_c, cand in enumerate(cands):
+        if idx_c not in used_cand_indices:
+            unmatched_pool_rows.append({
+                "source_id": sid,
+                "doi": paper["doi"],
+                "split": split,
+                "stratum": stratum,
+                "candidate_id": cand.get("candidate_id"),
+                "source_locator": cand.get("source_locator"),
+                "printed_value": cand.get("printed_value"),
+                "numeric_value": cand.get("numeric_value"),
+                "metric_decided": (cand.get("metric") or {}).get("decided"),
+                "model_printed": (cand.get("model") or {}).get("printed"),
+                "table_text": _table_context_snippet(cand),
+            })
+
+    prom_by_id = {r["id"]: r for r in res1["batch_records"]}
+    prom_results_by_key: dict[tuple[str, str], list[dict[str, Any]]] = collections.defaultdict(list)
+    for r in res1["batch_records"]:
+        if r.get("kind") != "result":
+            continue
+        attrs = r.get("attributes") or {}
+        loc = str(attrs.get("source_locator") or "")
+        pv = _norm_printed(str(attrs.get("printed_value") or ""))
+        prom_results_by_key[(loc, pv)].append(r)
+
+    attach_fields = ("reported_name", "metric", "direction", "unit", "split", "dataset_or_subset")
+    attach_counts: dict[str, dict[str, int]] = {
+        f: {"compared": 0, "agree": 0, "disagree": 0, "both_missing": 0, "store_only": 0, "pipeline_only": 0}
+        for f in attach_fields
+    }
+    matched_cells_count = 0
+    matched_and_promoted = 0
+    dropped_in_promote = 0
+    disagreements_rows: list[dict[str, Any]] = []
+    used_prom_ids: set[str] = set()
+
+    for s_rec, cand, _mk in matches_for_paper:
+        matched_cells_count += 1
+        c_loc = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
+        c_pv = _norm_printed(str(cand.get("printed_value") or ""))
+        prom_match = None
+        for pr in prom_results_by_key.get((c_loc, c_pv), []):
+            if pr["id"] not in used_prom_ids:
+                prom_match = pr
+                break
+        if prom_match is None:
+            for pr in res1["batch_records"]:
+                if pr.get("kind") != "result" or pr["id"] in used_prom_ids:
+                    continue
+                pattrs = pr.get("attributes") or {}
+                if pattrs.get("source_locator") == c_loc:
+                    prom_match = pr
+                    break
+        if prom_match is None:
+            dropped_in_promote += 1
+            continue
+
+        used_prom_ids.add(prom_match["id"])
+        matched_and_promoted += 1
+        s_fields = _extract_store_attachment(s_rec, snapshot)
+        p_fields = _extract_promoted_attachment(prom_match, prom_by_id)
+        for field in attach_fields:
+            st = attach_counts[field]
+            st["compared"] += 1
+            sv_raw = s_fields[field]
+            pv_raw = p_fields[field]
+            sv_norm = _norm_field(sv_raw)
+            pv_norm = _norm_field(pv_raw)
+            if sv_norm is None and pv_norm is None:
+                st["both_missing"] += 1
+            elif sv_norm == pv_norm:
+                st["agree"] += 1
+            else:
+                st["disagree"] += 1
+                if sv_norm is not None and pv_norm is None:
+                    st["store_only"] += 1
+                elif sv_norm is None and pv_norm is not None:
+                    st["pipeline_only"] += 1
+                disagreements_rows.append({
+                    "source_id": sid,
+                    "split": split,
+                    "stratum": stratum,
+                    "field": field,
+                    "store_result_id": s_rec["id"],
+                    "promoted_result_id": prom_match["id"],
+                    "store_value": sv_raw,
+                    "pipeline_value": pv_raw,
+                    "source_locator": c_loc,
+                    "printed_value": cand.get("printed_value"),
+                    "table_text": _table_context_snippet(cand),
+                })
+
+    return {
+        "source_id": sid,
+        "split": split,
+        "stratum": stratum,
+        "input_hash": input_hash,
+        "cache_missing": False,
+        "stage1_paper": stage1_paper,
+        "tables_n": tables_n,
+        "cands_n": cands_n,
+        "z_reason": z_reason,
+        "gold_results_total": paper_gold_n,
+        "excluded_promoted": excluded_promoted,
+        "matched_exact": paper_matched_exact,
+        "matched_equiv": paper_matched_equiv,
+        "per_paper_cell_row": per_paper_cell_row,
+        "unmatched_pool_rows": unmatched_pool_rows,
+        "matched_cells_count": matched_cells_count,
+        "matched_and_promoted": matched_and_promoted,
+        "dropped_in_promote": dropped_in_promote,
+        "attach_counts": attach_counts,
+        "disagreements_rows": disagreements_rows,
+        "repeat_checked": repeat_checked,
+        "repeat_equal": repeat_equal,
+        "repeat_mismatch": repeat_mismatch,
+        "paper_hash_entry": paper_hash_entry,
+        "cost_row": cost_row,
+        "promoted_cache_entry": promoted_cache_entry,
+    }
+
+
 def run_papers_stages_1_2_3_6_7(
     *,
     root: Path,
@@ -402,9 +813,48 @@ def run_papers_stages_1_2_3_6_7(
     papers: list[dict[str, Any]],
     scratch_dir: Path,
     repeats: int = 2,
+    checkpoint_dir: Path | None = None,
+    resume: bool = False,
+    input_hash_base: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run Stages 1, 2, 3, 6, and 7 on the selected papers."""
+    t_stage_start = time.perf_counter()
     objs_by_sha, _ = load_archive_index(root)
+
+    paper_results: list[dict[str, Any]] = []
+    for paper in papers:
+        sid = paper["source_id"]
+        key = paper["archive_key"]
+        cache_present = read_archive_bytes(key, root) is not None
+        paper_input_hash = sha256_canonical({
+            "paper": paper,
+            "repeats": repeats,
+            "cache_present": cache_present,
+            **(input_hash_base or {}),
+        })
+        ckpt_path = (checkpoint_dir / "papers" / f"{sid}.json") if checkpoint_dir is not None else None
+        if resume and ckpt_path is not None and ckpt_path.is_file():
+            try:
+                saved = json.loads(ckpt_path.read_text(encoding="utf-8"))
+                if saved.get("input_hash") == paper_input_hash:
+                    paper_results.append(saved)
+                    continue
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        res = _evaluate_single_paper(
+            paper=paper,
+            root=root,
+            base_db_path=base_db_path,
+            snapshot=snapshot,
+            objs_by_sha=objs_by_sha,
+            scratch_dir=scratch_dir,
+            repeats=repeats,
+            input_hash=paper_input_hash,
+        )
+        if ckpt_path is not None:
+            atomic_write_json(ckpt_path, res, indent=None)
+        paper_results.append(res)
 
     coverage_by_stratum: dict[str, dict[str, Any]] = collections.defaultdict(
         lambda: {
@@ -422,7 +872,6 @@ def run_papers_stages_1_2_3_6_7(
     matched_exact = 0
     matched_equiv = 0
     excluded_promoted = 0
-    unmatched_pipeline_total = 0
     unmatched_pool: list[dict[str, Any]] = []
     cells_by_split: dict[str, dict[str, int]] = collections.defaultdict(lambda: collections.Counter())
     per_paper_cells: list[dict[str, Any]] = []
@@ -442,251 +891,56 @@ def run_papers_stages_1_2_3_6_7(
     repeat_mismatches: list[dict[str, Any]] = []
     paper_hashes: dict[str, dict[str, Any]] = {}
     paper_promoted_cache: dict[str, dict[str, Any]] = {}
-
     cost_rows: list[dict[str, Any]] = []
 
-    for paper in papers:
-        sid = paper["source_id"]
-        stratum = paper["stratum"]
-        split = paper["split"]
-        key = paper["archive_key"]
-        raw_bytes = read_archive_bytes(key, root)
-        obj_meta = objs_by_sha.get(key, {"sha256": key, "media_type": paper.get("media_type", ""), "origin": paper.get("origin", "")})
-
+    for pr in paper_results:
+        sid = pr["source_id"]
+        split = pr["split"]
+        stratum = pr["stratum"]
         st_bucket = coverage_by_stratum[stratum]
         st_bucket["papers"] += 1
 
-        if raw_bytes is None:
+        if pr.get("cache_missing"):
             st_bucket["cache_missing"] += 1
             st_bucket["zero_yield_reasons"]["cache_missing"] += 1
-            stage1_papers.append({
-                "source_id": sid, "split": split, "stratum": stratum,
-                "tables": 0, "candidates": 0, "zero_yield_reason": "cache_missing",
-            })
+            stage1_papers.append(pr["stage1_paper"])
             continue
 
-        run_dir_1 = scratch_dir / "papers" / sid / "run1"
-        res1 = _run_paper_pipeline_isolated(
-            root=root,
-            base_db_path=base_db_path,
-            snapshot=snapshot,
-            source_id=sid,
-            archive_key=key,
-            raw_bytes=raw_bytes,
-            obj_meta=obj_meta,
-            run_dir=run_dir_1,
-        )
-
-        # Stage 6 repeatability pass (keep work workspace for run1 only when Stage 5 needs it)
-        if repeats >= 2:
-            run_dir_2 = scratch_dir / "papers" / sid / "run2"
-            res2 = _run_paper_pipeline_isolated(
-                root=root,
-                base_db_path=base_db_path,
-                snapshot=snapshot,
-                source_id=sid,
-                archive_key=key,
-                raw_bytes=raw_bytes,
-                obj_meta=obj_meta,
-                run_dir=run_dir_2,
-            )
-            repeat_checked += 1
-            diff_fields = [k for k in res1["hashes"] if res1["hashes"][k] != res2["hashes"][k]]
-            if not diff_fields:
-                repeat_equal += 1
-            else:
-                repeat_mismatches.append({"source_id": sid, "diff_fields": diff_fields})
-            shutil.rmtree(run_dir_2, ignore_errors=True)
-
-        paper_hashes[sid] = {
-            "split": split,
-            "stratum": stratum,
-            "archive_key": key,
-            **res1["hashes"],
-        }
-
-        if split == "test" and not is_massspecgym_source(sid) and res1["receipt"]["promote"]["kept_cells"] > 0:
-            paper_promoted_cache[sid] = {
-                "paper": paper,
-                "batch_records": res1["batch_records"],
-                "linked_records": res1["linked_records"],
-                "ingest_sources": res1["ingest_sources"],
-                "qc_findings": res1["receipt"]["qc_findings"],
-                "removed_ids": res1["removed_ids"],
-                "db_path": res1["db_path"],
-                "work_dir": res1["work_dir"],
-            }
-        else:
-            shutil.rmtree(run_dir_1, ignore_errors=True)
-
-        # Stage 7 cost
-        cost_rows.append({
-            "source_id": sid,
-            "split": split,
-            "stratum": stratum,
-            "elapsed_s": res1["elapsed_s"],
-            "peak_py_mb": res1["peak_py_mb"],
-            "candidates": res1["receipt"]["ingest"]["candidate_cells"],
-            "kept_cells": res1["receipt"]["promote"]["kept_cells"],
-        })
-
-        # Stage 1 coverage
         st_bucket["evaluated"] += 1
-        tables_n = int(res1["receipt"]["ingest"]["tables"])
-        cands_n = int(res1["receipt"]["ingest"]["candidate_cells"])
-        if tables_n > 0:
+        if pr["tables_n"] > 0:
             st_bucket["with_table"] += 1
-        if cands_n > 0:
+        if pr["cands_n"] > 0:
             st_bucket["with_numeric_candidate"] += 1
-            z_reason = None
-        else:
-            z_reason = _classify_zero_yield(paper, raw_bytes, obj_meta, res1["ingest_json"])
-            st_bucket["zero_yield_reasons"][z_reason] += 1
-        stage1_papers.append({
-            "source_id": sid,
-            "split": split,
-            "stratum": stratum,
-            "tables": tables_n,
-            "candidates": cands_n,
-            "zero_yield_reason": z_reason,
-        })
+        elif pr["z_reason"]:
+            st_bucket["zero_yield_reasons"][pr["z_reason"]] += 1
+        stage1_papers.append(pr["stage1_paper"])
 
-        # Stage 2 cells: non-circular gold check
-        all_checked = [r for r in snapshot.results_by_source.get(sid, []) if r.get("status") in ("source_checked", "reproduced")]
-        gold_results = snapshot.checked_gold_results(sid)
-        excluded_promoted += len(all_checked) - len(gold_results)
+        gold_total += pr["gold_results_total"]
+        excluded_promoted += pr["excluded_promoted"]
+        matched_exact += pr["matched_exact"]
+        matched_equiv += pr["matched_equiv"]
+        cells_by_split[split]["gold_results"] += pr["gold_results_total"]
+        cells_by_split[split]["matched_exact"] += pr["matched_exact"]
+        cells_by_split[split]["matched_equiv"] += pr["matched_equiv"]
+        per_paper_cells.append(pr["per_paper_cell_row"])
+        unmatched_pool.extend(pr["unmatched_pool_rows"])
 
-        cands = res1["candidates"]
-        used_cand_indices: set[int] = set()
-        matches_for_paper: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+        matched_cells_count += pr["matched_cells_count"]
+        matched_and_promoted += pr["matched_and_promoted"]
+        dropped_in_promote += pr["dropped_in_promote"]
+        for field in attach_fields:
+            for k, v in pr["attach_counts"][field].items():
+                attach_stats[field][k] += v
+        disagreements_all.extend(pr["disagreements_rows"])
 
-        # Greedy 1-to-1 matching preferring exact_printed over numeric_equivalent.
-        for s_rec in gold_results:
-            exact_idx = None
-            equiv_idx = None
-            for idx_c, cand in enumerate(cands):
-                if idx_c in used_cand_indices:
-                    continue
-                kind = _cell_match_kind(s_rec, cand)
-                if kind == "exact_printed":
-                    exact_idx = idx_c
-                    break
-                if kind == "numeric_equivalent" and equiv_idx is None:
-                    equiv_idx = idx_c
-            chosen = exact_idx if exact_idx is not None else equiv_idx
-            if chosen is not None:
-                used_cand_indices.add(chosen)
-                mk = "exact_printed" if exact_idx is not None else "numeric_equivalent"
-                matches_for_paper.append((s_rec, cands[chosen], mk))
-                if mk == "exact_printed":
-                    matched_exact += 1
-                    cells_by_split[split]["matched_exact"] += 1
-                else:
-                    matched_equiv += 1
-                    cells_by_split[split]["matched_equiv"] += 1
-
-        paper_gold_n = len(gold_results)
-        gold_total += paper_gold_n
-        cells_by_split[split]["gold_results"] += paper_gold_n
-        paper_matched_exact = sum(1 for _, _, mk in matches_for_paper if mk == "exact_printed")
-        paper_matched_total = len(matches_for_paper)
-        per_paper_cells.append({
-            "source_id": sid,
-            "split": split,
-            "stratum": stratum,
-            "gold_results": paper_gold_n,
-            "pipeline_candidates": len(cands),
-            "matched_exact_printed": paper_matched_exact,
-            "matched_total": paper_matched_total,
-            "recall_exact": round(paper_matched_exact / paper_gold_n, 4) if paper_gold_n else 0.0,
-            "recall_numeric_equiv": round(paper_matched_total / paper_gold_n, 4) if paper_gold_n else 0.0,
-        })
-
-        for idx_c, cand in enumerate(cands):
-            if idx_c not in used_cand_indices:
-                unmatched_pipeline_total += 1
-                unmatched_pool.append({
-                    "source_id": sid,
-                    "doi": paper["doi"],
-                    "split": split,
-                    "stratum": stratum,
-                    "candidate_id": cand.get("candidate_id"),
-                    "source_locator": cand.get("source_locator"),
-                    "printed_value": cand.get("printed_value"),
-                    "numeric_value": cand.get("numeric_value"),
-                    "metric_decided": (cand.get("metric") or {}).get("decided"),
-                    "model_printed": (cand.get("model") or {}).get("printed"),
-                    "table_text": _table_context_snippet(cand),
-                })
-
-        # Stage 3 attachment on Stage 2 matched cells
-        prom_by_id = {r["id"]: r for r in res1["batch_records"]}
-        prom_results_by_key: dict[tuple[str, str], list[dict[str, Any]]] = collections.defaultdict(list)
-        for r in res1["batch_records"]:
-            if r.get("kind") != "result":
-                continue
-            attrs = r.get("attributes") or {}
-            loc = str(attrs.get("source_locator") or "")
-            pv = _norm_printed(str(attrs.get("printed_value") or ""))
-            prom_results_by_key[(loc, pv)].append(r)
-
-        used_prom_ids: set[str] = set()
-        for s_rec, cand, _mk in matches_for_paper:
-            matched_cells_count += 1
-            c_loc = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
-            c_pv = _norm_printed(str(cand.get("printed_value") or ""))
-            prom_match = None
-            for pr in prom_results_by_key.get((c_loc, c_pv), []):
-                if pr["id"] not in used_prom_ids:
-                    prom_match = pr
-                    break
-            if prom_match is None:
-                # Fallback match on candidate locator prefix
-                for pr in res1["batch_records"]:
-                    if pr.get("kind") != "result" or pr["id"] in used_prom_ids:
-                        continue
-                    pattrs = pr.get("attributes") or {}
-                    if pattrs.get("source_locator") == c_loc:
-                        prom_match = pr
-                        break
-            if prom_match is None:
-                dropped_in_promote += 1
-                continue
-
-            used_prom_ids.add(prom_match["id"])
-            matched_and_promoted += 1
-            s_fields = _extract_store_attachment(s_rec, snapshot)
-            p_fields = _extract_promoted_attachment(prom_match, prom_by_id)
-            for field in attach_fields:
-                st = attach_stats[field]
-                st["compared"] += 1
-                sv_raw = s_fields[field]
-                pv_raw = p_fields[field]
-                sv_norm = _norm_field(sv_raw)
-                pv_norm = _norm_field(pv_raw)
-                if sv_norm is None and pv_norm is None:
-                    st["both_missing"] += 1
-                elif sv_norm == pv_norm:
-                    st["agree"] += 1
-                else:
-                    st["disagree"] += 1
-                    if sv_norm is not None and pv_norm is None:
-                        st["store_only"] += 1
-                    elif sv_norm is None and pv_norm is not None:
-                        st["pipeline_only"] += 1
-                    disagreements_all.append({
-                        "source_id": sid,
-                        "split": split,
-                        "stratum": stratum,
-                        "field": field,
-                        "store_result_id": s_rec["id"],
-                        "promoted_result_id": prom_match["id"],
-                        "store_value": sv_raw,
-                        "pipeline_value": pv_raw,
-                        "source_locator": c_loc,
-                        "printed_value": cand.get("printed_value"),
-                        "table_text": _table_context_snippet(cand),
-                    })
+        repeat_checked += pr["repeat_checked"]
+        repeat_equal += pr["repeat_equal"]
+        if pr.get("repeat_mismatch"):
+            repeat_mismatches.append(pr["repeat_mismatch"])
+        paper_hashes[sid] = pr["paper_hash_entry"]
+        cost_rows.append(pr["cost_row"])
+        if pr.get("promoted_cache_entry"):
+            paper_promoted_cache[sid] = pr["promoted_cache_entry"]
 
     # Fixed-seed sampling for precision cells (20 dev, 40 test) & attachment disagreements (20 dev, 40 test)
     rng = random.Random(SEED)
@@ -699,7 +953,6 @@ def run_papers_stages_1_2_3_6_7(
     dis_dev = sorted([d for d in disagreements_all if d["split"] == "dev"], key=lambda x: (x["source_id"], x["store_result_id"], x["field"]))
     dis_test = sorted([d for d in disagreements_all if d["split"] == "test"], key=lambda x: (x["source_id"], x["store_result_id"], x["field"]))
     if dis_dev or dis_test:
-        # Allocate 20 dev + 40 test when both splits have disagreements, filling remainder up to 60 from the other.
         take_dev = min(20, len(dis_dev))
         take_test = min(40, len(dis_test))
         rem = 60 - take_dev - take_test
@@ -713,7 +966,6 @@ def run_papers_stages_1_2_3_6_7(
     else:
         disagreement_sample = []
 
-    # Summarize Stage 1
     tot_eval = sum(b["evaluated"] for b in coverage_by_stratum.values())
     tot_tab = sum(b["with_table"] for b in coverage_by_stratum.values())
     tot_cand = sum(b["with_numeric_candidate"] for b in coverage_by_stratum.values())
@@ -757,7 +1009,7 @@ def run_papers_stages_1_2_3_6_7(
         "matched_total": matched_total,
         "recall_exact_printed": round(matched_exact / gold_total, 4) if gold_total else 0.0,
         "recall_numeric_equivalent": round(matched_total / gold_total, 4) if gold_total else 0.0,
-        "unmatched_pipeline_cells": unmatched_pipeline_total,
+        "unmatched_pipeline_cells": len(unmatched_pool),
         "precision_sample_count": len(precision_sample),
         "by_split": {sp: dict(cnt) for sp, cnt in sorted(cells_by_split.items())},
         "per_paper": per_paper_cells,
@@ -789,13 +1041,21 @@ def run_papers_stages_1_2_3_6_7(
     }
 
     elapsed_list = [r["elapsed_s"] for r in cost_rows]
+    breakdown_keys = ("workspace_prep", "ingest", "promote", "kb_index", "ground", "qc")
+    breakdown_totals = {
+        k: round(sum((r.get("breakdown_s") or {}).get(k, 0.0) for r in cost_rows), 3)
+        for k in breakdown_keys
+    }
+    breakdown_totals["repeat_run2"] = round(sum(r.get("repeat_elapsed_s", 0.0) for r in cost_rows), 3)
     stage7 = {
         "papers_timed": len(cost_rows),
+        "stage_wall_seconds": round(time.perf_counter() - t_stage_start, 3),
         "total_wall_seconds": round(sum(elapsed_list), 3),
         "mean_wall_seconds": round(sum(elapsed_list) / len(elapsed_list), 3) if elapsed_list else 0.0,
         "max_wall_seconds": round(max(elapsed_list), 3) if elapsed_list else 0.0,
         "max_python_alloc_mb": round(max((r["peak_py_mb"] for r in cost_rows), default=0.0), 3),
         "process_peak_rss_mb": round(_peak_rss_mb(), 3),
+        "breakdown_seconds": breakdown_totals,
         "per_paper": cost_rows,
     }
 
@@ -813,42 +1073,50 @@ def run_papers_stages_1_2_3_6_7(
     }
 
 
-def _strip_grounding_links_in_db(db_path: Path, cfg_ids: set[str]) -> None:
-    """Remove parent links for gold configurations from SQLite so index lookup cannot leak."""
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.execute("DELETE FROM link WHERE relation IN ('configuration_of', 'variant_of', 'alias_of', 'family') AND from_id IN (SELECT id FROM record WHERE kind = 'configuration')")
-        # Also remove the evaluated configurations themselves from record so name/id echo cannot help.
-        cid_list = sorted(cfg_ids)
-        for i in range(0, len(cid_list), 500):
-            chunk = cid_list[i : i + 500]
-            ph = ",".join("?" for _ in chunk)
-            for table, col in (("system", "id"), ("record_source", "record_id"), ("link", "from_id"), ("link", "to_id"), ("record", "id")):
-                conn.execute(f"DELETE FROM {table} WHERE {col} IN ({ph})", chunk)
-        conn.commit()
-    finally:
-        conn.close()
+def _build_masked_ground_records(
+    snapshot: StoreSnapshot,
+    cfg_ids: set[str],
+) -> dict[str, dict[str, Any]]:
+    """Build store records with evaluated configuration records removed and configuration parent links stripped."""
+    masked: dict[str, dict[str, Any]] = {}
+    for rid, rec in snapshot.records_by_id.items():
+        if rid in cfg_ids:
+            continue
+        if rec.get("kind") == "configuration":
+            clean = dict(rec)
+            clean["links"] = [l for l in (rec.get("links") or []) if l.get("relation") not in PARENT_RELS]
+            masked[rid] = clean
+        else:
+            masked[rid] = rec
+    return masked
 
 
-def _score_ground_promoted_batch(
+def _score_decide_configuration(
     cases: list[dict[str, Any]],
-    index: kb_pp.KnowledgeBaseIndex,
+    store: Any,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    batch_inputs = [c["stripped_record"] for c in cases]
-    # Deduplicate by id when evaluating curation rows sharing one config_id, then project back cleanly.
-    unique_by_id: dict[str, dict[str, Any]] = {}
+    dec_by_id: dict[str, dict[str, Any]] = {}
     for c in cases:
-        unique_by_id[c["stripped_record"]["id"]] = c["stripped_record"]
-    res = kb_pp.ground_promoted_batch(list(unique_by_id.values()), index)
-    config_to_root = res["config_to_root"]
+        cfg = c["stripped_record"]
+        cid = cfg["id"]
+        if cid not in dec_by_id:
+            dec_by_id[cid] = kb_ground.decide_configuration(cfg, store)
 
     correct = 0
     wrong = 0
     abstained = 0
+    by_decision: collections.Counter[str] = collections.Counter()
+    by_rule: collections.Counter[str] = collections.Counter()
     wrong_cases: list[dict[str, Any]] = []
     for c in cases:
         cid = c["stripped_record"]["id"]
-        pred = config_to_root.get(cid)
+        dec = dec_by_id[cid]
+        d_kind = str(dec.get("decision") or "undecided")
+        r_kind = str(dec.get("rule") or "")
+        by_decision[d_kind] += 1
+        if r_kind:
+            by_rule[r_kind] += 1
+        pred = dec.get("parent_id") if d_kind == "grounded" else None
         if not pred:
             abstained += 1
         elif pred == c["gold_root_id"] or pred == c["gold_parent_id"]:
@@ -856,7 +1124,8 @@ def _score_ground_promoted_batch(
         else:
             wrong += 1
             wrong_cases.append({
-                "implementation": "ground_promoted_batch",
+                "implementation": "decide_configuration",
+                "rule": r_kind,
                 "dataset": c["dataset"],
                 "case_id": c["case_id"],
                 "reported_name": c["reported_name"],
@@ -875,6 +1144,8 @@ def _score_ground_promoted_batch(
         "decisions": decisions,
         "accuracy_among_decisions": round(correct / decisions, 4) if decisions else 0.0,
         "abstention_rate": round(abstained / total, 4) if total else 0.0,
+        "by_decision": dict(sorted(by_decision.items())),
+        "by_rule": dict(sorted(by_rule.items())),
     }
     return summary, wrong_cases
 
@@ -882,7 +1153,13 @@ def _score_ground_promoted_batch(
 def _score_verifier_name_rule(
     cases: list[dict[str, Any]],
     records_by_id: dict[str, dict[str, Any]],
+    *,
+    strict: bool = False,
+    public_ids: set[str] | None = None,
+    alias_children: dict[str, list[dict[str, Any]]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    pub = public_ids if public_ids is not None else kb_gr._compute_public_ids_from_dict(records_by_id)
+    ac = alias_children if alias_children is not None else kb_gr.build_alias_children_index(records_by_id)
     alias_cache: dict[str, list[str]] = {}
     matched = 0
     rejected = 0
@@ -891,15 +1168,22 @@ def _score_verifier_name_rule(
         parent_id = c["gold_root_id"]
         if parent_id not in alias_cache:
             prec = records_by_id.get(parent_id)
-            alias_cache[parent_id] = kb_verify._collect_parent_aliases(prec, records_by_id) if prec else []
-        ok = kb_verify._reported_name_matches_parent(c["reported_name"], alias_cache[parent_id])
+            alias_cache[parent_id] = (
+                kb_verify._collect_parent_aliases(
+                    prec, records_by_id, public_ids=pub, alias_children=ac
+                )
+                if prec
+                else []
+            )
+        ok = kb_verify._reported_name_matches_parent(c["reported_name"], alias_cache[parent_id], strict=strict)
         if ok:
             matched += 1
         else:
             rejected += 1
             if len(mismatches) < 200:
                 mismatches.append({
-                    "implementation": "verify_reported_name_rule",
+                    "implementation": "verify_reported_name_rule_strict" if strict else "verify_reported_name_rule",
+                    "strict": strict,
                     "dataset": c["dataset"],
                     "case_id": c["case_id"],
                     "reported_name": c["reported_name"],
@@ -923,45 +1207,64 @@ def run_stage4_grounding(
     snapshot: StoreSnapshot,
     scratch_dir: Path,
 ) -> dict[str, Any]:
-    """Evaluate all grounding implementations on non-circular pre-PR554 and curation gold."""
+    """Evaluate kb/ground.py decide_configuration and verify name rule (default and strict) on Stage 4 gold."""
+    del base_db_path, scratch_dir
+    t0 = time.perf_counter()
     gold = build_stage4_gold(root, snapshot)
+    t_gold = time.perf_counter() - t0
     pre_cases = gold["pre554_configurations"]
     cur_cases = gold["curation_grounding"]
 
     all_cfg_ids = {c["stripped_record"]["id"] for c in pre_cases} | {c["stripped_record"]["id"] for c in cur_cases}
-    stage4_db = scratch_dir / "stage4_kb.sqlite"
-    stage4_db.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(base_db_path, stage4_db)
-    _strip_grounding_links_in_db(stage4_db, all_cfg_ids)
+    t_idx0 = time.perf_counter()
+    masked_records = _build_masked_ground_records(snapshot, all_cfg_ids)
+    store = kb_ground.build_store_index(masked_records)
+    t_idx = time.perf_counter() - t_idx0
 
-    conn = sqlite3.connect(stage4_db)
-    try:
-        index = kb_pp.KnowledgeBaseIndex(conn, "__stage4_grounding_eval__")
-        gp_pre, wrong_pre = _score_ground_promoted_batch(pre_cases, index)
-        gp_cur, wrong_cur = _score_ground_promoted_batch(cur_cases, index)
-    finally:
-        conn.close()
-        if stage4_db.exists():
-            stage4_db.unlink()
+    t_dec0 = time.perf_counter()
+    dc_pre, wrong_pre = _score_decide_configuration(pre_cases, store)
+    dc_cur, wrong_cur = _score_decide_configuration(cur_cases, store)
+    t_dec = time.perf_counter() - t_dec0
 
-    vr_pre, vmis_pre = _score_verifier_name_rule(pre_cases, snapshot.records_by_id)
-    vr_cur, vmis_cur = _score_verifier_name_rule(cur_cases, snapshot.records_by_id)
+    pub_ids = kb_gr._compute_public_ids_from_dict(snapshot.records_by_id)
+    alias_children = kb_gr.build_alias_children_index(snapshot.records_by_id)
+
+    t_vdef0 = time.perf_counter()
+    vr_def_pre, vmis_def_pre = _score_verifier_name_rule(
+        pre_cases, snapshot.records_by_id, strict=False, public_ids=pub_ids, alias_children=alias_children
+    )
+    vr_def_cur, vmis_def_cur = _score_verifier_name_rule(
+        cur_cases, snapshot.records_by_id, strict=False, public_ids=pub_ids, alias_children=alias_children
+    )
+    t_vdef = time.perf_counter() - t_vdef0
+
+    t_vstr0 = time.perf_counter()
+    vr_str_pre, vmis_str_pre = _score_verifier_name_rule(
+        pre_cases, snapshot.records_by_id, strict=True, public_ids=pub_ids, alias_children=alias_children
+    )
+    vr_str_cur, vmis_str_cur = _score_verifier_name_rule(
+        cur_cases, snapshot.records_by_id, strict=True, public_ids=pub_ids, alias_children=alias_children
+    )
+    t_vstr = time.perf_counter() - t_vstr0
 
     return {
         "stage4": {
             "implementations": {
-                "ground_promoted_batch": {
-                    "present": True,
-                    "pre554_configurations": gp_pre,
-                    "curation_grounding": gp_cur,
-                },
-                "kb_ground_py": {
-                    "present": (root / "kb/ground.py").exists(),
+                "decide_configuration": {
+                    "pre554_configurations": dc_pre,
+                    "curation_grounding": dc_cur,
                 },
                 "verify_name_rule": {
-                    "present": True,
-                    "pre554_configurations": vr_pre,
-                    "curation_grounding": vr_cur,
+                    "default": {
+                        "strict": False,
+                        "pre554_configurations": vr_def_pre,
+                        "curation_grounding": vr_def_cur,
+                    },
+                    "strict": {
+                        "strict": True,
+                        "pre554_configurations": vr_str_pre,
+                        "curation_grounding": vr_str_cur,
+                    },
                 },
             },
             "exclusions": {
@@ -971,7 +1274,15 @@ def run_stage4_grounding(
             "wrong_parent_total": len(wrong_pre) + len(wrong_cur),
         },
         "wrong_parents": wrong_pre + wrong_cur,
-        "verifier_rejections_sample": vmis_pre + vmis_cur,
+        "verifier_rejections_sample": vmis_def_pre + vmis_def_cur + vmis_str_pre + vmis_str_cur,
+        "timing_s": {
+            "build_gold": round(t_gold, 4),
+            "build_index": round(t_idx, 4),
+            "decide_configuration": round(t_dec, 4),
+            "verify_name_rule_default": round(t_vdef, 4),
+            "verify_name_rule_strict": round(t_vstr, 4),
+            "total": round(time.perf_counter() - t0, 4),
+        },
     }
 
 
@@ -985,15 +1296,16 @@ def _run_discrepancies_with_records(
     directions: dict[str, str],
     rules: dict[str, Any],
 ) -> list[dict[str, Any]]:
+    clean_records = _dedupe_records_by_id(records)
     tmp_db = db_path.parent / "disc_tmp.sqlite"
     shutil.copyfile(db_path, tmp_db)
     prev_cwd = Path.cwd()
-    inserted_ids = {r["id"] for r in records if r.get("id")}
+    inserted_ids = {r["id"] for r in clean_records}
     try:
         os.chdir(work_dir)
         conn = sqlite3.connect(tmp_db)
         try:
-            kb_promote.insert_records_into_db(conn, work_dir, records, paper_source_ids=paper_source_ids)
+            kb_promote.insert_records_into_db(conn, work_dir, clean_records, paper_source_ids=paper_source_ids)
             derived = kb_disc.derive(kb_disc.Graph(conn), directions, rules)
         finally:
             conn.close()
@@ -1089,13 +1401,29 @@ def _find_store_donors(index: kb_pp.KnowledgeBaseIndex) -> dict[str, Any]:
     """Identify real canonical store records for realistic fault injection into promoted batches."""
     import search as kb_search
 
+    unique_root_cache: dict[str, str | None] = {}
+
     def _unique_root_name(root_id: str) -> str | None:
+        if root_id in unique_root_cache:
+            return unique_root_cache[root_id]
         rec = index.records.get(root_id) or {}
         name = str(rec.get("name") or "").strip()
-        if not name:
+        info = index.ground_index.models_by_id.get(root_id)
+        if not name or info is None or info.kind == "pipeline":
+            unique_root_cache[root_id] = None
             return None
-        sq = kb_search.squash(name)
-        return name if len(index.root_by_squash.get(sq, set())) == 1 else None
+        probe = {
+            "id": "__donor_probe__",
+            "kind": "configuration",
+            "name": name,
+            "attributes": {"reported_name": name},
+            "links": [],
+            "source_ids": [],
+        }
+        dec = kb_ground.decide_configuration(probe, index.ground_index)
+        ans = name if (dec.get("decision") == "grounded" and dec.get("parent_id") == root_id) else None
+        unique_root_cache[root_id] = ans
+        return ans
 
     def _unique_ds_name(ds_id: str) -> str | None:
         rec = index.records.get(ds_id) or {}
@@ -1401,8 +1729,21 @@ def run_stage5_quality_checks(
     snapshot: StoreSnapshot,
     paper_promoted_cache: dict[str, dict[str, Any]],
     scratch_dir: Path,
+    checkpoint_dir: Path | None = None,
+    resume: bool = False,
+    input_hash_base: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run Stage 5 quality check evaluations (known findings, MassSpecGym row, seeded faults, false alarms)."""
+    from common import strip_study_from_sqlite
+
+    t_stage5_start = time.perf_counter()
+    t_kf_pipe = 0.0
+    t_kf_disc = 0.0
+    t_clean_disc = 0.0
+    t_fault_gqc = 0.0
+    t_fault_disc = 0.0
+    t_ts = 0.0
+
     known = build_stage5_known_findings(root, snapshot)
     objs_by_sha, _ = load_archive_index(root)
     directions = kb_disc.default_directions(root / "data/vocab/metric.ttl")
@@ -1415,6 +1756,7 @@ def run_stage5_quality_checks(
 
     kf_run_cache: dict[tuple[str, str], dict[str, Any]] = {}
     ts_scenarios: list[dict[str, Any]] = []
+    kf_cost_rows: list[dict[str, Any]] = []
 
     for item in kf_items:
         sid = item.get("source_id")
@@ -1429,12 +1771,34 @@ def run_stage5_quality_checks(
             kf_run_cache[cache_k] = {"status": "cache_missing", "checks_raised": [], "qc_findings": [], "disc_hits": []}
             continue
 
-        obj_meta = objs_by_sha.get(akey, {"sha256": akey, "media_type": "", "origin": ""})
-        run_dir = scratch_dir / "kf" / f"{sid}_{akey[:10]}"
         strip_set = set(item.get("all_source_ids") or [sid])
         # Note: when running Bergquist copy of Pejaver, strip ONLY Bergquist (not Pejaver)
         if item["category"] == "bergquist_copy_of_pejaver":
             strip_set = {sid}
+
+        kf_input_hash = sha256_canonical({
+            "source_id": sid,
+            "archive_key": akey,
+            "strip_set": sorted(strip_set),
+            **(input_hash_base or {}),
+        })
+        kf_ckpt = (checkpoint_dir / "stage5_kf" / f"{sid}_{akey[:12]}.json") if checkpoint_dir is not None else None
+        if resume and kf_ckpt is not None and kf_ckpt.is_file():
+            try:
+                saved = json.loads(kf_ckpt.read_text(encoding="utf-8"))
+                if saved.get("input_hash") == kf_input_hash:
+                    kf_run_cache[cache_k] = saved["run_res"]
+                    if saved.get("ts_scenario"):
+                        ts_scenarios.append(saved["ts_scenario"])
+                    if saved.get("cost_row"):
+                        kf_cost_rows.append(saved["cost_row"])
+                    continue
+            except (OSError, json.JSONDecodeError):
+                pass
+
+        obj_meta = objs_by_sha.get(akey, {"sha256": akey, "media_type": "", "origin": ""})
+        run_dir = scratch_dir / "kf" / f"{sid}_{akey[:10]}"
+        t_p0 = time.perf_counter()
         res = _run_paper_pipeline_isolated(
             root=root,
             base_db_path=base_db_path,
@@ -1445,13 +1809,20 @@ def run_stage5_quality_checks(
             obj_meta=obj_meta,
             run_dir=run_dir,
             strip_sources=strip_set,
+            measure_memory=False,
         )
+        item_pipe_s = time.perf_counter() - t_p0
+        t_kf_pipe += item_pipe_s
+
         qc_findings = res["receipt"]["qc_findings"]
         kept = int(res["receipt"]["promote"]["kept_cells"])
         disc_hits: list[dict[str, Any]] = []
-        paper_src_ids = {s["id"] for s in res["ingest_sources"] if s.get("id")} | strip_set
+        paper_src_ids = set(res["ingest_source_ids"]) | strip_set
+        ts_sc: dict[str, Any] | None = None
+        item_disc_s = 0.0
         if kept > 0:
-            full_recs = list(res["linked_records"]) + list(res["ingest_sources"])
+            full_recs = _dedupe_records_by_id(list(res["linked_records"]) + list(res["source_records"]))
+            t_d0 = time.perf_counter()
             disc_hits = _run_discrepancies_with_records(
                 root=root,
                 work_dir=res["work_dir"],
@@ -1461,14 +1832,17 @@ def run_stage5_quality_checks(
                 directions=directions,
                 rules=disc_rules,
             )
-            ts_scenarios.append({
+            item_disc_s = time.perf_counter() - t_d0
+            t_kf_disc += item_disc_s
+            ts_sc = {
                 "name": f"kf::{sid}::{akey}",
                 "remove_ids": sorted(res["removed_ids"]),
                 "add_records": full_recs,
                 "paper_source_ids": sorted(paper_src_ids),
-            })
+            }
+            ts_scenarios.append(ts_sc)
         shutil.rmtree(run_dir, ignore_errors=True)
-        kf_run_cache[cache_k] = {
+        run_res = {
             "status": "evaluated",
             "tables": int(res["receipt"]["ingest"]["tables"]),
             "candidates": int(res["receipt"]["ingest"]["candidate_cells"]),
@@ -1476,6 +1850,27 @@ def run_stage5_quality_checks(
             "qc_findings": qc_findings,
             "disc_hits": disc_hits,
         }
+        kf_run_cache[cache_k] = run_res
+        cost_row = {
+            "source_id": sid,
+            "archive_key": akey,
+            "kept_cells": kept,
+            "pipeline_s": round(item_pipe_s, 4),
+            "discrepancies_s": round(item_disc_s, 4),
+            "breakdown_s": res["breakdown_s"],
+        }
+        kf_cost_rows.append(cost_row)
+        if kf_ckpt is not None:
+            atomic_write_json(
+                kf_ckpt,
+                {
+                    "input_hash": kf_input_hash,
+                    "run_res": run_res,
+                    "ts_scenario": ts_sc,
+                    "cost_row": cost_row,
+                },
+                indent=None,
+            )
 
     # Unmodified clean test papers baseline & seeded fault injection
     clean_test_sids = _find_clean_test_papers(paper_promoted_cache, known, snapshot)
@@ -1499,12 +1894,47 @@ def run_stage5_quality_checks(
     # Also register unmodified clean test papers for TS C14-C16
     for sid in clean_test_sids:
         entry = paper_promoted_cache[sid]
-        full_recs = list(entry["linked_records"]) + list(entry["ingest_sources"])
+        paper = entry["paper"]
+        raw_bytes = read_archive_bytes(paper["archive_key"], root)
+        obj_meta = objs_by_sha.get(paper["archive_key"], {"sha256": paper["archive_key"], "media_type": paper.get("media_type", ""), "origin": paper.get("origin", "")})
+        clean_ws_parent = scratch_dir / "stage5_clean" / sid
+        work_dir = clean_ws_parent / "work"
+        if raw_bytes is not None:
+            _, db_path, _ = prepare_paper_workspace(
+                root=root,
+                base_db_path=base_db_path,
+                snapshot=snapshot,
+                source_id=sid,
+                archive_key=paper["archive_key"],
+                raw_bytes=raw_bytes,
+                obj_meta=obj_meta,
+                work_dir=work_dir,
+            )
+        else:
+            work_dir.mkdir(parents=True, exist_ok=True)
+            (work_dir / "data/entities").mkdir(parents=True, exist_ok=True)
+            db_path = clean_ws_parent / "_db/kb.sqlite"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(base_db_path, db_path)
+            s_conn = sqlite3.connect(db_path)
+            try:
+                strip_study_from_sqlite(s_conn, snapshot.study_companion_sources({sid}))
+            finally:
+                s_conn.close()
+
+        source_recs = list(entry.get("source_records") or [])
+        if source_recs:
+            src_jsonl = work_dir / "data/entities/sources.jsonl"
+            src_jsonl.parent.mkdir(parents=True, exist_ok=True)
+            src_jsonl.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in source_recs), encoding="utf-8")
+
+        full_recs = _dedupe_records_by_id(list(entry["linked_records"]) + source_recs)
+        p_src_ids = {sid} | set(entry.get("ingest_source_ids") or []) | {str(r["id"]) for r in source_recs if r.get("id")}
         ts_scenarios.append({
             "name": f"clean::{sid}",
             "remove_ids": sorted(entry["removed_ids"]),
             "add_records": full_recs,
-            "paper_source_ids": [sid] + [s["id"] for s in entry["ingest_sources"] if s.get("id")],
+            "paper_source_ids": sorted(p_src_ids),
         })
         for f in entry["qc_findings"]:
             rule = f["rule"]
@@ -1516,15 +1946,17 @@ def run_stage5_quality_checks(
                 "summary": f.get("summary"),
                 "record_ids": f.get("record_ids", []),
             })
+        t_cd0 = time.perf_counter()
         clean_disc = _run_discrepancies_with_records(
             root=root,
-            work_dir=entry["work_dir"],
-            db_path=entry["db_path"],
+            work_dir=work_dir,
+            db_path=db_path,
             records=full_recs,
-            paper_source_ids=set([sid] + [s["id"] for s in entry["ingest_sources"] if s.get("id")]),
+            paper_source_ids=p_src_ids,
             directions=directions,
             rules=disc_rules,
         )
+        t_clean_disc += time.perf_counter() - t_cd0
         for d in clean_disc:
             unmodified_counts_by_rule[f"discrepancies:{d['rule']}"] += 1
             unmodified_flags_pool.append({
@@ -1536,26 +1968,31 @@ def run_stage5_quality_checks(
             })
 
         # Inject each of the 8 faults one at a time into this clean test paper's promoted batch
-        p_conn = sqlite3.connect(entry["db_path"])
+        p_conn = sqlite3.connect(db_path)
         try:
             p_index = kb_pp.KnowledgeBaseIndex(p_conn, entry["paper"]["source_id"])
             for fk, _fdesc, exp_checks in SEEDED_FAULT_DEFS:
+                t_fg0 = time.perf_counter()
                 mutated_batch = _inject_fault(fk, entry["batch_records"], p_index, donors, rng)
                 if mutated_batch is None:
                     continue
                 seeded_results_by_fault[fk]["injected"] += 1
                 grounded = kb_pp.ground_promoted_batch(mutated_batch, p_index)
                 qcf = kb_pp.run_paper_qc(grounded, p_index)
-                p_src_ids = {sid} | {s["id"] for s in entry["ingest_sources"] if s.get("id")}
+                t_fault_gqc += time.perf_counter() - t_fg0
+
+                fault_recs = _dedupe_records_by_id(list(grounded["linked_records"]) + source_recs)
+                t_fd0 = time.perf_counter()
                 disc_h = _run_discrepancies_with_records(
                     root=root,
-                    work_dir=entry["work_dir"],
-                    db_path=entry["db_path"],
-                    records=list(grounded["linked_records"]) + list(entry["ingest_sources"]),
+                    work_dir=work_dir,
+                    db_path=db_path,
+                    records=fault_recs,
                     paper_source_ids=p_src_ids,
                     directions=directions,
                     rules=disc_rules,
                 )
+                t_fault_disc += time.perf_counter() - t_fd0
                 raised_rules = {f["rule"] for f in qcf}
                 non_info_rules = {f["rule"] for f in qcf if f.get("severity") in ("high", "medium")}
                 if disc_h:
@@ -1570,23 +2007,22 @@ def run_stage5_quality_checks(
                 ts_scenarios.append({
                     "name": sc_name,
                     "remove_ids": sorted(entry["removed_ids"]),
-                    "add_records": list(grounded["linked_records"]) + list(entry["ingest_sources"]),
+                    "add_records": fault_recs,
                     "paper_source_ids": sorted(p_src_ids),
                     "_raised_rules": sorted(raised_rules),
                     "_non_info_rules": sorted(non_info_rules),
                 })
         finally:
             p_conn.close()
-
-    # Clean up remaining cached run1 workspaces for clean test papers
-    for entry in paper_promoted_cache.values():
-        shutil.rmtree(entry["work_dir"].parent, ignore_errors=True)
+            shutil.rmtree(clean_ws_parent, ignore_errors=True)
 
     # Execute TS checks (C14-C16) in one batch subprocess if node_modules/.bin/tsx exists
     ts_payload_scenarios = [
         {k: v for k, v in s.items() if not k.startswith("_")} for s in ts_scenarios
     ]
+    t_ts0 = time.perf_counter()
     ts_hits_by_name = _run_ts_checks_batch(root=root, scenarios=ts_payload_scenarios, scratch_dir=scratch_dir)
+    t_ts = time.perf_counter() - t_ts0
     ts_available = ts_hits_by_name is not None
 
     # Merge TS C14-C16 findings into Known findings, Unmodified false alarms, and Seeded faults
@@ -1749,4 +2185,14 @@ def run_stage5_quality_checks(
     return {
         "stage5": stage5,
         "false_alarm_sample": false_alarm_sample,
+        "timing_s": {
+            "known_findings_pipeline": round(t_kf_pipe, 4),
+            "known_findings_discrepancies": round(t_kf_disc, 4),
+            "clean_test_discrepancies": round(t_clean_disc, 4),
+            "seeded_faults_ground_qc": round(t_fault_gqc, 4),
+            "seeded_faults_discrepancies": round(t_fault_disc, 4),
+            "ts_checks_c14_c16": round(t_ts, 4),
+            "total": round(time.perf_counter() - t_stage5_start, 4),
+            "known_findings_per_item": kf_cost_rows,
+        },
     }

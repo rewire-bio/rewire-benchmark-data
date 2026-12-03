@@ -71,15 +71,17 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
 
     if "stage4" in m:
         s4 = m["stage4"]
-        gp = (s4.get("implementations") or {}).get("ground_promoted_batch") or {}
+        dc = (s4.get("implementations") or {}).get("decide_configuration") or {}
         for ds in ("pre554_configurations", "curation_grounding"):
-            if ds in gp:
-                add(f"stage4.ground_promoted_batch.{ds}.accuracy_among_decisions", gp[ds].get("accuracy_among_decisions"), "rate_higher")
-                add(f"stage4.ground_promoted_batch.{ds}.abstention_rate", gp[ds].get("abstention_rate"), "rate_lower")
+            if ds in dc:
+                add(f"stage4.decide_configuration.{ds}.accuracy_among_decisions", dc[ds].get("accuracy_among_decisions"), "rate_higher")
+                add(f"stage4.decide_configuration.{ds}.abstention_rate", dc[ds].get("abstention_rate"), "rate_lower")
         vr = (s4.get("implementations") or {}).get("verify_name_rule") or {}
-        for ds in ("pre554_configurations", "curation_grounding"):
-            if ds in vr:
-                add(f"stage4.verify_name_rule.{ds}.pass_rate", vr[ds].get("pass_rate"), "rate_higher")
+        for mode in ("default", "strict"):
+            vr_mode = vr.get(mode) or {}
+            for ds in ("pre554_configurations", "curation_grounding"):
+                if ds in vr_mode:
+                    add(f"stage4.verify_name_rule.{mode}.{ds}.pass_rate", vr_mode[ds].get("pass_rate"), "rate_higher")
         add("stage4.wrong_parent_total", s4.get("wrong_parent_total"), "count_lower_strict")
 
     if "stage5" in m:

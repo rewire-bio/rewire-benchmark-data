@@ -88,6 +88,91 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write text atomically using a temporary file in the target directory."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def atomic_write_json(path: Path, payload: Any, *, indent: int | None = 2) -> None:
+    """Serialize JSON deterministically and write atomically."""
+    if indent is None:
+        text = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+    else:
+        text = json.dumps(payload, indent=indent, sort_keys=True, ensure_ascii=False) + "\n"
+    atomic_write_text(path, text)
+
+
+def compute_input_hashes(root: Path) -> dict[str, str]:
+    """Compute hashes of pipeline/benchmark code and canonical store files for --resume."""
+    code_h = hashlib.sha256()
+    code_files: list[Path] = []
+    for base in (root / "kb", root / "scripts/omics"):
+        if base.is_dir():
+            for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
+                dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+                for fname in sorted(filenames):
+                    if fname.endswith((".py", ".ts")):
+                        code_files.append(Path(dirpath) / fname)
+    for p in sorted(set(code_files)):
+        rel = p.relative_to(root).as_posix()
+        code_h.update(rel.encode("utf-8"))
+        code_h.update(b"\x00")
+        code_h.update(p.read_bytes())
+        code_h.update(b"\x00")
+
+    store_h = hashlib.sha256()
+    store_patterns = (
+        "data/entities/*.jsonl",
+        "data/evidence/*/*.jsonl",
+        "data/vocab/*.ttl",
+        "data/archive/objects/*.jsonl",
+        "data/omics/layers/registry.jsonl",
+        "kb/curation/*.jsonl",
+        "kb/curation/*.txt",
+    )
+    store_files: list[Path] = []
+    for pat in store_patterns:
+        store_files.extend(Path(p) for p in glob.glob(str(root / pat)))
+    for p in sorted(set(store_files)):
+        if p.is_file():
+            rel = p.relative_to(root).as_posix()
+            store_h.update(rel.encode("utf-8"))
+            store_h.update(b"\x00")
+            store_h.update(p.read_bytes())
+            store_h.update(b"\x00")
+
+    return {
+        "code_sha256": code_h.hexdigest(),
+        "store_sha256": store_h.hexdigest(),
+    }
+
+
+def load_work_dir_source_records(
+    work_dir: Path,
+    *,
+    snapshot: "StoreSnapshot | None" = None,
+    source_ids: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Load real store source records created in work_dir, falling back to snapshot if needed."""
+    by_id: dict[str, dict[str, Any]] = {}
+    sources_path = work_dir / "data/entities/sources.jsonl"
+    if sources_path.is_file():
+        for line in sources_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if isinstance(rec, dict) and rec.get("id") and rec.get("kind") == "source":
+                by_id[str(rec["id"])] = rec
+    if source_ids and snapshot is not None:
+        for sid in sorted(source_ids):
+            if sid not in by_id and sid in snapshot.sources_by_id:
+                by_id[sid] = snapshot.sources_by_id[sid]
+    return [by_id[k] for k in sorted(by_id)]
+
+
 def cache_root(root: Path = REPO_ROOT) -> Path:
     env_cache = os.environ.get("ARCHIVE_CACHE")
     if env_cache:
