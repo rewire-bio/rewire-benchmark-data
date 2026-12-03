@@ -39,6 +39,7 @@ import verify  # noqa: E402
 
 PROMOTED_BY_VALUE = "kb/promote.py"
 TRUSTED_SOURCE_HOSTS_REL = "kb/curation/trusted_source_hosts.txt"
+SHARED_HOST_SUFFIXES = (".amazonaws.com", ".r2.dev", ".googleapis.com", ".blob.core.windows.net", ".github.io")
 
 
 def _load_git_file_text(root: Path, ref: str, rel_path: str) -> str | None:
@@ -62,9 +63,26 @@ def _parse_host_allowlist(text: str) -> set[str]:
     return hosts
 
 
-def _host_on_allowlist(host: str, allowlist: set[str]) -> bool:
-    h = (host or "").strip().lower().rstrip(".")
-    return bool(h) and any(h == entry or h.endswith(f".{entry}") for entry in allowlist)
+def _origin_on_allowlist(origin: str, allowlist: set[str]) -> bool:
+    """An entry is a host, or a host and path prefix ("www.ebi.ac.uk/europepmc/").
+
+    A host entry also covers its subdomains, except on shared hosting, where anyone can create a
+    name under the entry (an S3 bucket called "x.pmc-oa-opendata").
+    """
+    parsed = urllib.parse.urlparse(origin)
+    if parsed.scheme != "https":
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host:
+        return False
+    for entry in allowlist:
+        entry_host, slash, prefix = entry.partition("/")
+        if host == entry_host:
+            if not slash or (parsed.path or "/").startswith("/" + prefix):
+                return True
+        elif not slash and host.endswith("." + entry_host) and not entry_host.endswith(SHARED_HOST_SUFFIXES):
+            return True
+    return False
 
 
 def _canonical_json(obj: Any) -> str:
@@ -572,10 +590,10 @@ class _VerdictContext:
                 rid,
                 f"archive object {art_sha} for source '{source_id}' is missing an allowlisted origin host (origin={origin!r})",
             )
-        if not _host_on_allowlist(origin_host, self.trusted_source_hosts):
+        if not _origin_on_allowlist(origin, self.trusted_source_hosts):
             return self._fail(
                 rid,
-                f"archive object {art_sha} for source '{source_id}' has untrusted origin host '{origin_host}' not on allowlist",
+                f"archive object {art_sha} for source '{source_id}' has an origin that is not on the allowlist (host '{origin_host}', origin {origin!r})",
             )
 
         need_archive = bool(self.require_archive_rids & set(result_ids))

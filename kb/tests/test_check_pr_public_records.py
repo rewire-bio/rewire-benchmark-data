@@ -91,6 +91,31 @@ def _promoted_batch_files(result_status: str = "needs_review") -> dict[str, list
 
 
 class CheckPrPublicRecordsTests(unittest.TestCase):
+    def test_origin_allowlist_matching(self) -> None:
+        allow = {"europepmc.org", "pmc-oa-opendata.s3.amazonaws.com", "www.ebi.ac.uk/europepmc/", "pmc.ncbi.nlm.nih.gov"}
+        on = check_pr_public_records._origin_on_allowlist
+        self.assertTrue(on("https://europepmc.org/a", allow))
+        self.assertTrue(on("https://www.europepmc.org/a", allow))
+        self.assertTrue(on("https://pmc-oa-opendata.s3.amazonaws.com/oa_comm/xml/x.xml", allow))
+        self.assertTrue(on("https://www.ebi.ac.uk/europepmc/webservices/rest/PMC1/fullTextXML", allow))
+        self.assertTrue(on("https://pmc.ncbi.nlm.nih.gov/articles/PMC1/", allow))
+        self.assertFalse(on("https://paper.pmc-oa-opendata.s3.amazonaws.com/x.xml", allow))
+        self.assertFalse(on("https://www.ebi.ac.uk/biostudies/files/x.xml", allow))
+        self.assertFalse(on("https://ftp.ncbi.nlm.nih.gov/geo/x.xml", allow))
+        self.assertFalse(on("https://europepmc.org.example.com/a", allow))
+        self.assertFalse(on("http://europepmc.org/a", allow))
+        self.assertFalse(on("https://zenodo.org/records/1/files/paper.xml", allow))
+        self.assertFalse(on("", allow))
+
+    def test_committed_allowlist_has_no_open_upload_hosts(self) -> None:
+        entries = {
+            line.strip()
+            for line in (KB_DIR / "curation" / "trusted_source_hosts.txt").read_text("utf-8").splitlines()
+            if line.strip() and not line.startswith("#")
+        }
+        for host in ("zenodo.org", "figshare.com", "openreview.net", "ncbi.nlm.nih.gov", "www.ebi.ac.uk", "github.com", "raw.githubusercontent.com"):
+            self.assertNotIn(host, entries)
+
     def _init_repo(self, root: Path, files: dict[str, list[dict]]) -> None:
         _git(root, "init", "-q")
         _git(root, "config", "user.email", "test@rewire.it")
