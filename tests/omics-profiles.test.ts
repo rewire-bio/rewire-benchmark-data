@@ -4,6 +4,7 @@ import { buildRelease } from "../scripts/omics/release";
 import { loadRecords } from "../scripts/omics/records";
 import { validateRecords, type RecordEntry } from "../scripts/omics/schema";
 import { createCatalogueQuery } from "../shared/omics/catalogue-query";
+import { HIDDEN_PROFILED_IDS } from "./helpers/hidden-profiles";
 
 const records = loadRecords();
 const profiles = records
@@ -49,13 +50,12 @@ describe("source-backed profile publication", () => {
     const allTargets = records.filter((record) => record.attributes.profile);
     const publishedIds = new Set(published.records.map((record) => record.id));
     const targets = allTargets.filter((record) => publishedIds.has(record.id));
+    const hidden = allTargets
+      .filter((record) => !publishedIds.has(record.id))
+      .map((record) => record.id)
+      .sort();
     expect(allTargets.length).toBeGreaterThanOrEqual(396);
-    expect(
-      allTargets
-        .filter((record) => !publishedIds.has(record.id))
-        .every((record) => record.status === "needs_review"),
-    ).toBe(true);
-    expect(targets.length).toBeGreaterThanOrEqual(allTargets.length - 4);
+    expect(hidden).toEqual([...HIDDEN_PROFILED_IDS].sort());
     for (const original of targets) {
       const current = query.get({ id: original.id })!.record;
       const profile = profileSchema.parse(current.attributes.profile);

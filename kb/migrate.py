@@ -78,8 +78,13 @@ TABLE_OF = {
 PARENT_RELATIONS = ("configuration_of", "variant_of", "alias_of", "family")
 
 
-def store_files():
-    return sorted(glob.glob("data/entities/*.jsonl")) + sorted(glob.glob("data/evidence/*/*.jsonl"))
+def store_files(root=None):
+    if root is None:
+        return sorted(glob.glob("data/entities/*.jsonl")) + sorted(glob.glob("data/evidence/*/*.jsonl"))
+    base = str(root)
+    return sorted(glob.glob(os.path.join(base, "data/entities/*.jsonl"))) + sorted(
+        glob.glob(os.path.join(base, "data/evidence/*/*.jsonl"))
+    )
 
 
 def read_records():

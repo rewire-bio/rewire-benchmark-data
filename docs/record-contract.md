@@ -47,14 +47,14 @@ Snapshot JSON: `{ "schema_version": "1.0", "release_id": "...", "released_at": "
 
 ### Public records
 
-Only public records enter a release, the knowledge graph, the serving database, boards, and discrepancy checks. One rule (`publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py`) defines the public set:
+Only public records enter a release, the knowledge graph, the serving database, boards, and discrepancy checks. One rule (`publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py`) defines the public set. It starts with every record in the store and only removes records, repeating until no further removals apply:
 
-- A record with status `excluded` or `disputed` is not public.
-- A `result` is public only when its status is `source_checked`, `reproduced`, or `superseded`.
-- A record with status `needs_review` of kind `evaluation` is public only if at least one of its results is public.
-- A record with status `needs_review` of kind `configuration`, `protocol`, or `dataset_subset` is public only if at least one public evaluation links to it.
-- Any record that cites a non-public source or links to a non-public record is also not public.
-- Records with any other status behave as above: public unless they cite or link to a non-public record.
+- A record with status `excluded` or `disputed` is removed.
+- A `result` is kept only when its status is `source_checked`, `reproduced`, or `superseded`; any other `result` is removed.
+- A record with status `needs_review` of kind `evaluation` is kept only while at least one of its results (a `result` record with an `evaluation` link targeting it) remains in the set.
+- A record with status `needs_review` of kind `configuration`, `protocol`, or `dataset_subset` is kept only while at least one `evaluation` remaining in the set has a link targeting it (`system`, `assessment`, or `data`).
+- Any record that cites a removed source in `source_ids` or has any link in `links` targeting a removed record is also removed. In particular, a `dataset_subset` with a `used_in` link to a removed `protocol` (or `task` or `benchmark`) is removed, which in turn removes any `evaluation` whose `data` link targets that subset.
+- Records with `needs_review` of any other kind (`model`, `method`, `pipeline`, `service`, `benchmark`, `task`, `evaluator`, `dataset`, `baseline`, `source`, `claim`, and `use_case`), and records with `discovered`, `source_checked`, `reproduced`, or `superseded` (other than gated `result` rules above), are not gated on downstream evaluations or results and stay public unless they cite or link to a removed record.
 
 ## Review is automated
 
