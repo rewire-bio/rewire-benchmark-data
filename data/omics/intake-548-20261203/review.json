@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-03T10:06:57Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #548: intake-548-20261203-method-cytap. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "0906bdd811a5a525fd5023bf0962d0bafce97d5cbbe8e86ed137375d14b0267e",
+    "kg.json": "169074052e0ca41c6efb18bef777c485162c3c0c47bbe24310a1b9555d75239a"
+  },
+  "source_artifacts": {
+    "intake-548-20261203-source-github-cb-postech-cytap-github": "368700353330685b15bb7bf47a41248497ae8c408ac745f8c05b21524ebeb457",
+    "intake-548-20261203-source-task-aligned-foundation-model-representations-enable-single": "e676a51232732aeab073c70c9fcee0d9cfb1a7ce4a7f0473c4dbc2e8df1daae5",
+    "intake-548-20261203-source-github-cb-postech-cytap-paper-github": "78ef5c0044552c6e9ef06ca569c9bd12e48b8b78bf4749a61c8c45b2682269b6",
+    "intake-548-20261203-source-cytap-zenodo": "5650ecb029c7a42c31138ebb0c3aa726840a82306a687f01752c5242f317d51a"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47081672098"
+}
