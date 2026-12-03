@@ -852,6 +852,39 @@ class TestStageScoringAndFaults(unittest.TestCase):
             self.assertIn(json.dumps(target), script)
             self.assertTrue((REPO_ROOT / "scripts/omics/checks" / f"{name}.ts").is_file())
 
+    def test_committed_baseline_and_adjudication_samples(self) -> None:
+        baseline_path = BENCH_DIR / "baseline.json"
+        self.assertTrue(baseline_path.is_file())
+        doc = json.loads(baseline_path.read_text(encoding="utf-8"))
+        self.assertFalse(doc.get("placeholder", False))
+        sets = doc.get("sets") or {}
+        self.assertIn("all", sets)
+        self.assertIn("dev", sets)
+
+        # Partial stage run against dev compares only the stages present.
+        dev_partial = {
+            "schema_version": sets["dev"]["schema_version"],
+            "set": "dev",
+            "stages": ["1"],
+            "paper_counts": sets["dev"]["paper_counts"],
+            "scorecard_sha256": "partial",
+            "metrics": {"stage1": sets["dev"]["metrics"]["stage1"]},
+        }
+        verdict = bench_check.compare_against_baseline(dev_partial, doc)
+        self.assertTrue(verdict["passed"])
+        self.assertTrue(all(c["key"].startswith("stage1.") for c in verdict["changes"]))
+        self.assertGreater(verdict["compared_count"], 0)
+        self.assertEqual(verdict["hashes_checked"], 0)
+
+        adj_dir = BENCH_DIR / "adjudication"
+        for fname in (
+            "precision_cells.jsonl",
+            "attachment_disagreements.jsonl",
+            "grounding_wrong_parents.jsonl",
+            "qc_false_alarms.jsonl",
+        ):
+            self.assertTrue((adj_dir / fname).is_file(), f"Missing adjudication file {fname}")
+
 
 if __name__ == "__main__":
     unittest.main()
