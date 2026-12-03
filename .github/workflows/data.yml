@@ -384,71 +384,112 @@ jobs:
             git -C "$SCRATCH_VERIFY" config user.email "ci@rewire.it"
             git -C "$SCRATCH_VERIFY" config user.name "CI Verification"
 
+            mkdir -p "$RUNNER_TEMP/ci_fix_seed" "$RUNNER_TEMP/ci_fix_prom_wrong_model" "$RUNNER_TEMP/ci_fix_prom_grounded"
+            python3 - "$RUNNER_TEMP/ci_fix_seed/seed.jsonl" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from pathlib import Path
+
+          seed_src = {
+              "id": "ci-fixture-seed-source",
+              "kind": "source",
+              "name": "CI fixture seed model source",
+              "description": "Synthetic source backing scratch parent models in CI.",
+              "status": "source_checked",
+              "facets": {},
+              "source_ids": [],
+              "links": [],
+              "attributes": {
+                  "url": "https://example.org/ci-fixture-seed",
+                  "retrieved_at": "2026-12-02",
+                  "version": "1",
+                  "artifact_sha256": hashlib.sha256(b"ci-fixture-seed-source").hexdigest(),
+              },
+          }
+          def make_checkpoint(name):
+              return {
+                  "checkpoint": name,
+                  "parameters": None,
+                  "context_length": None,
+                  "context_unit": None,
+                  "code_licence": None,
+                  "weights_licence": None,
+                  "code_url": None,
+                  "weights_url": None,
+                  "gated": None,
+                  "released": None,
+                  "source_ids": ["ci-fixture-seed-source"],
+                  "source_locator": "CI fixture seed",
+              }
+          parent_synth = {
+              "id": "ci-fixture-parent-synthdna",
+              "kind": "model",
+              "name": "SynthDNA",
+              "description": "Synthetic sequence language model evaluated across base and large checkpoints.",
+              "status": "source_checked",
+              "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
+              "source_ids": ["ci-fixture-seed-source"],
+              "links": [],
+              "attributes": {
+                  "depth_tier": 1,
+                  "entity_level": "family",
+                  "checkpoints": [make_checkpoint("SynthDNA-Base"), make_checkpoint("SynthDNA-Large")],
+              },
+          }
+          parent_lk = {
+              "id": "ci-fixture-parent-linearkmer",
+              "kind": "model",
+              "name": "LinearKmer",
+              "description": "Synthetic k-mer baseline sequence model for enhancer sequence classification.",
+              "status": "source_checked",
+              "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
+              "source_ids": ["ci-fixture-seed-source"],
+              "links": [],
+              "attributes": {
+                  "depth_tier": 1,
+                  "entity_level": "family",
+                  "reported_name": "LinearKmer-Ref",
+              },
+          }
+          Path(sys.argv[1]).write_text(
+              "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in (seed_src, parent_synth, parent_lk)),
+              encoding="utf-8",
+          )
+          PY
+            npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_seed/seed.jsonl" ci-fixture-seed
+
             python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$SCRATCH_VERIFY" --out "$RUNNER_TEMP/ci_fix_ing_v" --date 2026-12-02
-            python3 - "$RUNNER_TEMP/ci_fix_prom1" "$RUNNER_TEMP/ci_fix_prom_grounded" "$RUNNER_TEMP/ci_fix_prom_wrong_model" <<'PY'
+            python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing_v" --root "$SCRATCH_VERIFY" --out "$RUNNER_TEMP/ci_fix_prom_v" --no-label
+            rm -rf "$SCRATCH_VERIFY/kb/build"
+            cp "$RUNNER_TEMP/ci_fix_prom_v/batch.jsonl" "$RUNNER_TEMP/ci_fix_prom_grounded/batch.jsonl"
+            if [ -f "$RUNNER_TEMP/ci_fix_prom_v/promote.json" ]; then
+              cp "$RUNNER_TEMP/ci_fix_prom_v/promote.json" "$RUNNER_TEMP/ci_fix_prom_grounded/promote.json"
+            fi
+            python3 - "$RUNNER_TEMP/ci_fix_prom_v" "$RUNNER_TEMP/ci_fix_prom_wrong_model" <<'PY'
           import copy
           import json
           import sys
           from pathlib import Path
 
           prom_in = Path(sys.argv[1])
-          prom_out = Path(sys.argv[2])
-          wrong_out = Path(sys.argv[3])
-          prom_out.mkdir(parents=True, exist_ok=True)
+          wrong_out = Path(sys.argv[2])
           wrong_out.mkdir(parents=True, exist_ok=True)
-
           batch = [json.loads(line) for line in (prom_in / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
-          source_id = next(r["source_ids"][0] for r in batch if r.get("source_ids"))
-          parent_synth = {
-              "id": "ci-fixture-parent-synthdna",
-              "kind": "model",
-              "name": "SynthDNA",
-              "description": "Scratch parent model for SynthDNA configurations.",
-              "status": "source_checked",
-              "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
-              "source_ids": [source_id],
-              "links": [],
-              "attributes": {"depth_tier": 1, "entity_level": "family"},
-          }
-          parent_lk = {
-              "id": "ci-fixture-parent-linearkmer",
-              "kind": "model",
-              "name": "LinearKmer",
-              "description": "Scratch parent model for LinearKmer baseline configuration.",
-              "status": "source_checked",
-              "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
-              "source_ids": [source_id],
-              "links": [],
-              "attributes": {"depth_tier": 1, "entity_level": "family"},
-          }
-          grounded = []
           wrong_model = []
           for r in batch:
-              r_g = copy.deepcopy(r)
               r_w = copy.deepcopy(r)
               if r["kind"] == "configuration":
                   rep = str((r.get("attributes") or {}).get("reported_name") or "").lower()
-                  tgt = parent_lk["id"] if "linearkmer" in rep else parent_synth["id"]
-                  wrong_tgt = parent_synth["id"] if "linearkmer" in rep else parent_lk["id"]
-                  r_g["links"] = [{"relation": "configuration_of", "target_id": tgt}]
+                  wrong_tgt = "ci-fixture-parent-synthdna" if "linearkmer" in rep else "ci-fixture-parent-linearkmer"
                   r_w["links"] = [{"relation": "configuration_of", "target_id": wrong_tgt}]
-              grounded.append(r_g)
               wrong_model.append(r_w)
-          (prom_out / "combined_add.jsonl").write_text(
-              json.dumps(parent_synth, ensure_ascii=False) + "\n"
-              + json.dumps(parent_lk, ensure_ascii=False) + "\n"
-              + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in grounded),
-              encoding="utf-8",
-          )
-          (prom_out / "batch.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in grounded), encoding="utf-8")
           (wrong_out / "batch.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in wrong_model), encoding="utf-8")
           if (prom_in / "promote.json").is_file():
-              ptxt = (prom_in / "promote.json").read_text("utf-8")
-              (prom_out / "promote.json").write_text(ptxt, encoding="utf-8")
-              (wrong_out / "promote.json").write_text(ptxt, encoding="utf-8")
+              (wrong_out / "promote.json").write_text((prom_in / "promote.json").read_text("utf-8"), encoding="utf-8")
           PY
 
-            npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/combined_add.jsonl" ci-fixture-promote
+            npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_v/batch.jsonl" ci-fixture-promote
             src_ids=$(python3 - "$SCRATCH_VERIFY" <<'PY'
           import json
           import sys
@@ -459,8 +500,9 @@ jobs:
           srcs = [json.loads(l) for l in src_path.read_text("utf-8").splitlines() if l.strip()]
           ids = []
           for s in srcs:
-              s["status"] = "source_checked"
-              ids.append(s["id"])
+              if s["status"] != "source_checked":
+                  s["status"] = "source_checked"
+                  ids.append(s["id"])
           src_path.write_text("".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) + "\n" for s in srcs), encoding="utf-8")
           for obj_file in (root / "data/archive/objects").glob("*.jsonl"):
               rows = [json.loads(l) for l in obj_file.read_text("utf-8").splitlines() if l.strip()]
@@ -472,7 +514,57 @@ jobs:
             )
             npx tsx scripts/omics/records.ts change --root "$SCRATCH_VERIFY" docs/ingestion.md ci-fixture-source $src_ids
             git -C "$SCRATCH_VERIFY" add data/entities data/evidence data/provenance data/vocab data/ontology data/archive/objects data/omics prompts kb/curation
-            git -C "$SCRATCH_VERIFY" commit -q -m "base grounded fixture batch"
+            git -C "$SCRATCH_VERIFY" commit -q -m "base promoted unparented fixture batch"
+
+            # Ambiguous two-model check on a separate clone of the base state before grounding applies.
+            SCRATCH_VERIFY_AMBIG="$RUNNER_TEMP/promote-scratch-ambig"
+            rm -rf "$SCRATCH_VERIFY_AMBIG"
+            mkdir -p "$SCRATCH_VERIFY_AMBIG"
+            git -C "$SCRATCH_VERIFY" archive HEAD | tar -x -C "$SCRATCH_VERIFY_AMBIG"
+            cp -r "$SCRATCH_VERIFY/data/archive/cache" "$SCRATCH_VERIFY_AMBIG/data/archive/cache"
+            ln -s "$PWD/node_modules" "$SCRATCH_VERIFY_AMBIG/node_modules"
+            python3 - "$RUNNER_TEMP/ci_fix_seed/dup.jsonl" <<'PY'
+          import json, sys
+          from pathlib import Path
+          def make_checkpoint(name):
+              return {
+                  "checkpoint": name,
+                  "parameters": None,
+                  "context_length": None,
+                  "context_unit": None,
+                  "code_licence": None,
+                  "weights_licence": None,
+                  "code_url": None,
+                  "weights_url": None,
+                  "gated": None,
+                  "released": None,
+                  "source_ids": ["ci-fixture-seed-source"],
+                  "source_locator": "CI fixture seed",
+              }
+          dup = {
+              "id": "ci-fixture-parent-synthdna-dup",
+              "kind": "model",
+              "name": "SynthDNA",
+              "description": "Alternative SynthDNA sequence language model family evaluated on genomic tasks.",
+              "status": "source_checked",
+              "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
+              "source_ids": ["ci-fixture-seed-source"],
+              "links": [],
+              "attributes": {
+                  "depth_tier": 1,
+                  "entity_level": "family",
+                  "checkpoints": [make_checkpoint("SynthDNA-Base"), make_checkpoint("SynthDNA-Large")],
+              },
+          }
+          Path(sys.argv[1]).write_text(json.dumps(dup, ensure_ascii=False) + "\n", encoding="utf-8")
+          PY
+            npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH_VERIFY_AMBIG" "$RUNNER_TEMP/ci_fix_seed/dup.jsonl" ci-fixture-dup
+            cp -r "$RUNNER_TEMP/ci_fix_prom_v" "$RUNNER_TEMP/ci_fix_prom_ambig"
+            python3 kb/ground.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom_ambig" --root "$SCRATCH_VERIFY_AMBIG" --out "$RUNNER_TEMP/ci_fix_ground_amb" --date 2026-12-03 --apply --shapes --batch-name ci-fixture-ground-ambig
+
+            # Ground promoted configurations deterministically via kb/ground.py and apply via records -- change --shapes.
+            python3 kb/ground.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom_grounded" --root "$SCRATCH_VERIFY" --out "$RUNNER_TEMP/ci_fix_ground_1" --date 2026-12-03 --apply --shapes --batch-name ci-fixture-ground --json > "$RUNNER_TEMP/ci_fix_ground_1.json"
+            python3 kb/ground.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom_grounded" --root "$SCRATCH_VERIFY" --out "$RUNNER_TEMP/ci_fix_ground_2" --date 2026-12-04 --apply --shapes --batch-name ci-fixture-ground --json > "$RUNNER_TEMP/ci_fix_ground_2.json"
 
             # Production CLI must not accept --replies.
             set +e
@@ -491,8 +583,8 @@ jobs:
             # Deterministic catch-rate measurement over expanded seeded, missed, and upstream parse errors.
             python3 kb/tools/measure_verify_catch_rate.py --mode det-only
 
-            # Ungrounded and wrong-model batches must stay not cleared, and live model test double must pass --shapes via records -- change.
-            python3 - "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom1" "$RUNNER_TEMP/ci_fix_prom_wrong_model" "$RUNNER_TEMP/ci_fix_prom_grounded" "$SCRATCH_VERIFY" <<'PY'
+            # Ungrounded, ambiguous two-model, and wrong-model batches stay not cleared; kb/ground.py grounded batch clears and passes --shapes and PR gate.
+            python3 - "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom_v" "$RUNNER_TEMP/ci_fix_prom_wrong_model" "$RUNNER_TEMP/ci_fix_prom_grounded" "$SCRATCH_VERIFY" "$SCRATCH_VERIFY_AMBIG" "$RUNNER_TEMP/ci_fix_prom_ambig" "$RUNNER_TEMP/ci_fix_ground_1.json" "$RUNNER_TEMP/ci_fix_ground_2.json" <<'PY'
           import json
           import sys
           from pathlib import Path
@@ -508,6 +600,14 @@ jobs:
           wrong_dir = Path(sys.argv[3])
           grounded_dir = Path(sys.argv[4])
           scratch = Path(sys.argv[5])
+          scratch_ambig = Path(sys.argv[6])
+          prom_ambig = Path(sys.argv[7])
+          g1 = json.loads(Path(sys.argv[8]).read_text("utf-8"))
+          g2 = json.loads(Path(sys.argv[9]).read_text("utf-8"))
+
+          assert g1["counts"]["grounded"] == 3 and len(g1["applied_ids"]) == 3, g1
+          assert g2["applied_ids"] == [], f"Expected idempotent re-run to apply 0 edits, got {g2['applied_ids']}"
+          assert [d["decision_id"] for d in g1["decisions"]] == [d["decision_id"] for d in g2["decisions"]]
 
           def live_double(**kwargs):
               payload = kwargs["user_payload"]
@@ -521,8 +621,19 @@ jobs:
                   "raw_response": {"id": "msg_ci_1", "model": kwargs["model_id"], "content": [{"type": "text", "text": json.dumps({"outcomes": outcomes})}]},
               }
 
-          s_un = verify.verify_batch(ing_dir, ungrounded_dir, root=scratch, verdict_dir=scratch / "tmp_v_un", out_dir=scratch / "tmp_o_un", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
+          s_un = verify.verify_batch(ing_dir, ungrounded_dir, root=scratch_ambig, verdict_dir=scratch_ambig / "tmp_v_un", out_dir=scratch_ambig / "tmp_o_un", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
           assert s_un["counts"]["cleared"] == 0, s_un
+
+          # Ambiguous two-model row stays undecided and its tables stay unsure.
+          amb_summary = json.loads((Path(prom_ambig).parent / "ci_fix_ground_amb/ground.json").read_text("utf-8"))
+          by_rep = {d["reported_name"]: d for d in amb_summary["decisions"]}
+          assert by_rep["SynthDNA-Base"]["decision"] == "undecided", by_rep
+          assert by_rep["SynthDNA-Large"]["decision"] == "undecided", by_rep
+          s_amb = verify.verify_batch(ing_dir, prom_ambig, root=scratch_ambig, verdict_dir=scratch_ambig / "tmp_v_amb", out_dir=scratch_ambig / "tmp_o_amb", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
+          assert s_amb["counts"]["cleared"] == 0, s_amb
+          for tidx in (0, 1):
+              tbl = next(t for t in s_amb["tables"] if t["table_index"] == tidx)
+              assert tbl["verdict"] == "unsure" and any("configuration is not grounded" in r for o in tbl["outcomes"] for r in o["reasons"]), tbl
 
           s_wm = verify.verify_batch(ing_dir, wrong_dir, root=scratch, verdict_dir=scratch / "tmp_v_wm", out_dir=scratch / "tmp_o_wm", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
           assert s_wm["counts"]["cleared"] == 0, s_wm
@@ -532,7 +643,7 @@ jobs:
           # Positive path: verify grounded fixture, apply with SHACL shape check on --root, and assert public chain.
           s_ok = verify.verify_batch(ing_dir, grounded_dir, root=scratch, out_dir=scratch / "tmp_o_ok", model_id="claude-haiku-4-5-20251001", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
           assert s_ok["counts"]["cleared"] == 2, s_ok
-          verify.apply_cleared_verdicts(s_ok, "ci-fixture-promote", root=scratch, check_shapes=True)
+          verify.apply_cleared_verdicts(s_ok, "ci-fixture-verify", root=scratch, check_shapes=True)
 
           batch = [json.loads(line) for line in (grounded_dir / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
           chain_ids = {r["id"] for r in batch}
@@ -544,9 +655,9 @@ jobs:
           assert chain_ids <= head_pub, f"missing cleared records in public set: {chain_ids - head_pub}"
           print(f"Verified cleared fixture chain became public and passed --root SHACL shapes: {len(chain_ids)} records")
           PY
-            python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY"
-            git -C "$SCRATCH_VERIFY" add data/evidence data/provenance data/omics
+            git -C "$SCRATCH_VERIFY" add data/entities data/evidence data/provenance data/omics
             git -C "$SCRATCH_VERIFY" commit -q -m "cleared fixture batch"
+            python3 kb/tools/check_pr_public_records.py HEAD~1 HEAD --root "$SCRATCH_VERIFY"
 
             # 1. Tampered cleared value must fail asserting stale-hash reason.
             python3 - "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/batch.jsonl" <<'PY'
