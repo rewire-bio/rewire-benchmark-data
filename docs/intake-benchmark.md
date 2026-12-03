@@ -97,20 +97,149 @@ To keep held-out `test` details isolated:
 
 The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests and `main` pushes touching `kb/**`, `inbox/**`, `docs/intake-benchmark.md`, or `.github/workflows/intake-benchmark.yml`, plus nightly schedule and manual `workflow_dispatch`. Pull requests run `--set dev`; `main` pushes and nightly runs execute `--set all`. Every workflow step passes inputs through `env:`, requires R2 archive credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) before running `run.py`, verifies clean `git status --porcelain`, absent `kb/build`, and unchanged `data/archive/cache` after the benchmark, uploads the full output directory as an artifact, and checks the scorecard against `kb/benchmark/baseline.json`.
 
-## Live Scorecard Results
+## Scorecard Results
 
-Pending verified Round 3 GitHub Actions CI runs on branch `intake-benchmark` (results from both `--set all` and `--set dev` will be populated here and committed in `kb/benchmark/baseline.json` after the CI measurement runs complete).
+The committed baseline in `kb/benchmark/baseline.json` is populated from two GitHub Actions CI runs on commit `f3172875` (`4` workers, zero `cache_missing`):
 
-### Performance History Context
+- Full set (`all`, 40 papers): CI run `47192366717` (`workflow_dispatch`, scorecard hash `b7ab7eccb2fa7bc5279e6a3f9ba1ed7dfcc7c45f93efa8a951226974710044b2`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `710330ce86bcca91fe2c06dcc1ab6fb88fc1cb7ec148043356c6fdf9cb80d6bb`, total wall time `1053.90s`).
+- Development set (`dev`, 20 papers): CI run `47192377948` (`pull_request` on the ephemeral merge with `main`, scorecard hash `4245a6c92d1b0ded92c38df8849b0ec307f4f491ab057bec0498fd488c2ffc3b`, store hash `e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753`, code hash `710330ce86bcca91fe2c06dcc1ab6fb88fc1cb7ec148043356c6fdf9cb80d6bb`, total wall time `822.46s`).
 
-| Phase / Stage | Round 1 `dev` (`011f389`, 1 worker, run `47153314818`) | Round 2 `dev` (`d3b616e`, 4 workers, run `47168483107`) | Round 2 `all` (`d3b616e`, 4 workers, run `47168498157`) |
-| --- | ---: | ---: | ---: |
-| `base_db_build` | 12.93s | 7.59s | 10.83s |
-| `papers_1_2_3_6_7` | 1825.90s | 339.52s | 597.56s |
-| `stage4` | 139.37s | 43.73s | 54.30s |
-| `stage5` | 1218.22s | 198.52s | 233.65s |
-| Total wall seconds | 3199.30s | 591.58s | 899.33s |
-| Max Python alloc / RSS | 1201.25 MiB / 3745.74 MiB | 840.27 MiB / 3273.73 MiB | 840.33 MiB / 3389.57 MiB |
+### Stage 1: Coverage (`all`, 40 papers)
+
+Evaluated: `40/40` (`cache_missing: 0`), `Tables >= 1`: `21/40` (`52.5%`), `Numeric candidates >= 1`: `20/40` (`50.0%`). Zero-yield reasons: `no_machine_readable_layer` (`9`), `layer_present_but_no_grid` (`8`), `fetch_refused` (`3`).
+
+| Stratum | Papers | Evaluated | Tables>=1 | Candidates>=1 | Candidate share | Zero-yield reasons |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| html | 6 | 6 | 4 | 4 | 66.7% | `layer_present_but_no_grid: 2` |
+| html_403 | 3 | 3 | 0 | 0 | 0.0% | `fetch_refused: 3` |
+| jats_xml | 12 | 12 | 8 | 7 | 58.3% | `layer_present_but_no_grid: 5` |
+| pdf_only | 8 | 8 | 0 | 0 | 0.0% | `no_machine_readable_layer: 8` |
+| spreadsheet_or_csv | 11 | 11 | 9 | 9 | 81.8% | `layer_present_but_no_grid: 1, no_machine_readable_layer: 1` |
+
+On `dev` (`47192377948`): `12/20` (`60.0%`) yielded tables and numeric candidates (`html: 2/2`, `html_403: 0/1`, `jats_xml: 5/7`, `pdf_only: 0/4`, `spreadsheet_or_csv: 5/6`).
+
+### Stage 2: Cells (`all`, 40 papers)
+
+- Gold store results (non-circular, excluded `promoted_by`: `0`): `9101` (`7121` `dev`, `1980` `test`).
+- Position-matched recall: `2124/9101` (`23.3%`; `1842/7121 = 25.9%` `dev`, `282/1980 = 14.2%` `test`).
+- Unique-value recall: `246/9101` (`2.7%`; `246/7121 = 3.5%` `dev`, `0/1980 = 0.0%` `test`).
+- Headline recall (`position_matched + unique_value_matched`): `2370/9101` (`26.0%`; `2088/7121 = 29.3%` `dev`, `282/1980 = 14.2%` `test`).
+- Ambiguous (shared values in compatible tables without position resolution, excluded from recall): `12` (`12` `dev`, `0` `test`).
+- Exact printed value among paired cells: `2022/9101` (`22.2%`; `1760/7121 = 24.7%` `dev`, `262/1980 = 13.2%` `test`).
+- Headline without three largest `dev` papers (`kedzierska2025`, `cubuk2021`, `devries2021`): `828/7553` (`11.0%`; `582` position-matched, `246` unique-value, `12` ambiguous).
+- Unparsed gold locators: `258` (`16` `dev`, `242` `test`; by form across `all`: `figure_csv_row_col: 144`, `section_or_prose: 97`, `figure_or_panel: 17`; on `dev`, examples include `'Results, validation data set, paragraph ending 46/135; Figure 4A'` and `"Results 'MetageNN is faster and requires less storage than alignment and k-mer-based tools, respectively' paragraph 3, sentence 5"`).
+- Unmatched pipeline cells: `102226`; promoted non-gold sample pool: `207` (`60` stratified sample in `all` artifact; `20` `dev` rows committed).
+
+Per-paper Stage 2 outcomes on `dev` (`20` papers):
+
+| Paper (`dev`) | Stratum | Gold | Cands | Pos | Uniq | Headline | Ambig | Unparsed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gfm-guides-20261014-kedzierska2025-source-additional-file-1` | spreadsheet_or_csv | 776 | 1410 | 776 | 0 | 776 (100.0%) | 0 | 0 |
+| `brca-20261009-source-cubuk2021-supplementary-tables` | spreadsheet_or_csv | 473 | 18603 | 469 | 0 | 469 (99.2%) | 0 | 0 |
+| `rna-pathogen-20261009-source-devries2021-supp` | spreadsheet_or_csv | 299 | 914 | 297 | 0 | 297 (99.3%) | 0 | 0 |
+| `lit-interactions-20261011-ppiemb-source-bbag313` | jats_xml | 308 | 318 | 0 | 244 | 244 (79.2%) | 12 | 0 |
+| `source-alphagenome-nature2026-tables` | spreadsheet_or_csv | 130 | 31563 | 130 | 0 | 130 (100.0%) | 0 | 0 |
+| `2ome-lm-2025` | jats_xml | 84 | 126 | 83 | 1 | 84 (100.0%) | 0 | 0 |
+| `model-coverage-rhofold-2024-fig2-source` | spreadsheet_or_csv | 112 | 2643 | 56 | 0 | 56 (50.0%) | 0 | 0 |
+| `clape-smb-2024` | jats_xml | 45 | 87 | 19 | 1 | 20 (44.4%) | 0 | 0 |
+| `dna-pathogen-20261012-metagenn-source` | jats_xml | 24 | 12 | 12 | 0 | 12 (50.0%) | 0 | 12 |
+| `ctdnalit-20261011-helzer2025-source-article` | jats_xml | 790 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `gfm2-20261011-you2026-source` | pdf_only | 154 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `lit-cells-networks-20261011-perturbench-v4-source-wu2025` | html | 340 | 421 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `model-execution-20261009-source-franzoso2025` | jats_xml | 38 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `model-execution-20261009-source-oconnell2023` | pdf_only | 252 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `perturbation-response-20261009-source-csendes2025-supp` | pdf_only | 352 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `somatic-20261009-source-guille2025` | jats_xml | 198 | 30 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `somatic-hg008-20261011-source-hasan2026-zenodo` | spreadsheet_or_csv | 144 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2` | pdf_only | 2464 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+| `uc-clinical-20260930-source-oncovi` | html | 27 | 32 | 0 | 0 | 0 (0.0%) | 0 | 4 |
+| `ucc-docking-cluspro-bm5-2020-source` | html_403 | 111 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
+
+Audit of papers that previously had candidates and zero matches:
+- `dev` (`5` papers): `rna-pathogen-20261009-source-devries2021-supp` was a harness alignment fault (fixed via `SuppS2`/`SuppS4` sheet matching, recovering `297/299`); `model-coverage-rhofold-2024-fig2-source` was a partial harness fault (fixed via `fig2hi!CELL` sheet notation for `56/112` sheet cells, while the remaining `56` have Angstrom units refused by `value.ts` in the reader); `lit-cells-networks-20261011-perturbench-v4-source-wu2025` (`html` tables lack `<label>` and `<caption>`), `uc-clinical-20260930-source-oncovi` (`html` tables lack `<label>` and `<caption>`, plus figure/prose locators), and `somatic-20261009-source-guille2025` (benchmarked XML covers main Tables 1 and 2 while gold results sit in supplementary Excel) remain pipeline or source-scope gaps.
+- `test` (`6` papers, reported in aggregate only): `2` papers had harness container or single-sheet alignment faults that are now fixed, while `4` remain pipeline or source-scope gaps (empty HTML labels/captions, a `<graphic>` image table in JATS XML, and an aggregated-means gold sheet versus raw per-seed spreadsheet rows).
+
+### Stage 3: Attachment and Promotion Drop Reasons (`all`, 40 papers)
+
+Scored on `linked_batch.jsonl`: `2370` matched cells, `110` matched and promoted (all on `dev`: `84` from `2ome-lm-2025`, `20` from `clape-smb-2024`, `6` from `dna-pathogen-20261012-metagenn-source`), `2260` dropped in `kb/promote.py` (`1978` `dev`, `282` `test`). `dataset linked to an existing store dataset or subset record`: `1/110` (`0.9%`). `2ome-lm-2025` Table 1 swapped-cell disagreements dropped from `4` to `0`.
+
+| Field | Agree | Disagree | Both missing | Agreement (all) | Agreement (populated) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `reported_name` | 109 | 1 | 0 | 99.1% | 99.1% |
+| `metric` | 104 | 6 | 0 | 94.5% | 94.5% |
+| `direction` | 110 | 0 | 0 | 100.0% | 100.0% |
+| `unit` | 110 | 0 | 0 | 100.0% | 100.0% |
+| `split` | - | - | - | not measured | not measured: the pipeline does not produce this field |
+| `dataset_or_subset` | - | - | - | not measured | not measured: the pipeline does not produce this field |
+
+Cohort split:
+- Development papers (`2ome-lm-2025`, `clape-smb-2024`): `104` matched, `104` promoted, `0` dropped, `dataset_linked: 1/104` (`reported_name: 103/104 = 99.0%`, `metric: 104/104 = 100.0%`, `direction: 104/104 = 100.0%`, `unit: 104/104 = 100.0%`).
+- Other papers: `2266` matched (`1984` `dev`, `282` `test`), `6` promoted (`metagenn`), `2260` dropped, `dataset_linked: 0/6` (`reported_name: 6/6 = 100.0%`, `metric: 0/6 = 0.0%` due to `'Speed (reads/sec)'` and `'Memory (GB)'`, `direction: 6/6 = 100.0%`, `unit: 6/6 = 100.0%`).
+
+Promotion drop reasons read directly from `promote.json` (`tables`): across `all`, `no_metric_axis: 2139`, `row_axis_not_identified: 115` (all in held-out `test`), `unresolved_metric: 6`. On `dev` (`1978` dropped):
+
+| Paper (`dev`) | Matched | Promoted | Dropped | Promote reasons (`promote.json`) |
+| --- | ---: | ---: | ---: | --- |
+| `gfm-guides-20261014-kedzierska2025-source-additional-file-1` | 776 | 0 | 776 | `no_metric_axis: 776` |
+| `brca-20261009-source-cubuk2021-supplementary-tables` | 469 | 0 | 469 | `no_metric_axis: 469` |
+| `rna-pathogen-20261009-source-devries2021-supp` | 297 | 0 | 297 | `no_metric_axis: 297` |
+| `lit-interactions-20261011-ppiemb-source-bbag313` | 244 | 0 | 244 | `no_metric_axis: 244` |
+| `source-alphagenome-nature2026-tables` | 130 | 0 | 130 | `no_metric_axis: 130` |
+| `model-coverage-rhofold-2024-fig2-source` | 56 | 0 | 56 | `no_metric_axis: 56` |
+| `dna-pathogen-20261012-metagenn-source` | 12 | 6 | 6 | `unresolved_metric: 6` |
+
+### Stage 4: Grounding (`pre554_configurations`)
+
+Exclusions when building non-circular gold: `pre554_configurations` started from `5686` configs at `e8832746^` and excluded `2764` without a direct parent link and `1` with no active canonical root on `main` (`2921` evaluated). `curation_grounding` was dropped (all `120` unique configurations already appear in `pre554_configurations`, and `system_key` names sub-entity variant slugs). Wrong-parent breakdown across all `39` non-matching `decide_configuration` predictions: `uses_model_target: 32`, `variant_or_family_related: 5`, `wrong: 2`.
+
+| Implementation | Gold dataset | Total | Correct | Wrong | Abstained | Accuracy (decisions) | Abstention rate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `decide_configuration` | `pre554_configurations` | 2921 | 989 | 39 | 1893 | 96.2% | 64.8% |
+| `verify_name_rule` (`default`, tuned on this gold) | `pre554_configurations` | 2921 | 1785 | 1136 | 0 | 61.1% | 0.0% |
+| `verify_name_rule` (`strict=True`) | `pre554_configurations` | 2921 | 1608 | 1313 | 0 | 55.0% | 0.0% |
+
+### Stage 5: Quality Checks (`all` and `dev`)
+
+TypeScript store checks (`C14` to `C16`) available: `True`. Discrepancy review claim outcomes across all `26` claims (`explained: 14`, `investigating: 5`, `false-positive: 4`, `confirmed-error: 2`, `awaiting-correction: 1`), collapsing across latest outcome per unique discrepancy (`20` unique) to `confirmed-error: 1`, `investigating: 2`, `explained: 13`, `false-positive: 4`. The three `confirmed-error` / `awaiting-correction` claims belong to one discrepancy (`discrepancy-52a714eb6bb63442`, Alavi 2026 AlphaGenome), deduplicated with `alphagenome_off_by_one` and its evidence concern. All `64` store `evidence_concerns` entries are classified in `kb/benchmark/evidence_concerns_classification.jsonl` (`numeric-pattern: 12`, `prose-versus-table: 16`, `methodology: 33`, `licensing: 1`, `other: 2`).
+
+In `all` (`47192366717`), real-error known-finding recall (`9` unique papers): `0/14` (`0.0%`; funnel: `14` total, `14` readable, `6` with extracted tables, `0` promoted, `0` expected check raised). On `dev` (`47192377948`), `2` findings whose sources belong to the `test` split were skipped, yielding `0/13` (`0.0%`; funnel: `13` total, `13` readable, `5` with extracted tables, `0` promoted, `0` expected check raised).
+
+| Category (`all`) | Evaluated | Readable | Tables | Promoted | Expected raised | Rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `alphagenome_off_by_one` | 1 | 1 | 0 | 0 | 0 | 0.0% |
+| `bergquist_copy_of_pejaver` | 1 | 1 | 1 | 0 | 0 | 0.0% |
+| `evidence_concern_numeric` | 12 | 12 | 5 | 0 | 0 | 0.0% |
+| `negative_controls` (`explained` + `false-positive`) | 17 | 17 | 14 | 2 | 0 (false alarms) | 0.0% |
+| `massspecgym_design_set` (excluded from recall) | 12 | 12 | 10 | 0 | 0 | 0.0% |
+
+Seeded single faults (`4` clean `dev` papers eligible, `0` `test` papers eligible): `32/32` (`100.0%`) overall across `dev` (`4/4` on each of the 8 fault types); `test_half_status`: `not measured: 0 test papers kept promoted cells`. Unmodified clean-paper non-error info flags: `4` across `4` eligible `dev` papers (`use-case-pitfall-checklist: 4`, `0` high or medium flags).
+
+### Stage 6: Repeatability
+
+- `all` (`47192366717`): end-to-end `40/40` equal (`100.0%`); per step: `extraction: 20/20` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
+- `dev` (`47192377948`): end-to-end `20/20` equal (`100.0%`); per step: `extraction: 12/12` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
+
+### Stage 7: Cost and Performance Comparison
+
+| Phase / Stage | Round 1 `dev` (`011f389`, 1w, `47153314818`) | Round 2 `dev` (`d3b616e`, 4w, `47168483107`) | Round 3 `dev` (`f3172875`, 4w, `47192377948`) | Round 3 `all` (`f3172875`, 4w, `47192366717`) |
+| --- | ---: | ---: | ---: | ---: |
+| `base_db_build` | 12.93s | 7.59s | 13.08s | 12.98s |
+| `papers_1_2_3_6_7` | 1825.90s | 339.52s | 415.98s | 650.32s |
+| `stage4` | 139.37s | 43.73s | 76.97s | 75.81s |
+| `stage5` | 1218.22s | 198.52s | 313.54s | 311.86s |
+| Total wall seconds | 3199.30s | 591.58s | 822.46s | 1053.90s |
+| Max Python alloc / RSS | 1201.25 / 3745.74 MiB | 840.27 / 3273.73 MiB | 840.27 / 3304.92 MiB | 840.32 / 3432.43 MiB |
+
+In `all` (`47192366717`), the sum of single-pass `run1` paper wall seconds across 40 papers was `1600.91s` (mean `40.02s`, max `129.77s`), split across `promote: 654.03s`, `kb_index: 465.72s`, `ingest: 370.37s`, `ground: 102.63s`, `workspace_prep: 1.45s`, `qc: 0.16s`, plus `repeat_run2: 617.17s`.
+
+## Adjudication Samples
+
+The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47192377948`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
+
+- `kb/benchmark/adjudication/precision_cells.jsonl` (`20` `dev` cells across `12` papers: `10` `promoted_output` and `10` `unmatched_raw_candidate`; `12` open-access rows retain `table_text`, `8` restricted/ND rows strip it).
+- `kb/benchmark/adjudication/attachment_disagreements.jsonl` (`7` disagreements across `dev` promoted matched cells: `1` `reported_name` mismatch in `clape-smb-2024` Table 5 and `6` `metric` mismatches in `dna-pathogen-20261012-metagenn-source` Table 1; `0` swaps in `2ome-lm-2025`).
+- `kb/benchmark/adjudication/grounding_wrong_parents.jsonl` (`39` wrong-parent predictions from `decide_configuration` on `pre554_configurations`, broken down into `32` `uses_model_target`, `5` `variant_or_family_related`, and `2` `wrong`).
+- `kb/benchmark/adjudication/qc_false_alarms.jsonl` (`4` info-level `use-case-pitfall-checklist` flags on unmodified clean `dev` papers; `0` high or medium flags).
 
 ## What Each Number Does Not Tell You
 

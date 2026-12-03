@@ -875,6 +875,10 @@ class TestStageScoringAndFaults(unittest.TestCase):
         self.assertTrue(any(sf["type"] == "missing_stage" for sf in verdict["structural_failures"]))
         self.assertGreater(len(verdict["missing_metrics"]), 0)
 
+        test_sids = {
+            p["source_id"]
+            for p in bench_common.load_selected_papers(bench_common.PAPERS_PATH, split="test")
+        }
         adj_dir = BENCH_DIR / "adjudication"
         for fname in (
             "precision_cells.jsonl",
@@ -882,7 +886,16 @@ class TestStageScoringAndFaults(unittest.TestCase):
             "grounding_wrong_parents.jsonl",
             "qc_false_alarms.jsonl",
         ):
-            self.assertTrue((adj_dir / fname).is_file(), f"Missing adjudication file {fname}")
+            fpath = adj_dir / fname
+            self.assertTrue(fpath.is_file(), f"Missing adjudication file {fname}")
+            for raw in fpath.read_text(encoding="utf-8").splitlines():
+                if not raw.strip():
+                    continue
+                row = json.loads(raw)
+                self.assertNotEqual(row.get("split"), "test", f"Test-split row leaked into {fname}")
+                self.assertNotIn(row.get("source_id"), test_sids, f"Test paper leaked into {fname}")
+                if "table_text" in row:
+                    self.assertTrue(row.get("open_access"), f"Non-open-access table_text leaked into {fname}")
 
 
 class TestRound3Measurements(unittest.TestCase):
