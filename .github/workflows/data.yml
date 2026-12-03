@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 # A new push to a pull request cancels its older run. Each commit on main gets its own run, and
 # those run side by side: the checks only read, and a merge should not wait for the checks of
 # the merge before it. Only the publish job of a hand-cut release writes, and it queues.
@@ -30,6 +31,75 @@ env:
 # publishes its prepared file once everything passed. The knowledge graph is not built here
 # (kg-release.yml).
 jobs:
+  detect-promoted:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      needs_verify: ${{ steps.detect.outputs.needs_verify }}
+      archive_keys: ${{ steps.detect.outputs.archive_keys }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Detect newly public or changed promoted records
+        id: detect
+        run: |
+          python3 kb/tools/check_pr_public_records.py HEAD^1 HEAD --detect-promoted-json > "$RUNNER_TEMP/detect-promoted.json"
+          cat "$RUNNER_TEMP/detect-promoted.json"
+          python3 - "$RUNNER_TEMP/detect-promoted.json" >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          import sys
+          d = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(f"needs_verify={'true' if d.get('needs_verify') else 'false'}")
+          print(f"archive_keys={' '.join(d.get('archive_keys') or [])}")
+          PY
+
+  verify-promoted:
+    needs: [detect-promoted]
+    if: github.event_name == 'pull_request' && needs.detect-promoted.outputs.needs_verify == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: npm ci
+      - name: Fetch archived sources for newly public or changed promoted tables
+        env:
+          ARCHIVE_KEYS: ${{ needs.detect-promoted.outputs.archive_keys }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -n "$ARCHIVE_KEYS" ]; then
+            key_args=()
+            for k in $ARCHIVE_KEYS; do
+              key_args+=(--key "$k")
+            done
+            npx tsx scripts/archive/cli.ts pull --from release "${key_args[@]}" || true
+            if [ -n "$R2_BUCKET" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+              for k in $ARCHIVE_KEYS; do
+                if [ ! -f "data/archive/cache/${k:0:2}/${k}.gz" ]; then
+                  npx tsx scripts/archive/cli.ts pull --from r2 --key "$k" || true
+                fi
+              done
+            fi
+          fi
+      - name: Re-verify promoted tables from source bytes and live model reader
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python3 kb/tools/check_pr_public_records.py HEAD^1 HEAD --live-model
+
   checks:
     runs-on: ubuntu-latest
     name: checks (${{ matrix.task }})
@@ -73,9 +143,14 @@ jobs:
       - name: Validate the record store, vocabularies and provenance
         if: matrix.task == 'store'
         run: npm run records -- check
-      - name: Check that no promoted record enters the public set without a verdict
+      - name: Check that no promoted record enters or stays public without verification
         if: matrix.task == 'store' && github.event_name == 'pull_request'
-        run: python3 kb/tools/check_pr_public_records.py HEAD^1 HEAD
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 kb/tools/check_pr_public_records.py HEAD^1 HEAD \
+            --ci-verify-job verify-promoted \
+            --expected-sha "${{ github.event.pull_request.head.sha }}"
       - name: Keep the list of protocols without a task link from growing (#208)
         if: matrix.task == 'store'
         run: npm run check:task-links
@@ -247,6 +322,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+      - uses: astral-sh/setup-uv@v6
       - run: npm ci
       - name: Fetch the archived paper the check promotes, and build the database
         run: |
@@ -269,7 +345,7 @@ jobs:
           python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$SCRATCH" --out "$RUNNER_TEMP/ci_fix_ing" --date 2026-12-02
           python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_fix_prom1" --no-label
           npx tsx scripts/agents/intake-check.ts --promoted --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl"
-          npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" ci-fixture-promote
+          npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" ci-fixture-promote
           (cd "$SCRATCH" && python3 kb/migrate.py --out "$SCRATCH/kb/build/kb.sqlite")
           python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_fix_prom2" --no-label --no-audit
           cmp -s "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" "$RUNNER_TEMP/ci_fix_prom2/batch.jsonl"
@@ -280,7 +356,7 @@ jobs:
           python3 kb/ingest.py "$RUNNER_TEMP/ci_real_raw/btaf417.xml" --root "$SCRATCH" --out "$RUNNER_TEMP/ci_real_ing" --date 2026-12-02
           python3 kb/promote.py "$RUNNER_TEMP/ci_real_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_real_prom" --no-label
           npx tsx scripts/agents/intake-check.ts --promoted --root "$SCRATCH" "$RUNNER_TEMP/ci_real_prom/batch.jsonl"
-          npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_real_prom/batch.jsonl" ci-real-paper-promote
+          npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH" "$RUNNER_TEMP/ci_real_prom/batch.jsonl" ci-real-paper-promote
           (cd "$SCRATCH" && python3 kb/migrate.py --out "$SCRATCH/kb/build/kb.sqlite")
 
           ln -s "$PWD/node_modules" "$SCRATCH/node_modules"
@@ -374,75 +450,123 @@ jobs:
             git -C "$SCRATCH_VERIFY" config user.name "CI Verification"
 
             python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$SCRATCH_VERIFY" --out "$RUNNER_TEMP/ci_fix_ing_v" --date 2026-12-02
-            python3 - "$RUNNER_TEMP/ci_fix_prom1" "$RUNNER_TEMP/ci_fix_prom_grounded" "$RUNNER_TEMP/ci_fix_replies.json" <<'PY'
+            python3 - "$RUNNER_TEMP/ci_fix_prom1" "$RUNNER_TEMP/ci_fix_prom_grounded" "$RUNNER_TEMP/ci_fix_prom_wrong_model" <<'PY'
+          import copy
           import json
           import sys
           from pathlib import Path
 
           prom_in = Path(sys.argv[1])
           prom_out = Path(sys.argv[2])
-          replies_path = Path(sys.argv[3])
+          wrong_out = Path(sys.argv[3])
           prom_out.mkdir(parents=True, exist_ok=True)
+          wrong_out.mkdir(parents=True, exist_ok=True)
 
           batch = [json.loads(line) for line in (prom_in / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
           source_id = next(r["source_ids"][0] for r in batch if r.get("source_ids"))
-          parent_model = {
+          parent_synth = {
               "id": "ci-fixture-parent-synthdna",
               "kind": "model",
               "name": "SynthDNA",
-              "description": "Scratch parent model for verifier CI test.",
+              "description": "Scratch parent model for SynthDNA configurations.",
               "status": "source_checked",
               "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
               "source_ids": [source_id],
               "links": [],
               "attributes": {"depth_tier": 1, "entity_level": "family"},
           }
+          parent_lk = {
+              "id": "ci-fixture-parent-linearkmer",
+              "kind": "model",
+              "name": "LinearKmer",
+              "description": "Scratch parent model for LinearKmer baseline configuration.",
+              "status": "source_checked",
+              "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
+              "source_ids": [source_id],
+              "links": [],
+              "attributes": {"depth_tier": 1, "entity_level": "family"},
+          }
+          grounded = []
+          wrong_model = []
           for r in batch:
+              r_g = copy.deepcopy(r)
+              r_w = copy.deepcopy(r)
               if r["kind"] == "configuration":
-                  r["links"] = [{"relation": "configuration_of", "target_id": parent_model["id"]}]
+                  rep = str((r.get("attributes") or {}).get("reported_name") or "").lower()
+                  tgt = parent_lk["id"] if "linearkmer" in rep else parent_synth["id"]
+                  r_g["links"] = [{"relation": "configuration_of", "target_id": tgt}]
+                  r_w["links"] = [{"relation": "configuration_of", "target_id": parent_synth["id"]}]
+              grounded.append(r_g)
+              wrong_model.append(r_w)
           (prom_out / "combined_add.jsonl").write_text(
-              json.dumps(parent_model, ensure_ascii=False) + "\n" + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in batch),
+              json.dumps(parent_synth, ensure_ascii=False) + "\n"
+              + json.dumps(parent_lk, ensure_ascii=False) + "\n"
+              + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in grounded),
               encoding="utf-8",
           )
-          (prom_out / "batch.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in batch), encoding="utf-8")
+          (prom_out / "batch.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in grounded), encoding="utf-8")
+          (wrong_out / "batch.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in wrong_model), encoding="utf-8")
           if (prom_in / "promote.json").is_file():
-              (prom_out / "promote.json").write_text((prom_in / "promote.json").read_text("utf-8"), encoding="utf-8")
-          replies = {
-              "*": {
-                  "outcomes": [
-                      {"result_id": r["id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []}
-                      for r in batch if r["kind"] == "result"
-                  ]
-              }
-          }
-          replies_path.write_text(json.dumps(replies), encoding="utf-8")
+              ptxt = (prom_in / "promote.json").read_text("utf-8")
+              (prom_out / "promote.json").write_text(ptxt, encoding="utf-8")
+              (wrong_out / "promote.json").write_text(ptxt, encoding="utf-8")
           PY
 
-            npx tsx scripts/omics/records.ts add --root "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/combined_add.jsonl" ci-fixture-promote
+            npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/combined_add.jsonl" ci-fixture-promote
             git -C "$SCRATCH_VERIFY" add data/entities data/evidence data/provenance data/vocab data/ontology prompts
             git -C "$SCRATCH_VERIFY" commit -q -m "base grounded fixture batch"
 
-            # Ungrounded fixture batch must stay un-cleared under grounding gate.
-            python3 kb/verify.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom1" \
-              --root "$SCRATCH_VERIFY" --replies "$RUNNER_TEMP/ci_fix_replies.json" --no-model --date 2026-12-03 \
-              --verdict-dir "$RUNNER_TEMP/ci_ungrounded_verdicts" --out "$RUNNER_TEMP/ci_ungrounded_verify"
-            python3 -c 'import json; s = json.load(open("'"$RUNNER_TEMP"'/ci_ungrounded_verify/verify.json")); assert s["counts"]["cleared"] == 0, s'
+            # Production CLI must not accept --replies.
+            if python3 kb/verify.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom_grounded" --root "$SCRATCH_VERIFY" --replies /dev/null --no-model 2>/dev/null; then
+              echo "Expected kb/verify.py CLI to refuse --replies." >&2
+              exit 1
+            fi
 
-            # Positive path: verify grounded fixture, apply via npm run records -- change, confirm public chain & PR check pass.
-            python3 kb/verify.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom_grounded" \
-              --root "$SCRATCH_VERIFY" --replies "$RUNNER_TEMP/ci_fix_replies.json" --no-model --date 2026-12-03 \
-              --out "$RUNNER_TEMP/ci_fix_verify_out" --apply --batch-name ci-fixture-promote
-            python3 - "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/batch.jsonl" <<'PY'
+            # Deterministic catch-rate measurement over expanded seeded, missed, and upstream parse errors.
+            python3 kb/tools/measure_verify_catch_rate.py --mode det-only
+
+            # Ungrounded and wrong-model batches must stay not cleared, and live model test double must pass --shapes via records -- change.
+            python3 - "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom1" "$RUNNER_TEMP/ci_fix_prom_wrong_model" "$RUNNER_TEMP/ci_fix_prom_grounded" "$SCRATCH_VERIFY" <<'PY'
           import json
           import sys
           from pathlib import Path
+
           sys.path.insert(0, "kb")
           sys.path.insert(0, "kb/tools")
           import check_pr_public_records as cpr
+          import verify
           from queries import public_ids
 
-          scratch = Path(sys.argv[1])
-          batch = [json.loads(line) for line in Path(sys.argv[2]).read_text("utf-8").splitlines() if line.strip()]
+          ing_dir = Path(sys.argv[1])
+          ungrounded_dir = Path(sys.argv[2])
+          wrong_dir = Path(sys.argv[3])
+          grounded_dir = Path(sys.argv[4])
+          scratch = Path(sys.argv[5])
+
+          def live_double(**kwargs):
+              claims = json.loads(kwargs["user_payload"].split("Promoted claims JSON:\n", 1)[1])
+              outcomes = [{"result_id": c["result_id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []} for c in claims]
+              return {
+                  "outcomes": outcomes,
+                  "model": kwargs["model_id"],
+                  "request_id": "req_ci_verify_1",
+                  "raw_response": {"id": "msg_ci_1", "model": kwargs["model_id"], "content": [{"type": "text", "text": json.dumps({"outcomes": outcomes})}]},
+              }
+
+          s_un = verify.verify_batch(ing_dir, ungrounded_dir, root=scratch, verdict_dir=scratch / "tmp_v_un", out_dir=scratch / "tmp_o_un", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
+          assert s_un["counts"]["cleared"] == 0, s_un
+
+          s_wm = verify.verify_batch(ing_dir, wrong_dir, root=scratch, verdict_dir=scratch / "tmp_v_wm", out_dir=scratch / "tmp_o_wm", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
+          assert s_wm["counts"]["cleared"] == 0, s_wm
+          t1_wm = next(t for t in s_wm["tables"] if t["table_index"] == 0)
+          assert t1_wm["verdict"] == "rejected" and any("not grounded" in r for o in t1_wm["outcomes"] for r in o["reasons"]), t1_wm
+
+          # Positive path: verify grounded fixture, apply with SHACL shape check on --root, and assert public chain.
+          s_ok = verify.verify_batch(ing_dir, grounded_dir, root=scratch, out_dir=scratch / "tmp_o_ok", model_id="claude-haiku-4-5-20251001", allow_live_model=True, model_fn=live_double, date_str="2026-12-03")
+          assert s_ok["counts"]["cleared"] == 2, s_ok
+          verify.apply_cleared_verdicts(s_ok, "ci-fixture-promote", root=scratch, check_shapes=True)
+
+          batch = [json.loads(line) for line in (grounded_dir / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
           chain_ids = {r["id"] for r in batch}
           base = cpr.load_git_snapshot(scratch, "HEAD^0")
           base_pub = public_ids(base.rows, base.sources, base.links)
@@ -450,11 +574,11 @@ jobs:
           head = cpr.load_store_snapshot(scratch)
           head_pub = public_ids(head.rows, head.sources, head.links)
           assert chain_ids <= head_pub, f"missing cleared records in public set: {chain_ids - head_pub}"
-          print(f"Verified cleared fixture chain became public: {len(chain_ids)} records")
+          print(f"Verified cleared fixture chain became public and passed --root SHACL shapes: {len(chain_ids)} records")
           PY
             python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY"
 
-            # Altered cleared value must fail check_pr_public_records.
+            # 1. Tampered cleared value must fail asserting stale-hash reason.
             python3 - "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/batch.jsonl" <<'PY'
           import json
           import sys
@@ -463,7 +587,6 @@ jobs:
           scratch = Path(sys.argv[1])
           batch = [json.loads(line) for line in Path(sys.argv[2]).read_text("utf-8").splitlines() if line.strip()]
           target_id = next(r["id"] for r in batch if r["kind"] == "result")
-          mutated = False
           for shard in sorted((scratch / "data/evidence/results").glob("*.jsonl")):
               lines = [l for l in shard.read_text("utf-8").splitlines() if l.strip()]
               out = []
@@ -474,19 +597,46 @@ jobs:
                       rec["attributes"]["printed_value"] = "0.999"
                       rec["attributes"]["numeric_value"] = "0.999"
                       changed = True
-                      mutated = True
                   out.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
               if changed:
                   shard.write_text("\n".join(out) + "\n", encoding="utf-8")
                   break
-          assert mutated, f"did not find {target_id} to mutate"
           PY
             if python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY" 2> "$RUNNER_TEMP/verify-tamper.err"; then
               echo "Expected check_pr_public_records.py to fail after altering a cleared value." >&2
               exit 1
             fi
             cat "$RUNNER_TEMP/verify-tamper.err"
-            grep -q "became public without a verdict" "$RUNNER_TEMP/verify-tamper.err"
+            grep -q "stale table_content_hash" "$RUNNER_TEMP/verify-tamper.err"
+
+            # 2. Restoring values and breaking configuration grounding must fail asserting 'not grounded'.
+            git -C "$SCRATCH_VERIFY" checkout -- data/evidence/results
+            python3 - "$SCRATCH_VERIFY" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          p = Path(sys.argv[1]) / "data/entities/configurations.jsonl"
+          recs = [json.loads(l) for l in p.read_text("utf-8").splitlines() if l.strip()]
+          recs[0]["links"] = []
+          p.write_text("".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in recs), encoding="utf-8")
+          PY
+            if python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY" 2> "$RUNNER_TEMP/verify-ungrounded.err"; then
+              echo "Expected check_pr_public_records.py to fail when configuration loses grounding." >&2
+              exit 1
+            fi
+            cat "$RUNNER_TEMP/verify-ungrounded.err"
+            grep -q "not grounded" "$RUNNER_TEMP/verify-ungrounded.err"
+
+            # 3. Hand-written verdict with no archive bytes locally must fail naming the unavailable archive object.
+            git -C "$SCRATCH_VERIFY" checkout -- data/entities/configurations.jsonl
+            rm -rf "$SCRATCH_VERIFY/data/archive"
+            if python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY" 2> "$RUNNER_TEMP/verify-noarchive.err"; then
+              echo "Expected check_pr_public_records.py to fail when archive bytes are missing." >&2
+              exit 1
+            fi
+            cat "$RUNNER_TEMP/verify-noarchive.err"
+            grep -q "archive object" "$RUNNER_TEMP/verify-noarchive.err"
           ) &
           verify_pid=$!
 

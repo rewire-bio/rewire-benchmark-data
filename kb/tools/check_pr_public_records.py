@@ -1,9 +1,14 @@
-"""Check that no record written by kb/promote.py becomes public in a PR without a verdict.
+"""Check that no record written by kb/promote.py becomes or stays public without verified evidence.
 
-A promoted record is known by its `promoted_by` attribute, so the check also fails when a pull
-request removes that attribute, or adds a result with the promotion step's fields
-(`candidate_id` and `span`) and no `promoted_by`. Until the verifier supplies verdicts, a promoted
-record cannot become public at all.
+A verdict file is a cache, not evidence. For newly public or modified promoted
+tables, this gate re-derives the deterministic table parse, text layer offsets
+and hash, grounding, and whole-table coverage from archived source bytes and
+requires a live model check with `ANTHROPIC_API_KEY` (either directly via
+`--live-model`, or in CI by verifying that the `verify-promoted` job succeeded
+for the exact same commit). For untouched already-public promoted records, it
+verifies the verdict exists, its content hash matches head, live model proof
+metadata is present, whole-table coverage holds, grounding holds, and re-runs
+the deterministic reader whenever archive bytes are cached locally.
 
 Usage:
   python3 kb/tools/check_pr_public_records.py [<base-ref>] [<head-ref>] [--root <dir>]
@@ -15,10 +20,14 @@ from collections import Counter
 from dataclasses import dataclass, field
 import hashlib
 import json
+import os
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 KB_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KB_DIR))
@@ -53,6 +62,9 @@ class PublicDiffReport:
     unmarked: list[tuple[str, str]]
     other_became_public: list[tuple[str, str]]
     stopped_public: list[tuple[str, str]]
+    failure_reasons: dict[str, str] = field(default_factory=dict)
+    changed_promoted_results: tuple[str, ...] = ()
+    archive_keys_needed: tuple[str, ...] = ()
 
 
 class _VerdictContext:
@@ -64,19 +76,33 @@ class _VerdictContext:
         promoted_ids: set[str],
         head_pub: set[str],
         verdicts_by_path: dict[str, dict[str, Any]],
+        require_archive_rids: set[str] | None = None,
+        delegated_to_ci_job: bool = False,
+        run_live_model: bool = False,
+        model_id: str = verify.DEFAULT_MODEL,
+        model_fn: Callable[..., dict[str, Any]] | None = None,
     ) -> None:
         self.root = root
         self.records_by_id = records_by_id
         self.promoted_ids = promoted_ids
         self.head_pub = head_pub
         self.verdicts_by_path = verdicts_by_path
+        self.require_archive_rids = set(require_archive_rids or ())
+        self.delegated_to_ci_job = delegated_to_ci_job
+        self.run_live_model = run_live_model
+        self.model_id = model_id
+        self.model_fn = model_fn
+        _, self.expected_prompt_sha = verify._load_prompt_text_and_hash(root)
         self._result_cache: dict[str, bool] = {}
-        self._table_recheck_cache: dict[str, bool] = {}
+        self.result_reasons: dict[str, str] = {}
+        self._table_recheck_cache: dict[tuple[str, bool, bool], tuple[bool, str]] = {}
         self.recomputed_tables: int = 0
         self.skipped_archive_recompute: int = 0
+        self.live_model_calls: int = 0
 
         self.results_by_eval: dict[str, list[str]] = {}
         self.evals_by_target: dict[str, list[str]] = {}
+        self.promoted_results_by_table: dict[tuple[str, int], set[str]] = {}
         for rec in records_by_id.values():
             rid = rec.get("id")
             if not rid:
@@ -85,13 +111,15 @@ class _VerdictContext:
                 for lnk in rec.get("links") or []:
                     if lnk.get("relation") == "evaluation":
                         self.results_by_eval.setdefault(lnk["target_id"], []).append(rid)
+                if (rec.get("attributes") or {}).get("promoted_by") == PROMOTED_BY_VALUE:
+                    tkey = verify._result_table_key_from_record(rec, records_by_id)
+                    self.promoted_results_by_table.setdefault(tkey, set()).add(rid)
             elif rec.get("kind") == "evaluation":
                 for lnk in rec.get("links") or []:
                     self.evals_by_target.setdefault(lnk["target_id"], []).append(rid)
 
     def _norm_rel(self, path_str: str) -> str:
-        clean = (path_str or "").strip().lstrip("./")
-        return clean
+        return (path_str or "").strip().lstrip("./")
 
     def _find_verdict_for_result(self, rid: str, receipt: str) -> tuple[str, dict[str, Any]] | tuple[None, None]:
         if receipt:
@@ -105,20 +133,56 @@ class _VerdictContext:
                 return vpath, doc
         return None, None
 
-    def _verify_table_recheck(self, vpath: str, vdoc: dict[str, Any], actual_hash: str) -> bool:
-        if vpath in self._table_recheck_cache:
-            return self._table_recheck_cache[vpath]
+    def _validate_live_model_metadata(self, vdoc: dict[str, Any], result_ids: list[str]) -> tuple[bool, str]:
+        m_info = ((vdoc.get("readers") or {}).get("model") or {})
+        m_mode = str(m_info.get("mode") or "")
+        m_id = str(m_info.get("id") or "")
+        req_id = str(m_info.get("request_id") or "").strip()
+        p_sha = str(m_info.get("prompt_sha256") or "")
+        raw_resp = m_info.get("raw_response")
+
+        if m_mode != "live":
+            return False, f"verdict model reader mode is {m_mode!r}, requires 'live'"
+        if not m_id or m_id in {"unavailable", "not-called", "hand-written", "unknown"} or m_id.startswith("recorded:"):
+            return False, f"verdict model id {m_id!r} is not a valid live model id"
+        if not req_id:
+            return False, "verdict is missing live model request_id"
+        if not self.expected_prompt_sha or p_sha != self.expected_prompt_sha:
+            return False, f"verdict prompt_sha256 {p_sha!r} does not match current prompt {self.expected_prompt_sha!r}"
+        outcomes = verify._extract_outcomes_from_raw_response(raw_resp)
+        if not outcomes:
+            return False, "verdict is missing raw_response outcomes from live model call"
+        by_id = {str(o.get("result_id") or ""): str(o.get("verdict") or "").lower() for o in outcomes if isinstance(o, dict)}
+        for r_id in result_ids:
+            if by_id.get(r_id) != "confirmed":
+                return False, f"verdict raw_response did not confirm {r_id}"
+        return True, ""
+
+    def _verify_table_recheck(
+        self,
+        vpath: str,
+        vdoc: dict[str, Any],
+        actual_hash: str,
+        *,
+        need_archive: bool,
+        need_live: bool,
+    ) -> tuple[bool, str]:
+        cache_key = (vpath, need_archive, need_live)
+        if cache_key in self._table_recheck_cache:
+            return self._table_recheck_cache[cache_key]
 
         source_id = str(vdoc.get("source_id") or "")
         src_rec = self.records_by_id.get(source_id)
         if not src_rec or src_rec.get("kind") != "source":
-            self._table_recheck_cache[vpath] = False
-            return False
+            res = (False, f"missing source record '{source_id}'")
+            self._table_recheck_cache[cache_key] = res
+            return res
         src_attrs = src_rec.get("attributes") or {}
         art_sha = str(src_attrs.get("artifact_sha256") or "")
         if not art_sha or art_sha != str(vdoc.get("artifact_sha256") or ""):
-            self._table_recheck_cache[vpath] = False
-            return False
+            res = (False, f"artifact_sha256 mismatch for source '{source_id}'")
+            self._table_recheck_cache[cache_key] = res
+            return res
 
         table_results = [self.records_by_id[r] for r in (vdoc.get("result_ids") or []) if r in self.records_by_id]
         recheck = verify.recheck_deterministic(
@@ -134,104 +198,163 @@ class _VerdictContext:
             records_by_id=self.records_by_id,
         )
         if not recheck.get("available"):
+            if need_live or (need_archive and not self.delegated_to_ci_job):
+                res = (False, f"archive object {art_sha} unavailable for {source_id} ({vdoc.get('table_label') or 'table'})")
+                self._table_recheck_cache[cache_key] = res
+                return res
             self.skipped_archive_recompute += 1
-            self._table_recheck_cache[vpath] = True
-            return True
+            res = (True, "")
+            self._table_recheck_cache[cache_key] = res
+            return res
 
         self.recomputed_tables += 1
         stored_digest = ((vdoc.get("readers") or {}).get("deterministic") or {}).get("digest")
         if recheck.get("digest") != stored_digest:
-            self._table_recheck_cache[vpath] = False
-            return False
+            res = (False, f"stale deterministic digest in {vpath} (expected {recheck.get('digest')}, found {stored_digest})")
+            self._table_recheck_cache[cache_key] = res
+            return res
         if recheck.get("grounding_failures"):
-            self._table_recheck_cache[vpath] = False
-            return False
-        if not all(o.get("verdict") == "confirmed" for o in (recheck.get("outcomes") or {}).values()):
-            self._table_recheck_cache[vpath] = False
-            return False
-        self._table_recheck_cache[vpath] = True
-        return True
+            _, g_err = recheck["grounding_failures"][0]
+            res = (False, g_err or "configuration is not grounded")
+            self._table_recheck_cache[cache_key] = res
+            return res
+        for rid_out, out in (recheck.get("outcomes") or {}).items():
+            if out.get("verdict") != "confirmed":
+                detail = "; ".join(out.get("reasons") or [])
+                res = (False, f"deterministic re-check failed for {rid_out}: {detail}")
+                self._table_recheck_cache[cache_key] = res
+                return res
+
+        if need_live:
+            api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+            if self.model_fn is None and not api_key:
+                res = (False, "ANTHROPIC_API_KEY is required for live model re-verification of newly public promoted records")
+                self._table_recheck_cache[cache_key] = res
+                return res
+            live_outcomes, live_meta = verify._run_model_reader_for_table(
+                root=self.root,
+                table=recheck.get("table"),
+                claims=recheck.get("claims") or [],
+                source_id=source_id,
+                table_index=int(vdoc.get("table_index", 0)),
+                table_label=str(vdoc.get("table_label") or ""),
+                table_content_hash=actual_hash,
+                model_id=self.model_id,
+                replies=None,
+                allow_live_model=True,
+                model_fn=self.model_fn,
+            )
+            self.live_model_calls += 1
+            if live_meta.get("mode") != "live":
+                res = (False, f"live model re-check failed with mode {live_meta.get('mode')!r}")
+                self._table_recheck_cache[cache_key] = res
+                return res
+            for rid_out, out in live_outcomes.items():
+                if out.get("verdict") != "confirmed":
+                    detail = "; ".join(out.get("reasons") or [])
+                    res = (False, f"live model re-check returned {out.get('verdict')} for {rid_out}: {detail}")
+                    self._table_recheck_cache[cache_key] = res
+                    return res
+
+        res = (True, "")
+        self._table_recheck_cache[cache_key] = res
+        return res
+
+    def _fail(self, rid: str, reason: str) -> bool:
+        self.result_reasons[rid] = reason
+        self._result_cache[rid] = False
+        return False
 
     def _is_cleared_result(self, rid: str) -> bool:
         if rid in self._result_cache:
             return self._result_cache[rid]
         rec = self.records_by_id.get(rid)
         if not rec or rec.get("kind") != "result":
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, "result record missing")
         attrs = rec.get("attributes") or {}
         if attrs.get("promoted_by") != PROMOTED_BY_VALUE or rec.get("status") != "source_checked":
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, "missing promoted_by marker or status != source_checked")
         review = attrs.get("review") or {}
         methods = review.get("method") or []
         reviewers = review.get("reviewer") or []
         if verify.VERIFY_REVIEW_METHOD not in methods or verify.VERIFY_REVIEW_AGENT not in reviewers:
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, "review metadata missing table-verifier method or agent")
         receipt = str(review.get("receipt") or "")
         vpath, vdoc = self._find_verdict_for_result(rid, receipt)
         if not vdoc or not vpath:
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, f"missing verdict file '{receipt or 'unlinked'}'")
         if vdoc.get("verdict") != "cleared" or vdoc.get("verifier_version") != verify.VERIFIER_VERSION:
-            self._result_cache[rid] = False
-            return False
-        result_ids = vdoc.get("result_ids") or []
+            return self._fail(rid, f"verdict {vpath} is not cleared for verifier {verify.VERIFIER_VERSION}")
+        result_ids = [str(r) for r in (vdoc.get("result_ids") or [])]
         if rid not in result_ids:
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, f"result '{rid}' omitted from verdict {vpath}")
         outcome = next((o for o in (vdoc.get("outcomes") or []) if o.get("result_id") == rid), None)
         if not outcome or outcome.get("verdict") != "cleared":
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, f"verdict outcome for '{rid}' is not cleared")
         if (outcome.get("deterministic") or {}).get("verdict") != "confirmed":
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, f"verdict deterministic reader did not confirm '{rid}'")
         if (outcome.get("model") or {}).get("verdict") != "confirmed":
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, f"verdict model reader did not confirm '{rid}'")
         if not (outcome.get("grounding") or {}).get("grounded"):
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, f"verdict grounding failed: {(outcome.get('grounding') or {}).get('reason') or 'configuration is not grounded'}")
 
-        # Every result listed by the verdict must exist in PR HEAD and still be promoted.
+        live_ok, live_err = self._validate_live_model_metadata(vdoc, result_ids)
+        if not live_ok:
+            return self._fail(rid, live_err)
+
+        # Whole-table completeness: verdict must cover every promoted result in HEAD store for this table.
+        source_id = str(vdoc.get("source_id") or "")
+        table_index = int(vdoc.get("table_index", 0))
         table_results: list[dict[str, Any]] = []
         for trid in result_ids:
             trec = self.records_by_id.get(trid)
             if not trec or trec.get("kind") != "result" or (trec.get("attributes") or {}).get("promoted_by") != PROMOTED_BY_VALUE:
-                self._result_cache[rid] = False
-                return False
+                return self._fail(rid, f"verdict table member '{trid}' missing or unpromoted in store")
             table_results.append(trec)
 
-        source_id = str(vdoc.get("source_id") or "")
+        store_table_rids = self.promoted_results_by_table.get((source_id, table_index), set())
+        if set(result_ids) != store_table_rids:
+            missing_from_verdict = sorted(store_table_rids - set(result_ids))
+            extra_in_verdict = sorted(set(result_ids) - store_table_rids)
+            return self._fail(
+                rid,
+                f"partial table verdict for {source_id} table {table_index}: missing={missing_from_verdict}, extra={extra_in_verdict}",
+            )
+
+        # Current grounding & parent-name matching across every result in the table.
+        for trec in table_results:
+            eval_id = next((l.get("target_id") for l in (trec.get("links") or []) if l.get("relation") == "evaluation"), "")
+            ev = self.records_by_id.get(eval_id) or {}
+            sys_id = next((l.get("target_id") for l in (ev.get("links") or []) if l.get("relation") == "system"), "")
+            grounded, g_reason = verify.check_configuration_grounding(sys_id, self.records_by_id)
+            if not grounded:
+                return self._fail(rid, g_reason or "configuration is not grounded")
+
         src_rec = self.records_by_id.get(source_id)
         if not src_rec or src_rec.get("kind") != "source":
-            self._result_cache[rid] = False
-            return False
+            return self._fail(rid, f"missing source '{source_id}'")
         art_sha = str((src_rec.get("attributes") or {}).get("artifact_sha256") or "")
         actual_hash = verify.compute_table_content_hash(
             verifier_version=verify.VERIFIER_VERSION,
             source_id=source_id,
             artifact_sha256=art_sha,
-            table_index=int(vdoc.get("table_index", 0)),
+            table_index=table_index,
             results=table_results,
             records_by_id=self.records_by_id,
         )
         if actual_hash != vdoc.get("table_content_hash") or Path(vpath).stem != actual_hash:
-            self._result_cache[rid] = False
-            return False
+            return self._fail(
+                rid,
+                f"stale table_content_hash for {vpath}: expected {actual_hash}, verdict recorded {vdoc.get('table_content_hash')}",
+            )
 
-        eval_id = next((l.get("target_id") for l in (rec.get("links") or []) if l.get("relation") == "evaluation"), "")
-        ev = self.records_by_id.get(eval_id) or {}
-        sys_id = next((l.get("target_id") for l in (ev.get("links") or []) if l.get("relation") == "system"), "")
-        if not verify.check_configuration_grounding(sys_id, self.records_by_id)[0]:
-            self._result_cache[rid] = False
-            return False
-
-        ok = self._verify_table_recheck(vpath, vdoc, actual_hash)
-        self._result_cache[rid] = ok
-        return ok
+        need_archive = bool(self.require_archive_rids & set(result_ids))
+        need_live = bool(self.run_live_model and (self.require_archive_rids & set(result_ids)))
+        ok, re_err = self._verify_table_recheck(vpath, vdoc, actual_hash, need_archive=need_archive, need_live=need_live)
+        if not ok:
+            return self._fail(rid, re_err)
+        self._result_cache[rid] = True
+        return True
 
     def is_cleared(self, record_id: str) -> bool:
         rec = self.records_by_id.get(record_id)
@@ -254,7 +377,15 @@ class _VerdictContext:
         else:
             return False
 
-        return bool(public_promoted_results) and all(self._is_cleared_result(r_id) for r_id in public_promoted_results)
+        if not public_promoted_results:
+            return False
+        all_ok = True
+        for r_id in public_promoted_results:
+            if not self._is_cleared_result(r_id):
+                all_ok = False
+                if r_id in self.result_reasons and record_id not in self.result_reasons:
+                    self.result_reasons[record_id] = self.result_reasons[r_id]
+        return all_ok
 
 
 _ACTIVE_VERDICT_CONTEXT: _VerdictContext | None = None
@@ -435,7 +566,83 @@ def _load_verdicts_git(root: Path, ref: str) -> dict[str, dict[str, Any]]:
     return verdicts
 
 
-def check_pr_public_changes(root: Path, base_ref: str = "HEAD^1", head_ref: str = "HEAD") -> PublicDiffReport:
+def _related_dependency_ids(rid: str, records_by_id: dict[str, dict[str, Any]]) -> set[str]:
+    deps: set[str] = {rid}
+    rec = records_by_id.get(rid)
+    if not rec:
+        return deps
+    kind = rec.get("kind")
+    result_ids: list[str] = []
+    if kind == "result":
+        result_ids = [rid]
+    elif kind == "evaluation":
+        result_ids = [
+            r_id for r_id, r in records_by_id.items()
+            if r.get("kind") == "result" and any(l.get("relation") == "evaluation" and l.get("target_id") == rid for l in (r.get("links") or []))
+        ]
+    elif kind in {"configuration", "protocol", "dataset_subset"}:
+        eval_ids = {
+            e_id for e_id, e in records_by_id.items()
+            if e.get("kind") == "evaluation" and any(l.get("target_id") == rid for l in (e.get("links") or []))
+        }
+        result_ids = [
+            r_id for r_id, r in records_by_id.items()
+            if r.get("kind") == "result" and any(l.get("relation") == "evaluation" and l.get("target_id") in eval_ids for l in (r.get("links") or []))
+        ]
+
+    for r_id in result_ids:
+        deps.add(r_id)
+        rrec = records_by_id.get(r_id) or {}
+        for sid in rrec.get("source_ids") or []:
+            deps.add(sid)
+        eval_id = next((l.get("target_id") for l in (rrec.get("links") or []) if l.get("relation") == "evaluation"), "")
+        if eval_id:
+            deps.add(eval_id)
+            ev = records_by_id.get(eval_id) or {}
+            for lnk in ev.get("links") or []:
+                tid = str(lnk.get("target_id") or "")
+                if not tid:
+                    continue
+                deps.add(tid)
+                _, chain, _ = verify._follow_first_parent(tid, records_by_id)
+                deps.update(chain)
+                trec = records_by_id.get(tid) or {}
+                for pl in trec.get("links") or []:
+                    if pl.get("target_id"):
+                        deps.add(str(pl["target_id"]))
+    return deps
+
+
+def _collect_archive_keys_for_rids(rids: set[str], records_by_id: dict[str, dict[str, Any]], verdicts: dict[str, dict[str, Any]]) -> list[str]:
+    keys: set[str] = set()
+    for rid in rids:
+        for dep_id in _related_dependency_ids(rid, records_by_id):
+            rec = records_by_id.get(dep_id)
+            if rec and rec.get("kind") == "source":
+                sha = str((rec.get("attributes") or {}).get("artifact_sha256") or "")
+                if verify.SHA256_RE.match(sha):
+                    keys.add(sha)
+        rec = records_by_id.get(rid) or {}
+        receipt = str(((rec.get("attributes") or {}).get("review") or {}).get("receipt") or "").strip().lstrip("./")
+        vdoc = verdicts.get(receipt)
+        if vdoc:
+            sha = str(vdoc.get("artifact_sha256") or "")
+            if verify.SHA256_RE.match(sha):
+                keys.add(sha)
+    return sorted(keys)
+
+
+def check_pr_public_changes(
+    root: Path,
+    base_ref: str = "HEAD^1",
+    head_ref: str = "HEAD",
+    *,
+    require_archive: bool = True,
+    delegated_to_ci_job: bool = False,
+    run_live_model: bool = False,
+    model_id: str = verify.DEFAULT_MODEL,
+    model_fn: Callable[..., dict[str, Any]] | None = None,
+) -> PublicDiffReport:
     """Compare base and head public sets and report promoted vs non-promoted changes."""
     global _ACTIVE_VERDICT_CONTEXT
     base = load_git_snapshot(root, base_ref)
@@ -447,13 +654,34 @@ def check_pr_public_changes(root: Path, base_ref: str = "HEAD^1", head_ref: str 
     became_public = sorted(head_pub - base_pub)
     stopped_public = sorted(base_pub - head_pub)
 
+    # Identify all newly public promoted records or already-public promoted records with edited claims/parents/links.
+    changed_promoted: set[str] = set()
+    for rid in became_public:
+        kind = head.kinds[rid]
+        rec = head.records_by_id.get(rid) or {}
+        methods = ((rec.get("attributes") or {}).get("review") or {}).get("method") or []
+        if rid in promoted_ids or (kind == "result" and verify.VERIFY_REVIEW_METHOD in methods):
+            changed_promoted.add(rid)
+
+    for rid in sorted(head_pub & base_pub & promoted_ids):
+        deps = _related_dependency_ids(rid, head.records_by_id) | _related_dependency_ids(rid, base.records_by_id)
+        if any(head.record_hashes.get(d) != base.record_hashes.get(d) for d in deps):
+            changed_promoted.add(rid)
+
     verdicts = _load_verdicts_worktree(root) if head_ref == "HEAD" else _load_verdicts_git(root, head_ref)
+    archive_keys = _collect_archive_keys_for_rids(changed_promoted, head.records_by_id, verdicts)
+
     ctx = _VerdictContext(
         root=root,
         records_by_id=head.records_by_id,
         promoted_ids=promoted_ids,
         head_pub=head_pub,
         verdicts_by_path=verdicts,
+        require_archive_rids=changed_promoted if require_archive else set(),
+        delegated_to_ci_job=delegated_to_ci_job,
+        run_live_model=run_live_model,
+        model_id=model_id,
+        model_fn=model_fn,
     )
 
     failed_promoted: list[tuple[str, str]] = []
@@ -471,18 +699,35 @@ def check_pr_public_changes(root: Path, base_ref: str = "HEAD^1", head_ref: str 
                 else:
                     other_became_public.append((rid, kind))
             elif kind == "result" and verify.VERIFY_REVIEW_METHOD in methods:
+                ctx.result_reasons[rid] = "spoofed table-verifier review method on non-promoted result"
                 failed_promoted.append((rid, kind))
             else:
                 other_became_public.append((rid, kind))
 
-        # Re-check promoted records that were already public in base if edited in head.
+        # Check ALL remaining public promoted records AND any promoted results still marked checked/reproduced.
         already_checked = {rid for rid, _ in failed_promoted}
-        for rid in sorted(head_pub & base_pub & promoted_ids):
+        existing_to_check: set[str] = set(head_pub & base_pub & promoted_ids)
+        for rid in head.promoted_ids:
+            if head.kinds.get(rid) == "result":
+                status = str((head.records_by_id.get(rid) or {}).get("status") or "")
+                if status in {"source_checked", "reproduced"}:
+                    existing_to_check.add(rid)
+        for rid in sorted(existing_to_check):
             if rid in already_checked:
                 continue
-            if head.record_hashes.get(rid) != base.record_hashes.get(rid):
+            if rid in changed_promoted or rid not in became_public:
                 if not cleared_by_verdict(rid):
                     failed_promoted.append((rid, head.kinds[rid]))
+
+        # Fail any remaining non-promoted result carrying table-verifier claim in HEAD.
+        for rid, rec in sorted(head.records_by_id.items()):
+            if rid in already_checked or any(r == rid for r, _ in failed_promoted):
+                continue
+            if rec.get("kind") == "result" and rid not in head.promoted_ids:
+                methods = ((rec.get("attributes") or {}).get("review") or {}).get("method") or []
+                if verify.VERIFY_REVIEW_METHOD in methods:
+                    ctx.result_reasons[rid] = "spoofed table-verifier review method on non-promoted result"
+                    failed_promoted.append((rid, "result"))
     finally:
         _ACTIVE_VERDICT_CONTEXT = prev_ctx
 
@@ -495,6 +740,9 @@ def check_pr_public_changes(root: Path, base_ref: str = "HEAD^1", head_ref: str 
         unmarked=[(rid, head.kinds[rid]) for rid in unmarked],
         other_became_public=other_became_public,
         stopped_public=stopped_items,
+        failure_reasons=dict(ctx.result_reasons),
+        changed_promoted_results=tuple(sorted(changed_promoted)),
+        archive_keys_needed=tuple(archive_keys),
     )
 
 
@@ -508,14 +756,123 @@ def _format_summary(label: str, items: list[tuple[str, str]]) -> str:
     return f"{label}: {len(items)} ({by_kind}); ids{suffix}: {first_20}"
 
 
+def _resolve_expected_head_sha(explicit_sha: str | None) -> str:
+    if explicit_sha and explicit_sha.strip():
+        return explicit_sha.strip()
+    ev_path = os.environ.get("GITHUB_EVENT_PATH", "").strip()
+    if ev_path and Path(ev_path).is_file():
+        try:
+            ev = json.loads(Path(ev_path).read_text(encoding="utf-8"))
+            pr_sha = ((ev.get("pull_request") or {}).get("head") or {}).get("sha")
+            if pr_sha:
+                return str(pr_sha)
+        except Exception:  # noqa: BLE001
+            pass
+    return os.environ.get("GITHUB_SHA", "").strip()
+
+
+def _fetch_workflow_run_jobs(repo: str, run_id: str, token: str) -> list[dict[str, Any]]:
+    jobs: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        batch = payload.get("jobs") or []
+        jobs.extend(batch)
+        if len(batch) < 100:
+            break
+        page += 1
+    return jobs
+
+
+def verify_ci_job_succeeded(
+    job_name: str,
+    *,
+    expected_sha: str,
+    timeout_seconds: int = 900,
+    poll_interval: int = 5,
+    fetch_jobs_fn: Callable[[str, str, str], list[dict[str, Any]]] | None = None,
+) -> tuple[bool, str]:
+    """Wait for `job_name` in the current workflow run and confirm it passed for `expected_sha`."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    run_id = os.environ.get("GITHUB_RUN_ID", "").strip()
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "").strip()
+    if not repo or not run_id or not token:
+        return False, (
+            f"cannot check CI job '{job_name}': missing GITHUB_REPOSITORY, GITHUB_RUN_ID, or GITHUB_TOKEN"
+        )
+    if not expected_sha:
+        return False, f"cannot check CI job '{job_name}': expected commit SHA is empty"
+
+    fetcher = fetch_jobs_fn or _fetch_workflow_run_jobs
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        try:
+            jobs = fetcher(repo, run_id, token)
+        except Exception as exc:  # noqa: BLE001
+            return False, f"failed querying GitHub Actions jobs for run {run_id}: {exc}"
+
+        matching = [j for j in jobs if j.get("name") == job_name]
+        if matching:
+            job = matching[0]
+            j_sha = str(job.get("head_sha") or "")
+            j_status = str(job.get("status") or "")
+            j_concl = job.get("conclusion")
+            if j_sha != expected_sha:
+                return False, f"CI job '{job_name}' ran on commit {j_sha!r}, expected {expected_sha!r}"
+            if j_status == "completed":
+                if j_concl == "success":
+                    return True, f"CI job '{job_name}' succeeded for {expected_sha}"
+                return False, f"CI job '{job_name}' finished with conclusion {j_concl!r} on commit {expected_sha}"
+        if time.monotonic() >= deadline:
+            return False, f"timed out waiting for CI job '{job_name}' on commit {expected_sha}"
+        time.sleep(poll_interval)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Fail if a promoted record enters the public set without a verdict.")
+    parser = argparse.ArgumentParser(description="Fail if a promoted record enters or stays public without verified evidence.")
     parser.add_argument("base_ref", nargs="?", default="HEAD^1", help="Git base ref (default: HEAD^1)")
     parser.add_argument("head_ref", nargs="?", default="HEAD", help="Git head ref (default: HEAD)")
     parser.add_argument("--root", type=Path, default=Path("."), help="Repository root (default: .)")
+    parser.add_argument("--live-model", action="store_true", help="Re-run the live Anthropic model reader on changed promoted tables")
+    parser.add_argument("--model", default=verify.DEFAULT_MODEL, help="Model ID used when --live-model is set")
+    parser.add_argument("--ci-verify-job", default=None, help="CI job name whose green status for the same commit proves archive+live verification when promoted records change")
+    parser.add_argument("--expected-sha", default=None, help="Commit SHA expected on --ci-verify-job")
+    parser.add_argument("--detect-promoted-json", action="store_true", help="Print JSON telling CI whether promoted records changed and which archive keys are needed")
     args = parser.parse_args(argv)
 
-    report = check_pr_public_changes(args.root, args.base_ref, args.head_ref)
+    if args.detect_promoted_json:
+        report = check_pr_public_changes(args.root, args.base_ref, args.head_ref, require_archive=False)
+        print(json.dumps({
+            "needs_verify": bool(report.changed_promoted_results),
+            "changed_promoted_ids": list(report.changed_promoted_results),
+            "archive_keys": list(report.archive_keys_needed),
+        }, sort_keys=True))
+        return 0
+
+    try:
+        report = check_pr_public_changes(
+            args.root,
+            args.base_ref,
+            args.head_ref,
+            require_archive=True,
+            delegated_to_ci_job=bool(args.ci_verify_job and not args.live_model),
+            run_live_model=args.live_model,
+            model_id=args.model,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     print(_format_summary("Other became public", report.other_became_public))
     print(_format_summary("Stopped being public", report.stopped_public))
     if report.failed_promoted:
@@ -524,7 +881,12 @@ def main(argv: list[str] | None = None) -> int:
             f"Error: {len(report.failed_promoted)} promoted record(s) became public without a verdict: {formatted}",
             file=sys.stderr,
         )
+        for rid, _ in report.failed_promoted[:20]:
+            reason = report.failure_reasons.get(rid)
+            if reason:
+                print(f"  {rid}: {reason}", file=sys.stderr)
         return 1
+
     failed = 0
     for items, message in (
         (report.marker_removed, "record(s) written by kb/promote.py lost their promoted_by attribute"),
@@ -534,7 +896,18 @@ def main(argv: list[str] | None = None) -> int:
             formatted = ", ".join(f"{rid} ({kind})" for rid, kind in items[:20])
             print(f"Error: {len(items)} {message}: {formatted}", file=sys.stderr)
             failed = 1
-    return failed
+    if failed:
+        return 1
+
+    if args.ci_verify_job and not args.live_model and report.changed_promoted_results:
+        expected_sha = _resolve_expected_head_sha(args.expected_sha)
+        ok, msg = verify_ci_job_succeeded(args.ci_verify_job, expected_sha=expected_sha)
+        if not ok:
+            print(f"Error: {msg}", file=sys.stderr)
+            return 1
+        print(msg)
+
+    return 0
 
 
 if __name__ == "__main__":

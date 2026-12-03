@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -22,6 +23,28 @@ import measure_verify_catch_rate as catch_rate  # noqa: E402
 import verify  # noqa: E402
 
 
+def _live_confirm_model_fn(*, request_id: str = "req_test_confirm", captured_payloads: list | None = None):
+    def _caller(**kwargs):
+        claims = json.loads(kwargs["user_payload"].split("Promoted claims JSON:\n", 1)[1])
+        if captured_payloads is not None:
+            captured_payloads.append(claims)
+        outcomes = [
+            {"result_id": c["result_id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []}
+            for c in claims
+        ]
+        return {
+            "outcomes": outcomes,
+            "model": kwargs["model_id"],
+            "request_id": request_id,
+            "raw_response": {
+                "id": "msg_test_1",
+                "model": kwargs["model_id"],
+                "content": [{"type": "text", "text": json.dumps({"outcomes": outcomes})}],
+            },
+        }
+    return _caller
+
+
 class VerifyTests(unittest.TestCase):
     def test_fixture_cleared_when_grounded_and_cache_reused_without_model_call(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -31,16 +54,14 @@ class VerifyTests(unittest.TestCase):
             out_dir = work / "verify_out"
 
             calls = {"count": 0}
+            payloads: list = []
 
             def counting_model_fn(**kwargs):
                 calls["count"] += 1
-                claims = json.loads(kwargs["user_payload"].split("Promoted claims JSON:\n", 1)[1])
-                return {
-                    "outcomes": [
-                        {"result_id": c["result_id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []}
-                        for c in claims
-                    ]
-                }
+                return _live_confirm_model_fn(
+                    request_id=f"req_live_{calls['count']}",
+                    captured_payloads=payloads,
+                )(**kwargs)
 
             first = verify.verify_batch(
                 prep["ingest_dir"],
@@ -58,9 +79,15 @@ class VerifyTests(unittest.TestCase):
             self.assertEqual(first["counts"]["cleared"], 2)
             self.assertEqual(first["counts"]["rejected"], 0)
             self.assertEqual(first["counts"]["unsure"], 1)
+            # Parent model, protocol, and dataset_subset context must be passed to the model reader.
+            self.assertTrue(all("parent_model" in c and c["parent_model"] is not None for grp in payloads for c in grp))
+            # Check LinearKmer-Ref was grounded to LinearKmer, not SynthDNA.
+            t1_payload = next(grp for grp in payloads if any("LinearKmer" in str(c.get("reported_system")) for c in grp))
+            lk_claim = next(c for c in t1_payload if c["reported_system"] == "LinearKmer-Ref")
+            self.assertEqual(lk_claim["parent_model"]["name"], "LinearKmer")
 
             def fail_if_called(**kwargs):  # pragma: no cover - must never run on cache hit
-                raise AssertionError("Model reader should not be called when cached verdict exists")
+                raise AssertionError("Model reader should not be called when live cached verdict exists")
 
             second = verify.verify_batch(
                 prep["ingest_dir"],
@@ -75,10 +102,118 @@ class VerifyTests(unittest.TestCase):
             )
             self.assertEqual(calls["count"], 2)
             self.assertEqual(second["model_calls"], 0)
-            self.assertEqual(second["cache_hits"], 3)
+            self.assertEqual(second["cache_hits"], 2)
             self.assertEqual(second["counts"], first["counts"])
 
-    def test_grounding_gate_blocks_unparented_configurations(self) -> None:
+            # Different model id or different prompt never shadows a live run.
+            calls["count"] = 0
+            third = verify.verify_batch(
+                prep["ingest_dir"],
+                prep["promoted_dir"],
+                root=prep["store_root"],
+                verdict_dir=verdict_dir,
+                out_dir=out_dir,
+                model_id="test-model-v2",
+                allow_live_model=True,
+                date_str="2026-12-03",
+                model_fn=counting_model_fn,
+            )
+            self.assertEqual(third["cache_hits"], 0)
+            self.assertEqual(third["model_calls"], 2)
+
+    def test_recorded_mode_and_poisoned_cache_never_shadow_live_or_skip_deterministic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            prep = catch_rate.prepare_grounded_fixture(work)
+            vd = work / "verdicts"
+            batch = prep["batch"]
+
+            # Run recorded mode first.
+            s1 = verify.verify_batch(
+                prep["ingest_dir"],
+                prep["promoted_dir"],
+                root=prep["store_root"],
+                verdict_dir=vd,
+                out_dir=work / "o1",
+                replies_map=catch_rate.confirmed_replies_for_batch(batch),
+                allow_live_model=False,
+                date_str="2026-12-03",
+            )
+            self.assertEqual(s1["counts"]["cleared"], 2)
+
+            # apply_cleared_verdicts must refuse recorded-mode verdicts.
+            with self.assertRaises(ValueError):
+                verify.apply_cleared_verdicts(s1, "test-batch", root=prep["store_root"])
+
+            # A live run with a different model that contradicts MUST NOT reuse the recorded cache.
+            def contra(**kwargs):
+                cl = json.loads(kwargs["user_payload"].split("Promoted claims JSON:\n", 1)[1])
+                outcomes = [{"result_id": c["result_id"], "verdict": "contradicted", "reason": "live disagrees", "mismatched_fields": ["value"]} for c in cl]
+                return {
+                    "outcomes": outcomes,
+                    "model": kwargs["model_id"],
+                    "request_id": "req_contra_1",
+                    "raw_response": {"id": "msg_c", "content": [{"type": "text", "text": json.dumps({"outcomes": outcomes})}]},
+                }
+
+            s2 = verify.verify_batch(
+                prep["ingest_dir"],
+                prep["promoted_dir"],
+                root=prep["store_root"],
+                verdict_dir=vd,
+                out_dir=work / "o2",
+                model_id="claude-other-model",
+                allow_live_model=True,
+                model_fn=contra,
+                date_str="2026-12-04",
+            )
+            self.assertEqual(s2["cache_hits"], 0)
+            self.assertEqual(s2["model_calls"], 2)
+            self.assertEqual(s2["counts"]["cleared"], 0)
+            self.assertEqual(s2["counts"]["rejected"], 2)
+
+            # Poison a live verdict file by rewriting an unsure/rejected verdict to 'cleared' without changing model raw_response -> must fail cache check!
+            vd2 = work / "verdicts_poison"
+            s_live_contra = verify.verify_batch(
+                prep["ingest_dir"],
+                prep["promoted_dir"],
+                root=prep["store_root"],
+                verdict_dir=vd2,
+                out_dir=work / "o3",
+                model_id="test-model-v1",
+                allow_live_model=True,
+                model_fn=contra,
+            )
+            self.assertEqual(s_live_contra["counts"]["rejected"], 2)
+            for vf in vd2.rglob("*.json"):
+                doc = json.loads(vf.read_text(encoding="utf-8"))
+                if doc.get("result_ids"):
+                    doc["verdict"] = "cleared"
+                    for o in doc["outcomes"]:
+                        o["verdict"] = "cleared"
+                        o["model"]["verdict"] = "confirmed"
+                    vf.write_text(json.dumps(doc), encoding="utf-8")
+
+            s_reverify = verify.verify_batch(
+                prep["ingest_dir"],
+                prep["promoted_dir"],
+                root=prep["store_root"],
+                verdict_dir=vd2,
+                out_dir=work / "o4",
+                model_id="test-model-v1",
+                allow_live_model=False,
+            )
+            self.assertEqual(s_reverify["cache_hits"], 0)
+            self.assertEqual(s_reverify["counts"]["cleared"], 0)
+
+    def test_replies_cli_flag_removed_in_production(self) -> None:
+        from contextlib import redirect_stderr
+        parser = verify._build_arg_parser()
+        with redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                parser.parse_args(["ing", "prom", "--replies", "fake.json"])
+
+    def test_grounding_gate_blocks_unparented_and_wrong_model_and_follows_first_parent(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             prep = catch_rate.prepare_grounded_fixture(work)
@@ -93,8 +228,8 @@ class VerifyTests(unittest.TestCase):
                 root=prep["store_root"],
                 verdict_dir=work / "verdicts",
                 out_dir=work / "out",
-                replies_map=catch_rate.confirmed_replies_for_batch(ungrounded_batch),
-                allow_live_model=False,
+                allow_live_model=True,
+                model_fn=_live_confirm_model_fn(),
                 date_str="2026-12-03",
             )
             self.assertEqual(summary["counts"]["cleared"], 0)
@@ -102,42 +237,128 @@ class VerifyTests(unittest.TestCase):
             self.assertEqual(table2["verdict"], "unsure")
             for outcome in table2["outcomes"]:
                 self.assertEqual(outcome["verdict"], "unsure")
-                self.assertIn("configuration is not grounded", outcome["reasons"])
+                self.assertTrue(any("not grounded" in r for r in outcome["reasons"]))
 
-    def test_transitive_configuration_grounding_allows_clearing(self) -> None:
-        records = {
-            "model-root": {"id": "model-root", "kind": "model", "status": "source_checked", "links": []},
-            "cfg-parent": {
-                "id": "cfg-parent",
-                "kind": "configuration",
-                "status": "needs_review",
-                "links": [{"relation": "configuration_of", "target_id": "model-root"}],
-            },
-            "cfg-child": {
-                "id": "cfg-child",
-                "kind": "configuration",
-                "status": "needs_review",
-                "links": [{"relation": "variant_of", "target_id": "cfg-parent"}],
-            },
-            "cfg-dangling": {
-                "id": "cfg-dangling",
-                "kind": "configuration",
-                "status": "needs_review",
-                "links": [{"relation": "uses_model", "target_id": "model-root"}],
-            },
-        }
-        self.assertEqual(verify.check_configuration_grounding("cfg-child", records), (True, ""))
-        self.assertEqual(verify.check_configuration_grounding("cfg-dangling", records), (False, "configuration is not grounded"))
+            # First-parent rule (matching kb/migrate.py): dead-ending first parent fails even when 2nd link exists;
+            # wrong-model name rejects; matching alias passes.
+            records = {
+                "model-root": {
+                    "id": "model-root",
+                    "kind": "model",
+                    "name": "ModelRoot",
+                    "status": "source_checked",
+                    "links": [],
+                    "attributes": {"reported_name": "RootAlias"},
+                },
+                "model-other": {
+                    "id": "model-other",
+                    "kind": "model",
+                    "name": "OtherFamily",
+                    "status": "source_checked",
+                    "links": [],
+                    "attributes": {},
+                },
+                "cfg-parent": {
+                    "id": "cfg-parent",
+                    "kind": "configuration",
+                    "name": "ModelRoot-Base",
+                    "status": "needs_review",
+                    "links": [{"relation": "configuration_of", "target_id": "model-root"}],
+                    "attributes": {"reported_name": "ModelRoot-Base"},
+                },
+                "cfg-child": {
+                    "id": "cfg-child",
+                    "kind": "configuration",
+                    "name": "RootAlias-Child",
+                    "status": "needs_review",
+                    "links": [{"relation": "variant_of", "target_id": "cfg-parent"}],
+                    "attributes": {"reported_name": "RootAlias-Child"},
+                },
+                "cfg-deadfirst": {
+                    "id": "cfg-deadfirst",
+                    "kind": "configuration",
+                    "name": "ModelRoot-Dead",
+                    "status": "needs_review",
+                    "links": [
+                        {"relation": "configuration_of", "target_id": "cfg-missing"},
+                        {"relation": "configuration_of", "target_id": "model-root"},
+                    ],
+                    "attributes": {"reported_name": "ModelRoot-Dead"},
+                },
+                "cfg-wrongmodel": {
+                    "id": "cfg-wrongmodel",
+                    "kind": "configuration",
+                    "name": "ModelRoot-Base",
+                    "status": "needs_review",
+                    "links": [{"relation": "configuration_of", "target_id": "model-other"}],
+                    "attributes": {"reported_name": "ModelRoot-Base"},
+                },
+                "cfg-dangling": {
+                    "id": "cfg-dangling",
+                    "kind": "configuration",
+                    "name": "ModelRoot-Dangling",
+                    "status": "needs_review",
+                    "links": [{"relation": "uses_model", "target_id": "model-root"}],
+                    "attributes": {"reported_name": "ModelRoot-Dangling"},
+                },
+            }
+            self.assertEqual(verify.check_configuration_grounding("cfg-child", records), (True, ""))
+            self.assertFalse(verify.check_configuration_grounding("cfg-deadfirst", records)[0])
+            ok_wrong, msg_wrong = verify.check_configuration_grounding("cfg-wrongmodel", records)
+            self.assertFalse(ok_wrong)
+            self.assertIn("not grounded", msg_wrong)
+            self.assertEqual(verify.check_configuration_grounding("cfg-dangling", records)[0], False)
 
-    def test_seeded_errors_catch_rate_with_recorded_reply(self) -> None:
-        report = catch_rate.measure_catch_rate(mode="recorded")
+            # Batch test for wrong-model grounding (LinearKmer-Ref -> SynthDNA).
+            mutated_wrong = catch_rate.seed_error_into_batch(prep["batch"], "wrong_model_grounding")
+            wrong_prom = work / "wrong_prom"
+            wrong_prom.mkdir()
+            (wrong_prom / "batch.jsonl").write_text("".join(json.dumps(r) + "\n" for r in mutated_wrong), encoding="utf-8")
+            (wrong_prom / "promote.json").write_text((prep["promoted_dir"] / "promote.json").read_text(encoding="utf-8"), encoding="utf-8")
+            s_wrong = verify.verify_batch(
+                prep["ingest_dir"],
+                wrong_prom,
+                root=prep["store_root"],
+                verdict_dir=work / "v_wrong",
+                out_dir=work / "o_wrong",
+                allow_live_model=True,
+                model_fn=_live_confirm_model_fn(),
+            )
+            t1_wrong = next(t for t in s_wrong["tables"] if t["table_index"] == 0)
+            self.assertEqual(t1_wrong["verdict"], "rejected")
+            lk_out = next(o for o in t1_wrong["outcomes"] if o["verdict"] == "rejected")
+            self.assertTrue(any("not grounded" in r for r in lk_out["reasons"]))
+
+    def test_expanded_catch_rate_det_only_and_simulated_live(self) -> None:
+        report = catch_rate.measure_catch_rate(mode="det-only")
         self.assertFalse(report["model_catch_rate_measured"])
-        self.assertEqual(report["total_seeded"], 6)
-        self.assertEqual(report["verifier_caught"], 6)
-        self.assertEqual(report["verifier_missed"], 0)
-        for case in report["cases"]:
-            self.assertEqual(case["verdict"], "rejected", msg=case)
-            self.assertTrue(case["deterministic_caught"], msg=case)
+        self.assertGreaterEqual(report["total_seeded"], 20)
+        self.assertEqual(report["deterministic_caught"], report["total_seeded"], msg=report["cases"])
+        self.assertEqual(report["deterministic_missed"], 0, msg=report["cases"])
+        self.assertEqual(report["verifier_missed"], 0, msg=report["cases"])
+        names = {c["error_type"] for c in report["cases"]}
+        for required in (
+            "wrong_dataset_subset_link",
+            "wrong_protocol_text",
+            "split_echoed_in_condition",
+            "metric_unrecognised_score",
+            "section_rows_wrong_split",
+            "section_rows_ignored",
+            "caption_only_percent_as_fraction",
+            "glued_footnote_digit",
+            "val_claimed_as_test",
+            "merged_header_wrong_parent_metric",
+            "wrong_model_grounding",
+            "partial_table_omission",
+            "wrong_span_offsets",
+            "upstream_rows_shifted",
+            "upstream_columns_swapped",
+        ):
+            self.assertIn(required, names)
+
+        # Verify delta-AUROC vocab fix prevents 'AUROC' header confirming 'auroc-difference'.
+        vocab = verify.load_vocab_rules(ROOT)
+        self.assertEqual(verify._resolve_metrics_in_text("AUROC", vocab), {"auroc"})
 
     def test_seeded_swap_columns_with_moved_locator_and_numeric_only_digit_edit(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -145,7 +366,6 @@ class VerifyTests(unittest.TestCase):
             prep = catch_rate.prepare_grounded_fixture(work)
             batch = prep["batch"]
 
-            # Case A: swap source_locator + values across two columns without changing evaluation/system.
             swapped = copy.deepcopy(batch)
             res_list = [r for r in swapped if r["kind"] == "result"]
             pearson_pair = [r for r in res_list if r["attributes"]["metric"] == "pearson-correlation"]
@@ -172,8 +392,8 @@ class VerifyTests(unittest.TestCase):
                 root=prep["store_root"],
                 verdict_dir=work / "v_a",
                 out_dir=work / "o_a",
-                replies_map=catch_rate.confirmed_replies_for_batch(swapped),
-                allow_live_model=False,
+                allow_live_model=True,
+                model_fn=_live_confirm_model_fn(),
             )
             t2_a = next(
                 t for t in sum_a["tables"]
@@ -181,7 +401,6 @@ class VerifyTests(unittest.TestCase):
             )
             self.assertEqual(t2_a["verdict"], "rejected")
 
-            # Case B: edit only numeric_value while leaving printed_value unchanged.
             num_edit = copy.deepcopy(batch)
             r0 = next(r for r in num_edit if r["kind"] == "result")
             r0["attributes"]["numeric_value"] = "0.999"
@@ -194,8 +413,8 @@ class VerifyTests(unittest.TestCase):
                 root=prep["store_root"],
                 verdict_dir=work / "v_b",
                 out_dir=work / "o_b",
-                replies_map=catch_rate.confirmed_replies_for_batch(num_edit),
-                allow_live_model=False,
+                allow_live_model=True,
+                model_fn=_live_confirm_model_fn(),
             )
             t2_b = next(
                 t for t in sum_b["tables"]
@@ -210,22 +429,29 @@ class VerifyTests(unittest.TestCase):
             batch = prep["batch"]
             first_rid = next(r["id"] for r in batch if r["kind"] == "result")
 
-            # Model contradicts one cell while deterministic confirms -> rejected.
-            contradict_replies = catch_rate.confirmed_replies_for_batch(batch)
-            contradict_replies["*"]["outcomes"][0] = {
-                "result_id": first_rid,
-                "verdict": "contradicted",
-                "reason": "model spotted split contradiction",
-                "mismatched_fields": ["split"],
-            }
+            def contradict_first(**kwargs):
+                claims = json.loads(kwargs["user_payload"].split("Promoted claims JSON:\n", 1)[1])
+                outcomes = []
+                for c in claims:
+                    if c["result_id"] == first_rid:
+                        outcomes.append({"result_id": first_rid, "verdict": "contradicted", "reason": "model spotted split contradiction", "mismatched_fields": ["split"]})
+                    else:
+                        outcomes.append({"result_id": c["result_id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []})
+                return {
+                    "outcomes": outcomes,
+                    "model": kwargs["model_id"],
+                    "request_id": "req_contra_first",
+                    "raw_response": {"id": "msg_cf", "content": [{"type": "text", "text": json.dumps({"outcomes": outcomes})}]},
+                }
+
             s_contra = verify.verify_batch(
                 prep["ingest_dir"],
                 prep["promoted_dir"],
                 root=prep["store_root"],
                 verdict_dir=work / "v1",
                 out_dir=work / "o1",
-                replies_map=contradict_replies,
-                allow_live_model=False,
+                allow_live_model=True,
+                model_fn=contradict_first,
             )
             self.assertEqual(
                 next(t for t in s_contra["tables"] if any(o["result_id"] == first_rid for o in t["outcomes"]))["verdict"],
@@ -264,20 +490,19 @@ class VerifyTests(unittest.TestCase):
                 root=no_cache_root,
                 verdict_dir=work / "v3",
                 out_dir=work / "o3",
-                replies_map=catch_rate.confirmed_replies_for_batch(batch),
-                allow_live_model=False,
+                allow_live_model=True,
+                model_fn=_live_confirm_model_fn(),
             )
             self.assertEqual(s_missing["counts"]["cleared"], 0)
             self.assertEqual(next(t for t in s_missing["tables"] if t["promoted_cells"] > 0)["verdict"], "unsure")
 
-    def test_apply_cleared_verdicts_builds_records_change_invocation(self) -> None:
+    def test_apply_cleared_verdicts_requires_live_mode_and_omits_duplicate_date(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             prep = catch_rate.prepare_grounded_fixture(work)
             store_root = prep["store_root"]
             batch = prep["batch"]
 
-            # Put promoted batch records into the temporary store as added records.
             by_kind: dict[str, list[str]] = {}
             for rec in batch:
                 by_kind.setdefault(rec["kind"], []).append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n")
@@ -297,14 +522,21 @@ class VerifyTests(unittest.TestCase):
                 root=store_root,
                 verdict_dir=store_root / verify.VERDICT_STORE_REL,
                 out_dir=work / "verify_out",
-                replies_map=catch_rate.confirmed_replies_for_batch(batch),
                 model_id="claude-haiku-4-5-20251001",
-                allow_live_model=False,
+                allow_live_model=True,
+                model_fn=_live_confirm_model_fn(request_id="req_apply_live"),
                 date_str="2026-12-03",
             )
             self.assertEqual(summary["counts"]["cleared"], 2)
 
-            # Use a tiny Python helper in place of `npm run records --` for fast offline verification of the exact CLI contract.
+            # Verify live verdict metadata records request_id, prompt_sha256, and raw_response.
+            v_file = store_root / next(t["verdict_file"] for t in summary["tables"] if t["verdict"] == "cleared")
+            v_doc = json.loads(v_file.read_text(encoding="utf-8"))
+            self.assertEqual(v_doc["readers"]["model"]["mode"], "live")
+            self.assertEqual(v_doc["readers"]["model"]["request_id"], "req_apply_live")
+            self.assertIsInstance(v_doc["readers"]["model"]["raw_response"], dict)
+            self.assertTrue(v_doc["readers"]["model"]["prompt_sha256"])
+
             captured_path = work / "captured_changes.json"
             shim = work / "records_shim.py"
             shim.write_text(
@@ -344,14 +576,32 @@ class VerifyTests(unittest.TestCase):
                     self.assertIn(verify.VERIFY_REVIEW_METHOD, rev["method"])
                     self.assertIn(verify.VERIFY_REVIEW_AGENT, rev["reviewer"])
                     self.assertEqual(rev["receipt"], captured["args"][1])
+                    self.assertIn("reviewed_at", rev)
+                    self.assertNotIn("date", rev)
 
-    def test_independent_html_and_xlsx_parsing(self) -> None:
+    def test_independent_html_sections_superscripts_and_xlsx_layer_parity(self) -> None:
         html_bytes = (ROOT / "kb/tests/fixtures/ingest_paper/paper.html").read_bytes()
         html_tables, _ = verify.parse_source_document(html_bytes, "text/html")
         self.assertGreaterEqual(len(html_tables), 1)
         self.assertTrue(any("SynthDNA" in t.text_block for t in html_tables))
+        html_layer = verify.compute_independent_text_layer(html_bytes, "text/html")
+        self.assertEqual(html_layer.normaliser, "html-text@1")
 
-        # Minimal valid OOXML workbook with shared strings.
+        # HTML table with body section rows and <sup> footnote tag.
+        html_sec = (
+            "<html><body><table>"
+            "<caption>Table 1: Scores on enhancers</caption>"
+            "<thead><tr><th>Model</th><th>AUROC</th></tr></thead>"
+            "<tbody>"
+            "<tr><td colspan='2'>Validation set</td></tr>"
+            "<tr><td>SynthDNA-Base</td><td>0.912<sup>1</sup></td></tr>"
+            "</tbody></table></body></html>"
+        ).encode("utf-8")
+        sec_tables, _ = verify.parse_source_document(html_sec, "text/html")
+        self.assertEqual(sec_tables[0].rows, [["SynthDNA-Base", "0.912"]])
+        self.assertEqual(sec_tables[0].row_sections, [["Validation set"]])
+
+        # Minimal valid OOXML workbook with shared strings + independent ooxml-sheet-tsv@1 layer check.
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr(
@@ -376,17 +626,23 @@ class VerifyTests(unittest.TestCase):
                 '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>0.88</v></c></row>'
                 '</sheetData></worksheet>',
             )
+        xlsx_bytes = buf.getvalue()
         xlsx_tables, _ = verify.parse_source_document(
-            buf.getvalue(),
+            xlsx_bytes,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
         self.assertEqual(len(xlsx_tables), 1)
         self.assertEqual(xlsx_tables[0].label, "Results")
         self.assertEqual(xlsx_tables[0].column_headers, [["Model"], ["AUROC"]])
         self.assertEqual(xlsx_tables[0].rows, [["DemoModel", "0.88"]])
+        xlsx_layer = verify.compute_independent_text_layer(
+            xlsx_bytes,
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        self.assertEqual(xlsx_layer.normaliser, "ooxml-sheet-tsv@1")
+        self.assertIn("\f# sheet\t1\tResults\tA1:B2\nModel\tAUROC\nDemoModel\t0.88\n", xlsx_layer.text)
 
     def test_live_catch_rate_requires_key(self) -> None:
-        import os
         prev = os.environ.pop("ANTHROPIC_API_KEY", None)
         try:
             with self.assertRaises(RuntimeError):

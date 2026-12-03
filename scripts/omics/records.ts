@@ -371,8 +371,8 @@ export function applyChanges(changesFile: string, inputs: string, review: string
  * the records that link to them and their link targets (`npm run kg -- subset`), not the whole
  * store: that takes minutes and runs once in CI (`npm run kg:shapes`). If any checked record
  * fails, put the store back exactly as it was. */
-function writeCheckedAgainstShapes(ids: () => string[], write: () => void, what: string) {
-  const storeFiles = () => [...recordFiles(), ...provenanceFiles()];
+function writeCheckedAgainstShapes(ids: () => string[], write: () => void, what: string, root = ".") {
+  const storeFiles = () => [...recordFiles(root), ...provenanceFiles(root)];
   const before = new Map(storeFiles().map((file) => [file, fs.readFileSync(file)]));
   const restore = () => {
     for (const file of storeFiles()) if (!before.has(file)) fs.rmSync(file);
@@ -385,7 +385,9 @@ function writeCheckedAgainstShapes(ids: () => string[], write: () => void, what:
     if (!checkedIds.length) return;
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "records-shapes-"));
     fs.writeFileSync(path.join(dir, "ids.txt"), checkedIds.join("\n") + "\n");
-    execFileSync("npm", ["run", "-s", "kg", "--", "subset", path.join(dir, "ids.txt"), dir], { stdio: "inherit" });
+    const subsetArgs = ["run", "-s", "kg", "--", "subset", path.join(dir, "ids.txt"), dir];
+    if (root !== ".") subsetArgs.push("--root", root);
+    execFileSync("npm", subsetArgs, { stdio: "inherit" });
     execFileSync("npm", ["run", "-s", "kg:build", "--", "--shapes-only", "--kg-dir", dir, "--context", path.join(dir, "context.txt")], { stdio: "inherit" });
   } catch (error) {
     restore();
@@ -401,19 +403,23 @@ if (process.argv[1]?.endsWith("records.ts")) {
   const rawArgs = process.argv.slice(2);
   const command = rawArgs[0];
   let root = ".";
+  let forceShapes = false;
   const args: string[] = [];
   for (let at = 1; at < rawArgs.length; at += 1) {
     if (rawArgs[at] === "--root" && at + 1 < rawArgs.length) {
       root = rawArgs[++at];
+    } else if (rawArgs[at] === "--shapes") {
+      forceShapes = true;
     } else {
       args.push(rawArgs[at]);
     }
   }
+  const checkShapes = root === "." || forceShapes;
   const usage = "Usage: npm run records -- check | descriptions [--json] | add <batch.jsonl> <batch-dir> | change <review-path> <batch-dir> <id>... | change <review-path> <batch-dir> --changes <changes.jsonl> | reshard";
   if (command === "check") console.log(`${loadRecords(root).length} records match their provenance.`);
   else if (command === "descriptions") {
     // Every description the check rejects, with counts by kind and rule (issue #88).
-    const problems = descriptionProblems(recordFiles().flatMap((file) => readJsonl(file)) as RecordEntry[]);
+    const problems = descriptionProblems(recordFiles(root).flatMap((file) => readJsonl(file)) as RecordEntry[]);
     if (args.includes("--json")) console.log(JSON.stringify(problems, null, 2));
     else {
       const count = (key: (p: (typeof problems)[number]) => string) =>
@@ -426,11 +432,12 @@ if (process.argv[1]?.endsWith("records.ts")) {
   }
   else if (command === "add" && args.length === 2) {
     let result: AddBatchResult = { added: 0, skipped: 0, addedIds: [] };
-    if (root === ".") {
+    if (checkShapes) {
       writeCheckedAgainstShapes(
         () => result.addedIds,
         () => { result = addBatchDetailed(args[0], args[1], root); },
         "The batch",
+        root,
       );
     } else {
       result = addBatchDetailed(args[0], args[1], root);
@@ -444,11 +451,12 @@ if (process.argv[1]?.endsWith("records.ts")) {
   else if (command === "change" && args[2] === "--changes" && args.length === 4) {
     // A changes file (rdf-kg-mcp draft_export): the store is edited here, not in place beforehand.
     let changed: string[] = [];
-    if (root === ".") {
+    if (checkShapes) {
       writeCheckedAgainstShapes(
         () => changeIds(args[3]),
         () => { changed = applyChanges(args[3], args[1], args[0], root); },
         "The changed records",
+        root,
       );
     } else {
       changed = applyChanges(args[3], args[1], args[0], root);
@@ -456,11 +464,12 @@ if (process.argv[1]?.endsWith("records.ts")) {
     console.log(`Recorded changes to ${changed.length} records from ${args[3]}.`);
   }
   else if (command === "change" && args.length >= 3 && !args.includes("--changes")) {
-    if (root === ".") {
+    if (checkShapes) {
       writeCheckedAgainstShapes(
         () => args.slice(2),
         () => recordChanges(args.slice(2), args[1], args[0], root),
         "The changed records",
+        root,
       );
     } else {
       recordChanges(args.slice(2), args[1], args[0], root);

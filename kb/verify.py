@@ -13,6 +13,7 @@ only through `npm run records -- change`.
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
 import datetime as dt
 import gzip
@@ -35,16 +36,18 @@ from pathlib import Path
 from typing import Any, Callable
 
 
-VERIFIER_VERSION = "kb/verify.py@1"
+VERIFIER_VERSION = "kb/verify.py@2"
 VERDICT_VERSION_DIR = "v1"
 VERDICT_STORE_REL = Path("data/omics/reviews/table-verdicts")
-DETERMINISTIC_READER_ID = "deterministic:independent-source-and-text-layer@1"
+DETERMINISTIC_READER_ID = "deterministic:independent-source-and-text-layer@2"
 PROMPT_REL_PATH = Path("prompts/verify/table.v1.md")
 DEFAULT_MODEL = os.environ.get("REWIRE_VERIFY_MODEL") or os.environ.get("ANTHROPIC_MODEL") or "claude-haiku-4-5-20251001"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 PROMOTED_BY_VALUE = "kb/promote.py"
 VERIFY_REVIEW_METHOD = "two-reader-table-verification"
 VERIFY_REVIEW_AGENT = "rewire-table-verifier"
+PARENT_RELATIONS = ("configuration_of", "variant_of", "alias_of", "family")
+ROOT_SYSTEM_KINDS = {"model", "method", "pipeline", "service"}
 
 SHA256_RE = re.compile(r"^[a-f0-9]{64}$")
 RECORD_ID_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -62,6 +65,14 @@ class TableCell:
 
 
 @dataclass
+class TextLayerInfo:
+    normaliser: str
+    text: str
+    raw_bytes: bytes
+    sha256: str
+
+
+@dataclass
 class ParsedTable:
     table_index: int
     label: str
@@ -72,6 +83,7 @@ class ParsedTable:
     footnotes: list[str]
     source_format: str
     text_block: str
+    row_sections: list[list[str]] = field(default_factory=list)
 
 
 @dataclass
@@ -108,7 +120,20 @@ class ClaimSpec:
     span_layer_sha256: str
     span_start: int | None
     span_end: int | None
-    pipeline_condition: str
+    span_byte_start: int | None = None
+    span_byte_end: int | None = None
+    eval_id: str = ""
+    protocol_id: str = ""
+    protocol_name: str = ""
+    protocol_text: str = ""
+    protocol_source_ids: list[str] = field(default_factory=list)
+    protocol_table_meta: dict[str, Any] = field(default_factory=dict)
+    protocol_locator: str = ""
+    dataset_subset_id: str = ""
+    dataset_subset_name: str = ""
+    dataset_subset_source_ids: list[str] = field(default_factory=list)
+    dataset_subset_locator: str = ""
+    parent_model: dict[str, Any] | None = None
 
 
 def _canonical_json(obj: Any) -> str:
@@ -128,9 +153,13 @@ def _norm_ws(text: str) -> str:
 
 
 def _norm_key(text: str) -> str:
-    cleaned = _norm_ws(text).lower()
+    cleaned = _norm_ws(text)
+    cleaned = cleaned.replace("\u0394", " delta ").replace("\u03b4", " delta ")
+    if "|" in cleaned:
+        cleaned = re.sub(r"\|([^|]+)\|", r" abs \1 ", cleaned)
+    cleaned = cleaned.lower()
     cleaned = re.sub(r"[\u2010-\u2015]", "-", cleaned)
-    cleaned = re.sub(r"\s*\((?:ours|our model|proposed)\)\s*", " ", cleaned)
+    cleaned = re.sub(r"\s*\((?:ours|our model|proposed|baseline|reference)\)\s*", " ", cleaned)
     cleaned = re.sub(r"[*†‡§¶]+$", "", cleaned)
     cleaned = re.sub(r"[^a-z0-9.%+-]+", " ", cleaned)
     return _norm_ws(cleaned)
@@ -284,17 +313,507 @@ def resolve_archive_object(root: Path, sha256_key: str, origin_url: str = "") ->
     return None
 
 
+_LAYER_NAMED_ENTITIES: dict[str, str] = {
+    "amp": "&",
+    "lt": "<",
+    "gt": ">",
+    "quot": '"',
+    "apos": "'",
+    "nbsp": " ",
+    "ensp": " ",
+    "emsp": " ",
+    "thinsp": " ",
+    "shy": "",
+    "mdash": "\u2014",
+    "ndash": "\u2013",
+    "minus": "\u2212",
+    "hellip": "\u2026",
+    "lsquo": "\u2018",
+    "rsquo": "\u2019",
+    "ldquo": "\u201c",
+    "rdquo": "\u201d",
+    "sbquo": "\u201a",
+    "bdquo": "\u201e",
+    "dagger": "\u2020",
+    "Dagger": "\u2021",
+    "bull": "\u2022",
+    "middot": "\u00b7",
+    "deg": "\u00b0",
+    "plusmn": "\u00b1",
+    "times": "\u00d7",
+    "divide": "\u00f7",
+    "frac12": "\u00bd",
+    "micro": "\u00b5",
+    "copy": "\u00a9",
+    "reg": "\u00ae",
+    "trade": "\u2122",
+    "sect": "\u00a7",
+    "para": "\u00b6",
+    "prime": "\u2032",
+    "Prime": "\u2033",
+    "le": "\u2264",
+    "ge": "\u2265",
+    "ne": "\u2260",
+    "asymp": "\u2248",
+    "equiv": "\u2261",
+    "sim": "\u223c",
+    "prop": "\u221d",
+    "infin": "\u221e",
+    "sum": "\u2211",
+    "prod": "\u220f",
+    "radic": "\u221a",
+    "int": "\u222b",
+    "part": "\u2202",
+    "nabla": "\u2207",
+    "isin": "\u2208",
+    "notin": "\u2209",
+    "cap": "\u2229",
+    "cup": "\u222a",
+    "alpha": "\u03b1",
+    "beta": "\u03b2",
+    "gamma": "\u03b3",
+    "delta": "\u03b4",
+    "epsilon": "\u03b5",
+    "zeta": "\u03b6",
+    "eta": "\u03b7",
+    "theta": "\u03b8",
+    "kappa": "\u03ba",
+    "lambda": "\u03bb",
+    "mu": "\u03bc",
+    "nu": "\u03bd",
+    "xi": "\u03be",
+    "pi": "\u03c0",
+    "rho": "\u03c1",
+    "sigma": "\u03c3",
+    "tau": "\u03c4",
+    "phi": "\u03c6",
+    "chi": "\u03c7",
+    "psi": "\u03c8",
+    "omega": "\u03c9",
+    "Alpha": "\u0391",
+    "Beta": "\u0392",
+    "Gamma": "\u0393",
+    "Delta": "\u0394",
+    "Theta": "\u0398",
+    "Lambda": "\u039b",
+    "Pi": "\u03a0",
+    "Sigma": "\u03a3",
+    "Phi": "\u03a6",
+    "Psi": "\u03a8",
+    "Omega": "\u03a9",
+    "larr": "\u2190",
+    "rarr": "\u2192",
+    "harr": "\u2194",
+    "uarr": "\u2191",
+    "darr": "\u2193",
+    "aacute": "\u00e1",
+    "eacute": "\u00e9",
+    "iacute": "\u00ed",
+    "oacute": "\u00f3",
+    "uacute": "\u00fa",
+    "agrave": "\u00e0",
+    "egrave": "\u00e8",
+    "auml": "\u00e4",
+    "ouml": "\u00f6",
+    "uuml": "\u00fc",
+    "szlig": "\u00df",
+    "ccedil": "\u00e7",
+    "ntilde": "\u00f1",
+    "oslash": "\u00f8",
+    "aring": "\u00e5",
+    "ae": "\u00e6",
+}
+_ENTITY_RE = re.compile(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]{1,31});")
+_TAG_NAME_RE = re.compile(r"^/?\s*([A-Za-z_][\w.:-]*)")
+_JS_BLANK_RE = re.compile(r"[^\S\n]")
+
+_XML_SKIP = {"processing-meta", "inline-graphic"}
+_XML_SECTIONS = {
+    "abstract", "ack", "app", "app-group", "article-meta", "back", "body",
+    "boxed-text", "fig", "fn-group", "front", "glossary", "notes", "ref-list",
+    "sec", "supplementary-material", "table-wrap", "trans-abstract",
+}
+_XML_INLINE = {
+    "abbrev", "bold", "chem-struct", "email", "ext-link", "inline-formula",
+    "inline-supplementary-material", "italic", "milestone-end", "milestone-start",
+    "monospace", "named-content", "overline", "private-char", "roman", "sans-serif",
+    "sc", "strike", "styled-content", "sub", "sup", "target", "tex-math",
+    "underline", "uri", "x", "xref",
+}
+_XML_CELLS = {"td", "th", "entry"}
+
+_HTML_SKIP = {
+    "script", "style", "noscript", "template", "svg", "canvas", "iframe",
+    "nav", "header", "footer", "aside", "dialog",
+}
+_HTML_SECTIONS = {
+    "article", "blockquote", "details", "figure", "h1", "h2", "h3", "h4",
+    "h5", "h6", "hr", "main", "ol", "p", "pre", "section", "table", "ul",
+}
+_HTML_LINES = {"br", "caption", "dd", "div", "dt", "figcaption", "li", "option", "summary", "tr"}
+_HTML_CELLS = {"td", "th"}
+
+
+def _decode_layer_entities(text: str) -> str:
+    if "&" not in text:
+        return text
+
+    def repl(m: re.Match[str]) -> str:
+        body = m.group(1)
+        if body.startswith("#"):
+            base = 16 if len(body) > 1 and body[1] in {"x", "X"} else 10
+            num_str = body[2:] if base == 16 else body[1:]
+            try:
+                cp = int(num_str, base)
+            except ValueError:
+                return m.group(0)
+            if cp <= 0 or cp > 0x10FFFF or (0xD800 <= cp <= 0xDFFF):
+                return m.group(0)
+            return chr(cp)
+        return _LAYER_NAMED_ENTITIES.get(body, m.group(0))
+
+    return _ENTITY_RE.sub(repl, text)
+
+
+def _decode_source_bytes(raw_bytes: bytes) -> str:
+    if raw_bytes.startswith(b"\xef\xbb\xbf"):
+        return raw_bytes[3:].decode("utf-8", errors="replace")
+    if raw_bytes.startswith(b"\xff\xfe"):
+        return raw_bytes[2:].decode("utf-16-le", errors="replace")
+    if raw_bytes.startswith(b"\xfe\xff"):
+        return raw_bytes[2:].decode("utf-16-be", errors="replace")
+    if b"\x00" not in raw_bytes:
+        try:
+            return raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            return raw_bytes.decode("latin-1", errors="replace")
+    return raw_bytes.decode("utf-8", errors="replace")
+
+
+def _tag_end(text: str, from_idx: int) -> int:
+    quote = ""
+    for i in range(from_idx, len(text)):
+        ch = text[i]
+        if quote:
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in {"'", '"'}:
+            quote = ch
+        elif ch == ">":
+            return i
+    return -1
+
+
+def _scan_markup_layer(text: str, skip: set[str], boundary_fn: Callable[[str], int]) -> str:
+    parts: list[str] = []
+    pending = 0
+    skipping: str | None = None
+    skip_depth = 0
+
+    def emit(value: str) -> None:
+        nonlocal pending
+        if not value:
+            return
+        if pending:
+            parts.append("\n\n" if pending == 3 else ("\n" if pending == 2 else " "))
+            pending = 0
+        parts.append(value)
+
+    def add_boundary(strength: int) -> None:
+        nonlocal pending
+        if strength > pending:
+            pending = strength
+
+    idx = 0
+    n = len(text)
+    while idx < n:
+        open_idx = text.find("<", idx)
+        if open_idx < 0:
+            if not skipping:
+                emit(_decode_layer_entities(text[idx:]))
+            break
+        if open_idx > idx and not skipping:
+            emit(_decode_layer_entities(text[idx:open_idx]))
+
+        if text.startswith("<!--", open_idx):
+            end = text.find("-->", open_idx + 4)
+            idx = n if end < 0 else end + 3
+            continue
+        if text.startswith("<![CDATA[", open_idx):
+            end = text.find("]]>", open_idx + 9)
+            if not skipping:
+                emit(text[open_idx + 9 : (n if end < 0 else end)])
+            idx = n if end < 0 else end + 3
+            continue
+        if text.startswith("<!", open_idx):
+            depth = 0
+            end = -1
+            for at in range(open_idx + 2, n):
+                ch = text[at]
+                if ch == "[":
+                    depth += 1
+                elif ch == "]":
+                    depth -= 1
+                elif ch == ">" and depth <= 0:
+                    end = at
+                    break
+            idx = n if end < 0 else end + 1
+            continue
+        if text.startswith("<?", open_idx):
+            end = text.find("?>", open_idx + 2)
+            idx = n if end < 0 else end + 2
+            continue
+
+        end = _tag_end(text, open_idx + 1)
+        if end < 0:
+            if not skipping:
+                emit(_decode_layer_entities(text[open_idx:]))
+            break
+        body = text[open_idx + 1 : end]
+        closing = body.startswith("/")
+        self_closing = body.endswith("/")
+        m = _TAG_NAME_RE.match(body)
+        idx = end + 1
+        if not m:
+            continue
+        name = m.group(1).lower()
+
+        if skipping:
+            if name != skipping:
+                continue
+            if closing:
+                skip_depth -= 1
+                if skip_depth <= 0:
+                    skipping = None
+                    add_boundary(2)
+            elif not self_closing:
+                skip_depth += 1
+            continue
+        if not closing and name in skip:
+            if not self_closing:
+                skipping = name
+                skip_depth = 1
+            add_boundary(2)
+            continue
+        add_boundary(boundary_fn(name))
+
+    return _tidy_layer_text("".join(parts))
+
+
+def _tidy_layer_text(raw: str) -> str:
+    pieces: list[str] = []
+    held = 0
+    wrote = False
+    for line in raw.split("\n"):
+        cleaned = _JS_BLANK_RE.sub(" ", line)
+        collapsed = re.sub(r" +", " ", cleaned).strip()
+        if not collapsed:
+            if wrote:
+                held = 1
+        else:
+            if wrote:
+                pieces.append("\n" * (1 + held))
+            held = 0
+            pieces.append(collapsed)
+            wrote = True
+    if wrote:
+        pieces.append("\n")
+    return "".join(pieces)
+
+
+def _escape_tsv_cell(value: str) -> str:
+    out: list[str] = []
+    for ch in value:
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\f":
+            out.append("\\f")
+        elif code < 0x20 or code == 0x7F:
+            out.append(f"\\x{code:02x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _column_label_a1(column: int) -> str:
+    label = ""
+    rest = column
+    while rest > 0:
+        rem = (rest - 1) % 26
+        label = chr(65 + rem) + label
+        rest = (rest - rem - 1) // 26
+    return label
+
+
+def _col_num_a1(label: str) -> int:
+    val = 0
+    for ch in label:
+        val = val * 26 + (ord(ch) - 64)
+    return val
+
+
+def _ooxml_sheet_layer_text(raw_bytes: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        shared_strings: list[str] = []
+        if "xl/sharedStrings.xml" in zf.namelist():
+            ss_root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+            for si in ss_root.iter():
+                if _local_tag(si.tag) == "si":
+                    parts: list[str] = []
+                    def _collect_si(node: ET.Element, in_rph: bool) -> None:
+                        loc = _local_tag(node.tag)
+                        if loc == "rPh":
+                            return
+                        if loc == "t" and node.text and not in_rph:
+                            parts.append(node.text)
+                        for ch_el in node:
+                            _collect_si(ch_el, in_rph or loc == "rPh")
+                            if loc == "t" and ch_el.tail and not in_rph:
+                                parts.append(ch_el.tail)
+                    _collect_si(si, False)
+                    shared_strings.append("".join(parts))
+
+        rels: dict[str, str] = {}
+        if "xl/_rels/workbook.xml.rels" in zf.namelist():
+            r_root = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            for el in r_root.iter():
+                if _local_tag(el.tag).lower() == "relationship":
+                    rid = el.attrib.get("Id", "")
+                    tgt = el.attrib.get("Target", "")
+                    if rid and tgt:
+                        rels[rid] = tgt
+
+        wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+        sheet_defs: list[tuple[str, str]] = []
+        idx = 0
+        for el in wb_root.iter():
+            if _local_tag(el.tag) != "sheet":
+                continue
+            idx += 1
+            sname = el.attrib.get("name", f"sheet{idx}")
+            rel_id = ""
+            for ak, av in el.attrib.items():
+                if ak == "id" or ak.endswith("}id"):
+                    rel_id = av
+                    break
+            tgt = rels.get(rel_id)
+            spath = (tgt[1:] if tgt.startswith("/") else f"xl/{tgt}") if tgt else f"xl/worksheets/sheet{idx}.xml"
+            sheet_defs.append((sname, spath))
+
+        blocks: list[str] = []
+        for s_idx, (sname, spath) in enumerate(sheet_defs, 1):
+            if spath not in zf.namelist():
+                blocks.append(f"\f# sheet\t{s_idx}\t{_escape_tsv_cell(sname)}\tempty\n")
+                continue
+            s_root = ET.fromstring(zf.read(spath))
+            by_row: dict[int, dict[int, str]] = {}
+            last_row = 0
+            last_col = 0
+            cur_r = 0
+            for row_el in s_root.iter():
+                if _local_tag(row_el.tag) != "row":
+                    continue
+                r_attr = row_el.attrib.get("r", "")
+                cur_r = int(r_attr) if r_attr.isdigit() and int(r_attr) > 0 else cur_r + 1
+                cur_c = 0
+                for c_el in row_el:
+                    if _local_tag(c_el.tag) != "c":
+                        continue
+                    ref = c_el.attrib.get("r", "").strip().upper()
+                    m_ref = re.match(r"^\$?([A-Z]{1,7})\$?([0-9]{1,7})$", ref)
+                    if m_ref:
+                        cur_r = int(m_ref.group(2))
+                        cur_c = _col_num_a1(m_ref.group(1))
+                    else:
+                        cur_c += 1
+                    ctype = c_el.attrib.get("t", "")
+                    val = ""
+                    for ch_el in c_el:
+                        loc = _local_tag(ch_el.tag)
+                        if loc == "v":
+                            raw_v = ch_el.text or ""
+                            if ctype == "s" and raw_v.isdigit() and int(raw_v) < len(shared_strings):
+                                val = shared_strings[int(raw_v)]
+                            else:
+                                val = raw_v
+                        elif loc == "is":
+                            val = "".join(t.text or "" for t in ch_el.iter() if _local_tag(t.tag) == "t")
+                    if val != "":
+                        by_row.setdefault(cur_r, {})[cur_c] = val
+                        last_row = max(last_row, cur_r)
+                        last_col = max(last_col, cur_c)
+            rng = "empty" if last_row == 0 else f"A1:{_column_label_a1(last_col)}{last_row}"
+            blocks.append(f"\f# sheet\t{s_idx}\t{_escape_tsv_cell(sname)}\t{rng}\n")
+            for rnum in range(1, last_row + 1):
+                rdict = by_row.get(rnum)
+                if not rdict:
+                    blocks.append("\n")
+                    continue
+                width = max(rdict.keys())
+                fields = [_escape_tsv_cell(rdict.get(cnum, "")) for cnum in range(1, width + 1)]
+                blocks.append("\t".join(fields) + "\n")
+        return "".join(blocks)
+
+
+def compute_independent_text_layer(raw_bytes: bytes, media_type: str) -> TextLayerInfo:
+    """Compute canonical text layer text and SHA-256 independently of kb/extract.py."""
+    mt = (media_type or "").lower()
+    if "spreadsheetml" in mt or "excel" in mt or raw_bytes[:2] == b"PK":
+        text = _ooxml_sheet_layer_text(raw_bytes)
+        raw_utf8 = text.encode("utf-8")
+        return TextLayerInfo("ooxml-sheet-tsv@1", text, raw_utf8, _sha256_bytes(raw_utf8))
+    if "xml" in mt or raw_bytes.lstrip().startswith(b"<article") or raw_bytes.lstrip().startswith(b"<?xml"):
+        decoded = _decode_source_bytes(raw_bytes)
+        text = _scan_markup_layer(
+            decoded,
+            _XML_SKIP,
+            lambda n: 3 if n in _XML_SECTIONS else (0 if (n in _XML_INLINE or n.startswith(("mml:", "m:"))) else (1 if n in _XML_CELLS else 2)),
+        )
+        raw_utf8 = text.encode("utf-8")
+        return TextLayerInfo("europepmc-fulltext-xml@1", text, raw_utf8, _sha256_bytes(raw_utf8))
+    if "html" in mt:
+        decoded = _decode_source_bytes(raw_bytes)
+        text = _scan_markup_layer(
+            decoded,
+            _HTML_SKIP,
+            lambda n: 3 if n in _HTML_SECTIONS else (2 if n in _HTML_LINES else (1 if n in _HTML_CELLS else 0)),
+        )
+        raw_utf8 = text.encode("utf-8")
+        return TextLayerInfo("html-text@1", text, raw_utf8, _sha256_bytes(raw_utf8))
+    text = _decode_source_bytes(raw_bytes)
+    raw_utf8 = text.encode("utf-8")
+    return TextLayerInfo("text-utf8@1", text, raw_utf8, _sha256_bytes(raw_utf8))
+
+
 def _local_tag(tag: str) -> str:
     return tag.split("}", 1)[-1] if "}" in tag else tag
 
 
-def _xml_inline_text(elem: ET.Element) -> str:
+def _safe_span(raw_val: str | None) -> int:
+    try:
+        return max(1, int(raw_val or "1"))
+    except ValueError:
+        return 1
+
+
+def _xml_inline_text(elem: ET.Element, *, strip_sup_xref: bool = False) -> str:
     """Collect visible text in an XML element independently of kb/extract.py."""
     parts: list[str] = []
     block_tags = {"p", "break", "br", "tr", "div", "li"}
+    stripped_tags = {"sup", "xref", "fn"} if strip_sup_xref else set()
 
     def walk(node: ET.Element) -> None:
         tag = _local_tag(node.tag).lower()
+        if tag in stripped_tags:
+            return
         if tag in {"break", "br"}:
             parts.append(" ")
         if node.text:
@@ -310,30 +829,66 @@ def _xml_inline_text(elem: ET.Element) -> str:
     return _norm_ws("".join(parts))
 
 
-def _expand_tr_rows(tr_elems: list[ET.Element], cell_text_fn: Callable[[ET.Element], str]) -> list[list[str]]:
-    """Build a dense 2D string grid honoring rowspan and colspan."""
-    grid: list[list[str]] = []
-    occupied: dict[tuple[int, int], str] = {}
-    max_cols = 0
+def _is_pure_numeric_text(text: str) -> bool:
+    t = _norm_ws(text).rstrip("%")
+    return bool(t and re.fullmatch(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?", t))
 
-    for r_idx, tr in enumerate(tr_elems):
+
+def _is_section_cell_list(cells: list[tuple[str, int]], table_width: int) -> str | None:
+    if table_width < 2 or not cells:
+        return None
+    if len(cells) == 1 and cells[0][1] >= 2:
+        txt = _norm_ws(cells[0][0])
+        if txt and txt not in {"-", "--", "---", "n/a", "na"} and not _is_pure_numeric_text(txt):
+            return txt
+    non_empty = [(idx, _norm_ws(txt)) for idx, (txt, _) in enumerate(cells) if _norm_ws(txt)]
+    if len(non_empty) == 1 and non_empty[0][0] == 0 and len(cells) >= 2:
+        txt = non_empty[0][1]
+        if txt not in {"-", "--", "---", "n/a", "na"} and not _is_pure_numeric_text(txt):
+            return txt
+    return None
+
+
+def _expand_tr_rows(
+    tr_elems: list[ET.Element],
+    cell_text_fn: Callable[[ET.Element], str],
+    *,
+    detect_sections: bool = False,
+    table_width_hint: int = 0,
+) -> tuple[list[list[str]], list[list[str]]]:
+    """Build a dense 2D string grid honoring rowspan, colspan, and body section rows."""
+    grid: list[list[str]] = []
+    sections: list[list[str]] = []
+    occupied: dict[tuple[int, int], str] = {}
+    max_cols = table_width_hint
+    current_section: list[str] = []
+
+    raw_row_widths = [
+        sum(_safe_span(c.attrib.get("colspan")) for c in tr if _local_tag(c.tag).lower() in {"th", "td"})
+        for tr in tr_elems
+    ]
+    if raw_row_widths:
+        max_cols = max(max_cols, max(raw_row_widths))
+
+    r_idx = 0
+    for tr in tr_elems:
+        cells = [c for c in tr if _local_tag(c.tag).lower() in {"th", "td"}]
+        if detect_sections and cells and not any(r == r_idx for r, _ in occupied):
+            sec_probe = [(cell_text_fn(c), _safe_span(c.attrib.get("colspan"))) for c in cells]
+            sec_title = _is_section_cell_list(sec_probe, max_cols)
+            if sec_title:
+                current_section = [sec_title]
+                continue
+
         row_cells: dict[int, str] = {}
         c_idx = 0
-        for cell in tr:
-            if _local_tag(cell.tag).lower() not in {"th", "td"}:
-                continue
+        for cell in cells:
             while (r_idx, c_idx) in occupied:
                 row_cells[c_idx] = occupied[(r_idx, c_idx)]
                 c_idx += 1
             text = cell_text_fn(cell)
-            try:
-                rowspan = max(1, int(cell.attrib.get("rowspan") or "1"))
-            except ValueError:
-                rowspan = 1
-            try:
-                colspan = max(1, int(cell.attrib.get("colspan") or "1"))
-            except ValueError:
-                colspan = 1
+            rowspan = _safe_span(cell.attrib.get("rowspan"))
+            colspan = _safe_span(cell.attrib.get("colspan"))
             for dc in range(colspan):
                 row_cells[c_idx + dc] = text
                 for dr in range(1, rowspan):
@@ -345,11 +900,13 @@ def _expand_tr_rows(tr_elems: list[ET.Element], cell_text_fn: Callable[[ET.Eleme
             c_idx += 1
             max_cols = max(max_cols, c_idx)
         grid.append([row_cells.get(col, "") for col in range(max_cols)])
+        sections.append(list(current_section))
+        r_idx += 1
 
     for row in grid:
         if len(row) < max_cols:
             row.extend([""] * (max_cols - len(row)))
-    return grid
+    return grid, sections
 
 
 def _build_column_headers(all_rows: list[list[str]], header_count: int) -> list[list[str]]:
@@ -368,14 +925,26 @@ def _build_column_headers(all_rows: list[list[str]], header_count: int) -> list[
     return headers
 
 
-def _format_table_text(label: str, caption: str, col_headers: list[list[str]], body_rows: list[list[str]], footnotes: list[str]) -> str:
+def _format_table_text(
+    label: str,
+    caption: str,
+    col_headers: list[list[str]],
+    body_rows: list[list[str]],
+    footnotes: list[str],
+    row_sections: list[list[str]] | None = None,
+) -> str:
     lines: list[str] = []
     head_line = " - ".join(p for p in (label, caption) if p)
     if head_line:
         lines.append(head_line)
     if col_headers:
         lines.append("Columns: " + " | ".join(" / ".join(h) if h else f"col_{i}" for i, h in enumerate(col_headers)))
-    for r in body_rows:
+    prev_sec: list[str] = []
+    for idx, r in enumerate(body_rows):
+        sec = row_sections[idx] if row_sections and idx < len(row_sections) else []
+        if sec and sec != prev_sec:
+            lines.append("[Section: " + " / ".join(sec) + "]")
+            prev_sec = list(sec)
         lines.append(" | ".join(r))
     if footnotes:
         lines.append("Footnotes: " + " ; ".join(footnotes))
@@ -408,17 +977,24 @@ def _parse_jats_xml_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
 
         thead_trs: list[ET.Element] = []
         tbody_trs: list[ET.Element] = []
+        tfoot_trs: list[ET.Element] = []
         for child in tbl:
             ctag = _local_tag(child.tag).lower()
             if ctag == "thead":
                 thead_trs.extend(tr for tr in child if _local_tag(tr.tag).lower() == "tr")
             elif ctag == "tbody":
                 tbody_trs.extend(tr for tr in child if _local_tag(tr.tag).lower() == "tr")
+            elif ctag == "tfoot":
+                tfoot_trs.extend(tr for tr in child if _local_tag(tr.tag).lower() == "tr")
             elif ctag == "tr":
                 tbody_trs.append(child)
 
+        for ftr in tfoot_trs:
+            ft_text = _xml_inline_text(ftr)
+            if ft_text:
+                footnotes.append(ft_text)
+
         if not thead_trs and tbody_trs:
-            # Promote leading rows whose cells are all <th>.
             while tbody_trs:
                 cells = [c for c in tbody_trs[0] if _local_tag(c.tag).lower() in {"th", "td"}]
                 if cells and all(_local_tag(c.tag).lower() == "th" for c in cells):
@@ -426,10 +1002,26 @@ def _parse_jats_xml_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
                 else:
                     break
 
-        combined = _expand_tr_rows(thead_trs + tbody_trs, _xml_inline_text)
-        header_count = len(thead_trs) if thead_trs else (1 if combined else 0)
-        col_headers = _build_column_headers(combined, header_count)
-        body_rows = combined[header_count:] if combined else []
+        if not thead_trs and tbody_trs:
+            thead_trs.append(tbody_trs.pop(0))
+
+        head_grid, _ = _expand_tr_rows(thead_trs, lambda el: _xml_inline_text(el, strip_sup_xref=False), detect_sections=False)
+        head_width = len(head_grid[0]) if head_grid else 0
+        body_rows, row_sections = _expand_tr_rows(
+            tbody_trs,
+            lambda el: _xml_inline_text(el, strip_sup_xref=True),
+            detect_sections=True,
+            table_width_hint=head_width,
+        )
+        width = max(head_width, max((len(r) for r in body_rows), default=0))
+        if width:
+            for r in head_grid:
+                r.extend([""] * (width - len(r)))
+            for r in body_rows:
+                r.extend([""] * (width - len(r)))
+
+        header_count = len(head_grid)
+        col_headers = _build_column_headers(head_grid, header_count)
         idx = len(tables)
         if not label:
             label = f"Table {idx + 1}"
@@ -442,7 +1034,8 @@ def _parse_jats_xml_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
             rows=body_rows,
             footnotes=footnotes,
             source_format="jats_xml",
-            text_block=_format_table_text(label, caption, col_headers, body_rows, footnotes),
+            text_block=_format_table_text(label, caption, col_headers, body_rows, footnotes, row_sections),
+            row_sections=row_sections,
         ))
 
     return tables, full_text
@@ -450,10 +1043,12 @@ def _parse_jats_xml_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
 
 class _HtmlTableParser(html.parser.HTMLParser):
     IGNORED = {"script", "style", "nav", "aside", "footer", "header", "svg", "template", "iframe", "noscript", "canvas", "dialog"}
+    STRIP_IN_CELL = {"sup", "xref", "fn"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.ignore_depth = 0
+        self.strip_depth = 0
         self.text_tokens: list[str] = []
         self.tables: list[dict[str, Any]] = []
         self.cur_table: dict[str, Any] | None = None
@@ -481,10 +1076,10 @@ class _HtmlTableParser(html.parser.HTMLParser):
         if t == "table" and self.cur_table is None:
             preceding = ""
             for cand in reversed(self.recent_paragraphs[-3:]):
-                if re.match(r"^(?:Supplementary |Extended Data )?Table\s+", cand, re.IGNORECASE):
+                if re.match(r"^(?:Supplementary |Extended Data |Appendix )?Table\s+", cand, re.IGNORECASE):
                     preceding = cand
                     break
-            self.cur_table = {"caption": "", "preceding": preceding, "thead": [], "tbody": []}
+            self.cur_table = {"caption": "", "preceding": preceding, "thead": [], "tbody": [], "tfoot": []}
             self.section = "body"
         elif self.cur_table is not None:
             if t == "caption":
@@ -494,18 +1089,26 @@ class _HtmlTableParser(html.parser.HTMLParser):
                 self.section = "head"
             elif t == "tbody":
                 self.section = "body"
+            elif t == "tfoot":
+                self.section = "foot"
             elif t == "tr":
                 self.in_row = True
                 self.cur_row = []
             elif t in {"th", "td"} and self.in_row:
+                self.strip_depth = 0
                 self.cur_cell = {
                     "tag": t,
                     "rowspan": attr_map.get("rowspan", "1"),
                     "colspan": attr_map.get("colspan", "1"),
                     "parts": [],
+                    "clean_parts": [],
                 }
+            elif t in self.STRIP_IN_CELL and self.cur_cell is not None:
+                self.strip_depth += 1
             elif t == "br" and self.cur_cell is not None:
                 self.cur_cell["parts"].append(" ")
+                if not self.strip_depth:
+                    self.cur_cell["clean_parts"].append(" ")
 
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
@@ -525,19 +1128,26 @@ class _HtmlTableParser(html.parser.HTMLParser):
         if t == "caption":
             self.cur_table["caption"] = _norm_ws("".join(self.caption_parts))
             self.in_caption = False
+        elif t in self.STRIP_IN_CELL and self.cur_cell is not None:
+            self.strip_depth = max(0, self.strip_depth - 1)
         elif t in {"th", "td"} and self.cur_cell is not None:
-            self.cur_cell["text"] = _norm_ws("".join(self.cur_cell["parts"]))
+            self.strip_depth = 0
+            self.cur_cell["raw_text"] = _norm_ws("".join(self.cur_cell["parts"]))
+            self.cur_cell["clean_text"] = _norm_ws("".join(self.cur_cell["clean_parts"]))
+            self.cur_cell["text"] = self.cur_cell["raw_text"] if (self.section == "head" or t == "th") else self.cur_cell["clean_text"]
             self.cur_row.append(self.cur_cell)
             self.cur_cell = None
         elif t == "tr" and self.in_row:
             if self.cur_row:
                 if self.section == "head":
                     self.cur_table["thead"].append(self.cur_row)
+                elif self.section == "foot":
+                    self.cur_table["tfoot"].append(self.cur_row)
                 else:
                     self.cur_table["tbody"].append(self.cur_row)
             self.in_row = False
             self.cur_row = []
-        elif t in {"thead", "tbody"}:
+        elif t in {"thead", "tbody", "tfoot"}:
             self.section = "body"
         elif t == "table":
             self.tables.append(self.cur_table)
@@ -553,28 +1163,43 @@ class _HtmlTableParser(html.parser.HTMLParser):
             self.caption_parts.append(data)
         if self.cur_cell is not None:
             self.cur_cell["parts"].append(data)
+            if not self.strip_depth:
+                self.cur_cell["clean_parts"].append(data)
 
 
-def _expand_dict_rows(rows: list[list[dict[str, Any]]]) -> list[list[str]]:
+def _expand_dict_rows(
+    rows: list[list[dict[str, Any]]],
+    *,
+    detect_sections: bool = False,
+    use_clean: bool = False,
+    table_width_hint: int = 0,
+) -> tuple[list[list[str]], list[list[str]]]:
     grid: list[list[str]] = []
+    sections: list[list[str]] = []
     occupied: dict[tuple[int, int], str] = {}
-    max_cols = 0
-    for r_idx, row in enumerate(rows):
+    max_cols = max(
+        [table_width_hint] + [sum(_safe_span(c.get("colspan")) for c in row) for row in rows],
+        default=table_width_hint,
+    )
+    current_section: list[str] = []
+    r_idx = 0
+    for row in rows:
+        key = "clean_text" if use_clean else "text"
+        if detect_sections and row and not any(r == r_idx for r, _ in occupied):
+            sec_probe = [(str(c.get("clean_text", c.get("text", ""))), _safe_span(c.get("colspan"))) for c in row]
+            sec_title = _is_section_cell_list(sec_probe, max_cols)
+            if sec_title:
+                current_section = [sec_title]
+                continue
         row_cells: dict[int, str] = {}
         c_idx = 0
         for cell in row:
             while (r_idx, c_idx) in occupied:
                 row_cells[c_idx] = occupied[(r_idx, c_idx)]
                 c_idx += 1
-            text = cell["text"]
-            try:
-                rowspan = max(1, int(cell.get("rowspan") or "1"))
-            except ValueError:
-                rowspan = 1
-            try:
-                colspan = max(1, int(cell.get("colspan") or "1"))
-            except ValueError:
-                colspan = 1
+            text = str(cell.get(key, cell.get("text", "")))
+            rowspan = _safe_span(cell.get("rowspan"))
+            colspan = _safe_span(cell.get("colspan"))
             for dc in range(colspan):
                 row_cells[c_idx + dc] = text
                 for dr in range(1, rowspan):
@@ -586,15 +1211,17 @@ def _expand_dict_rows(rows: list[list[dict[str, Any]]]) -> list[list[str]]:
             c_idx += 1
             max_cols = max(max_cols, c_idx)
         grid.append([row_cells.get(c, "") for c in range(max_cols)])
+        sections.append(list(current_section))
+        r_idx += 1
     for row in grid:
         if len(row) < max_cols:
             row.extend([""] * (max_cols - len(row)))
-    return grid
+    return grid, sections
 
 
 def _parse_html_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
     parser = _HtmlTableParser()
-    parser.feed(raw_bytes.decode("utf-8", errors="replace"))
+    parser.feed(_decode_source_bytes(raw_bytes))
     parser.close()
     full_text = _norm_ws(" ".join(parser.text_tokens))
     tables: list[ParsedTable] = []
@@ -603,10 +1230,28 @@ def _parse_html_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
         tbody = list(raw_tbl["tbody"])
         while not thead and tbody and all(c["tag"] == "th" for c in tbody[0]):
             thead.append(tbody.pop(0))
-        combined = _expand_dict_rows(thead + tbody)
-        header_count = len(thead) if thead else (1 if combined else 0)
-        col_headers = _build_column_headers(combined, header_count)
-        body_rows = combined[header_count:] if combined else []
+        if not thead and tbody:
+            thead.append(tbody.pop(0))
+        head_grid, _ = _expand_dict_rows(thead, detect_sections=False, use_clean=False)
+        head_width = len(head_grid[0]) if head_grid else 0
+        body_rows, row_sections = _expand_dict_rows(
+            tbody,
+            detect_sections=True,
+            use_clean=True,
+            table_width_hint=head_width,
+        )
+        width = max(head_width, max((len(r) for r in body_rows), default=0))
+        if width:
+            for r in head_grid:
+                r.extend([""] * (width - len(r)))
+            for r in body_rows:
+                r.extend([""] * (width - len(r)))
+        col_headers = _build_column_headers(head_grid, len(head_grid))
+        footnotes = [
+            _norm_ws(" ".join(str(c.get("raw_text", c.get("text", ""))) for c in row))
+            for row in (raw_tbl.get("tfoot") or [])
+            if any(str(c.get("raw_text", c.get("text", ""))).strip() for c in row)
+        ]
         raw_cap = raw_tbl["caption"] or raw_tbl["preceding"]
         label = f"Table {len(tables) + 1}"
         caption = raw_cap
@@ -618,14 +1263,31 @@ def _parse_html_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
             table_index=len(tables),
             label=label,
             caption=caption,
-            header_rows=header_count,
+            header_rows=len(head_grid),
             column_headers=col_headers,
             rows=body_rows,
-            footnotes=[],
+            footnotes=footnotes,
             source_format="html",
-            text_block=_format_table_text(label, caption, col_headers, body_rows, []),
+            text_block=_format_table_text(label, caption, col_headers, body_rows, footnotes, row_sections),
+            row_sections=row_sections,
         ))
     return tables, full_text
+
+
+def _split_plain_body_and_sections(body_raw: list[list[str]], width: int) -> tuple[list[list[str]], list[list[str]]]:
+    rows_out: list[list[str]] = []
+    sections_out: list[list[str]] = []
+    cur_sec: list[str] = []
+    for r in body_raw:
+        non_empty = [(i, v) for i, v in enumerate(r) if _norm_ws(v)]
+        if width >= 2 and len(non_empty) == 1 and non_empty[0][0] == 0:
+            cand = _norm_ws(non_empty[0][1])
+            if cand not in {"-", "--", "---", "n/a", "na"} and not _is_pure_numeric_text(cand):
+                cur_sec = [cand]
+                continue
+        rows_out.append(r)
+        sections_out.append(list(cur_sec))
+    return rows_out, sections_out
 
 
 def _parse_ooxml_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
@@ -668,7 +1330,7 @@ def _parse_ooxml_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
             width = max(len(r) for r in rows)
             norm_rows = [r + [""] * (width - len(r)) for r in rows]
             col_headers = _build_column_headers(norm_rows, 1)
-            body_rows = norm_rows[1:]
+            body_rows, row_sections = _split_plain_body_and_sections(norm_rows[1:], width)
             tables.append(ParsedTable(
                 table_index=len(tables),
                 label=label,
@@ -678,13 +1340,14 @@ def _parse_ooxml_tables(raw_bytes: bytes) -> tuple[list[ParsedTable], str]:
                 rows=body_rows,
                 footnotes=[],
                 source_format="xlsx",
-                text_block=_format_table_text(label, "", col_headers, body_rows, []),
+                text_block=_format_table_text(label, "", col_headers, body_rows, [], row_sections),
+                row_sections=row_sections,
             ))
     return tables, _norm_ws(" ".join(all_lines))
 
 
 def _parse_delimited_tables(raw_bytes: bytes, media_type: str) -> tuple[list[ParsedTable], str]:
-    text = raw_bytes.decode("utf-8", errors="replace")
+    text = _decode_source_bytes(raw_bytes)
     delim = "\t" if "tab" in media_type or "\t" in text[:4096] else ","
     reader = csv.reader(io.StringIO(text), delimiter=delim)
     rows = [[_norm_ws(c) for c in row] for row in reader if any(_norm_ws(c) for c in row)]
@@ -693,7 +1356,7 @@ def _parse_delimited_tables(raw_bytes: bytes, media_type: str) -> tuple[list[Par
     width = max(len(r) for r in rows)
     norm_rows = [r + [""] * (width - len(r)) for r in rows]
     col_headers = _build_column_headers(norm_rows, 1)
-    body_rows = norm_rows[1:]
+    body_rows, row_sections = _split_plain_body_and_sections(norm_rows[1:], width)
     tbl = ParsedTable(
         table_index=0,
         label="Table 1",
@@ -703,7 +1366,8 @@ def _parse_delimited_tables(raw_bytes: bytes, media_type: str) -> tuple[list[Par
         rows=body_rows,
         footnotes=[],
         source_format="delimited",
-        text_block=_format_table_text("Table 1", "", col_headers, body_rows, []),
+        text_block=_format_table_text("Table 1", "", col_headers, body_rows, [], row_sections),
+        row_sections=row_sections,
     )
     return [tbl], _norm_ws(text)
 
@@ -722,6 +1386,126 @@ def parse_source_document(raw_bytes: bytes, media_type: str) -> tuple[list[Parse
     raise ValueError(f"Unsupported media type for independent table verification: {media_type}")
 
 
+def _collect_parent_aliases(parent_rec: dict[str, Any], records_by_id: dict[str, dict[str, Any]]) -> list[str]:
+    """Collect canonical name and recorded aliases for a root model/method/pipeline/service."""
+    aliases: list[str] = []
+    seen: set[str] = set()
+
+    def add_name(val: Any) -> None:
+        if isinstance(val, str):
+            s = _norm_ws(val)
+            if s and s not in seen:
+                seen.add(s)
+                aliases.append(s)
+
+    def collect_from_record(rec: dict[str, Any]) -> None:
+        add_name(rec.get("name"))
+        attrs = rec.get("attributes") or {}
+        for key in ("reported_name", "family_label", "model_family", "short_name"):
+            add_name(attrs.get(key))
+        raw_aliases = attrs.get("aliases")
+        if isinstance(raw_aliases, list):
+            for item in raw_aliases:
+                add_name(item)
+        elif isinstance(raw_aliases, str):
+            add_name(raw_aliases)
+        for cp in attrs.get("checkpoints") or []:
+            if isinstance(cp, dict):
+                cp_name = cp.get("checkpoint")
+                add_name(cp_name)
+                if isinstance(cp_name, str) and "/" in cp_name:
+                    add_name(cp_name.split("/", 1)[1])
+
+    collect_from_record(parent_rec)
+    parent_id = parent_rec.get("id")
+    if parent_id:
+        for link in parent_rec.get("links") or []:
+            if link.get("relation") == "alias_of":
+                target = records_by_id.get(link.get("target_id") or "")
+                if target and target.get("status") not in {"excluded", "superseded"}:
+                    collect_from_record(target)
+        for rec in records_by_id.values():
+            if rec.get("status") in {"excluded", "superseded"}:
+                continue
+            if any(
+                lnk.get("relation") == "alias_of" and lnk.get("target_id") == parent_id
+                for lnk in (rec.get("links") or [])
+            ):
+                collect_from_record(rec)
+    return aliases
+
+
+def _follow_first_parent(
+    system_id: str,
+    records_by_id: dict[str, dict[str, Any]],
+) -> tuple[dict[str, Any] | None, list[str], str]:
+    """Follow kb/migrate.py's first-parent rule from `system_id` to a root system."""
+    sys_rec = records_by_id.get(system_id)
+    if not sys_rec or sys_rec.get("status") in {"excluded", "superseded"}:
+        return None, [], "configuration is not grounded"
+    kind = sys_rec.get("kind")
+    if kind in ROOT_SYSTEM_KINDS:
+        return sys_rec, [system_id], ""
+    if kind != "configuration":
+        return None, [], "configuration is not grounded"
+
+    cur = sys_rec
+    visited = [system_id]
+    seen_set = {system_id}
+    while True:
+        first_link = next(
+            (lnk for lnk in (cur.get("links") or []) if lnk.get("relation") in PARENT_RELATIONS),
+            None,
+        )
+        if first_link is None:
+            return None, visited, "configuration is not grounded"
+        target_id = str(first_link.get("target_id") or "")
+        if not target_id or target_id in seen_set:
+            return None, visited, "configuration is not grounded"
+        target = records_by_id.get(target_id)
+        if not target or target.get("status") in {"excluded", "superseded"}:
+            return None, visited, f"configuration is not grounded: first parent '{target_id}' is missing or excluded"
+        visited.append(target_id)
+        seen_set.add(target_id)
+        tkind = target.get("kind")
+        if tkind in ROOT_SYSTEM_KINDS:
+            return target, visited, ""
+        if tkind == "configuration":
+            cur = target
+            continue
+        return None, visited, f"configuration is not grounded: invalid parent kind '{tkind}'"
+
+
+def _norm_model_tokens(text: str) -> str:
+    return _norm_ws(re.sub(r"[^a-z0-9]+", " ", _norm_key(text)))
+
+
+def _reported_name_matches_parent(reported_name: str, parent_aliases: list[str]) -> bool:
+    """Return True iff `reported_name` matches a parent model name or recorded alias.
+
+    Rule: after lowercasing, Unicode-dash normalisation, and stripping role notes
+    such as `(ours)` or footnote symbols, `reported_name` matches an alias `a`
+    when their alphanumeric-and-version token sequences (splitting on punctuation)
+    are equal, their punct-collapsed alphanumeric strings are equal, or (for
+    aliases of at least 3 alphanumeric characters) `reported_name` begins with
+    alias `a` followed by a token boundary space.
+    """
+    r_tok = _norm_model_tokens(reported_name)
+    r_squash = r_tok.replace(" ", "")
+    if not r_tok or not r_squash:
+        return False
+    for alias in parent_aliases:
+        p_tok = _norm_model_tokens(alias)
+        p_squash = p_tok.replace(" ", "")
+        if not p_tok or not p_squash:
+            continue
+        if r_tok == p_tok or r_squash == p_squash:
+            return True
+        if len(p_squash) >= 3 and r_tok.startswith(f"{p_tok} "):
+            return True
+    return False
+
+
 def compute_table_content_hash(
     *,
     verifier_version: str,
@@ -736,7 +1520,8 @@ def compute_table_content_hash(
     Excludes mutable post-verification review fields (`status` and
     `attributes.review`) so applying a `cleared` verdict via `records -- change`
     keeps the hash valid, while any change to value, row, column, metric,
-    direction, unit, split, locator, span, or links invalidates the verdict.
+    direction, unit, split, locator, span, links, or parent grounding
+    invalidates the verdict.
     """
     canonical_results: list[dict[str, Any]] = []
     referenced: dict[str, dict[str, Any]] = {}
@@ -767,15 +1552,28 @@ def compute_table_content_hash(
                 if tid and tid in records_by_id:
                     target = records_by_id[tid]
                     referenced.setdefault(tid, snapshot_record(target, keep_status=False))
-                    # Also bind one parent hop so parent grounding changes invalidate verdicts.
-                    for p_link in target.get("links") or []:
-                        ptid = p_link.get("target_id")
-                        if ptid and ptid in records_by_id:
-                            referenced.setdefault(ptid, {
-                                "id": records_by_id[ptid].get("id"),
-                                "kind": records_by_id[ptid].get("kind"),
-                                "status": records_by_id[ptid].get("status"),
-                                "links": sorted([list((pl.get("relation"), pl.get("target_id"))) for pl in (records_by_id[ptid].get("links") or [])]),
+                    root_parent, chain_ids, _ = _follow_first_parent(tid, records_by_id)
+                    for cid in chain_ids[1:]:
+                        crec = records_by_id.get(cid)
+                        if crec is not None:
+                            referenced.setdefault(cid, {
+                                "id": crec.get("id"),
+                                "kind": crec.get("kind"),
+                                "name": crec.get("name"),
+                                "status": crec.get("status"),
+                                "reported_name": (crec.get("attributes") or {}).get("reported_name"),
+                                "links": sorted([list((pl.get("relation"), pl.get("target_id"))) for pl in (crec.get("links") or [])]),
+                            })
+                    if root_parent is not None:
+                        rid_p = str(root_parent.get("id") or "")
+                        if rid_p:
+                            referenced.setdefault(rid_p, {
+                                "id": rid_p,
+                                "kind": root_parent.get("kind"),
+                                "name": root_parent.get("name"),
+                                "status": root_parent.get("status"),
+                                "aliases": _collect_parent_aliases(root_parent, records_by_id),
+                                "links": sorted([list((pl.get("relation"), pl.get("target_id"))) for pl in (root_parent.get("links") or [])]),
                             })
 
     payload = {
@@ -833,35 +1631,51 @@ def load_db_records(db_path: Path) -> dict[str, dict[str, Any]]:
     return records
 
 
-def check_configuration_grounding(system_id: str, records_by_id: dict[str, dict[str, Any]]) -> tuple[bool, str]:
-    """Reject unparented configurations so they never reach a board via clearing."""
+def resolve_grounding(system_id: str, records_by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Resolve configuration grounding via kb/migrate.py's first-parent and name-match rules."""
     sys_rec = records_by_id.get(system_id)
-    if not sys_rec:
-        return False, "configuration is not grounded"
+    if not sys_rec or sys_rec.get("status") in {"excluded", "superseded"}:
+        return {"grounded": False, "reason": "configuration is not grounded", "conflict": False, "parent_model": None}
     kind = sys_rec.get("kind")
-    if kind in {"model", "method", "pipeline", "service"}:
-        return True, ""
+    if kind in ROOT_SYSTEM_KINDS:
+        aliases = _collect_parent_aliases(sys_rec, records_by_id)
+        return {
+            "grounded": True,
+            "reason": "",
+            "conflict": False,
+            "parent_model": {"id": sys_rec.get("id"), "kind": kind, "name": sys_rec.get("name"), "aliases": aliases},
+        }
     if kind != "configuration":
-        return False, "configuration is not grounded"
+        return {"grounded": False, "reason": "configuration is not grounded", "conflict": False, "parent_model": None}
 
-    parent_relations = {"configuration_of", "variant_of", "family", "alias_of"}
-    visited = {system_id}
-    queue = [link.get("target_id") for link in (sys_rec.get("links") or []) if link.get("relation") in parent_relations]
-    while queue:
-        cur_id = queue.pop(0)
-        if not cur_id or cur_id in visited:
-            continue
-        visited.add(cur_id)
-        cur = records_by_id.get(cur_id)
-        if not cur or cur.get("status") in {"excluded", "superseded"}:
-            continue
-        if cur.get("kind") in {"model", "method", "pipeline", "service"}:
-            return True, ""
-        if cur.get("kind") == "configuration":
-            for link in cur.get("links") or []:
-                if link.get("relation") in parent_relations:
-                    queue.append(link.get("target_id"))
-    return False, "configuration is not grounded"
+    root_parent, _, err = _follow_first_parent(system_id, records_by_id)
+    if root_parent is None:
+        return {"grounded": False, "reason": err or "configuration is not grounded", "conflict": False, "parent_model": None}
+
+    aliases = _collect_parent_aliases(root_parent, records_by_id)
+    parent_info = {
+        "id": root_parent.get("id"),
+        "kind": root_parent.get("kind"),
+        "name": root_parent.get("name"),
+        "aliases": aliases,
+    }
+    sys_attrs = sys_rec.get("attributes") or {}
+    reported = str(sys_attrs.get("reported_name") or sys_rec.get("name") or "").strip()
+    if not _reported_name_matches_parent(reported, aliases):
+        pname = str(root_parent.get("name") or root_parent.get("id") or "")
+        return {
+            "grounded": False,
+            "reason": f"configuration is not grounded: reported name '{reported}' does not match parent model '{pname}'",
+            "conflict": True,
+            "parent_model": parent_info,
+        }
+    return {"grounded": True, "reason": "", "conflict": False, "parent_model": parent_info}
+
+
+def check_configuration_grounding(system_id: str, records_by_id: dict[str, dict[str, Any]]) -> tuple[bool, str]:
+    """Reject unparented or mismatched configurations so they never reach a board via clearing."""
+    res = resolve_grounding(system_id, records_by_id)
+    return bool(res["grounded"]), str(res["reason"])
 
 
 def _parse_locator_selectors(locator: str) -> tuple[str, str, str]:
@@ -898,7 +1712,6 @@ def _cell_matches_printed_value(cell_text: str, printed_value: str, numeric_valu
     if cell_norm == printed_norm or cell_no_fn == printed_norm:
         pass
     else:
-        # Handle inline footnote text joined without spaces vs spaced.
         cell_compact = re.sub(r"\s+", "", cell_no_fn)
         printed_compact = re.sub(r"\s+", "", printed_norm)
         if cell_compact != printed_compact:
@@ -934,7 +1747,6 @@ def _resolve_metrics_in_text(text: str, vocab: VocabRules) -> set[str]:
             tok_norm = _norm_key(tok)
             if tok_norm in vocab.metric_aliases:
                 matched.update(vocab.metric_aliases[tok_norm])
-    # Also scan known multi-word and single-word metric phrases by word boundary.
     padded = f" {_strip_parens_and_arrows(text)} "
     if not matched:
         for alias, concepts in vocab.metric_aliases.items():
@@ -943,25 +1755,88 @@ def _resolve_metrics_in_text(text: str, vocab: VocabRules) -> set[str]:
     return matched
 
 
-def _detect_unit_hint(cell_text: str, header_parts: list[str], caption: str, metric: str, vocab: VocabRules) -> str | None:
-    cell_norm = _norm_ws(cell_text)
-    header_joined = " ".join(header_parts)
-    combined_local = f"{header_joined} {cell_norm}"
+_PERCENT_WORD_RE = re.compile(r"\bpercent(?:age|ages)?\b|%", re.IGNORECASE)
+_STOPWORDS = {
+    "about", "above", "across", "after", "among", "between", "column", "columns",
+    "data", "dataset", "evaluated", "evaluation", "evaluations", "from", "held",
+    "into", "metrics", "metric", "model", "models", "other", "over", "performance",
+    "reported", "result", "results", "rows", "score", "scores", "sequence",
+    "sequences", "split", "splits", "system", "systems", "table", "tables",
+    "task", "tasks", "test", "than", "that", "their", "these", "this", "under",
+    "using", "validation", "values", "with",
+}
 
-    if "%" in cell_norm or "(%)" in header_joined or re.search(r"\bpercent(?:age)?\b", header_joined, re.IGNORECASE):
+
+def _content_tokens(text: str) -> set[str]:
+    tokens = re.findall(r"[a-z0-9]{4,}", _norm_key(text))
+    return {t for t in tokens if t not in _STOPWORDS and not t.isdigit()}
+
+
+def _percent_applies_to_claim(
+    cell_text: str,
+    header_parts: list[str],
+    row_label: str,
+    section_parts: list[str],
+    caption: str,
+    footnotes: list[str],
+    claim_metric: str,
+    table_metrics: set[str],
+    vocab: VocabRules,
+) -> bool:
+    local = " ".join([cell_text, row_label, " ".join(header_parts), " ".join(section_parts)])
+    if _PERCENT_WORD_RE.search(local):
+        return True
+    for note_text in [caption] + list(footnotes):
+        if not _PERCENT_WORD_RE.search(note_text or ""):
+            continue
+        clauses = re.split(r"[.;\n]+", note_text)
+        any_clause_checked = False
+        for clause in clauses:
+            if not _PERCENT_WORD_RE.search(clause):
+                continue
+            any_clause_checked = True
+            clause_metrics = _resolve_metrics_in_text(clause, vocab)
+            if not clause_metrics or claim_metric in clause_metrics:
+                return True
+            if not (clause_metrics & table_metrics):
+                return True
+        if not any_clause_checked:
+            return True
+    return False
+
+
+def _detect_unit_hint(
+    cell_text: str,
+    header_parts: list[str],
+    row_label: str,
+    section_parts: list[str],
+    caption: str,
+    footnotes: list[str],
+    metric: str,
+    table_metrics: set[str],
+    vocab: VocabRules,
+) -> str | None:
+    if _percent_applies_to_claim(cell_text, header_parts, row_label, section_parts, caption, footnotes, metric, table_metrics, vocab):
         return "percent"
 
-    paren_tokens = re.findall(r"\(([^)]+)\)", header_joined + " " + caption)
+    cell_norm = _norm_ws(cell_text)
+    header_joined = " ".join(header_parts)
+    notes_joined = " ".join([caption] + list(footnotes))
+    combined_local = f"{header_joined} {row_label} {cell_norm}"
+
+    paren_tokens = re.findall(r"\(([^)]+)\)", combined_local + " " + notes_joined)
     for token in paren_tokens:
         tkey = _norm_key(token)
         if tkey in vocab.unit_aliases:
             return vocab.unit_aliases[tkey]
 
-    slash_m = re.search(r"\b(kcal/mol|kJ/mol|ms|sec|bp|kb|mb|gb)\b", combined_local, re.IGNORECASE)
-    if slash_m:
-        tkey = _norm_key(slash_m.group(1))
+    unit_m = re.search(r"\b(kcal/mol|kJ/mol|ms|msec|sec|ev|angstrom|nm|um|gb|mb)\b", combined_local + " " + notes_joined, re.IGNORECASE)
+    if unit_m:
+        tkey = _norm_key(unit_m.group(1))
         if tkey in vocab.unit_aliases:
             return vocab.unit_aliases[tkey]
+    if "\u00c5" in combined_local:
+        return "angstrom"
     return None
 
 
@@ -1016,17 +1891,162 @@ def _match_rows(rows: list[list[str]], row_selector: str) -> list[int]:
     return hits
 
 
+def _verify_span_against_layer(claim: ClaimSpec, layer_info: TextLayerInfo | None) -> tuple[list[str], list[str]]:
+    contradictions: list[str] = []
+    unsures: list[str] = []
+    if not claim.span_exact:
+        unsures.append("missing span.exact text")
+        return contradictions, unsures
+    if layer_info is None:
+        unsures.append("source text layer unavailable for span check")
+        return contradictions, unsures
+
+    if not claim.span_layer_sha256:
+        unsures.append("span missing layer_sha256")
+    elif claim.span_layer_sha256 != layer_info.sha256:
+        contradictions.append(
+            f"span layer hash mismatch: source layer is '{layer_info.sha256}', record claims '{claim.span_layer_sha256}'"
+        )
+
+    has_start = isinstance(claim.span_start, int) and not isinstance(claim.span_start, bool)
+    has_end = isinstance(claim.span_end, int) and not isinstance(claim.span_end, bool)
+    if not (has_start and has_end):
+        unsures.append("span missing character offsets start/end")
+    else:
+        assert claim.span_start is not None and claim.span_end is not None
+        if not (0 <= claim.span_start <= claim.span_end <= len(layer_info.text)):
+            contradictions.append("span character offsets out of bounds for independent text layer")
+        else:
+            sliced = layer_info.text[claim.span_start : claim.span_end]
+            if sliced != claim.span_exact:
+                contradictions.append(
+                    f"span offset mismatch: layer[{claim.span_start}:{claim.span_end}] is '{sliced}', record claims '{claim.span_exact}'"
+                )
+
+    has_bstart = isinstance(claim.span_byte_start, int) and not isinstance(claim.span_byte_start, bool)
+    has_bend = isinstance(claim.span_byte_end, int) and not isinstance(claim.span_byte_end, bool)
+    if not (has_bstart and has_bend):
+        unsures.append("span missing byte offsets byte_start/byte_end")
+    else:
+        assert claim.span_byte_start is not None and claim.span_byte_end is not None
+        if not (0 <= claim.span_byte_start <= claim.span_byte_end <= len(layer_info.raw_bytes)):
+            contradictions.append("span byte offsets out of bounds for independent text layer")
+        else:
+            try:
+                bsliced = layer_info.raw_bytes[claim.span_byte_start : claim.span_byte_end].decode("utf-8")
+            except UnicodeDecodeError:
+                contradictions.append("span byte offsets do not fall on valid UTF-8 boundaries")
+            else:
+                if bsliced != claim.span_exact:
+                    contradictions.append(
+                        f"span byte offset mismatch: layer_bytes[{claim.span_byte_start}:{claim.span_byte_end}] is '{bsliced}', record claims '{claim.span_exact}'"
+                    )
+
+    return contradictions, unsures
+
+
+def _check_protocol_and_subset_links(claim: ClaimSpec, table: ParsedTable) -> tuple[list[str], list[str]]:
+    contradictions: list[str] = []
+    unsures: list[str] = []
+
+    if not claim.eval_id:
+        unsures.append("missing evaluation link")
+        return contradictions, unsures
+
+    # Check dataset_subset link.
+    if not claim.dataset_subset_id:
+        unsures.append("evaluation missing dataset_subset (data) link")
+    else:
+        if claim.dataset_subset_source_ids and claim.source_id not in claim.dataset_subset_source_ids:
+            contradictions.append(
+                f"dataset_subset '{claim.dataset_subset_id}' belongs to sources {claim.dataset_subset_source_ids}, not '{claim.source_id}'"
+            )
+        ds_tbl, _, _ = _parse_locator_selectors(claim.dataset_subset_locator)
+        if ds_tbl and _norm_key(ds_tbl) != _norm_key(table.label):
+            contradictions.append(
+                f"dataset_subset '{claim.dataset_subset_id}' cites '{ds_tbl}', expected '{table.label}'"
+            )
+        table_corpus = " ".join(
+            [table.label, table.caption, " ".join(" ".join(h) for h in table.column_headers)]
+            + [" ".join(r) for r in table.rows]
+            + [" ".join(s) for s in table.row_sections]
+            + list(table.footnotes)
+        )
+        table_words = _content_tokens(table_corpus)
+        ds_words = _content_tokens(claim.dataset_subset_name)
+        if ds_words and table_words:
+            overlap = len(ds_words & table_words)
+            if overlap == 0 or (len(ds_words) >= 3 and overlap / len(ds_words) < 0.35):
+                contradictions.append(
+                    f"dataset_subset '{claim.dataset_subset_id}' label '{claim.dataset_subset_name}' does not match {table.label}"
+                )
+        elif not claim.dataset_subset_name and not ds_tbl:
+            unsures.append(f"dataset_subset '{claim.dataset_subset_id}' has no table locator or subset label")
+
+    # Check protocol link.
+    if not claim.protocol_id:
+        unsures.append("evaluation missing protocol (assessment) link")
+    else:
+        ptable = claim.protocol_table_meta or {}
+        shared = bool(ptable.get("matched_to_shared_task"))
+        if not shared and claim.protocol_source_ids and claim.source_id not in claim.protocol_source_ids:
+            contradictions.append(
+                f"protocol '{claim.protocol_id}' belongs to sources {claim.protocol_source_ids}, not '{claim.source_id}'"
+            )
+        if ptable.get("source_id") and str(ptable["source_id"]) != claim.source_id:
+            contradictions.append(
+                f"protocol '{claim.protocol_id}' pipeline_table source_id '{ptable['source_id']}' != '{claim.source_id}'"
+            )
+        if "table_index" in ptable and int(ptable["table_index"]) != table.table_index:
+            contradictions.append(
+                f"protocol '{claim.protocol_id}' pipeline_table index {ptable['table_index']} != {table.table_index}"
+            )
+        pt_lbl = str(ptable.get("table_label") or "")
+        if pt_lbl and _norm_key(pt_lbl) != _norm_key(table.label):
+            contradictions.append(
+                f"protocol '{claim.protocol_id}' pipeline_table label '{pt_lbl}' != '{table.label}'"
+            )
+        prot_loc_tbl, _, _ = _parse_locator_selectors(claim.protocol_locator)
+        if prot_loc_tbl and _norm_key(prot_loc_tbl) != _norm_key(table.label):
+            contradictions.append(
+                f"protocol '{claim.protocol_id}' source_locator '{prot_loc_tbl}' != '{table.label}'"
+            )
+        if not shared:
+            table_corpus = " ".join(
+                [table.label, table.caption, " ".join(" ".join(h) for h in table.column_headers)]
+                + [r[0] for r in table.rows if r]
+                + [" ".join(s) for s in table.row_sections]
+                + list(table.footnotes)
+            )
+            table_words = _content_tokens(table_corpus)
+            main_prot_text = re.split(r";\s*Columns\s*:", claim.protocol_text or "", flags=re.IGNORECASE)[0]
+            prot_words = _content_tokens(main_prot_text or claim.protocol_text)
+            if prot_words and table_words:
+                overlap = len(prot_words & table_words)
+                if overlap == 0 or (len(prot_words) >= 3 and overlap / len(prot_words) < 0.35):
+                    contradictions.append(
+                        f"protocol '{claim.protocol_id}' description '{claim.protocol_text}' contradicts {table.label}"
+                    )
+            elif not (claim.protocol_text or claim.protocol_name):
+                unsures.append(f"protocol '{claim.protocol_id}' lacks description")
+
+    return contradictions, unsures
+
+
 def run_deterministic_claim_check(
     claim: ClaimSpec,
     table: ParsedTable | None,
-    full_text: str,
+    layer_or_text: TextLayerInfo | str | None,
     vocab: VocabRules,
 ) -> tuple[str, list[str]]:
     """Independently check all attachment dimensions of one promoted result."""
     if table is None:
         return "unsure", [f"table '{claim.table_label or claim.table_index}' not found in independent source parse"]
 
-    reasons: list[str] = []
+    layer_info = layer_or_text if isinstance(layer_or_text, TextLayerInfo) else None
+    contradictions: list[str] = []
+    unsures: list[str] = []
+
     _, loc_row, loc_col = _parse_locator_selectors(claim.source_locator)
     row_sel = loc_row or claim.row_label
     col_sel = loc_col or (" / ".join(claim.column_header) if claim.column_header else "")
@@ -1035,9 +2055,9 @@ def run_deterministic_claim_check(
     col_hits = _match_header_path(table.column_headers, col_sel)
 
     if not row_hits:
-        reasons.append(f"row attachment mismatch: row '{row_sel}' not present in parsed {table.label}")
+        contradictions.append(f"row attachment mismatch: row '{row_sel}' not present in parsed {table.label}")
     if not col_hits:
-        reasons.append(f"column attachment mismatch: column '{col_sel}' not present in parsed {table.label}")
+        contradictions.append(f"column attachment mismatch: column '{col_sel}' not present in parsed {table.label}")
 
     matched_row_idx: int | None = None
     matched_col_idx: int | None = None
@@ -1056,79 +2076,136 @@ def run_deterministic_claim_check(
         if len(value_hits) == 1:
             matched_row_idx, matched_col_idx = value_hits[0]
         elif len(value_hits) > 1:
-            matched_row_idx, matched_col_idx = value_hits[0]
+            claimed_hdr_key = _norm_key(" / ".join(claim.column_header)) if claim.column_header else ""
+            claimed_split_buckets = _extract_split_buckets(claim.split)
+            def _hit_score(rc: tuple[int, int]) -> tuple[int, int]:
+                r_i, c_i = rc
+                hp = table.column_headers[c_i] if c_i < len(table.column_headers) else []
+                sec = table.row_sections[r_i] if r_i < len(table.row_sections) else []
+                hdr_match = 1 if (claimed_hdr_key and _norm_key(" / ".join(hp)) == claimed_hdr_key) else 0
+                split_match = 1 if (claimed_split_buckets and (_extract_split_buckets(" ".join(hp + sec)) & claimed_split_buckets)) else 0
+                return (hdr_match, split_match)
+            scored = sorted(value_hits, key=_hit_score, reverse=True)
+            matched_row_idx, matched_col_idx = scored[0]
+            top_score = _hit_score(scored[0])
+            tied = [rc for rc in scored if _hit_score(rc) == top_score]
+            if len(tied) > 1 and any(table.row_sections[r] for r, _ in tied if r < len(table.row_sections)):
+                unsures.append("ambiguous cell match across distinct table body sections")
         else:
-            reasons.append(first_err or f"cell value '{claim.printed_value}' does not match ({row_sel}, {col_sel})")
+            contradictions.append(first_err or f"cell value '{claim.printed_value}' does not match ({row_sel}, {col_sel})")
 
     if matched_row_idx is not None and matched_col_idx is not None:
         cell_text = table.rows[matched_row_idx][matched_col_idx]
         table_row_label = table.rows[matched_row_idx][0] if table.rows[matched_row_idx] else ""
         table_col_path = table.column_headers[matched_col_idx] if matched_col_idx < len(table.column_headers) else []
+        row_section = table.row_sections[matched_row_idx] if matched_row_idx < len(table.row_sections) else []
 
-        # Text layer span presence check.
-        if claim.span_exact and _norm_ws(claim.span_exact) not in full_text:
-            reasons.append(f"span text '{claim.span_exact}' not found in independent source text")
+        # Span offsets and layer sha256 check (never substring matching alone).
+        if isinstance(layer_or_text, str):
+            if claim.span_exact and _norm_ws(claim.span_exact) not in _norm_ws(layer_or_text):
+                contradictions.append(f"span text '{claim.span_exact}' not found in independent source text")
+        else:
+            span_c, span_u = _verify_span_against_layer(claim, layer_info)
+            contradictions.extend(span_c)
+            unsures.extend(span_u)
 
-        # Determine whether system matches row label, column header, or single-system caption + condition row.
+        # System attachment check without reading promoter-written pipeline_table.condition.
         sys_key = _norm_key(claim.reported_system)
         row_key = _norm_key(table_row_label)
         col_keys = [_norm_key(p) for p in table_col_path]
         system_in_row = bool(sys_key and row_key == sys_key)
         system_in_col = bool(sys_key and sys_key in col_keys)
         cap_padded = f" {_norm_key(table.caption)} "
-        cond_key = _norm_key(claim.pipeline_condition)
+        row_or_col_metric = bool(_resolve_metrics_in_text(table_row_label, vocab) or _resolve_metrics_in_text(" ".join(table_col_path), vocab))
         system_in_caption = bool(
             sys_key
             and f" {sys_key} " in cap_padded
             and row_key == _norm_key(row_sel)
-            and (not cond_key or row_key in cond_key or any(ck in cond_key for ck in col_keys if ck))
+            and row_or_col_metric
         )
 
         if not system_in_row and not system_in_col and not system_in_caption:
-            reasons.append(
+            contradictions.append(
                 f"axis attachment mismatch: system '{claim.reported_system}' matches neither row '{table_row_label}' nor column {table_col_path}"
             )
 
-        # Metric and metric_qualifier checks.
-        header_metric_candidates: list[str] = []
+        # Section path check: a record ignoring body subheading rows cannot be confirmed.
+        if row_section:
+            for sec in row_section:
+                sec_buckets = _extract_split_buckets(sec)
+                if sec_buckets:
+                    if not (claim.split or "").strip():
+                        unsures.append(
+                            f"table body section '{sec}' states split {sorted(sec_buckets)}, which record omits"
+                        )
+                else:
+                    sec_words = _content_tokens(sec)
+                    rec_context = " ".join([
+                        claim.row_label,
+                        claim.metric_qualifier,
+                        claim.dataset_subset_name,
+                        claim.dataset_subset_locator,
+                        claim.protocol_text,
+                    ])
+                    if _norm_key(sec) not in _norm_key(rec_context) and not (sec_words and sec_words <= _content_tokens(rec_context)):
+                        unsures.append(f"table body section '{sec}' is ignored by the record")
+
+        # Metric check: must come from header path, row label, caption, or footnotes; unrecognised is unsure.
         if system_in_col:
-            header_metric_candidates = [table_row_label, " ".join(table_col_path), table.caption]
-        elif system_in_row or system_in_caption:
-            header_metric_candidates = [" / ".join(table_col_path), table_row_label, table.caption]
+            metric_sources = [table_row_label, " / ".join(table_col_path), table.caption, " ".join(table.footnotes)]
         else:
-            header_metric_candidates = [" / ".join(table_col_path), table_row_label, table.caption]
+            metric_sources = [" / ".join(table_col_path), table_row_label, table.caption, " ".join(table.footnotes)]
 
         resolved_src_metrics: set[str] = set()
-        for snippet in header_metric_candidates[:2]:
+        for snippet in metric_sources:
             hits = _resolve_metrics_in_text(snippet, vocab)
             if hits:
                 resolved_src_metrics = hits
                 break
-        if not resolved_src_metrics and header_metric_candidates:
-            resolved_src_metrics = _resolve_metrics_in_text(header_metric_candidates[-1], vocab)
 
-        if resolved_src_metrics and claim.metric not in resolved_src_metrics:
-            reasons.append(
+        if not resolved_src_metrics:
+            unsures.append(
+                f"metric '{claim.metric}' unconfirmed: header path, row label, caption, and footnotes name no matching metric"
+            )
+        elif claim.metric not in resolved_src_metrics:
+            contradictions.append(
                 f"metric mismatch: source table indicates {sorted(resolved_src_metrics)}, record claims '{claim.metric}'"
             )
 
-        # Direction check against explicit table arrows and vocabulary default.
-        combined_dir_text = f"{table_row_label} {' '.join(table_col_path)} {table.caption}"
+        # Direction check against explicit table arrows/notes and vocabulary default.
+        combined_dir_text = f"{table_row_label} {' '.join(table_col_path)} {table.caption} {' '.join(table.footnotes)}"
         if "↑" in combined_dir_text or re.search(r"\bhigher\s+is\s+better\b", combined_dir_text, re.IGNORECASE):
             if claim.metric_direction != "higher":
-                reasons.append(f"direction mismatch: source indicates higher is better, record claims '{claim.metric_direction}'")
+                contradictions.append(f"direction mismatch: source indicates higher is better, record claims '{claim.metric_direction}'")
         elif "↓" in combined_dir_text or re.search(r"\blower\s+is\s+better\b", combined_dir_text, re.IGNORECASE):
             if claim.metric_direction != "lower":
-                reasons.append(f"direction mismatch: source indicates lower is better, record claims '{claim.metric_direction}'")
+                contradictions.append(f"direction mismatch: source indicates lower is better, record claims '{claim.metric_direction}'")
         else:
             default_dir = vocab.metric_default_direction.get(claim.metric)
             if default_dir in {"higher", "lower"} and claim.metric_direction != default_dir:
-                reasons.append(
+                contradictions.append(
                     f"direction mismatch: metric '{claim.metric}' defaults to '{default_dir}', record claims '{claim.metric_direction}'"
                 )
 
-        # Unit check.
-        unit_hint = _detect_unit_hint(cell_text, [table_row_label] + table_col_path, table.caption, claim.metric, vocab)
+        # Unit check: source evidence required; percent markers in header/caption/footnote contradict fraction.
+        table_metrics: set[str] = set()
+        for hp in table.column_headers:
+            table_metrics.update(_resolve_metrics_in_text(" / ".join(hp), vocab))
+        for rw in table.rows:
+            if rw:
+                table_metrics.update(_resolve_metrics_in_text(rw[0], vocab))
+
+        unit_hint = _detect_unit_hint(
+            cell_text,
+            table_col_path,
+            table_row_label,
+            row_section,
+            table.caption,
+            table.footnotes,
+            claim.metric,
+            table_metrics,
+            vocab,
+        )
         unitless_only_metrics = {
             "auroc",
             "auroc-difference",
@@ -1144,54 +2221,104 @@ def run_deterministic_claim_check(
             "absolute-spearman-correlation",
             "spearman-correlation-difference",
         }
+        proportion_metrics = {
+            "accuracy",
+            "auprc",
+            "f1-score",
+            "macro-f1",
+            "weighted-f1",
+            "precision",
+            "recall",
+            "specificity",
+            "average-precision",
+        }
         no_percent_metrics = unitless_only_metrics | {"auprc", "auprc-ratio", "auprc-relative-difference"}
+        dimensionless_error_metrics = {"root-mean-squared-error", "mean-absolute-error", "mean-squared-error"}
+
         if unit_hint and unit_hint != claim.unit:
             if not (unit_hint == "percent" and claim.unit == "unitless" and claim.unit_detail == "printed x100"):
-                reasons.append(f"unit mismatch: source cell/header indicates '{unit_hint}', record claims '{claim.unit}'")
-        elif claim.unit and claim.unit != "unitless":
-            # Guard against invented non-unitless units or percent without any % mark.
-            if claim.unit == "percent" and claim.metric in no_percent_metrics:
-                reasons.append(f"unit mismatch: metric '{claim.metric}' should be 'unitless', record claims '{claim.unit}'")
-            elif claim.unit == "fraction" and claim.metric in unitless_only_metrics:
-                reasons.append(f"unit mismatch: metric '{claim.metric}' should be 'unitless', record claims '{claim.unit}'")
-            elif claim.unit == "percent":
-                local_text = f"{cell_text} {table_row_label} {' '.join(table_col_path)} {table.caption}"
-                if "%" not in local_text and not re.search(r"\bpercent(?:age)?\b", local_text, re.IGNORECASE):
-                    reasons.append("unit mismatch: record claims 'percent' with no percent marker in cell, header, or caption")
-            elif claim.unit != "fraction" and unit_hint != claim.unit:
-                reasons.append(f"unit mismatch: source table lacks marker for specialized unit '{claim.unit}'")
+                contradictions.append(
+                    f"unit mismatch: source cell/header/caption/footnote indicates '{unit_hint}', record claims '{claim.unit}'"
+                )
+        elif claim.unit:
+            if claim.unit == "percent" and not unit_hint:
+                contradictions.append("unit mismatch: record claims 'percent' with no percent marker in cell, header, caption, or footnotes")
+            elif claim.unit == "percent" and claim.metric in no_percent_metrics:
+                contradictions.append(f"unit mismatch: metric '{claim.metric}' should be 'unitless', record claims '{claim.unit}'")
+            elif claim.unit == "fraction":
+                if claim.metric in unitless_only_metrics:
+                    contradictions.append(f"unit mismatch: metric '{claim.metric}' should be 'unitless', record claims '{claim.unit}'")
+                else:
+                    num_dec = _extract_leading_number(claim.numeric_value or cell_text)
+                    if num_dec is not None and (num_dec < Decimal(0) or num_dec > Decimal(1)):
+                        contradictions.append(
+                            f"unit mismatch: record claims 'fraction' for out-of-range value '{num_dec}'"
+                        )
+                    elif unit_hint != "fraction":
+                        if not (claim.metric in resolved_src_metrics and claim.metric in proportion_metrics and num_dec is not None):
+                            unsures.append(
+                                f"unit '{claim.unit}' unconfirmed: source table lacks explicit fraction evidence for '{claim.metric}'"
+                            )
+            elif claim.unit == "unitless":
+                if unit_hint is None and claim.metric not in (unitless_only_metrics | dimensionless_error_metrics):
+                    unsures.append(f"unit 'unitless' unconfirmed from source for '{claim.metric}'")
+            elif unit_hint != claim.unit:
+                unsures.append(f"unit '{claim.unit}' unconfirmed: source table lacks unit marker")
 
-        # Split check.
+        # Split check: confirmed ONLY from cell header path or body section path (never pipeline_condition).
         claimed_split = (claim.split or "").strip()
+        local_split_text = " ".join(list(table_col_path) + list(row_section))
+        local_buckets = _extract_split_buckets(local_split_text)
+        caption_buckets = _extract_split_buckets(table.caption)
         if claimed_split:
-            src_split_text = " ".join([
-                " ".join(table_col_path),
-                table_row_label,
-                table.caption,
-                " ".join(table.footnotes),
-                claim.pipeline_condition,
-            ])
-            src_buckets = _extract_split_buckets(src_split_text)
             claimed_buckets = _extract_split_buckets(claimed_split)
-            if claimed_buckets:
-                if not src_buckets:
-                    reasons.append(
-                        f"split mismatch: record claims split '{claimed_split}' which does not appear in source table"
-                    )
-                elif not (claimed_buckets & src_buckets):
-                    # Allow compatible held_out <-> test unless source explicitly contrasts validation/train.
-                    compatible = (claimed_buckets == {"held_out"} and "test" in src_buckets) or (
-                        claimed_buckets == {"test"} and "held_out" in src_buckets
+            if local_buckets:
+                if claimed_buckets:
+                    compatible = bool(claimed_buckets & local_buckets) or (
+                        (claimed_buckets == {"held_out"} and "test" in local_buckets)
+                        or (claimed_buckets == {"test"} and "held_out" in local_buckets)
                     )
                     if not compatible:
-                        reasons.append(
-                            f"split mismatch: source table states {sorted(src_buckets)}, record claims '{claimed_split}'"
+                        contradictions.append(
+                            f"split mismatch: cell header/section states {sorted(local_buckets)}, record claims '{claimed_split}'"
                         )
-            elif _norm_key(claimed_split) not in _norm_key(src_split_text):
-                reasons.append(f"split mismatch: claimed split '{claimed_split}' absent from table text")
+                elif _norm_key(claimed_split) not in _norm_key(local_split_text):
+                    contradictions.append(
+                        f"split mismatch: claimed split '{claimed_split}' disagrees with cell header/section '{local_split_text}'"
+                    )
+            else:
+                # No split evidence in cell header or section path.
+                if claimed_buckets and caption_buckets:
+                    cap_compat = bool(claimed_buckets & caption_buckets) or (
+                        (claimed_buckets == {"held_out"} and "test" in caption_buckets)
+                        or (claimed_buckets == {"test"} and "held_out" in caption_buckets)
+                    )
+                    if not cap_compat:
+                        contradictions.append(
+                            f"split mismatch: source caption states {sorted(caption_buckets)}, record claims '{claimed_split}'"
+                        )
+                    else:
+                        unsures.append(
+                            f"split '{claimed_split}' cannot be confirmed: cell header and section path state no split"
+                        )
+                else:
+                    unsures.append(
+                        f"split '{claimed_split}' cannot be confirmed: cell header and section path state no split"
+                    )
+        elif local_buckets:
+            unsures.append(
+                f"source cell header/section specifies split {sorted(local_buckets)}, which record omits"
+            )
 
-    if reasons:
-        return "contradicted", reasons
+        # Protocol and dataset_subset links checked against this table.
+        link_c, link_u = _check_protocol_and_subset_links(claim, table)
+        contradictions.extend(link_c)
+        unsures.extend(link_u)
+
+    if contradictions:
+        return "contradicted", list(dict.fromkeys(contradictions + unsures))
+    if unsures:
+        return "unsure", list(dict.fromkeys(unsures))
     return "confirmed", []
 
 
@@ -1245,9 +2372,17 @@ def call_anthropic_verifier(
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
+        http_req_id = str(resp.headers.get("request-id") or "")
         data = json.loads(resp.read().decode("utf-8"))
     parts = [block.get("text", "") for block in (data.get("content") or []) if block.get("type") == "text"]
-    return _extract_model_json("\n".join(parts))
+    parsed = _extract_model_json("\n".join(parts))
+    msg_id = str(data.get("id") or "")
+    return {
+        "outcomes": parsed["outcomes"],
+        "model": str(data.get("model") or model_id),
+        "request_id": http_req_id or msg_id,
+        "raw_response": data,
+    }
 
 
 def _render_model_user_message(table: ParsedTable, claims: list[ClaimSpec]) -> str:
@@ -1259,10 +2394,21 @@ def _render_model_user_message(table: ParsedTable, claims: list[ClaimSpec]) -> s
             "row_label": c.row_label,
             "column_header": c.column_header,
             "reported_system": c.reported_system,
+            "parent_model": c.parent_model,
             "metric": c.metric,
             "metric_direction": c.metric_direction,
             "unit": c.unit,
             "split": c.split,
+            "protocol": {
+                "id": c.protocol_id,
+                "source_locator": c.protocol_locator,
+                "summary": c.protocol_text,
+            },
+            "dataset_subset": {
+                "id": c.dataset_subset_id,
+                "name": c.dataset_subset_name,
+                "source_locator": c.dataset_subset_locator,
+            },
             "source_locator": c.source_locator,
         }
         for c in claims
@@ -1296,6 +2442,68 @@ def _lookup_recorded_reply(
     return None
 
 
+def _load_prompt_text_and_hash(root: Path) -> tuple[str, str]:
+    prompt_path = root / PROMPT_REL_PATH
+    if not prompt_path.is_file():
+        prompt_path = Path(__file__).resolve().parent.parent / PROMPT_REL_PATH
+    prompt_text = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
+    return prompt_text, _sha256_text(prompt_text)
+
+
+def _compute_model_cache_key(*, table_content_hash: str, model_id: str, prompt_sha256: str) -> str:
+    return _sha256_text(
+        _canonical_json({
+            "verifier_version": VERIFIER_VERSION,
+            "table_content_hash": table_content_hash,
+            "model_id": model_id,
+            "prompt_sha256": prompt_sha256,
+        })
+    )
+
+
+def _parse_model_outcomes_list(claims: list[ClaimSpec], raw_outcomes: list[Any]) -> dict[str, dict[str, Any]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    for entry in raw_outcomes:
+        if not isinstance(entry, dict):
+            continue
+        rid = str(entry.get("result_id") or "")
+        if rid:
+            v = str(entry.get("verdict") or "unsure").lower()
+            if v not in {"confirmed", "contradicted", "unsure"}:
+                v = "unsure"
+            reason = str(entry.get("reason") or "").strip()
+            fields = [str(f) for f in (entry.get("mismatched_fields") or [])]
+            by_id[rid] = {
+                "verdict": v,
+                "reasons": [reason] if reason else ([] if v == "confirmed" else ["model reader reported mismatch"]),
+                "mismatched_fields": fields,
+            }
+    return {
+        c.result_id: by_id.get(
+            c.result_id,
+            {"verdict": "unsure", "reasons": [f"model reader omitted {c.result_id}"], "mismatched_fields": []},
+        )
+        for c in claims
+    }
+
+
+def _extract_outcomes_from_raw_response(raw_response: Any) -> list[dict[str, Any]] | None:
+    if not isinstance(raw_response, dict):
+        return None
+    if isinstance(raw_response.get("outcomes"), list):
+        return raw_response["outcomes"]
+    content = raw_response.get("content")
+    if isinstance(content, list):
+        parts = [str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text"]
+        if parts:
+            try:
+                parsed = _extract_model_json("\n".join(parts))
+                return parsed.get("outcomes")
+            except Exception:  # noqa: BLE001
+                return None
+    return None
+
+
 def _run_model_reader_for_table(
     *,
     root: Path,
@@ -1310,18 +2518,27 @@ def _run_model_reader_for_table(
     allow_live_model: bool,
     model_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    prompt_path = root / PROMPT_REL_PATH
-    if not prompt_path.is_file():
-        prompt_path = Path(__file__).resolve().parent.parent / PROMPT_REL_PATH
-    prompt_text = prompt_path.read_text(encoding="utf-8") if prompt_path.is_file() else ""
-    prompt_sha = _sha256_text(prompt_text)
+    prompt_text, prompt_sha = _load_prompt_text_and_hash(root)
+    cache_key = _compute_model_cache_key(
+        table_content_hash=table_content_hash,
+        model_id=model_id,
+        prompt_sha256=prompt_sha,
+    )
 
     if table is None:
         outcomes = {
             c.result_id: {"verdict": "unsure", "reasons": ["source table unavailable for model reader"], "mismatched_fields": ["missing_evidence"]}
             for c in claims
         }
-        return outcomes, {"id": "unavailable", "prompt_path": str(PROMPT_REL_PATH), "prompt_sha256": prompt_sha, "mode": "unavailable"}
+        return outcomes, {
+            "id": "unavailable",
+            "prompt_path": str(PROMPT_REL_PATH),
+            "prompt_sha256": prompt_sha,
+            "cache_key": cache_key,
+            "mode": "unavailable",
+            "request_id": "",
+            "raw_response": None,
+        }
 
     raw_reply = _lookup_recorded_reply(
         replies,
@@ -1332,8 +2549,12 @@ def _run_model_reader_for_table(
     )
     mode = "recorded"
     used_model_id = f"recorded:{model_id}" if raw_reply is not None else model_id
+    request_id = ""
+    raw_response: dict[str, Any] | None = None
 
-    if raw_reply is None:
+    if raw_reply is not None:
+        raw_response = copy.deepcopy(raw_reply) if isinstance(raw_reply, dict) else {"raw": raw_reply}
+    else:
         api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
         caller = model_fn or call_anthropic_verifier
         if not allow_live_model or (model_fn is None and not api_key):
@@ -1341,7 +2562,15 @@ def _run_model_reader_for_table(
                 c.result_id: {"verdict": "unsure", "reasons": ["no model reader response available"], "mismatched_fields": []}
                 for c in claims
             }
-            return outcomes, {"id": "unavailable", "prompt_path": str(PROMPT_REL_PATH), "prompt_sha256": prompt_sha, "mode": "unavailable"}
+            return outcomes, {
+                "id": "unavailable",
+                "prompt_path": str(PROMPT_REL_PATH),
+                "prompt_sha256": prompt_sha,
+                "cache_key": cache_key,
+                "mode": "unavailable",
+                "request_id": "",
+                "raw_response": None,
+            }
         mode = "live"
         user_msg = _render_model_user_message(table, claims)
         try:
@@ -1351,34 +2580,31 @@ def _run_model_reader_for_table(
                 c.result_id: {"verdict": "unsure", "reasons": [f"model reader call failed: {exc}"], "mismatched_fields": []}
                 for c in claims
             }
-            return outcomes, {"id": model_id, "prompt_path": str(PROMPT_REL_PATH), "prompt_sha256": prompt_sha, "mode": "error"}
-
-    by_id: dict[str, dict[str, Any]] = {}
-    for entry in raw_reply.get("outcomes") or []:
-        rid = str(entry.get("result_id") or "")
-        if rid:
-            v = str(entry.get("verdict") or "unsure").lower()
-            if v not in {"confirmed", "contradicted", "unsure"}:
-                v = "unsure"
-            reason = str(entry.get("reason") or "").strip()
-            fields = [str(f) for f in (entry.get("mismatched_fields") or [])]
-            by_id[rid] = {
-                "verdict": v,
-                "reasons": [reason] if reason else ([] if v == "confirmed" else ["model reader reported mismatch"]),
-                "mismatched_fields": fields,
+            return outcomes, {
+                "id": model_id,
+                "prompt_path": str(PROMPT_REL_PATH),
+                "prompt_sha256": prompt_sha,
+                "cache_key": cache_key,
+                "mode": "error",
+                "request_id": "",
+                "raw_response": {"error": str(exc)},
             }
+        used_model_id = str(raw_reply.get("model") or model_id)
+        request_id = str(raw_reply.get("request_id") or "")
+        if "raw_response" in raw_reply and isinstance(raw_reply["raw_response"], dict):
+            raw_response = raw_reply["raw_response"]
+        else:
+            raw_response = copy.deepcopy(raw_reply) if isinstance(raw_reply, dict) else {"raw": raw_reply}
 
-    outcomes_out: dict[str, dict[str, Any]] = {}
-    for c in claims:
-        outcomes_out[c.result_id] = by_id.get(
-            c.result_id,
-            {"verdict": "unsure", "reasons": [f"model reader omitted {c.result_id}"], "mismatched_fields": []},
-        )
+    outcomes_out = _parse_model_outcomes_list(claims, raw_reply.get("outcomes") or [])
     return outcomes_out, {
         "id": used_model_id,
         "prompt_path": str(PROMPT_REL_PATH),
         "prompt_sha256": prompt_sha,
+        "cache_key": cache_key,
         "mode": mode,
+        "request_id": request_id,
+        "raw_response": raw_response,
     }
 
 
@@ -1427,9 +2653,12 @@ def _build_claim_spec(
     comp = ev_attrs.get("comparison") or {}
     sys_id = next((l.get("target_id") for l in (ev.get("links") or []) if l.get("relation") == "system"), "")
     prot_id = next((l.get("target_id") for l in (ev.get("links") or []) if l.get("relation") == "assessment"), "")
+    ds_id = next((l.get("target_id") for l in (ev.get("links") or []) if l.get("relation") == "data"), "")
     sys_rec = records_by_id.get(sys_id) or {}
     prot_rec = records_by_id.get(prot_id) or {}
+    ds_rec = records_by_id.get(ds_id) or {}
     prot_attrs = prot_rec.get("attributes") or {}
+    ds_attrs = ds_rec.get("attributes") or {}
     ptable = prot_attrs.get("pipeline_table") or {}
 
     source_ids = res.get("source_ids") or []
@@ -1458,6 +2687,7 @@ def _build_claim_spec(
     reported_sys = str((sys_rec.get("attributes") or {}).get("reported_name") or sys_rec.get("name") or "")
     span = attrs.get("span") or {}
     art_sha = str(artifact_by_source.get(source_id) or (records_by_id.get(source_id, {}).get("attributes") or {}).get("artifact_sha256") or "")
+    grounding_info = resolve_grounding(sys_id, records_by_id)
 
     spec = ClaimSpec(
         result_id=str(res.get("id") or ""),
@@ -1484,7 +2714,20 @@ def _build_claim_spec(
         span_layer_sha256=str(span.get("layer_sha256") or ""),
         span_start=span.get("start"),
         span_end=span.get("end"),
-        pipeline_condition=str(ptable.get("condition") or ""),
+        span_byte_start=span.get("byte_start"),
+        span_byte_end=span.get("byte_end"),
+        eval_id=eval_id,
+        protocol_id=prot_id,
+        protocol_name=str(prot_rec.get("name") or ""),
+        protocol_text=str(prot_attrs.get("protocol") or ""),
+        protocol_source_ids=[str(s) for s in (prot_rec.get("source_ids") or [])],
+        protocol_table_meta=dict(ptable) if isinstance(ptable, dict) else {},
+        protocol_locator=str(prot_attrs.get("source_locator") or ""),
+        dataset_subset_id=ds_id,
+        dataset_subset_name=str(ds_rec.get("name") or ""),
+        dataset_subset_source_ids=[str(s) for s in (ds_rec.get("source_ids") or [])],
+        dataset_subset_locator=str(ds_attrs.get("source_locator") or ""),
+        parent_model=grounding_info.get("parent_model"),
     )
     return spec, source_id, table_index, table_label
 
@@ -1505,17 +2748,20 @@ def recheck_deterministic(
     """Re-run the deterministic reader from archived bytes for PR checks."""
     raw = resolve_archive_object(root, artifact_sha256, origin_url=origin_url)
     if raw is None:
-        return {"available": False, "reason": "archive object not cached locally"}
+        return {"available": False, "reason": f"archive object {artifact_sha256} unavailable"}
     vocab = load_vocab_rules(root)
-    tables, full_text = parse_source_document(raw, media_type)
+    tables, _ = parse_source_document(raw, media_type)
+    layer_info = compute_independent_text_layer(raw, media_type)
     table = _resolve_table_for_group(tables, table_index, table_label)
 
     art_map = {source_id: artifact_sha256}
     det_rows: list[tuple[str, str, list[str]]] = []
     grounding_failures: list[tuple[str, str]] = []
+    claims: list[ClaimSpec] = []
     for res in sorted(results, key=lambda r: str(r.get("id") or "")):
         claim, _, _, _ = _build_claim_spec(res, records_by_id, {}, art_map)
-        det_verdict, det_reasons = run_deterministic_claim_check(claim, table, full_text, vocab)
+        claims.append(claim)
+        det_verdict, det_reasons = run_deterministic_claim_check(claim, table, layer_info, vocab)
         det_rows.append((claim.result_id, det_verdict, det_reasons))
         grounded, g_reason = check_configuration_grounding(claim.system_id, records_by_id)
         if not grounded:
@@ -1525,6 +2771,8 @@ def recheck_deterministic(
     return {
         "available": True,
         "digest": digest,
+        "table": table,
+        "claims": claims,
         "outcomes": {rid: {"verdict": v, "reasons": r} for rid, v, r in det_rows},
         "grounding_failures": grounding_failures,
     }
@@ -1551,6 +2799,11 @@ def _verdict_receipt_str(verdict_path: Path, root: Path) -> str:
         return verdict_path.as_posix()
 
 
+def _result_table_key_from_record(res: dict[str, Any], records_by_id: dict[str, dict[str, Any]]) -> tuple[str, int]:
+    claim, sid, tidx, _ = _build_claim_spec(res, records_by_id, {}, {})
+    return sid, tidx
+
+
 def verify_batch(
     ingest_dir: Path,
     batch_dir_or_file: Path,
@@ -1559,7 +2812,6 @@ def verify_batch(
     db_path: Path | None = None,
     verdict_dir: Path | None = None,
     out_dir: Path | None = None,
-    replies_path: Path | None = None,
     replies_map: dict[str, Any] | None = None,
     model_id: str = DEFAULT_MODEL,
     allow_live_model: bool = True,
@@ -1591,8 +2843,7 @@ def verify_batch(
     artifact_by_source = {sid: str(info.get("artifact_sha256") or "") for sid, info in source_info_by_id.items()}
 
     loaded_replies = dict(replies_map) if replies_map is not None else None
-    if loaded_replies is None and replies_path is not None and replies_path.is_file():
-        loaded_replies = json.loads(replies_path.read_text(encoding="utf-8"))
+    _, prompt_sha = _load_prompt_text_and_hash(root)
 
     vocab = load_vocab_rules(root)
     resolved_verdict_dir = verdict_dir if verdict_dir is not None else (root / VERDICT_STORE_REL)
@@ -1600,8 +2851,9 @@ def verify_batch(
     today = date_str or dt.datetime.now(dt.timezone.utc).date().isoformat()
     verified_at = f"{today}T00:00:00Z" if date_str else dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    # Parse every source document referenced in ingest.json once.
+    # Parse every source document referenced in ingest.json and build its independent text layer.
     parsed_docs: dict[str, tuple[list[ParsedTable], str] | Exception | None] = {}
+    layer_docs: dict[str, TextLayerInfo | None] = {}
     for sid, sinfo in source_info_by_id.items():
         art_sha = str(sinfo.get("artifact_sha256") or "")
         origin_url = str(sinfo.get("origin_url") or "")
@@ -1609,18 +2861,27 @@ def verify_batch(
         raw_bytes = resolve_archive_object(root, art_sha, origin_url=origin_url)
         if raw_bytes is None:
             parsed_docs[sid] = None
+            layer_docs[sid] = None
         else:
             try:
                 parsed_docs[sid] = parse_source_document(raw_bytes, media_type)
+                layer_docs[sid] = compute_independent_text_layer(raw_bytes, media_type)
             except Exception as exc:  # noqa: BLE001
                 parsed_docs[sid] = exc
+                layer_docs[sid] = None
 
-    # Group promoted results by (source_id, table_index).
+    # Group promoted results by (source_id, table_index) in both batch and store.
     promoted_results = [r for r in batch_records if r.get("kind") == "result"]
     claims_by_table: dict[tuple[str, int], list[tuple[dict[str, Any], ClaimSpec]]] = {}
     for res in promoted_results:
         claim, sid, tidx, _ = _build_claim_spec(res, records_by_id, cand_by_id, artifact_by_source)
         claims_by_table.setdefault((sid, tidx), []).append((res, claim))
+
+    store_promoted_by_table: dict[tuple[str, int], set[str]] = {}
+    for rid, rec in records_by_id.items():
+        if rec.get("kind") == "result" and (rec.get("attributes") or {}).get("promoted_by") == PROMOTED_BY_VALUE:
+            tkey = _result_table_key_from_record(rec, records_by_id)
+            store_promoted_by_table.setdefault(tkey, set()).add(rid)
 
     # Index candidates and exclusions per table.
     cands_by_table: dict[tuple[str, int], list[dict[str, Any]]] = {}
@@ -1656,7 +2917,7 @@ def verify_batch(
         table_claims = [p[1] for p in paired]
         parsed_entry = parsed_docs.get(sid)
         parsed_tables = parsed_entry[0] if isinstance(parsed_entry, tuple) else []
-        full_text = parsed_entry[1] if isinstance(parsed_entry, tuple) else ""
+        layer_info = layer_docs.get(sid)
 
         claim_lbl = next((c.table_label for c in table_claims if c.table_label), "")
         if not claim_lbl:
@@ -1692,28 +2953,7 @@ def verify_batch(
                 "reason": ex_reason,
             })
 
-        # Reuse stored verdict when cached for (table_content_hash, verifier_version).
-        if not refresh_cache and v_path.is_file():
-            cached = json.loads(v_path.read_text(encoding="utf-8"))
-            if cached.get("table_content_hash") == content_hash and cached.get("verifier_version") == VERIFIER_VERSION:
-                cache_hits += 1
-                cached_rel = _verdict_receipt_str(v_path, root)
-                table_summaries.append({
-                    "source_id": sid,
-                    "table_index": tidx,
-                    "table_label": cached.get("table_label") or table_label,
-                    "table_content_hash": content_hash,
-                    "verdict": cached.get("verdict"),
-                    "verdict_file": cached_rel,
-                    "cached": True,
-                    "promoted_cells": len(cached.get("result_ids") or []),
-                    "unpromoted_cells": len(cached.get("unpromoted_candidates") or []),
-                    "outcomes": cached.get("outcomes") or [],
-                    "unpromoted_candidates": cached.get("unpromoted_candidates") or [],
-                })
-                continue
-
-        # Handle tables with no promoted results or missing/unreadable source layer.
+        # Handle tables with no promoted results in batch.
         if not table_claims:
             table_verdict = {
                 "schema_version": "1",
@@ -1731,7 +2971,7 @@ def verify_batch(
                 "result_ids": [],
                 "readers": {
                     "deterministic": {"id": DETERMINISTIC_READER_ID, "digest": _compute_deterministic_digest(VERIFIER_VERSION, content_hash, []), "mode": "no-promoted-results"},
-                    "model": {"id": "not-called", "prompt_path": str(PROMPT_REL_PATH), "prompt_sha256": "", "mode": "not-called"},
+                    "model": {"id": "not-called", "prompt_path": str(PROMPT_REL_PATH), "prompt_sha256": prompt_sha, "mode": "not-called", "request_id": "", "raw_response": None},
                 },
                 "outcomes": [],
                 "unpromoted_candidates": unpromoted,
@@ -1787,7 +3027,7 @@ def verify_batch(
                 "result_ids": sorted(c.result_id for c in table_claims),
                 "readers": {
                     "deterministic": {"id": DETERMINISTIC_READER_ID, "digest": _compute_deterministic_digest(VERIFIER_VERSION, content_hash, det_rows), "mode": "missing-layer"},
-                    "model": {"id": "unavailable", "prompt_path": str(PROMPT_REL_PATH), "prompt_sha256": "", "mode": "unavailable"},
+                    "model": {"id": "unavailable", "prompt_path": str(PROMPT_REL_PATH), "prompt_sha256": prompt_sha, "mode": "unavailable", "request_id": "", "raw_response": None},
                 },
                 "outcomes": outcomes_list,
                 "unpromoted_candidates": unpromoted,
@@ -1809,52 +3049,113 @@ def verify_batch(
             })
             continue
 
-        # Run deterministic reader on every claim in this table.
+        # ALWAYS run the deterministic reader and configuration grounding check even on a model cache hit.
+        sorted_claims = sorted(table_claims, key=lambda c: c.result_id)
         det_by_id: dict[str, tuple[str, list[str]]] = {}
         det_rows = []
-        grounding_by_id: dict[str, tuple[bool, str]] = {}
-        for claim in sorted(table_claims, key=lambda c: c.result_id):
-            dv, dr = run_deterministic_claim_check(claim, resolved_table, full_text, vocab)
+        grounding_by_id: dict[str, dict[str, Any]] = {}
+        for claim in sorted_claims:
+            dv, dr = run_deterministic_claim_check(claim, resolved_table, layer_info, vocab)
             det_by_id[claim.result_id] = (dv, dr)
             det_rows.append((claim.result_id, dv, dr))
-            grounding_by_id[claim.result_id] = check_configuration_grounding(claim.system_id, records_by_id)
+            grounding_by_id[claim.result_id] = resolve_grounding(claim.system_id, records_by_id)
+        det_digest = _compute_deterministic_digest(VERIFIER_VERSION, content_hash, det_rows)
 
-        # Run model reader cleanly without re-using kb/promote.py.
-        model_outcomes, model_meta = _run_model_reader_for_table(
-            root=root,
-            table=resolved_table,
-            claims=sorted(table_claims, key=lambda c: c.result_id),
-            source_id=sid,
-            table_index=tidx,
-            table_label=table_label,
+        # Whole-table coverage check: every promoted result in store/table and every unexplained omission.
+        batch_rids = {c.result_id for c in sorted_claims}
+        missing_store_rids = sorted(store_promoted_by_table.get((sid, tidx), set()) - batch_rids)
+        unexplained_omissions = [u for u in unpromoted if u.get("outcome") == "not_promoted"]
+
+        # Only cache the LIVE model call, keyed by (content_hash, VERIFIER_VERSION, model_id, prompt_sha256).
+        expected_cache_key = _compute_model_cache_key(
             table_content_hash=content_hash,
             model_id=model_id,
-            replies=loaded_replies,
-            allow_live_model=allow_live_model,
-            model_fn=model_fn,
+            prompt_sha256=prompt_sha,
         )
-        if model_meta.get("mode") == "live":
-            model_calls += 1
+        model_outcomes: dict[str, dict[str, Any]] | None = None
+        model_meta: dict[str, Any] | None = None
+        model_cache_hit = False
+
+        if not refresh_cache and loaded_replies is None and v_path.is_file():
+            try:
+                cached = json.loads(v_path.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                cached = {}
+            c_model = ((cached.get("readers") or {}).get("model") or {})
+            c_det = ((cached.get("readers") or {}).get("deterministic") or {})
+            raw_outcomes = _extract_outcomes_from_raw_response(c_model.get("raw_response"))
+            if (
+                cached.get("table_content_hash") == content_hash
+                and cached.get("verifier_version") == VERIFIER_VERSION
+                and c_det.get("digest") == det_digest
+                and c_model.get("mode") == "live"
+                and c_model.get("id") == model_id
+                and c_model.get("prompt_sha256") == prompt_sha
+                and c_model.get("cache_key") == expected_cache_key
+                and bool(str(c_model.get("request_id") or "").strip())
+                and raw_outcomes is not None
+            ):
+                parsed_cached_mo = _parse_model_outcomes_list(sorted_claims, raw_outcomes)
+                stored_by_rid = {str(o.get("result_id")): (o.get("model") or {}) for o in (cached.get("outcomes") or []) if isinstance(o, dict)}
+                consistent = all(
+                    stored_by_rid.get(rid, {}).get("verdict") == parsed_cached_mo[rid]["verdict"]
+                    for rid in parsed_cached_mo
+                )
+                if consistent:
+                    model_outcomes = parsed_cached_mo
+                    model_meta = c_model
+                    model_cache_hit = True
+                    cache_hits += 1
+
+        if model_outcomes is None or model_meta is None:
+            model_outcomes, model_meta = _run_model_reader_for_table(
+                root=root,
+                table=resolved_table,
+                claims=sorted_claims,
+                source_id=sid,
+                table_index=tidx,
+                table_label=table_label,
+                table_content_hash=content_hash,
+                model_id=model_id,
+                replies=loaded_replies,
+                allow_live_model=allow_live_model,
+                model_fn=model_fn,
+            )
+            if model_meta.get("mode") == "live":
+                model_calls += 1
 
         # Combine per-cell outcomes: cleared ONLY when deterministic + model confirm AND configuration is grounded.
         combined_outcomes: list[dict[str, Any]] = []
         has_rejected = False
         has_unsure = False
-        for claim in sorted(table_claims, key=lambda c: c.result_id):
+        partial_reasons: list[str] = []
+        if missing_store_rids:
+            partial_reasons.append(f"verdict omits existing store promoted results for {table_label}: {missing_store_rids}")
+        if unexplained_omissions:
+            partial_reasons.append(
+                f"partial table promotion: {len(unexplained_omissions)} numeric candidate(s) omitted without exclusion reason"
+            )
+
+        for claim in sorted_claims:
             dv, dr = det_by_id[claim.result_id]
             mo = model_outcomes[claim.result_id]
             mv = mo["verdict"]
             mr = list(mo.get("reasons") or [])
-            grounded, g_reason = grounding_by_id[claim.result_id]
+            g_info = grounding_by_id[claim.result_id]
+            grounded = bool(g_info["grounded"])
+            g_reason = str(g_info["reason"] or "")
+            g_conflict = bool(g_info.get("conflict"))
 
             reasons: list[str] = []
-            if dv == "contradicted" or mv == "contradicted":
+            if dv == "contradicted" or mv == "contradicted" or (not grounded and g_conflict):
                 cell_verdict = "rejected"
                 has_rejected = True
                 if dv == "contradicted":
                     reasons.extend(dr)
                 if mv == "contradicted":
                     reasons.extend(mr)
+                if not grounded and g_conflict:
+                    reasons.append(g_reason or "configuration is not grounded")
             elif not grounded:
                 cell_verdict = "unsure"
                 has_unsure = True
@@ -1864,12 +3165,18 @@ def verify_batch(
                 if mv != "confirmed":
                     reasons.extend(mr)
             elif dv == "confirmed" and mv == "confirmed":
-                cell_verdict = "cleared"
+                if partial_reasons:
+                    cell_verdict = "unsure"
+                    has_unsure = True
+                    reasons.extend(partial_reasons)
+                else:
+                    cell_verdict = "cleared"
             else:
                 cell_verdict = "unsure"
                 has_unsure = True
                 reasons.extend(dr)
                 reasons.extend(mr)
+                reasons.extend(partial_reasons)
 
             combined_outcomes.append({
                 "result_id": claim.result_id,
@@ -1878,12 +3185,12 @@ def verify_batch(
                 "reasons": list(dict.fromkeys(r for r in reasons if r)),
                 "deterministic": {"verdict": dv, "reasons": dr},
                 "model": {"verdict": mv, "reasons": mr, "mismatched_fields": list(mo.get("mismatched_fields") or [])},
-                "grounding": {"grounded": grounded, "reason": g_reason},
+                "grounding": {"grounded": grounded, "reason": g_reason, "parent_model": g_info.get("parent_model")},
             })
 
         if has_rejected:
             overall = "rejected"
-        elif has_unsure or not combined_outcomes:
+        elif has_unsure or partial_reasons or not combined_outcomes:
             overall = "unsure"
         else:
             overall = "cleared"
@@ -1904,7 +3211,7 @@ def verify_batch(
             "readers": {
                 "deterministic": {
                     "id": DETERMINISTIC_READER_ID,
-                    "digest": _compute_deterministic_digest(VERIFIER_VERSION, content_hash, det_rows),
+                    "digest": det_digest,
                     "mode": f"independent-{resolved_table.source_format}-and-text-layer" if resolved_table else "missing-table",
                 },
                 "model": model_meta,
@@ -1922,7 +3229,7 @@ def verify_batch(
             "table_content_hash": content_hash,
             "verdict": overall,
             "verdict_file": _verdict_receipt_str(v_path, root),
-            "cached": False,
+            "cached": model_cache_hit,
             "promoted_cells": len(combined_outcomes),
             "unpromoted_cells": len(unpromoted),
             "outcomes": combined_outcomes,
@@ -1961,6 +3268,7 @@ def apply_cleared_verdicts(
     *,
     root: Path = Path("."),
     records_cmd: list[str] | None = None,
+    check_shapes: bool = False,
 ) -> list[str]:
     """Apply `cleared` table verdicts only through `npm run records -- change`."""
     results_dir = root / "data" / "evidence" / "results"
@@ -1977,6 +3285,7 @@ def apply_cleared_verdicts(
             rec = json.loads(stripped)
             stored_lines[rec["id"]] = (stripped, rec)
 
+    _, expected_prompt_sha = _load_prompt_text_and_hash(root)
     applied_ids: list[str] = []
     for tbl in summary.get("tables") or []:
         if tbl.get("verdict") != "cleared":
@@ -1987,6 +3296,22 @@ def apply_cleared_verdicts(
         model_info = (verdict_doc.get("readers") or {}).get("model") or {}
         det_info = (verdict_doc.get("readers") or {}).get("deterministic") or {}
         used_model = str(model_info.get("id") or "unavailable")
+        model_mode = str(model_info.get("mode") or "")
+        req_id = str(model_info.get("request_id") or "").strip()
+        raw_resp = model_info.get("raw_response")
+        p_sha = str(model_info.get("prompt_sha256") or "")
+        if (
+            model_mode != "live"
+            or used_model in {"", "unavailable", "not-called", "hand-written"}
+            or used_model.startswith("recorded:")
+            or not req_id
+            or not isinstance(raw_resp, dict)
+            or p_sha != expected_prompt_sha
+        ):
+            raise ValueError(
+                f"Refusing to apply non-live or unverified verdict {verdict_rel} (mode={model_mode!r}, model={used_model!r})"
+            )
+
         review_date = str(verdict_doc.get("date") or summary.get("date") or "")
         reviewed_at = str(verdict_doc.get("verified_at") or f"{review_date}T00:00:00Z")
         source_id = str(verdict_doc.get("source_id") or "")
@@ -2011,7 +3336,6 @@ def apply_cleared_verdicts(
             review_obj: dict[str, Any] = {
                 "method": [VERIFY_REVIEW_METHOD, "deterministic-table-parse", "ai-assisted-source-review"],
                 "reviewer": _reviewer_concepts_for_model(used_model),
-                "date": review_date,
                 "reviewed_at": reviewed_at,
                 "receipt": verdict_rel,
                 "method_note": f"{VERIFIER_VERSION}; deterministic={det_info.get('id', DETERMINISTIC_READER_ID)}; model={used_model}",
@@ -2040,6 +3364,8 @@ def apply_cleared_verdicts(
             cmd.extend(["change", verdict_rel, batch_dir_name, "--changes", str(changes_file)])
             if root != Path("."):
                 cmd.extend(["--root", str(root)])
+            if check_shapes:
+                cmd.append("--shapes")
             subprocess.run(cmd, check=True)
             applied_ids.extend(cl["id"] for cl in change_lines)
         finally:
@@ -2055,12 +3381,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--db", type=Path, default=None, help="Optional kb.sqlite path for additional parent lookup")
     p.add_argument("--verdict-dir", type=Path, default=None, help="Directory storing table verdicts (default: <root>/data/omics/reviews/table-verdicts)")
     p.add_argument("--out", type=Path, default=None, help="Directory for verify.json summary (default: promoted directory)")
-    p.add_argument("--replies", type=Path, default=None, help="Recorded JSON replies for the model reader")
     p.add_argument("--model", default=DEFAULT_MODEL, help="Model ID for live model verification calls")
-    p.add_argument("--no-model", action="store_true", help="Disable live API calls (never clears without recorded/cached reply)")
+    p.add_argument("--no-model", action="store_true", help="Disable live API calls (never clears without live model)")
     p.add_argument("--refresh", action="store_true", help="Re-evaluate tables even if a matching cached verdict exists")
     p.add_argument("--date", default=None, help="Override verification date YYYY-MM-DD")
     p.add_argument("--apply", action="store_true", help="Apply cleared verdicts through npm run records -- change")
+    p.add_argument("--shapes", action="store_true", help="Validate SHACL shapes on changed records even when --root is not '.'")
     p.add_argument("--batch-name", default=None, help="Batch name recorded in provenance changed_by.inputs when using --apply")
     p.add_argument("--json", action="store_true", help="Print verify.json summary to stdout")
     return p
@@ -2075,7 +3401,6 @@ def main(argv: list[str] | None = None) -> int:
         db_path=args.db,
         verdict_dir=args.verdict_dir,
         out_dir=args.out,
-        replies_path=args.replies,
         model_id=args.model,
         allow_live_model=not args.no_model,
         refresh_cache=args.refresh,
@@ -2083,7 +3408,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.apply:
         batch_label = args.batch_name or (args.promoted.parent.name if args.promoted.is_file() else args.promoted.name)
-        applied = apply_cleared_verdicts(summary, batch_label, root=args.root)
+        applied = apply_cleared_verdicts(summary, batch_label, root=args.root, check_shapes=args.shapes)
         summary["applied_result_ids"] = applied
     if args.json:
         print(json.dumps(summary, indent=2, sort_keys=True, ensure_ascii=False))
