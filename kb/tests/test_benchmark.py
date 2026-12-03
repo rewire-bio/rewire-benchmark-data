@@ -1123,11 +1123,68 @@ class TestRound3Measurements(unittest.TestCase):
         )
 
         # build_stage4_gold explicitly drops curation_grounding rather than scoring duplicate configs.
-        g4 = bench_gold.build_stage4_gold(root=REPO_ROOT)
-        self.assertTrue(g4["curation_grounding_dropped"])
-        self.assertNotIn("curation_grounding", g4)
-        self.assertTrue(g4["curation_grounding_drop_reason"])
-        self.assertGreater(len(g4["pre554_configurations"]), 0)
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "data/entities").mkdir(parents=True)
+            (root / "data/entities/models.jsonl").write_text(
+                json.dumps({"id": "m-gold-root", "kind": "model", "name": "GoldRoot", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {}}) + "\n",
+                encoding="utf-8",
+            )
+            snap = bench_common.StoreSnapshot.load(root)
+            cfg_line = json.dumps({
+                "id": "cfg-1",
+                "kind": "configuration",
+                "name": "Cfg 1",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [{"relation": "configuration_of", "target_id": "m-gold-root"}],
+                "attributes": {"reported_name": "Cfg 1"},
+            }) + "\n"
+            with mock.patch("subprocess.check_output", return_value=cfg_line):
+                g4 = bench_gold.build_stage4_gold(root=root, snapshot=snap)
+            self.assertTrue(g4["curation_grounding_dropped"])
+            self.assertNotIn("curation_grounding", g4)
+            self.assertTrue(g4["curation_grounding_drop_reason"])
+            self.assertEqual(len(g4["pre554_configurations"]), 1)
+
+    def test_stage3_promote_json_drop_reasons(self) -> None:
+        promote_json = {
+            "tables": [
+                {
+                    "table_index": 0,
+                    "shape": "refused",
+                    "shape_reason": "no_metric_axis: 0/6 column metric hits, 0/4 row metric hits",
+                    "kept_cells": [],
+                    "excluded_cells": [
+                        {"candidate_id": "cand-drop-1", "reason": "no_metric_axis: 0/6 column metric hits, 0/4 row metric hits"},
+                    ],
+                    "already_in_store": [],
+                },
+                {
+                    "table_index": 1,
+                    "shape": "wide",
+                    "shape_reason": "column_headers_matched_metrics",
+                    "kept_cells": [
+                        {"candidate_id": "cand-kept-1", "result_id": "res-kept-1"},
+                    ],
+                    "excluded_cells": [
+                        {"candidate_id": "cand-drop-2", "reason": "duplicate_evaluation_metric:auroc"},
+                    ],
+                    "already_in_store": [
+                        {"candidate_id": "cand-ais-1", "existing_id": "res-old-1"},
+                    ],
+                },
+            ]
+        }
+        drop_cid, shape_tidx, kept_map = bench_stages._index_promote_report(promote_json)
+        self.assertEqual(kept_map["res-kept-1"], "cand-kept-1")
+        self.assertEqual(bench_stages._drop_reason_bucket(drop_cid["cand-drop-1"]), "no_metric_axis")
+        self.assertEqual(bench_stages._drop_reason_bucket(drop_cid["cand-drop-2"]), "duplicate_evaluation_metric")
+        self.assertEqual(bench_stages._drop_reason_bucket(drop_cid["cand-ais-1"]), "already_in_store")
+        self.assertEqual(shape_tidx[0], "no_metric_axis: 0/6 column metric hits, 0/4 row metric hits")
 
     def test_stage5_known_findings_classifications_and_isolation(self) -> None:
         import gold as bench_gold
@@ -1323,7 +1380,9 @@ class TestRound3Measurements(unittest.TestCase):
             sc_p = Path(td) / "miss_sc.json"
             base_p = Path(td) / "base.json"
             sc_p.write_text(json.dumps(miss_sc), encoding="utf-8")
-            with mock.patch.object(sys, "argv", ["check.py", "--scorecard", str(sc_p), "--baseline", str(base_p), "--write-baseline"]):
+            with mock.patch("sys.stderr", io.StringIO()), mock.patch.object(
+                sys, "argv", ["check.py", "--scorecard", str(sc_p), "--baseline", str(base_p), "--write-baseline"]
+            ):
                 self.assertEqual(bench_check.main(), 2)
             self.assertFalse(base_p.exists())
 

@@ -413,6 +413,31 @@ def _drop_reason_bucket(reason: str) -> str:
     return head or "excluded"
 
 
+def _index_promote_report(
+    promote_json: dict[str, Any],
+) -> tuple[dict[str, str], dict[int, str], dict[str, str]]:
+    """Index promote.json drop reasons, table shape reasons, and kept result-to-candidate mappings."""
+    drop_reason_by_cid: dict[str, str] = {}
+    shape_reason_by_tidx: dict[int, str] = {}
+    promoted_cid_by_resid: dict[str, str] = {}
+    for tbl in promote_json.get("tables") or promote_json.get("table_reports") or []:
+        tidx = tbl.get("table_index")
+        if tidx is not None and tbl.get("shape_reason"):
+            shape_reason_by_tidx[int(tidx)] = str(tbl["shape_reason"])
+        for kc in tbl.get("kept_cells") or []:
+            if kc.get("result_id") and kc.get("candidate_id"):
+                promoted_cid_by_resid[str(kc["result_id"])] = str(kc["candidate_id"])
+        for ex in tbl.get("excluded_cells") or []:
+            if ex.get("candidate_id"):
+                drop_reason_by_cid[str(ex["candidate_id"])] = str(
+                    ex.get("reason") or tbl.get("shape_reason") or "excluded"
+                )
+        for ais in tbl.get("already_in_store") or []:
+            if ais.get("candidate_id"):
+                drop_reason_by_cid[str(ais["candidate_id"])] = "already_in_store"
+    return drop_reason_by_cid, shape_reason_by_tidx, promoted_cid_by_resid
+
+
 def _cand_table_group_key(cand: dict[str, Any], container_by_layer_sha: dict[str, str] | None = None) -> tuple[str, int, str]:
     anchor = cand.get("anchor") or {}
     lsha = str(cand.get("layer_sha256") or "")
@@ -1818,24 +1843,7 @@ def _evaluate_single_paper(
 
     # Index promote.json drop reasons and kept candidate-to-result mappings.
     promote_json = res1.get("promote_json") or {}
-    drop_reason_by_cid: dict[str, str] = {}
-    shape_reason_by_tidx: dict[int, str] = {}
-    promoted_cid_by_resid: dict[str, str] = {}
-    for tbl in promote_json.get("table_reports") or []:
-        tidx = tbl.get("table_index")
-        if tidx is not None and tbl.get("shape") == "refused":
-            shape_reason_by_tidx[int(tidx)] = str(tbl.get("shape_reason") or "table_refused")
-        for kc in tbl.get("kept_cells") or []:
-            if kc.get("result_id") and kc.get("candidate_id"):
-                promoted_cid_by_resid[str(kc["result_id"])] = str(kc["candidate_id"])
-        for ex in tbl.get("excluded_cells") or []:
-            if ex.get("candidate_id"):
-                drop_reason_by_cid[str(ex["candidate_id"])] = str(
-                    ex.get("reason") or tbl.get("shape_reason") or "excluded"
-                )
-        for ais in tbl.get("already_in_store") or []:
-            if ais.get("candidate_id"):
-                drop_reason_by_cid[str(ais["candidate_id"])] = "already_in_store"
+    drop_reason_by_cid, shape_reason_by_tidx, promoted_cid_by_resid = _index_promote_report(promote_json)
 
     # Stage 3 scores grounded output (`linked_records` after ground_promoted_batch).
     scored_records = res1["linked_records"] if res1["linked_records"] else res1["batch_records"]
