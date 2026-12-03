@@ -22,6 +22,9 @@ import {
 import type { Rec } from "../scripts/omics/checks/finding";
 import { duplicateArtifact } from "../scripts/omics/checks/duplicate_artifact";
 import { printedVsNumeric } from "../scripts/omics/checks/printed_vs_numeric";
+import { ciAndTopkSanity } from "../scripts/omics/checks/ci_and_topk_sanity";
+import { undeclaredCompilation } from "../scripts/omics/checks/undeclared_compilation";
+import { unmarkedControlWinner } from "../scripts/omics/checks/unmarked_control_winner";
 
 const baseline = JSON.parse(fs.readFileSync(baselineFile, "utf8")) as Baseline;
 const input = loadInput();
@@ -189,5 +192,94 @@ describe("deterministic checks", () => {
       ],
     });
     expect(c9Superseded.map((f) => f.subject)).toEqual(["ghi https://example.org/c"]);
+  });
+
+  it("covers C14 CI/top-k/bounds sanity, C15 undeclared compilation, and C16 unmarked controls", () => {
+    const baseInput = { ...input, records: [], results: [], sources: [] };
+    const c14Findings = ciAndTopkSanity.run({
+      ...baseInput,
+      records: [
+        { id: "e-topk", kind: "evaluation", status: "source_checked", source_ids: ["s1"], links: [{ relation: "system", target_id: "m1" }, { relation: "data", target_id: "d1" }], attributes: {} },
+      ],
+      results: [
+        { id: "r-ci-ok", kind: "result", status: "source_checked", source_ids: ["s1"], links: [], attributes: { metric: "auroc", unit: "unitless", numeric_value: "0.80", uncertainty: [{ type: "confidence_interval", lower: "0.75", upper: "0.85" }] } },
+        { id: "r-ci-bad", kind: "result", status: "source_checked", source_ids: ["s1"], links: [], attributes: { metric: "top-1-mces", unit: "unitless", numeric_value: "15.4", printed_value: "15.4 (15.1-15.3)" } },
+        { id: "r-diff-neg", kind: "result", status: "source_checked", source_ids: ["s1"], links: [], attributes: { metric: "auprc-relative-difference", unit: "percent", numeric_value: "-54.88" } },
+        { id: "r-bound-bad", kind: "result", status: "source_checked", source_ids: ["s1"], links: [], attributes: { metric: "auroc", unit: "unitless", numeric_value: "87.61" } },
+        { id: "r-k1-mces", kind: "result", status: "source_checked", source_ids: ["s1"], links: [{ relation: "evaluation", target_id: "e-topk" }], attributes: { metric: "top-1-mces", metric_direction: "lower", unit: "unitless", numeric_value: "13.96" } },
+        { id: "r-k10-mces", kind: "result", status: "source_checked", source_ids: ["s1"], links: [{ relation: "evaluation", target_id: "e-topk" }], attributes: { metric: "top-10-mces", metric_direction: "lower", unit: "unitless", numeric_value: "11.68" } },
+        { id: "r-k1-acc", kind: "result", status: "source_checked", source_ids: ["s1"], links: [{ relation: "evaluation", target_id: "e-topk" }], attributes: { metric: "top-1-accuracy", metric_direction: "higher", unit: "percent", numeric_value: "40.0", metric_qualifier: "InChIKey-14" } },
+        { id: "r-k10-acc", kind: "result", status: "source_checked", source_ids: ["s1"], links: [{ relation: "evaluation", target_id: "e-topk" }], attributes: { metric: "top-10-accuracy", metric_direction: "higher", unit: "percent", numeric_value: "32.0", metric_qualifier: "InChIKey-14" } },
+        { id: "r-k10-full", kind: "result", status: "source_checked", source_ids: ["s1"], links: [{ relation: "evaluation", target_id: "e-topk" }], attributes: { metric: "top-10-accuracy", metric_direction: "higher", unit: "percent", numeric_value: "12.0", metric_qualifier: "Full InChIKey" } },
+      ],
+    });
+    expect(c14Findings.map((f) => [f.rule, f.subject])).toEqual([
+      ["point-outside-ci", "r-ci-bad"],
+      ["domain-bounds", "r-bound-bad"],
+      ["topk-monotonicity", "r-k1-acc vs r-k10-acc"],
+    ]);
+
+    const c15CompanionSafe = undeclaredCompilation.run({
+      ...baseInput,
+      sources: [
+        { id: "src-1", kind: "source", status: "source_checked", links: [{ relation: "companion_of", target_id: "src-2" }], attributes: {} },
+        { id: "src-2", kind: "source", status: "source_checked", links: [], attributes: {} },
+      ],
+      records: [
+        { id: "c15-e1", kind: "evaluation", status: "source_checked", source_ids: ["src-1"], links: [{ relation: "system", target_id: "m1" }], attributes: { origin: "author_reported" } },
+        { id: "c15-e2", kind: "evaluation", status: "source_checked", source_ids: ["src-1"], links: [{ relation: "system", target_id: "m2" }], attributes: { origin: "author_reported" } },
+        { id: "c15-e3", kind: "evaluation", status: "source_checked", source_ids: ["src-1"], links: [{ relation: "system", target_id: "m3" }], attributes: { origin: "author_reported" } },
+        { id: "c15-f1", kind: "evaluation", status: "source_checked", source_ids: ["src-2"], links: [{ relation: "system", target_id: "m1" }], attributes: { origin: "author_reported" } },
+        { id: "c15-f2", kind: "evaluation", status: "source_checked", source_ids: ["src-2"], links: [{ relation: "system", target_id: "m2" }], attributes: { origin: "author_reported" } },
+        { id: "c15-f3", kind: "evaluation", status: "source_checked", source_ids: ["src-2"], links: [{ relation: "system", target_id: "m3" }], attributes: { origin: "author_reported" } },
+      ],
+      results: [
+        { id: "c15-r1", kind: "result", status: "source_checked", source_ids: ["src-1"], links: [{ relation: "evaluation", target_id: "c15-e1" }], attributes: { metric: "auroc", numeric_value: "0.712" } },
+        { id: "c15-r2", kind: "result", status: "source_checked", source_ids: ["src-1"], links: [{ relation: "evaluation", target_id: "c15-e2" }], attributes: { metric: "auroc", numeric_value: "0.823" } },
+        { id: "c15-r3", kind: "result", status: "source_checked", source_ids: ["src-1"], links: [{ relation: "evaluation", target_id: "c15-e3" }], attributes: { metric: "auroc", numeric_value: "0.654" } },
+        { id: "c15-s1", kind: "result", status: "source_checked", source_ids: ["src-2"], links: [{ relation: "evaluation", target_id: "c15-f1" }], attributes: { metric: "auroc", numeric_value: "0.712" } },
+        { id: "c15-s2", kind: "result", status: "source_checked", source_ids: ["src-2"], links: [{ relation: "evaluation", target_id: "c15-f2" }], attributes: { metric: "auroc", numeric_value: "0.823" } },
+        { id: "c15-s3", kind: "result", status: "source_checked", source_ids: ["src-2"], links: [{ relation: "evaluation", target_id: "c15-f3" }], attributes: { metric: "auroc", numeric_value: "0.654" } },
+      ],
+    });
+    expect(c15CompanionSafe).toEqual([]);
+
+    const c15Findings = undeclaredCompilation.run({
+      ...baseInput,
+      sources: [
+        { id: "src-a", kind: "source", status: "source_checked", links: [], attributes: {} },
+        { id: "src-b", kind: "source", status: "source_checked", links: [], attributes: {} },
+      ],
+      records: [
+        { id: "ea-1", kind: "evaluation", status: "source_checked", source_ids: ["src-a"], links: [{ relation: "system", target_id: "m1" }], attributes: { origin: "author_reported" } },
+        { id: "ea-2", kind: "evaluation", status: "source_checked", source_ids: ["src-a"], links: [{ relation: "system", target_id: "m2" }], attributes: { origin: "author_reported" } },
+        { id: "ea-3", kind: "evaluation", status: "source_checked", source_ids: ["src-a"], links: [{ relation: "system", target_id: "m3" }], attributes: { origin: "author_reported" } },
+        { id: "eb-1", kind: "evaluation", status: "source_checked", source_ids: ["src-b"], links: [{ relation: "system", target_id: "m1" }], attributes: { origin: "independent_paper" } },
+        { id: "eb-2", kind: "evaluation", status: "source_checked", source_ids: ["src-b"], links: [{ relation: "system", target_id: "m2" }], attributes: { origin: "independent_paper" } },
+        { id: "eb-3", kind: "evaluation", status: "source_checked", source_ids: ["src-b"], links: [{ relation: "system", target_id: "m3" }], attributes: { origin: "independent_paper" } },
+      ],
+      results: [
+        { id: "ra-1", kind: "result", status: "source_checked", source_ids: ["src-a"], links: [{ relation: "evaluation", target_id: "ea-1" }], attributes: { metric: "auroc", numeric_value: "0.712" } },
+        { id: "ra-2", kind: "result", status: "source_checked", source_ids: ["src-a"], links: [{ relation: "evaluation", target_id: "ea-2" }], attributes: { metric: "auroc", numeric_value: "0.823" } },
+        { id: "ra-3", kind: "result", status: "source_checked", source_ids: ["src-a"], links: [{ relation: "evaluation", target_id: "ea-3" }], attributes: { metric: "auroc", numeric_value: "0.654" } },
+        { id: "rb-1", kind: "result", status: "source_checked", source_ids: ["src-b"], links: [{ relation: "evaluation", target_id: "eb-1" }], attributes: { metric: "auroc", numeric_value: "0.712" } },
+        { id: "rb-2", kind: "result", status: "source_checked", source_ids: ["src-b"], links: [{ relation: "evaluation", target_id: "eb-2" }], attributes: { metric: "auroc", numeric_value: "0.823" } },
+        { id: "rb-3", kind: "result", status: "source_checked", source_ids: ["src-b"], links: [{ relation: "evaluation", target_id: "eb-3" }], attributes: { metric: "auroc", numeric_value: "0.654" } },
+      ],
+    });
+    expect(c15Findings.map((f) => f.rule)).toEqual(["undeclared-study-copy"]);
+
+    const c16Findings = unmarkedControlWinner.run({
+      ...baseInput,
+      records: [
+        { id: "cfg-unmarked", kind: "configuration", name: "Random ranking (oracle baseline)", status: "source_checked", links: [], attributes: {} },
+        { id: "cfg-marked", kind: "configuration", name: "Random ranking control", status: "source_checked", links: [], attributes: { method_role: "null control" } },
+        { id: "cfg-so", kind: "configuration", name: "Stability Oracle", status: "source_checked", links: [], attributes: {} },
+        { id: "ev-c1", kind: "evaluation", status: "source_checked", links: [{ relation: "system", target_id: "cfg-unmarked" }], attributes: {} },
+        { id: "ev-c2", kind: "evaluation", status: "source_checked", links: [{ relation: "system", target_id: "cfg-marked" }], attributes: {} },
+        { id: "ev-c3", kind: "evaluation", status: "source_checked", links: [{ relation: "system", target_id: "cfg-so" }], attributes: {} },
+      ],
+    });
+    expect(c16Findings.map((f) => f.subject)).toEqual(["cfg-unmarked"]);
   });
 });

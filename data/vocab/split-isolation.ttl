@@ -1,0 +1,43 @@
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix : <https://benchmarks.rewire.it/vocab/split-isolation/> .
+
+<https://benchmarks.rewire.it/vocab/split-isolation/> a skos:ConceptScheme ;
+    skos:prefLabel "Split isolation tiers"@en ;
+    skos:definition "Strength of separation between training and evaluation items or cohorts."@en .
+
+:unfiltered a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/split-isolation/> ;
+    skos:prefLabel "Unfiltered"@en ;
+    skos:altLabel "unfiltered"@en ;
+    skos:definition "No train-test split or leakage filtering applied, or reference/training library overlaps evaluation items."@en .
+
+:random_split a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/split-isolation/> ;
+    skos:prefLabel "Random split"@en ;
+    skos:altLabel "random_split"@en ;
+    skos:definition "Random item-level train/validation/test partition without homology, scaffold, or donor holdout."@en .
+
+:exact_deduplicated a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/split-isolation/> ;
+    skos:prefLabel "Exact deduplicated"@en ;
+    skos:altLabel "exact_deduplicated"@en ;
+    skos:definition "Exact sequence, connectivity/2D InChIKey, or coordinate matches removed between train and test, while close analogs remain."@en .
+
+:analog_or_homology_disjoint a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/split-isolation/> ;
+    skos:prefLabel "Analog or homology disjoint"@en ;
+    skos:altLabel "analog_or_homology_disjoint"@en ;
+    skos:definition "Train and test separated by explicit sequence identity, structural edit distance (e.g. MCES > threshold), or homology clustering."@en .
+
+:scaffold_or_family_holdout a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/split-isolation/> ;
+    skos:prefLabel "Scaffold or family holdout"@en ;
+    skos:altLabel "scaffold_or_family_holdout"@en ;
+    skos:definition "Entire chemical Murcko scaffolds, protein families, gene families, or structural folds held out from training."@en .
+
+:donor_or_cohort_holdout a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/split-isolation/> ;
+    skos:prefLabel "Donor or cohort holdout"@en ;
+    skos:altLabel "donor_or_cohort_holdout"@en ;
+    skos:definition "Entire patients, donors, cell lines, clinical sites, or prospective temporal cohorts held out from training."@en .

@@ -222,6 +222,11 @@
       "@nest": "attributes",
       "@type": "xsd:integer"
     },
+    "audit_checklist": {
+      "@id": "rb:auditChecklist",
+      "@nest": "attributes",
+      "@type": "@json"
+    },
     "awaiting": {
       "@id": "rb:awaiting",
       "@nest": "attributes"
@@ -1914,6 +1919,14 @@
     "split_hashes": {
       "@id": "rb:splitHashes",
       "@nest": "attributes"
+    },
+    "split_isolation": {
+      "@id": "rb:splitIsolation",
+      "@nest": "attributes",
+      "@type": "@vocab",
+      "@context": {
+        "@vocab": "https://benchmarks.rewire.it/vocab/split-isolation/"
+      }
     },
     "split_manifest": {
       "@id": "rb:splitManifest",
