@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-03T03:12:40.000Z",
-  "source_revision": "cb201c7e60a75f2620cda55085291976841f39e3",
+  "released_at": "2026-12-03T11:26:18.000Z",
+  "source_revision": "e8832746e14a5019d18d407b89decec3722e045e",
   "changelog": [
-    "Run five release-building test files on every pull request (#541)",
-    "Tighten public-record checks, profile coverage, and contract docs (#539)"
+    "Add independent two-reader table verifier and verdict checks (#543)",
+    "Fix intake provenance, canonical linking, split isolation tiers, and checks (#554)"
   ]
 }
