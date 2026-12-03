@@ -9,31 +9,13 @@ from __future__ import annotations
 import argparse
 import gzip
 import json
+import re
 import sqlite3
 import sys
 from pathlib import Path
 
 GATED_KINDS = ("evaluation", "configuration", "protocol", "dataset_subset", "result")
-
-SERVING_ID_QUERIES = (
-    "SELECT id FROM records",
-    "SELECT id FROM details",
-    "SELECT result_id FROM result_rows",
-    "SELECT record_id FROM result_index",
-    "SELECT result_id FROM result_index",
-    "SELECT record_id FROM evidence",
-    "SELECT source_id FROM source_records",
-    "SELECT id FROM discrepancies",
-    "SELECT result_id FROM discrepancy_results",
-    "SELECT system_id FROM discrepancy_systems",
-)
-
-SERVING_BLOB_QUERIES = (
-    "SELECT value FROM blobs",
-    "SELECT gz FROM source_records",
-    "SELECT gz FROM use_case_entries",
-    "SELECT gz FROM discrepancies",
-)
+GZIP_MAGIC = b"\x1f\x8b"
 
 
 def assert_batch_gated(
@@ -62,6 +44,28 @@ def assert_batch_gated(
     return {rec["id"] for rec in records}
 
 
+def _compile_id_pattern(batch_ids: set[str]) -> re.Pattern[str]:
+    ordered = sorted(batch_ids, key=len, reverse=True)
+    return re.compile("|".join(re.escape(bid) for bid in ordered))
+
+
+def _find_leaks(text: str, pattern: re.Pattern[str], batch_ids: set[str]) -> list[str]:
+    if not pattern.search(text):
+        return []
+    return sorted(bid for bid in batch_ids if bid in text)
+
+
+def _decode_bytes(raw: bytes) -> str:
+    payload = gzip.decompress(raw) if raw.startswith(GZIP_MAGIC) else raw
+    return payload.decode("utf-8", errors="replace")
+
+
+def _require_file(path: Path, label: str) -> Path:
+    if not path.is_file():
+        raise AssertionError(f"expected release artifact missing ({label}): {path}")
+    return path
+
+
 def check_leaks(
     scratch: Path,
     batch_paths: list[Path],
@@ -75,55 +79,89 @@ def check_leaks(
     batch_ids: set[str] = set()
     for batch_path in batch_paths:
         batch_ids.update(assert_batch_gated(batch_path, required_kinds=required_kinds))
+    pattern = _compile_id_pattern(batch_ids)
 
-    manifest = json.loads((scratch / "public/omics/manifest.json").read_text("utf-8"))
+    manifest_file = _require_file(scratch / "public/omics/manifest.json", "manifest.json")
+    manifest = json.loads(manifest_file.read_text("utf-8"))
     release = manifest["release_id"]
     rel_dir = scratch / "public/omics/releases" / release
+    if not rel_dir.is_dir():
+        raise AssertionError(f"expected release folder missing: {rel_dir}")
+
+    rel_manifest_file = _require_file(rel_dir / "manifest.json", "release manifest.json")
+    rel_manifest = json.loads(rel_manifest_file.read_text("utf-8"))
+    records_file = _require_file(rel_dir / "records.jsonl", "records.jsonl")
+    _require_file(rel_dir / "catalogue.json", "catalogue.json")
+    _require_file(rel_dir / "use-cases.json", "use-cases.json")
+    boards_file = _require_file(scratch / "public/omics/boards" / f"{release}.json", "boards file")
+    disc_file = _require_file(
+        discrepancies_path if discrepancies_path is not None else (scratch / "public/kg/discrepancies.json"),
+        "discrepancies.json",
+    )
+    _require_file(serving_db, "serving SQLite")
+
+    for declared_name in sorted(set(manifest.get("files") or {}) | set(rel_manifest.get("files") or {})):
+        _require_file(rel_dir / declared_name, declared_name)
 
     record_ids = {
         json.loads(line)["id"]
-        for line in (rel_dir / "records.jsonl").read_text("utf-8").splitlines()
+        for line in records_file.read_text("utf-8").splitlines()
         if line.strip()
     }
     if not record_ids:
         raise AssertionError("records.jsonl must not be empty")
-    leaked_records = sorted(batch_ids & record_ids)
-    if leaked_records:
-        raise AssertionError(f"promoted batch leaked into records.jsonl: {leaked_records}")
 
-    uc_file = rel_dir / "use-cases.json"
-    if uc_file.is_file():
-        uc_text = uc_file.read_text("utf-8")
-        leaked_uc = sorted(bid for bid in batch_ids if bid in uc_text)
-        if leaked_uc:
-            raise AssertionError(f"promoted record(s) leaked into use-cases.json: {leaked_uc}")
+    for rel_file in sorted(p for p in rel_dir.rglob("*") if p.is_file()):
+        text = _decode_bytes(rel_file.read_bytes())
+        leaked = _find_leaks(text, pattern, batch_ids)
+        if leaked:
+            raise AssertionError(f"promoted record(s) leaked into {rel_file.relative_to(scratch)}: {leaked}")
 
-    boards_text = (scratch / "public/omics/boards" / f"{release}.json").read_text("utf-8")
-    leaked_boards = sorted(bid for bid in batch_ids if bid in boards_text)
+    top_catalogue = scratch / "public/omics/catalogue.json"
+    if top_catalogue.is_file():
+        leaked_top = _find_leaks(top_catalogue.read_text("utf-8"), pattern, batch_ids)
+        if leaked_top:
+            raise AssertionError(f"promoted record(s) leaked into public/omics/catalogue.json: {leaked_top}")
+
+    leaked_boards = _find_leaks(boards_file.read_text("utf-8"), pattern, batch_ids)
     if leaked_boards:
         raise AssertionError(f"promoted record(s) leaked into boards file: {leaked_boards}")
 
-    disc_file = discrepancies_path if discrepancies_path is not None else (scratch / "public/kg/discrepancies.json")
     disc_text = disc_file.read_text("utf-8")
     disc_data = json.loads(disc_text)
     if not isinstance(disc_data.get("discrepancies"), list):
         raise AssertionError(f"{disc_file} must hold a 'discrepancies' list")
-    leaked_disc = sorted(bid for bid in batch_ids if bid in disc_text)
+    leaked_disc = _find_leaks(disc_text, pattern, batch_ids)
     if leaked_disc:
         raise AssertionError(f"promoted record(s) leaked into discrepancies.json: {leaked_disc}")
 
     db = sqlite3.connect(f"file:{serving_db}?mode=ro", uri=True)
     try:
-        for query in SERVING_ID_QUERIES:
-            found = sorted({row[0] for row in db.execute(query)} & batch_ids)
-            if found:
-                raise AssertionError(f"{serving_db.name} ({query}) leaked promoted IDs: {found}")
-        for blob_query in SERVING_BLOB_QUERIES:
-            for (raw,) in db.execute(blob_query):
-                text = gzip.decompress(raw).decode("utf-8")
-                leaked_blob = sorted(bid for bid in batch_ids if bid in text)
-                if leaked_blob:
-                    raise AssertionError(f"{serving_db.name} ({blob_query}) leaked {leaked_blob}")
+        tables = [
+            row[0]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall()
+        ]
+        if not tables:
+            raise AssertionError(f"{serving_db.name} contains no tables")
+        for table_name in tables:
+            quoted = table_name.replace('"', '""')
+            cur = db.execute(f'SELECT * FROM "{quoted}"')
+            cols = [desc[0] for desc in cur.description]
+            for row in cur:
+                for col_name, val in zip(cols, row):
+                    if val is None:
+                        continue
+                    if isinstance(val, (bytes, bytearray, memoryview)):
+                        text = _decode_bytes(bytes(val))
+                    elif isinstance(val, str):
+                        text = val
+                    else:
+                        text = str(val)
+                    leaked = _find_leaks(text, pattern, batch_ids)
+                    if leaked:
+                        raise AssertionError(
+                            f"{serving_db.name} ({table_name}.{col_name}) leaked promoted IDs: {leaked}"
+                        )
     finally:
         db.close()
 
@@ -146,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     print(
         f"Verified 0 of {total} promoted batch records across {len(args.batches)} batch(es) in release {release} "
-        "(records.jsonl, serving, boards, use-cases.json, discrepancies.json)."
+        "(release folder, serving SQLite, boards, discrepancies.json)."
     )
     return 0
 

@@ -52,7 +52,7 @@ Only public records enter a release, the knowledge graph, the serving database, 
 - A record with status `excluded` or `disputed` is removed.
 - A `result` is kept only when its status is `source_checked`, `reproduced`, or `superseded`; any other `result` is removed.
 - A record with status `needs_review` of kind `evaluation` is kept only while at least one of its results (a `result` record with an `evaluation` link targeting it) remains in the set.
-- A record with status `needs_review` of kind `configuration`, `protocol`, or `dataset_subset` is kept only while at least one `evaluation` remaining in the set has any link targeting it (`system`, `assessment`, `data`, or `original_evaluation`).
+- A record with status `needs_review` of kind `configuration`, `protocol`, or `dataset_subset` is kept only while at least one `evaluation` remaining in the set has a link targeting it (`system`, `assessment`, or `data`).
 - Any record that cites a removed source in `source_ids` or has any link in `links` targeting a removed record is also removed. In particular, a `dataset_subset` with a `used_in` link to a removed `protocol` (or `task` or `benchmark`) is removed, which in turn removes any `evaluation` whose `data` link targets that subset.
 - Records with `needs_review` of any other kind (`model`, `method`, `pipeline`, `service`, `benchmark`, `task`, `evaluator`, `dataset`, `baseline`, `source`, `claim`, and `use_case`), and records with `discovered`, `source_checked`, `reproduced`, or `superseded` (other than gated `result` rules above), are not gated on downstream evaluations or results and stay public unless they cite or link to a removed record.
 

@@ -39,6 +39,8 @@ jobs:
         task: [store, types, python, kg, shacl-1, shacl-2, shacl-3, shacl-4, tests-1, tests-2, tests-3, tests-4, tests-5, tests-6]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.task == 'store' && 2 || 1 }}
       - name: Decide whether the whole store must be checked
         id: scope
         env:
@@ -71,11 +73,9 @@ jobs:
       - name: Validate the record store, vocabularies and provenance
         if: matrix.task == 'store'
         run: npm run records -- check
-      - name: Check that no added or changed needs_review gated record enters the public set
+      - name: Check that no promoted record enters the public set without a verdict
         if: matrix.task == 'store' && github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: python3 kb/tools/check_pr_public_records.py "origin/$BASE_REF"
+        run: python3 kb/tools/check_pr_public_records.py HEAD^1 HEAD
       - name: Keep the list of protocols without a task link from growing (#208)
         if: matrix.task == 'store'
         run: npm run check:task-links
@@ -271,7 +271,7 @@ jobs:
           npx tsx scripts/agents/intake-check.ts --promoted --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl"
           npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" ci-fixture-promote
           (cd "$SCRATCH" && python3 kb/migrate.py --out "$SCRATCH/kb/build/kb.sqlite")
-          python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_fix_prom2" --no-label
+          python3 kb/promote.py "$RUNNER_TEMP/ci_fix_ing" --root "$SCRATCH" --db "$SCRATCH/kb/build/kb.sqlite" --out "$RUNNER_TEMP/ci_fix_prom2" --no-label --no-audit
           cmp -s "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" "$RUNNER_TEMP/ci_fix_prom2/batch.jsonl"
           npx tsx scripts/omics/records.ts add --root "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom2/batch.jsonl" ci-fixture-promote | grep -q "Added 0 records;"
 
@@ -291,6 +291,8 @@ jobs:
             mkdir -p public/kg
             python3 kb/discrepancies.py --db kb/build/kb.sqlite --release "$scratch_release" --out public/kg/discrepancies.json
             serving_builder=$(python3 -c "import re; m = re.search(r'^\s*SERVING_BUILDER:\s*(\S+)', open('.github/workflows/release.yml').read(), re.M); print(m.group(1) if m else '')")
+            python3 kb/board.py --db kb/build/kb.sqlite --manifest public/omics/manifest.json --use-cases "public/omics/releases/$scratch_release/use-cases.json" &
+            board_pid=$!
             if [ "$serving_builder" = kb ]; then
               python3 kb/serving.py --db kb/build/kb.sqlite --release-dir "public/omics/releases/$scratch_release" --discrepancies public/kg/discrepancies.json --out "$RUNNER_TEMP/ci_scratch_serving.sqlite"
             elif [ "$serving_builder" = typescript ]; then
@@ -300,7 +302,7 @@ jobs:
               echo "Unexpected SERVING_BUILDER in .github/workflows/release.yml: '$serving_builder'" >&2
               exit 1
             fi
-            python3 kb/board.py --db kb/build/kb.sqlite --manifest public/omics/manifest.json --use-cases "public/omics/releases/$scratch_release/use-cases.json"
+            wait "$board_pid"
             npm run boards:check
           )
           python3 kb/tools/check_promoted_leak.py \
@@ -310,6 +312,92 @@ jobs:
             --serving-db "$RUNNER_TEMP/ci_scratch_serving.sqlite" \
             --discrepancies "$SCRATCH/public/kg/discrepancies.json"
           python3 -m unittest kb/tests/test_check_promoted_leak.py
+
+          # Flip one promoted result to source_checked in the scratch store, assert the whole
+          # chain becomes public, rebuild the serving database on the real path, and verify the
+          # leak check fails.
+          python3 - "$SCRATCH" "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          scratch = Path(sys.argv[1])
+          batch_path = Path(sys.argv[2])
+          sys.path.insert(0, "kb")
+          sys.path.insert(0, "kb/tools")
+          import check_pr_public_records as cpr
+          from queries import public_ids
+
+          batch = [json.loads(line) for line in batch_path.read_text("utf-8").splitlines() if line.strip()]
+          by_id = {r["id"]: r for r in batch}
+          res = next(r for r in batch if r["kind"] == "result")
+          ev_id = next(l["target_id"] for l in res["links"] if l["relation"] == "evaluation")
+          ev = by_id[ev_id]
+          chain_ids = {res["id"], ev_id} | {
+              l["target_id"] for l in ev["links"] if l["relation"] in ("system", "assessment", "data")
+          }
+          chain_kinds = {by_id[i]["kind"] for i in chain_ids}
+          assert chain_kinds == {"result", "evaluation", "configuration", "protocol", "dataset_subset"}, chain_kinds
+
+          before = cpr.load_store_snapshot(scratch)
+          before_pub = public_ids(before.rows, before.sources, before.links)
+          assert not (chain_ids & before_pub), f"chain unexpectedly public before flip: {chain_ids & before_pub}"
+
+          flipped = False
+          for shard in sorted((scratch / "data/evidence/results").glob("*.jsonl")):
+              lines = shard.read_text("utf-8").splitlines()
+              out_lines = []
+              changed = False
+              for line in lines:
+                  if not line.strip():
+                      continue
+                  rec = json.loads(line)
+                  if rec["id"] == res["id"]:
+                      rec["status"] = "source_checked"
+                      rec.setdefault("attributes", {})["review"] = {
+                          "method": ["deterministic-table-parse"],
+                          "reviewer": ["codex"],
+                          "reviewed_at": "2026-12-02T00:00:00Z",
+                      }
+                      changed = True
+                      flipped = True
+                  out_lines.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
+              if changed:
+                  shard.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+                  break
+          assert flipped, f"did not find promoted result {res['id']} in scratch store"
+
+          after = cpr.load_store_snapshot(scratch)
+          after_pub = public_ids(after.rows, after.sources, after.links)
+          newly_public = after_pub - before_pub
+          assert chain_ids <= newly_public, f"missing chain IDs in newly_public: {chain_ids - newly_public}"
+          print(f"Verified flipping {res['id']} exposed full chain: {sorted(newly_public)}")
+          PY
+          (cd "$SCRATCH" && python3 kb/migrate.py --out "$SCRATCH/kb/build/kb.sqlite")
+          (
+            cd "$SCRATCH"
+            scratch_release=$(node -p "require('./public/omics/manifest.json').release_id")
+            serving_builder=$(python3 -c "import re; m = re.search(r'^\s*SERVING_BUILDER:\s*(\S+)', open('.github/workflows/release.yml').read(), re.M); print(m.group(1) if m else '')")
+            if [ "$serving_builder" = kb ]; then
+              python3 kb/serving.py --db kb/build/kb.sqlite --release-dir "public/omics/releases/$scratch_release" --discrepancies public/kg/discrepancies.json --out "$RUNNER_TEMP/ci_scratch_serving.sqlite"
+            else
+              npm run omics:release
+              scratch_release=$(node -p "require('./public/omics/manifest.json').release_id")
+              python3 kb/discrepancies.py --db kb/build/kb.sqlite --release "$scratch_release" --out public/kg/discrepancies.json
+              python3 kb/board.py --db kb/build/kb.sqlite --manifest public/omics/manifest.json --use-cases "public/omics/releases/$scratch_release/use-cases.json"
+              npm run serving -- --require-discrepancies
+              mv "public/serving/catalogue-$scratch_release.sqlite" "$RUNNER_TEMP/ci_scratch_serving.sqlite"
+            fi
+          )
+          if python3 kb/tools/check_promoted_leak.py \
+            --scratch "$SCRATCH" \
+            --batch "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" \
+            --batch "$RUNNER_TEMP/ci_real_prom/batch.jsonl" \
+            --serving-db "$RUNNER_TEMP/ci_scratch_serving.sqlite" \
+            --discrepancies "$SCRATCH/public/kg/discrepancies.json"; then
+            echo "Expected leak check to fail after setting a promoted result to source_checked." >&2
+            exit 1
+          fi
           rm -rf "$SCRATCH" "$RUNNER_TEMP/ci_scratch_serving.sqlite"
 
   release:

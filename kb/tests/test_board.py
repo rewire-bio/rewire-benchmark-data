@@ -460,6 +460,36 @@ class ServedUseCases(unittest.TestCase):
         self.assertEqual(set(records), {"a", "b"})
         self.assertEqual(groups[("doi:10.1/s1", ("t1", "auroc", None, None, None, None, None), "higher")], {"a": 0.9, "b": 0.8})
 
+    def test_served_sql_status_filter_excludes_non_checked_results_when_public(self) -> None:
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
+            CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+            CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
+            CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
+            CREATE TABLE claim (id TEXT PRIMARY KEY, field TEXT, value TEXT, previous_value TEXT, target_id TEXT, relevance TEXT, rationale TEXT, source_locator TEXT);
+            CREATE TABLE observation_v (id TEXT, study_id TEXT, assessment_id TEXT, metric TEXT, unit TEXT, metric_qualifier TEXT,
+                aggregation TEXT, scoring_conditions TEXT, evaluation_id TEXT, root_id TEXT, root_name TEXT, direction TEXT,
+                value REAL, status TEXT, origin TEXT);
+        """)
+        for mid in ("a", "b", "c", "d"):
+            db.execute("INSERT INTO record VALUES (?, 'model', ?, 'source_checked', '{}')", (mid, mid.upper()))
+        obs = [
+            ("r0", "doi:10.1/s1", "t1", "e0", "a", "A", 0.9, "source_checked"),
+            ("r1", "doi:10.1/s1", "t1", "e1", "b", "B", 0.8, "reproduced"),
+            ("r2", "doi:10.1/s1", "t1", "e2", "c", "C", 0.7, "needs_review"),
+            ("r3", "doi:10.1/s1", "t1", "e3", "d", "D", 0.6, "superseded"),
+        ]
+        for oid, study, test, eid, root, name, val, status in obs:
+            db.execute("INSERT INTO observation_v VALUES (?, ?, ?, 'auroc', NULL, NULL, NULL, NULL, ?, ?, ?, 'higher', ?, ?, 'author_reported')",
+                       (oid, study, test, eid, root, name, val, status))
+        # Pass every ID as public so only SERVED_QUERY's SQL status filter removes r2 and r3.
+        all_ids = {"t1", "a", "b", "c", "d", "e0", "e1", "e2", "r0", "r1", "r2", "r3", "e3"}
+        groups, records = board.read_groups(db, "uc", served_evaluations={"e0", "e1", "e2", "e3"}, public=all_ids)
+        self.assertEqual(set(records), {"a", "b"})
+        self.assertEqual(groups[("doi:10.1/s1", ("t1", "auroc", None, None, None, None, None), "higher")], {"a": 0.9, "b": 0.8})
+
     def test_read_use_cases_keeps_excluded_only_when_requested(self):
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)

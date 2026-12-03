@@ -143,7 +143,7 @@ def read_use_cases(db, include_excluded=False, public=None):
     for use_case_id, slug, title, extra in db.execute(
         f"SELECT u.id, u.slug, r.name, r.extra FROM use_case u JOIN record r ON r.id = u.id {where}ORDER BY u.slug"
     ).fetchall():
-        if not include_excluded and public is not None and use_case_id not in public:
+        if not include_excluded and use_case_id not in public:
             continue
         attrs = json.loads(extra) if extra else {}
         out.append({
@@ -284,7 +284,7 @@ def read_groups(db, use_case_id, served_evaluations=None, public=None):
         rows_with_id.sort(key=lambda row: row[0])
         rows = rows_with_id
     for oid, eid, study, assessment, metric, unit, qualifier, aggregation, conditions, data, root, name, direction, value in rows:
-        if public is not None and (oid not in public or eid not in public or assessment not in public or root not in public):
+        if oid not in public or eid not in public or assessment not in public or root not in public:
             continue
         records[root] = {"name": name}
         key = (study, (assessment, metric, unit, qualifier, aggregation, condition_key(conditions), data), direction)

@@ -1612,6 +1612,16 @@ rb:profileCorrection a owl:DatatypeProperty ;
     schema:domainIncludes rb:Configuration ;
     schema:rangeIncludes rdf:JSON .
 
+rb:promotedBy a owl:DatatypeProperty ;
+    rdfs:label "promoted by"@en ;
+    rdfs:comment "The promoted_by attribute of configuration, dataset subset, evaluation, protocol, result records."@en ;
+    schema:domainIncludes rb:Configuration ;
+    schema:domainIncludes rb:DatasetSubset ;
+    schema:domainIncludes rb:Evaluation ;
+    schema:domainIncludes rb:Protocol ;
+    schema:domainIncludes rb:Result ;
+    schema:rangeIncludes xsd:string .
+
 rb:proposedProtocolId a owl:DatatypeProperty ;
     rdfs:label "proposed protocol id"@en ;
     rdfs:comment "The proposed_protocol_id attribute of evaluation records."@en ;

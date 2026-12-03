@@ -1,12 +1,13 @@
-"""Check that a pull request adds or changes no gated needs_review record that enters the public set.
+"""Check that no record written by kb/promote.py becomes public in a PR without a verdict.
 
 Usage:
-  python3 kb/tools/check_pr_public_records.py <base-ref> [<head-ref>] [--root <dir>]
+  python3 kb/tools/check_pr_public_records.py [<base-ref>] [<head-ref>] [--root <dir>]
 """
 from __future__ import annotations
 
 import argparse
-import glob
+from collections import Counter
+from dataclasses import dataclass
 import json
 import subprocess
 import sys
@@ -15,97 +16,173 @@ from pathlib import Path
 KB_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KB_DIR))
 
+from migrate import store_files  # noqa: E402
 from queries import public_ids  # noqa: E402
 
-GATED_KINDS = frozenset({"result", "evaluation", "configuration", "protocol", "dataset_subset"})
-RECORD_PATHS = ("data/entities", "data/evidence")
+PROMOTED_BY_VALUE = "kb/promote.py"
 
 
-def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+@dataclass(frozen=True)
+class StoreSnapshot:
+    rows: list[tuple]
+    sources: list[tuple]
+    links: list[tuple]
+    kinds: dict[str, str]
+    promoted_ids: set[str]
 
 
-def changed_gated_needs_review(root: Path, base_ref: str, head_ref: str = "HEAD") -> list[dict]:
-    """Return records added or changed in the diff with status needs_review and a gated kind."""
-    changed_files = [
-        name
-        for name in _git(root, "diff", "--name-only", base_ref, head_ref, "--", *RECORD_PATHS).splitlines()
-        if name.endswith(".jsonl")
-    ]
-    if not changed_files:
-        return []
+@dataclass(frozen=True)
+class PublicDiffReport:
+    failed_promoted: list[tuple[str, str]]
+    other_became_public: list[tuple[str, str]]
+    stopped_public: list[tuple[str, str]]
 
-    added_lines: list[str] = []
-    removed_lines: set[str] = set()
-    diff = _git(root, "diff", "-U0", "--no-renames", base_ref, head_ref, "--", *RECORD_PATHS)
-    for line in diff.splitlines():
-        if line.startswith("+++") or line.startswith("---"):
+
+def cleared_by_verdict(record_id: str) -> bool:
+    # The verifier supplies this once the verdict format exists.
+    return False
+
+
+def _is_store_jsonl(rel_path: str) -> bool:
+    if rel_path.startswith("data/entities/"):
+        return rel_path.count("/") == 2 and rel_path.endswith(".jsonl")
+    if rel_path.startswith("data/evidence/"):
+        return rel_path.count("/") == 3 and rel_path.endswith(".jsonl")
+    return False
+
+
+def _ingest_text(
+    text: str,
+    rows: list[tuple],
+    sources: list[tuple],
+    links: list[tuple],
+    kinds: dict[str, str],
+    promoted_ids: set[str],
+) -> None:
+    for line in text.splitlines():
+        if not line.strip():
             continue
-        if line.startswith("+"):
-            added_lines.append(line[1:])
-        elif line.startswith("-"):
-            removed_lines.add(line[1:])
-
-    out: dict[str, dict] = {}
-    for raw in added_lines:
-        if not raw.strip() or raw in removed_lines:
-            continue
-        rec = json.loads(raw)
-        if rec.get("status") == "needs_review" and rec.get("kind") in GATED_KINDS:
-            out[rec["id"]] = rec
-    return [out[rid] for rid in sorted(out)]
+        rec = json.loads(line)
+        rid = rec["id"]
+        kind = rec["kind"]
+        rows.append((rid, kind, rec["name"], rec["status"]))
+        kinds[rid] = kind
+        for src in rec.get("source_ids", []):
+            sources.append((rid, src))
+        for link in rec.get("links", []):
+            links.append((rid, link["relation"], link["target_id"]))
+        if (rec.get("attributes") or {}).get("promoted_by") == PROMOTED_BY_VALUE:
+            promoted_ids.add(rid)
 
 
-def load_store_graph(root: Path) -> tuple[list[tuple], list[tuple], list[tuple]]:
-    """Read record rows, sources, and links from the canonical JSONL store."""
+def load_store_snapshot(root: Path) -> StoreSnapshot:
+    """Load store graph and promoted markers from the working copy using migrate.store_files."""
     rows: list[tuple] = []
     sources: list[tuple] = []
     links: list[tuple] = []
-    files = sorted(glob.glob(str(root / "data/entities/*.jsonl"))) + sorted(
-        glob.glob(str(root / "data/evidence/*/*.jsonl"))
+    kinds: dict[str, str] = {}
+    promoted_ids: set[str] = set()
+    for file_path in store_files(root):
+        _ingest_text(Path(file_path).read_text(encoding="utf-8"), rows, sources, links, kinds, promoted_ids)
+    return StoreSnapshot(rows=rows, sources=sources, links=links, kinds=kinds, promoted_ids=promoted_ids)
+
+
+def load_git_snapshot(root: Path, ref: str) -> StoreSnapshot:
+    """Load store graph and promoted markers at a git revision without touching the working tree."""
+    ls = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", ref, "--", "data/entities", "data/evidence"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
     )
-    for file_path in files:
-        with open(file_path, encoding="utf-8") as handle:
-            for line in handle:
-                if not line.strip():
-                    continue
-                rec = json.loads(line)
-                rid = rec["id"]
-                rows.append((rid, rec["kind"], rec["name"], rec["status"]))
-                for src in rec.get("source_ids", []):
-                    sources.append((rid, src))
-                for link in rec.get("links", []):
-                    links.append((rid, link["relation"], link["target_id"]))
-    return rows, sources, links
+    paths = sorted(p for p in ls.stdout.splitlines() if _is_store_jsonl(p))
+    rows: list[tuple] = []
+    sources: list[tuple] = []
+    links: list[tuple] = []
+    kinds: dict[str, str] = {}
+    promoted_ids: set[str] = set()
+    if not paths:
+        return StoreSnapshot(rows=rows, sources=sources, links=links, kinds=kinds, promoted_ids=promoted_ids)
+
+    with subprocess.Popen(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write("".join(f"{ref}:{path}\n" for path in paths).encode("utf-8"))
+        proc.stdin.close()
+        for path in paths:
+            header = proc.stdout.readline().decode("utf-8").strip()
+            parts = header.split()
+            if len(parts) != 3 or parts[1] != "blob":
+                raise RuntimeError(f"Unexpected git cat-file header for {ref}:{path}: {header!r}")
+            data = proc.stdout.read(int(parts[2]))
+            proc.stdout.read(1)
+            _ingest_text(data.decode("utf-8"), rows, sources, links, kinds, promoted_ids)
+        rc = proc.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, ["git", "cat-file", "--batch"])
+    return StoreSnapshot(rows=rows, sources=sources, links=links, kinds=kinds, promoted_ids=promoted_ids)
 
 
-def find_leaked_pr_records(root: Path, base_ref: str, head_ref: str = "HEAD") -> tuple[int, list[tuple[str, str]]]:
-    """Check changed gated needs_review records against the store's public set."""
-    candidates = changed_gated_needs_review(root, base_ref, head_ref)
-    if not candidates:
-        return 0, []
-    rows, sources, links = load_store_graph(root)
-    pub = public_ids(rows, sources, links)
-    leaked = [(rec["id"], rec["kind"]) for rec in candidates if rec["id"] in pub]
-    return len(candidates), leaked
+def check_pr_public_changes(root: Path, base_ref: str = "HEAD^1", head_ref: str = "HEAD") -> PublicDiffReport:
+    """Compare base and head public sets and report promoted vs non-promoted changes."""
+    base = load_git_snapshot(root, base_ref)
+    head = load_store_snapshot(root) if head_ref == "HEAD" else load_git_snapshot(root, head_ref)
+    base_pub = public_ids(base.rows, base.sources, base.links)
+    head_pub = public_ids(head.rows, head.sources, head.links)
+
+    promoted_ids = base.promoted_ids | head.promoted_ids
+    became_public = sorted(head_pub - base_pub)
+    stopped_public = sorted(base_pub - head_pub)
+
+    failed_promoted: list[tuple[str, str]] = []
+    other_became_public: list[tuple[str, str]] = []
+    for rid in became_public:
+        kind = head.kinds[rid]
+        if rid in promoted_ids and not cleared_by_verdict(rid):
+            failed_promoted.append((rid, kind))
+        else:
+            other_became_public.append((rid, kind))
+
+    stopped_items = [(rid, base.kinds[rid]) for rid in stopped_public]
+    return PublicDiffReport(
+        failed_promoted=failed_promoted,
+        other_became_public=other_became_public,
+        stopped_public=stopped_items,
+    )
+
+
+def _format_summary(label: str, items: list[tuple[str, str]]) -> str:
+    if not items:
+        return f"{label}: 0"
+    counts = Counter(kind for _, kind in items)
+    by_kind = ", ".join(f"{kind}={counts[kind]}" for kind in sorted(counts))
+    first_20 = ", ".join(rid for rid, _ in items[:20])
+    suffix = f" (first 20 of {len(items)})" if len(items) > 20 else ""
+    return f"{label}: {len(items)} ({by_kind}); ids{suffix}: {first_20}"
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Fail if a PR adds/changes a gated needs_review record in the public set.")
-    parser.add_argument("base_ref", help="Git base ref to diff against (for example origin/main)")
+    parser = argparse.ArgumentParser(description="Fail if a promoted record enters the public set without a verdict.")
+    parser.add_argument("base_ref", nargs="?", default="HEAD^1", help="Git base ref (default: HEAD^1)")
     parser.add_argument("head_ref", nargs="?", default="HEAD", help="Git head ref (default: HEAD)")
     parser.add_argument("--root", type=Path, default=Path("."), help="Repository root (default: .)")
     args = parser.parse_args(argv)
 
-    checked, leaked = find_leaked_pr_records(args.root, args.base_ref, args.head_ref)
-    if leaked:
-        formatted = ", ".join(f"{rid} ({kind})" for rid, kind in leaked)
+    report = check_pr_public_changes(args.root, args.base_ref, args.head_ref)
+    print(_format_summary("Other became public", report.other_became_public))
+    print(_format_summary("Stopped being public", report.stopped_public))
+    if report.failed_promoted:
+        formatted = ", ".join(f"{rid} ({kind})" for rid, kind in report.failed_promoted)
         print(
-            f"Error: pull request adds or changes {len(leaked)} needs_review gated record(s) in the public set: {formatted}",
+            f"Error: {len(report.failed_promoted)} promoted record(s) became public without a verdict: {formatted}",
             file=sys.stderr,
         )
         return 1
-    print(f"Checked {checked} added/changed needs_review gated record(s); 0 in the public set.")
     return 0
 
 
