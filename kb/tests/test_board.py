@@ -233,6 +233,7 @@ def store(judgements, rows):
     db = sqlite3.connect(":memory:")
     db.executescript("""
         CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, status TEXT);
+        CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
         CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
         CREATE TABLE claim (id TEXT PRIMARY KEY, field TEXT, value TEXT, previous_value TEXT, target_id TEXT, relevance TEXT, rationale TEXT, source_locator TEXT);
         CREATE TABLE observation_v (id TEXT, study_id TEXT, assessment_id TEXT, metric TEXT, unit TEXT, metric_qualifier TEXT,
@@ -240,12 +241,15 @@ def store(judgements, rows):
             value REAL, status TEXT, origin TEXT);
     """)
     for i, (test, relevance, status) in enumerate(judgements):
+        db.execute("INSERT OR IGNORE INTO record VALUES (?, 'protocol', 'source_checked')", (test,))
         db.execute("INSERT INTO link VALUES ('uc', ?, 'assessed_by', ?, NULL)", (i, test))
         db.execute("INSERT INTO record VALUES (?, 'claim', ?)", (f"j-{test}", status))
         db.execute("INSERT INTO claim VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL)", (f"j-{test}", f"links:assessed_by:{test}", test, relevance))
         db.execute("INSERT INTO link VALUES (?, 0, 'subject', 'uc', NULL)", (f"j-{test}",))
     for n, (test, study, root, value, conditions) in enumerate(rows):
         db.execute("INSERT OR IGNORE INTO record VALUES (?, 'model', 'source_checked')", (root,))
+        db.execute("INSERT OR IGNORE INTO record VALUES (?, 'evaluation', 'source_checked')", (f"e{n}",))
+        db.execute("INSERT OR IGNORE INTO record VALUES (?, 'result', 'source_checked')", (f"r{n}",))
         db.execute("INSERT INTO observation_v VALUES (?, ?, ?, 'auroc', NULL, NULL, NULL, ?, ?, ?, ?, 'higher', ?, 'source_checked', 'author_reported')",
                    (f"r{n}", study, test, conditions, f"e{n}", root, root, value))
     return db
@@ -340,6 +344,7 @@ class ServedUseCases(unittest.TestCase):
             db.executescript("""
                 CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
                 CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+                CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
                 CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
                 CREATE TABLE claim (id TEXT PRIMARY KEY, field TEXT, value TEXT, previous_value TEXT, target_id TEXT, relevance TEXT, rationale TEXT, source_locator TEXT);
                 CREATE TABLE source (id TEXT PRIMARY KEY, doi TEXT);
@@ -355,6 +360,7 @@ class ServedUseCases(unittest.TestCase):
             db.execute("INSERT INTO record VALUES ('uc', 'use_case', 'Test use case', 'source_checked', ?)", (extra,))
             db.execute("INSERT INTO use_case VALUES ('uc', 'test-uc')")
             for i, (test, relevance, status) in enumerate([("t1", "direct", "source_checked"), ("t2", "proxy", "source_checked")]):
+                db.execute("INSERT INTO record VALUES (?, 'protocol', ?, 'source_checked', '{}')", (test, test))
                 db.execute("INSERT INTO link VALUES ('uc', ?, 'assessed_by', ?, NULL)", (i, test))
                 db.execute("INSERT INTO record VALUES (?, 'claim', ?, ?, '{}')", (f"j-{test}", f"j-{test}", status))
                 db.execute("INSERT INTO claim VALUES (?, ?, ?, NULL, NULL, ?, NULL, NULL)", (f"j-{test}", f"links:assessed_by:{test}", test, relevance))
@@ -375,6 +381,8 @@ class ServedUseCases(unittest.TestCase):
                 ("r5", "doi:10.1/s2", "t2", "e4", "c", "C", 0.7),
             ]
             for oid, study, test, eid, root, name, val in obs:
+                db.execute("INSERT OR IGNORE INTO record VALUES (?, 'evaluation', ?, 'source_checked', '{}')", (eid, eid))
+                db.execute("INSERT OR IGNORE INTO record VALUES (?, 'result', ?, 'source_checked', '{}')", (oid, oid))
                 db.execute("INSERT INTO observation_v VALUES (?, ?, ?, 'auroc', NULL, NULL, NULL, NULL, ?, ?, ?, 'higher', ?, 'source_checked', 'author_reported')",
                            (oid, study, test, eid, root, name, val))
             db.commit()
@@ -428,12 +436,14 @@ class ServedUseCases(unittest.TestCase):
         db.executescript("""
             CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
             CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+            CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
             CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
             CREATE TABLE claim (id TEXT PRIMARY KEY, field TEXT, value TEXT, previous_value TEXT, target_id TEXT, relevance TEXT, rationale TEXT, source_locator TEXT);
             CREATE TABLE observation_v (id TEXT, study_id TEXT, assessment_id TEXT, metric TEXT, unit TEXT, metric_qualifier TEXT,
                 aggregation TEXT, scoring_conditions TEXT, evaluation_id TEXT, root_id TEXT, root_name TEXT, direction TEXT,
                 value REAL, status TEXT, origin TEXT);
         """)
+        db.execute("INSERT INTO record VALUES ('t1', 'protocol', 'T1', 'source_checked', '{}')")
         for mid in ("a", "b", "c"):
             db.execute("INSERT INTO record VALUES (?, 'model', ?, 'source_checked', '{}')", (mid, mid.upper()))
         obs = [
@@ -442,6 +452,8 @@ class ServedUseCases(unittest.TestCase):
             ("r2", "doi:10.1/s1", "t1", "e2", "c", "C", 0.7, "needs_review"),
         ]
         for oid, study, test, eid, root, name, val, status in obs:
+            db.execute("INSERT INTO record VALUES (?, 'evaluation', ?, 'source_checked', '{}')", (eid, eid))
+            db.execute("INSERT INTO record VALUES (?, 'result', ?, ?, '{}')", (oid, oid, status))
             db.execute("INSERT INTO observation_v VALUES (?, ?, ?, 'auroc', NULL, NULL, NULL, NULL, ?, ?, ?, 'higher', ?, ?, 'author_reported')",
                        (oid, study, test, eid, root, name, val, status))
         groups, records = board.read_groups(db, "uc", served_evaluations={"e0", "e1", "e2"})
@@ -454,6 +466,8 @@ class ServedUseCases(unittest.TestCase):
         db.executescript("""
             CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
             CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+            CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);
+            CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);
         """)
         db.execute("INSERT INTO record VALUES ('uc1', 'use_case', 'Active UC', 'source_checked', '{}')")
         db.execute("INSERT INTO use_case VALUES ('uc1', 'active-uc')")
@@ -506,6 +520,21 @@ class ServedUseCases(unittest.TestCase):
         self.assertEqual((groups, records), ({}, {}))
         served_groups, served_records = board.read_groups(db, "uc", served_evaluations={"eval-a", "eval-b"})
         self.assertEqual((served_groups, served_records), ({}, {}))
+
+    def test_db_public_ids_raises_naming_missing_table(self) -> None:
+        schemas = {
+            "record": "CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT);",
+            "record_source": "CREATE TABLE record_source (record_id TEXT, position INTEGER, source_id TEXT);",
+            "link": "CREATE TABLE link (from_id TEXT, position INTEGER, relation TEXT, to_id TEXT, extra TEXT);",
+        }
+        for missing in ("record", "record_source", "link"):
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            for name, ddl in schemas.items():
+                if name != missing:
+                    db.execute(ddl)
+            with self.assertRaisesRegex(ValueError, missing):
+                board.db_public_ids(db)
 
 
 if __name__ == "__main__":

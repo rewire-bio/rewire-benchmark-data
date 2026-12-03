@@ -118,12 +118,15 @@ IGNORED_CONDITION_KEYS = frozenset({
 NOT_A_MODEL, ONE_STUDY, NOT_CONNECTED, TOO_FEW = "not a model record", "one study", "not compared with the main group", "no second model to rank"
 
 
+PUBLIC_ID_TABLES = ("record", "record_source", "link")
+
+
 def db_public_ids(db):
-    """Public record IDs from kb/queries.py when the database carries record_source and link."""
-    has_sources = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'record_source'").fetchone()
-    has_links = db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'link'").fetchone()
-    if not (has_sources and has_links):
-        return None
+    """Public record IDs from kb/queries.py; raises if any table it needs is missing."""
+    existing = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    missing = [table for table in PUBLIC_ID_TABLES if table not in existing]
+    if missing:
+        raise ValueError(f"Cannot compute public record IDs: missing table(s): {', '.join(missing)}")
     return public_ids(
         db.execute("SELECT id, kind, NULL, status FROM record").fetchall(),
         db.execute("SELECT record_id, source_id FROM record_source ORDER BY record_id, position").fetchall(),

@@ -12,6 +12,7 @@ import { loadRecords, readProvenance } from "../scripts/omics/records";
 import type { OmicsProfile } from "../lib/omics-profile";
 import { buildRelease } from "../scripts/omics/release";
 import type { RecordEntry } from "../scripts/omics/schema";
+import { HIDDEN_PROFILED_IDS } from "./helpers/hidden-profiles";
 
 const records = loadRecords();
 // The original migrated and discovery records, identified by provenance.
@@ -26,11 +27,14 @@ const snapshot = buildRelease(
 const index = createEvidenceIndex(snapshot);
 const rows = index.all();
 const byId = new Map(snapshot.records.map((record) => [record.id, record]));
-// Profiles of the records a release publishes. An unreviewed record with nothing public behind
-// it is not published, so it has no evidence rows to compare.
+// Profiles of the records a release publishes. Only HIDDEN_PROFILED_IDS are allowed to stay unpublished.
 const profiles = records
   .filter((record) => record.attributes.profile && byId.has(record.id))
   .map((record) => ({ id: record.id, profile: record.attributes.profile as OmicsProfile }));
+const hiddenProfiles = records
+  .filter((record) => record.attributes.profile && !byId.has(record.id))
+  .map((record) => record.id)
+  .sort();
 
 function record(
   id: string,
@@ -170,6 +174,7 @@ describe("catalogue evidence coverage and review boundaries", () => {
   });
 
   it("preserves fact-level unknowns, citations and combined-locator scope", () => {
+    expect(hiddenProfiles).toEqual([...HIDDEN_PROFILED_IDS].sort());
     for (const { id, profile } of profiles) {
       const recordRows = index.forRecord(id);
       profile.facts.forEach((fact, i) => {
