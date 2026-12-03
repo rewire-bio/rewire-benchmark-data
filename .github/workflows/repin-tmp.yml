@@ -1,0 +1,94 @@
+name: Re-pin affected use-case claims (temporary)
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+jobs:
+  repin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - name: Re-pin the 61 reviewed claims affected by task-link and Bergquist origin edits
+        run: |
+          npm run use-cases:repin -- docs/reviews/2026-12-03-remove-wrong-links-pr554.md \
+            use-case-mapping-20260930-335-7acc50652955 \
+            use-case-mapping-20260930-335-b1e55d78e4a8 \
+            use-case-mapping-20261006-349-967caca02e7d \
+            use-case-mapping-20261007-345-7c4af3e091bd \
+            use-case-mapping-20261007-349-b12e5dc4f5b4 \
+            use-case-mapping-20261123-ag-atlas-20261019-protocol-clinvar-snv-by-consequence-auprc \
+            use-case-mapping-20261123-ag-atlas-20261019-protocol-dnm1-active-variant-ap \
+            use-case-mapping-20261123-ag-atlas-20261019-protocol-gregor-recall-top50 \
+            use-case-mapping-20261123-ag-atlas-20261019-protocol-table-s2-clinvar \
+            use-case-mapping-20261127-proxy-missense-pp3-bp4-calibrated-evidence-lu-hetero-20261019-protocol-clinvar-variant-type-auroc \
+            use-case-mapping-20261127-proxy-rare-disease-candidate-ranking-lu-hetero-20261019-protocol-clinvar-variant-type-auroc \
+            use-case-mapping-20261127-proxy-rare-disease-candidate-ranking-phylogpn-20261116-protocol-clinvar-llr-auroc \
+            use-case-mapping-20261127-proxy-splicing-follow-up-gfm2-20261011-you2026-protocol-gtex-acceptors-donors \
+            use-case-mapping-amp-20261007-feng-pathogenic-common-variant \
+            use-case-mapping-amp-20261007-feng-qtl-eqtl \
+            use-case-mapping-amp-20261007-feng-qtl-ipaqtl \
+            use-case-mapping-amp-20261007-feng-qtl-paqtl \
+            use-case-mapping-amp-20261007-feng-qtl-sqtl \
+            use-case-mapping-amp-20261007-issue12-fraser-kremer \
+            use-case-mapping-binder-20261022-bennett-insilico-af3-success \
+            use-case-mapping-binder-20261022-bennett-insilico-rf2-success \
+            use-case-mapping-brca-20261009-cubuk2021-brca1 \
+            use-case-mapping-brca-20261009-cubuk2021-brca2 \
+            use-case-mapping-brca-20261009-ramadane2025-binary \
+            use-case-mapping-brca-20261009-ramadane2025-pp3-bp4 \
+            use-case-mapping-cell-type-20261009-wu2025-hlca-to-ts \
+            use-case-mapping-cell-type-20261009-wu2025-ts-to-hlca \
+            use-case-mapping-dna-pathogen-20261009-song2025-bsi-blood \
+            use-case-mapping-dna-pathogen-20261009-song2025-zymo-standard \
+            use-case-mapping-egfr-nsclc-20261009-lin2025-civic \
+            use-case-mapping-egfr-nsclc-20261009-lin2025-foundationone \
+            use-case-mapping-egfr-nsclc-20261009-lin2025-oncokb \
+            use-case-mapping-egfr-nsclc-20261009-trec2020-phase1 \
+            use-case-mapping-egfr-nsclc-20261009-trec2020-phase2 \
+            use-case-mapping-feng-dna-fm-20261013-gtex-wb-expression-6kb \
+            use-case-mapping-feng-dna-fm-20261013-gtex-wb-expression-long-768 \
+            use-case-mapping-gfm-guide-20261014-evee-embedding-extraction \
+            use-case-mapping-msms-formula-no-formula-r1 \
+            use-case-mapping-msms-formula-no-formula-r20 \
+            use-case-mapping-msms-mces-no-formula-r1 \
+            use-case-mapping-msms-mces-no-formula-r20 \
+            use-case-mapping-phenotype-20261022-qin2025-downsampling-rmse \
+            use-case-mapping-regulatory-variant-20261009-gschwind2026-heldout \
+            use-case-mapping-regulatory-variant-20261009-gschwind2026-k562-training \
+            use-case-mapping-rna-splicing-20261009-segarracasas2025-outrider \
+            use-case-mapping-rna-splicing-20261009-segers2026-kremer-expression \
+            use-case-mapping-rna-splicing-20261011-fortier2026-barbosa-deep-intronic \
+            use-case-mapping-rna-splicing-20261011-fortier2026-ci-spliceai-benchmark \
+            use-case-mapping-rna-splicing-20261011-fortier2026-spip \
+            use-case-mapping-rna-splicing-20261011-silverstein2026-allelic-imbalance \
+            use-case-mapping-somatic-oncogenicity-20261009-chen2020-oncokb-default \
+            use-case-mapping-somatic-oncogenicity-20261009-chen2020-oncokb-median \
+            use-case-mapping-somatic-oncogenicity-20261009-chen2020-viability-default \
+            use-case-mapping-somatic-oncogenicity-20261009-chen2020-viability-median \
+            use-case-mapping-somatic-oncogenicity-20261009-lee2026-all \
+            use-case-mapping-somatic-oncogenicity-20261009-lee2026-oncogene \
+            use-case-mapping-somatic-oncogenicity-20261009-lee2026-tsg \
+            use-case-mapping-structural-20261009-smorodina2026-cognate-vs-shuffled \
+            use-case-mapping-vep-uc-20261014-missense-pp3-bp4-calibrated-evidence-bergquist2025-point-intervals \
+            use-case-mapping-vep-uc-20261014-missense-pp3-bp4-calibrated-evidence-ramadane2025-pp3-bp4 \
+            use-case-summary-missense-pp3-bp4-calibrated-evidence
+          npm run records -- check
+          npm run check:task-links
+          npx vitest run tests/use-case-records.test.ts tests/omics-use-case-mapping-proxy.test.ts tests/omics-variant-use-case-links.test.ts tests/omics-use-case-mapping-gaps-links.test.ts
+      - name: Stage modified store files as artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/repin-out"
+          git status --porcelain -- data/ | awk '{print $2}' | xargs -I{} cp --parents {} "$RUNNER_TEMP/repin-out/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: records-repin-output
+          path: ${{ runner.temp }}/repin-out
+          retention-days: 1
