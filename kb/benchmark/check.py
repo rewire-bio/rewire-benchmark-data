@@ -63,6 +63,8 @@ def _infer_stage_denominator_cache_missing(scorecard: dict[str, Any]) -> tuple[i
                 s5_miss += int(b.get("cache_missing") or 0)
         neg = s5.get("negative_controls_discrepancy_reviews") or {}
         s5_miss += int(neg.get("cache_missing") or 0)
+        msg = s5.get("massspecgym_design_set_row") or {}
+        s5_miss += int(msg.get("cache_missing") or 0)
         if s5_miss > 0:
             missing_total += s5_miss
             details.append(f"stage5.cache_missing={s5_miss}")
@@ -663,7 +665,7 @@ def main() -> int:
         print(f"Intake benchmark check ({verdict['set']}): compared {verdict['compared_count']} metrics")
         if verdict.get("store_hash_changed"):
             print(
-                f"Note: the gold moved (store_sha256 changed: {verdict['store_sha256_baseline']} -> {verdict['store_sha256_current']}); "
+                f"Note: the gold moved (store_sha256 changed from {verdict['store_sha256_baseline']} to {verdict['store_sha256_current']}); "
                 "score or denominator changes may come from newly merged store records."
             )
         if verdict.get("structural_failures"):

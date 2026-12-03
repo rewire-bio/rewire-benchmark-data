@@ -1082,6 +1082,18 @@ class TestRound3Measurements(unittest.TestCase):
                 {"attributes": {"licence": "Publisher Copyright - All Rights Reserved"}},
             )
         )
+        self.assertFalse(
+            bench_stages._is_open_access_source(
+                {"visibility": "public", "archive_tier": "t0-public"},
+                {"attributes": {"licence": "CC-BY-NC-ND-4.0"}},
+            )
+        )
+        self.assertTrue(
+            bench_stages._is_open_access_source(
+                {"visibility": "public", "archive_tier": "t0-public"},
+                {"attributes": {"licence": "CC-BY-4.0 and open data"}},
+            )
+        )
 
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
@@ -1388,6 +1400,12 @@ class TestRound3Measurements(unittest.TestCase):
         v_miss = bench_check.compare_against_baseline(miss_sc, baseline)
         self.assertFalse(v_miss["passed"])
         self.assertEqual(v_miss["structural_failures"][0]["type"], "cache_missing")
+
+        miss_msg = json.loads(json.dumps(full_sc))
+        miss_msg["metrics"]["stage5"]["massspecgym_design_set_row"] = {"evaluated": 0, "cache_missing": 1}
+        v_msg = bench_check.compare_against_baseline(miss_msg, baseline)
+        self.assertFalse(v_msg["passed"])
+        self.assertEqual(v_msg["structural_failures"][0]["type"], "cache_missing")
 
         with tempfile.TemporaryDirectory() as td:
             sc_p = Path(td) / "miss_sc.json"

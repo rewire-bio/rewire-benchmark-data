@@ -161,7 +161,9 @@ def _is_open_access_source(obj_meta: dict[str, Any], source_rec: dict[str, Any])
         return False
     attrs = source_rec.get("attributes") or {}
     lic = str(attrs.get("licence") or attrs.get("license") or obj_meta.get("observed_licence") or "").lower()
-    for restricted_tok in ("all rights reserved", "no reuse", "publisher copyright", "nd"):
+    if re.search(r"\bnd\b|no[- ]?deriv", lic):
+        return False
+    for restricted_tok in ("all rights reserved", "no reuse", "publisher copyright"):
         if restricted_tok in lic and "cc-by" not in lic and "creativecommons.org/licenses/by/" not in lic:
             return False
     return True
@@ -2859,9 +2861,9 @@ def run_stage4_grounding(
             "curation_grounding_dropped": bool(gold.get("curation_grounding_dropped", True)),
             "curation_grounding_drop_reason": str(gold.get("curation_grounding_drop_reason") or ""),
             "gold_parent_links_provenance": (
-                "Created primarily by paper-reading extraction batches (2,627 records:add, 243 addUseCaseCoverage, "
-                "50 other review batches) and targeted agent remediation batches (amp-feng-parent-links, "
-                "alphagenome-comparators); not created by a bulk name-matching script."
+                "Created primarily by paper-reading extraction batches (2,626 records:add, 243 addUseCaseCoverage, "
+                "50 other extraction and review batches, 2 base:migrated) and targeted agent remediation batches "
+                "(amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script."
             ),
             "implementations": {
                 "decide_configuration": {

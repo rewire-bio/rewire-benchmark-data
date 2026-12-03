@@ -56,7 +56,7 @@ To keep held-out `test` details isolated:
    - **Position-matched recall (`position_matched`):** both the gold result and pipeline candidate have cell positions (sheet plus cell reference, or normalised row label plus column header / leaf suffix) and they agree. Cell references inside `mean`/`value`/`est` parentheses (for example `Sheet1!A38:E38 (mean D38, SD E38)`), standalone `fig2hi!K7`, prefix forms such as `S1 Table cell B5` and `SuppS2`, zip `container_path` resolved via `layer_sha256`, and single-sheet `Sheet1` fallback are parsed.
    - **Unique-value recall (`unique_value_matched`):** position is absent on at least one side, and the normalised table plus numeric/printed value appears once on the gold side and once in compatible pipeline tables.
    - **Headline recall:** `position_matched + unique_value_matched` divided by `gold_results_total`. Remaining matching values in a compatible table that lack unique/position resolution (including position-collision ties) are counted under `ambiguous` and excluded from recall.
-   - Any gold locator still lacking a table or sheet token is reported in `unparsed_gold_locators` with counts by form and non-test examples. Headline recall is also reported excluding the three largest papers (`sahraeian2022`, `kedzierska2025`, `ppiemb-source-bbag313`) so large spreadsheets do not mask behaviour across the rest of the cohort.
+   - Any gold locator still lacking a table or sheet token is reported in `unparsed_gold_locators` with counts by form and non-test examples. Headline recall is also reported excluding the three largest papers by match count (`kedzierska2025`, `cubuk2021`, `devries2021`) so large spreadsheets do not mask behaviour across the rest of the cohort.
    - Unmatched raw candidates and promoted cells without gold matches are sampled stratified round-robin across papers (`20 dev`, `40 test` in `all` CI artifacts; half promoted and half unmatched where available) with `table_text` included only when `_is_open_access_source` is true.
 
 3. **Attachment and Promotion Drop Reasons (Stage 3).**
@@ -68,7 +68,7 @@ To keep held-out `test` details isolated:
 4. **Grounding (Stage 4).**
    - Gold configurations come from `e8832746^` carrying `configuration_of` or `variant_of`, traced to active canonical roots (`model`, `method`, `pipeline`, `service`) on `main` (`pre554_configurations`, `2921` evaluated).
    - `curation_grounding` (`kb/curation/grounding.jsonl`) is dropped rather than scored as a second gold dataset: all `120` unique configuration IDs in that file already appear in `pre554_configurations` (merely weighted by observation count to `465` rows), and its `system_key` encodes sub-entity checkpoint/variant slugs rather than canonical root IDs.
-   - `gold_parent_links_provenance`: inspection of the `2921` gold configurations at `e8832746^` shows their parent links were created primarily by paper-reading extraction batches (`2,627` `records:add`, `243` `addUseCaseCoverage`, and `50` other review batches) plus targeted agent remediation batches (`amp-feng-parent-links`, `alphagenome-comparators`), not by a bulk name-matching script.
+   - `gold_parent_links_provenance`: inspection of the `2921` gold configurations at `e8832746^` shows their parent links were created primarily by paper-reading extraction batches (`2,626` `records:add`, `243` `addUseCaseCoverage`, `50` other extraction and review batches, and `2` `base:migrated`) plus targeted agent remediation batches (`amp-feng-parent-links`, `alphagenome-comparators`), not by a bulk name-matching script.
    - All non-matching `decide_configuration` predictions are classified into three buckets: `uses_model_target` (predicted ID equals the configuration's own `uses_model` target), `variant_or_family_related` (`variant_of` ancestor or descendant of the gold parent), and `wrong` (unrelated entity).
    - `_reported_name_matches_parent` is scored in both default (`strict=False`) and strict (`strict=True`) modes. Default mode is labeled `tuned on this gold` because its normalization rules were tuned against these store configurations.
 
@@ -126,9 +126,9 @@ On `dev` (`47192377948`): `12/20` (`60.0%`) yielded tables and numeric candidate
 - Headline recall (`position_matched + unique_value_matched`): `2370/9101` (`26.0%`; `2088/7121 = 29.3%` `dev`, `282/1980 = 14.2%` `test`).
 - Ambiguous (shared values in compatible tables without position resolution, excluded from recall): `12` (`12` `dev`, `0` `test`).
 - Exact printed value among paired cells: `2022/9101` (`22.2%`; `1760/7121 = 24.7%` `dev`, `262/1980 = 13.2%` `test`).
-- Headline without three largest `dev` papers (`kedzierska2025`, `cubuk2021`, `devries2021`): `828/7553` (`11.0%`; `582` position-matched, `246` unique-value, `12` ambiguous).
+- Headline without three largest papers (`kedzierska2025`, `cubuk2021`, `devries2021`): `828/7553` (`11.0%`; `582` position-matched, `246` unique-value, `12` ambiguous).
 - Unparsed gold locators: `258` (`16` `dev`, `242` `test`; by form across `all`: `figure_csv_row_col: 144`, `section_or_prose: 97`, `figure_or_panel: 17`; on `dev`, examples include `'Results, validation data set, paragraph ending 46/135; Figure 4A'` and `"Results 'MetageNN is faster and requires less storage than alignment and k-mer-based tools, respectively' paragraph 3, sentence 5"`).
-- Unmatched pipeline cells: `102226`; promoted non-gold sample pool: `207` (`60` stratified sample in `all` artifact; `20` `dev` rows committed).
+- Unmatched pipeline cells: `102226`; promoted output sample pool: `207` (`60` stratified sample in `all` artifact; `20` `dev` rows committed).
 
 Per-paper Stage 2 outcomes on `dev` (`20` papers):
 

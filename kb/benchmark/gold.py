@@ -122,7 +122,7 @@ def build_stage4_gold(
     """
     snap = snapshot or StoreSnapshot.load(root)
 
-    # 1. Pre-PR-554 configurations from git show e8832746^:data/entities/configurations.jsonl
+    # Legacy configurations before rule-based grounding from git show e8832746^:data/entities/configurations.jsonl
     raw_cfg = subprocess.check_output(
         ["git", "show", f"{PRE_PR554_COMMIT}:data/entities/configurations.jsonl"],
         cwd=str(root),

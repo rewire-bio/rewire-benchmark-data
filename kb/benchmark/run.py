@@ -324,8 +324,8 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         lines.extend([
             f"- Known real-error findings recall (deduplicated, unique papers={ov5.get('unique_papers', 'n/a')}): "
             f"{ov5['found']}/{ov5['evaluated']} ({_pct(ov5.get('recall'))})",
-            f"- Funnel: total={fn.get('total', ov5['evaluated'])} -> readable={fn.get('paper_readable', 'n/a')} -> "
-            f"tables={fn.get('tables_extracted', 'n/a')} -> promoted={fn.get('cells_promoted', 'n/a')} -> "
+            f"- Funnel: total={fn.get('total', ov5['evaluated'])}, readable={fn.get('paper_readable', 'n/a')}, "
+            f"tables={fn.get('tables_extracted', 'n/a')}, promoted={fn.get('cells_promoted', 'n/a')}, "
             f"expected_check_raised={fn.get('expected_check_raised', ov5['found'])}",
             "",
             "| Category | Eval | Readable | Tables | Promoted | Expected raised | Recall |",
