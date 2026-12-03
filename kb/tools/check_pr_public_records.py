@@ -65,6 +65,113 @@ class PublicDiffReport:
     failure_reasons: dict[str, str] = field(default_factory=dict)
     changed_promoted_results: tuple[str, ...] = ()
     archive_keys_needed: tuple[str, ...] = ()
+    tracked_archive_cache: tuple[str, ...] = ()
+
+
+PROVENANCE_IMMUTABLE_ATTRS = ("url", "artifact_url", "artifact_sha256", "archive_key", "sha256", "hash")
+PROVENANCE_IMMUTABLE_TOP = ("url", "archive_key", "sha256", "hash")
+
+
+def _source_provenance_changes(base_src: dict[str, Any] | None, head_src: dict[str, Any] | None) -> list[str]:
+    if base_src is None:
+        return ["added_in_pr"]
+    if head_src is None:
+        return ["missing_in_head"]
+    changes: list[str] = []
+    base_attrs = base_src.get("attributes") or {}
+    head_attrs = head_src.get("attributes") or {}
+    for key in PROVENANCE_IMMUTABLE_ATTRS:
+        if (base_attrs.get(key) or "") != (head_attrs.get(key) or ""):
+            changes.append(f"attributes.{key}")
+    for key in PROVENANCE_IMMUTABLE_TOP:
+        if (base_src.get(key) or "") != (head_src.get(key) or ""):
+            changes.append(key)
+    head_url = str(head_attrs.get("url") or head_src.get("url") or "")
+    if head_url.startswith("https://inbox.rewire.it/local/"):
+        changes.append("local_url")
+    return changes
+
+
+def _list_tracked_archive_cache(root: Path, head_ref: str) -> list[str]:
+    tracked: set[str] = set()
+    if head_ref == "HEAD":
+        res = subprocess.run(
+            ["git", "ls-files", "-z", "--", "data/archive/cache"],
+            cwd=root,
+            check=False,
+            capture_output=True,
+        )
+        if res.returncode == 0 and res.stdout:
+            for item in res.stdout.decode("utf-8", errors="replace").split("\0"):
+                if item:
+                    tracked.add(item)
+    tree = subprocess.run(
+        ["git", "ls-tree", "-r", "-z", "--name-only", head_ref, "--", "data/archive/cache"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+    )
+    if tree.returncode == 0 and tree.stdout:
+        for item in tree.stdout.decode("utf-8", errors="replace").split("\0"):
+            if item:
+                tracked.add(item)
+    return sorted(tracked)
+
+
+def _ingest_archive_manifest_text(text: str, out: dict[str, dict[str, Any]]) -> None:
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        row = json.loads(line)
+        sha = str(row.get("sha256") or "")
+        if sha:
+            out[sha] = row
+
+
+def _load_archive_objects_worktree(root: Path) -> tuple[bool, dict[str, dict[str, Any]]]:
+    obj_dir = root / "data" / "archive" / "objects"
+    if not obj_dir.exists():
+        return False, {}
+    rows: dict[str, dict[str, Any]] = {}
+    for path in sorted(obj_dir.glob("*.jsonl")):
+        _ingest_archive_manifest_text(path.read_text(encoding="utf-8"), rows)
+    return True, rows
+
+
+def _load_archive_objects_git(root: Path, ref: str) -> tuple[bool, dict[str, dict[str, Any]]]:
+    ls = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", ref, "--", "data/archive/objects"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    paths = sorted(p for p in ls.stdout.splitlines() if p.endswith(".jsonl"))
+    rows: dict[str, dict[str, Any]] = {}
+    if not paths:
+        return False, rows
+    with subprocess.Popen(
+        ["git", "cat-file", "--batch"],
+        cwd=root,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as proc:
+        assert proc.stdin is not None and proc.stdout is not None
+        proc.stdin.write("".join(f"{ref}:{p}\n" for p in paths).encode("utf-8"))
+        proc.stdin.close()
+        for path in paths:
+            header = proc.stdout.readline().decode("utf-8").strip()
+            parts = header.split()
+            if len(parts) != 3 or parts[1] != "blob":
+                raise RuntimeError(f"Unexpected git cat-file header for {ref}:{path}: {header!r}")
+            data = proc.stdout.read(int(parts[2]))
+            proc.stdout.read(1)
+            _ingest_archive_manifest_text(data.decode("utf-8"), rows)
+        rc = proc.wait()
+        if rc != 0:
+            raise subprocess.CalledProcessError(rc, ["git", "cat-file", "--batch"])
+    return True, rows
 
 
 class _VerdictContext:
@@ -76,6 +183,14 @@ class _VerdictContext:
         promoted_ids: set[str],
         head_pub: set[str],
         verdicts_by_path: dict[str, dict[str, Any]],
+        base_records_by_id: dict[str, dict[str, Any]] | None = None,
+        base_pub: set[str] | None = None,
+        base_manifest: dict[str, dict[str, Any]] | None = None,
+        has_base_manifest: bool = False,
+        head_manifest: dict[str, dict[str, Any]] | None = None,
+        has_head_manifest: bool = False,
+        base_ref: str = "HEAD^1",
+        tracked_archive_cache: tuple[str, ...] = (),
         require_archive_rids: set[str] | None = None,
         delegated_to_ci_job: bool = False,
         run_live_model: bool = False,
@@ -87,6 +202,14 @@ class _VerdictContext:
         self.promoted_ids = promoted_ids
         self.head_pub = head_pub
         self.verdicts_by_path = verdicts_by_path
+        self.base_records_by_id = dict(base_records_by_id) if base_records_by_id is not None else {}
+        self.base_pub = set(base_pub) if base_pub is not None else set()
+        self.base_manifest = dict(base_manifest) if base_manifest is not None else {}
+        self.has_base_manifest = has_base_manifest
+        self.head_manifest = dict(head_manifest) if head_manifest is not None else {}
+        self.has_head_manifest = has_head_manifest
+        self.base_ref = base_ref
+        self.tracked_archive_cache = tracked_archive_cache
         self.require_archive_rids = set(require_archive_rids or ())
         self.delegated_to_ci_job = delegated_to_ci_job
         self.run_live_model = run_live_model
@@ -189,13 +312,16 @@ class _VerdictContext:
             root=self.root,
             source_id=source_id,
             artifact_sha256=art_sha,
-            origin_url=str(src_attrs.get("url") or ""),
+            origin_url="",
             media_type=str(src_attrs.get("media_type") or "application/xml"),
             table_index=int(vdoc.get("table_index", 0)),
             table_label=str(vdoc.get("table_label") or ""),
             table_content_hash=actual_hash,
             results=table_results,
             records_by_id=self.records_by_id,
+            public_ids=self.head_pub,
+            base_records_by_id=self.base_records_by_id,
+            base_public_ids=self.base_pub,
         )
         if not recheck.get("available"):
             if need_live or (need_archive and not self.delegated_to_ci_job):
@@ -326,14 +452,29 @@ class _VerdictContext:
             eval_id = next((l.get("target_id") for l in (trec.get("links") or []) if l.get("relation") == "evaluation"), "")
             ev = self.records_by_id.get(eval_id) or {}
             sys_id = next((l.get("target_id") for l in (ev.get("links") or []) if l.get("relation") == "system"), "")
-            grounded, g_reason = verify.check_configuration_grounding(sys_id, self.records_by_id)
+            grounded, g_reason = verify.check_configuration_grounding(
+                sys_id,
+                self.records_by_id,
+                public_ids=self.head_pub,
+                base_records_by_id=self.base_records_by_id,
+                base_public_ids=self.base_pub,
+            )
             if not grounded:
                 return self._fail(rid, g_reason or "configuration is not grounded")
 
+        if self.tracked_archive_cache:
+            return self._fail(
+                rid,
+                f"tracked file(s) under data/archive/cache/ are forbidden: {', '.join(self.tracked_archive_cache[:5])}",
+            )
         src_rec = self.records_by_id.get(source_id)
         if not src_rec or src_rec.get("kind") != "source":
             return self._fail(rid, f"missing source '{source_id}'")
-        art_sha = str((src_rec.get("attributes") or {}).get("artifact_sha256") or "")
+        src_attrs = src_rec.get("attributes") or {}
+        art_sha = str(src_attrs.get("artifact_sha256") or "")
+        if not verify.SHA256_RE.match(art_sha) or art_sha != str(vdoc.get("artifact_sha256") or ""):
+            return self._fail(rid, f"artifact_sha256 mismatch for source '{source_id}'")
+
         actual_hash = verify.compute_table_content_hash(
             verifier_version=verify.VERIFIER_VERSION,
             source_id=source_id,
@@ -347,6 +488,41 @@ class _VerdictContext:
                 rid,
                 f"stale table_content_hash for {vpath}: expected {actual_hash}, verdict recorded {vdoc.get('table_content_hash')}",
             )
+
+        base_src = self.base_records_by_id.get(source_id)
+        src_changes = _source_provenance_changes(base_src, src_rec)
+        if src_changes:
+            return self._fail(
+                rid,
+                f"source '{source_id}' (archive object {art_sha}) was added or modified ({', '.join(src_changes)}) in the same PR as promoted records; ingest and archive must land first",
+            )
+        for dep_id in _related_dependency_ids(rid, self.records_by_id):
+            dep_rec = self.records_by_id.get(dep_id)
+            if dep_rec and dep_rec.get("kind") == "source":
+                dep_sha = str((dep_rec.get("attributes") or {}).get("artifact_sha256") or "")
+                dep_changes = _source_provenance_changes(self.base_records_by_id.get(dep_id), dep_rec)
+                if dep_changes:
+                    return self._fail(
+                        rid,
+                        f"cited source '{dep_id}' (archive object {dep_sha}) was added or modified ({', '.join(dep_changes)}) in the same PR as promoted records; ingest and archive must land first",
+                    )
+
+        base_row = self.base_manifest.get(art_sha)
+        if base_row is None:
+            return self._fail(
+                rid,
+                f"archive object {art_sha} for source '{source_id}' is not registered in data/archive/objects at {self.base_ref}; ingest and archive must land first",
+            )
+        if base_row.get("archive_tier") == "t5-no-store":
+            return self._fail(rid, f"archive object {art_sha} has disallowed archive_tier 't5-no-store'")
+        if base_row.get("layer") and base_row.get("layer") != "exact-bytes":
+            return self._fail(rid, f"archive object {art_sha} has disallowed layer {base_row.get('layer')!r}")
+        if self.has_head_manifest:
+            head_row = self.head_manifest.get(art_sha)
+            if head_row is None:
+                return self._fail(rid, f"archive object {art_sha} was removed from data/archive/objects")
+            if head_row.get("archive_tier") == "t5-no-store":
+                return self._fail(rid, f"archive object {art_sha} is marked 't5-no-store'")
 
         need_archive = bool(self.require_archive_rids & set(result_ids))
         need_live = bool(self.run_live_model and (self.require_archive_rids & set(result_ids)))
@@ -599,6 +775,8 @@ def _related_dependency_ids(rid: str, records_by_id: dict[str, dict[str, Any]]) 
         if eval_id:
             deps.add(eval_id)
             ev = records_by_id.get(eval_id) or {}
+            for sid in ev.get("source_ids") or []:
+                deps.add(str(sid))
             for lnk in ev.get("links") or []:
                 tid = str(lnk.get("target_id") or "")
                 if not tid:
@@ -606,7 +784,13 @@ def _related_dependency_ids(rid: str, records_by_id: dict[str, dict[str, Any]]) 
                 deps.add(tid)
                 _, chain, _ = verify._follow_first_parent(tid, records_by_id)
                 deps.update(chain)
+                for cid in chain:
+                    crec = records_by_id.get(cid) or {}
+                    for sid in crec.get("source_ids") or []:
+                        deps.add(str(sid))
                 trec = records_by_id.get(tid) or {}
+                for sid in trec.get("source_ids") or []:
+                    deps.add(str(sid))
                 for pl in trec.get("links") or []:
                     if pl.get("target_id"):
                         deps.add(str(pl["target_id"]))
@@ -670,6 +854,12 @@ def check_pr_public_changes(
 
     verdicts = _load_verdicts_worktree(root) if head_ref == "HEAD" else _load_verdicts_git(root, head_ref)
     archive_keys = _collect_archive_keys_for_rids(changed_promoted, head.records_by_id, verdicts)
+    tracked_cache = tuple(_list_tracked_archive_cache(root, head_ref))
+    has_base_manifest, base_manifest = _load_archive_objects_git(root, base_ref)
+    if head_ref == "HEAD":
+        has_head_manifest, head_manifest = _load_archive_objects_worktree(root)
+    else:
+        has_head_manifest, head_manifest = _load_archive_objects_git(root, head_ref)
 
     ctx = _VerdictContext(
         root=root,
@@ -677,12 +867,33 @@ def check_pr_public_changes(
         promoted_ids=promoted_ids,
         head_pub=head_pub,
         verdicts_by_path=verdicts,
+        base_records_by_id=base.records_by_id,
+        base_pub=base_pub,
+        base_manifest=base_manifest,
+        has_base_manifest=has_base_manifest,
+        head_manifest=head_manifest,
+        has_head_manifest=has_head_manifest,
+        base_ref=base_ref,
+        tracked_archive_cache=tracked_cache,
         require_archive_rids=changed_promoted if require_archive else set(),
         delegated_to_ci_job=delegated_to_ci_job,
         run_live_model=run_live_model,
         model_id=model_id,
         model_fn=model_fn,
     )
+
+    def _source_error_for_rid(r_id: str) -> str:
+        for dep_id in sorted(_related_dependency_ids(r_id, head.records_by_id)):
+            dep_rec = head.records_by_id.get(dep_id)
+            if dep_rec and dep_rec.get("kind") == "source":
+                dep_sha = str((dep_rec.get("attributes") or {}).get("artifact_sha256") or "")
+                changes = _source_provenance_changes(base.records_by_id.get(dep_id), dep_rec)
+                if changes:
+                    return (
+                        f"source '{dep_id}' (archive object {dep_sha}) was added or modified ({', '.join(changes)}) "
+                        "in the same PR as promoted records; ingest and archive must land first"
+                    )
+        return ""
 
     failed_promoted: list[tuple[str, str]] = []
     other_became_public: list[tuple[str, str]] = []
@@ -694,7 +905,13 @@ def check_pr_public_changes(
             rec = head.records_by_id.get(rid) or {}
             methods = ((rec.get("attributes") or {}).get("review") or {}).get("method") or []
             if rid in promoted_ids:
-                if not cleared_by_verdict(rid):
+                if tracked_cache:
+                    ctx.result_reasons[rid] = f"tracked file(s) under data/archive/cache/ are forbidden: {', '.join(tracked_cache[:5])}"
+                    failed_promoted.append((rid, kind))
+                elif (src_err := _source_error_for_rid(rid)):
+                    ctx.result_reasons[rid] = src_err
+                    failed_promoted.append((rid, kind))
+                elif not cleared_by_verdict(rid):
                     failed_promoted.append((rid, kind))
                 else:
                     other_became_public.append((rid, kind))
@@ -731,6 +948,9 @@ def check_pr_public_changes(
     finally:
         _ACTIVE_VERDICT_CONTEXT = prev_ctx
 
+    if tracked_cache and not ctx.result_reasons.get("data/archive/cache"):
+        ctx.result_reasons["data/archive/cache"] = f"tracked file(s) under data/archive/cache/ are forbidden: {', '.join(tracked_cache[:5])}"
+
     stopped_items = [(rid, base.kinds[rid]) for rid in stopped_public]
     marker_removed = sorted(rid for rid in base.promoted_ids - head.promoted_ids if rid in head.kinds)
     unmarked = sorted(head.unmarked_ids - base.unmarked_ids)
@@ -743,6 +963,7 @@ def check_pr_public_changes(
         failure_reasons=dict(ctx.result_reasons),
         changed_promoted_results=tuple(sorted(changed_promoted)),
         archive_keys_needed=tuple(archive_keys),
+        tracked_archive_cache=tracked_cache,
     )
 
 
@@ -875,6 +1096,12 @@ def main(argv: list[str] | None = None) -> int:
 
     print(_format_summary("Other became public", report.other_became_public))
     print(_format_summary("Stopped being public", report.stopped_public))
+    if report.tracked_archive_cache:
+        print(
+            f"Error: tracked file(s) under data/archive/cache/ are forbidden: {', '.join(report.tracked_archive_cache[:20])}",
+            file=sys.stderr,
+        )
+        return 1
     if report.failed_promoted:
         formatted = ", ".join(f"{rid} ({kind})" for rid, kind in report.failed_promoted)
         print(

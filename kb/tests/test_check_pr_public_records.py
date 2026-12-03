@@ -1,8 +1,11 @@
 """Unit tests for kb/tools/check_pr_public_records.py."""
 from __future__ import annotations
 
+import gzip
+import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -15,11 +18,14 @@ from unittest import mock
 KB_DIR = Path(__file__).resolve().parents[1]
 ROOT = KB_DIR.parent
 TOOLS_DIR = KB_DIR / "tools"
-sys.path.insert(0, str(KB_DIR))
-sys.path.insert(0, str(TOOLS_DIR))
+TESTS_DIR = KB_DIR / "tests"
+for p in (KB_DIR, TOOLS_DIR, TESTS_DIR):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
 
 import check_pr_public_records  # noqa: E402
 import measure_verify_catch_rate as catch_rate  # noqa: E402
+import verdict_helpers  # noqa: E402
 import verify  # noqa: E402
 
 
@@ -345,11 +351,11 @@ class CheckPrPublicRecordsTests(unittest.TestCase):
         _git(repo, "init", "-q")
         _git(repo, "config", "user.name", "Test")
         _git(repo, "config", "user.email", "test@example.com")
-        _git(repo, "add", "data/entities", "data/evidence", "data/vocab", "prompts")
+        _git(repo, "add", "data/archive/objects", "data/entities", "data/evidence", "data/vocab", "prompts")
         _git(repo, "commit", "-q", "-m", "base promoted batch")
 
         def live_confirm_model(**kwargs):
-            claims = json.loads(kwargs["user_payload"].split("Promoted claims JSON:\n", 1)[1])
+            claims = verdict_helpers.extract_claims_from_prompt(kwargs["user_payload"])
             outcomes = [{"result_id": c["result_id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []} for c in claims]
             return {
                 "outcomes": outcomes,
@@ -639,6 +645,174 @@ class CheckPrPublicRecordsTests(unittest.TestCase):
                         ["HEAD^1", "HEAD", "--root", str(repo_plain), "--ci-verify-job", "verify-promoted"]
                     )
                 self.assertEqual(rc_p, 0, msg=err_p.getvalue())
+
+    def test_pr_gate_refuses_local_url_tracked_cache_and_enforces_two_step_ingest(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 1. local/ URL attack with fabricated paper bytes fails gate and refuses local fallback.
+            state = self._setup_cleared_git_repo(root / "local_attack", commit_cleared=False)
+            repo = state["repo"]
+            shutil.rmtree(repo / "data/archive/cache")
+            orig_xml = (ROOT / "kb/tests/fixtures/ingest_paper/paper.xml").read_text(encoding="utf-8")
+            fake_xml = orig_xml.replace("<td>0.912</td>", "<td>0.999</td>", 1).encode("utf-8")
+            fake_sha = hashlib.sha256(fake_xml).hexdigest()
+            (repo / "inbox").mkdir(parents=True, exist_ok=True)
+            (repo / "inbox/fake.xml").write_bytes(fake_xml)
+            local_url = "https://inbox.rewire.it/local/inbox/fake.xml"
+
+            srcs = [json.loads(l) for l in (repo / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            srcs[0]["attributes"]["url"] = local_url
+            srcs[0]["attributes"]["artifact_url"] = local_url
+            srcs[0]["attributes"]["artifact_sha256"] = fake_sha
+            _write_store(repo, {"data/entities/sources.jsonl": srcs})
+            rep_local = check_pr_public_records.check_pr_public_changes(
+                repo,
+                "HEAD^0",
+                "HEAD",
+                run_live_model=True,
+                model_fn=lambda **kw: {
+                    "outcomes": [{"result_id": c["result_id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []} for c in verdict_helpers.extract_claims_from_prompt(kw["user_payload"])],
+                    "model": kw["model_id"],
+                    "request_id": "req_local_atk",
+                    "raw_response": {"outcomes": []},
+                },
+            )
+            self.assertGreater(len(rep_local.failed_promoted), 0)
+            self.assertEqual(rep_local.other_became_public, [])
+
+            # 2. Force-adding a file under data/archive/cache fails both in index and committed HEAD.
+            repo_cache = Path(tmp) / "tracked_cache"
+            repo_cache.mkdir()
+            self._init_repo(repo_cache, {"data/entities/sources.jsonl": [_rec("src-1", "source", "source_checked")]})
+            cfile = repo_cache / "data/archive/cache/aa" / f"{'a' * 64}.gz"
+            cfile.parent.mkdir(parents=True, exist_ok=True)
+            cfile.write_bytes(gzip.compress(b"cached bytes"))
+            _git(repo_cache, "add", "-f", f"data/archive/cache/aa/{'a' * 64}.gz")
+            rc_c, _, err_c = self._run_cli(repo_cache, "HEAD^0")
+            self.assertEqual(rc_c, 1)
+            self.assertIn("data/archive/cache/", err_c)
+            _git(repo_cache, "commit", "-q", "-m", "commit forbidden cache file")
+            rc_c2, _, err_c2 = self._run_cli(repo_cache, "HEAD^1")
+            self.assertEqual(rc_c2, 1)
+            self.assertIn("data/archive/cache/", err_c2)
+
+            # 3. Same-PR archive key addition (source + manifest added together with promoted records) is refused;
+            #    landing source + archive manifest in base first and promoting in a follow-up PR succeeds.
+            st_two = self._setup_cleared_git_repo(Path(tmp) / "two_step", commit_cleared=False)
+            repo2 = st_two["repo"]
+            src2 = [json.loads(l) for l in (repo2 / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()][0]
+            obj_shard = next((repo2 / "data/archive/objects").glob("*.jsonl"))
+            obj_rel = obj_shard.relative_to(repo2).as_posix()
+            obj_text = obj_shard.read_text(encoding="utf-8")
+            # Remove archive manifest row at base commit and re-add in HEAD: same-PR manifest/key must fail.
+            _git(repo2, "rm", "-q", obj_rel)
+            _git(repo2, "commit", "-q", "-m", "drop manifest from base")
+            obj_shard.parent.mkdir(parents=True, exist_ok=True)
+            obj_shard.write_text(obj_text, encoding="utf-8")
+            rep_same_pr = check_pr_public_records.check_pr_public_changes(repo2, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_same_pr.failed_promoted), 0)
+            self.assertTrue(any("not registered in data/archive/objects at" in msg for msg in rep_same_pr.failure_reasons.values()))
+
+            # 4. Editing a cited source url/sha256 in the same PR fails even if the new object key existed at base.
+            _git(repo2, "add", obj_rel)
+            _git(repo2, "commit", "-q", "-m", "restore manifest at base")
+            src_edit = [json.loads(json.dumps(src2))]
+            src_edit[0]["attributes"]["url"] = "https://example.org/other-paper.xml"
+            _write_store(repo2, {"data/entities/sources.jsonl": src_edit})
+            rep_src_edit = check_pr_public_records.check_pr_public_changes(repo2, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_src_edit.failed_promoted), 0)
+            self.assertTrue(any("ingest and archive must land first" in msg for msg in rep_src_edit.failure_reasons.values()))
+
+    def test_pr_gate_rejects_same_pr_or_unchecked_alias_of_and_non_public_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Pre-existing discovered (not source_checked) alias_of record must NOT ground.
+            st = self._setup_cleared_git_repo(Path(tmp) / "alias_disc", commit_cleared=False)
+            repo = st["repo"]
+            models_path = repo / "data/entities/models.jsonl"
+            orig_models = [json.loads(l) for l in models_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            cfgs_path = repo / "data/entities/configurations.jsonl"
+            orig_cfgs = [json.loads(l) for l in cfgs_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            synth_model = next(m for m in orig_models if "synthdna" in m["name"].lower())
+            src_rec = json.loads((repo / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines()[0])
+
+            alias_rec = {
+                "id": "model-synthdna-alias-fixture",
+                "kind": "model",
+                "name": "AliasSynth",
+                "description": "Alias record.",
+                "status": "discovered",
+                "facets": {},
+                "source_ids": [src_rec["id"]],
+                "links": [{"relation": "alias_of", "target_id": synth_model["id"]}],
+                "attributes": {},
+            }
+            for cfg in orig_cfgs:
+                if "synthdna" in cfg["attributes"].get("reported_name", "").lower():
+                    cfg["attributes"]["reported_name"] = cfg["attributes"]["reported_name"].replace("SynthDNA", "AliasSynth")
+                    cfg["name"] = cfg["attributes"]["reported_name"]
+
+            _write_store(repo, {
+                "data/entities/models.jsonl": orig_models + [alias_rec],
+                "data/entities/configurations.jsonl": orig_cfgs,
+            })
+            _git(repo, "add", "data/entities")
+            _git(repo, "commit", "-q", "-m", "add discovered alias_of at base")
+
+            res_checked = [json.loads(l) for l in (repo / "data/evidence/results/fixture.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            t1_res = [r for r in res_checked if "Table 1" in (r.get("attributes") or {}).get("source_locator", "")]
+            rec_map = {
+                r["id"]: r
+                for p in ("data/entities/sources.jsonl", "data/entities/models.jsonl", "data/entities/configurations.jsonl",
+                          "data/entities/protocols.jsonl", "data/entities/dataset-subsets.jsonl", "data/entities/evaluations.jsonl",
+                          "data/evidence/results/fixture.jsonl")
+                for l in (repo / p).read_text(encoding="utf-8").splitlines() if l.strip()
+                for r in [json.loads(l)]
+            }
+            helper_v = verdict_helpers.make_test_cleared_verdict_doc(
+                root=repo,
+                source_id=src_rec["id"],
+                artifact_sha256=src_rec["attributes"]["artifact_sha256"],
+                table_index=0,
+                table_label="Table 1",
+                results=t1_res,
+                records_by_id=rec_map,
+                verdict_dir=repo / verify.VERDICT_STORE_REL,
+            )
+            rep_disc = check_pr_public_records.check_pr_public_changes(repo, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_disc.failed_promoted), 0)
+            self.assertTrue(any("not grounded" in m for m in rep_disc.failure_reasons.values()))
+
+            # 2. A source_checked alias_of added in the SAME PR (not public at base) must ALSO fail grounding.
+            alias_checked = json.loads(json.dumps(alias_rec))
+            alias_checked["status"] = "source_checked"
+            _write_store(repo, {"data/entities/models.jsonl": orig_models})
+            _git(repo, "add", "data/entities/models.jsonl")
+            _git(repo, "commit", "-q", "-m", "drop alias from base")
+            _write_store(repo, {"data/entities/models.jsonl": orig_models + [alias_checked]})
+            rec_map[alias_checked["id"]] = alias_checked
+            verdict_helpers.make_test_cleared_verdict_doc(
+                root=repo,
+                source_id=src_rec["id"],
+                artifact_sha256=src_rec["attributes"]["artifact_sha256"],
+                table_index=0,
+                table_label="Table 1",
+                results=t1_res,
+                records_by_id=rec_map,
+                verdict_dir=repo / verify.VERDICT_STORE_REL,
+            )
+            rep_same_pr_alias = check_pr_public_records.check_pr_public_changes(repo, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_same_pr_alias.failed_promoted), 0)
+            self.assertTrue(any("not grounded" in m for m in rep_same_pr_alias.failure_reasons.values()))
+
+            # 3. Non-public parent (disputed) fails even if previously verified.
+            st_priv = self._setup_cleared_git_repo(Path(tmp) / "nonpublic_parent", commit_cleared=True)
+            repo_p = st_priv["repo"]
+            mp_p = repo_p / "data/entities/models.jsonl"
+            ms_p = [json.loads(l) for l in mp_p.read_text(encoding="utf-8").splitlines() if l.strip()]
+            ms_p[0]["status"] = "disputed"
+            _write_store(repo_p, {"data/entities/models.jsonl": ms_p})
+            rep_disp = check_pr_public_records.check_pr_public_changes(repo_p, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_disp.failed_promoted), 0)
 
 
 if __name__ == "__main__":

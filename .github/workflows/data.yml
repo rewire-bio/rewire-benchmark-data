@@ -74,26 +74,43 @@ jobs:
         with:
           python-version: "3.14"
       - run: npm ci
+      - name: Refuse tracked files under data/archive/cache and wipe stale cache
+        run: |
+          tracked=$(git ls-files -- data/archive/cache/)
+          if [ -n "$tracked" ]; then
+            echo "::error::Tracked files under data/archive/cache/ are forbidden:"
+            echo "$tracked"
+            exit 1
+          fi
+          rm -rf data/archive/cache
       - name: Fetch archived sources for newly public or changed promoted tables
         env:
           ARCHIVE_KEYS: ${{ needs.detect-promoted.outputs.archive_keys }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
+          unset ARCHIVE_CACHE
           if [ -n "$ARCHIVE_KEYS" ]; then
             key_args=()
             for k in $ARCHIVE_KEYS; do
               key_args+=(--key "$k")
             done
             npx tsx scripts/archive/cli.ts pull --from release "${key_args[@]}" || true
-            if [ -n "$R2_BUCKET" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
+            if [ -n "$R2_ACCOUNT_ID" ] && [ -n "$R2_BUCKET" ] && [ -n "$R2_ACCESS_KEY_ID" ] && [ -n "$R2_SECRET_ACCESS_KEY" ]; then
               for k in $ARCHIVE_KEYS; do
                 if [ ! -f "data/archive/cache/${k:0:2}/${k}.gz" ]; then
-                  npx tsx scripts/archive/cli.ts pull --from r2 --key "$k" || true
+                  npx tsx scripts/archive/cli.ts pull --from r2 --key "$k"
                 fi
               done
             fi
+            for k in $ARCHIVE_KEYS; do
+              if [ ! -f "data/archive/cache/${k:0:2}/${k}.gz" ]; then
+                echo "::error::Archive object $k is unavailable from release assets or R2"
+                exit 1
+              fi
+            done
           fi
       - name: Re-verify promoted tables from source bytes and live model reader
         env:
@@ -143,6 +160,15 @@ jobs:
       - name: Validate the record store, vocabularies and provenance
         if: matrix.task == 'store'
         run: npm run records -- check
+      - name: Refuse tracked files under data/archive/cache
+        if: matrix.task == 'store'
+        run: |
+          tracked=$(git ls-files -- data/archive/cache/)
+          if [ -n "$tracked" ]; then
+            echo "::error::Tracked files under data/archive/cache/ are forbidden:"
+            echo "$tracked"
+            exit 1
+          fi
       - name: Check that no promoted record enters or stays public without verification
         if: matrix.task == 'store' && github.event_name == 'pull_request'
         env:
@@ -454,7 +480,9 @@ jobs:
           scratch = Path(sys.argv[5])
 
           def live_double(**kwargs):
-              claims = json.loads(kwargs["user_payload"].split("Promoted claims JSON:\n", 1)[1])
+              payload = kwargs["user_payload"]
+              claims_txt = payload.split("<promoted_claims_data>\n", 1)[1].split("\n</promoted_claims_data>", 1)[0]
+              claims = json.loads(claims_txt)
               outcomes = [{"result_id": c["result_id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []} for c in claims]
               return {
                   "outcomes": outcomes,
