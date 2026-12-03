@@ -49,17 +49,43 @@ Automatic today:
 - Archiving exact bytes into the object cache and manifest, and creating or reusing deduplicated `source` records.
 - Deriving text layers and table grids and extracting deterministic numeric cell candidates into `candidates.jsonl` with an `ingest.json` receipt.
 - Promoting table candidates into `needs_review` `configuration`, `protocol`, `dataset_subset`, `evaluation`, and `result` records via `kb/promote.py` with resolved spans, vocabulary normalization, and audit receipts.
-- Proposing unambiguous `configuration_of`, `same_data_as`, `evaluates_task`, `method_role`, and `paper_compilation` links plus running 10 automated mathematical, provenance, and cross-study QC checks via `kb/paper_pipeline.py` (surfaced on paper submission issues without bypass of `needs_review` gating).
+- Rule-decided configuration grounding via `kb/ground.py` (called directly and from `kb/paper_pipeline.py`), writing content-keyed decisions beside table verdicts under `data/omics/reviews/grounding-decisions/` and applying verified `configuration_of` links through `npm run records -- change`.
+- Proposing unambiguous `same_data_as`, `evaluates_task`, `method_role`, and `paper_compilation` links plus running 10 automated mathematical, provenance, and cross-study QC checks via `kb/paper_pipeline.py` (surfaced on paper submission issues without bypassing `needs_review` gating).
 
 Not yet automatic in this stage:
 
-- **Ambiguous linking, checkpoint lineage, and use-case repinning.** Resolving composite or ambiguous configurations, separating distinct model checkpoints and typed metric parameters in `kb/discrepancies.py`, and applying `assessed_by` judgements onto `use_case` pages.
-- **Automated record promotion out of `needs_review` and release filtering.** Running automated source verification (`needs_review` to `source_checked` or `reproduced`) live across newly submitted batches. Currently no automated tool clears `needs_review` on promoted records without two-reader verification.
+- **Shared-task merging, ambiguous linking, and new-model page creation.** Merging single-table protocols onto shared catalogue tasks, resolving composite or ambiguous configurations, separating distinct model checkpoints and typed metric parameters in `kb/discrepancies.py`, applying `assessed_by` judgements onto `use_case` pages, and turning `new_model` proposals from `kb/ground.py` into reviewed `model` records.
+- **Live clearing in pull requests.** `kb/verify.py` verifies and clears promoted tables when a run supplies verified source bytes and `ANTHROPIC_API_KEY`; ungrounded, ambiguous, or unreviewed promoted entities remain excluded from releases and public exports.
 
 > [!IMPORTANT]
 > Precondition enforced before adding promoted batches to the main store: `publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py` now gate promoted `needs_review` records across releases, the knowledge graph, the serving database, boards, and discrepancy checks. A `needs_review` `evaluation` is public only if at least one of its results is public, and a `needs_review` `configuration`, `protocol`, or `dataset_subset` is public only if at least one public evaluation links to it.
 >
 > Every record `kb/promote.py` writes carries `promoted_by`. `kb/tools/check_pr_public_records.py` fails a pull request in which such a record becomes public without a valid cleared verdict, loses `promoted_by`, is edited after its verdict, or in which a result with the promotion step's fields arrives without `promoted_by`.
+
+## Grounding promoted configurations
+
+`kb/promote.py` creates every new configuration with no parent link (`links: []`). `kb/ground.py` takes an ingestion directory (`ingest.json` and `candidates.jsonl`) and its promoted batch (`batch.jsonl`), and records one content-keyed decision for each promoted configuration.
+
+**Grounding is rule-decided.** Decisions are made strictly by deterministic rules in fixed order rather than guessed by an unconstrained model pass:
+
+1. **Exact name or alias match.** The reported name equals the normalised name or recorded eligible alias of exactly one canonical public `model` record, using [kb/grounding_rules.py](../kb/grounding_rules.py) so `kb/ground.py` and `kb/verify.py` share the exact same normalisation, alias collection, and version/variant token rules without drifting apart. Cross-kind collisions where exact tokens match a public `method` or `baseline` record (such as `GENIE3` versus `Genie 3`), as well as challenge submission strings (`[submission ...]`), do not ground as models.
+2. **Name plus recorded checkpoint or size match.** When no model matches Rule 1, the reported name extends a unique canonical public model's name or alias with size or checkpoint tokens matching an entry in `attributes.checkpoints` on that model. If more than one public model shares that base name, Rule 2 refuses to guess.
+3. **Source-layer citation or identifier match.** When Rules 1 and 2 leave zero matches or multiple candidates, `kb/ground.py` reads the archived source XML, HTML, or text layer for `<xref>` citations, table footnotes, DOIs, GitHub repositories, and Hugging Face model IDs tied directly to that row (never using the promoted configuration's own free-text fields as evidence). If an identifier matches a single public `model` whose aliases pass the shared verifier name rule, that model is chosen; otherwise the decision stays `undecided`.
+4. **Ambiguity or version/variant conflict (`undecided`).** Multiple matching candidate models, or a name differing from a public model by a version or variant tail token, resolves to `undecided`, listing every candidate and reason. An optional candidate-only tiebreak pass (`--allow-model-tiebreak`) may consult a model reader only when Rules 1 to 3 leave two or more candidates; its answer records a `recommendation` while keeping the decision `undecided`.
+
+Configurations that do not ground to a public `model` classify as:
+
+- `baseline_or_method`: exact match to a public `baseline` or `method` record, an ablation label (such as `-exclude-...` or `w/o`), a classical baseline composition, or a reference line. Stays ungrounded.
+- `new_model`: source text explicitly introduces a system (`we propose ...`, title, or availability statement) that has no public `model` record in the store. No `model` record is created; `kb/ground.py` writes a `proposal` (`name`, source `description`, `citation`, `identifiers`) into the decision file for model-page authoring, and the configuration remains ungrounded.
+- `undecided`: the default for everything else (including external comparators with no store model record and challenge submission labels).
+
+Decisions are content-keyed by canonical JSON hash and stored beside table verdicts under `data/omics/reviews/grounding-decisions/v1/<decision_id>.json` (with a batch summary in `ground.json`). Running `kb/ground.py` again on the same inputs produces identical decision IDs and leaves existing files unchanged.
+
+```sh
+python3 kb/ground.py kb/build/ingest/paper kb/build/promote/paper --apply --json
+```
+
+Passing `--apply` updates each `grounded` configuration in the store strictly through `npm run records -- change` using the decision file path as the review (`attributes.parent_identity_review`, `attributes.review`, `configuration_of` link, and explicit `checkpoint` or `version`), and refreshes `batch.jsonl` in place so downstream `kb/verify.py` sees the grounded parent. Every grounded configuration satisfies both `kb/verify.py`'s grounding check and `kb/tools/check_pr_public_records.py` (provided the parent model was already public at the base commit). Running `--store-unparented` evaluates decisions read-only across the store's active unparented configurations (`docs/reviews/2026-12-03-grounding-measurement-and-sample-check.md`).
 
 ## Verifying promoted tables
 
