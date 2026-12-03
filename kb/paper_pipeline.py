@@ -5,10 +5,8 @@ Runs the full single-paper intake workflow in deterministic sequence:
    ingest directory (`ingest.json` + `candidates.jsonl`).
 2. Promote structured table candidates into deterministic `needs_review` records
    (`kb/promote.py`), preserving all existing promotion receipts and span contracts.
-3. Ground promoted records against an existing store SQLite database (`kb/migrate.py`)
-   using general, non-overfitted schema rules:
-   - exact unique root-system linking (`configuration_of`)
-   - domain-agnostic control tagging (`null_control` / `oracle_control`)
+3. Ground promoted records against an existing store SQLite database (`kb/migrate.py`):
+   - configuration grounding and control role classification (`configuration_of` and `method_role`) via `kb/ground.py`
    - exact unique canonical dataset linking (`same_data_as`) and task inheritance (`evaluates_task`)
    - store-wide multi-cell copied-table provenance (`paper_compilation` + `original_evaluation`)
 4. Run 10 automated literature QC checks (`point-outside-ci`, `domain-bounds`,
@@ -44,6 +42,7 @@ if str(KB_DIR) not in sys.path:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import ground as kb_ground  # noqa: E402
 import ingest as kb_ingest  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
 import promote as kb_promote  # noqa: E402
@@ -51,29 +50,6 @@ import search as kb_search  # noqa: E402
 
 SCHEMA_VERSION = "1"
 PIPELINE_VERSION = "kb/paper_pipeline.py@1"
-ROOT_SYSTEM_KINDS = frozenset({"model", "method", "pipeline", "service"})
-PARENT_RELATIONS = ("configuration_of", "variant_of", "alias_of", "family")
-
-FOOTNOTE_SUFFIX_RE = re.compile(
-    r"^(.*?)(?:[*†‡§¶‖#]+|[\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u1d43-\u1d5b\u207f]+)$"
-)
-ROLE_PAREN_RE = re.compile(
-    r"\s*\((?:ours|our\s+model|our\s+method|proposed|baseline|reference)\)\s*$",
-    re.IGNORECASE,
-)
-COMPOSITE_SEP_RE = re.compile(r"\s(?:\+|/|&|with)\s", re.IGNORECASE)
-
-NULL_CONTROL_RE = re.compile(
-    r"\b(?:random(?:\s+(?:baseline|guess|ranking|classifier|predictor|model))?|"
-    r"shuffled|permuted|null\s+(?:model|baseline)|coin\s+flip|majority\s+class|"
-    r"dummy(?:\s+(?:classifier|baseline|model))?)\b",
-    re.IGNORECASE,
-)
-ORACLE_CONTROL_RE = re.compile(
-    r"\b(?:oracle|upper\s+bound|ground[-\s]?truth|true\s+label|"
-    r"true\s+aligned\s+error|gold[-\s]?standard(?:\s+input)?|leaked)\b",
-    re.IGNORECASE,
-)
 
 PCT_UNIT_METRICS = frozenset({
     "accuracy", "top-1-accuracy", "top-3-accuracy", "top-5-accuracy",
@@ -111,27 +87,6 @@ def _canonical_dumps(obj: Any) -> str:
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def _clean_system_label(label: str) -> str:
-    s = re.sub(r"\s+", " ", label or "").strip()
-    s = s.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
-    while True:
-        prev = s
-        s = FOOTNOTE_SUFFIX_RE.sub(r"\1", s).strip()
-        s = ROLE_PAREN_RE.sub("", s).strip()
-        if s == prev:
-            break
-    return s
-
-
-def _classify_control_role(name: str, description: str = "") -> str | None:
-    text = f"{name} {description}".strip()
-    if ORACLE_CONTROL_RE.search(text):
-        return "oracle_control"
-    if NULL_CONTROL_RE.search(name):
-        return "null_control"
-    return None
 
 
 def _to_float(val: Any) -> float | None:
@@ -298,32 +253,28 @@ class KnowledgeBaseIndex:
                         self.use_cases_by_protocol[lnk["target_id"]].append(rec)
                     self.use_cases_by_target[lnk["target_id"]].append(rec)
 
-        self.system_reported_name: dict[str, str] = {}
+        system_reported_name: dict[str, str] = {}
         for sid, rep_name in conn.execute("SELECT id, reported_name FROM system").fetchall():
             if rep_name and not str(rep_name).startswith("\x00"):
-                self.system_reported_name[sid] = str(rep_name)
+                system_reported_name[sid] = str(rep_name)
 
-        # Index active canonical root systems by squashed exact name and typed system.reported_name.
-        self.root_by_squash: dict[str, set[str]] = collections.defaultdict(set)
+        # Build the shared kb/ground.py index directly from the loaded SQLite store view.
+        self.store_records: dict[str, dict[str, Any]] = {}
         for rid, rec in self.records.items():
-            if rec["kind"] not in ROOT_SYSTEM_KINDS or rec["status"] in CONCERN_STATUSES:
-                continue
-            canon = self.canonical(rid)
-            if self.records.get(canon, {}).get("status") in CONCERN_STATUSES:
-                continue
-            if self.records.get(canon, {}).get("kind") not in ROOT_SYSTEM_KINDS:
-                continue
-            rep = self.system_reported_name.get(rid, "") or rec["extra"].get("reported_name", "")
-            for cand in [rec["name"], rep, rec["extra"].get("short_name", "")]:
-                if isinstance(cand, str) and cand.strip():
-                    sq = kb_search.squash(_clean_system_label(cand))
-                    if sq:
-                        self.root_by_squash[sq].add(canon)
-            for alias in rec["extra"].get("aliases") or []:
-                if isinstance(alias, str) and alias.strip():
-                    sq = kb_search.squash(_clean_system_label(alias))
-                    if sq:
-                        self.root_by_squash[sq].add(canon)
+            attrs = dict(rec.get("extra") or {})
+            if rid in system_reported_name and not attrs.get("reported_name"):
+                attrs["reported_name"] = system_reported_name[rid]
+            self.store_records[rid] = {
+                "id": rid,
+                "kind": rec["kind"],
+                "name": rec["name"],
+                "description": rec["description"],
+                "status": rec["status"],
+                "source_ids": sorted(self.record_sources.get(rid, ())),
+                "links": list(self.links_from.get(rid, ())),
+                "attributes": attrs,
+            }
+        self.ground_index = kb_ground.build_store_index(self.store_records)
 
         # Index active canonical datasets / dataset_subsets (never benchmarks: same_data_as requires dataset/subset).
         self.dataset_by_squash: dict[str, set[str]] = collections.defaultdict(set)
@@ -499,8 +450,11 @@ def _open_kb_connection(root: Path, db_path: Path | None) -> tuple[sqlite3.Conne
 def ground_promoted_batch(
     batch_records: list[dict[str, Any]],
     index: KnowledgeBaseIndex,
+    *,
+    ingest_dir: Path | None = None,
+    root: Path | None = None,
 ) -> dict[str, Any]:
-    """Propose deterministic, non-overfitted store links & provenance changes on promoted records."""
+    """Propose deterministic, non-overfitted store links and provenance changes on promoted records."""
     orig_by_id = {r["id"]: r for r in batch_records}
     by_id = {r["id"]: copy.deepcopy(r) for r in batch_records}
     changed_ids: set[str] = set()
@@ -530,27 +484,53 @@ def ground_promoted_batch(
     control_roles: dict[str, str] = {}
     unresolved_configs: list[str] = []
 
-    # 1. Exact unique root-system linking & domain-agnostic control detection.
+    row_locs: dict[str, list[tuple[str, int, str]]] = {}
+    source_docs: dict[str, Any] = {}
+    raw_xml_roots: dict[str, Any] = {}
+    if (
+        ingest_dir is not None
+        and root is not None
+        and (ingest_dir / "ingest.json").is_file()
+        and (ingest_dir / "candidates.jsonl").is_file()
+    ):
+        merged_records = dict(index.store_records)
+        for rec in batch_records:
+            merged_records.setdefault(str(rec["id"]), rec)
+        _, row_locs, source_docs, raw_xml_roots = kb_ground.load_batch_source_context(
+            ingest_dir, batch_records, merged_records, root
+        )
+
+    # 1. Ground configurations and classify control roles using kb/ground.py's shared decision function.
     for rid in sorted(by_id):
         rec = by_id[rid]
         if rec["kind"] != "configuration":
             continue
-        rep_name = str(rec.get("attributes", {}).get("reported_name") or rec.get("name") or "")
-        role = _classify_control_role(rep_name, rec.get("description", ""))
-        if role:
+        dec = kb_ground.decide_configuration(
+            rec,
+            index.ground_index,
+            row_locations=row_locs.get(rid),
+            source_docs=source_docs,
+            raw_xml_roots=raw_xml_roots,
+        )
+        decision_kind = dec["decision"]
+        if decision_kind == "grounded" and dec.get("parent_id"):
+            target_id = str(dec["parent_id"])
+            config_to_root[rid] = target_id
+            set_fields: dict[str, Any] = {}
+            attrs = rec.get("attributes") or {}
+            if dec.get("checkpoint") and not attrs.get("checkpoint"):
+                set_fields["attributes.checkpoint"] = dec["checkpoint"]
+            if dec.get("version") and not attrs.get("version"):
+                set_fields["attributes.version"] = dec["version"]
+            record_change(
+                rid,
+                set_fields=set_fields or None,
+                links_add=[{"relation": "configuration_of", "target_id": target_id}],
+            )
+        elif decision_kind == "baseline_or_method" and dec.get("method_role"):
+            role = str(dec["method_role"])
             control_roles[rid] = role
             record_change(rid, set_fields={"attributes.method_role": role})
-            continue
-        cleaned = _clean_system_label(rep_name)
-        if not cleaned or COMPOSITE_SEP_RE.search(cleaned):
-            unresolved_configs.append(rid)
-            continue
-        sq = kb_search.squash(cleaned)
-        matches = sorted(index.root_by_squash.get(sq, set()))
-        if len(matches) == 1:
-            target_id = matches[0]
-            config_to_root[rid] = target_id
-            record_change(rid, links_add=[{"relation": "configuration_of", "target_id": target_id}])
         else:
             unresolved_configs.append(rid)
 
@@ -1164,7 +1144,7 @@ def run_paper_pipeline(
     conn, tmp_dir = _open_kb_connection(root, db_path)
     try:
         index = KnowledgeBaseIndex(conn, ingest_receipt.get("study_key", ""))
-        grounded = ground_promoted_batch(batch_records, index)
+        grounded = ground_promoted_batch(batch_records, index, ingest_dir=resolved_ingest, root=root)
         qc_findings = run_paper_qc(grounded, index)
     finally:
         conn.close()

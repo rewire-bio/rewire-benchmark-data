@@ -1083,21 +1083,63 @@ class VerifyTests(unittest.TestCase):
             self.assertEqual(by_lbl["Table 13"]["verdict"], "unsure")
 
     def test_grounding_version_variant_tokens_aliases_and_public_parent(self) -> None:
+        # (reported name, parent name, matches when checking an existing link, matches when deciding a new one)
         cases = [
-            ("DNABERT-2", "DNABERT", False),
-            ("Evo 2", "Evo", False),
-            ("GPN-MSA", "GPN", False),
-            ("ESM-2 650M", "ESM-2", True),
-            ("ESM-1v", "ESM-1b", False),
-            ("Nucleotide Transformer v2", "Nucleotide Transformer", False),
-            ("SynthDNA-Base", "SynthDNA", True),
+            ("DNABERT-2", "DNABERT", False, False),
+            ("Evo 2", "Evo", False, False),
+            ("GPN-MSA", "GPN", False, False),
+            ("ESM-2 650M", "ESM-2", True, True),
+            ("ESM-1v", "ESM-1b", False, False),
+            ("Nucleotide Transformer v2", "Nucleotide Transformer", False, False),
+            ("SynthDNA-Base", "SynthDNA", True, True),
+            ("ESM-2 + MLP", "ESM-2", True, False),
+            ("ESM-2 + Ridge", "ESM-2", True, False),
+            ("ESM-2+MLP", "ESM-2", True, False),
+            ("ESM-2 fine-tuned", "ESM-2", True, False),
+            ("ESM-2 finetuned", "ESM-2", True, False),
+            ("Fine-tuned ESM-2", "ESM-2", False, False),
+            ("DNABERT-2 fine-tuned", "DNABERT-2", True, False),
+            ("ESM-2 probe", "ESM-2", True, False),
+            ("ESM-2 (linear probe)", "ESM-2", True, False),
+            ("DeepSequence (ensemble)", "DeepSequence", True, False),
+            ("ESM-2 ensemble", "ESM-2", True, False),
+            ("ESM-2 with LoRA", "ESM-2", True, False),
+            ("ESM2_t33_650M_UR50D", "ESM-2", True, False),
+            ("Evo_1.5_8k_base", "Evo", False, False),
+            ("GENIE3", "Genie 3", False, False),
+            ("GENIE3", "GENIE3", True, True),
+            ("AlphaFold3", "AlphaFold 3", True, True),
+            ("Random Forest", "Random", False, False),
+            ("Random-Init", "Random", False, False),
+            ("CADD_phred_a", "CADD", True, False),
+            ("HyenaDNA_LLR.minus.score", "HyenaDNA", True, False),
+            ("GENA-LM (fine-tuned)", "GENA-LM", True, False),
+            ("MIST + MSNovelist", "MIST", True, False),
+            ("Griffin / Random Forest", "Griffin", True, False),
         ]
-        for rep, parent_name, expected in cases:
+        for rep, parent_name, existing, new_link in cases:
             self.assertEqual(
                 verify._reported_name_matches_parent(rep, [parent_name]),
-                expected,
-                msg=f"{rep!r} against {parent_name!r} expected {expected}",
+                existing,
+                msg=f"{rep!r} against {parent_name!r}, checking an existing link, expected {existing}",
             )
+            self.assertEqual(
+                verify._reported_name_matches_parent(rep, [parent_name], strict=True),
+                new_link,
+                msg=f"{rep!r} against {parent_name!r}, deciding a new link, expected {new_link}",
+            )
+        self.assertTrue(
+            verify._reported_name_matches_parent(
+                "ESM2_t33_650M_UR50D",
+                ["ESM-2", "ESM2_t33_650M_UR50D"],
+            )
+        )
+        self.assertTrue(
+            verify._reported_name_matches_parent(
+                "Evo_1.5_8k_base",
+                ["Evo", "Evo_1.5_8k_base"],
+            )
+        )
 
         recs = {
             "src-ok": {"id": "src-ok", "kind": "source", "name": "OK", "status": "source_checked", "links": [], "source_ids": []},

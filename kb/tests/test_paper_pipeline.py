@@ -508,6 +508,123 @@ class PaperPipelineTests(unittest.TestCase):
             }:
                 self.assertIn(expected_rule, rules, f"Missing expected QC rule: {expected_rule}")
 
+    def test_unified_ground_delegation_and_fixture_with_seeded_parents(self) -> None:
+        self.assertFalse(hasattr(kb_paper_pipeline, "_clean_system_label"))
+        with tempfile.TemporaryDirectory(prefix="pipe-uni-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+
+            # Seed checkpoints on SynthDNA, alias on LinearKmer, generic arch ResNet, method CADD,
+            # service AlphaFold 3 Server, and a cross-study probe pipeline UTRBERT-3mer.
+            models_path = root / "data" / "entities" / "models.jsonl"
+            models = [json.loads(l) for l in models_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            for m in models:
+                if m["id"] == "model-synthdna":
+                    m["attributes"]["checkpoints"] = [{"checkpoint": "SynthDNA-Base"}, {"checkpoint": "SynthDNA-Large"}]
+                elif m["id"] == "model-linearkmer":
+                    m["attributes"]["aliases"] = ["LinearKmer-Ref"]
+            models.append(
+                {
+                    "id": "model-resnet-tape",
+                    "kind": "model",
+                    "name": "TAPE ResNet",
+                    "description": "TAPE ResNet.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": ["source-11111111111111111111"],
+                    "links": [],
+                    "attributes": {"reported_name": "ResNet"},
+                }
+            )
+            models.extend(
+                [
+                    {
+                        "id": "method-cadd",
+                        "kind": "method",
+                        "name": "CADD",
+                        "description": "CADD score.",
+                        "status": "source_checked",
+                        "facets": {},
+                        "source_ids": ["source-11111111111111111111"],
+                        "links": [],
+                        "attributes": {},
+                    },
+                    {
+                        "id": "service-af3",
+                        "kind": "service",
+                        "name": "AlphaFold 3 Server",
+                        "description": "AlphaFold 3 web server.",
+                        "status": "discovered",
+                        "facets": {},
+                        "source_ids": ["source-11111111111111111111"],
+                        "links": [],
+                        "attributes": {},
+                    },
+                    {
+                        "id": "pipe-utrbert-3mer",
+                        "kind": "pipeline",
+                        "name": "UTRBERT-3mer",
+                        "description": "Probe pipeline.",
+                        "status": "source_checked",
+                        "facets": {},
+                        "source_ids": ["source-11111111111111111111"],
+                        "links": [],
+                        "attributes": {},
+                    },
+                ]
+            )
+            _write_jsonl(models_path, models)
+
+            # 1. Fixture paper with seeded parent models links all 3 configs via ground.py (with checkpoints).
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(PAPER_FIXTURE), out_dir=ing_dir, root=root, date_str="2026-12-02")
+            res = kb_paper_pipeline.run_paper_pipeline(ingest_dir=ing_dir, out_dir=t / "out", root=root)
+            self.assertEqual(res["grounding"]["linked_configurations"], 3)
+            self.assertEqual(res["grounding"]["unresolved_configurations"], 0)
+            linked_cfgs = {
+                r["name"]: r
+                for r in (json.loads(l) for l in (t / "out" / "linked_batch.jsonl").read_text(encoding="utf-8").splitlines() if l.strip())
+                if r["kind"] == "configuration"
+            }
+            self.assertEqual(linked_cfgs["SynthDNA-Base"]["attributes"].get("checkpoint"), "SynthDNA-Base")
+            self.assertEqual(linked_cfgs["SynthDNA-Large"]["attributes"].get("checkpoint"), "SynthDNA-Large")
+
+            # 2. Direct ground_promoted_batch test with tightened control roles, method/service, generic arch, and probe pipeline.
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/other")
+            self.assertFalse(hasattr(index, "root_by_squash"))
+            batch = [
+                {"id": "c-cadd", "kind": "configuration", "name": "CADD", "description": "c", "links": [], "attributes": {"reported_name": "CADD"}},
+                {"id": "c-af3s", "kind": "configuration", "name": "AlphaFold 3 Server", "description": "c", "links": [], "attributes": {"reported_name": "AlphaFold 3 Server"}},
+                {"id": "c-resnet", "kind": "configuration", "name": "ResNet", "description": "c", "links": [], "attributes": {"reported_name": "ResNet"}},
+                {"id": "c-utr", "kind": "configuration", "name": "UTRBERT-3mer", "description": "c", "links": [], "attributes": {"reported_name": "UTRBERT-3mer"}},
+                {"id": "c-simclr", "kind": "configuration", "name": "SimCLR + random forest", "description": "c", "links": [], "attributes": {"reported_name": "SimCLR + random forest"}},
+                {"id": "c-ri", "kind": "configuration", "name": "Random-Init", "description": "c", "links": [], "attributes": {"reported_name": "Random-Init"}},
+                {"id": "c-rf", "kind": "configuration", "name": "Random Forest", "description": "c", "links": [], "attributes": {"reported_name": "Random Forest"}},
+                {"id": "c-rand", "kind": "configuration", "name": "Random", "description": "c", "links": [], "attributes": {"reported_name": "Random"}},
+            ]
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            conn.close()
+            self.assertEqual(grounded["config_to_root"]["c-cadd"], "method-cadd")
+            self.assertEqual(grounded["config_to_root"]["c-af3s"], "service-af3")
+            self.assertNotIn("c-resnet", grounded["config_to_root"])
+            self.assertNotIn("c-utr", grounded["config_to_root"])
+            self.assertEqual(grounded["control_roles"], {"c-rand": "null_control"})
+            self.assertNotIn("c-simclr", grounded["control_roles"])
+            self.assertNotIn("c-ri", grounded["control_roles"])
+            self.assertNotIn("c-rf", grounded["control_roles"])
+
 
 if __name__ == "__main__":
     unittest.main()
