@@ -205,6 +205,13 @@ rb:assessableTargets a owl:DatatypeProperty ;
     schema:domainIncludes rb:Evaluation ;
     schema:rangeIncludes xsd:integer .
 
+rb:auditChecklist a owl:DatatypeProperty ;
+    rdfs:label "audit checklist"@en ;
+    rdfs:comment "The audit_checklist attribute of benchmark, use case records."@en ;
+    schema:domainIncludes rb:Benchmark ;
+    schema:domainIncludes rb:UseCase ;
+    schema:rangeIncludes rdf:JSON .
+
 rb:awaiting a owl:DatatypeProperty ;
     rdfs:label "awaiting"@en ;
     rdfs:comment "The awaiting attribute of claim records."@en ;
@@ -2378,6 +2385,15 @@ rb:splitHashes a owl:DatatypeProperty ;
     rdfs:comment "The split_hashes attribute of dataset subset records."@en ;
     schema:domainIncludes rb:DatasetSubset ;
     schema:rangeIncludes xsd:string .
+
+rb:splitIsolation a owl:ObjectProperty ;
+    rdfs:label "split isolation"@en ;
+    rdfs:comment "The split_isolation attribute of dataset, dataset subset, evaluation, protocol records."@en ;
+    schema:domainIncludes rb:Dataset ;
+    schema:domainIncludes rb:DatasetSubset ;
+    schema:domainIncludes rb:Evaluation ;
+    schema:domainIncludes rb:Protocol ;
+    schema:rangeIncludes skos:Concept .
 
 rb:splitManifest a owl:DatatypeProperty ;
     rdfs:label "split manifest"@en ;

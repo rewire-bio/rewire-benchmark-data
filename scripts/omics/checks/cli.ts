@@ -35,6 +35,9 @@ import { directionDefault } from "./direction_default";
 import { printedVsNumeric } from "./printed_vs_numeric";
 import { duplicateArtifact } from "./duplicate_artifact";
 import { normaliseOrRefuse } from "./normalise_or_refuse";
+import { ciAndTopkSanity } from "./ci_and_topk_sanity";
+import { undeclaredCompilation } from "./undeclared_compilation";
+import { unmarkedControlWinner } from "./unmarked_control_winner";
 
 export const checks: Check[] = [
   unitForMetric,
@@ -42,6 +45,9 @@ export const checks: Check[] = [
   printedVsNumeric,
   duplicateArtifact,
   normaliseOrRefuse,
+  ciAndTopkSanity,
+  undeclaredCompilation,
+  unmarkedControlWinner,
 ];
 
 export const baselineFile = process.env.CHECKS_BASELINE ?? "data/omics/checks-baseline.json";
@@ -169,10 +175,12 @@ export const blockingRatchetKeys = new Set([
   "C9.same-artifact-and-url",
   "C13",
   "C13.would-be-rewritten",
+  "C16",
+  "C16.unmarked-control-config",
 ]);
 
-/** The default ratchet mode (issue #380): block on C2 omission/concept checks, C9, and C13,
- * while reporting C1.unit-scope-note, C2.opposite, and C3.* advisories. */
+/** The default ratchet mode (issue #380): block on C2 omission/concept checks, C9, C13, and C16,
+ * while reporting C1.unit-scope-note, C2.opposite, C3.*, C14.*, and C15.* advisories. */
 export const defaultRatchetMode: RatchetMode = "selective";
 
 /** The mode in force: CHECKS_RATCHET when it is set, defaultRatchetMode otherwise. */
