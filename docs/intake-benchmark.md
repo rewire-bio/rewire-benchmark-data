@@ -99,10 +99,10 @@ The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests 
 
 ## Scorecard Results
 
-The committed baseline in `kb/benchmark/baseline.json` is populated from two GitHub Actions CI runs on commit `f3172875` (`4` workers, zero `cache_missing`):
+The committed baseline in `kb/benchmark/baseline.json` is populated from two GitHub Actions CI runs on commit `7684337f` (`4` workers, zero `cache_missing`):
 
-- Full set (`all`, 40 papers): CI run `47192366717` (`workflow_dispatch`, scorecard hash `b7ab7eccb2fa7bc5279e6a3f9ba1ed7dfcc7c45f93efa8a951226974710044b2`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `710330ce86bcca91fe2c06dcc1ab6fb88fc1cb7ec148043356c6fdf9cb80d6bb`, total wall time `1053.90s`).
-- Development set (`dev`, 20 papers): CI run `47192377948` (`pull_request` on the ephemeral merge with `main`, scorecard hash `4245a6c92d1b0ded92c38df8849b0ec307f4f491ab057bec0498fd488c2ffc3b`, store hash `e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753`, code hash `710330ce86bcca91fe2c06dcc1ab6fb88fc1cb7ec148043356c6fdf9cb80d6bb`, total wall time `822.46s`).
+- Full set (`all`, 40 papers): CI run `47202056922` (`workflow_dispatch`, scorecard hash `b296ab3e6ef5060ca800e6b23c5e2b6746aaec0987471cbf6302d526a2cee497`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad`, total wall time `797.60s`).
+- Development set (`dev`, 20 papers): CI run `47202069910` (`pull_request` on the ephemeral merge with `main`, scorecard hash `920bff1302f8e92fd9c6f39434c83305e7f7a0865fde70dad5805a95981e1cd8`, store hash `e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753`, code hash `5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad`, total wall time `718.47s`).
 
 ### Stage 1: Coverage (`all`, 40 papers)
 
@@ -116,7 +116,7 @@ Evaluated: `40/40` (`cache_missing: 0`), `Tables >= 1`: `21/40` (`52.5%`), `Nume
 | pdf_only | 8 | 8 | 0 | 0 | 0.0% | `no_machine_readable_layer: 8` |
 | spreadsheet_or_csv | 11 | 11 | 9 | 9 | 81.8% | `layer_present_but_no_grid: 1, no_machine_readable_layer: 1` |
 
-On `dev` (`47192377948`): `12/20` (`60.0%`) yielded tables and numeric candidates (`html: 2/2`, `html_403: 0/1`, `jats_xml: 5/7`, `pdf_only: 0/4`, `spreadsheet_or_csv: 5/6`).
+On `dev` (`47202069910`): `12/20` (`60.0%`) yielded tables and numeric candidates (`html: 2/2`, `html_403: 0/1`, `jats_xml: 5/7`, `pdf_only: 0/4`, `spreadsheet_or_csv: 5/6`).
 
 ### Stage 2: Cells (`all`, 40 papers)
 
@@ -202,7 +202,7 @@ Exclusions when building non-circular gold: `pre554_configurations` started from
 
 TypeScript store checks (`C14` to `C16`) available: `True`. Discrepancy review claim outcomes across all `26` claims (`explained: 14`, `investigating: 5`, `false-positive: 4`, `confirmed-error: 2`, `awaiting-correction: 1`), collapsing across latest outcome per unique discrepancy (`20` unique) to `confirmed-error: 1`, `investigating: 2`, `explained: 13`, `false-positive: 4`. The three `confirmed-error` / `awaiting-correction` claims belong to one discrepancy (`discrepancy-52a714eb6bb63442`, Alavi 2026 AlphaGenome), deduplicated with `alphagenome_off_by_one` and its evidence concern. All `64` store `evidence_concerns` entries are classified in `kb/benchmark/evidence_concerns_classification.jsonl` (`numeric-pattern: 12`, `prose-versus-table: 16`, `methodology: 33`, `licensing: 1`, `other: 2`).
 
-In `all` (`47192366717`), real-error known-finding recall (`9` unique papers): `0/14` (`0.0%`; funnel: `14` total, `14` readable, `6` with extracted tables, `0` promoted, `0` expected check raised). On `dev` (`47192377948`), `2` findings whose sources belong to the `test` split were skipped, yielding `0/13` (`0.0%`; funnel: `13` total, `13` readable, `5` with extracted tables, `0` promoted, `0` expected check raised).
+In `all` (`47202056922`), real-error known-finding recall (`9` unique papers): `0/14` (`0.0%`; funnel: `14` total, `14` readable, `6` with extracted tables, `0` promoted, `0` expected check raised). On `dev` (`47202069910`), `2` findings whose sources belong to the `test` split were skipped, yielding `0/13` (`0.0%`; funnel: `13` total, `13` readable, `5` with extracted tables, `0` promoted, `0` expected check raised).
 
 | Category (`all`) | Evaluated | Readable | Tables | Promoted | Expected raised | Rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -216,25 +216,25 @@ Seeded single faults (`4` clean `dev` papers eligible, `0` `test` papers eligibl
 
 ### Stage 6: Repeatability
 
-- `all` (`47192366717`): end-to-end `40/40` equal (`100.0%`); per step: `extraction: 20/20` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
-- `dev` (`47192377948`): end-to-end `20/20` equal (`100.0%`); per step: `extraction: 12/12` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
+- `all` (`47202056922`): end-to-end `40/40` equal (`100.0%`); per step: `extraction: 20/20` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
+- `dev` (`47202069910`): end-to-end `20/20` equal (`100.0%`); per step: `extraction: 12/12` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
 
 ### Stage 7: Cost and Performance Comparison
 
-| Phase / Stage | Round 1 `dev` (`011f389`, 1w, `47153314818`) | Round 2 `dev` (`d3b616e`, 4w, `47168483107`) | Round 3 `dev` (`f3172875`, 4w, `47192377948`) | Round 3 `all` (`f3172875`, 4w, `47192366717`) |
+| Phase / Stage | Round 1 `dev` (`011f389`, 1w, `47153314818`) | Round 2 `dev` (`d3b616e`, 4w, `47168483107`) | Round 3 `dev` (`7684337f`, 4w, `47202069910`) | Round 3 `all` (`7684337f`, 4w, `47202056922`) |
 | --- | ---: | ---: | ---: | ---: |
-| `base_db_build` | 12.93s | 7.59s | 13.08s | 12.98s |
-| `papers_1_2_3_6_7` | 1825.90s | 339.52s | 415.98s | 650.32s |
-| `stage4` | 139.37s | 43.73s | 76.97s | 75.81s |
-| `stage5` | 1218.22s | 198.52s | 313.54s | 311.86s |
-| Total wall seconds | 3199.30s | 591.58s | 822.46s | 1053.90s |
-| Max Python alloc / RSS | 1201.25 / 3745.74 MiB | 840.27 / 3273.73 MiB | 840.27 / 3304.92 MiB | 840.32 / 3432.43 MiB |
+| `base_db_build` | 12.93s | 7.59s | 11.86s | 10.82s |
+| `papers_1_2_3_6_7` | 1825.90s | 339.52s | 358.66s | 483.42s |
+| `stage4` | 139.37s | 43.73s | 63.41s | 54.80s |
+| `stage5` | 1218.22s | 198.52s | 281.64s | 245.96s |
+| Total wall seconds | 3199.30s | 591.58s | 718.47s | 797.60s |
+| Max Python alloc / RSS | 1201.25 / 3745.74 MiB | 840.27 / 3273.73 MiB | 840.28 / 3327.53 MiB | 840.32 / 3441.95 MiB |
 
-In `all` (`47192366717`), the sum of single-pass `run1` paper wall seconds across 40 papers was `1600.91s` (mean `40.02s`, max `129.77s`), split across `promote: 654.03s`, `kb_index: 465.72s`, `ingest: 370.37s`, `ground: 102.63s`, `workspace_prep: 1.45s`, `qc: 0.16s`, plus `repeat_run2: 617.17s`.
+In `all` (`47202056922`), the sum of single-pass `run1` paper wall seconds across 40 papers was `1173.32s` (mean `29.33s`, max `95.72s`), split across `promote: 484.45s`, `kb_index: 342.12s`, `ingest: 265.20s`, `ground: 74.37s`, `workspace_prep: 1.15s`, `qc: 0.14s`, plus `repeat_run2: 478.12s`.
 
 ## Adjudication Samples
 
-The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47192377948`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
+The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47202069910`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
 
 - `kb/benchmark/adjudication/precision_cells.jsonl` (`20` `dev` cells across `12` papers: `10` `promoted_output` and `10` `unmatched_raw_candidate`; `12` open-access rows retain `table_text`, `8` restricted/ND rows strip it).
 - `kb/benchmark/adjudication/attachment_disagreements.jsonl` (`7` disagreements across `dev` promoted matched cells: `1` `reported_name` mismatch in `clape-smb-2024` Table 5 and `6` `metric` mismatches in `dna-pathogen-20261012-metagenn-source` Table 1; `0` swaps in `2ome-lm-2025`).

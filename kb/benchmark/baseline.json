@@ -1,13 +1,13 @@
 {
   "input_hashes": {
-    "code_sha256": "710330ce86bcca91fe2c06dcc1ab6fb88fc1cb7ec148043356c6fdf9cb80d6bb",
+    "code_sha256": "5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad",
     "store_sha256": "c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838"
   },
   "schema_version": "intake-benchmark-baseline@1",
   "sets": {
     "all": {
       "input_hashes": {
-        "code_sha256": "710330ce86bcca91fe2c06dcc1ab6fb88fc1cb7ec148043356c6fdf9cb80d6bb",
+        "code_sha256": "5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad",
         "store_sha256": "c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838"
       },
       "metrics": {
@@ -1578,7 +1578,7 @@
               "total_pre554_configs": 5686
             }
           },
-          "gold_parent_links_provenance": "Created primarily by paper-reading extraction batches (2,627 records:add, 243 addUseCaseCoverage, 50 other review batches) and targeted agent remediation batches (amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script.",
+          "gold_parent_links_provenance": "Created primarily by paper-reading extraction batches (2,626 records:add, 243 addUseCaseCoverage, 50 other extraction and review batches, 2 base:migrated) and targeted agent remediation batches (amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script.",
           "implementations": {
             "decide_configuration": {
               "pre554_configurations": {
@@ -4711,7 +4711,7 @@
         "total": 40
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "b7ab7eccb2fa7bc5279e6a3f9ba1ed7dfcc7c45f93efa8a951226974710044b2",
+      "scorecard_sha256": "b296ab3e6ef5060ca800e6b23c5e2b6746aaec0987471cbf6302d526a2cee497",
       "set": "all",
       "stages": [
         "1",
@@ -4725,7 +4725,7 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "710330ce86bcca91fe2c06dcc1ab6fb88fc1cb7ec148043356c6fdf9cb80d6bb",
+        "code_sha256": "5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad",
         "store_sha256": "e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753"
       },
       "metrics": {
@@ -5684,7 +5684,7 @@
               "total_pre554_configs": 5686
             }
           },
-          "gold_parent_links_provenance": "Created primarily by paper-reading extraction batches (2,627 records:add, 243 addUseCaseCoverage, 50 other review batches) and targeted agent remediation batches (amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script.",
+          "gold_parent_links_provenance": "Created primarily by paper-reading extraction batches (2,626 records:add, 243 addUseCaseCoverage, 50 other extraction and review batches, 2 base:migrated) and targeted agent remediation batches (amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script.",
           "implementations": {
             "decide_configuration": {
               "pre554_configurations": {
@@ -8271,7 +8271,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "4245a6c92d1b0ded92c38df8849b0ec307f4f491ab057bec0498fd488c2ffc3b",
+      "scorecard_sha256": "920bff1302f8e92fd9c6f39434c83305e7f7a0865fde70dad5805a95981e1cd8",
       "set": "dev",
       "stages": [
         "1",
