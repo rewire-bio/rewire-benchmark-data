@@ -1091,6 +1091,25 @@ class VerifyTests(unittest.TestCase):
             ("ESM-1v", "ESM-1b", False),
             ("Nucleotide Transformer v2", "Nucleotide Transformer", False),
             ("SynthDNA-Base", "SynthDNA", True),
+            ("ESM-2 + MLP", "ESM-2", False),
+            ("ESM-2 + Ridge", "ESM-2", False),
+            ("ESM-2+MLP", "ESM-2", False),
+            ("ESM-2 fine-tuned", "ESM-2", False),
+            ("ESM-2 finetuned", "ESM-2", False),
+            ("Fine-tuned ESM-2", "ESM-2", False),
+            ("DNABERT-2 fine-tuned", "DNABERT-2", False),
+            ("ESM-2 probe", "ESM-2", False),
+            ("ESM-2 (linear probe)", "ESM-2", False),
+            ("DeepSequence (ensemble)", "DeepSequence", False),
+            ("ESM-2 ensemble", "ESM-2", False),
+            ("ESM-2 with LoRA", "ESM-2", False),
+            ("ESM2_t33_650M_UR50D", "ESM-2", False),
+            ("Evo_1.5_8k_base", "Evo", False),
+            ("GENIE3", "Genie 3", False),
+            ("GENIE3", "GENIE3", True),
+            ("AlphaFold3", "AlphaFold 3", True),
+            ("Random Forest", "Random", False),
+            ("Random-Init", "Random", False),
         ]
         for rep, parent_name, expected in cases:
             self.assertEqual(
@@ -1098,6 +1117,18 @@ class VerifyTests(unittest.TestCase):
                 expected,
                 msg=f"{rep!r} against {parent_name!r} expected {expected}",
             )
+        self.assertTrue(
+            verify._reported_name_matches_parent(
+                "ESM2_t33_650M_UR50D",
+                ["ESM-2", "ESM2_t33_650M_UR50D"],
+            )
+        )
+        self.assertTrue(
+            verify._reported_name_matches_parent(
+                "Evo_1.5_8k_base",
+                ["Evo", "Evo_1.5_8k_base"],
+            )
+        )
 
         recs = {
             "src-ok": {"id": "src-ok", "kind": "source", "name": "OK", "status": "source_checked", "links": [], "source_ids": []},

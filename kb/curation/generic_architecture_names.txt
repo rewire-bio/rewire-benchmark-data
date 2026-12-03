@@ -1,0 +1,26 @@
+# Generic neural network architecture names that do not identify a specific
+# model or method on their own across studies.
+# One normalized name per line. Matching these in kb/ground.py requires either
+# primary-source evidence (Rule 3) or a parent record from the same study.
+Autoencoder
+BiLSTM
+CNN
+ConvNet
+GAN
+GAT
+GCN
+GIN
+GNN
+GRU
+Graphormer
+LSTM
+MLP
+MLP-Mixer
+MPNN
+RNN
+ResNet
+Transformer
+U-Net
+UNet
+VAE
+ViT

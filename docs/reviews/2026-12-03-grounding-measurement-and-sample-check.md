@@ -131,3 +131,44 @@ Each row states the strongest reason the assigned `parent_id` (and optional `che
 - Pre-sampling rule refinements made after inspecting full preliminary outputs:
   1. Restricted Rule 2 checkpoint extension so a shared base name matching two unlinked `model` records (for example `GENERator` across `lit-genomics-20261011-geneb-model-generator` and `gfm2-20261011-datta2026-model-generator-v2`) stays `undecided` instead of auto-grounding when only one record lists `checkpoints`.
   2. Restricted Rule 1 `checkpoint` population so bare model names (`GROVER`, `ProstT5`, `ProtGPT2`) do not infer an unstated Hugging Face organization slug unless the paper explicitly prints that checkpoint string.
+
+## 4. Unified rule measurements (second pass)
+
+After merging configuration grounding onto `kb/ground.py` (canonical `model`, `method`, `service`, and same-study/source-confirmed `pipeline` grounding; generic architecture names in `kb/curation/generic_architecture_names.txt`; re-implementation trailing marker preservation; collision-free fused numerals; tightened control roles; and tightened tail rules in `kb/grounding_rules.py`), decisions were re-evaluated read-only at `e8832746^` (the commit before bulk configuration linking) and on current `main`.
+
+### Store counts comparison
+
+| Split | Total unparented | `grounded` | `new_model` | `baseline_or_method` | `undecided` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous run (`e8832746^`) | 2,597 | 216 | 2 | 45 | 2,334 |
+| Merged rule (`e8832746^`) | 2,597 | 234 | 2 | 27 | 2,334 |
+| Merged rule (`main`) | 2,410 | 128 | 2 | 26 | 2,254 |
+
+Counts by rule:
+- At `e8832746^`: `rule_1_exact_name_or_alias` 227, `rule_2_name_plus_size_or_checkpoint` 7, `non_model_baseline_or_method` 27, `paper_introduces_new_model` 2, `rule_4_ambiguous_or_variant_conflict` 60, `generic_architecture_undecided` 11, `reimplementation_marker_undecided` 6, `default_undecided` 2,257.
+- On `main`: `rule_1_exact_name_or_alias` 123, `rule_2_name_plus_size_or_checkpoint` 5, `non_model_baseline_or_method` 26 (`null_control` 8, unroled baselines 18), `paper_introduces_new_model` 2, `rule_4_ambiguous_or_variant_conflict` 47, `generic_architecture_undecided` 10, `reimplementation_marker_undecided` 4, `default_undecided` 2,193. All 128 `grounded` decisions on `main` pass `kb/verify.py`'s grounding check (128/128).
+
+Differing `grounded` `(reported_name, parent_id)` pairs on `e8832746^` compared with the previous run:
+- Removed (`8` rows): `ResNet` to `discovery-model-tape-resnet` (2 rows: generic architecture blocked across studies), `CPA*` to `perturbation-ahlmann-20261011-model-cpa` (1 row: trailing asterisk marked as re-implemented), `GAT`, `GCN`, `Graphormer`, `MPNN` to `DeepProtein` models (4 rows: generic architectures), `LSTM` to `discovery-model-tape-lstm` (1 row: generic architecture).
+- Added (`26` rows): `GENIE3` to `discovery-model-genie3` (3 rows, previously `baseline_or_method`), `Kraken2` to `catalog-model-kraken2` (3 rows), `Kraken 2` to `discovery-model-kraken-2` (2 rows), `Arriba` to `rna-fusion-20261009-method-arriba` (2 rows), `STAR-Fusion` to `rna-fusion-20261009-method-star-fusion` (2 rows), `AlphaFold3` to `discovery-model-alphafold-3` (1 row: collision-free fused numeral), `Helix-mRNA` to `mrnabench-variants-2025-method-helix-mrna` (1 row: same-study pipeline), `Centrifuger` (`rna-pathogen-20261011-method-centrifuger`), `EVmutation` (`uc20260930-method-evmutation`), `EvoDiff-MSA` (`editjumps-20261115-method-evodiff-msa`), `EvoFlows` (`editjumps-20261115-method-evoflows`), `GEMME` (`uc20260930-method-gemme`), `Lancet` (`somatic-20261009-method-lancet`), `MetaMaps` (`dna-pathogen-20261009-method-metamaps`), `PROVEAN` (`somatic-oncogenicity-20261009-method-provean`), `Site-Independent` (`uc20260930-method-site-independent`), `Sourmash` (`dna-pathogen-20261009-method-sourmash`), `evotuning` (`editjumps-20261115-method-evotuning`), and `supervised-cnn` (`mrnabench-method-supervised-cnn`) (1 row each).
+
+### Re-evaluation of the 188 existing bulk configuration links
+
+- Reproduced (`same_parent`): **107**
+- Different parent (`different_parent`): **0**
+- Classified `baseline_or_method`: **1** (`paper-model-536a4bbdbe5a079837` `Transformer (no pretraining)`, previously linked to `lit-protein-20261011-deepprotein-model-transformer`, is a no-pretraining ablation)
+- Left `undecided`: **80**, grouped by reason:
+  - Missing `NT-v2` alias on `catalog-model-nt-v2` (48 rows)
+  - Modifier, adaptation, feature-encoding, or version tails (`ESM-1b (mean/mut mean/per AA)` 3, `GENA-LM (fine-tuned/probed/zero-shot/zero-shot embedding)` 4, `Mistral-DNA (fine-tuned/probed/zero-shot/zero-shot embedding)` 4, `XGBoost (log CP10k / log scran)` 2, `Ridge (one-hot / one-hot + likelihoods)` 2, `DeepSequence (ensemble)` 1, `EVE (ensemble)` 1, `MSA Transformer (ensemble)` 1, `FRASER (2021 article implementation)` 1, `FrameDiff(latest)` 1, `C2S (GPT-2 Large)` 1; 21 rows total)
+  - Cross-study benchmark probe pipelines without same-study or source confirmation (`UTRBERT-3mer` through `6mer` 4, `HyenaDNA-Large-1M` 1, `Evo_1.5_8k_base` 1, `Evo_1_8k_base` 1; 7 rows total)
+  - Re-implementation asterisk (`CPA*`, `CPA* (noAdv)` on PerturBench; 2 rows)
+  - Generic architecture across studies (`bend-method-resnet` `ResNet` linked to `beacon-model-resnet`; 1 row)
+  - Duplicate `UniRep` record (`proteingym-method-unirep` ambiguous between `uc20260930-model-unirep` and `discovery-model-tape-unirep` `reported_name`; 1 row)
+
+### Missing aliases, checkpoints, and duplicate records by affected row count
+
+- **`NT-v2` / `NTv2` alias and checkpoints on `catalog-model-nt-v2`**: fixes **87** already-parented failing-verification rows (`NT-v2` 57 including 48 from the bulk linking pass, plus `NTv2-250M` 6, `NTv2-50M` 6, `NTv2-500M` 5, and other `NTv2-*` size/species variants).
+- **`Caduceus-Ph` alias or variant record**: would resolve **50** active unparented rows (`Caduceus-Ph` 49, `Caduceus-Ph Long Sequence Input*` 1) plus 1 `needs_review` row and 1 failing-verification link.
+- **`ESM-2` checkpoints (`t6_8M`, `t12_35M`, `t30_150M`, `t33_650M`, `t36_3B`, `t48_15B`)**: `discovery-model-esm-2` has zero recorded checkpoints; adding official checkpoints addresses the 3 parented `paper-model-*` ESM2 size rows (`ESM2 8M`, `ESM2 35M`, `ESM2 150M`), `ESM2-150M ...` (1 unparented), 3 underscore-named ESM2 rows (`ESM2_AMP_CSE`, `ESM2_AMPS`, `ESM2_DPM`), and standard size-suffixed variants (`ESM-2 650M`, `ESM-2 3B`, `ESM-2 15B`).
+- **Duplicate `DNABERT` records (`gfm2-20261011-you2026-model-dnabert` and `lit-genomics-20261011-gfmbench-model-dnabert`)**: unblocks **7** active unparented rows (`DNABERT` 2, `Dnabert` 1, `DNABERT (3-mer)` through `(6-mer)` 4; plus `Dnabert_6`). Other exact duplicate models on `main`: `AIDO.RNA` (2), `RiNALMo` (2), `BiRNA-BERT` (2), `DNABERT-S` (1), `SpliceBERT` (1).
+- **Duplicate `UniRep` / `TAPE` records**: `discovery-model-tape-unirep` carrying `reported_name: "Unirep"` conflicts with `uc20260930-model-unirep` (blocking **1** row, `proteingym-method-unirep`); generic `TAPE` `reported_name` values (`LSTM`, `ResNet`, `Transformer`) match **3** active unparented rows across unrelated studies that properly remain `undecided`.

@@ -6,12 +6,15 @@ gate and automated verification always apply the same name and variant rules.
 
 from __future__ import annotations
 
+from functools import lru_cache
+from pathlib import Path
 import re
 from typing import Any
 
 PARENT_RELATIONS = ("configuration_of", "variant_of", "alias_of", "family")
 ROOT_SYSTEM_KINDS = {"model", "method", "pipeline", "service"}
 PUBLIC_ENTITY_STATUSES = frozenset({"discovered", "needs_review", "source_checked", "reproduced"})
+GENERIC_ARCHITECTURES_PATH = Path(__file__).resolve().parent / "curation" / "generic_architecture_names.txt"
 
 FOOTNOTE_TAIL_RE = re.compile(
     r"^(.*?)([*†‡§¶‖#]+|[\u00b2\u00b3\u00b9\u2070\u2074-\u2079\u1d43-\u1d5b\u207f]+)$"
@@ -21,7 +24,34 @@ VERSION_VARIANT_TAIL_TOKENS = frozenset({
     "msa", "st", "rnn", "cnn", "gpt", "bert", "promoter", "star", "spatial",
     "evotuned", "turbo", "mini", "nano", "preview", "pro", "ultra", "plus",
     "max", "lite", "flash", "instruct", "chat", "s", "x", "c", "r",
+    "fine", "tuned", "finetuned", "finetune", "probe", "probed", "probing",
+    "ensemble", "ensembles", "with", "without", "forest", "init",
 })
+
+TAIL_ONLY_BLOCKED_TOKENS = frozenset({
+    "fine", "tuned", "finetuned", "finetune",
+    "probe", "probed", "probing",
+    "ensemble", "ensembles",
+    "with", "without",
+    "forest", "init",
+})
+
+
+@lru_cache(maxsize=1)
+def load_generic_architecture_names(path: Path = GENERIC_ARCHITECTURES_PATH) -> frozenset[str]:
+    """Load lowercase normalised generic neural architecture names from data file."""
+    names: set[str] = set()
+    if not path.is_file():
+        return frozenset()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.split("#", 1)[0].strip()
+        if not stripped:
+            continue
+        norm = _norm_model_tokens(stripped)
+        if norm:
+            names.add(norm)
+            names.add("".join(norm.split()).replace(".", ""))
+    return frozenset(names)
 
 
 def _norm_ws(text: str) -> str:
@@ -36,10 +66,19 @@ def _strip_role_and_footnotes_raw(text: str) -> str:
     return _norm_ws(cleaned)
 
 
-def _norm_model_raw_tokens(text: str) -> list[str]:
+def _norm_model_raw_token_spans(text: str) -> tuple[str, list[tuple[int, int, str]]]:
     cleaned = _strip_role_and_footnotes_raw(text)
-    parts = [p.strip(".") for p in re.split(r"[^A-Za-z0-9.]+", cleaned) if p.strip(".")]
-    return parts
+    spans: list[tuple[int, int, str]] = []
+    for m in re.finditer(r"[A-Za-z0-9.]+", cleaned):
+        tok = m.group(0).strip(".")
+        if tok:
+            spans.append((m.start(), m.end(), tok))
+    return cleaned, spans
+
+
+def _norm_model_raw_tokens(text: str) -> list[str]:
+    _, spans = _norm_model_raw_token_spans(text)
+    return [tok for _, _, tok in spans]
 
 
 def _norm_model_tokens(text: str) -> str:
@@ -58,6 +97,8 @@ def _is_param_size_token(raw_tok: str) -> bool:
 
 def _is_version_or_variant_tail_token(raw_tok: str, parent_token_set: set[str]) -> bool:
     tl = raw_tok.lower()
+    if tl in TAIL_ONLY_BLOCKED_TOKENS:
+        return True
     if re.fullmatch(r"\d+(?:\.\d+)*", tl):
         return True
     if re.fullmatch(r"(?:v|ver|version|rev|r)\d+(?:\.\d+)*[a-z]*", tl) or tl in {"v", "ver", "version"}:
@@ -69,31 +110,72 @@ def _is_version_or_variant_tail_token(raw_tok: str, parent_token_set: set[str]) 
     return False
 
 
+def _fused_numeral_case_conflict(
+    single_tok: str,
+    multi_toks: list[str],
+    clean_multi: str,
+) -> bool:
+    """Return True when a fused numeral acronym (such as GENIE3) clashes with a spaced name (Genie 3)."""
+    if len(multi_toks) < 2 or "-" in clean_multi or not multi_toks[-1].isdigit():
+        return False
+    single_prefix = re.sub(r"\d+$", "", single_tok)
+    multi_prefix = "".join(multi_toks[:-1])
+    if not (any(c.isalpha() for c in single_prefix) and any(c.isalpha() for c in multi_prefix)):
+        return False
+    return single_prefix.isupper() != multi_prefix.isupper()
+
+
+def _tail_has_disallowed_modifier(tail_str: str, raw_tail: list[str], p_set: set[str]) -> bool:
+    if "+" in tail_str or "_" in tail_str:
+        return True
+    return any(_is_version_or_variant_tail_token(rt, p_set) for rt in raw_tail)
+
+
 def _reported_name_matches_parent(reported_name: str, parent_aliases: list[str]) -> bool:
-    """Return True iff `reported_name` matches a parent name/alias without an extra version or variant token."""
-    raw_r = _norm_model_raw_tokens(reported_name)
+    """Return True iff `reported_name` matches a parent name/alias without an extra version, variant, or modifier tail."""
+    clean_r, spans_r = _norm_model_raw_token_spans(reported_name)
+    raw_r = [tok for _, _, tok in spans_r]
     r_tok = [t.lower() for t in raw_r]
     r_squash = "".join(r_tok).replace(".", "")
     if not r_tok or not r_squash:
         return False
     for alias in parent_aliases:
+        clean_p = _strip_role_and_footnotes_raw(alias)
         raw_p = _norm_model_raw_tokens(alias)
         p_tok = [t.lower() for t in raw_p]
         p_squash = "".join(p_tok).replace(".", "")
         if not p_tok or not p_squash:
             continue
-        if r_tok == p_tok or r_squash == p_squash:
+        if clean_r.lower() == clean_p.lower():
+            return True
+        if r_tok == p_tok:
+            if ("+" in clean_r and not clean_r.endswith("++") and "+" not in clean_p) or (
+                "_" in clean_r and "_" not in clean_p and r_tok[0] != p_tok[0]
+            ):
+                continue
+            return True
+        if r_squash == p_squash:
+            if len(raw_r) == 1 and _fused_numeral_case_conflict(raw_r[0], raw_p, clean_p):
+                continue
+            if len(raw_p) == 1 and _fused_numeral_case_conflict(raw_p[0], raw_r, clean_r):
+                continue
             return True
         if len(p_squash) < 3:
             continue
         raw_tail: list[str] | None = None
+        prefix_end = 0
         if len(r_tok) > len(p_tok) and r_tok[:len(p_tok)] == p_tok:
             raw_tail = raw_r[len(p_tok):]
+            prefix_end = spans_r[len(p_tok) - 1][1]
         elif len(p_tok) >= 2 and len(r_tok) > 1 and r_tok[0].replace(".", "") == p_squash:
+            if _fused_numeral_case_conflict(raw_r[0], raw_p, clean_p):
+                continue
             raw_tail = raw_r[1:]
+            prefix_end = spans_r[0][1]
         if raw_tail is not None:
+            tail_str = clean_r[prefix_end:]
             p_set = set(p_tok)
-            if not any(_is_version_or_variant_tail_token(rt, p_set) for rt in raw_tail):
+            if not _tail_has_disallowed_modifier(tail_str, raw_tail, p_set):
                 return True
     return False
 

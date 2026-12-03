@@ -203,6 +203,7 @@ def _model_record(
     *,
     aliases: list[str] | None = None,
     checkpoints: list[dict] | None = None,
+    reported_name: str | None = None,
     status: str = "source_checked",
     extra_links: list[dict] | None = None,
     extra_sources: list[str] | None = None,
@@ -212,6 +213,8 @@ def _model_record(
         attrs["aliases"] = aliases
     if checkpoints is not None:
         attrs["checkpoints"] = checkpoints
+    if reported_name is not None:
+        attrs["reported_name"] = reported_name
     return {
         "id": rid,
         "kind": "model",
@@ -331,8 +334,8 @@ class GroundingUnitTests(unittest.TestCase):
 
         # Cross-kind numeric fusion: GENIE3 matches method GENIE3, never Genie 3 model.
         d_genie3 = ground.decide_configuration(_config_record("cfg-genie3", "GENIE3", "src-seed"), store)
-        self.assertEqual(d_genie3["decision"], "baseline_or_method")
-        self.assertIsNone(d_genie3["parent_id"])
+        self.assertEqual(d_genie3["decision"], "grounded")
+        self.assertEqual(d_genie3["parent_id"], "method-genie3")
 
     def test_rule2_checkpoint_extension_and_shared_base_ambiguity(self) -> None:
         recs_list = [
@@ -899,6 +902,445 @@ class GroundingUnitTests(unittest.TestCase):
                     any("configuration is not grounded" in r for o in tbl["outcomes"] for r in (o.get("reasons") or [])),
                     msg=tbl,
                 )
+
+    def test_control_roles_tightened_null_patterns_and_reimplementation_asterisks(self) -> None:
+        recs_list = [
+            {
+                "id": "src-seed",
+                "kind": "source",
+                "name": "Seed source",
+                "description": "Seed source.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"url": "https://example.org/seed", "retrieved_at": "2026-12-01", "version": "1"},
+            },
+            _model_record("model-cpa", "CPA", "src-seed"),
+            _model_record("model-sams-vae", "SAMS-VAE", "src-seed"),
+            _model_record("model-hyenadna", "HyenaDNA", "src-seed"),
+            {
+                "id": "method-random",
+                "kind": "method",
+                "name": "Random",
+                "description": "Random baseline.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": ["src-seed"],
+                "links": [],
+                "attributes": {},
+            },
+        ]
+        store = ground.build_store_index({r["id"]: r for r in recs_list})
+
+        for label in ("Random", "Random baseline", "Dummy", "Majority class", "Training-mean control", "Shuffle control"):
+            dec = ground.decide_configuration(_config_record("cfg", label, "src-seed"), store)
+            self.assertEqual(dec["decision"], "baseline_or_method", msg=label)
+            self.assertEqual(dec["method_role"], "null_control", msg=label)
+
+        for label in ("Oracle", "Ground truth", "Upper bound"):
+            dec = ground.decide_configuration(_config_record("cfg", label, "src-seed"), store)
+            self.assertEqual(dec["decision"], "baseline_or_method", msg=label)
+            self.assertEqual(dec["method_role"], "oracle_control", msg=label)
+
+        dec_simclr = ground.decide_configuration(_config_record("cfg-simclr", "SimCLR + random forest", "src-seed"), store)
+        self.assertEqual(dec_simclr["decision"], "undecided")
+        self.assertIsNone(dec_simclr["method_role"])
+
+        dec_rand_init = ground.decide_configuration(_config_record("cfg-ri", "Random-Init", "src-seed"), store)
+        self.assertEqual(dec_rand_init["decision"], "baseline_or_method")
+        self.assertIsNone(dec_rand_init["method_role"])
+
+        dec_rf = ground.decide_configuration(_config_record("cfg-rf", "Random Forest", "src-seed"), store)
+        self.assertEqual(dec_rf["decision"], "baseline_or_method")
+        self.assertIsNone(dec_rf["method_role"])
+
+        # Re-implementation marker must stay undecided, not strip asterisk.
+        cpa_reimpl = _config_record(
+            "cfg-cpa-star",
+            "CPA*",
+            "src-seed",
+            description="Published model reimplemented or adapted by the PerturBench authors, as their asterisk marks.",
+        )
+        dec_cpa = ground.decide_configuration(cpa_reimpl, store)
+        self.assertEqual(dec_cpa["decision"], "undecided")
+        self.assertEqual(dec_cpa["rule"], "reimplementation_marker_undecided")
+        self.assertIsNone(dec_cpa["parent_id"])
+
+        sams_reimpl = _config_record(
+            "cfg-sams-star",
+            "SAMS-VAE ∗ (S)",
+            "src-seed",
+            description="SAMS-VAE as reimplemented by the PerturBench authors with the sparse mask removed.",
+        )
+        dec_sams = ground.decide_configuration(sams_reimpl, store)
+        self.assertEqual(dec_sams["decision"], "undecided")
+        self.assertEqual(dec_sams["rule"], "reimplementation_marker_undecided")
+
+        # Footnote-driven reimplementation via XML row footnote link also stays undecided.
+        xml_fn = """<?xml version="1.0" encoding="UTF-8"?>
+<article><body>
+  <table-wrap id="T1"><table>
+    <thead><tr><th>Model</th><th>Score</th></tr></thead>
+    <tbody><tr><td>CPA<xref ref-type="table-fn" rid="fn1">*</xref></td><td>0.75</td></tr></tbody>
+  </table><table-wrap-foot><fn id="fn1"><p>Retrained by other authors on this benchmark.</p></fn></table-wrap-foot></table-wrap>
+</body></article>
+""".encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_store_dirs(root)
+            art_sha = hashlib.sha256(xml_fn).hexdigest()
+            cf = root / f"data/archive/cache/{art_sha[:2]}/{art_sha}.gz"
+            cf.parent.mkdir(parents=True, exist_ok=True)
+            cf.write_bytes(gzip.compress(xml_fn))
+            src_fn = {
+                "id": "src-fn",
+                "kind": "source",
+                "name": "Footnote paper",
+                "description": "Footnote XML.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"url": "https://example.org/fn", "artifact_sha256": art_sha, "media_type": "application/xml", "retrieved_at": "2026-12-01"},
+            }
+            s_fn = ground.build_store_index({"src-fn": src_fn, "model-cpa": recs_list[1]})
+            sdocs = {"src-fn": ground._load_source_doc_info(src_fn, "src-fn", root)}
+            import xml.etree.ElementTree as ET
+            rxml = {"src-fn": ET.fromstring(xml_fn.decode("utf-8"))}
+            dec_fn_cpa = ground.decide_configuration(
+                _config_record("cfg-cpa-fn", "CPA*", "src-fn"),
+                s_fn,
+                row_locations=[("src-fn", 0, "Table 1, row 'CPA*'")],
+                source_docs=sdocs,
+                raw_xml_roots=rxml,
+            )
+            self.assertEqual(dec_fn_cpa["decision"], "undecided")
+            self.assertEqual(dec_fn_cpa["rule"], "reimplementation_marker_undecided")
+
+        # Non-reimplementation trailing asterisk still strips footnote marker cleanly.
+        dec_hyena = ground.decide_configuration(_config_record("cfg-hyena", "HyenaDNA*", "src-seed"), store)
+        self.assertEqual(dec_hyena["decision"], "grounded")
+        self.assertEqual(dec_hyena["parent_id"], "model-hyenadna")
+
+    def test_generic_architectures_require_same_study_or_source_evidence_and_fused_numerals(self) -> None:
+        recs_list = [
+            {
+                "id": "src-tape",
+                "kind": "source",
+                "name": "TAPE benchmark",
+                "description": "TAPE.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"url": "https://example.org/tape", "doi": "10.1000/tape.2019", "retrieved_at": "2026-12-01"},
+            },
+            {
+                "id": "src-deepprotein",
+                "kind": "source",
+                "name": "DeepProtein benchmark",
+                "description": "DeepProtein.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"url": "https://example.org/dp", "doi": "10.1000/dp.2024", "retrieved_at": "2026-12-01"},
+            },
+            {
+                "id": "src-other",
+                "kind": "source",
+                "name": "Other benchmark",
+                "description": "Unrelated study.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"url": "https://example.org/other", "doi": "10.1000/other.2026", "retrieved_at": "2026-12-01"},
+            },
+            _model_record("discovery-model-tape-lstm", "TAPE LSTM", "src-tape", reported_name="LSTM"),
+            _model_record("discovery-model-tape-resnet", "TAPE ResNet", "src-tape", reported_name="ResNet"),
+            _model_record("discovery-model-tape-transformer", "TAPE Transformer", "src-tape", reported_name="Transformer"),
+            _model_record("deepprotein-model-gat", "GAT", "src-deepprotein"),
+            _model_record("deepprotein-model-gcn", "GCN", "src-deepprotein"),
+            _model_record("deepprotein-model-mpnn", "MPNN", "src-deepprotein"),
+            _model_record(
+                "deepprotein-model-graphormer",
+                "Graphormer",
+                "src-deepprotein",
+                checkpoints=[{"checkpoint": "graphormer-base", "code_url": "https://github.com/org/deepprotein-graphormer"}],
+            ),
+            _model_record("deepprotein-model-cnn", "CNN", "src-deepprotein"),
+            _model_record("deepprotein-model-unet", "UNet", "src-deepprotein"),
+            {"id": "method-mlp", "kind": "method", "name": "MLP", "description": "MLP.", "status": "source_checked", "facets": {}, "source_ids": ["src-deepprotein"], "links": [], "attributes": {}},
+            _model_record("discovery-model-alphafold-3", "AlphaFold 3", "src-other"),
+            _model_record("discovery-model-genie-3", "Genie 3", "src-other"),
+            {"id": "discovery-model-genie3", "kind": "method", "name": "GENIE3", "description": "GRN inference method.", "status": "source_checked", "facets": {}, "source_ids": ["src-other"], "links": [], "attributes": {}},
+        ]
+        store = ground.build_store_index({r["id"]: r for r in recs_list})
+
+        # Generic architecture names loaded from data file never ground across studies by name alone.
+        for label in ("LSTM", "ResNet", "GCN", "GAT", "MPNN", "Graphormer", "CNN", "Transformer", "MLP", "UNet"):
+            dec = ground.decide_configuration(_config_record("cfg", label, "src-other"), store)
+            self.assertEqual(dec["decision"], "undecided", msg=label)
+            self.assertEqual(dec["rule"], "generic_architecture_undecided", msg=label)
+            self.assertIsNone(dec["parent_id"], msg=label)
+
+        # Qualified named model still grounds normally, while same-study generic parent grounds cleanly.
+        dec_tape_lstm = ground.decide_configuration(_config_record("cfg", "TAPE LSTM", "src-other"), store)
+        self.assertEqual(dec_tape_lstm["decision"], "grounded")
+        self.assertEqual(dec_tape_lstm["parent_id"], "discovery-model-tape-lstm")
+
+        dec_same_study_resnet = ground.decide_configuration(_config_record("cfg", "ResNet", "src-tape"), store)
+        self.assertEqual(dec_same_study_resnet["decision"], "grounded")
+        self.assertEqual(dec_same_study_resnet["parent_id"], "discovery-model-tape-resnet")
+
+        # Rule 3 source identifier can also ground a generic architecture name cleanly.
+        xml_r3 = """<?xml version="1.0" encoding="UTF-8"?>
+<article><body>
+  <sec><p>We run Graphormer (https://github.com/org/deepprotein-graphormer) as a baseline.</p></sec>
+</body></article>
+""".encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _seed_store_dirs(root)
+            art_sha = hashlib.sha256(xml_r3).hexdigest()
+            cf = root / f"data/archive/cache/{art_sha[:2]}/{art_sha}.gz"
+            cf.parent.mkdir(parents=True, exist_ok=True)
+            cf.write_bytes(gzip.compress(xml_r3))
+            src_r3 = {
+                "id": "src-r3",
+                "kind": "source",
+                "name": "R3 study",
+                "description": "R3.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"url": "https://example.org/r3", "artifact_sha256": art_sha, "media_type": "application/xml", "retrieved_at": "2026-12-01"},
+            }
+            s_r3 = ground.build_store_index({**{r["id"]: r for r in recs_list}, "src-r3": src_r3})
+            sdocs = {"src-r3": ground._load_source_doc_info(src_r3, "src-r3", root)}
+            import xml.etree.ElementTree as ET
+            rxml = {"src-r3": ET.fromstring(xml_r3.decode("utf-8"))}
+            dec_r3_graph = ground.decide_configuration(
+                _config_record("cfg-graph-r3", "Graphormer", "src-r3"),
+                s_r3,
+                row_locations=[("src-r3", 0, "Table 1, row 'Graphormer'")],
+                source_docs=sdocs,
+                raw_xml_roots=rxml,
+            )
+            self.assertEqual(dec_r3_graph["decision"], "grounded")
+            self.assertEqual(dec_r3_graph["rule"], "rule_3_source_identifier")
+            self.assertEqual(dec_r3_graph["parent_id"], "deepprotein-model-graphormer")
+
+        # Fused numerals: AlphaFold3 matches AlphaFold 3 cleanly when unique; GENIE3 never matches Genie 3.
+        dec_af3 = ground.decide_configuration(_config_record("cfg-af3", "AlphaFold3", "src-other"), store)
+        self.assertEqual(dec_af3["decision"], "grounded")
+        self.assertEqual(dec_af3["parent_id"], "discovery-model-alphafold-3")
+
+        dec_genie3 = ground.decide_configuration(_config_record("cfg-g3", "GENIE3", "src-other"), store)
+        self.assertEqual(dec_genie3["decision"], "grounded")
+        self.assertEqual(dec_genie3["parent_id"], "discovery-model-genie3")
+
+        # Without discovery-model-genie3, GENIE3 still must stay apart from Genie 3.
+        store_only_genie3 = ground.build_store_index(
+            {r["id"]: r for r in recs_list if r["id"] != "discovery-model-genie3"}
+        )
+        dec_g3_sep = ground.decide_configuration(_config_record("cfg-g3-sep", "GENIE3", "src-other"), store_only_genie3)
+        self.assertEqual(dec_g3_sep["decision"], "undecided")
+        self.assertIsNone(dec_g3_sep["parent_id"])
+
+    def test_public_method_service_pipeline_grounding_and_exclusions(self) -> None:
+        def _sys(rid: str, kind: str, name: str, sid: str, *, status: str = "source_checked", reported_name: str | None = None) -> dict[str, Any]:
+            attrs = {"reported_name": reported_name} if reported_name else {}
+            return {
+                "id": rid,
+                "kind": kind,
+                "name": name,
+                "description": f"{name} record.",
+                "status": status,
+                "facets": {},
+                "source_ids": [sid],
+                "links": [],
+                "attributes": attrs,
+            }
+
+        recs_list: list[dict[str, Any]] = [
+            {"id": "src-methods", "kind": "source", "name": "Methods src", "description": "Methods.", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/m", "doi": "10.1000/m", "retrieved_at": "2026-12-01"}},
+            {"id": "src-mrnabench", "kind": "source", "name": "mRNABench", "description": "mRNABench.", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/mrna", "doi": "10.1000/mrna", "retrieved_at": "2026-12-01"}},
+            {"id": "src-esm2amp", "kind": "source", "name": "ESM2-AMP", "description": "ESM2-AMP.", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/amp", "doi": "10.1093/bib/bbaf434", "retrieved_at": "2026-12-01"}},
+            {"id": "src-query", "kind": "source", "name": "Query paper", "description": "Other benchmark.", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/q", "doi": "10.1000/q", "retrieved_at": "2026-12-01"}},
+        ]
+        # 17 right public method/model cases from review + service case + same-study pipeline case
+        right_records = [
+            ("somatic-oncogenicity-20261009-method-cadd", "method", "CADD", "src-methods", "discovered", "CADD"),
+            ("uc20260930-method-gemme", "method", "GEMME", "src-methods", "source_checked", "GEMME"),
+            ("rna-fusion-20261009-method-arriba", "method", "Arriba", "src-methods", "source_checked", "Arriba"),
+            ("rna-fusion-20261009-method-star-fusion", "method", "STAR-Fusion", "src-methods", "source_checked", "STAR-Fusion"),
+            ("somatic-oncogenicity-20261009-method-provean", "method", "PROVEAN", "src-methods", "source_checked", "PROVEAN"),
+            ("uc20260930-method-evmutation", "method", "EVmutation", "src-methods", "source_checked", "EVmutation"),
+            ("discovery-model-genie3", "method", "GENIE3", "src-methods", "discovered", "GENIE3"),
+            ("somatic-20261009-method-lancet", "method", "Lancet", "src-methods", "source_checked", "Lancet"),
+            ("editjumps-20261115-method-evodiff-msa", "method", "EvoDiff-MSA", "src-methods", "source_checked", "EvoDiff-MSA"),
+            ("editjumps-20261115-method-evoflows", "method", "EvoFlows", "src-methods", "source_checked", "EvoFlows"),
+            ("editjumps-20261115-method-evotuning", "method", "Evotuning", "src-methods", "source_checked", "evotuning"),
+            ("mrnabench-method-supervised-cnn", "method", "Supervised CNN", "src-mrnabench", "source_checked", "supervised-cnn"),
+            ("dna-pathogen-20261009-method-metamaps", "method", "MetaMaps", "src-methods", "source_checked", "MetaMaps"),
+            ("dna-pathogen-20261009-method-sourmash", "method", "sourmash", "src-methods", "source_checked", "Sourmash"),
+            ("rna-pathogen-20261011-method-centrifuger", "method", "Centrifuger", "src-methods", "source_checked", "Centrifuger"),
+            ("uc20260930-method-site-independent", "method", "Site-Independent", "src-methods", "source_checked", "Site-Independent"),
+            ("discovery-model-kraken-2", "method", "Kraken 2", "src-methods", "discovered", "Kraken 2"),
+            ("catalog-model-kraken2", "method", "Kraken2", "src-methods", "discovered", "Kraken2"),
+            ("discovery-model-alphafold-3", "model", "AlphaFold 3", "src-methods", "discovered", "AlphaFold3"),
+            ("catalog-model-alphafold-3-server", "service", "AlphaFold 3 Server", "src-methods", "discovered", "AlphaFold 3 Server"),
+        ]
+        for rid, kind, name, sid, status, _rep in right_records:
+            recs_list.append(_sys(rid, kind, name, sid, status=status))
+
+        # 11 wrong cross-study pipeline / needs_review / reported_name-only records
+        wrong_records = [
+            ("mrnabench-variants-2025-method-utrlm-mrl", "pipeline", "utrlm-mrl", "src-mrnabench", "source_checked", None, "UTR-LM-MRL"),
+            ("mrnabench-variants-2025-method-utrlm-te-el", "pipeline", "utrlm-te-el", "src-mrnabench", "source_checked", None, "UTR-LM-TE&EL"),
+            ("mrnabench-variants-2025-method-utrbert-3mer", "pipeline", "utrbert-3mer", "src-mrnabench", "source_checked", None, "UTRBERT-3mer"),
+            ("mrnabench-variants-2025-method-utrbert-4mer", "pipeline", "utrbert-4mer", "src-mrnabench", "source_checked", None, "UTRBERT-4mer"),
+            ("mrnabench-variants-2025-method-utrbert-5mer", "pipeline", "utrbert-5mer", "src-mrnabench", "source_checked", None, "UTRBERT-5mer"),
+            ("mrnabench-variants-2025-method-utrbert-6mer", "pipeline", "utrbert-6mer", "src-mrnabench", "source_checked", None, "UTRBERT-6mer"),
+            ("mrnabench-variants-2025-method-hyenadna-large-1m", "pipeline", "hyenadna-large-1m", "src-mrnabench", "source_checked", None, "HyenaDNA-Large-1M"),
+            ("mrnabench-variants-2025-method-evo-1-5-8k-base", "pipeline", "evo-1.5-8k-base", "src-mrnabench", "source_checked", None, "Evo_1.5_8k_base"),
+            ("mrnabench-variants-2025-method-evo-1-8k-base", "pipeline", "evo-1-8k-base", "src-mrnabench", "source_checked", None, "Evo_1_8k_base"),
+            ("reported-model-67ea6bd77b2ed1", "pipeline", "ESM2_AMPS", "src-esm2amp", "needs_review", None, "ESM2_AMPS"),
+            ("gfm-guides-20261014-esm1b-method-pairwise-alignment-score", "method", "Pairwise alignment score (indel baseline)", "src-methods", "source_checked", "Alignment", "Alignment"),
+        ]
+        for rid, kind, name, sid, status, rname, _cfg_label in wrong_records:
+            recs_list.append(_sys(rid, kind, name, sid, status=status, reported_name=rname))
+
+        # Same-study public pipeline must still ground when confirmed by shared study source.
+        recs_list.append(_sys("mrnabench-variants-2025-method-helix-mrna", "pipeline", "helix-mrna", "src-mrnabench", status="source_checked"))
+        store = ground.build_store_index({r["id"]: r for r in recs_list})
+
+        for rid, _kind, _name, _sid, _status, cfg_label in right_records:
+            dec = ground.decide_configuration(_config_record(f"cfg-{rid}", cfg_label, "src-query"), store)
+            self.assertEqual(dec["decision"], "grounded", msg=cfg_label)
+            self.assertEqual(dec["parent_id"], rid, msg=cfg_label)
+
+        for rid, _kind, _name, _sid, _status, _rname, cfg_label in wrong_records:
+            # Even with same DOI as ESM2_AMPS, needs_review pipeline must stay refused.
+            cfg_sid = "src-esm2amp" if cfg_label == "ESM2_AMPS" else "src-query"
+            dec = ground.decide_configuration(_config_record(f"cfg-wrong-{cfg_label}", cfg_label, cfg_sid), store)
+            self.assertEqual(dec["decision"], "undecided", msg=cfg_label)
+            self.assertNotEqual(dec["parent_id"], rid, msg=cfg_label)
+
+        dec_helix_same = ground.decide_configuration(_config_record("cfg-helix-same", "Helix-mRNA", "src-mrnabench"), store)
+        self.assertEqual(dec_helix_same["decision"], "grounded")
+        self.assertEqual(dec_helix_same["parent_id"], "mrnabench-variants-2025-method-helix-mrna")
+
+    def test_review_53_name_table_driven_expectations(self) -> None:
+        # Mirror the reviewer's comparison set across representative models, methods, duplicates, and controls.
+        recs_list: list[dict[str, Any]] = [
+            {"id": "src-a", "kind": "source", "name": "Source A", "description": "A.", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/a", "retrieved_at": "2026-12-01"}},
+            {"id": "src-b", "kind": "source", "name": "Source B", "description": "B.", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/b", "retrieved_at": "2026-12-01"}},
+            _model_record("discovery-model-dnabert-2", "DNABERT-2", "src-a"),
+            _model_record("gfm2-you2026-model-dnabert", "DNABERT", "src-a", checkpoints=[{"checkpoint": "DNABERT-6"}]),
+            _model_record("lit-gfmbench-model-dnabert", "DNABERT", "src-a", checkpoints=[{"checkpoint": "DNABERT-6"}]),
+            _model_record("discovery-model-evo-2", "Evo 2", "src-a"),
+            _model_record("lit-genomics-model-evo", "Evo", "src-a"),
+            _model_record("gfm-guides-model-gpn-msa", "GPN-MSA", "src-a"),
+            _model_record("regulatory-model-gpn", "GPN", "src-a"),
+            _model_record("discovery-model-esm-2", "ESM-2", "src-a"),
+            _model_record("discovery-model-esm-1v", "ESM-1v", "src-a"),
+            _model_record("uc20260930-model-esm-1b", "ESM-1b", "src-a"),
+            _model_record("discovery-model-nucleotide-transformer", "Nucleotide Transformer", "src-a"),
+            _model_record("catalog-model-nt-v2", "Nucleotide Transformer v2", "src-a"),
+            _model_record("regulatory-model-hyenadna", "HyenaDNA", "src-a"),
+            _model_record("discovery-model-genie-3", "Genie 3", "src-a"),
+            _model_record("lit-scaffoldlab-model-genie", "Genie", "src-a"),
+            {"id": "discovery-model-genie3", "kind": "method", "name": "GENIE3", "description": "GRN method.", "status": "discovered", "facets": {}, "source_ids": ["src-a"], "links": [], "attributes": {}},
+            _model_record("regulatory-model-enformer", "Enformer", "src-a"),
+            _model_record("regulatory-model-borzoi", "Borzoi", "src-a"),
+            _model_record("somatic-method-alphamissense", "AlphaMissense", "src-a"),
+            _model_record("uc20260930-model-eve", "EVE", "src-a"),
+            {"id": "somatic-method-cadd", "kind": "method", "name": "CADD", "description": "CADD score.", "status": "source_checked", "facets": {}, "source_ids": ["src-a"], "links": [], "attributes": {}},
+            _model_record("discovery-model-spliceai", "SpliceAI", "src-a"),
+            _model_record("regulatory-model-caduceus", "Caduceus", "src-a"),
+            _model_record("catalog-model-scgpt", "scGPT", "src-a"),
+            _model_record("catalog-model-geneformer", "Geneformer", "src-a"),
+            _model_record("deepprotein-model-prot-t5", "Prot-T5", "src-a", checkpoints=[{"checkpoint": "Rostlab/prot_t5_xl_uniref50"}]),
+            _model_record("uc20260930-model-saprot", "SaProt", "src-a", checkpoints=[{"checkpoint": "SaProt_650M_AF2"}]),
+            _model_record("perturbation-model-cpa", "CPA", "src-a"),
+            _model_record("uc20260930-model-unirep", "Unirep", "src-a"),
+            _model_record("discovery-model-tape-unirep", "TAPE Unirep", "src-a", reported_name="Unirep"),
+            _model_record("discovery-model-tape-lstm", "TAPE LSTM", "src-a", reported_name="LSTM"),
+            _model_record("discovery-model-tape-resnet", "TAPE ResNet", "src-a", reported_name="ResNet"),
+            _model_record("discovery-model-tape-transformer", "TAPE Transformer", "src-a", reported_name="Transformer"),
+            _model_record("deepprotein-model-cnn", "CNN", "src-a"),
+            {"id": "mimic-pipeline-nt-v2", "kind": "pipeline", "name": "NT-v2", "description": "Linear probe.", "status": "source_checked", "facets": {}, "source_ids": ["src-a"], "links": [], "attributes": {}},
+            {"id": "msgwild-method-random", "kind": "method", "name": "Random", "description": "Random baseline.", "status": "source_checked", "facets": {}, "source_ids": ["src-a"], "links": [], "attributes": {}},
+        ]
+        store = ground.build_store_index({r["id"]: r for r in recs_list})
+
+        # Format: (reported_name, description, expected_decision, expected_parent, expected_role)
+        table = [
+            ("DNABERT-2", "", "grounded", "discovery-model-dnabert-2", None),
+            ("DNABERT", "", "undecided", None, None),
+            ("DNABERT (6-mer)", "", "undecided", None, None),
+            ("Evo 2", "", "grounded", "discovery-model-evo-2", None),
+            ("Evo", "", "grounded", "lit-genomics-model-evo", None),
+            ("GPN-MSA", "", "grounded", "gfm-guides-model-gpn-msa", None),
+            ("GPN", "", "grounded", "regulatory-model-gpn", None),
+            ("ESM-2", "", "grounded", "discovery-model-esm-2", None),
+            ("ESM-2 650M", "", "undecided", None, None),
+            ("ESM-2 (650M)", "", "undecided", None, None),
+            ("ESM-2 3B", "", "undecided", None, None),
+            ("ESM-2 15B", "", "undecided", None, None),
+            ("ESM-1v", "", "grounded", "discovery-model-esm-1v", None),
+            ("ESM-1b", "", "grounded", "uc20260930-model-esm-1b", None),
+            ("ESM2_t33_650M_UR50D", "", "undecided", None, None),
+            ("NT-v2", "", "undecided", None, None),
+            ("Nucleotide Transformer", "", "grounded", "discovery-model-nucleotide-transformer", None),
+            ("NT-v2 500M", "", "undecided", None, None),
+            ("HyenaDNA (ours)", "", "grounded", "regulatory-model-hyenadna", None),
+            ("HyenaDNA†", "", "grounded", "regulatory-model-hyenadna", None),
+            ("HyenaDNA*", "", "grounded", "regulatory-model-hyenadna", None),
+            ("ESM-2 + MLP", "", "undecided", None, None),
+            ("ESM-2 + Ridge", "", "undecided", None, None),
+            ("ESM-2 fine-tuned", "", "undecided", None, None),
+            ("DNABERT-2 fine-tuned", "", "undecided", None, None),
+            ("Fine-tuned ESM-2", "", "undecided", None, None),
+            ("Random Forest", "", "baseline_or_method", None, None),
+            ("Random", "", "baseline_or_method", None, "null_control"),
+            ("Random baseline", "", "baseline_or_method", None, "null_control"),
+            ("Oracle", "", "baseline_or_method", None, "oracle_control"),
+            ("CNN", "", "undecided", None, None),
+            ("Transformer", "", "undecided", None, None),
+            ("LSTM", "", "undecided", None, None),
+            ("ResNet", "", "undecided", None, None),
+            ("GENIE3", "", "grounded", "discovery-model-genie3", None),
+            ("Genie 2", "", "undecided", None, None),
+            ("Enformer", "", "grounded", "regulatory-model-enformer", None),
+            ("Borzoi", "", "grounded", "regulatory-model-borzoi", None),
+            ("AlphaMissense", "", "grounded", "somatic-method-alphamissense", None),
+            ("EVE", "", "grounded", "uc20260930-model-eve", None),
+            ("CADD", "", "grounded", "somatic-method-cadd", None),
+            ("SpliceAI", "", "grounded", "discovery-model-spliceai", None),
+            ("Caduceus-Ph", "", "undecided", None, None),
+            ("Caduceus", "", "grounded", "regulatory-model-caduceus", None),
+            ("scGPT", "", "grounded", "catalog-model-scgpt", None),
+            ("Geneformer", "", "grounded", "catalog-model-geneformer", None),
+            ("ProtT5", "", "grounded", "deepprotein-model-prot-t5", None),
+            ("ProtT5-XL-U50", "", "undecided", None, None),
+            ("SaProt 650M", "", "grounded", "uc20260930-model-saprot", None),
+            ("CPA*", "Published model reimplemented by the PerturBench authors.", "undecided", None, None),
+            ("GenePT-s", "", "undecided", None, None),
+            ("UniRep", "", "undecided", None, None),
+            ("TAPE LSTM", "", "grounded", "discovery-model-tape-lstm", None),
+        ]
+        self.assertEqual(len(table), 53)
+        for rep, desc, exp_dec, exp_parent, exp_role in table:
+            dec = ground.decide_configuration(_config_record("cfg-tbl", rep, "src-b", description=desc), store)
+            self.assertEqual(dec["decision"], exp_dec, msg=f"{rep!r}: {dec}")
+            self.assertEqual(dec["parent_id"], exp_parent, msg=f"{rep!r}: {dec}")
+            self.assertEqual(dec["method_role"], exp_role, msg=f"{rep!r}: {dec}")
 
 
 if __name__ == "__main__":

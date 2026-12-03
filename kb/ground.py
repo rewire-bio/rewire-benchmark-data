@@ -71,9 +71,19 @@ SUBMISSION_SUFFIX_RE = re.compile(r"\[submission\s+[^\]]+\]\s*$", re.IGNORECASE)
 OWNER_PREFIX_RE = re.compile(r"^[^():]{1,60}:\s+\S")
 LEADING_NON_ASCII_RE = re.compile(r"^[^\x00-\x7f\s]")
 
+CANONICAL_ROOT_STATUSES = frozenset({"discovered", "source_checked", "reproduced"})
+
+REIMPL_MARKER_RE = re.compile(
+    r"(?:[*∗†‡§¶‖#]+|[*∗†‡§¶‖#]\s*\([^)]*\))\s*$"
+)
+REIMPL_TEXT_RE = re.compile(
+    r"\b(?:re-?implement\w*|reproduc\w*|re-?train\w*|adapted\s+by)\b",
+    re.IGNORECASE,
+)
+
 ABLATION_RE = re.compile(
     r"(?:\bablation\b|\bw/o\b|\bwithout\b|\bexclude[-_\s]|\bno[-_\s]pretrain|"
-    r"\bfrom\s+scratch\b|\brandom\s+init\b|\bshuffled\b|-no-)",
+    r"\bfrom\s+scratch\b|\brandom[-_\s]+init\b|\bshuffled\b|-no-)",
     re.IGNORECASE,
 )
 CLASSICAL_EXACT_NAMES = frozenset({
@@ -85,6 +95,8 @@ CLASSICAL_EXACT_NAMES = frozenset({
     "zero rule",
     "mean baseline",
     "training mean control",
+    "dummy",
+    "dummy baseline",
     "baseline",
     "linear regression",
     "logistic regression",
@@ -106,15 +118,11 @@ CLASSICAL_EXACT_NAMES = frozenset({
     "k nn",
     "naive bayes",
     "pca",
-    "mlp",
     "pssm",
     "blosum",
     "blosum62",
     "pwm",
     "position weight matrix",
-    "phylop",
-    "phastcons",
-    "gerp",
     "reference",
     "oracle",
     "upper bound",
@@ -128,6 +136,27 @@ CLASSICAL_PART_RE = re.compile(
     r"textcnn|glove|word2vec|tf-?idf|one-?hot|composition|control|floor|ceiling|oracle|baseline)\b",
     re.IGNORECASE,
 )
+# Tightened null/oracle control patterns so composites ("SimCLR + random forest"),
+# random-init ablations ("Random-Init"), and classical trees ("Random Forest") do not get null_control.
+STANDALONE_NULL_CONTROL_RE = re.compile(
+    r"^(?:random|dummy|null\s+control|chance(?:\s+baseline)?|shuffle[d]?(?:\s+control)?|"
+    r"permuted(?:\s+control)?|majority\s+class|zero\s+rule|mean\s+baseline)(?:\s*\([^)]*\))?$",
+    re.IGNORECASE,
+)
+PHRASE_NULL_CONTROL_RE = re.compile(
+    r"(?:\bseeded\s+random\b|\btraining[-\s]+mean\s+control\b|\bnull\s+control\b|"
+    r"\brandom\s+(?:baseline|control|null\s+control|guess(?:\s+baseline)?|ranking(?:\s+control)?|"
+    r"chemical\s+generation|mutations|pairing|sampling|mutation\s+floor)\b|"
+    r"\bdummy(?:\s+baseline)?\b|\bmajority\s+class\b|\bzero\s+rule\b|"
+    r"\bmean\s+baseline\b|\bshuffle\s+control\b|\bpermuted\s+control\b)",
+    re.IGNORECASE,
+)
+ORACLE_CONTROL_RE = re.compile(
+    r"(?:\boracle\b|\bground[-\s]*truth\b|\bupper[-\s]*bound\b|"
+    r"\btheoretical\s+(?:ceiling|upper\s+bound)\b|\brandom\s+homolog\s+pairing\s+ceiling\b|\bleaked\b)",
+    re.IGNORECASE,
+)
+NOT_ORACLE_MODEL_RE = re.compile(r"\bstability\s+oracle\b", re.IGNORECASE)
 INTRO_VERB_RE = re.compile(
     r"\b(?:we|this\s+(?:study|work|paper)|here\s+we)\s+(?:also\s+|hereby\s+)?"
     r"(?:propose|introduce|present|develop|design|build|construct|train|release|report)\b",
@@ -238,8 +267,11 @@ def _parse_param_count_token(tok: str) -> float | None:
 @dataclass
 class _ModelCandidateInfo:
     record: dict[str, Any]
+    kind: str
     base_aliases: list[str]
     base_token_forms: list[tuple[list[str], str, str]]
+    same_study_aliases: list[str]
+    same_study_token_forms: list[tuple[list[str], str, str]]
     verify_aliases: list[str]
     checkpoints: list[dict[str, Any]]
     checkpoint_entries: list[tuple[str, set[str], list[str], float | None]]
@@ -247,6 +279,8 @@ class _ModelCandidateInfo:
     github_repos: set[str]
     huggingface_ids: set[str]
     urls: set[str]
+    source_ids: set[str]
+    paper_dois: set[str]
 
 
 @dataclass
@@ -255,8 +289,7 @@ class _StoreGroundIndex:
     public_ids: set[str]
     alias_children: dict[str, list[dict[str, Any]]]
     models_by_id: dict[str, _ModelCandidateInfo]
-    exact_method_tokens: dict[tuple[str, ...], list[str]]
-    methods_by_id: dict[str, dict[str, Any]]
+    squash_non_pipeline_collisions: dict[str, set[str]]
     models_by_doi: dict[str, list[str]]
     models_by_github: dict[str, list[str]]
     models_by_hf: dict[str, list[str]]
@@ -270,10 +303,14 @@ def _collect_base_aliases_for_model(
     records_by_id: dict[str, dict[str, Any]],
     public_ids: set[str],
     alias_children: dict[str, list[dict[str, Any]]],
+    *,
+    include_reported_name: bool | None = None,
 ) -> list[str]:
-    """Collect model name and explicit aliases excluding checkpoint names."""
+    """Collect root name and explicit aliases excluding checkpoint names."""
     aliases: list[str] = []
     seen: set[str] = set()
+    if include_reported_name is None:
+        include_reported_name = str(model_rec.get("kind") or "") == "model"
 
     def add(val: Any) -> None:
         if isinstance(val, str):
@@ -285,8 +322,9 @@ def _collect_base_aliases_for_model(
     def collect_rec(rec: dict[str, Any]) -> None:
         add(rec.get("name"))
         attrs = rec.get("attributes") or {}
-        for key in ("reported_name", "short_name"):
-            add(attrs.get(key))
+        if include_reported_name:
+            add(attrs.get("reported_name"))
+        add(attrs.get("short_name"))
         raw_aliases = attrs.get("aliases")
         if isinstance(raw_aliases, list):
             for item in raw_aliases:
@@ -349,13 +387,13 @@ def _canonical_public_model_target(
     records_by_id: dict[str, dict[str, Any]],
     public_ids: set[str],
 ) -> str | None:
-    """Resolve an alias_of chain among public models to the canonical public model root."""
+    """Resolve an alias_of chain among active canonical public root records."""
     cur = model_id
     seen: set[str] = set()
     while cur and cur not in seen:
         seen.add(cur)
         rec = records_by_id.get(cur)
-        if not rec or cur not in public_ids or rec.get("status") not in _gr.PUBLIC_ENTITY_STATUSES:
+        if not rec or cur not in public_ids or rec.get("status") not in CANONICAL_ROOT_STATUSES:
             return None
         next_alias = next(
             (
@@ -368,9 +406,14 @@ def _canonical_public_model_target(
         if not next_alias:
             return cur
         target = records_by_id.get(next_alias)
-        if not target or next_alias not in public_ids or target.get("kind") != "model":
+        if (
+            not target
+            or next_alias not in public_ids
+            or target.get("kind") not in _gr.ROOT_SYSTEM_KINDS
+            or target.get("status") not in CANONICAL_ROOT_STATUSES
+        ):
             return cur
-        # Alias chains among public models share canonical model identity (kb/migrate.py root rule)
+        # Alias chains among canonical public systems share root identity (kb/migrate.py root rule)
         cur = next_alias
     return cur
 
@@ -434,13 +477,50 @@ def _extract_model_identifiers(
     return dois, githubs, hfs, urls
 
 
+def _aliases_to_token_forms(aliases: list[str]) -> list[tuple[list[str], str, str]]:
+    forms: list[tuple[list[str], str, str]] = []
+    for a in aliases:
+        raw_a = _gr._norm_model_raw_tokens(a)
+        p_tok = [t.lower() for t in raw_a]
+        p_squash = "".join(p_tok).replace(".", "")
+        if p_tok and p_squash:
+            forms.append((p_tok, p_squash, a))
+    return forms
+
+
+def _extract_source_ids_and_dois(rec: dict[str, Any], source_dois: dict[str, str]) -> tuple[set[str], set[str]]:
+    sids = {str(s).strip() for s in (rec.get("source_ids") or []) if str(s).strip()}
+    dois = {source_dois[sid] for sid in sids if sid in source_dois}
+    return sids, dois
+
+
+def _is_same_study(
+    cfg_rec: dict[str, Any] | None,
+    root_info: _ModelCandidateInfo,
+    store: _StoreGroundIndex,
+) -> bool:
+    if not cfg_rec:
+        return False
+    cfg_sids, cfg_dois = _extract_source_ids_and_dois(cfg_rec, store.source_dois)
+    return bool((cfg_sids & root_info.source_ids) or (cfg_dois & root_info.paper_dois))
+
+
+def _is_generic_architecture_label(text: str) -> bool:
+    norm = _gr._norm_model_tokens(text)
+    if not norm:
+        return False
+    generic_names = _gr.load_generic_architecture_names()
+    squash = "".join(norm.split()).replace(".", "")
+    return norm in generic_names or squash in generic_names
+
+
 def build_store_index(records_by_id: dict[str, dict[str, Any]]) -> _StoreGroundIndex:
-    """Build fast lookup tables over public canonical models, methods, baselines, and sources."""
+    """Build lookup tables over active public canonical model, method, pipeline, and service records."""
     pub_ids = _gr._compute_public_ids_from_dict(records_by_id)
     alias_children = _gr.build_alias_children_index(records_by_id)
 
-    # Identify DOIs cited only by <= 2 public model records (excluding benchmark suite survey DOIs cited by many models).
-    doi_model_refs: dict[str, set[str]] = {}
+    # Identify DOIs cited only by <= 2 canonical public roots (excluding survey DOIs cited by many models).
+    doi_root_refs: dict[str, set[str]] = {}
     source_dois: dict[str, str] = {}
     source_urls: dict[str, list[str]] = {}
     for rid, rec in records_by_id.items():
@@ -455,24 +535,25 @@ def build_store_index(records_by_id: dict[str, dict[str, Any]]) -> _StoreGroundI
 
     for rid in pub_ids:
         rec = records_by_id[rid]
-        if rec.get("kind") != "model":
+        if rec.get("kind") not in _gr.ROOT_SYSTEM_KINDS or rec.get("status") not in CANONICAL_ROOT_STATUSES:
             continue
         canon = _canonical_public_model_target(rid, records_by_id, pub_ids) or rid
         for sid in rec.get("source_ids") or []:
             d = source_dois.get(str(sid))
             if d:
-                doi_model_refs.setdefault(d, set()).add(canon)
-    specific_dois = {d for d, mids in doi_model_refs.items() if len(mids) <= 2}
+                doi_root_refs.setdefault(d, set()).add(canon)
+    specific_dois = {d for d, mids in doi_root_refs.items() if len(mids) <= 2}
 
     canon_ids: set[str] = set()
     for rid in pub_ids:
         rec = records_by_id[rid]
-        if rec.get("kind") == "model" and rec.get("status") in _gr.PUBLIC_ENTITY_STATUSES:
+        if rec.get("kind") in _gr.ROOT_SYSTEM_KINDS and rec.get("status") in CANONICAL_ROOT_STATUSES:
             canon = _canonical_public_model_target(rid, records_by_id, pub_ids)
             if canon:
                 canon_ids.add(canon)
 
     models_by_id: dict[str, _ModelCandidateInfo] = {}
+    squash_non_pipeline_collisions: dict[str, set[str]] = {}
     models_by_doi: dict[str, list[str]] = {}
     models_by_github: dict[str, list[str]] = {}
     models_by_hf: dict[str, list[str]] = {}
@@ -480,25 +561,38 @@ def build_store_index(records_by_id: dict[str, dict[str, Any]]) -> _StoreGroundI
 
     for mid in sorted(canon_ids):
         mrec = records_by_id[mid]
+        kind = str(mrec.get("kind") or "")
         extra_aliases: list[dict[str, Any]] = []
         for ch in alias_children.get(mid, ()):
             cid = str(ch.get("id") or "")
-            if cid in pub_ids and ch.get("status") == "source_checked" and ch.get("kind") == "model":
+            if cid in pub_ids and ch.get("status") == "source_checked" and ch.get("kind") in _gr.ROOT_SYSTEM_KINDS:
                 extra_aliases.append(ch)
-        base_aliases = _collect_base_aliases_for_model(mrec, records_by_id, pub_ids, alias_children)
+        base_aliases = _collect_base_aliases_for_model(
+            mrec,
+            records_by_id,
+            pub_ids,
+            alias_children,
+            include_reported_name=(kind == "model"),
+        )
+        same_study_aliases = _collect_base_aliases_for_model(
+            mrec,
+            records_by_id,
+            pub_ids,
+            alias_children,
+            include_reported_name=True,
+        )
         verify_aliases = _gr._collect_parent_aliases(
             mrec,
             records_by_id,
             public_ids=pub_ids,
             alias_children=alias_children,
         )
-        base_token_forms: list[tuple[list[str], str, str]] = []
-        for a in base_aliases:
-            raw_a = _gr._norm_model_raw_tokens(a)
-            p_tok = [t.lower() for t in raw_a]
-            p_squash = "".join(p_tok).replace(".", "")
-            if p_tok and p_squash:
-                base_token_forms.append((p_tok, p_squash, a))
+        base_token_forms = _aliases_to_token_forms(base_aliases)
+        same_study_token_forms = _aliases_to_token_forms(same_study_aliases)
+
+        if kind in {"model", "method", "service"}:
+            for _, p_squash, _ in base_token_forms:
+                squash_non_pipeline_collisions.setdefault(p_squash, set()).add(mid)
 
         cps = _collect_checkpoints_for_model(mrec, records_by_id, pub_ids, alias_children)
         cp_entries: list[tuple[str, set[str], list[str], float | None]] = []
@@ -527,10 +621,14 @@ def build_store_index(records_by_id: dict[str, dict[str, Any]]) -> _StoreGroundI
         for u in urls:
             models_by_url.setdefault(u, []).append(mid)
 
+        sids, pdois = _extract_source_ids_and_dois(mrec, source_dois)
         models_by_id[mid] = _ModelCandidateInfo(
             record=mrec,
+            kind=kind,
             base_aliases=base_aliases,
             base_token_forms=base_token_forms,
+            same_study_aliases=same_study_aliases,
+            same_study_token_forms=same_study_token_forms,
             verify_aliases=verify_aliases,
             checkpoints=cps,
             checkpoint_entries=cp_entries,
@@ -538,27 +636,16 @@ def build_store_index(records_by_id: dict[str, dict[str, Any]]) -> _StoreGroundI
             github_repos=githubs,
             huggingface_ids=hfs,
             urls=urls,
+            source_ids=sids,
+            paper_dois=pdois,
         )
-
-    exact_method_tokens: dict[tuple[str, ...], list[str]] = {}
-    methods_by_id: dict[str, dict[str, Any]] = {}
-    for rid in sorted(pub_ids):
-        rec = records_by_id[rid]
-        if rec.get("kind") in {"baseline", "method"} and rec.get("status") in _gr.PUBLIC_ENTITY_STATUSES:
-            methods_by_id[rid] = rec
-            for val in (rec.get("name"), (rec.get("attributes") or {}).get("reported_name")):
-                if isinstance(val, str) and val.strip():
-                    toks = tuple(t.lower() for t in _gr._norm_model_raw_tokens(val))
-                    if toks and rid not in exact_method_tokens.get(toks, ()):
-                        exact_method_tokens.setdefault(toks, []).append(rid)
 
     return _StoreGroundIndex(
         records_by_id=records_by_id,
         public_ids=pub_ids,
         alias_children=alias_children,
         models_by_id=models_by_id,
-        exact_method_tokens=exact_method_tokens,
-        methods_by_id=methods_by_id,
+        squash_non_pipeline_collisions=squash_non_pipeline_collisions,
         models_by_doi=models_by_doi,
         models_by_github=models_by_github,
         models_by_hf=models_by_hf,
@@ -584,11 +671,15 @@ def _is_submission_or_prefixed_label(raw_name: str) -> bool:
 def _match_rule_1(
     reported_name: str,
     store: _StoreGroundIndex,
+    *,
+    cfg_rec: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
-    """Find canonical public models whose name/alias equals `reported_name`.
+    """Find canonical public systems whose name/alias equals `reported_name`.
 
-    Returns `(exact_matches, blocked_squash_notes)` where each entry in
-    `exact_matches` is `(model_id, matched_alias)`.
+    Canonical public `model`, `method`, and `service` records match globally by
+    name or eligible alias. Generic architecture names and `pipeline` records
+    require a same-study source link here; cross-study matches are blocked and
+    noted. Fused numerals match only when unique and collision-free.
     """
     if _is_submission_or_prefixed_label(reported_name):
         return [], []
@@ -598,34 +689,75 @@ def _match_rule_1(
     if not r_tok or not r_squash:
         return [], []
 
-    method_exact_hits = store.exact_method_tokens.get(tuple(r_tok), [])
-    matches: list[tuple[str, str]] = []
+    is_generic_reported = _is_generic_architecture_label(reported_name)
+    exact_primary: list[tuple[str, str]] = []
+    squash_primary: list[tuple[str, str]] = []
+    exact_pipeline: list[tuple[str, str]] = []
+    squash_pipeline: list[tuple[str, str]] = []
     blocked_notes: list[str] = []
 
     for mid, info in store.models_by_id.items():
-        matched_alias = ""
-        for p_tok, p_squash, alias in info.base_token_forms:
+        same_study = _is_same_study(cfg_rec, info, store)
+        if info.kind == "pipeline" and not same_study:
+            token_forms = info.base_token_forms
+            for p_tok, p_squash, alias in token_forms:
+                if r_tok == p_tok or r_squash == p_squash:
+                    blocked_notes.append(
+                        f"skipped cross-study pipeline match {reported_name!r} -> {mid} ({alias!r})"
+                    )
+                    break
+            continue
+
+        token_forms = info.same_study_token_forms if same_study else info.base_token_forms
+        exact_alias = ""
+        squash_alias = ""
+        for p_tok, p_squash, alias in token_forms:
             if r_tok == p_tok:
-                matched_alias = alias
+                exact_alias = alias
                 break
-            if r_squash == p_squash:
-                # Guard cross-kind fused collisions like GENIE3 (method) vs Genie 3 (model).
-                if method_exact_hits and len(r_tok) != len(p_tok):
+            if r_squash == p_squash and not squash_alias:
+                if _gr._reported_name_matches_parent(reported_name, [alias]):
+                    squash_alias = alias
+                else:
                     blocked_notes.append(
-                        f"skipped squash-only match {reported_name!r} -> {mid} ({alias!r}) "
-                        f"because exact tokens match non-model record {method_exact_hits[0]}"
+                        f"skipped fused-numeral case mismatch {reported_name!r} -> {mid} ({alias!r})"
                     )
-                    continue
-                if len(r_tok) == 1 and len(p_tok) >= 2 and p_tok[-1].isdigit() and "-" not in alias:
-                    blocked_notes.append(
-                        f"skipped squash-only numeric fusion {reported_name!r} -> {mid} ({alias!r})"
-                    )
-                    continue
-                matched_alias = alias
-                break
-        if matched_alias:
-            matches.append((mid, matched_alias))
-    return matches, blocked_notes
+
+        chosen_alias = exact_alias or squash_alias
+        if not chosen_alias:
+            continue
+        if (is_generic_reported or _is_generic_architecture_label(chosen_alias)) and not same_study:
+            blocked_notes.append(
+                f"skipped generic architecture name {reported_name!r} -> {mid} ({chosen_alias!r}) without same-study or source evidence"
+            )
+            continue
+
+        target_list = (
+            (exact_pipeline if info.kind == "pipeline" else exact_primary)
+            if exact_alias
+            else (squash_pipeline if info.kind == "pipeline" else squash_primary)
+        )
+        target_list.append((mid, chosen_alias))
+
+    if exact_primary:
+        return exact_primary, blocked_notes
+
+    non_pipe_collisions = store.squash_non_pipeline_collisions.get(r_squash, set())
+    if squash_primary:
+        if len(squash_primary) == 1 and len(non_pipe_collisions) <= 1:
+            return squash_primary, blocked_notes
+        if len(non_pipe_collisions) > 1:
+            blocked_notes.append(
+                f"blocked squash collision on {reported_name!r} across {sorted(non_pipe_collisions)}"
+            )
+            return [], blocked_notes
+        return squash_primary, blocked_notes
+
+    if exact_pipeline and not non_pipe_collisions:
+        return exact_pipeline, blocked_notes
+    if squash_pipeline and not non_pipe_collisions and len(squash_pipeline) == 1:
+        return squash_pipeline, blocked_notes
+    return [], blocked_notes
 
 
 def _tail_matches_checkpoint(
@@ -664,42 +796,60 @@ def _tail_matches_checkpoint(
 def _match_rule_2(
     reported_name: str,
     store: _StoreGroundIndex,
+    *,
+    cfg_rec: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, str, str]], dict[str, str]]:
-    """Find canonical public models where `reported_name` extends a base name/alias
-    with size or checkpoint tokens matching a recorded checkpoint on that model.
+    """Find canonical public systems where `reported_name` extends a base name/alias
+    with size or checkpoint tokens matching a recorded checkpoint on that parent.
 
-    Also tracks every canonical public model whose base name/alias is an
-    unambiguous prefix of `reported_name` (without version/variant conflict)
-    so Rule 2 only grounds when that base model itself is unique.
+    Also tracks every canonical public system whose base name/alias is an
+    unambiguous prefix of `reported_name` (without version/variant/modifier conflict)
+    so Rule 2 only grounds when that base parent itself is unique.
     """
     if _is_submission_or_prefixed_label(reported_name):
         return [], {}
-    raw_r = _gr._norm_model_raw_tokens(reported_name)
+    clean_r, spans_r = _gr._norm_model_raw_token_spans(reported_name)
+    raw_r = [tok for _, _, tok in spans_r]
     r_tok = [t.lower() for t in raw_r]
     r_squash = "".join(r_tok).replace(".", "")
     if not r_tok or not r_squash:
         return [], {}
 
-    hits: list[tuple[str, str, str]] = []
-    prefix_models: dict[str, str] = {}
+    is_generic_reported = _is_generic_architecture_label(reported_name)
+    primary_hits: list[tuple[str, str, str]] = []
+    primary_prefix: dict[str, str] = {}
+    pipe_hits: list[tuple[str, str, str]] = []
+    pipe_prefix: dict[str, str] = {}
+
     for mid, info in store.models_by_id.items():
+        same_study = _is_same_study(cfg_rec, info, store)
+        if info.kind == "pipeline" and not same_study:
+            continue
         if not _gr._reported_name_matches_parent(reported_name, info.verify_aliases):
             continue
+        token_forms = info.same_study_token_forms if same_study else info.base_token_forms
         matched_cp: tuple[str, str, str] | None = None
-        for p_tok, p_squash, alias in info.base_token_forms:
+        for p_tok, p_squash, alias in token_forms:
             if len(p_squash) < 3:
                 continue
+            if (is_generic_reported or _is_generic_architecture_label(alias)) and not same_study:
+                continue
             raw_tail: list[str] | None = None
+            prefix_end = 0
             if len(r_tok) > len(p_tok) and r_tok[:len(p_tok)] == p_tok:
                 raw_tail = raw_r[len(p_tok):]
+                prefix_end = spans_r[len(p_tok) - 1][1]
             elif len(p_tok) >= 2 and len(r_tok) > 1 and r_tok[0].replace(".", "") == p_squash:
                 raw_tail = raw_r[1:]
+                prefix_end = spans_r[0][1]
             if not raw_tail:
                 continue
+            tail_str = clean_r[prefix_end:]
             p_set = set(p_tok)
-            if any(_gr._is_version_or_variant_tail_token(rt, p_set) for rt in raw_tail):
+            if _gr._tail_has_disallowed_modifier(tail_str, raw_tail, p_set):
                 continue
-            prefix_models.setdefault(mid, alias)
+            target_prefix = pipe_prefix if info.kind == "pipeline" else primary_prefix
+            target_prefix.setdefault(mid, alias)
             for cp_name, cp_tok_set, cp_tok_list, cp_params in info.checkpoint_entries:
                 if r_tok == cp_tok_list or _tail_matches_checkpoint(
                     raw_tail, cp_name, cp_tok_set, cp_tok_list, cp_params, p_tok
@@ -709,18 +859,27 @@ def _match_rule_2(
             if matched_cp:
                 break
         if matched_cp:
-            hits.append(matched_cp)
-    return hits, prefix_models
+            if info.kind == "pipeline":
+                pipe_hits.append(matched_cp)
+            else:
+                primary_hits.append(matched_cp)
+
+    if primary_prefix or primary_hits:
+        return primary_hits, primary_prefix
+    return pipe_hits, pipe_prefix
 
 
 def _find_version_variant_conflicts(
     reported_name: str,
     store: _StoreGroundIndex,
+    *,
+    cfg_rec: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Find public models whose name differs from `reported_name` by a version or variant token."""
+    """Find public systems whose name differs from `reported_name` by a version, variant, or modifier tail."""
     if _is_submission_or_prefixed_label(reported_name):
         return []
-    raw_r = _gr._norm_model_raw_tokens(reported_name)
+    clean_r, spans_r = _gr._norm_model_raw_token_spans(reported_name)
+    raw_r = [tok for _, _, tok in spans_r]
     r_tok = [t.lower() for t in raw_r]
     r_squash = "".join(r_tok).replace(".", "")
     if not r_tok or not r_squash:
@@ -729,20 +888,38 @@ def _find_version_variant_conflicts(
     conflicts: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for mid, info in store.models_by_id.items():
-        for p_tok, p_squash, alias in info.base_token_forms:
+        same_study = _is_same_study(cfg_rec, info, store)
+        if info.kind == "pipeline" and not same_study:
+            continue
+        token_forms = info.same_study_token_forms if same_study else info.base_token_forms
+        for p_tok, p_squash, alias in token_forms:
             if len(p_squash) < 3:
                 continue
+            if _is_generic_architecture_label(alias) and not same_study:
+                continue
+            raw_p = _gr._norm_model_raw_tokens(alias)
+            clean_p = _gr._strip_role_and_footnotes_raw(alias)
             raw_tail: list[str] | None = None
+            prefix_end = 0
             reason = ""
             if len(r_tok) > len(p_tok) and r_tok[:len(p_tok)] == p_tok:
                 raw_tail = raw_r[len(p_tok):]
+                prefix_end = spans_r[len(p_tok) - 1][1]
             elif len(p_tok) >= 2 and len(r_tok) > 1 and r_tok[0].replace(".", "") == p_squash:
+                if _gr._fused_numeral_case_conflict(raw_r[0], raw_p, clean_p):
+                    continue
                 raw_tail = raw_r[1:]
+                prefix_end = spans_r[0][1]
             if raw_tail is not None:
+                tail_str = clean_r[prefix_end:]
                 p_set = set(p_tok)
                 bad_toks = [rt for rt in raw_tail if _gr._is_version_or_variant_tail_token(rt, p_set)]
                 if bad_toks:
                     reason = f"differs from {alias!r} by version or variant tail token {bad_toks}"
+                elif "+" in tail_str:
+                    reason = f"composite or additive tail after {alias!r} ({tail_str.strip()!r})"
+                elif "_" in tail_str:
+                    reason = f"unrecorded underscore checkpoint tail after {alias!r} ({tail_str.strip()!r})"
             elif len(r_tok) >= 2 and len(r_tok) == len(p_tok) and r_tok[:-1] == p_tok[:-1] and r_tok[-1] != p_tok[-1]:
                 stem_squash = "".join(r_tok[:-1]).replace(".", "")
                 p_set = set(p_tok[:-1])
@@ -755,12 +932,12 @@ def _find_version_variant_conflicts(
                 p_tail = p_tok[len(r_tok):]
                 r_set = set(r_tok)
                 if len(r_squash) >= 3 and any(_gr._is_version_or_variant_tail_token(pt, r_set) for pt in p_tail):
-                    reason = f"base name {reported_name!r} matches variant/version model {alias!r} (differs on {p_tail})"
+                    reason = f"base name {reported_name!r} matches variant/version system {alias!r} (differs on {p_tail})"
             if reason and mid not in seen_ids:
                 seen_ids.add(mid)
                 conflicts.append({
                     "id": mid,
-                    "kind": "model",
+                    "kind": info.kind,
                     "name": str(info.record.get("name") or ""),
                     "aliases": list(info.verify_aliases),
                     "matched_by": "version_or_variant_conflict",
@@ -1090,6 +1267,7 @@ def _extract_source_evidence_for_row(
     hf_ids: list[str] = []
     urls: list[str] = []
     citations: list[str] = []
+    footnote_texts: list[str] = []
     ev_notes: list[str] = []
 
     def add_ids(src_dict: dict[str, Any], why: str) -> None:
@@ -1127,6 +1305,9 @@ def _extract_source_evidence_for_row(
                 add_ids(ref, f"table {tidx + 1} row xref {rid}")
             elif rid in doc.footnotes_by_id:
                 fn = doc.footnotes_by_id[rid]
+                fn_txt = str(fn.get("text") or "").strip()
+                if fn_txt and fn_txt not in footnote_texts:
+                    footnote_texts.append(fn_txt)
                 add_ids(fn, f"table {tidx + 1} footnote {rid}")
                 for sub_rid in fn.get("xrefs") or []:
                     if sub_rid in doc.refs_by_id:
@@ -1136,7 +1317,9 @@ def _extract_source_evidence_for_row(
             fn = doc.footnotes_by_id.get(fid)
             if not fn:
                 continue
-            fn_txt = fn.get("text") or ""
+            fn_txt = str(fn.get("text") or "").strip()
+            if fn_txt and fn_txt not in footnote_texts:
+                footnote_texts.append(fn_txt)
             if name_pat and name_pat.search(fn_txt):
                 add_ids(fn, f"table {tidx + 1} footnote {fid}")
                 for sub_rid in fn.get("xrefs") or []:
@@ -1199,6 +1382,7 @@ def _extract_source_evidence_for_row(
         "huggingface_ids": sorted(hf_ids),
         "urls": sorted(urls),
         "citations": citations,
+        "footnote_texts": footnote_texts,
         "notes": sorted(set(ev_notes)),
     }
 
@@ -1248,7 +1432,7 @@ def _match_rule_3(
         else:
             mismatched.append({
                 "id": mid,
-                "kind": "model",
+                "kind": info.kind,
                 "name": str(info.record.get("name") or ""),
                 "aliases": list(info.verify_aliases),
                 "matched_by": "source_identifier",
@@ -1260,45 +1444,92 @@ def _match_rule_3(
     return verified, mismatched
 
 
-def _classify_baseline_or_method(
-    reported_name: str,
-    store: _StoreGroundIndex,
-) -> tuple[bool, str, list[str]]:
-    """Return `(is_baseline_or_method, reason, linked_non_model_ids)`."""
+def _classify_control_role(reported_name: str) -> str | None:
+    """Return `'oracle_control'`, `'null_control'`, or None for a system label."""
+    if _is_submission_or_prefixed_label(reported_name):
+        return None
     clean = _gr._strip_role_and_footnotes_raw(reported_name)
     if not clean:
-        return False, "", []
-    if _is_submission_or_prefixed_label(reported_name):
-        return False, "", []
+        return None
+    if not NOT_ORACLE_MODEL_RE.search(clean) and ORACLE_CONTROL_RE.search(clean):
+        return "oracle_control"
+    if "+" in clean or " / " in clean:
+        return None
+    if re.search(r"\brandom[\s-]+forest\b|\brandom[-_\s]+init\b|\brandom[-_\s]+emb", clean, re.IGNORECASE):
+        return None
+    if STANDALONE_NULL_CONTROL_RE.match(clean) or PHRASE_NULL_CONTROL_RE.search(clean):
+        return "null_control"
+    return None
+
+
+def _has_reimplementation_marker(
+    cfg_rec: dict[str, Any],
+    reported_name: str,
+    src_ev: dict[str, Any],
+) -> tuple[bool, str]:
+    """Return `(is_reimpl, detail)` when a trailing marker indicates re-implementation or retraining."""
+    raw = _gr._norm_ws(reported_name)
+    if not raw or not REIMPL_MARKER_RE.search(raw):
+        return False, ""
+    attrs = cfg_rec.get("attributes") or {}
+    texts = [
+        str(cfg_rec.get("description") or ""),
+        str(attrs.get("provenance_note") or ""),
+        str(attrs.get("method_notes") or ""),
+        *(str(x) for x in (src_ev.get("footnote_texts") or [])),
+    ]
+    for txt in texts:
+        m = REIMPL_TEXT_RE.search(txt)
+        if m:
+            return True, m.group(0)
+    return False, ""
+
+
+def _classify_baseline_or_method(
+    reported_name: str,
+    *,
+    fallback_stage: bool = False,
+) -> tuple[bool, str, str | None]:
+    """Return `(is_baseline_or_method, reason, method_role)` for non-model baselines and controls."""
+    clean = _gr._strip_role_and_footnotes_raw(reported_name)
+    if not clean or _is_submission_or_prefixed_label(reported_name):
+        return False, "", None
     raw_r = _gr._norm_model_raw_tokens(clean)
     r_tok = tuple(t.lower() for t in raw_r)
     if not r_tok:
-        return False, "", []
+        return False, "", None
 
-    # 1. Exact match to a public `baseline` or `method` record in the store
-    non_model_hits = store.exact_method_tokens.get(r_tok, [])
-    if non_model_hits:
-        kinds = sorted({str(store.methods_by_id[h].get("kind") or "") for h in non_model_hits})
-        return True, f"matches public {', '.join(kinds)} record(s): {', '.join(non_model_hits)}", non_model_hits
+    role = _classify_control_role(reported_name)
+    if fallback_stage:
+        if role == "oracle_control" or re.search(
+            r"\b(?:training-mean\s+control|random\s+mutation\s+floor|random\s+homolog\s+pairing\s+ceiling)\b",
+            clean,
+            re.IGNORECASE,
+        ):
+            return True, f"control or reference line ({clean!r})", role
+        return False, "", None
 
-    # 2. Ablation marker in the name (e.g. 2OMe-LM-exclude-LM, Model w/o X)
+    # 1. Ablation marker in the name (e.g. 2OMe-LM-exclude-LM, Model w/o X, Random-Init)
     if ABLATION_RE.search(clean):
-        return True, f"ablation variant indicated by name ({clean!r})", []
+        return True, f"ablation variant indicated by name ({clean!r})", None
+
+    # 2. Standalone or unambiguous control role
+    if role == "null_control":
+        return True, f"null control baseline ({clean!r})", "null_control"
+    if role == "oracle_control" and "+" not in clean:
+        return True, f"oracle or ground-truth ceiling control ({clean!r})", "oracle_control"
 
     # 3. Classical ML / simple feature+head / reference line
     norm_joined = " ".join(r_tok)
     if norm_joined in CLASSICAL_EXACT_NAMES:
-        return True, f"classical baseline or reference line ({clean!r})", []
+        return True, f"classical baseline or reference line ({clean!r})", role
 
     if "+" in clean:
         parts = [p.strip() for p in clean.split("+") if p.strip()]
         if len(parts) >= 2 and all(CLASSICAL_PART_RE.search(p) for p in parts):
-            return True, f"classical feature and baseline architecture combination ({clean!r})", []
+            return True, f"classical feature and baseline architecture combination ({clean!r})", role
 
-    if re.search(r"\b(?:training-mean\s+control|random\s+mutation\s+floor|random\s+homolog\s+pairing\s+ceiling)\b", clean, re.IGNORECASE):
-        return True, f"control or reference line ({clean!r})", []
-
-    return False, "", []
+    return False, "", None
 
 
 def _detect_new_model_proposal(
@@ -1502,8 +1733,45 @@ def decide_configuration(
         if cid not in candidate_map:
             candidate_map[cid] = entry
 
-    # Rule 1: reported name equals name or recorded alias of exactly one public model.
-    r1_hits, r1_notes = _match_rule_1(reported_name, store)
+    is_reimpl, reimpl_word = _has_reimplementation_marker(cfg_rec, reported_name, src_ev)
+    if is_reimpl:
+        return _finalize_decision_payload(
+            cfg_rec=cfg_rec,
+            reported_name=reported_name,
+            decision="undecided",
+            rule="reimplementation_marker_undecided",
+            parent_id=None,
+            relation=None,
+            checkpoint=None,
+            version=None,
+            candidates=[],
+            reason=(
+                f"trailing marker on {reported_name!r} denotes a reimplementation/retraining "
+                f"({reimpl_word}); refusing to strip marker to ground"
+            ),
+            evidence=[f"reimplementation_marker: {reimpl_word}"] + src_ev.get("notes", []),
+        )
+
+    # Non-model control / ablation / classical baseline classification before name lookup.
+    is_bm, bm_reason, bm_role = _classify_baseline_or_method(reported_name, fallback_stage=False)
+    if is_bm:
+        return _finalize_decision_payload(
+            cfg_rec=cfg_rec,
+            reported_name=reported_name,
+            decision="baseline_or_method",
+            rule="non_model_baseline_or_method",
+            parent_id=None,
+            relation=None,
+            checkpoint=None,
+            version=None,
+            method_role=bm_role,
+            candidates=[],
+            reason=bm_reason,
+            evidence=[f"baseline_or_method: {bm_reason}"] + evidence_items,
+        )
+
+    # Rule 1: reported name equals name or recorded alias of exactly one public model, method, service, or same-study pipeline.
+    r1_hits, r1_notes = _match_rule_1(reported_name, store, cfg_rec=cfg_rec)
     evidence_items.extend(r1_notes)
     for mid, alias in r1_hits:
         add_candidate(_candidate_entry(store.models_by_id[mid], "rule_1_exact_name_or_alias", f"exact match to alias {alias!r}"))
@@ -1529,12 +1797,12 @@ def decide_configuration(
                 checkpoint=matched_cp,
                 version=cfg_version,
                 candidates=[],
-                reason=f"reported name {reported_name!r} equals public model {mid} ({alias!r})",
+                reason=f"reported name {reported_name!r} equals public {info.kind} {mid} ({alias!r})",
                 evidence=[f"rule_1: {reported_name!r} == {alias!r} on {mid}"] + evidence_items,
             )
 
-    # Rule 2: reported name extends a unique public model name/alias with size or checkpoint tokens matching recorded checkpoints.
-    r2_hits, r2_prefix_models = _match_rule_2(reported_name, store)
+    # Rule 2: reported name extends a unique public system name/alias with size or checkpoint tokens matching recorded checkpoints.
+    r2_hits, r2_prefix_models = _match_rule_2(reported_name, store, cfg_rec=cfg_rec)
     r2_hit_map = {mid: (alias, cp_name) for mid, alias, cp_name in r2_hits}
     for mid, alias in sorted(r2_prefix_models.items()):
         if mid in r2_hit_map:
@@ -1547,7 +1815,7 @@ def decide_configuration(
                 )
             )
         elif r2_hits:
-            # Another public model shares the same base name without recorded checkpoints: surface it for ambiguity
+            # Another public system shares the same base name without recorded checkpoints: surface it for ambiguity
             add_candidate(
                 _candidate_entry(
                     store.models_by_id[mid],
@@ -1557,6 +1825,7 @@ def decide_configuration(
             )
     if not r1_hits and len(r2_hits) == 1 and len(r2_prefix_models) == 1:
         mid, alias, cp_name = r2_hits[0]
+        info = store.models_by_id[mid]
         return _finalize_decision_payload(
             cfg_rec=cfg_rec,
             reported_name=reported_name,
@@ -1571,7 +1840,7 @@ def decide_configuration(
             evidence=[f"rule_2: {reported_name!r} extends {alias!r} -> checkpoint {cp_name!r} on {mid}"] + evidence_items,
         )
 
-    # Rule 3: source layer / citations tie the row to an identifier recorded on exactly one model.
+    # Rule 3: source layer / citations tie the row to an identifier recorded on exactly one public system.
     prior_ids = {m[0] for m in r1_hits} | set(r2_prefix_models.keys())
     r3_hits, r3_mismatch = _match_rule_3(
         reported_name,
@@ -1585,6 +1854,7 @@ def decide_configuration(
         add_candidate(_candidate_entry(store.models_by_id[mid], "rule_3_source_identifier", f"source identifier match ({why})"))
     if len(r3_hits) == 1 and not r3_mismatch:
         mid, why = r3_hits[0]
+        info = store.models_by_id[mid]
         # Disambiguate prior Rule 1/2 collisions or ground identifier-backed match when verifier check passes
         return _finalize_decision_payload(
             cfg_rec=cfg_rec,
@@ -1596,13 +1866,28 @@ def decide_configuration(
             checkpoint=None,
             version=cfg_version,
             candidates=[],
-            reason=f"paper text/reference identifier ({why}) uniquely identifies public model {mid}",
+            reason=f"paper text/reference identifier ({why}) uniquely identifies public {info.kind} {mid}",
             evidence=[f"rule_3: {why} -> {mid}"] + src_ev.get("notes", []) + evidence_items,
         )
 
-    # Check version/variant tail conflicts across public models only when Rules 1-3 found no model candidates.
+    if _is_generic_architecture_label(reported_name) and not candidate_map:
+        return _finalize_decision_payload(
+            cfg_rec=cfg_rec,
+            reported_name=reported_name,
+            decision="undecided",
+            rule="generic_architecture_undecided",
+            parent_id=None,
+            relation=None,
+            checkpoint=None,
+            version=None,
+            candidates=[],
+            reason=f"generic architecture name {reported_name!r} requires a same-study parent or source identifier",
+            evidence=evidence_items + src_ev.get("notes", []),
+        )
+
+    # Check version/variant/modifier tail conflicts across public systems when Rules 1-3 found no candidates.
     if not candidate_map:
-        variant_conflicts = _find_version_variant_conflicts(reported_name, store)
+        variant_conflicts = _find_version_variant_conflicts(reported_name, store, cfg_rec=cfg_rec)
         for entry in variant_conflicts:
             add_candidate(entry)
 
@@ -1610,7 +1895,7 @@ def decide_configuration(
     candidates = sorted(candidate_map.values(), key=lambda c: c["id"])
     if candidates:
         if len(candidates) >= 2:
-            why_un = f"{len(candidates)} candidate public models match {reported_name!r}; refusing to guess"
+            why_un = f"{len(candidates)} candidate public systems match {reported_name!r}; refusing to guess"
         else:
             why_un = candidates[0]["reason"]
         recommendation: dict[str, Any] | None = None
@@ -1647,21 +1932,9 @@ def decide_configuration(
             recommendation=recommendation,
         )
 
-    # Non-model classification: baseline, ablation, method, or reference line.
-    is_bm, bm_reason, bm_ids = _classify_baseline_or_method(reported_name, store)
-    if is_bm:
-        bm_cands = [
-            {
-                "id": mid,
-                "kind": str(store.methods_by_id[mid].get("kind") or "method"),
-                "name": str(store.methods_by_id[mid].get("name") or ""),
-                "aliases": [],
-                "matched_by": "non_model_exact_match",
-                "reason": bm_reason,
-            }
-            for mid in sorted(bm_ids)
-            if mid in store.methods_by_id
-        ]
+    # Residual leaked/ceiling reference-line baselines that failed Rules 1-4.
+    is_bm_fb, bm_fb_reason, bm_fb_role = _classify_baseline_or_method(reported_name, fallback_stage=True)
+    if is_bm_fb:
         return _finalize_decision_payload(
             cfg_rec=cfg_rec,
             reported_name=reported_name,
@@ -1671,9 +1944,10 @@ def decide_configuration(
             relation=None,
             checkpoint=None,
             version=None,
-            candidates=bm_cands,
-            reason=bm_reason,
-            evidence=[f"baseline_or_method: {bm_reason}"] + evidence_items,
+            method_role=bm_fb_role,
+            candidates=[],
+            reason=bm_fb_reason,
+            evidence=[f"baseline_or_method: {bm_fb_reason}"] + evidence_items,
         )
 
     # Proposal for novel system introduced by the paper itself.
@@ -1712,7 +1986,7 @@ def decide_configuration(
         candidates=[],
         reason=default_reason,
         evidence=evidence_items + src_ev.get("notes", []),
-        source_identifiers={k: v for k, v in src_ev.items() if k != "notes" and v},
+    source_identifiers={k: v for k, v in src_ev.items() if k not in {"notes", "footnote_texts"} and v},
     )
 
 
@@ -1729,6 +2003,7 @@ def _finalize_decision_payload(
     candidates: list[dict[str, Any]],
     reason: str,
     evidence: list[str],
+    method_role: str | None = None,
     proposal: dict[str, Any] | None = None,
     recommendation: dict[str, Any] | None = None,
     source_identifiers: dict[str, Any] | None = None,
@@ -1749,6 +2024,7 @@ def _finalize_decision_payload(
         "relation": relation,
         "checkpoint": checkpoint,
         "version": version or (str(attrs.get("version") or "").strip() or None),
+        "method_role": method_role,
         "reason": reason,
         "candidates": sorted(candidates, key=lambda c: c["id"]),
         "proposal": proposal,
@@ -1984,24 +2260,20 @@ def _collect_batch_configurations(
     return configs, row_locs
 
 
-def ground_batch(
+def load_batch_source_context(
     ingest_dir: Path,
-    promoted: Path,
+    batch_records: list[dict[str, Any]],
+    records_by_id: dict[str, dict[str, Any]],
+    root: Path,
     *,
-    root: Path = Path("."),
-    decision_dir: Path | None = None,
-    out_dir: Path | None = None,
-    apply: bool = False,
-    check_shapes: bool = False,
-    batch_name: str | None = None,
-    date_str: str | None = None,
-    model_id: str | None = None,
-    allow_model_tiebreak: bool = False,
-    model_fn: Callable[..., dict[str, Any]] | None = None,
-    records_cmd: list[str] | None = None,
-) -> dict[str, Any]:
-    """Run rule-based grounding across promoted configurations for one ingested batch."""
-    ingest_receipt = json.loads((ingest_dir / "ingest.json").read_text(encoding="utf-8"))
+    ingest_receipt: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, list[tuple[str, int, str]]], dict[str, _SourceDocInfo], dict[str, ET.Element]]:
+    """Load source documents, parsed XML trees, and per-configuration table row locations."""
+    receipt = (
+        ingest_receipt
+        if ingest_receipt is not None
+        else json.loads((ingest_dir / "ingest.json").read_text(encoding="utf-8"))
+    )
     cand_rows = [
         json.loads(line)
         for line in (ingest_dir / "candidates.jsonl").read_text(encoding="utf-8").splitlines()
@@ -2009,23 +2281,9 @@ def ground_batch(
     ]
     cand_by_id = {str(c.get("candidate_id") or ""): c for c in cand_rows if c.get("candidate_id")}
 
-    batch_file = promoted if promoted.is_file() else (promoted / "batch.jsonl")
-    batch_dir = batch_file.parent
-    batch_records = [
-        json.loads(line)
-        for line in batch_file.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-
-    records_by_id = verify.load_store_records(root)
-    for rec in batch_records:
-        # Never hide pre-existing store sources/models; overlay only non-model promoted records or missing IDs
-        records_by_id.setdefault(str(rec["id"]), rec)
-    store = build_store_index(records_by_id)
-
     source_docs: dict[str, _SourceDocInfo] = {}
     raw_xml_roots: dict[str, ET.Element] = {}
-    for sinfo in ingest_receipt.get("sources") or []:
+    for sinfo in receipt.get("sources") or []:
         sid = str(sinfo.get("source_id") or "")
         if not sid:
             continue
@@ -2051,6 +2309,48 @@ def ground_batch(
                     pass
 
     configs, row_locs = _collect_batch_configurations(batch_records, records_by_id, cand_by_id)
+    return configs, row_locs, source_docs, raw_xml_roots
+
+
+def ground_batch(
+    ingest_dir: Path,
+    promoted: Path,
+    *,
+    root: Path = Path("."),
+    decision_dir: Path | None = None,
+    out_dir: Path | None = None,
+    apply: bool = False,
+    check_shapes: bool = False,
+    batch_name: str | None = None,
+    date_str: str | None = None,
+    model_id: str | None = None,
+    allow_model_tiebreak: bool = False,
+    model_fn: Callable[..., dict[str, Any]] | None = None,
+    records_cmd: list[str] | None = None,
+) -> dict[str, Any]:
+    """Run rule-based grounding across promoted configurations for one ingested batch."""
+    ingest_receipt = json.loads((ingest_dir / "ingest.json").read_text(encoding="utf-8"))
+    batch_file = promoted if promoted.is_file() else (promoted / "batch.jsonl")
+    batch_dir = batch_file.parent
+    batch_records = [
+        json.loads(line)
+        for line in batch_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+
+    records_by_id = verify.load_store_records(root)
+    for rec in batch_records:
+        # Never hide pre-existing store sources/models; overlay only non-model promoted records or missing IDs
+        records_by_id.setdefault(str(rec["id"]), rec)
+    store = build_store_index(records_by_id)
+
+    configs, row_locs, source_docs, raw_xml_roots = load_batch_source_context(
+        ingest_dir,
+        batch_records,
+        records_by_id,
+        root,
+        ingest_receipt=ingest_receipt,
+    )
     resolved_decision_dir = decision_dir if decision_dir is not None else (root / DECISION_STORE_REL)
     resolved_decision_dir.mkdir(parents=True, exist_ok=True)
     today = date_str or dt.datetime.now(dt.timezone.utc).date().isoformat()
