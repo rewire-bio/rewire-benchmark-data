@@ -24,8 +24,6 @@ VERSION_VARIANT_TAIL_TOKENS = frozenset({
     "msa", "st", "rnn", "cnn", "gpt", "bert", "promoter", "star", "spatial",
     "evotuned", "turbo", "mini", "nano", "preview", "pro", "ultra", "plus",
     "max", "lite", "flash", "instruct", "chat", "s", "x", "c", "r",
-    # A different thing altogether, not a way of using the parent: "Random Forest" is not "Random".
-    "forest", "init",
 })
 
 TAIL_ONLY_BLOCKED_TOKENS = frozenset({
@@ -98,6 +96,9 @@ def _is_param_size_token(raw_tok: str) -> bool:
 def _is_version_or_variant_tail_token(raw_tok: str, parent_token_set: set[str], strict: bool = False) -> bool:
     tl = raw_tok.lower()
     if strict and tl in TAIL_ONLY_BLOCKED_TOKENS:
+        return True
+    # "Random Forest" and "Random-Init" are not the parent "Random"; "Griffin / Random Forest" is still Griffin.
+    if tl in {"forest", "init"} and "random" in parent_token_set:
         return True
     if re.fullmatch(r"\d+(?:\.\d+)*", tl):
         return True

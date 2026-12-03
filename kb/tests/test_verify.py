@@ -1115,6 +1115,7 @@ class VerifyTests(unittest.TestCase):
             ("HyenaDNA_LLR.minus.score", "HyenaDNA", True, False),
             ("GENA-LM (fine-tuned)", "GENA-LM", True, False),
             ("MIST + MSNovelist", "MIST", True, False),
+            ("Griffin / Random Forest", "Griffin", True, False),
         ]
         for rep, parent_name, existing, new_link in cases:
             self.assertEqual(
