@@ -1,0 +1,513 @@
+"""Domain-diverse unit tests for kb/paper_pipeline.py."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+import kb.ingest as kb_ingest
+import kb.migrate as kb_migrate
+import kb.paper_pipeline as kb_paper_pipeline
+from kb.tools.ingest_twice import _init_temp_git_store
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PAPER_FIXTURE = REPO_ROOT / "kb" / "tests" / "fixtures" / "ingest_paper"
+
+
+def _write_jsonl(path: Path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in rows),
+        encoding="utf-8",
+    )
+
+
+def _seed_store(root: Path) -> None:
+    prior_source = "source-11111111111111111111"
+    stale_source = "source-22222222222222222222"
+    _write_jsonl(
+        root / "data" / "entities" / "sources.jsonl",
+        [
+            {
+                "id": prior_source,
+                "kind": "source",
+                "name": "Genomic Benchmark Study A (2025)",
+                "description": "Prior genomic sequence benchmark.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {"url": "https://example.org/study-a", "retrieved_at": "2025-10-01"},
+            },
+            {
+                "id": stale_source,
+                "kind": "source",
+                "name": "Superseded Protein Study B (2024)",
+                "description": "Prior superseded protein evaluation.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [],
+                "links": [],
+                "attributes": {
+                    "url": "https://example.org/study-b",
+                    "retrieved_at": "2024-11-01",
+                    "evidence_concerns": [{"applies_to": ["res-concerned-structfold"]}],
+                },
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "entities" / "models.jsonl",
+        [
+            {
+                "id": "model-synthdna",
+                "kind": "model",
+                "name": "SynthDNA",
+                "description": "Genomic foundation model.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [],
+                "attributes": {"depth_tier": 1, "entity_level": "model", "access": "open_weights"},
+            },
+            {
+                "id": "model-linearkmer",
+                "kind": "model",
+                "name": "LinearKmer",
+                "description": "Short baseline name that must not loosely link LinearKmer-Ref.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [],
+                "attributes": {"depth_tier": 1, "entity_level": "model", "access": "open_weights"},
+            },
+            {
+                "id": "model-alphafold3",
+                "kind": "model",
+                "name": "StructFold-X",
+                "description": "Protein structure predictor.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [stale_source],
+                "links": [],
+                "attributes": {"depth_tier": 2, "entity_level": "model", "access": "open_weights"},
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "entities" / "tasks.jsonl",
+        [
+            {
+                "id": "task-promoter-binary",
+                "kind": "task",
+                "name": "Promoter activity classification",
+                "description": "Binary classification of sequence promoters.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [],
+                "attributes": {},
+            }
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "entities" / "datasets.jsonl",
+        [
+            {
+                "id": "data-promoter-holdout",
+                "kind": "dataset",
+                "name": "PromoterHoldout",
+                "description": "Promoter classification holdout set.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [],
+                "attributes": {"denominator": 50},
+            }
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "entities" / "benchmarks.jsonl",
+        [
+            {
+                "id": "bench-promoter-holdout",
+                "kind": "benchmark",
+                "name": "PromoterHoldout",
+                "description": "Same-named benchmark container that must not match same_data_as.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [],
+                "attributes": {},
+            }
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "entities" / "claims.jsonl",
+        [
+            {
+                "id": "claim-promoter-exclusion",
+                "kind": "claim",
+                "name": "Excluded leaky evaluation",
+                "description": "Documents an excluded prior evaluation.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [],
+                "attributes": {
+                    "excluded_evaluations": [{"id": "eval-claim-excl-structfold", "reason": "leaky split"}],
+                },
+            }
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "entities" / "protocols.jsonl",
+        [
+            {
+                "id": "protocol-promoter-a",
+                "kind": "protocol",
+                "name": "PromoterHoldout benchmark evaluation",
+                "description": "Prior promoter classification protocol.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "evaluates_task", "target_id": "task-promoter-binary"}],
+                "attributes": {},
+            }
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "entities" / "use-cases.jsonl",
+        [
+            {
+                "id": "usecase-genomic-promoters",
+                "kind": "use_case",
+                "name": "Genomic promoter classification",
+                "description": "Selecting predictors for promoter classification.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "assessed_by", "target_id": "protocol-promoter-a"}],
+                "attributes": {
+                    "slug": "genomic-promoter-classification",
+                    "audit_checklist": [
+                        {"id": "homology-split", "check": "Verify chromosome/homology split"}
+                    ],
+                },
+            }
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "evidence" / "evaluations" / "0.jsonl",
+        [
+            {
+                "id": "eval-prior-synthdna",
+                "kind": "evaluation",
+                "name": "SynthDNA on PromoterHoldout",
+                "description": "Prior evaluation of SynthDNA.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [
+                    {"relation": "assessment", "target_id": "protocol-promoter-a"},
+                    {"relation": "data", "target_id": "data-promoter-holdout"},
+                    {"relation": "system", "target_id": "model-synthdna"},
+                ],
+                "attributes": {"origin": "author_reported", "split": "test"},
+            },
+            {
+                "id": "eval-prior-linearkmer",
+                "kind": "evaluation",
+                "name": "LinearKmer on PromoterHoldout",
+                "description": "Prior evaluation of LinearKmer.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [
+                    {"relation": "assessment", "target_id": "protocol-promoter-a"},
+                    {"relation": "data", "target_id": "data-promoter-holdout"},
+                    {"relation": "system", "target_id": "model-linearkmer"},
+                ],
+                "attributes": {"origin": "author_reported", "split": "test"},
+            },
+            {
+                "id": "eval-stale-structfold",
+                "kind": "evaluation",
+                "name": "Superseded StructFold-X",
+                "description": "Superseded evaluation.",
+                "status": "superseded",
+                "facets": {},
+                "source_ids": [stale_source],
+                "links": [
+                    {"relation": "assessment", "target_id": "protocol-promoter-a"},
+                    {"relation": "data", "target_id": "data-promoter-holdout"},
+                    {"relation": "system", "target_id": "model-alphafold3"},
+                ],
+                "attributes": {"origin": "author_reported", "split": "test"},
+            },
+            {
+                "id": "eval-concerned-structfold",
+                "kind": "evaluation",
+                "name": "Source-concerned StructFold-X",
+                "description": "Active status but flagged via source.evidence_concerns.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [stale_source],
+                "links": [
+                    {"relation": "assessment", "target_id": "protocol-promoter-a"},
+                    {"relation": "data", "target_id": "data-promoter-holdout"},
+                    {"relation": "system", "target_id": "model-alphafold3"},
+                ],
+                "attributes": {"origin": "author_reported", "split": "test"},
+            },
+            {
+                "id": "eval-claim-excl-structfold",
+                "kind": "evaluation",
+                "name": "Claim-excluded StructFold-X",
+                "description": "Active status but listed in claim.excluded_evaluations.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [
+                    {"relation": "assessment", "target_id": "protocol-promoter-a"},
+                    {"relation": "data", "target_id": "data-promoter-holdout"},
+                    {"relation": "system", "target_id": "model-alphafold3"},
+                ],
+                "attributes": {"origin": "author_reported", "split": "test"},
+            },
+        ],
+    )
+    _write_jsonl(
+        root / "data" / "evidence" / "results" / "0.jsonl",
+        [
+            {
+                "id": "res-prior-synthdna-acc",
+                "kind": "result",
+                "name": "SynthDNA accuracy 90.0%",
+                "description": "Prior SynthDNA accuracy.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-prior-synthdna"}],
+                "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "90.0", "printed_value": "90.0%", "unit": "percent"},
+            },
+            {
+                "id": "res-prior-synthdna-top5",
+                "kind": "result",
+                "name": "SynthDNA top-5 accuracy 95.0%",
+                "description": "Prior SynthDNA top-5.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-prior-synthdna"}],
+                "attributes": {"metric": "top-5-accuracy", "metric_direction": "higher", "numeric_value": "95.0", "printed_value": "95.0%", "unit": "percent"},
+            },
+            {
+                "id": "res-prior-linearkmer-acc",
+                "kind": "result",
+                "name": "LinearKmer accuracy 60.0%",
+                "description": "Prior LinearKmer accuracy.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-prior-linearkmer"}],
+                "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "60.0", "printed_value": "60.0%", "unit": "percent"},
+            },
+            {
+                "id": "res-prior-linearkmer-top5",
+                "kind": "result",
+                "name": "LinearKmer top-5 accuracy 70.0%",
+                "description": "Prior LinearKmer top-5.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-prior-linearkmer"}],
+                "attributes": {"metric": "top-5-accuracy", "metric_direction": "higher", "numeric_value": "70.0", "printed_value": "70.0%", "unit": "percent"},
+            },
+            {
+                "id": "res-prior-synthdna-f1",
+                "kind": "result",
+                "name": "SynthDNA F1 0.85",
+                "description": "Prior SynthDNA fraction-scale F1.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-prior-synthdna"}],
+                "attributes": {"metric": "f1", "metric_direction": "higher", "numeric_value": "0.85", "printed_value": "0.85", "unit": "fraction"},
+            },
+            {
+                "id": "res-stale-structfold-acc",
+                "kind": "result",
+                "name": "Superseded StructFold accuracy 88.8%",
+                "description": "Superseded result.",
+                "status": "superseded",
+                "facets": {},
+                "source_ids": [stale_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-stale-structfold"}],
+                "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "88.8", "printed_value": "88.8%", "unit": "percent"},
+            },
+            {
+                "id": "res-concerned-structfold",
+                "kind": "result",
+                "name": "Concerned StructFold top-5 77.7%",
+                "description": "Flagged via source.evidence_concerns applies_to.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [stale_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-concerned-structfold"}],
+                "attributes": {"metric": "top-5-accuracy", "metric_direction": "higher", "numeric_value": "77.7", "printed_value": "77.7%", "unit": "percent"},
+            },
+            {
+                "id": "res-claim-excl-structfold",
+                "kind": "result",
+                "name": "Claim-excluded StructFold F1 0.666",
+                "description": "Flagged via claim.excluded_evaluations.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [prior_source],
+                "links": [{"relation": "evaluation", "target_id": "eval-claim-excl-structfold"}],
+                "attributes": {"metric": "f1", "metric_direction": "higher", "numeric_value": "0.666", "printed_value": "0.666", "unit": "fraction"},
+            },
+        ],
+    )
+
+
+class PaperPipelineTests(unittest.TestCase):
+    def test_end_to_end_fixture_determinism(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-fix-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(PAPER_FIXTURE), out_dir=ing_dir, root=root, date_str="2026-12-02")
+
+            p1 = kb_paper_pipeline.run_paper_pipeline(ingest_dir=ing_dir, out_dir=t / "out1", root=root)
+            p2 = kb_paper_pipeline.run_paper_pipeline(ingest_dir=ing_dir, out_dir=t / "out2", root=root)
+
+            self.assertEqual(p1["output_sha256"], p2["output_sha256"])
+            self.assertEqual((t / "out1" / "pipeline.json").read_bytes(), (t / "out2" / "pipeline.json").read_bytes())
+            self.assertEqual((t / "out1" / "qc_report.md").read_bytes(), (t / "out2" / "qc_report.md").read_bytes())
+            self.assertGreater(p1["promote"]["kept_cells"], 0)
+            self.assertTrue((t / "out1" / "grounding_changes.jsonl").exists())
+
+    def test_grounding_and_ten_qc_checks_domain_agnostic(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-qc-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+
+            # Construct a synthetic promoted batch spanning genomics + protein models.
+            batch = [
+                {"id": "cfg-synth", "kind": "configuration", "name": "SynthDNA*", "description": "Proposed run", "links": [], "attributes": {"reported_name": "SynthDNA*"}},
+                {"id": "cfg-linearkmer", "kind": "configuration", "name": "LinearKmer", "description": "Linear baseline", "links": [], "attributes": {"reported_name": "LinearKmer"}},
+                {"id": "cfg-ref-no-match", "kind": "configuration", "name": "LinearKmer-Ref", "description": "Extended variant", "links": [], "attributes": {"reported_name": "LinearKmer-Ref"}},
+                {"id": "cfg-composite", "kind": "configuration", "name": "SynthDNA + StructFold-X", "description": "Hybrid", "links": [], "attributes": {"reported_name": "SynthDNA + StructFold-X"}},
+                {"id": "cfg-oracle", "kind": "configuration", "name": "StructFold-X (DockQ oracle)", "description": "Oracle upper bound", "links": [], "attributes": {"reported_name": "StructFold-X (DockQ oracle)"}},
+                {"id": "cfg-null", "kind": "configuration", "name": "Random guess baseline", "description": "Uniform guess", "links": [], "attributes": {"reported_name": "Random guess baseline"}},
+                {"id": "cfg-stale", "kind": "configuration", "name": "StructFold-X", "description": "Copied StructFold run", "links": [], "attributes": {"reported_name": "StructFold-X"}},
+                {"id": "ds-new", "kind": "dataset_subset", "name": "PromoterHoldout", "description": "Subset", "links": [], "attributes": {"condition": "PromoterHoldout"}},
+                {"id": "pr-new", "kind": "protocol", "name": "Table 1 PromoterHoldout", "description": "Table 1", "links": [], "attributes": {"task_link_exemption": "unlinked"}},
+                # Fresh SynthDNA: reverses Study A ordering, drifts from 90.0 to 50.0, fails GRIM (.834 at N=50),
+                # fails fraction-scale domain bounds and drift, and hits non-adjacent duplicate-k top-k checks.
+                {"id": "ev-synth", "kind": "evaluation", "name": "SynthDNA eval", "description": "e", "links": [{"relation": "system", "target_id": "cfg-synth"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "author_reported", "split": "test", "source_locator": "Table 1, cond A"}},
+                {"id": "res-synth-acc", "kind": "result", "name": "Synth acc", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-synth"}], "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "50.0", "printed_value": "50.0 (95% CI 52.0-55.0)", "unit": "percent", "uncertainty": {"lower": "52.0", "upper": "55.0"}}},
+                {"id": "res-synth-f1", "kind": "result", "name": "Synth F1", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-synth"}], "attributes": {"metric": "f1", "metric_direction": "higher", "numeric_value": "0.50", "printed_value": "0.50", "unit": "fraction"}},
+                {"id": "res-synth-top1", "kind": "result", "name": "Synth top1", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-synth"}], "attributes": {"metric": "top-1-accuracy", "metric_direction": "higher", "numeric_value": "0.834", "printed_value": ".834", "unit": "fraction"}},
+                {"id": "res-synth-top5", "kind": "result", "name": "Synth top5", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-synth"}], "attributes": {"metric": "top-5-accuracy", "metric_direction": "higher", "numeric_value": "54.0", "printed_value": "54.0%", "unit": "percent"}},
+                {"id": "res-synth-top1-dup", "kind": "result", "name": "Synth top1 dup", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-synth"}], "attributes": {"metric": "top-1-accuracy", "metric_direction": "higher", "numeric_value": "0.85", "printed_value": ".85", "unit": "fraction"}},
+                {"id": "res-synth-oob", "kind": "result", "name": "Synth corr", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-synth"}], "attributes": {"metric": "pearson-correlation", "metric_direction": "higher", "numeric_value": "1.25", "printed_value": "1.25", "unit": "unitless"}},
+                {"id": "res-synth-auroc-oob", "kind": "result", "name": "Synth AUROC", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-synth"}], "attributes": {"metric": "auroc", "metric_direction": "higher", "numeric_value": "1.25", "printed_value": "1.25", "unit": "fraction"}},
+                # LinearKmer fresh beats SynthDNA in Table 1, triggering an ordering conflict vs Study A.
+                {"id": "ev-lk", "kind": "evaluation", "name": "LK eval", "description": "e", "links": [{"relation": "system", "target_id": "cfg-linearkmer"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "author_reported", "split": "test", "source_locator": "Table 1, cond B"}},
+                {"id": "res-lk-acc", "kind": "result", "name": "LK acc", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-lk"}], "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "80.0", "printed_value": "80.0%", "unit": "percent"}},
+                {"id": "res-lk-top5", "kind": "result", "name": "LK top5", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-lk"}], "attributes": {"metric": "top-5-accuracy", "metric_direction": "higher", "numeric_value": "82.0", "printed_value": "82.0%", "unit": "percent"}},
+                # Table 2: multi-condition copied rows from Study A trigger paper_compilation.
+                {"id": "ev-t2-s", "kind": "evaluation", "name": "T2 Synth", "description": "e", "links": [{"relation": "system", "target_id": "cfg-synth"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "unreported", "split": "test", "source_locator": "Table 2, cond A"}},
+                {"id": "res-t2-s1", "kind": "result", "name": "T2 s1", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-t2-s"}], "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "90.0", "printed_value": "90.0%", "unit": "percent"}},
+                {"id": "res-t2-s2", "kind": "result", "name": "T2 s2", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-t2-s"}], "attributes": {"metric": "top-5-accuracy", "metric_direction": "higher", "numeric_value": "95.0", "printed_value": "95.0%", "unit": "percent"}},
+                {"id": "ev-t2-l", "kind": "evaluation", "name": "T2 LK", "description": "e", "links": [{"relation": "system", "target_id": "cfg-linearkmer"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "unreported", "split": "test", "source_locator": "Table 2, cond B"}},
+                {"id": "res-t2-l1", "kind": "result", "name": "T2 l1", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-t2-l"}], "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "60.0", "printed_value": "60.0%", "unit": "percent"}},
+                # Table 3: copied/unreported StructFold rows hitting superseded, evidence_concerns, and claim.excluded_evaluations.
+                {"id": "ev-stale", "kind": "evaluation", "name": "Stale StructFold", "description": "e", "links": [{"relation": "system", "target_id": "cfg-stale"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "paper_compilation", "split": "test", "source_locator": "Table 3, cond A"}},
+                {"id": "res-stale", "kind": "result", "name": "Stale res", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-stale"}], "attributes": {"metric": "accuracy", "metric_direction": "higher", "numeric_value": "88.8", "printed_value": "88.8%", "unit": "percent"}},
+                {"id": "ev-concerned", "kind": "evaluation", "name": "Concerned StructFold", "description": "e", "links": [{"relation": "system", "target_id": "cfg-stale"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "unreported", "split": "test", "source_locator": "Table 3, cond B"}},
+                {"id": "res-concerned", "kind": "result", "name": "Concerned res", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-concerned"}], "attributes": {"metric": "top-5-accuracy", "metric_direction": "higher", "numeric_value": "77.7", "printed_value": "77.7%", "unit": "percent"}},
+                {"id": "ev-claim-excl", "kind": "evaluation", "name": "Claim-excluded StructFold", "description": "e", "links": [{"relation": "system", "target_id": "cfg-stale"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "unreported", "split": "test", "source_locator": "Table 3, cond C"}},
+                {"id": "res-claim-excl", "kind": "result", "name": "Claim-excl res", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-claim-excl"}], "attributes": {"metric": "f1", "metric_direction": "higher", "numeric_value": "0.666", "printed_value": "0.666", "unit": "fraction"}},
+            ]
+
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/newpaper")
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            findings = kb_paper_pipeline.run_paper_qc(grounded, index)
+            conn.close()
+
+            # Check non-overfitted linking and use_case matching via assessed_by, protocol, and task
+            self.assertEqual(grounded["config_to_root"]["cfg-synth"], "model-synthdna")
+            self.assertEqual(grounded["config_to_root"]["cfg-linearkmer"], "model-linearkmer")
+            self.assertNotIn("cfg-ref-no-match", grounded["config_to_root"])
+            self.assertNotIn("cfg-composite", grounded["config_to_root"])
+            self.assertEqual(grounded["control_roles"]["cfg-oracle"], "oracle_control")
+            self.assertEqual(grounded["control_roles"]["cfg-null"], "null_control")
+            self.assertEqual(grounded["ds_to_canon"]["ds-new"], "data-promoter-holdout")
+            self.assertEqual(grounded["linked_tasks"], ["task-promoter-binary"])
+            self.assertEqual([u["id"] for u in grounded["matched_use_cases"]], ["usecase-genomic-promoters"])
+            self.assertIn("ev-t2-s", grounded["copied_eval_links"])
+            self.assertIn("ev-t2-l", grounded["copied_eval_links"])
+
+            stale_hits = {tuple(f["record_ids"]) for f in findings if f["rule"] == "stale-or-concerned-compilation"}
+            self.assertEqual(
+                stale_hits,
+                {
+                    ("res-stale", "res-stale-structfold-acc"),
+                    ("res-concerned", "res-concerned-structfold"),
+                    ("res-claim-excl", "res-claim-excl-structfold"),
+                },
+            )
+            drift_hits = {f["record_ids"][0] for f in findings if f["rule"] == "cross-study-value-drift"}
+            self.assertEqual(drift_hits, {"res-synth-acc", "res-synth-f1", "res-synth-top5", "res-lk-acc"})
+            oob_hits = {f["record_ids"][0] for f in findings if f["rule"] == "domain-bounds"}
+            self.assertEqual(oob_hits, {"res-synth-oob", "res-synth-auroc-oob"})
+            topk_pairs = {tuple(f["record_ids"]) for f in findings if f["rule"] == "topk-monotonicity"}
+            self.assertEqual(
+                topk_pairs,
+                {
+                    ("res-synth-top1", "res-synth-top5"),
+                    ("res-synth-top1-dup", "res-synth-top5"),
+                },
+            )
+            # Non-digit prefixes in printed_value still extract exact decimal places for GRIM.
+            self.assertEqual(kb_paper_pipeline._infer_proportion_and_decimals(83.3, "percent", " 83.3%"), (0.833, 3))
+            self.assertEqual(kb_paper_pipeline._infer_proportion_and_decimals(0.834, "fraction", "~.834"), (0.834, 3))
+
+            rules = {f["rule"] for f in findings}
+            for expected_rule in {
+                "point-outside-ci",
+                "domain-bounds",
+                "topk-monotonicity",
+                "grim-granularity",
+                "control-configuration-detected",
+                "copied-table-provenance",
+                "stale-or-concerned-compilation",
+                "cross-study-ordering-conflict",
+                "cross-study-value-drift",
+                "use-case-pitfall-checklist",
+            }:
+                self.assertIn(expected_rule, rules, f"Missing expected QC rule: {expected_rule}")
+
+
+if __name__ == "__main__":
+    unittest.main()

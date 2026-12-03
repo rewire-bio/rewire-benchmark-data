@@ -10,6 +10,12 @@ One command runs the deterministic ingestion path for a single paper:
 python3 kb/ingest.py <address-or-DOI-or-file> [--out <dir>]
 ```
 
+To run ingestion, table promotion (`kb/promote.py`), non-overfitted store grounding (`grounding_changes.jsonl`, `linked_batch.jsonl`), and the 10-check automated literature QC report (`pipeline.json`, `qc_report.md`) together:
+
+```sh
+python3 kb/paper_pipeline.py <address-or-DOI-or-file> [--out <dir>]
+```
+
 The command runs with no language model and carries out five steps:
 
 1. **Resolve the study key.** Using [kb/identity.py](../kb/identity.py), it computes the `study_key` for the DOI, PMCID, preprint URL, repository commit, or local file.
@@ -30,7 +36,7 @@ The command runs with no language model and carries out five steps:
 
 There are two ways to submit a paper to the automated inbox:
 
-1. **Open an issue with the `paper` label.** Put a DOI, a PMCID, a URL, or an attached file (dragged into the issue body) in the issue description and apply the `paper` label. The [Paper ingestion workflow](../.github/workflows/ingest.yml) runs `kb/ingest.py`, comments on the issue with a plain-word summary of the receipt (copy used, tables and cells read, refusals and reasons), and commits any new source records and archive manifest rows on a branch. Running it again on the same issue changes nothing and comments to say so.
+1. **Open an issue with the `paper` label.** Use the [Submit a benchmark paper](../.github/ISSUE_TEMPLATE/submit-paper.yml) issue form (or put a DOI, PMCID, URL, or attached file in the issue description with the `paper` label). The [Paper ingestion workflow](../.github/workflows/ingest.yml) runs `kb/ingest.py` followed by `kb/paper_pipeline.py`, comments on the issue with a plain-word summary of the receipt (copy used, tables and cells read, auto-linked store entities, copied baseline detection, and automated literature QC flags), attaches the full receipts and draft `linked_batch.jsonl` / `grounding_changes.jsonl` as workflow artifacts, and commits any new source records and archive manifest rows on a branch. Running it again on the same issue changes nothing and comments to say so.
 2. **Commit a file under `inbox/`.** Add a primary paper file (XML, HTML, spreadsheet, CSV, or PDF) under `inbox/` and push or open a pull request. The workflow ingests the file without opening a pull request or writing result records.
 
 You can also run the workflow manually via `workflow_dispatch` on any branch by supplying an `input` (DOI, PMCID, URL, or file path) or an `issue` number. In `report-only` mode it runs the full fetch, layer build, and extraction and uploads `ingest.json` and `candidates.jsonl` as workflow artifacts without pushing store commits.
@@ -43,12 +49,12 @@ Automatic today:
 - Archiving exact bytes into the object cache and manifest, and creating or reusing deduplicated `source` records.
 - Deriving text layers and table grids and extracting deterministic numeric cell candidates into `candidates.jsonl` with an `ingest.json` receipt.
 - Promoting table candidates into `needs_review` `configuration`, `protocol`, `dataset_subset`, `evaluation`, and `result` records via `kb/promote.py` with resolved spans, vocabulary normalization, and audit receipts.
+- Proposing unambiguous `configuration_of`, `same_data_as`, `evaluates_task`, `method_role`, and `paper_compilation` links plus running 10 automated mathematical, provenance, and cross-study QC checks via `kb/paper_pipeline.py` (surfaced on paper submission issues without bypass of `needs_review` gating).
 
 Not yet automatic in this stage:
 
-- **Parent linking, shared-task merging, and checkpoint/split resolution.** Assigning `configuration_of` parents to `needs_parent` configurations, merging single-table protocols onto shared catalogue tasks, and resolving dataset splits or checkpoints beyond table headers.
-- **Use-case linking and pages.** Creating `assessed_by` relevance judgements on `use_case` records, repinning evaluations, and building updated entity or use-case pages.
-- **Automated record promotion out of `needs_review` and release filtering.** Running automated source verification (`needs_review` to `source_checked` or `reproduced`) and excluding unreviewed promoted entities before cutting a release. Currently no automated tool clears `needs_review` on promoted records.
+- **Ambiguous linking, checkpoint lineage, and use-case repinning.** Resolving composite or ambiguous configurations, separating distinct model checkpoints and typed metric parameters in `kb/discrepancies.py`, and applying `assessed_by` judgements onto `use_case` pages.
+- **Automated record promotion out of `needs_review` and release filtering.** Running automated source verification (`needs_review` to `source_checked` or `reproduced`) live across newly submitted batches. Currently no automated tool clears `needs_review` on promoted records without two-reader verification.
 
 > [!IMPORTANT]
 > Precondition enforced before adding promoted batches to the main store: `publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py` now gate promoted `needs_review` records across releases, the knowledge graph, the serving database, boards, and discrepancy checks. A `needs_review` `evaluation` is public only if at least one of its results is public, and a `needs_review` `configuration`, `protocol`, or `dataset_subset` is public only if at least one public evaluation links to it.
