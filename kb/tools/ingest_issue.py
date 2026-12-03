@@ -75,6 +75,7 @@ def format_receipt_comment(
     unchanged_rerun: bool = False,
     run_url: str = "",
     branch_note: str = "",
+    pipeline_receipt: dict[str, Any] | None = None,
 ) -> str:
     totals = receipt.get("totals") or {}
     sources = receipt.get("sources") or []
@@ -158,6 +159,33 @@ def format_receipt_comment(
     lines.append(
         f"- **Receipt hash:** `{out_sha}` | **Candidates hash:** `{receipt.get('candidates_sha256', '')}`"
     )
+    if pipeline_receipt:
+        prom = pipeline_receipt.get("promote") or {}
+        gr = pipeline_receipt.get("grounding") or {}
+        qcounts = pipeline_receipt.get("qc_counts") or {}
+        qfindings = pipeline_receipt.get("qc_findings") or []
+        lines.append("")
+        lines.append("**Entity grounding and automated QC**")
+        lines.append("")
+        lines.append(
+            f"- **Promoted draft:** {prom.get('kept_cells', 0)} cell(s), {prom.get('records', 0)} record(s) "
+            f"(not committed automatically; `promote` hash `{str(prom.get('batch_sha256', ''))[:12]}`)"
+        )
+        lines.append(
+            f"- **Auto-grounded:** {gr.get('linked_configurations', 0)} configuration(s) linked, "
+            f"{gr.get('control_configurations', 0)} control(s) tagged, {gr.get('linked_datasets', 0)} dataset(s) linked, "
+            f"{gr.get('linked_tasks', 0)} task link(s), {gr.get('copied_evaluations', 0)} copied baseline evaluation(s)"
+        )
+        lines.append(
+            f"- **Remaining manual links:** {gr.get('unresolved_configurations', 0)} configuration(s) needing parent, "
+            f"{gr.get('unlinked_protocols', 0)} unlinked protocol(s)"
+        )
+        lines.append(
+            f"- **QC flags:** {qcounts.get('high', 0)} high, {qcounts.get('medium', 0)} medium, {qcounts.get('info', 0)} info "
+            f"(pipeline hash `{str(pipeline_receipt.get('output_sha256', ''))[:12]}`)"
+        )
+        for item in [f for f in qfindings if f.get("severity") in ("high", "medium")][:12]:
+            lines.append(f"- **[{str(item.get('severity', '')).upper()}] `{item.get('rule', '')}`:** {item.get('summary', '')}")
     if run_url:
         lines.append(f"- **Workflow run:** {run_url}")
     lines.append("")
@@ -178,6 +206,7 @@ def main() -> int:
 
     p_fmt = sub.add_parser("format", help="Format a plain-words Markdown receipt comment.")
     p_fmt.add_argument("--receipt", type=Path, required=True)
+    p_fmt.add_argument("--pipeline-receipt", type=Path, default=None)
     p_fmt.add_argument("--changed", action="store_true")
     p_fmt.add_argument("--unchanged-rerun", action="store_true")
     p_fmt.add_argument("--run-url", default="")
@@ -197,6 +226,11 @@ def main() -> int:
         return 0
     if args.cmd == "format":
         receipt = json.loads(args.receipt.read_text("utf-8"))
+        pipeline_receipt = (
+            json.loads(args.pipeline_receipt.read_text("utf-8"))
+            if args.pipeline_receipt is not None and args.pipeline_receipt.exists()
+            else None
+        )
         print(
             format_receipt_comment(
                 receipt,
@@ -204,6 +238,7 @@ def main() -> int:
                 unchanged_rerun=args.unchanged_rerun,
                 run_url=args.run_url,
                 branch_note=args.branch_note,
+                pipeline_receipt=pipeline_receipt,
             )
         )
         return 0

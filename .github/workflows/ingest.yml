@@ -30,11 +30,14 @@ on:
   pull_request:
     paths:
       - kb/ingest.py
+      - kb/paper_pipeline.py
+      - kb/promote.py
       - kb/identity.py
       - kb/tools/ingest_twice.py
       - kb/tools/ingest_issue.py
       - kb/tests/fixtures/ingest_paper/**
       - inbox/**
+      - .github/ISSUE_TEMPLATE/submit-paper.yml
       - .github/workflows/ingest.yml
 
 permissions:
@@ -154,25 +157,27 @@ jobs:
             echo "No inbox targets to ingest."
             exit 0
           fi
-          mkdir -p ingest-out
+          mkdir -p "$RUNNER_TEMP/ingest-out"
           if [ "$MODE" = "dry-run" ]; then
             dry_root="$RUNNER_TEMP/dry-store"
-            mkdir -p "$dry_root/data/entities"
-            : > "$dry_root/data/entities/sources.jsonl"
-            python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$dry_root" --out ingest-out/fixture --date 2026-12-02
-            cp ingest-out/fixture/ingest.json ingest-out/ingest.json
-            cp ingest-out/fixture/candidates.jsonl ingest-out/candidates.jsonl
+            python3 -c 'from pathlib import Path; from kb.tools.ingest_twice import _init_temp_git_store; _init_temp_git_store(Path("'"$dry_root"'"))'
+            python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$dry_root" --out "$RUNNER_TEMP/ingest-out/fixture" --date 2026-12-02
+            python3 kb/paper_pipeline.py --ingest-dir "$RUNNER_TEMP/ingest-out/fixture" --out "$RUNNER_TEMP/ingest-out/fixture" --root "$dry_root"
+            cp "$RUNNER_TEMP/ingest-out/fixture/ingest.json" "$RUNNER_TEMP/ingest-out/ingest.json"
+            cp "$RUNNER_TEMP/ingest-out/fixture/candidates.jsonl" "$RUNNER_TEMP/ingest-out/candidates.jsonl"
+            cp "$RUNNER_TEMP/ingest-out/fixture/pipeline.json" "$RUNNER_TEMP/ingest-out/pipeline.json"
+            cp "$RUNNER_TEMP/ingest-out/fixture/qc_report.md" "$RUNNER_TEMP/ingest-out/qc_report.md"
             exit 0
           fi
           index=0
           while IFS= read -r target; do
             [ -z "$target" ] && continue
             index=$((index + 1))
-            sub="ingest-out/item-$index"
+            sub="$RUNNER_TEMP/ingest-out/item-$index"
             python3 kb/ingest.py "$target" --out "$sub"
             if [ "$index" = 1 ]; then
-              cp "$sub/ingest.json" ingest-out/ingest.json
-              cp "$sub/candidates.jsonl" ingest-out/candidates.jsonl
+              cp "$sub/ingest.json" "$RUNNER_TEMP/ingest-out/ingest.json"
+              cp "$sub/candidates.jsonl" "$RUNNER_TEMP/ingest-out/candidates.jsonl"
             fi
           done < "$RUNNER_TEMP/ingest/targets.txt"
 
@@ -219,13 +224,24 @@ jobs:
             git push origin "HEAD:$GITHUB_REF"
           fi
 
+      - name: Run store grounding and automated QC on first paper target (non-committing)
+        if: steps.targets.outputs.missing != 'true' && env.MODE != 'dry-run'
+        run: |
+          [ -f "$RUNNER_TEMP/ingest-out/ingest.json" ] || exit 0
+          [ -d "$RUNNER_TEMP/ingest-out/item-1" ] || exit 0
+          python3 kb/migrate.py --out "$RUNNER_TEMP/kb.sqlite"
+          python3 kb/paper_pipeline.py --ingest-dir "$RUNNER_TEMP/ingest-out/item-1" --out "$RUNNER_TEMP/ingest-out/item-1" --db "$RUNNER_TEMP/kb.sqlite"
+          for f in pipeline.json qc_report.md promote.json batch.jsonl linked_batch.jsonl grounding_changes.jsonl; do
+            [ -f "$RUNNER_TEMP/ingest-out/item-1/$f" ] && cp "$RUNNER_TEMP/ingest-out/item-1/$f" "$RUNNER_TEMP/ingest-out/$f" || true
+          done
+
       - name: Comment on the issue with the plain-word receipt
         if: steps.targets.outputs.missing != 'true' && env.ISSUE != '' && env.MODE != 'dry-run'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
-          [ -f ingest-out/ingest.json ] || exit 0
+          [ -f "$RUNNER_TEMP/ingest-out/ingest.json" ] || exit 0
           changed_flag=""
           rerun_flag=""
           if [ "${{ steps.commit.outputs.changed }}" = "true" ]; then
@@ -237,12 +253,17 @@ jobs:
           fi
           already=$(python3 kb/tools/ingest_issue.py check-comments \
             --comments-file "$RUNNER_TEMP/ingest/issue_comments.json" \
-            --receipt ingest-out/ingest.json)
+            --receipt "$RUNNER_TEMP/ingest-out/ingest.json")
           if [ "$already" = "true" ] && [ "${{ steps.commit.outputs.changed }}" != "true" ]; then
             rerun_flag="--unchanged-rerun"
           fi
+          pipeline_flag=""
+          if [ -f "$RUNNER_TEMP/ingest-out/pipeline.json" ]; then
+            pipeline_flag="--pipeline-receipt $RUNNER_TEMP/ingest-out/pipeline.json"
+          fi
           python3 kb/tools/ingest_issue.py format \
-            --receipt ingest-out/ingest.json \
+            --receipt "$RUNNER_TEMP/ingest-out/ingest.json" \
+            $pipeline_flag \
             $changed_flag \
             $rerun_flag \
             --run-url "$RUN_URL" \
@@ -256,8 +277,10 @@ jobs:
       - name: Write workflow summary
         if: always()
         run: |
-          if [ -f ingest-out/ingest.json ]; then
-            python3 kb/tools/ingest_issue.py format --receipt ingest-out/ingest.json >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/ingest-out/ingest.json" ]; then
+            pipeline_flag=""
+            [ -f "$RUNNER_TEMP/ingest-out/pipeline.json" ] && pipeline_flag="--pipeline-receipt $RUNNER_TEMP/ingest-out/pipeline.json"
+            python3 kb/tools/ingest_issue.py format --receipt "$RUNNER_TEMP/ingest-out/ingest.json" $pipeline_flag >> "$GITHUB_STEP_SUMMARY"
           else
             echo "No ingest receipt produced." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -267,6 +290,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ingest-${{ github.run_id }}
-          path: ingest-out
+          path: ${{ runner.temp }}/ingest-out
           if-no-files-found: ignore
           retention-days: 30

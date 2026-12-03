@@ -1,0 +1,34 @@
+name: Submit a benchmark paper
+description: Submit a published paper, preprint, or table file for reproducible archival, graph linking, and automated literature QC.
+title: "[Paper]: "
+labels:
+  - paper
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Submit a DOI, PMCID, preprint URL, publisher URL, or spreadsheet attachment.
+        Applying the `paper` label archives the source bytes, builds deterministic table candidates, grounds unambiguous models, datasets, and tasks, and posts an automated literature QC report back to this issue.
+  - type: input
+    id: target
+    attributes:
+      label: Paper identifier or URL
+      description: Provide a DOI (`10.xxxx/...`), PMCID (`PMC...`), bioRxiv/medRxiv/arXiv URL, or publisher article URL. If you are attaching a file below instead, write `attached` (for repository files committed under `inbox/`, open a pull request or push to `main`).
+      placeholder: "e.g. 10.1038/s41588-023-01465-0 or PMC1234567"
+    validations:
+      required: true
+  - type: textarea
+    id: attachment_or_links
+    attributes:
+      label: Supplementary file or extra links (optional)
+      description: Drag and drop an `.xlsx`, `.csv`, `.tsv`, `.xml`, `.html`, or `.pdf` file here if full text is not openly fetchable by URL.
+  - type: input
+    id: use_case
+    attributes:
+      label: Target biological use case (optional)
+      description: Optional Rewire use-case slug or biological domain (for example `splicing-follow-up` or `protein-variant-effect-prediction`).
+  - type: textarea
+    id: notes
+    attributes:
+      label: Context or specific claims to check (optional)
+      description: Optional notes on tables, splits, or baseline discrepancies worth inspecting.
