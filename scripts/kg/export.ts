@@ -332,9 +332,23 @@ if (process.argv[1]?.endsWith("export.ts")) {
     fs.writeFileSync(path.join("public/kg", "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
     console.log(`Wrote ${manifest.files["asserted.nq"].quads} quads for ${release.release_id} to public/kg/`);
   } else if (command === "subset" && process.argv[4]) {
-    // npm run kg -- subset <ids-file> <dir>: asserted.nq and context.txt for build.py --shapes-only --context
-    const [idsFile, dir] = process.argv.slice(3);
-    const subset = subsetQuadLines(mapping, loadRecords(), fs.readFileSync(idsFile, "utf8").split(/\s+/).filter(Boolean));
+    // npm run kg -- subset [--root <dir>] <ids-file> <dir>: asserted.nq and context.txt for build.py --shapes-only --context
+    let root = ".";
+    const pos: string[] = [];
+    const subArgs = process.argv.slice(3);
+    for (let i = 0; i < subArgs.length; i += 1) {
+      if (subArgs[i] === "--root" && i + 1 < subArgs.length) {
+        root = subArgs[++i];
+      } else {
+        pos.push(subArgs[i]);
+      }
+    }
+    if (pos.length < 2) {
+      console.error("Usage: npm run kg -- subset [--root <dir>] <ids-file> <dir>");
+      process.exit(1);
+    }
+    const [idsFile, dir] = pos;
+    const subset = subsetQuadLines(mapping, loadRecords(root), fs.readFileSync(idsFile, "utf8").split(/\s+/).filter(Boolean));
     fs.mkdirSync(dir, { recursive: true });
     writeQuads(path.join(dir, "asserted.nq"), subset.lines);
     fs.writeFileSync(path.join(dir, "context.txt"), subset.context.map((iri) => iri + "\n").join(""));

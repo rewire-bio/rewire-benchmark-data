@@ -1,0 +1,59 @@
+name: Verifier catch rate measurement
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Measurement mode (live uses ANTHROPIC_API_KEY; det-only runs deterministic checks alone)
+        required: false
+        default: live
+        type: choice
+        options:
+          - live
+          - det-only
+      model:
+        description: Anthropic model ID for live mode
+        required: false
+        default: claude-haiku-4-5-20251001
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  measure-catch-rate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Measure verifier catch rate
+        id: measure
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MEASURE_MODE: ${{ inputs.mode || 'live' }}
+          MEASURE_MODEL: ${{ inputs.model || 'claude-haiku-4-5-20251001' }}
+        run: |
+          set +e
+          python3 kb/tools/measure_verify_catch_rate.py --mode "$MEASURE_MODE" --model "$MEASURE_MODEL" --json > "$RUNNER_TEMP/catch-rate.json"
+          rc=$?
+          set -e
+          python3 - "$RUNNER_TEMP/catch-rate.json" <<'PY'
+          import json
+          import sys
+          d = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(f"mode={d['mode']} model={d['model_id']} det={d['deterministic_caught']}/{d['total_seeded']} verifier={d['verifier_caught']}/{d['total_seeded']} model={d['model_caught']}/{d['total_seeded']}")
+          for c in d["cases"]:
+              print(f"  {c['error_type']:34s} [{c['category']:14s}] verdict={c['verdict']:8s} det={c['deterministic_caught']} model={c['model_caught']} reasons={c['reasons'][:2]}")
+          PY
+          echo "exit_code=$rc" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+      - name: Upload catch-rate report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verifier-catch-rate-report
+          path: ${{ runner.temp }}/catch-rate.json
+          retention-days: 7
