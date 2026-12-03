@@ -41,6 +41,12 @@
     skos:definition "Rewire script that checks parsed table values deterministically."@en ;
     skos:scopeNote "Software"@en .
 
+:rewire-table-verifier a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/agent/> ;
+    skos:prefLabel "Rewire table verifier"@en ;
+    skos:definition "Two-reader table verification tool combining deterministic table checking with an AI confirmation pass."@en ;
+    skos:scopeNote "Software"@en .
+
 :unidentified-automated-reviewer a skos:Concept ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/agent/> ;
     skos:prefLabel "Unidentified automated reviewer"@en ;

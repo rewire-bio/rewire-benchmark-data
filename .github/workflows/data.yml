@@ -361,6 +361,135 @@ jobs:
 
           scratch_release=$(node -p "require('$SCRATCH/public/omics/manifest.json').release_id")
           serving_builder=$(python3 -c "import re; m = re.search(r'^\s*SERVING_BUILDER:\s*(\S+)', open('.github/workflows/release.yml').read(), re.M); print(m.group(1) if m else '')")
+          SCRATCH_VERIFY="$RUNNER_TEMP/promote-scratch-verify"
+          (
+            set -euo pipefail
+            rm -rf "$SCRATCH_VERIFY"
+            mkdir -p "$SCRATCH_VERIFY/data/archive"
+            git archive HEAD | tar -x -C "$SCRATCH_VERIFY"
+            cp -r "$PWD/data/archive/cache" "$SCRATCH_VERIFY/data/archive/cache"
+            ln -s "$PWD/node_modules" "$SCRATCH_VERIFY/node_modules"
+            git -C "$SCRATCH_VERIFY" init -q
+            git -C "$SCRATCH_VERIFY" config user.email "ci@rewire.it"
+            git -C "$SCRATCH_VERIFY" config user.name "CI Verification"
+
+            python3 kb/ingest.py kb/tests/fixtures/ingest_paper --root "$SCRATCH_VERIFY" --out "$RUNNER_TEMP/ci_fix_ing_v" --date 2026-12-02
+            python3 - "$RUNNER_TEMP/ci_fix_prom1" "$RUNNER_TEMP/ci_fix_prom_grounded" "$RUNNER_TEMP/ci_fix_replies.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          prom_in = Path(sys.argv[1])
+          prom_out = Path(sys.argv[2])
+          replies_path = Path(sys.argv[3])
+          prom_out.mkdir(parents=True, exist_ok=True)
+
+          batch = [json.loads(line) for line in (prom_in / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+          source_id = next(r["source_ids"][0] for r in batch if r.get("source_ids"))
+          parent_model = {
+              "id": "ci-fixture-parent-synthdna",
+              "kind": "model",
+              "name": "SynthDNA",
+              "description": "Scratch parent model for verifier CI test.",
+              "status": "source_checked",
+              "facets": {"areas": ["dna-genomes"], "contexts": ["research"]},
+              "source_ids": [source_id],
+              "links": [],
+              "attributes": {"depth_tier": 1, "entity_level": "family"},
+          }
+          for r in batch:
+              if r["kind"] == "configuration":
+                  r["links"] = [{"relation": "configuration_of", "target_id": parent_model["id"]}]
+          (prom_out / "combined_add.jsonl").write_text(
+              json.dumps(parent_model, ensure_ascii=False) + "\n" + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in batch),
+              encoding="utf-8",
+          )
+          (prom_out / "batch.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in batch), encoding="utf-8")
+          if (prom_in / "promote.json").is_file():
+              (prom_out / "promote.json").write_text((prom_in / "promote.json").read_text("utf-8"), encoding="utf-8")
+          replies = {
+              "*": {
+                  "outcomes": [
+                      {"result_id": r["id"], "verdict": "confirmed", "reason": "", "mismatched_fields": []}
+                      for r in batch if r["kind"] == "result"
+                  ]
+              }
+          }
+          replies_path.write_text(json.dumps(replies), encoding="utf-8")
+          PY
+
+            npx tsx scripts/omics/records.ts add --root "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/combined_add.jsonl" ci-fixture-promote
+            git -C "$SCRATCH_VERIFY" add data/entities data/evidence data/provenance data/vocab data/ontology prompts
+            git -C "$SCRATCH_VERIFY" commit -q -m "base grounded fixture batch"
+
+            # Ungrounded fixture batch must stay un-cleared under grounding gate.
+            python3 kb/verify.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom1" \
+              --root "$SCRATCH_VERIFY" --replies "$RUNNER_TEMP/ci_fix_replies.json" --no-model --date 2026-12-03 \
+              --verdict-dir "$RUNNER_TEMP/ci_ungrounded_verdicts" --out "$RUNNER_TEMP/ci_ungrounded_verify"
+            python3 -c 'import json; s = json.load(open("'"$RUNNER_TEMP"'/ci_ungrounded_verify/verify.json")); assert s["counts"]["cleared"] == 0, s'
+
+            # Positive path: verify grounded fixture, apply via npm run records -- change, confirm public chain & PR check pass.
+            python3 kb/verify.py "$RUNNER_TEMP/ci_fix_ing_v" "$RUNNER_TEMP/ci_fix_prom_grounded" \
+              --root "$SCRATCH_VERIFY" --replies "$RUNNER_TEMP/ci_fix_replies.json" --no-model --date 2026-12-03 \
+              --out "$RUNNER_TEMP/ci_fix_verify_out" --apply --batch-name ci-fixture-promote
+            python3 - "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/batch.jsonl" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "kb")
+          sys.path.insert(0, "kb/tools")
+          import check_pr_public_records as cpr
+          from queries import public_ids
+
+          scratch = Path(sys.argv[1])
+          batch = [json.loads(line) for line in Path(sys.argv[2]).read_text("utf-8").splitlines() if line.strip()]
+          chain_ids = {r["id"] for r in batch}
+          base = cpr.load_git_snapshot(scratch, "HEAD^0")
+          base_pub = public_ids(base.rows, base.sources, base.links)
+          assert not (chain_ids & base_pub), f"unexpectedly public before apply: {chain_ids & base_pub}"
+          head = cpr.load_store_snapshot(scratch)
+          head_pub = public_ids(head.rows, head.sources, head.links)
+          assert chain_ids <= head_pub, f"missing cleared records in public set: {chain_ids - head_pub}"
+          print(f"Verified cleared fixture chain became public: {len(chain_ids)} records")
+          PY
+            python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY"
+
+            # Altered cleared value must fail check_pr_public_records.
+            python3 - "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/batch.jsonl" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          scratch = Path(sys.argv[1])
+          batch = [json.loads(line) for line in Path(sys.argv[2]).read_text("utf-8").splitlines() if line.strip()]
+          target_id = next(r["id"] for r in batch if r["kind"] == "result")
+          mutated = False
+          for shard in sorted((scratch / "data/evidence/results").glob("*.jsonl")):
+              lines = [l for l in shard.read_text("utf-8").splitlines() if l.strip()]
+              out = []
+              changed = False
+              for l in lines:
+                  rec = json.loads(l)
+                  if rec["id"] == target_id:
+                      rec["attributes"]["printed_value"] = "0.999"
+                      rec["attributes"]["numeric_value"] = "0.999"
+                      changed = True
+                      mutated = True
+                  out.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
+              if changed:
+                  shard.write_text("\n".join(out) + "\n", encoding="utf-8")
+                  break
+          assert mutated, f"did not find {target_id} to mutate"
+          PY
+            if python3 kb/tools/check_pr_public_records.py HEAD^0 HEAD --root "$SCRATCH_VERIFY" 2> "$RUNNER_TEMP/verify-tamper.err"; then
+              echo "Expected check_pr_public_records.py to fail after altering a cleared value." >&2
+              exit 1
+            fi
+            cat "$RUNNER_TEMP/verify-tamper.err"
+            grep -q "became public without a verdict" "$RUNNER_TEMP/verify-tamper.err"
+          ) &
+          verify_pid=$!
+
           (
             cd "$SCRATCH"
             python3 kb/board.py --db kb/build/kb.sqlite --manifest public/omics/manifest.json --use-cases "public/omics/releases/$scratch_release/use-cases.json"
@@ -379,9 +508,11 @@ jobs:
             wait "$boards_pid"
             wait "$serving_pid"
             wait "$leak_serving_pid"
+            wait "$verify_pid"
           elif [ "$serving_builder" = typescript ]; then
             (cd "$SCRATCH" && npm run serving -- --require-discrepancies && mv "public/serving/catalogue-$scratch_release.sqlite" "$RUNNER_TEMP/ci_scratch_serving.sqlite")
             wait "$boards_pid"
+            wait "$verify_pid"
             cp -r "$SCRATCH/data/provenance" "$SCRATCH_LEAK/data/"
             cp -r "$SCRATCH/data/vocab" "$SCRATCH/data/ontology" "$SCRATCH/data/omics" "$SCRATCH_LEAK/data/"
             cp "$SCRATCH/package.json" "$SCRATCH_LEAK/"
@@ -427,7 +558,7 @@ jobs:
           cat "$RUNNER_TEMP/leak-check.err"
           # A crash would also exit non-zero: the failure must be the leak, naming a promoted record.
           grep -q "leaked promoted" "$RUNNER_TEMP/leak-check.err"
-          rm -rf "$SCRATCH" "$SCRATCH_LEAK" "$RUNNER_TEMP/ci_scratch_serving.sqlite" "$RUNNER_TEMP/ci_scratch_serving_leak.sqlite"
+          rm -rf "$SCRATCH" "$SCRATCH_LEAK" "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_scratch_serving.sqlite" "$RUNNER_TEMP/ci_scratch_serving_leak.sqlite"
 
   release:
     runs-on: ubuntu-latest

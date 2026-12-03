@@ -444,11 +444,27 @@ if (process.argv[1]?.endsWith("records.ts")) {
   else if (command === "change" && args[2] === "--changes" && args.length === 4) {
     // A changes file (rdf-kg-mcp draft_export): the store is edited here, not in place beforehand.
     let changed: string[] = [];
-    writeCheckedAgainstShapes(() => changeIds(args[3]), () => { changed = applyChanges(args[3], args[1], args[0]); }, "The changed records");
+    if (root === ".") {
+      writeCheckedAgainstShapes(
+        () => changeIds(args[3]),
+        () => { changed = applyChanges(args[3], args[1], args[0], root); },
+        "The changed records",
+      );
+    } else {
+      changed = applyChanges(args[3], args[1], args[0], root);
+    }
     console.log(`Recorded changes to ${changed.length} records from ${args[3]}.`);
   }
   else if (command === "change" && args.length >= 3 && !args.includes("--changes")) {
-    writeCheckedAgainstShapes(() => args.slice(2), () => recordChanges(args.slice(2), args[1], args[0]), "The changed records");
+    if (root === ".") {
+      writeCheckedAgainstShapes(
+        () => args.slice(2),
+        () => recordChanges(args.slice(2), args[1], args[0], root),
+        "The changed records",
+      );
+    } else {
+      recordChanges(args.slice(2), args[1], args[0], root);
+    }
     console.log(`Recorded changes to ${args.length - 2} records.`);
   } else if (command === "reshard" && !args.length) {
     console.log(`Placed ${reshardStore()} records in their shard files.`);

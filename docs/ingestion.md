@@ -53,7 +53,23 @@ Not yet automatic in this stage:
 > [!IMPORTANT]
 > Precondition enforced before adding promoted batches to the main store: `publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py` now gate promoted `needs_review` records across releases, the knowledge graph, the serving database, boards, and discrepancy checks. A `needs_review` `evaluation` is public only if at least one of its results is public, and a `needs_review` `configuration`, `protocol`, or `dataset_subset` is public only if at least one public evaluation links to it.
 >
-> Every record `kb/promote.py` writes carries `promoted_by`. `kb/tools/check_pr_public_records.py` fails a pull request in which such a record becomes public, loses that attribute, or in which a result with the promotion step's fields arrives without it. No verdict format exists yet, so a promoted record cannot be published at all until the verifier supplies one.
+> Every record `kb/promote.py` writes carries `promoted_by`. `kb/tools/check_pr_public_records.py` fails a pull request in which such a record becomes public without a valid cleared verdict, loses `promoted_by`, is edited after its verdict, or in which a result with the promotion step's fields arrives without `promoted_by`.
+
+## Verifying promoted tables
+
+`kb/verify.py` verifies each table in an ingestion directory (`ingest.json` and `candidates.jsonl`) and promoted batch (`batch.jsonl` and optional `promote.json`), writing one per-table verdict (`cleared`, `rejected` or `unsure`, with a reason per rejected or unsure cell).
+
+```sh
+python3 kb/verify.py kb/build/ingest/paper kb/build/promote/paper --apply --json
+```
+
+How verification and clearing work:
+
+- **Two independent readers**: `kb/verify.py` does not import `kb/extract.py` or `kb/promote.py`. Its deterministic reader parses the raw archived XML, HTML, OOXML or delimited source independently and checks spans against the source text, verifying row labels, column header paths, reported systems, metrics, directions, units and splits for every promoted result. Its model reader sends the parsed table text and claimed attachments (using `prompts/verify/table.v1.md`) via the Anthropic API or `--replies` and asks only to confirm or contradict each claim. A table is `cleared` only when both readers agree on every promoted cell.
+- **Grounding gate**: Because `kb/board.py` includes unparented configurations when building boards (`kb/migrate.py` falls back to `root = system_id`), `kb/verify.py` refuses to clear any result whose configuration has no parent model link (`configuration_of`, `variant_of`, `family` or `alias_of`) and marks it `unsure` with reason `"configuration is not grounded"`.
+- **Verdict storage and cache**: Verdicts live under `data/omics/reviews/table-verdicts/v1/<table_content_hash>.json`, matching how structured reviews are stored under `data/omics/reviews/`. Each verdict records `verifier_version`, both readers' identities (`deterministic` digest and `model` ID or recorded fixture mode), `table_content_hash`, date and per-cell outcomes. Running `kb/verify.py` again on the same input reuses the stored verdict for `(table_content_hash, verifier_version)` and makes no model call.
+- **Applying verdicts**: Passing `--apply` updates cleared `result` records to status `source_checked` only through `npm run records -- change` with the verdict file as the review. Cleared promoted results keep `attributes.promoted_by` and carry `two-reader-table-verification` in `attributes.review.method`, `rewire-table-verifier` in `attributes.review.reviewer`, and the verdict file path in `attributes.review.receipt`, keeping them distinguishable from hand-written `source_checked` results.
+- **Pull-request check and trust boundary**: `kb/tools/check_pr_public_records.py` reads `data/omics/reviews/table-verdicts/` via `cleared_by_verdict`, recomputes `table_content_hash` from the PR records (so post-verdict edits to values, rows, columns, metrics, units or grounding links fail), and recomputes the deterministic reader's check and digest from the archived source bytes when the object is cached locally. When running without live model calls in CI, the recorded `model` outcome in the stored verdict rests on trust; `kb/tools/measure_verify_catch_rate.py` measures live model catch rate across the six seeded error classes when `ANTHROPIC_API_KEY` is provided.
 
 These downstream stages continue to follow [collection.md](collection.md) and [release.md](release.md).
 
