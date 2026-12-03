@@ -25,6 +25,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
@@ -37,6 +38,33 @@ from queries import public_ids  # noqa: E402
 import verify  # noqa: E402
 
 PROMOTED_BY_VALUE = "kb/promote.py"
+TRUSTED_SOURCE_HOSTS_REL = "kb/curation/trusted_source_hosts.txt"
+
+
+def _load_git_file_text(root: Path, ref: str, rel_path: str) -> str | None:
+    res = subprocess.run(
+        ["git", "show", f"{ref}:{rel_path}"],
+        cwd=root,
+        check=False,
+        capture_output=True,
+    )
+    if res.returncode != 0:
+        return None
+    return res.stdout.decode("utf-8")
+
+
+def _parse_host_allowlist(text: str) -> set[str]:
+    hosts: set[str] = set()
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].strip().lower().rstrip(".")
+        if line:
+            hosts.add(line)
+    return hosts
+
+
+def _host_on_allowlist(host: str, allowlist: set[str]) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    return bool(h) and any(h == entry or h.endswith(f".{entry}") for entry in allowlist)
 
 
 def _canonical_json(obj: Any) -> str:
@@ -191,6 +219,8 @@ class _VerdictContext:
         has_head_manifest: bool = False,
         base_ref: str = "HEAD^1",
         tracked_archive_cache: tuple[str, ...] = (),
+        trusted_source_hosts: set[str] | None = None,
+        allowlist_changed: bool = False,
         require_archive_rids: set[str] | None = None,
         delegated_to_ci_job: bool = False,
         run_live_model: bool = False,
@@ -210,6 +240,8 @@ class _VerdictContext:
         self.has_head_manifest = has_head_manifest
         self.base_ref = base_ref
         self.tracked_archive_cache = tracked_archive_cache
+        self.trusted_source_hosts = set(trusted_source_hosts) if trusted_source_hosts is not None else set()
+        self.allowlist_changed = allowlist_changed
         self.require_archive_rids = set(require_archive_rids or ())
         self.delegated_to_ci_job = delegated_to_ci_job
         self.run_live_model = run_live_model
@@ -523,6 +555,28 @@ class _VerdictContext:
                 return self._fail(rid, f"archive object {art_sha} was removed from data/archive/objects")
             if head_row.get("archive_tier") == "t5-no-store":
                 return self._fail(rid, f"archive object {art_sha} is marked 't5-no-store'")
+        if self.allowlist_changed:
+            return self._fail(
+                rid,
+                f"allowlist file '{TRUSTED_SOURCE_HOSTS_REL}' cannot be changed in a pull request that publishes promoted records",
+            )
+        if (base_src or {}).get("status") != "source_checked":
+            return self._fail(
+                rid,
+                f"cited source '{source_id}' has status {(base_src or {}).get('status')!r} at {self.base_ref}, requires 'source_checked'",
+            )
+        origin = str(base_row.get("origin") or base_row.get("origin_url") or "").strip()
+        origin_host = (urllib.parse.urlparse(origin).hostname or "").strip().lower()
+        if not origin_host:
+            return self._fail(
+                rid,
+                f"archive object {art_sha} for source '{source_id}' is missing an allowlisted origin host (origin={origin!r})",
+            )
+        if not _host_on_allowlist(origin_host, self.trusted_source_hosts):
+            return self._fail(
+                rid,
+                f"archive object {art_sha} for source '{source_id}' has untrusted origin host '{origin_host}' not on allowlist",
+            )
 
         need_archive = bool(self.require_archive_rids & set(result_ids))
         need_live = bool(self.run_live_model and (self.require_archive_rids & set(result_ids)))
@@ -860,6 +914,20 @@ def check_pr_public_changes(
         has_head_manifest, head_manifest = _load_archive_objects_worktree(root)
     else:
         has_head_manifest, head_manifest = _load_archive_objects_git(root, head_ref)
+    base_allowlist_text = _load_git_file_text(root, base_ref, TRUSTED_SOURCE_HOSTS_REL)
+    if head_ref == "HEAD":
+        head_allowlist_path = root / TRUSTED_SOURCE_HOSTS_REL
+        head_allowlist_text = head_allowlist_path.read_text(encoding="utf-8") if head_allowlist_path.is_file() else None
+    else:
+        head_allowlist_text = _load_git_file_text(root, head_ref, TRUSTED_SOURCE_HOSTS_REL)
+    allowlist_changed = base_allowlist_text != head_allowlist_text
+    if base_allowlist_text is not None:
+        trusted_hosts = _parse_host_allowlist(base_allowlist_text)
+    elif head_allowlist_text is not None:
+        trusted_hosts = _parse_host_allowlist(head_allowlist_text)
+    else:
+        fallback_allowlist = KB_DIR.parent / TRUSTED_SOURCE_HOSTS_REL
+        trusted_hosts = _parse_host_allowlist(fallback_allowlist.read_text(encoding="utf-8")) if fallback_allowlist.is_file() else set()
 
     ctx = _VerdictContext(
         root=root,
@@ -875,6 +943,8 @@ def check_pr_public_changes(
         has_head_manifest=has_head_manifest,
         base_ref=base_ref,
         tracked_archive_cache=tracked_cache,
+        trusted_source_hosts=trusted_hosts,
+        allowlist_changed=allowlist_changed and bool(changed_promoted),
         require_archive_rids=changed_promoted if require_archive else set(),
         delegated_to_ci_job=delegated_to_ci_job,
         run_live_model=run_live_model,
@@ -907,6 +977,11 @@ def check_pr_public_changes(
             if rid in promoted_ids:
                 if tracked_cache:
                     ctx.result_reasons[rid] = f"tracked file(s) under data/archive/cache/ are forbidden: {', '.join(tracked_cache[:5])}"
+                    failed_promoted.append((rid, kind))
+                elif allowlist_changed and changed_promoted:
+                    ctx.result_reasons[rid] = (
+                        f"allowlist file '{TRUSTED_SOURCE_HOSTS_REL}' cannot be changed in a pull request that publishes promoted records"
+                    )
                     failed_promoted.append((rid, kind))
                 elif (src_err := _source_error_for_rid(rid)):
                     ctx.result_reasons[rid] = src_err

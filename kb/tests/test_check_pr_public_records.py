@@ -327,15 +327,28 @@ class CheckPrPublicRecordsTests(unittest.TestCase):
         shutil.copytree(store_src / "data/archive", repo / "data/archive")
         shutil.copytree(ROOT / "data/vocab", repo / "data/vocab")
         shutil.copytree(ROOT / "prompts", repo / "prompts")
+        allow_src = ROOT / check_pr_public_records.TRUSTED_SOURCE_HOSTS_REL
+        if allow_src.is_file():
+            (repo / check_pr_public_records.TRUSTED_SOURCE_HOSTS_REL).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(allow_src, repo / check_pr_public_records.TRUSTED_SOURCE_HOSTS_REL)
+
+        sources_list = [
+            json.loads(line)
+            for line in (store_src / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        for s in sources_list:
+            s["status"] = "source_checked"
+        for obj_file in (repo / "data/archive/objects").glob("*.jsonl"):
+            obj_rows = [json.loads(line) for line in obj_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+            for row in obj_rows:
+                row["origin"] = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC9999999/fullTextXML"
+            obj_file.write_text("".join(json.dumps(row) + "\n" for row in obj_rows), encoding="utf-8")
 
         _write_store(
             repo,
             {
-                "data/entities/sources.jsonl": [
-                    json.loads(line)
-                    for line in (store_src / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines()
-                    if line.strip()
-                ],
+                "data/entities/sources.jsonl": sources_list,
                 "data/entities/models.jsonl": [
                     json.loads(line)
                     for line in (store_src / "data/entities/models.jsonl").read_text(encoding="utf-8").splitlines()
@@ -351,7 +364,7 @@ class CheckPrPublicRecordsTests(unittest.TestCase):
         _git(repo, "init", "-q")
         _git(repo, "config", "user.name", "Test")
         _git(repo, "config", "user.email", "test@example.com")
-        _git(repo, "add", "data/archive/objects", "data/entities", "data/evidence", "data/vocab", "prompts")
+        _git(repo, "add", "data/archive/objects", "data/entities", "data/evidence", "data/vocab", "prompts", "kb/curation")
         _git(repo, "commit", "-q", "-m", "base promoted batch")
 
         def live_confirm_model(**kwargs):
@@ -813,6 +826,214 @@ class CheckPrPublicRecordsTests(unittest.TestCase):
             _write_store(repo_p, {"data/entities/models.jsonl": ms_p})
             rep_disp = check_pr_public_records.check_pr_public_changes(repo_p, "HEAD^0", "HEAD")
             self.assertGreater(len(rep_disp.failed_promoted), 0)
+
+    def test_source_trust_root_allowlist_and_base_source_checked(self) -> None:
+        allowlist_rel = "kb/curation/trusted_source_hosts.txt"
+        with tempfile.TemporaryDirectory() as tmp:
+            # A. Source with status != source_checked at base fails even with allowlisted origin.
+            st_a = self._setup_cleared_git_repo(Path(tmp) / "not_checked", commit_cleared=False)
+            repo_a = st_a["repo"]
+            srcs_a = [json.loads(l) for l in (repo_a / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            srcs_a[0]["status"] = "discovered"
+            _write_store(repo_a, {"data/entities/sources.jsonl": srcs_a})
+            obj_a = next((repo_a / "data/archive/objects").glob("*.jsonl"))
+            rows_a = [json.loads(l) for l in obj_a.read_text(encoding="utf-8").splitlines() if l.strip()]
+            rows_a[0]["origin"] = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC9999999/fullTextXML"
+            obj_a.write_text("".join(json.dumps(r) + "\n" for r in rows_a), encoding="utf-8")
+            _git(repo_a, "add", "data/entities/sources.jsonl", obj_a.relative_to(repo_a).as_posix())
+            _git(repo_a, "commit", "-q", "-m", "discovered source at base")
+            rep_a = check_pr_public_records.check_pr_public_changes(repo_a, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_a.failed_promoted), 0)
+            self.assertTrue(any("source_checked" in m for m in rep_a.failure_reasons.values()), rep_a.failure_reasons)
+
+            # B. Source is source_checked at base, but manifest origin host is raw.githubusercontent.com, which fails naming host.
+            srcs_a[0]["status"] = "source_checked"
+            _write_store(repo_a, {"data/entities/sources.jsonl": srcs_a})
+            rows_a[0]["origin"] = "https://raw.githubusercontent.com/someone/paper/main/paper.xml"
+            obj_a.write_text("".join(json.dumps(r) + "\n" for r in rows_a), encoding="utf-8")
+            _git(repo_a, "add", "data/entities/sources.jsonl", obj_a.relative_to(repo_a).as_posix())
+            _git(repo_a, "commit", "-q", "-m", "github origin at base")
+            rep_b = check_pr_public_records.check_pr_public_changes(repo_a, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_b.failed_promoted), 0)
+            self.assertTrue(any("raw.githubusercontent.com" in m for m in rep_b.failure_reasons.values()), rep_b.failure_reasons)
+
+            # C. Source is source_checked at base and manifest origin is allowlisted, so it passes unless PR edits allowlist.
+            rows_a[0]["origin"] = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC9999999/fullTextXML"
+            obj_a.write_text("".join(json.dumps(r) + "\n" for r in rows_a), encoding="utf-8")
+            _git(repo_a, "add", obj_a.relative_to(repo_a).as_posix())
+            _git(repo_a, "commit", "-q", "-m", "trusted origin at base")
+            # Re-verify head results against base after committing base changes.
+            rep_c = check_pr_public_records.check_pr_public_changes(repo_a, "HEAD^0", "HEAD")
+            self.assertEqual(rep_c.failed_promoted, [], rep_c.failure_reasons)
+
+            # D. Changing allowlist in same PR that publishes promoted records fails.
+            allow_file = repo_a / allowlist_rel
+            allow_file.parent.mkdir(parents=True, exist_ok=True)
+            prev_allow = allow_file.read_text(encoding="utf-8") if allow_file.is_file() else "doi.org\n"
+            allow_file.write_text(prev_allow + "raw.githubusercontent.com\n", encoding="utf-8")
+            rep_d = check_pr_public_records.check_pr_public_changes(repo_a, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_d.failed_promoted), 0)
+            self.assertTrue(any(allowlist_rel in m or "allowlist" in m.lower() for m in rep_d.failure_reasons.values()), rep_d.failure_reasons)
+
+            # E. Changing allowlist alone (no promoted records published) passes.
+            _git(repo_a, "checkout", "--", "data/evidence/results/fixture.jsonl")
+            rep_e = check_pr_public_records.check_pr_public_changes(repo_a, "HEAD^0", "HEAD")
+            self.assertEqual(rep_e.failed_promoted, [], rep_e.failure_reasons)
+
+    def test_parent_aliases_read_from_base_and_new_parent_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # A. Adding an alias on parent model in HEAD cannot ground a configuration.
+            st = self._setup_cleared_git_repo(Path(tmp) / "head_alias", commit_cleared=False)
+            repo = st["repo"]
+            mpath = repo / "data/entities/models.jsonl"
+            models = [json.loads(l) for l in mpath.read_text(encoding="utf-8").splitlines() if l.strip()]
+            for m in models:
+                if "synthdna" in m["name"].lower():
+                    m["name"] = "OtherBaseModel"
+                    m["attributes"].pop("aliases", None)
+            _write_store(repo, {"data/entities/models.jsonl": models})
+            _git(repo, "add", "data/entities/models.jsonl")
+            _git(repo, "commit", "-q", "-m", "parent without SynthDNA alias at base")
+
+            # In HEAD, PR adds SynthDNA as an alias on OtherBaseModel and updates verdicts.
+            for m in models:
+                if m["name"] == "OtherBaseModel":
+                    m["attributes"]["aliases"] = ["SynthDNA"]
+            _write_store(repo, {"data/entities/models.jsonl": models})
+            res_list = [json.loads(l) for l in (repo / "data/evidence/results/fixture.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            rec_map = {
+                r["id"]: r
+                for p in ("data/entities/sources.jsonl", "data/entities/models.jsonl", "data/entities/configurations.jsonl",
+                          "data/entities/protocols.jsonl", "data/entities/dataset-subsets.jsonl", "data/entities/evaluations.jsonl",
+                          "data/evidence/results/fixture.jsonl")
+                for l in (repo / p).read_text(encoding="utf-8").splitlines() if l.strip()
+                for r in [json.loads(l)]
+            }
+            src_rec = json.loads((repo / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines()[0])
+            for tbl_idx, tbl_lbl in ((0, "Table 1"), (1, "Table 2")):
+                tbl_res = [r for r in res_list if tbl_lbl in (r.get("attributes") or {}).get("source_locator", "")]
+                th = verify.compute_table_content_hash(
+                    verifier_version=verify.VERIFIER_VERSION,
+                    source_id=src_rec["id"],
+                    artifact_sha256=src_rec["attributes"]["artifact_sha256"],
+                    table_index=tbl_idx,
+                    results=tbl_res,
+                    records_by_id=rec_map,
+                )
+                det = verify.recheck_deterministic(
+                    root=repo,
+                    source_id=src_rec["id"],
+                    artifact_sha256=src_rec["attributes"]["artifact_sha256"],
+                    origin_url="",
+                    media_type="application/xml",
+                    table_index=tbl_idx,
+                    table_label=tbl_lbl,
+                    table_content_hash=th,
+                    results=tbl_res,
+                    records_by_id=rec_map,
+                )
+                v_doc = verdict_helpers.make_test_cleared_verdict_doc(
+                    root=repo,
+                    source_id=src_rec["id"],
+                    artifact_sha256=src_rec["attributes"]["artifact_sha256"],
+                    table_index=tbl_idx,
+                    table_label=tbl_lbl,
+                    results=tbl_res,
+                    records_by_id=rec_map,
+                    verdict_dir=repo / verify.VERDICT_STORE_REL,
+                    deterministic_digest=det["digest"],
+                )
+                for r in res_list:
+                    if tbl_lbl in (r.get("attributes") or {}).get("source_locator", ""):
+                        r["attributes"]["review"]["receipt"] = v_doc["summary"]["tables"][0]["verdict_file"]
+            _write_store(repo, {"data/evidence/results/fixture.jsonl": res_list})
+            rep_alias = check_pr_public_records.check_pr_public_changes(repo, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_alias.failed_promoted), 0)
+            self.assertTrue(any("not grounded" in m for m in rep_alias.failure_reasons.values()), rep_alias.failure_reasons)
+
+            # B. Brand-new parent model added in HEAD (not public at base) must fail grounding.
+            st2 = self._setup_cleared_git_repo(Path(tmp) / "new_parent", commit_cleared=False)
+            repo2 = st2["repo"]
+            mpath2 = repo2 / "data/entities/models.jsonl"
+            models2 = [json.loads(l) for l in mpath2.read_text(encoding="utf-8").splitlines() if l.strip()]
+            new_parent = {
+                "id": "model-new-in-pr",
+                "kind": "model",
+                "name": "SynthDNA",
+                "description": "New parent added in PR.",
+                "status": "source_checked",
+                "facets": {},
+                "source_ids": [models2[0]["source_ids"][0]],
+                "links": [],
+                "attributes": {},
+            }
+            remaining_models = [m for m in models2 if "synthdna" not in m["name"].lower()]
+            _write_store(repo2, {"data/entities/models.jsonl": remaining_models})
+            _git(repo2, "add", "data/entities/models.jsonl")
+            _git(repo2, "commit", "-q", "-m", "drop synthdna from base")
+            cpath2 = repo2 / "data/entities/configurations.jsonl"
+            cfgs2 = [json.loads(l) for l in cpath2.read_text(encoding="utf-8").splitlines() if l.strip()]
+            for c in cfgs2:
+                if "synthdna" in c["attributes"].get("reported_name", "").lower():
+                    c["links"] = [{"relation": "configuration_of", "target_id": "model-new-in-pr"}]
+            _write_store(repo2, {
+                "data/entities/models.jsonl": remaining_models + [new_parent],
+                "data/entities/configurations.jsonl": cfgs2,
+            })
+            res_list2 = [json.loads(l) for l in (repo2 / "data/evidence/results/fixture.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            rec_map2 = {
+                r["id"]: r
+                for p in ("data/entities/sources.jsonl", "data/entities/models.jsonl", "data/entities/configurations.jsonl",
+                          "data/entities/protocols.jsonl", "data/entities/dataset-subsets.jsonl", "data/entities/evaluations.jsonl",
+                          "data/evidence/results/fixture.jsonl")
+                for l in (repo2 / p).read_text(encoding="utf-8").splitlines() if l.strip()
+                for r in [json.loads(l)]
+            }
+            src_rec2 = json.loads((repo2 / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines()[0])
+            for tbl_idx, tbl_lbl in ((0, "Table 1"), (1, "Table 2")):
+                tbl_res2 = [r for r in res_list2 if tbl_lbl in (r.get("attributes") or {}).get("source_locator", "")]
+                th_b = verify.compute_table_content_hash(
+                    verifier_version=verify.VERIFIER_VERSION,
+                    source_id=src_rec2["id"],
+                    artifact_sha256=src_rec2["attributes"]["artifact_sha256"],
+                    table_index=tbl_idx,
+                    results=tbl_res2,
+                    records_by_id=rec_map2,
+                )
+                det_b = verify.recheck_deterministic(
+                    root=repo2,
+                    source_id=src_rec2["id"],
+                    artifact_sha256=src_rec2["attributes"]["artifact_sha256"],
+                    origin_url="",
+                    media_type="application/xml",
+                    table_index=tbl_idx,
+                    table_label=tbl_lbl,
+                    table_content_hash=th_b,
+                    results=tbl_res2,
+                    records_by_id=rec_map2,
+                )
+                v_new = verdict_helpers.make_test_cleared_verdict_doc(
+                    root=repo2,
+                    source_id=src_rec2["id"],
+                    artifact_sha256=src_rec2["attributes"]["artifact_sha256"],
+                    table_index=tbl_idx,
+                    table_label=tbl_lbl,
+                    results=tbl_res2,
+                    records_by_id=rec_map2,
+                    verdict_dir=repo2 / verify.VERDICT_STORE_REL,
+                    deterministic_digest=det_b["digest"],
+                )
+                for r in res_list2:
+                    if tbl_lbl in (r.get("attributes") or {}).get("source_locator", ""):
+                        r["attributes"]["review"]["receipt"] = v_new["summary"]["tables"][0]["verdict_file"]
+            _write_store(repo2, {"data/evidence/results/fixture.jsonl": res_list2})
+            rep_new_p = check_pr_public_records.check_pr_public_changes(repo2, "HEAD^0", "HEAD")
+            self.assertGreater(len(rep_new_p.failed_promoted), 0)
+            self.assertTrue(any("not grounded" in m for m in rep_new_p.failure_reasons.values()), rep_new_p.failure_reasons)
+
+    def test_ci_workflow_replies_refusal_checks_stderr(self) -> None:
+        wf = (ROOT / ".github/workflows/data.yml").read_text(encoding="utf-8")
+        self.assertIn("unrecognized arguments: --replies", wf, msg="Expected stderr assertion for --replies refusal in data.yml")
 
 
 if __name__ == "__main__":

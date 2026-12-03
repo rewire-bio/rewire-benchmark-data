@@ -1,0 +1,26 @@
+# Trusted source hosts for archive manifest origins of promoted tables (exact host or subdomain; excludes GitHub and general file hosts).
+# Includes doi.org, core scholarly archives (europepmc.org, ncbi.nlm.nih.gov, biorxiv.org, medrxiv.org, arxiv.org, zenodo.org, figshare.com), and publisher hosts already present for source_checked paper sources in the store.
+academic.oup.com
+aclanthology.org
+arxiv.org
+assets-eu.researchsquare.com
+biorxiv.org
+bmcgenomics.biomedcentral.com
+doi.org
+europepmc.org
+figshare.com
+genomebiology.biomedcentral.com
+harvest.aps.org
+journals.plos.org
+link.springer.com
+media.springernature.com
+medrxiv.org
+ncbi.nlm.nih.gov
+openreview.net
+pmc-oa-opendata.s3.amazonaws.com
+proceedings.mlr.press
+static-content.springer.com
+www.ebi.ac.uk
+www.nature.com
+www.pnas.org
+zenodo.org

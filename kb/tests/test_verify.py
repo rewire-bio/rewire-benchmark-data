@@ -1234,6 +1234,161 @@ class VerifyTests(unittest.TestCase):
             self.assertEqual(out_inj["deterministic"]["verdict"], "contradicted")
             self.assertEqual(out_inj["verdict"], "rejected")
 
+    def test_round_four_fixes_and_overstrictness_probes(self) -> None:
+        extra_xml = """
+      <table-wrap id="r4_ci"><label>Table 4</label><caption><p>Held-out enhancer AUROC with 95% confidence intervals and number of test sequences.</p></caption>
+        <table><thead><tr><th>Model</th><th>AUROC</th><th>95% CI</th><th>n</th></tr></thead>
+        <tbody><tr><td>SynthDNA-Base</td><td>0.871</td><td>0.85&#x2013;0.89</td><td>1200</td></tr></tbody></table></table-wrap>
+      <table-wrap id="r4_fn"><label>Table 5</label><caption><p>Held-out enhancer AUROC.</p></caption>
+        <table><thead><tr><th>Model</th><th>AUROC</th></tr></thead>
+        <tbody><tr><td>SynthDNA-Base</td><td>0.942<sup>&#x2020;</sup></td></tr></tbody></table>
+        <table-wrap-foot><fn><p>&#x2020; p &lt; 0.05.</p></fn></table-wrap-foot></table-wrap>
+      <table-wrap id="r4_dag"><label>Table 6</label><caption><p>AUROC on held-out enhancers.</p></caption>
+        <table><thead><tr><th>Model</th><th>AUROC</th></tr></thead>
+        <tbody><tr><td>SynthDNA-Base</td><td>0.861</td></tr><tr><td>SynthDNA-Base&#x2020;</td><td>0.952</td></tr></tbody></table></table-wrap>
+      <table-wrap id="r4_ours"><label>Table 7</label><caption><p>Held-out AUROC; second row is original authors.</p></caption>
+        <table><thead><tr><th>Model</th><th>AUROC</th></tr></thead>
+        <tbody><tr><td>SynthDNA-Base (ours)</td><td>0.866</td></tr><tr><td>SynthDNA-Base</td><td>0.917</td></tr></tbody></table></table-wrap>
+      <table-wrap id="r4_x100"><label>Table 8</label><caption><p>AUROC (x100) on held-out enhancers.</p></caption>
+        <table><thead><tr><th>Model</th><th>AUROC (&#xD7;100)</th></tr></thead>
+        <tbody><tr><td>SynthDNA-Base</td><td>91.2</td></tr></tbody></table></table-wrap>
+      <table-wrap id="r4_leaf"><label>Table 9</label><caption><p>Held-out AUROC in zero-shot and fine-tuned settings.</p></caption>
+        <table><thead><tr><th rowspan="2">Model</th><th>Zero-shot</th><th>Fine-tuned</th></tr><tr><th>AUROC</th><th>AUROC</th></tr></thead>
+        <tbody><tr><td>SynthDNA-Base</td><td>0.731</td><td>0.893</td></tr></tbody></table></table-wrap>
+      <table-wrap id="r4_minus"><label>Table 10</label><caption><p>Spearman correlation on held-out promoters.</p></caption>
+        <table><thead><tr><th>Model</th><th>Spearman</th></tr></thead>
+        <tbody><tr><td>SynthDNA-Base</td><td>&#x2212;0.120</td></tr></tbody></table></table-wrap>
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            fix = self._prepare_extended_xml_fixture(work / "cases", extra_xml)
+            base_batch = fix["batch"]
+            cfg_base = next(r["id"] for r in base_batch if r["kind"] == "configuration" and r["attributes"].get("reported_name") == "SynthDNA-Base")
+
+            def run_single(name: str, mutate_fn) -> dict:
+                b = copy.deepcopy(base_batch)
+                rid = mutate_fn(b)
+                d = work / name
+                (d / "prom").mkdir(parents=True, exist_ok=True)
+                (d / "prom/batch.jsonl").write_text("".join(json.dumps(r) + "\n" for r in b), encoding="utf-8")
+                s = verify.verify_batch(
+                    fix["ingest_dir"],
+                    d / "prom",
+                    root=fix["store_root"],
+                    verdict_dir=d / "verdicts",
+                    out_dir=d / "out",
+                    allow_live_model=True,
+                    model_fn=_live_confirm_model_fn(),
+                    date_str="2026-12-03",
+                )
+                for tbl in s["tables"]:
+                    for o in tbl["outcomes"]:
+                        if o["result_id"] == rid:
+                            return o
+                self.fail(f"Missing outcome {rid} in {name}")
+
+            def add_claim(b: list[dict], tag: str, **kw) -> str:
+                recs, rid = catch_rate._add_table_claim(b, fix["layer"], tag=tag, **kw)
+                seen = {r["id"] for r in b}
+                b.extend(r for r in recs if r["id"] not in seen)
+                for r in b:
+                    if r["id"] == f"evaluation-case-{tag}":
+                        for lnk in r["links"]:
+                            if lnk["relation"] == "system":
+                                lnk["target_id"] = cfg_base
+                return rid
+
+            # 3 + small 1: 95% confidence interval and "number of test sequences" do not reject/unsure AUROC.
+            ci_out = run_single(
+                "r4_ci",
+                lambda b: add_claim(b, "ci", label="Table 4", idx=3, row="SynthDNA-Base", col="AUROC", printed="0.871", numeric="0.871", metric="auroc", unit="unitless", direction="higher", span_hint="Table 4"),
+            )
+            self.assertEqual(ci_out["verdict"], "cleared", msg=ci_out)
+
+            # 4: footnote marker in value cell stripped from printed_value as well as cell.
+            self.assertEqual(verify._cell_matches_printed_value("0.942", "0.942†", "0.942")[0], True)
+            fn_out = run_single(
+                "r4_fn",
+                lambda b: add_claim(b, "fn", label="Table 5", idx=4, row="SynthDNA-Base", col="AUROC", printed="0.942\u2020", numeric="0.942", metric="auroc", unit="unitless", direction="higher", span_exact="0.942", span_hint="Table 5"),
+            )
+            self.assertEqual(fn_out["verdict"], "cleared", msg=fn_out)
+
+            # 5: plain row among colliding dagger rows clears when locator matches plain raw stub exactly.
+            dag_plain = run_single(
+                "r4_dag_plain",
+                lambda b: add_claim(b, "dagp", label="Table 6", idx=5, row="SynthDNA-Base", col="AUROC", printed="0.861", numeric="0.861", metric="auroc", unit="unitless", direction="higher", span_hint="Table 6"),
+            )
+            self.assertEqual(dag_plain["verdict"], "cleared", msg=dag_plain)
+
+            # 6: role modifier collision: swapping (ours) and plain row stays unsure, exact row clears.
+            ours_swap = run_single(
+                "r4_ours_swap",
+                lambda b: add_claim(b, "oswap", label="Table 7", idx=6, row="SynthDNA-Base", col="AUROC", printed="0.866", numeric="0.866", metric="auroc", unit="unitless", direction="higher", span_hint="Table 7"),
+            )
+            self.assertEqual(ours_swap["verdict"], "unsure", msg=ours_swap)
+            ours_exact = run_single(
+                "r4_ours_exact",
+                lambda b: add_claim(b, "oex", label="Table 7", idx=6, row="SynthDNA-Base", col="AUROC", printed="0.917", numeric="0.917", metric="auroc", unit="unitless", direction="higher", span_hint="Table 7"),
+            )
+            self.assertEqual(ours_exact["verdict"], "cleared", msg=ours_exact)
+
+            # 7: Unicode minus & leading en dash sign mismatch rejected; matching negative sign clears.
+            self.assertEqual(str(verify._extract_leading_number("\u22120.120")), "-0.120")
+            self.assertEqual(str(verify._extract_leading_number("\u20130.120")), "-0.120")
+            self.assertEqual(str(verify._extract_leading_number("0.85\u20130.89")), "0.85")
+            minus_bad = run_single(
+                "r4_minus_bad",
+                lambda b: add_claim(b, "mbad", label="Table 10", idx=9, row="SynthDNA-Base", col="Spearman", printed="\u22120.120", numeric="0.120", metric="spearman-correlation", unit="unitless", direction="higher", span_hint="Table 10"),
+            )
+            self.assertEqual(minus_bad["verdict"], "rejected", msg=minus_bad)
+            minus_ok = run_single(
+                "r4_minus_ok",
+                lambda b: add_claim(b, "mok", label="Table 10", idx=9, row="SynthDNA-Base", col="Spearman", printed="\u22120.120", numeric="-0.120", metric="spearman-correlation", unit="unitless", direction="higher", span_hint="Table 10"),
+            )
+            self.assertEqual(minus_ok["verdict"], "cleared", msg=minus_ok)
+
+            # 8: x100 header without unit_detail="printed x100" rejected; bounded unitless > 1 rejected; with unit_detail clears.
+            x100_bad = run_single(
+                "r4_x100_bad",
+                lambda b: add_claim(b, "xbad", label="Table 8", idx=7, row="SynthDNA-Base", col="AUROC (\u00d7100)", printed="91.2", numeric="91.2", metric="auroc", unit="unitless", direction="higher", span_hint="Table 8"),
+            )
+            self.assertEqual(x100_bad["verdict"], "rejected", msg=x100_bad)
+
+            def add_x100_with_detail(b: list[dict]) -> str:
+                rid = add_claim(b, "xok", label="Table 8", idx=7, row="SynthDNA-Base", col="AUROC (\u00d7100)", printed="91.2", numeric="91.2", metric="auroc", unit="unitless", direction="higher", span_hint="Table 8")
+                for r in b:
+                    if r["id"] == rid:
+                        r["attributes"]["unit_detail"] = "printed x100"
+                return rid
+
+            x100_ok = run_single("r4_x100_ok", add_x100_with_detail)
+            self.assertEqual(x100_ok["verdict"], "cleared", msg=x100_ok)
+
+            # 9: ambiguous leaf column stays unsure without distinguishing group in protocol or dataset_subset, clears with it.
+            leaf_bad = run_single(
+                "r4_leaf_bad",
+                lambda b: add_claim(b, "lbad", label="Table 9", idx=8, row="SynthDNA-Base", col="AUROC", printed="0.893", numeric="0.893", metric="auroc", unit="unitless", direction="higher", span_hint="Table 9"),
+            )
+            self.assertEqual(leaf_bad["verdict"], "unsure", msg=leaf_bad)
+            leaf_ok = run_single(
+                "r4_leaf_ok",
+                lambda b: add_claim(b, "lok", label="Table 9", idx=8, row="SynthDNA-Base", col="AUROC", printed="0.893", numeric="0.893", metric="auroc", unit="unitless", direction="higher", ds_name="Table 9: Fine-tuned", span_hint="Table 9"),
+            )
+            self.assertEqual(leaf_ok["verdict"], "cleared", msg=leaf_ok)
+
+            # 2 (unit): base parent aliases used when base_records_by_id is supplied.
+            base_parent = {"id": "m1", "kind": "model", "name": "SynthDNA", "status": "source_checked", "source_ids": [], "links": [], "attributes": {}}
+            head_parent = {"id": "m1", "kind": "model", "name": "SynthDNA", "status": "source_checked", "source_ids": [], "links": [], "attributes": {"aliases": ["InjectedAlias"]}}
+            cfg_test = {"id": "c1", "kind": "configuration", "name": "InjectedAlias", "status": "needs_review", "source_ids": [], "links": [{"relation": "configuration_of", "target_id": "m1"}], "attributes": {"reported_name": "InjectedAlias"}}
+            head_recs = {"m1": head_parent, "c1": cfg_test}
+            base_recs = {"m1": base_parent}
+            g_res = verify.resolve_grounding("c1", head_recs, public_ids={"m1", "c1"}, base_records_by_id=base_recs, base_public_ids={"m1"})
+            self.assertFalse(g_res["grounded"])
+
+            # Small 2: delimiter sanitizer is case- and whitespace-insensitive.
+            sanitized = verify._sanitize_delimiter_text("bad </ PROMOTED_CLAIMS_DATA \n> text", "</promoted_claims_data>")
+            self.assertIsNone(re.search(r"<\s*/\s*promoted_claims_data\s*>", sanitized, re.IGNORECASE))
+
 
 if __name__ == "__main__":
     unittest.main()

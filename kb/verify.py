@@ -126,6 +126,7 @@ class VocabRules:
     metric_default_direction: dict[str, str]
     unit_keys: set[str]
     unit_aliases: dict[str, str]
+    bounded_unit_interval_metrics: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -245,6 +246,7 @@ def load_vocab_rules(root: Path) -> VocabRules:
             return
         metric_aliases.setdefault(key, set()).add(concept)
 
+    bounded_unit_interval_metrics: set[str] = set()
     for key, body in _load_ttl_blocks(vocab_dir / "metric.ttl"):
         add_alias(key.replace("-", " "), key)
         add_alias(key, key)
@@ -253,6 +255,59 @@ def load_vocab_rules(root: Path) -> VocabRules:
         dir_m = re.search(r"rb:defaultDirection\s+<[^>]*/direction/([A-Za-z0-9_-]+)>", body)
         if dir_m:
             metric_dir[key] = dir_m.group(1)
+        bounds_m = re.search(r"rb:(?:bounds|range)\s+\"([^\"]+)\"", body)
+        if bounds_m and bounds_m.group(1).strip() in {"[0, 1]", "[0,1]", "[-1, 1]", "[-1,1]"}:
+            bounded_unit_interval_metrics.add(key)
+
+    if not bounded_unit_interval_metrics:
+        bounded_unit_interval_metrics = {
+            "auroc",
+            "auroc-difference",
+            "auprc",
+            "accuracy",
+            "balanced-accuracy",
+            "top-1-accuracy",
+            "top-5-accuracy",
+            "top-10-accuracy",
+            "top-20-accuracy",
+            "top-30-accuracy",
+            "top-40-accuracy",
+            "top-50-accuracy",
+            "top-100-accuracy",
+            "top-200-accuracy",
+            "paired-accuracy",
+            "partial-label-accuracy",
+            "splice-top-k-accuracy",
+            "amber-accuracy-bp",
+            "amber-accuracy-seq",
+            "scmbench-integration-accuracy",
+            "f1-score",
+            "macro-f1",
+            "weighted-f1",
+            "micro-f1",
+            "median-f1",
+            "f1-max",
+            "f-beta-score",
+            "amber-f1-bp",
+            "amber-f1-seq",
+            "scib-isolated-label-f1",
+            "matthews-correlation-coefficient",
+            "macro-mcc",
+            "correlation",
+            "pearson-correlation",
+            "pearson-delta",
+            "pearson-r-squared",
+            "spearman-correlation",
+            "absolute-spearman-correlation",
+            "spearman-correlation-difference",
+            "kendall-tau",
+            "stratum-adjusted-correlation-coefficient",
+            "concordance-index",
+            "ndcg",
+            "ndcg-at-10-percent",
+            "adjusted-ndcg-at-100",
+            "tm-score",
+        }
 
     extra_metric_aliases = {
         "auroc": ["roc-auc", "roc auc", "auc-roc", "auc roc", "auroc", "roc", "area under roc", "area under the receiver operating characteristic curve"],
@@ -314,6 +369,7 @@ def load_vocab_rules(root: Path) -> VocabRules:
         metric_default_direction=metric_dir,
         unit_keys=unit_keys,
         unit_aliases=unit_aliases,
+        bounded_unit_interval_metrics=bounded_unit_interval_metrics,
     )
 
 
@@ -1632,20 +1688,34 @@ def _collect_parent_aliases(
                 return False
         return True
 
-    collect_from_record(parent_rec)
     parent_id = parent_rec.get("id")
+    if base_records_by_id is not None:
+        base_parent = base_records_by_id.get(parent_id) if parent_id else None
+        if base_parent is None:
+            return aliases
+        collect_from_record(base_parent)
+        link_parent = base_parent
+        alias_pool = base_records_by_id
+    else:
+        collect_from_record(parent_rec)
+        link_parent = parent_rec
+        alias_pool = records_by_id
+
     if parent_id:
-        for link in parent_rec.get("links") or []:
+        for link in link_parent.get("links") or []:
             if link.get("relation") == "alias_of":
-                target = records_by_id.get(link.get("target_id") or "")
-                if _alias_record_eligible(target):
-                    collect_from_record(target)
-        for rec in records_by_id.values():
+                tid = link.get("target_id") or ""
+                if _alias_record_eligible(records_by_id.get(tid)):
+                    target = alias_pool.get(tid)
+                    if target is not None:
+                        collect_from_record(target)
+        for rec in alias_pool.values():
+            rid = str(rec.get("id") or "")
             if any(
                 lnk.get("relation") == "alias_of" and lnk.get("target_id") == parent_id
                 for lnk in (rec.get("links") or [])
             ):
-                if _alias_record_eligible(rec):
+                if _alias_record_eligible(records_by_id.get(rid)):
                     collect_from_record(rec)
     return aliases
 
@@ -1909,6 +1979,23 @@ def resolve_grounding(
                 "conflict": False,
                 "parent_model": None,
             }
+        if base_public_ids is not None and rid_p not in base_public_ids:
+            return {
+                "grounded": False,
+                "reason": f"configuration is not grounded: parent '{rid_p}' was not public at base",
+                "conflict": False,
+                "parent_model": None,
+            }
+        base_root = base_records_by_id.get(rid_p) if base_records_by_id is not None else sys_rec
+        if base_records_by_id is not None and (
+            not base_root or base_root.get("status") not in PUBLIC_ENTITY_STATUSES
+        ):
+            return {
+                "grounded": False,
+                "reason": f"configuration is not grounded: parent '{rid_p}' was not public at base",
+                "conflict": False,
+                "parent_model": None,
+            }
         aliases = _collect_parent_aliases(
             sys_rec,
             records_by_id,
@@ -1920,7 +2007,7 @@ def resolve_grounding(
             "grounded": True,
             "reason": "",
             "conflict": False,
-            "parent_model": {"id": sys_rec.get("id"), "kind": kind, "name": sys_rec.get("name"), "aliases": aliases},
+            "parent_model": {"id": sys_rec.get("id"), "kind": kind, "name": (base_root or sys_rec).get("name"), "aliases": aliases},
         }
     if kind != "configuration":
         return {"grounded": False, "reason": "configuration is not grounded", "conflict": False, "parent_model": None}
@@ -1936,6 +2023,23 @@ def resolve_grounding(
             "conflict": False,
             "parent_model": None,
         }
+    if base_public_ids is not None and rid_p not in base_public_ids:
+        return {
+            "grounded": False,
+            "reason": f"configuration is not grounded: parent '{rid_p}' was not public at base",
+            "conflict": False,
+            "parent_model": None,
+        }
+    base_root = base_records_by_id.get(rid_p) if base_records_by_id is not None else root_parent
+    if base_records_by_id is not None and (
+        not base_root or base_root.get("status") not in PUBLIC_ENTITY_STATUSES
+    ):
+        return {
+            "grounded": False,
+            "reason": f"configuration is not grounded: parent '{rid_p}' was not public at base",
+            "conflict": False,
+            "parent_model": None,
+        }
 
     aliases = _collect_parent_aliases(
         root_parent,
@@ -1944,16 +2048,17 @@ def resolve_grounding(
         base_records_by_id=base_records_by_id,
         base_public_ids=base_public_ids,
     )
+    parent_src = base_root or root_parent
     parent_info = {
         "id": root_parent.get("id"),
         "kind": root_parent.get("kind"),
-        "name": root_parent.get("name"),
+        "name": parent_src.get("name"),
         "aliases": aliases,
     }
     sys_attrs = sys_rec.get("attributes") or {}
     reported = str(sys_attrs.get("reported_name") or sys_rec.get("name") or "").strip()
     if not _reported_name_matches_parent(reported, aliases):
-        pname = str(root_parent.get("name") or root_parent.get("id") or "")
+        pname = str(parent_src.get("name") or root_parent.get("id") or "")
         return {
             "grounded": False,
             "reason": f"configuration is not grounded: reported name '{reported}' does not match parent model '{pname}'",
@@ -1996,7 +2101,9 @@ def _parse_locator_selectors(locator: str) -> tuple[str, str, str]:
 
 
 def _extract_leading_number(text: str) -> Decimal | None:
-    cleaned = (text or "").replace(",", "").replace("±", " +/- ").strip()
+    cleaned = (text or "").replace(",", "").replace("±", " +/- ").replace("\u2212", "-").strip()
+    cleaned = re.sub(r"^\s*\u2013\s*", "-", cleaned)
+    cleaned = re.sub(r"^-\s+", "-", cleaned)
     m = SPLIT_NUM_RE.search(cleaned)
     if not m:
         return None
@@ -2012,15 +2119,19 @@ def _cell_matches_printed_value(cell_text: str, printed_value: str, numeric_valu
     if not printed_norm:
         return False, "claimed printed_value is empty"
 
-    cell_no_fn = SUP_TAG_SUFFIX_RE.sub(r"\1", cell_norm).strip()
-    if cell_norm == printed_norm or cell_no_fn == printed_norm:
+    cell_no_fn = FOOTNOTE_TAIL_RE.sub(r"\1", cell_norm).strip()
+    printed_no_fn = FOOTNOTE_TAIL_RE.sub(r"\1", printed_norm).strip()
+    if not printed_no_fn:
+        return False, f"claimed printed_value '{printed_norm}' has no value"
+
+    if cell_norm == printed_norm or cell_no_fn == printed_no_fn:
         pass
     else:
         cell_compact = re.sub(r"\s+", "", cell_no_fn)
-        printed_compact = re.sub(r"\s+", "", printed_norm)
+        printed_compact = re.sub(r"\s+", "", printed_no_fn)
         if cell_compact != printed_compact:
             cell_num = _extract_leading_number(cell_no_fn)
-            printed_num = _extract_leading_number(printed_norm)
+            printed_num = _extract_leading_number(printed_no_fn)
             if cell_num is None or printed_num is None or cell_num != printed_num:
                 return False, f"value mismatch: table cell prints '{cell_norm}', record claims '{printed_norm}'"
             return False, f"printed_value mismatch: table cell prints '{cell_norm}', record claims '{printed_norm}'"
@@ -2031,11 +2142,13 @@ def _cell_matches_printed_value(cell_text: str, printed_value: str, numeric_valu
         except InvalidOperation:
             return False, f"invalid numeric_value '{numeric_value}'"
         cell_num = _extract_leading_number(cell_no_fn)
-        printed_num = _extract_leading_number(printed_norm)
+        printed_num = _extract_leading_number(printed_no_fn)
         if printed_num is None or printed_num != claimed_dec:
             return False, f"numeric_value mismatch: printed_value '{printed_norm}' disagrees with numeric_value '{numeric_value}'"
         if cell_num is None or cell_num != claimed_dec:
             return False, f"numeric_value mismatch: cell '{cell_norm}' disagrees with numeric_value '{numeric_value}'"
+        if (printed_num < 0 and claimed_dec >= 0) or (printed_num > 0 and claimed_dec <= 0):
+            return False, f"numeric_value sign mismatch: printed_value '{printed_norm}' disagrees with numeric_value '{numeric_value}'"
     return True, ""
 
 
@@ -2059,7 +2172,14 @@ def _resolve_metrics_in_text(text: str, vocab: VocabRules) -> set[str]:
     return matched
 
 
+_CONFIDENCE_PERCENT_RE = re.compile(
+    r"\b\d+(?:\.\d+)?\s*%\s*(?:c\.?\s*i\.?s?|confidence(?:\s+intervals?)?|credible(?:\s+intervals?)?)(?!\w)"
+    r"|\b(?:c\.?\s*i\.?|confidence(?:\s+intervals?)?|credible(?:\s+intervals?)?)\s*\(\s*\d+(?:\.\d+)?\s*%\s*\)",
+    re.IGNORECASE,
+)
 _PERCENT_WORD_RE = re.compile(r"\bpercent(?:age|ages)?\b|%", re.IGNORECASE)
+_X100_RE = re.compile(r"(?:^|[^a-z0-9])[\u00d7x]\s*100(?![a-z0-9])", re.IGNORECASE)
+_ROLE_MODIFIER_RE = re.compile(r"\s*\((?:ours|our model|proposed|baseline|reference)\)\s*", re.IGNORECASE)
 _STOPWORDS = {
     "about", "above", "across", "after", "among", "between", "column", "columns",
     "data", "dataset", "evaluated", "evaluation", "evaluations", "from", "held",
@@ -2076,6 +2196,15 @@ def _content_tokens(text: str) -> set[str]:
     return {t for t in tokens if t not in _STOPWORDS and not t.isdigit()}
 
 
+def _strip_confidence_percents(text: str) -> str:
+    return _CONFIDENCE_PERCENT_RE.sub(" ", text or "")
+
+
+def _has_percent_or_x100(text: str) -> bool:
+    cleaned = _strip_confidence_percents(text)
+    return bool(_PERCENT_WORD_RE.search(cleaned) or _X100_RE.search(cleaned))
+
+
 def _percent_applies_to_claim(
     cell_text: str,
     header_parts: list[str],
@@ -2087,25 +2216,18 @@ def _percent_applies_to_claim(
     table_metrics: set[str],
     vocab: VocabRules,
 ) -> bool:
-    local = " ".join([cell_text, row_label, " ".join(header_parts), " ".join(section_parts)])
-    if _PERCENT_WORD_RE.search(local):
+    if _has_percent_or_x100(cell_text):
         return True
-    for note_text in [caption] + list(footnotes):
-        if not _PERCENT_WORD_RE.search(note_text or ""):
-            continue
-        clauses = re.split(r"[.;\n]+", note_text)
-        any_clause_checked = False
-        for clause in clauses:
-            if not _PERCENT_WORD_RE.search(clause):
+    if _has_percent_or_x100(" ".join(header_parts)):
+        return True
+    cap_clean = _strip_confidence_percents(caption or "")
+    if _PERCENT_WORD_RE.search(cap_clean) or _X100_RE.search(cap_clean):
+        for clause in re.split(r"(?<!\d)\.(?!\d)|[;\n]+", cap_clean):
+            if not (_PERCENT_WORD_RE.search(clause) or _X100_RE.search(clause)):
                 continue
-            any_clause_checked = True
             clause_metrics = _resolve_metrics_in_text(clause, vocab)
-            if not clause_metrics or claim_metric in clause_metrics:
+            if claim_metric and claim_metric in clause_metrics:
                 return True
-            if not (clause_metrics & table_metrics):
-                return True
-        if not any_clause_checked:
-            return True
     return False
 
 
@@ -2123,9 +2245,9 @@ def _detect_unit_hint(
     if _percent_applies_to_claim(cell_text, header_parts, row_label, section_parts, caption, footnotes, metric, table_metrics, vocab):
         return "percent"
 
-    cell_norm = _norm_ws(cell_text)
-    header_joined = " ".join(header_parts)
-    notes_joined = " ".join([caption] + list(footnotes))
+    cell_norm = _norm_ws(_strip_confidence_percents(cell_text))
+    header_joined = _strip_confidence_percents(" ".join(header_parts))
+    notes_joined = _strip_confidence_percents(" ".join([caption] + list(footnotes)))
     combined_local = f"{header_joined} {row_label} {cell_norm}"
 
     paren_tokens = re.findall(r"\(([^)]+)\)", combined_local + " " + notes_joined)
@@ -2174,11 +2296,29 @@ def _extract_caption_omission_split_buckets(caption: str) -> set[str]:
     cleaned = _strip_caption_crossrefs(caption)
     buckets = _extract_split_buckets(cleaned)
     if "held_out" in buckets and not re.search(
-        r"\b(?:held[\s-]?out|hold[\s-]?out|holdout)\s+(?:sets?|splits?|cohorts?|partitions?)\b",
+        r"\b(?:held[\s-]?out|hold[\s-]?out|holdout)\s+(?:sets?|splits?|cohorts?|partitions?|tests?)\b",
         cleaned,
         re.IGNORECASE,
     ):
         buckets.discard("held_out")
+    if "test" in buckets and not re.search(
+        r"\b(?:(?:held[\s-]?out|hold[\s-]?out|holdout|independent|external)\s+test(?:\s+(?:sets?|splits?|cohorts?|partitions?))?|test(?:ing)?\s+(?:sets?|splits?|cohorts?|partitions?))\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        buckets.discard("test")
+    if "validation" in buckets and not re.search(
+        r"\b(?:valid(?:ation)?|val|dev(?:elopment)?)\s+(?:sets?|splits?|cohorts?|partitions?)\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        buckets.discard("validation")
+    if "train" in buckets and not re.search(
+        r"\btrain(?:ing)?\s+(?:sets?|splits?|cohorts?|partitions?)\b",
+        cleaned,
+        re.IGNORECASE,
+    ):
+        buckets.discard("train")
     return buckets
 
 
@@ -2198,9 +2338,16 @@ def _extract_stub_footnote_marker(raw_stub: str, clean_stub: str = "") -> str:
     return ""
 
 
-def _footnote_colliding_row_groups(table: ParsedTable) -> dict[int, tuple[str, str]]:
-    """Map row index to (norm_label, row_marker) for rows whose labels collide after stripping footnote symbols."""
-    groups: dict[str, list[tuple[int, str, str]]] = {}
+def _extract_stub_role_modifier(raw_stub: str) -> str:
+    matches = _ROLE_MODIFIER_RE.findall(_norm_ws(raw_stub))
+    if not matches:
+        return ""
+    return _norm_ws(matches[-1]).lower().strip("() ")
+
+
+def _footnote_colliding_row_groups(table: ParsedTable) -> dict[int, tuple[str, str, str, list[tuple[int, str, str, str]]]]:
+    """Map row index to (norm_label, row_marker, row_role, members) for rows colliding after footnote/role stripping."""
+    groups: dict[str, list[tuple[int, str, str, str]]] = {}
     for r_idx, row in enumerate(table.rows):
         if not row:
             continue
@@ -2210,17 +2357,18 @@ def _footnote_colliding_row_groups(table: ParsedTable) -> dict[int, tuple[str, s
         if not norm_lbl:
             continue
         marker = _extract_stub_footnote_marker(raw_stub, clean_stub)
-        groups.setdefault(norm_lbl, []).append((r_idx, raw_stub, marker))
+        role = _extract_stub_role_modifier(raw_stub)
+        groups.setdefault(norm_lbl, []).append((r_idx, raw_stub, marker, role))
 
-    colliding: dict[int, tuple[str, str]] = {}
+    colliding: dict[int, tuple[str, str, str, list[tuple[int, str, str, str]]]] = {}
     for norm_lbl, members in groups.items():
         if len(members) < 2:
             continue
-        distinct_raw = {raw for _, raw, _ in members}
-        has_marker = any(marker for _, _, marker in members)
-        if has_marker and len(distinct_raw) >= 2:
-            for r_idx, _, marker in members:
-                colliding[r_idx] = (norm_lbl, marker)
+        distinct_raw = {raw for _, raw, _, _ in members}
+        has_marker_or_role = any(marker or role for _, _, marker, role in members)
+        if has_marker_or_role and len(distinct_raw) >= 2:
+            for r_idx, _, marker, role in members:
+                colliding[r_idx] = (norm_lbl, marker, role, members)
     return colliding
 
 
@@ -2288,9 +2436,9 @@ def _collect_known_system_keys(
     return keys
 
 
-def _match_header_path(col_headers: list[list[str]], col_selector: str) -> list[int]:
+def _match_header_path_with_kind(col_headers: list[list[str]], col_selector: str) -> tuple[list[int], bool]:
     if not col_selector:
-        return []
+        return [], False
     target = _norm_key(col_selector)
     exact_matches: list[int] = []
     leaf_matches: list[int] = []
@@ -2301,7 +2449,46 @@ def _match_header_path(col_headers: list[list[str]], col_selector: str) -> list[
             exact_matches.append(idx)
         elif leaf == target or any(_norm_key(p) == target for p in path_parts):
             leaf_matches.append(idx)
-    return exact_matches or leaf_matches
+    if exact_matches:
+        return exact_matches, False
+    return leaf_matches, len(leaf_matches) > 1
+
+
+def _match_header_path(col_headers: list[list[str]], col_selector: str) -> list[int]:
+    hits, _ = _match_header_path_with_kind(col_headers, col_selector)
+    return hits
+
+
+def _group_named_in_record(distinguishing: list[str], competing: list[str], claim: ClaimSpec) -> bool:
+    def _names_seg(text: str, seg: str) -> bool:
+        t_key = _norm_key(text)
+        s_key = _norm_key(seg)
+        if not t_key or not s_key:
+            return False
+        t_pad = f" {t_key} "
+        if f" {s_key} " in t_pad or f" {s_key.replace('-', ' ')} " in t_pad.replace("-", " "):
+            return True
+        s_toks = _content_tokens(seg)
+        return bool(s_toks and s_toks <= _content_tokens(text))
+
+    cond_segs: list[str] = []
+    for part in (claim.protocol_text or "").split(";"):
+        p_str = part.strip()
+        if re.match(r"^(?:Condition|Regime|Setting|Subset)\s*:", p_str, re.IGNORECASE):
+            cond_segs.append(p_str)
+    candidates = [
+        " ".join([claim.dataset_subset_name, claim.dataset_subset_locator]),
+        " ".join(cond_segs),
+        claim.protocol_name,
+        claim.protocol_text,
+        claim.protocol_locator,
+    ]
+    for cand in candidates:
+        if not cand.strip():
+            continue
+        if all(_names_seg(cand, d) for d in distinguishing) and not any(_names_seg(cand, c) for c in competing):
+            return True
+    return False
 
 
 def _match_rows(rows: list[list[str]], row_selector: str, table: ParsedTable | None = None) -> list[int]:
@@ -2526,7 +2713,7 @@ def run_deterministic_claim_check(
     col_sel = loc_col or (" / ".join(claim.column_header) if claim.column_header else "")
 
     row_hits = _match_rows(table.rows, row_sel, table)
-    col_hits = _match_header_path(table.column_headers, col_sel)
+    col_hits, leaf_ambiguous = _match_header_path_with_kind(table.column_headers, col_sel)
 
     if not row_hits:
         contradictions.append(f"row attachment mismatch: row '{row_sel}' not present in parsed {table.label}")
@@ -2584,14 +2771,53 @@ def run_deterministic_claim_check(
         row_section = table.row_sections[matched_row_idx] if matched_row_idx < len(table.row_sections) else []
         row_sublabels = _row_sublabels(table, matched_row_idx, matched_col_idx)
 
-        # Colliding footnote row labels: unsure unless record reported_name carries the row's marker.
+        # Colliding footnote/role row labels: accept when exact raw stub equals locator row or marker/role matches.
         colliding_groups = _footnote_colliding_row_groups(table)
         if matched_row_idx in colliding_groups:
-            _, row_marker = colliding_groups[matched_row_idx]
+            _, row_marker, row_role, group_members = colliding_groups[matched_row_idx]
+            loc_raw = _norm_ws(row_sel)
+            exact_raw_hits = [
+                r_i for r_i, member_raw, _, _ in group_members
+                if member_raw == loc_raw
+            ]
             rep_marker = _extract_stub_footnote_marker(claim.reported_system)
-            if not row_marker or rep_marker != row_marker:
+            rep_role = _extract_stub_role_modifier(claim.reported_system)
+            exact_row_ok = (
+                len(exact_raw_hits) == 1
+                and exact_raw_hits[0] == matched_row_idx
+                and (not rep_marker or rep_marker == row_marker)
+                and (not rep_role or rep_role == row_role)
+            )
+            marker_role_ok = (
+                (bool(row_marker) and rep_marker == row_marker and rep_role == row_role)
+                or (bool(row_role) and rep_role == row_role and rep_marker == row_marker)
+            )
+            if not exact_row_ok and not marker_role_ok:
                 unsures.append(
-                    f"ambiguous row label '{raw_row_stub}' collides after footnote stripping; record reported_name '{claim.reported_system}' lacks distinguishing marker '{row_marker}'"
+                    f"ambiguous row label '{raw_row_stub}' collides after normalization; record reported_name '{claim.reported_system}' lacks distinguishing marker or role"
+                )
+
+        if leaf_ambiguous:
+            other_seg_sets = [
+                {_norm_key(s) for s in table.column_headers[c_i] if _norm_key(s)}
+                for c_i in col_hits
+                if c_i != matched_col_idx and c_i < len(table.column_headers)
+            ]
+            matched_keys = {_norm_key(mp) for mp in table_col_path if _norm_key(mp)}
+            distinguishing = [
+                s for s in table_col_path
+                if _norm_key(s) and any(_norm_key(s) not in os_set for os_set in other_seg_sets)
+            ]
+            competing = [
+                s
+                for c_i in col_hits
+                if c_i != matched_col_idx and c_i < len(table.column_headers)
+                for s in table.column_headers[c_i]
+                if _norm_key(s) and _norm_key(s) not in matched_keys
+            ]
+            if not distinguishing or not _group_named_in_record(distinguishing, competing, claim):
+                unsures.append(
+                    f"ambiguous column leaf '{col_sel}' matches multiple header paths ({table_col_path}); protocol and dataset_subset do not name distinguishing group"
                 )
 
         # Span offsets and layer sha256 check (never substring matching alone).
@@ -2778,8 +3004,9 @@ def run_deterministic_claim_check(
         no_percent_metrics = unitless_only_metrics | {"auprc", "auprc-ratio", "auprc-relative-difference"}
         dimensionless_error_metrics = {"root-mean-squared-error", "mean-absolute-error", "mean-squared-error"}
 
+        detail_is_x100 = bool(re.search(r"(?:printed\s*)?[\u00d7x]\s*100\b", claim.unit_detail or "", re.IGNORECASE))
         if unit_hint and unit_hint != claim.unit:
-            if not (unit_hint == "percent" and claim.unit == "unitless" and claim.unit_detail == "printed x100"):
+            if not (unit_hint == "percent" and claim.unit == "unitless" and detail_is_x100):
                 contradictions.append(
                     f"unit mismatch: source cell/header/caption/footnote indicates '{unit_hint}', record claims '{claim.unit}'"
                 )
@@ -2807,6 +3034,13 @@ def run_deterministic_claim_check(
                     unsures.append(f"unit 'unitless' unconfirmed from source for '{claim.metric}'")
             elif unit_hint != claim.unit:
                 unsures.append(f"unit '{claim.unit}' unconfirmed: source table lacks unit marker")
+
+        if claim.unit == "unitless" and not detail_is_x100 and claim.metric in vocab.bounded_unit_interval_metrics:
+            num_dec = _extract_leading_number(claim.numeric_value or cell_text)
+            if num_dec is not None and abs(num_dec) > Decimal(1):
+                contradictions.append(
+                    f"unit mismatch: unitless metric '{claim.metric}' has |value| > 1 ('{num_dec}') without 'printed x100' unit_detail"
+                )
 
         # Split check: confirmed ONLY from cell header, body section, or spanned sub-row path (or explicit caption split when omitted).
         claimed_split = (claim.split or "").strip()
@@ -2973,7 +3207,9 @@ def call_anthropic_verifier(
 
 
 def _sanitize_delimiter_text(text: str, end_tag: str) -> str:
-    return text.replace(end_tag, end_tag.replace("</", "<\\/"))
+    tag_name = end_tag.strip().lstrip("<").lstrip("/").rstrip(">").strip()
+    pattern = re.compile(rf"<\s*/\s*{re.escape(tag_name)}\s*>", re.IGNORECASE)
+    return pattern.sub(lambda m: m.group(0).replace("/", "\\/", 1), text)
 
 
 def _render_model_user_message(table: ParsedTable, claims: list[ClaimSpec]) -> str:
