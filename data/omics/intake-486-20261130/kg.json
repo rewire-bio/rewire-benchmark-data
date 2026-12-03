@@ -1,0 +1,188 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "statements": 2853068,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "5c91336cefbab14710530a9f2afe33c8211e97afc73ca1f1ffc8c19896f367c2",
+  "links": [
+    {
+      "from": "intake-486-20261130-benchmark-deepen-a-depth-sensitive-protein-engineering-benchmark",
+      "relation": "uses_data",
+      "to": "intake-486-20261130-dataset-deepen",
+      "to_name": "DeePEn",
+      "in": "batch",
+      "locator": "https://github.com/RSchmirler/DeePEn README: splits also available as a Hugging Face dataset; https://huggingface.co/datasets/RobSchmi/DeePEn card (Repository and Dataset Summary) state the link"
+    }
+  ],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "manifest_sha256": "5e78fdf6e48f1c2831abc9333a0172c0b31f853d73604f18df9518910d412d2c",
+    "batch_sha256": "5c91336cefbab14710530a9f2afe33c8211e97afc73ca1f1ffc8c19896f367c2",
+    "added": [
+      {
+        "id": "intake-486-20261130-benchmark-deepen-a-depth-sensitive-protein-engineering-benchmark",
+        "kind": "benchmark",
+        "label": "DeePEn - A Depth sensitive Protein Engineering benchmark",
+        "links": [
+          {
+            "relation": "uses_data",
+            "target_id": "intake-486-20261130-dataset-deepen"
+          }
+        ],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-protein-20261011-deepprotein-benchmark-deepprotein",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "DeepProtein benchmark",
+            "match": "search"
+          },
+          {
+            "id": "discovery-benchmark-genomic-benchmarks",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "Genomic Benchmarks",
+            "match": "search"
+          },
+          {
+            "id": "discovery-benchmark-hest-benchmark",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "HEST-Benchmark",
+            "match": "search"
+          },
+          {
+            "id": "intake-486-20261130-dataset-deepen",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "DeePEn",
+            "match": "near name"
+          },
+          {
+            "id": "intake-486-20261130-source-github-rschmirler-deepen-this-repository-provides-a-protein",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - RSchmirler/DeePEn: This repository provides a protein fitness prediction benchmark focused on mutational depth · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-486-20261130-dataset-deepen",
+        "kind": "dataset",
+        "label": "DeePEn",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-486-20261130-benchmark-deepen-a-depth-sensitive-protein-engineering-benchmark",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "DeePEn - A Depth sensitive Protein Engineering benchmark",
+            "match": "near name"
+          },
+          {
+            "id": "intake-486-20261130-source-github-rschmirler-deepen-this-repository-provides-a-protein",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - RSchmirler/DeePEn: This repository provides a protein fitness prediction benchmark focused on mutational depth · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-486-20261130-source-robschmi-deepen-datasets-at-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "RobSchmi/DeePEn · Datasets at Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-486-20261130-source-github-rschmirler-deepen-this-repository-provides-a-protein",
+        "kind": "source",
+        "label": "GitHub - RSchmirler/DeePEn: This repository provides a protein fitness prediction benchmark focused on mutational depth · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-486-20261130-benchmark-deepen-a-depth-sensitive-protein-engineering-benchmark",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "DeePEn - A Depth sensitive Protein Engineering benchmark",
+            "match": "near name"
+          },
+          {
+            "id": "intake-486-20261130-dataset-deepen",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "DeePEn",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-486-20261130-source-robschmi-deepen-datasets-at-hugging-face",
+        "kind": "source",
+        "label": "RobSchmi/DeePEn · Datasets at Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "finedna-20261101-source-finedna-card",
+            "in": "release",
+            "kind": "source",
+            "label": "FineDNA dataset card (HuggingFaceBio/FineDNA on Hugging Face)",
+            "match": "search"
+          },
+          {
+            "id": "benchmark-pages-20261127-batch1-traitgym-source-hf",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face dataset API record for songlab/TraitGym at revision 1fde1955",
+            "match": "search"
+          },
+          {
+            "id": "intake-373-20261123-source-yhsure-bend2-datasets-at-hugging-face",
+            "in": "release",
+            "kind": "source",
+            "label": "yhsure/BEND2 · Datasets at Hugging Face",
+            "match": "search"
+          },
+          {
+            "id": "intake-486-20261130-dataset-deepen",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "DeePEn",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
