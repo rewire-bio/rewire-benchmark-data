@@ -1,12 +1,9 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-02T23:13:17.000Z",
-  "source_revision": "1906184328cd6f42aaf48d9d5bf8fa128ff5579b",
+  "released_at": "2026-12-03T00:25:44.000Z",
+  "source_revision": "9f65e5eaa5a265c3ffb3f42617f5203bddc895a4",
   "changelog": [
-    "Add content-derived record identity and idempotent batch add (#530)",
-    "Add Python content audits, baseline, and CI check (#531)",
-    "Add deterministic paper ingestion command and inbox workflow (#532)",
-    "Promote ingested table candidates into needs_review records (#533)",
-    "Join split-study source pairs into single studies (#535)"
+    "Gate promoted needs_review records out of public releases (#534)",
+    "Compare evidence rows for published records only, and run every test on a pull request that changes code (#537)"
   ]
 }
