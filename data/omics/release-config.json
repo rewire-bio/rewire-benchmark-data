@@ -1,8 +1,9 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-03T01:59:10.000Z",
-  "source_revision": "c3a821e82ac4de50fd5eef0a1acc62e83b5699a1",
+  "released_at": "2026-12-03T03:12:40.000Z",
+  "source_revision": "cb201c7e60a75f2620cda55085291976841f39e3",
   "changelog": [
-    "Join CAFA3 sheets to paper, settle Feng discrepancy, strengthen study tests (#538)"
+    "Run five release-building test files on every pull request (#541)",
+    "Tighten public-record checks, profile coverage, and contract docs (#539)"
   ]
 }
