@@ -1,9 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-03T00:25:44.000Z",
-  "source_revision": "9f65e5eaa5a265c3ffb3f42617f5203bddc895a4",
+  "released_at": "2026-12-03T01:59:10.000Z",
+  "source_revision": "c3a821e82ac4de50fd5eef0a1acc62e83b5699a1",
   "changelog": [
-    "Gate promoted needs_review records out of public releases (#534)",
-    "Compare evidence rows for published records only, and run every test on a pull request that changes code (#537)"
+    "Join CAFA3 sheets to paper, settle Feng discrepancy, strengthen study tests (#538)"
   ]
 }
