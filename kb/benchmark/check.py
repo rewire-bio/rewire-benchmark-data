@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 from pathlib import Path
 import sys
@@ -181,6 +182,13 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
                 "rate_higher",
                 denom=d_tot,
             )
+            if "adjusted_accuracy_among_decisions" in pre_dc:
+                add(
+                    "stage4.decide_configuration.pre554_configurations.adjusted_accuracy_among_decisions",
+                    pre_dc.get("adjusted_accuracy_among_decisions"),
+                    "rate_higher",
+                    denom=d_tot,
+                )
             add(
                 "stage4.decide_configuration.pre554_configurations.abstention_rate",
                 pre_dc.get("abstention_rate"),
@@ -258,16 +266,30 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
                     else "not measured: 0 eligible clean papers kept promoted cells"
                 )
             add(
-                "stage5.seeded_faults.overall_detection_rate",
-                None if sf_nm else sf.get("overall_detection_rate"),
+                "stage5.seeded_faults.smoke_test_pass_share",
+                None if sf_nm else sf.get("smoke_test_pass_share"),
                 "rate_higher",
                 denom=int(tot_inj or 0) if sf_nm is not None else tot_inj,
                 not_measured_reason=sf_nm,
             )
+            if "fault_injectors_total" in sf:
+                inj_tot = sf.get("fault_injectors_total")
+                add(
+                    "stage5.seeded_faults.fault_injectors_pass_share",
+                    None if sf_nm else sf.get("fault_injectors_pass_share"),
+                    "rate_higher",
+                    denom=int(inj_tot or 0) if sf_nm is not None else inj_tot,
+                    not_measured_reason=sf_nm,
+                )
             for fk, fb in sorted((sf.get("by_fault") or {}).items()):
                 f_inj = fb.get("injected")
                 if f_inj is None or int(f_inj) > 0:
-                    add(f"stage5.seeded_faults.{fk}.detection_rate", fb.get("detection_rate"), "rate_higher", denom=f_inj)
+                    add(
+                        f"stage5.seeded_faults.{fk}.smoke_test_pass_share",
+                        fb.get("smoke_test_pass_share"),
+                        "rate_higher",
+                        denom=f_inj,
+                    )
         uf = s5.get("unmodified_test_flags") or {}
         if uf:
             uf_papers = (
@@ -555,6 +577,28 @@ def compare_against_baseline(
     }
 
 
+def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
+    """Strip per-paper test rows in committed baseline.json while retaining split totals and stage6.paper_hashes."""
+    clean = copy.deepcopy(metrics)
+    s1 = clean.get("stage1")
+    if isinstance(s1, dict) and isinstance(s1.get("papers"), list):
+        s1["papers"] = [p for p in s1["papers"] if p.get("split") != "test"]
+    s2 = clean.get("stage2")
+    if isinstance(s2, dict):
+        if isinstance(s2.get("per_paper"), list):
+            s2["per_paper"] = [p for p in s2["per_paper"] if p.get("split") != "test"]
+        ul = s2.get("unparsed_gold_locators")
+        if isinstance(ul, dict) and isinstance(ul.get("examples_by_form"), dict):
+            ul["examples_by_form"] = {
+                fm: [ex for ex in exs if ex.get("split") != "test"]
+                for fm, exs in ul["examples_by_form"].items()
+            }
+    s3 = clean.get("stage3")
+    if isinstance(s3, dict) and isinstance(s3.get("drop_reasons_by_paper"), list):
+        s3["drop_reasons_by_paper"] = [p for p in s3["drop_reasons_by_paper"] if p.get("split") != "test"]
+    return clean
+
+
 def _strip_transient_cost(scorecard: dict[str, Any]) -> dict[str, Any]:
     """Keep deterministic metrics and non-timestamp metadata in committed baseline."""
     out = {
@@ -562,7 +606,7 @@ def _strip_transient_cost(scorecard: dict[str, Any]) -> dict[str, Any]:
         "set": scorecard["set"],
         "stages": scorecard["stages"],
         "paper_counts": scorecard["paper_counts"],
-        "metrics": scorecard["metrics"],
+        "metrics": _redact_test_per_paper_rows(scorecard["metrics"]),
         "scorecard_sha256": scorecard["scorecard_sha256"],
     }
     if scorecard.get("input_hashes"):

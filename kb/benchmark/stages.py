@@ -29,6 +29,7 @@ from common import (
     REPO_ROOT,
     StoreSnapshot,
     atomic_write_json,
+    canonical_json_dumps,
     clone_sqlite_to_memory,
     detect_fetch_refused,
     load_archive_index,
@@ -459,7 +460,9 @@ def _pair_paper_cells(
     - 'position_matched': both sides have position and it agrees (sheet+cell ref or row+col).
     - 'unique_value': position absent on at least one side, and value is unique in table on both sides.
     - 'ambiguous': value exists in a matching pipeline table without unique/position resolution.
-    - 'matches': list of (s_rec, cand, value_kind, match_basis, s_info).
+    - 'same_row_value_col_differs': table, row, and value agree, but column label differs.
+    - 'value_found_row_lost': value found in a matching table, but row label is missing or displaced.
+    - 'matches': list of (s_rec, cand, value_kind, match_basis).
     """
     layer_sheets: dict[str, set[str]] = collections.defaultdict(set)
     cand_infos: list[dict[str, Any]] = []
@@ -577,15 +580,13 @@ def _pair_paper_cells(
 
     def _positions_rel(si: dict[str, Any], ci: dict[str, Any]) -> str:
         if si["refs"] and ci["refs"]:
-            return "match" if (set(si["refs"]) & set(ci["refs"])) else "mismatch"
+            return "match" if (set(si["refs"]) & set(ci["refs"])) else "cell_ref_mismatch"
         if si["row"] and si["cols"] and ci["row"] and ci["cols"]:
             s_row = si["row"]
             c_row = ci["row"]
             row_ok = (c_row == s_row)
             if not row_ok and si["block"]:
                 row_ok = (c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}")
-            if not row_ok:
-                return "mismatch"
             s_col = si["cols"][0]
             col_ok = False
             for c_col in ci["cols"]:
@@ -595,7 +596,13 @@ def _pair_paper_cells(
                 if len(c_col) >= 2 and s_col.endswith(" " + c_col) and cand_leaf_unique.get((ci["table_key"], c_col)):
                     col_ok = True
                     break
-            return "match" if col_ok else "mismatch"
+            if row_ok and col_ok:
+                return "match"
+            if row_ok and not col_ok:
+                return "col_mismatch"
+            if (not row_ok) and col_ok:
+                return "row_mismatch_col_match"
+            return "pos_mismatch"
         return "unknown"
 
     # Build compatible edges per store cell via preindexed table tokens.
@@ -628,6 +635,8 @@ def _pair_paper_cells(
     pos_matched_n = 0
     unique_matched_n = 0
     ambiguous_n = 0
+    same_row_value_col_differs_n = 0
+    value_found_row_lost_n = 0
 
     # Pass 1: exact position match (sheet+cell ref or row+col).
     for si in store_infos:
@@ -651,7 +660,7 @@ def _pair_paper_cells(
         pos_matched_n += 1
         matches_out.append((si["rec"], cand_infos[c_idx]["cand"], vkind, "position_matched"))
 
-    # Pass 2: unique-value fallback when position wasn't resolved on both sides, else classify ambiguous.
+    # Pass 2: unique-value fallback when position wasn't resolved on both sides, else classify unmatched value-found buckets.
     for si in store_infos:
         if si["idx"] in used_store_indices:
             continue
@@ -676,8 +685,18 @@ def _pair_paper_cells(
             used_store_indices.add(si["idx"])
             unique_matched_n += 1
             matches_out.append((si["rec"], cand_infos[c_idx]["cand"], vkind, "unique_value"))
-        elif has_pos_match_blocked or any(e[2] == "unknown" for e in all_val_edges):
-            # Ambiguous when position could not decide (unknown or blocked collision) and uniqueness failed.
+        elif has_pos_match_blocked:
+            ambiguous_n += 1
+        elif any(e[2] == "col_mismatch" for e in all_val_edges):
+            same_row_value_col_differs_n += 1
+        elif any(e[2] == "row_mismatch_col_match" for e in all_val_edges) or (
+            si["row"] is not None
+            and not si["refs"]
+            and any(e[2] == "unknown" and not cand_infos[e[0]]["row"] and not cand_infos[e[0]]["refs"] for e in all_val_edges)
+        ):
+            value_found_row_lost_n += 1
+        elif any(e[2] == "unknown" for e in all_val_edges):
+            # Ambiguous when position could not decide and uniqueness failed.
             ambiguous_n += 1
 
     return {
@@ -686,6 +705,8 @@ def _pair_paper_cells(
         "position_matched": pos_matched_n,
         "unique_value_matched": unique_matched_n,
         "ambiguous": ambiguous_n,
+        "same_row_value_col_differs": same_row_value_col_differs_n,
+        "value_found_row_lost": value_found_row_lost_n,
         "unparsed_locators": unparsed_locators,
     }
 
@@ -699,7 +720,7 @@ def _norm_printed(val: str) -> str:
 
 def _leading_number_str(val: str) -> str | None:
     norm = _norm_printed(val)
-    m = re.match(r"^(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)", norm)
+    m = re.match(r"^(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)", norm)
     return m.group(1) if m else None
 
 
@@ -730,8 +751,12 @@ def _value_bucket_key(printed: Any, numeric: Any) -> str:
 
 def _cell_match_kind_values_only(store_res: dict[str, Any], cand: dict[str, Any]) -> str | None:
     s_attrs = store_res.get("attributes") or {}
-    s_printed = _norm_printed(str(s_attrs.get("printed_value") or s_attrs.get("numeric_value") or ""))
-    c_printed = _norm_printed(str(cand.get("printed_value") or cand.get("numeric_value") or ""))
+    s_pv_raw = s_attrs.get("printed_value")
+    s_nv_raw = s_attrs.get("numeric_value")
+    c_pv_raw = cand.get("printed_value")
+    c_nv_raw = cand.get("numeric_value")
+    s_printed = _norm_printed(str(s_pv_raw if s_pv_raw not in (None, "") else ("" if s_nv_raw is None else s_nv_raw)))
+    c_printed = _norm_printed(str(c_pv_raw if c_pv_raw not in (None, "") else ("" if c_nv_raw is None else c_nv_raw)))
     if not s_printed or not c_printed:
         return None
 
@@ -745,8 +770,12 @@ def _cell_match_kind_values_only(store_res: dict[str, Any], cand: dict[str, Any]
     if s_lead and c_lead and s_lead == c_lead:
         return "exact_printed"
 
-    s_num = _float_or_none(s_attrs.get("numeric_value")) or _float_or_none(s_lead)
-    c_num = _float_or_none(cand.get("numeric_value")) or _float_or_none(c_lead)
+    s_num = _float_or_none(s_nv_raw)
+    if s_num is None:
+        s_num = _float_or_none(s_lead)
+    c_num = _float_or_none(c_nv_raw)
+    if c_num is None:
+        c_num = _float_or_none(c_lead)
     if s_num is not None and c_num is not None:
         if abs(s_num - c_num) <= 1e-9 * max(1.0, abs(s_num), abs(c_num)):
             return "numeric_equivalent"
@@ -1800,6 +1829,8 @@ def _evaluate_single_paper(
     paper_pos_matched = int(pairing["position_matched"])
     paper_unique_matched = int(pairing["unique_value_matched"])
     paper_ambiguous = int(pairing["ambiguous"])
+    paper_same_row_col_diff = int(pairing["same_row_value_col_differs"])
+    paper_row_lost = int(pairing["value_found_row_lost"])
     paper_unparsed_locators = pairing["unparsed_locators"]
 
     paper_gold_n = len(gold_results)
@@ -1815,6 +1846,8 @@ def _evaluate_single_paper(
         "position_matched": paper_pos_matched,
         "unique_value_matched": paper_unique_matched,
         "ambiguous": paper_ambiguous,
+        "same_row_value_col_differs": paper_same_row_col_diff,
+        "value_found_row_lost": paper_row_lost,
         "unparsed_gold_locators": len(paper_unparsed_locators),
         "recall_exact": round(paper_matched_exact / paper_gold_n, 4) if paper_gold_n else 0.0,
         "recall_position_matched": round(paper_pos_matched / paper_gold_n, 4) if paper_gold_n else 0.0,
@@ -2005,6 +2038,8 @@ def _evaluate_single_paper(
         "position_matched": paper_pos_matched,
         "unique_value_matched": paper_unique_matched,
         "ambiguous": paper_ambiguous,
+        "same_row_value_col_differs": paper_same_row_col_diff,
+        "value_found_row_lost": paper_row_lost,
         "unparsed_locators": paper_unparsed_locators,
         "per_paper_cell_row": per_paper_cell_row,
         "unmatched_pool_rows": unmatched_pool_rows,
@@ -2153,6 +2188,16 @@ def run_papers_stages_1_2_3_6_7(
             "zero_yield_reasons": collections.Counter(),
         }
     )
+    coverage_by_split: dict[str, dict[str, Any]] = collections.defaultdict(
+        lambda: {
+            "papers": 0,
+            "cache_missing": 0,
+            "evaluated": 0,
+            "with_table": 0,
+            "with_numeric_candidate": 0,
+            "zero_yield_reasons": collections.Counter(),
+        }
+    )
     stage1_papers: list[dict[str, Any]] = []
 
     gold_total = 0
@@ -2161,6 +2206,8 @@ def run_papers_stages_1_2_3_6_7(
     pos_matched_total = 0
     unique_matched_total = 0
     ambiguous_total = 0
+    same_row_col_diff_total = 0
+    row_lost_total = 0
     excluded_promoted = 0
     unmatched_pool: list[dict[str, Any]] = []
     promoted_pool: list[dict[str, Any]] = []
@@ -2175,6 +2222,16 @@ def run_papers_stages_1_2_3_6_7(
     drop_reasons_total: collections.Counter[str] = collections.Counter()
     drop_reasons_exact_total: collections.Counter[str] = collections.Counter()
     drop_reasons_by_paper: list[dict[str, Any]] = []
+    stage3_by_split: dict[str, dict[str, Any]] = collections.defaultdict(
+        lambda: {
+            "papers_with_drops": 0,
+            "matched_cells": 0,
+            "matched_and_promoted": 0,
+            "dropped_in_promote": 0,
+            "reasons": collections.Counter(),
+            "reasons_exact": collections.Counter(),
+        }
+    )
     attach_fields = ("reported_name", "metric", "direction", "unit")
     attach_stats: dict[str, dict[str, int]] = {
         f: {"compared": 0, "agree": 0, "disagree": 0, "both_missing": 0, "store_only": 0, "pipeline_only": 0}
@@ -2212,21 +2269,29 @@ def run_papers_stages_1_2_3_6_7(
         split = pr["split"]
         stratum = pr["stratum"]
         st_bucket = coverage_by_stratum[stratum]
+        sp_bucket = coverage_by_split[split]
         st_bucket["papers"] += 1
+        sp_bucket["papers"] += 1
 
         if pr.get("cache_missing"):
             st_bucket["cache_missing"] += 1
             st_bucket["zero_yield_reasons"]["cache_missing"] += 1
+            sp_bucket["cache_missing"] += 1
+            sp_bucket["zero_yield_reasons"]["cache_missing"] += 1
             stage1_papers.append(pr["stage1_paper"])
             continue
 
         st_bucket["evaluated"] += 1
+        sp_bucket["evaluated"] += 1
         if pr["tables_n"] > 0:
             st_bucket["with_table"] += 1
+            sp_bucket["with_table"] += 1
         if pr["cands_n"] > 0:
             st_bucket["with_numeric_candidate"] += 1
+            sp_bucket["with_numeric_candidate"] += 1
         elif pr["z_reason"]:
             st_bucket["zero_yield_reasons"][pr["z_reason"]] += 1
+            sp_bucket["zero_yield_reasons"][pr["z_reason"]] += 1
         stage1_papers.append(pr["stage1_paper"])
 
         gold_total += pr["gold_results_total"]
@@ -2236,12 +2301,18 @@ def run_papers_stages_1_2_3_6_7(
         pos_matched_total += pr["position_matched"]
         unique_matched_total += pr["unique_value_matched"]
         ambiguous_total += pr["ambiguous"]
+        same_row_col_diff_total += pr["same_row_value_col_differs"]
+        row_lost_total += pr["value_found_row_lost"]
         cells_by_split[split]["gold_results"] += pr["gold_results_total"]
+        cells_by_split[split]["pipeline_candidates"] += int((pr.get("per_paper_cell_row") or {}).get("pipeline_candidates") or 0)
         cells_by_split[split]["matched_exact"] += pr["matched_exact"]
         cells_by_split[split]["matched_equiv"] += pr["matched_equiv"]
         cells_by_split[split]["position_matched"] += pr["position_matched"]
         cells_by_split[split]["unique_value_matched"] += pr["unique_value_matched"]
         cells_by_split[split]["ambiguous"] += pr["ambiguous"]
+        cells_by_split[split]["same_row_value_col_differs"] += pr["same_row_value_col_differs"]
+        cells_by_split[split]["value_found_row_lost"] += pr["value_found_row_lost"]
+        cells_by_split[split]["unparsed_gold_locators"] += int((pr.get("per_paper_cell_row") or {}).get("unparsed_gold_locators") or 0)
         per_paper_cells.append(pr["per_paper_cell_row"])
         unmatched_pool.extend(pr["unmatched_pool_rows"])
         promoted_pool.extend(pr.get("promoted_pool_rows") or [])
@@ -2252,10 +2323,17 @@ def run_papers_stages_1_2_3_6_7(
         matched_and_promoted += pr["matched_and_promoted"]
         dropped_in_promote += pr["dropped_in_promote"]
         dataset_linked_total += pr.get("dataset_linked_count", 0)
+        s3_sp = stage3_by_split[split]
+        s3_sp["matched_cells"] += pr["matched_cells_count"]
+        s3_sp["matched_and_promoted"] += pr["matched_and_promoted"]
+        s3_sp["dropped_in_promote"] += pr["dropped_in_promote"]
         p_drops = pr.get("drop_reasons") or {}
         if pr["dropped_in_promote"] > 0:
             drop_reasons_total.update(p_drops)
             drop_reasons_exact_total.update(pr.get("drop_reasons_exact") or {})
+            s3_sp["papers_with_drops"] += 1
+            s3_sp["reasons"].update(p_drops)
+            s3_sp["reasons_exact"].update(pr.get("drop_reasons_exact") or {})
             drop_reasons_by_paper.append({
                 "source_id": sid,
                 "split": split,
@@ -2380,6 +2458,20 @@ def run_papers_stages_1_2_3_6_7(
             "zero_yield_reasons": dict(sorted(b["zero_yield_reasons"].items())),
         }
 
+    by_split_stage1_summary: dict[str, Any] = {}
+    for sp_name, b in sorted(coverage_by_split.items()):
+        ev = b["evaluated"]
+        by_split_stage1_summary[sp_name] = {
+            "papers": b["papers"],
+            "evaluated": ev,
+            "cache_missing": b["cache_missing"],
+            "with_table": b["with_table"],
+            "with_numeric_candidate": b["with_numeric_candidate"],
+            "table_share": round(b["with_table"] / ev, 4) if ev else 0.0,
+            "candidate_share": round(b["with_numeric_candidate"] / ev, 4) if ev else 0.0,
+            "zero_yield_reasons": dict(sorted(b["zero_yield_reasons"].items())),
+        }
+
     stage1 = {
         "overall": {
             "papers": len(papers),
@@ -2392,6 +2484,7 @@ def run_papers_stages_1_2_3_6_7(
             "zero_yield_reasons": dict(sorted(overall_reasons.items())),
         },
         "by_stratum": by_stratum_summary,
+        "by_split": by_split_stage1_summary,
         "papers": stage1_papers,
     }
 
@@ -2409,6 +2502,8 @@ def run_papers_stages_1_2_3_6_7(
     excl_top3_pos = sum(r["position_matched"] for r in per_paper_cells if r["source_id"] not in top3_set)
     excl_top3_uniq = sum(r["unique_value_matched"] for r in per_paper_cells if r["source_id"] not in top3_set)
     excl_top3_amb = sum(r["ambiguous"] for r in per_paper_cells if r["source_id"] not in top3_set)
+    excl_top3_col_diff = sum(r["same_row_value_col_differs"] for r in per_paper_cells if r["source_id"] not in top3_set)
+    excl_top3_row_lost = sum(r["value_found_row_lost"] for r in per_paper_cells if r["source_id"] not in top3_set)
     excl_top3_matched = excl_top3_pos + excl_top3_uniq
 
     unparsed_by_form: collections.Counter[str] = collections.Counter()
@@ -2433,6 +2528,8 @@ def run_papers_stages_1_2_3_6_7(
         "unique_value_matched": unique_matched_total,
         "matched_total": matched_total,
         "ambiguous": ambiguous_total,
+        "same_row_value_col_differs": same_row_col_diff_total,
+        "value_found_row_lost": row_lost_total,
         "recall_position_matched": round(pos_matched_total / gold_total, 4) if gold_total else 0.0,
         "recall_unique_value": round(unique_matched_total / gold_total, 4) if gold_total else 0.0,
         "recall_exact_printed": round(matched_exact / gold_total, 4) if gold_total else 0.0,
@@ -2444,6 +2541,8 @@ def run_papers_stages_1_2_3_6_7(
             "unique_value_matched": excl_top3_uniq,
             "matched_total": excl_top3_matched,
             "ambiguous": excl_top3_amb,
+            "same_row_value_col_differs": excl_top3_col_diff,
+            "value_found_row_lost": excl_top3_row_lost,
             "recall_position_matched": round(excl_top3_pos / excl_top3_gold, 4) if excl_top3_gold else None,
             "recall_unique_value": round(excl_top3_uniq / excl_top3_gold, 4) if excl_top3_gold else None,
             "recall_headline": round(excl_top3_matched / excl_top3_gold, 4) if excl_top3_gold else None,
@@ -2508,6 +2607,17 @@ def run_papers_stages_1_2_3_6_7(
         },
         "drop_reasons": dict(sorted(drop_reasons_total.items(), key=lambda kv: (-kv[1], kv[0]))),
         "drop_reasons_exact": dict(sorted(drop_reasons_exact_total.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "by_split": {
+            sp_name: {
+                "papers_with_drops": d["papers_with_drops"],
+                "matched_cells": d["matched_cells"],
+                "matched_and_promoted": d["matched_and_promoted"],
+                "dropped_in_promote": d["dropped_in_promote"],
+                "reasons": dict(sorted(d["reasons"].items(), key=lambda kv: (-kv[1], kv[0]))),
+                "reasons_exact": dict(sorted(d["reasons_exact"].items(), key=lambda kv: (-kv[1], kv[0]))),
+            }
+            for sp_name, d in sorted(stage3_by_split.items())
+        },
         "drop_reasons_by_paper": sorted(drop_reasons_by_paper, key=lambda r: (-r["dropped_in_promote"], r["source_id"])),
         "twome_lm_table1_swapped_disagreements": twome_t1_swaps,
         "disagreements_total": len(disagreements_all),
@@ -2719,6 +2829,7 @@ def _score_decide_configuration(
 
     total = len(cases)
     decisions = correct + wrong
+    strict_wrong = wrong_breakdown["wrong"]
     summary = {
         "total": total,
         "correct_parent": correct,
@@ -2726,16 +2837,61 @@ def _score_decide_configuration(
         "wrong_parent_breakdown": {
             "uses_model_target": wrong_breakdown["uses_model_target"],
             "variant_or_family_related": wrong_breakdown["variant_or_family_related"],
-            "wrong": wrong_breakdown["wrong"],
+            "wrong": strict_wrong,
         },
         "abstained": abstained,
         "decisions": decisions,
         "accuracy_among_decisions": round(correct / decisions, 4) if decisions else 0.0,
+        "strict_wrong_over_decisions": round(strict_wrong / decisions, 4) if decisions else 0.0,
+        "adjusted_accuracy_among_decisions": round((decisions - strict_wrong) / decisions, 4) if decisions else 0.0,
         "abstention_rate": round(abstained / total, 4) if total else 0.0,
         "by_decision": dict(sorted(by_decision.items())),
         "by_rule": dict(sorted(by_rule.items())),
     }
     return summary, wrong_cases
+
+
+def _compute_stage4_provenance(root: Path, case_ids: set[str]) -> str:
+    """Compute Stage 4 gold parent-link provenance counts from data/provenance/records at runtime."""
+    prov_dir = root / "data/provenance/records"
+    if not prov_dir.is_dir() or not case_ids:
+        return "Provenance unavailable (no data/provenance/records directory in workspace); not created by a bulk name-matching script."
+    added_by: collections.Counter[str] = collections.Counter()
+    remediation_counts: collections.Counter[str] = collections.Counter()
+    matched = 0
+    for path in sorted(prov_dir.glob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            rec = json.loads(line)
+            if rec.get("id") not in case_ids:
+                continue
+            matched += 1
+            added_by[str(rec.get("added_by") or "unknown")] += 1
+            for ch in rec.get("changed_by") or []:
+                inp = str(ch.get("inputs") or "")
+                rev = str(ch.get("review") or "")
+                if "parent-link" in inp or "comparator" in inp or "parent-link" in rev or "comparator" in rev:
+                    slug = Path(inp).name if inp else Path(rev).stem
+                    slug = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", slug)
+                    slug = re.sub(r"^configuration-links-\d{8}-", "", slug)
+                    slug = re.sub(r"-\d{8}$", "", slug)
+                    if slug:
+                        remediation_counts[slug] += 1
+    records_add = added_by.get("records:add", 0)
+    use_case_cov = added_by.get("addUseCaseCoverage", 0)
+    migrated = added_by.get("base:migrated", 0)
+    other_batches = sum(v for k, v in added_by.items() if k not in ("records:add", "addUseCaseCoverage", "base:migrated"))
+    remed_part = ""
+    if remediation_counts:
+        remed_list = ", ".join(f"{name} ({cnt})" for name, cnt in sorted(remediation_counts.items()))
+        remed_part = f" and targeted agent remediation batches ({remed_list})"
+    return (
+        f"Computed from data/provenance/records ({matched:,} of {len(case_ids):,} cases: "
+        f"{records_add:,} records:add, {use_case_cov:,} addUseCaseCoverage, "
+        f"{other_batches:,} other extraction and review batches, {migrated:,} base:migrated"
+        f"{remed_part}); not created by a bulk name-matching script."
+    )
 
 
 def _score_verifier_name_rule(
@@ -2860,11 +3016,7 @@ def run_stage4_grounding(
         "stage4": {
             "curation_grounding_dropped": bool(gold.get("curation_grounding_dropped", True)),
             "curation_grounding_drop_reason": str(gold.get("curation_grounding_drop_reason") or ""),
-            "gold_parent_links_provenance": (
-                "Created primarily by paper-reading extraction batches (2,626 records:add, 243 addUseCaseCoverage, "
-                "50 other extraction and review batches, 2 base:migrated) and targeted agent remediation batches "
-                "(amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script."
-            ),
+            "gold_parent_links_provenance": _compute_stage4_provenance(root, all_cfg_ids),
             "implementations": {
                 "decide_configuration": {
                     "pre554_configurations": dc_pre,
@@ -3491,6 +3643,137 @@ def _evaluate_kf_task(
     return _evaluate_single_kf_item(task, _POOL_WORKER_CTX)
 
 
+def _seeded_fault_target_ids(
+    base_batch: list[dict[str, Any]],
+    mutated_batch: list[dict[str, Any]],
+    grounded: dict[str, Any] | None = None,
+) -> tuple[set[str], set[str]]:
+    """Return record IDs added or mutated by fault injection plus grounded root pairs for reordering."""
+    base_by_id = {
+        str(r["id"]): canonical_json_dumps(r)
+        for r in base_batch
+        if isinstance(r, dict) and r.get("id")
+    }
+    target_ids: set[str] = set()
+    added_cfg_ids: set[str] = set()
+    for r in mutated_batch:
+        if not isinstance(r, dict) or not r.get("id"):
+            continue
+        rid = str(r["id"])
+        kind = str(r.get("kind") or "")
+        if kind in ("dataset", "dataset_subset"):
+            continue
+        if rid not in base_by_id:
+            target_ids.add(rid)
+            if kind == "configuration":
+                added_cfg_ids.add(rid)
+        elif kind in ("result", "configuration") and canonical_json_dumps(r) != base_by_id[rid]:
+            target_ids.add(rid)
+    cfg_to_root = (grounded or {}).get("config_to_root") or {}
+    injected_pair_roots = {str(cfg_to_root[cid]) for cid in added_cfg_ids if cfg_to_root.get(cid)}
+    return target_ids, injected_pair_roots
+
+
+def _seeded_finding_hits_injected(
+    *,
+    record_ids: list[Any] | set[str],
+    subject: str,
+    rule: str,
+    target_ids: set[str],
+    injected_pair_roots: set[str],
+) -> bool:
+    """True iff a QC, discrepancy, or TS finding directly names an injected/mutated record."""
+    rec_set = {str(r) for r in (record_ids or []) if r}
+    if target_ids and (rec_set & target_ids):
+        return True
+    if subject and target_ids:
+        tokens = {tok for tok in re.split(r"\s+vs\s+|[\s,;]+", str(subject).strip()) if tok}
+        if tokens & target_ids:
+            return True
+    if rule == "cross-study-ordering-conflict" and len(injected_pair_roots) >= 2 and rec_set == injected_pair_roots:
+        return True
+    return False
+
+
+def _evaluate_seeded_fault_findings(
+    *,
+    exp_checks: tuple[str, ...] | list[str],
+    qc_findings: list[dict[str, Any]],
+    disc_hits: list[dict[str, Any]],
+    ts_hits: list[dict[str, Any]],
+    target_ids: set[str],
+    injected_pair_roots: set[str],
+) -> dict[str, Any]:
+    """Judge fault detection strictly on findings referencing injected/mutated record IDs."""
+    raised_rules: set[str] = set()
+    non_info_rules: set[str] = set()
+    by_check: collections.Counter[str] = collections.Counter()
+
+    for f in qc_findings:
+        rule = str(f.get("rule") or "")
+        if not rule:
+            continue
+        if not _seeded_finding_hits_injected(
+            record_ids=f.get("record_ids") or [],
+            subject="",
+            rule=rule,
+            target_ids=target_ids,
+            injected_pair_roots=injected_pair_roots,
+        ):
+            continue
+        raised_rules.add(rule)
+        by_check[rule] += 1
+        if f.get("severity") in ("high", "medium"):
+            non_info_rules.add(rule)
+
+    for d in disc_hits:
+        rule = str(d.get("rule") or "")
+        if not _seeded_finding_hits_injected(
+            record_ids=d.get("record_ids") or [],
+            subject=str(d.get("subject") or ""),
+            rule=rule,
+            target_ids=target_ids,
+            injected_pair_roots=injected_pair_roots,
+        ):
+            continue
+        raised_rules.add("discrepancies")
+        non_info_rules.add("discrepancies")
+        if rule:
+            raised_rules.add(f"discrepancies:{rule}")
+            non_info_rules.add(f"discrepancies:{rule}")
+        by_check["discrepancies"] += 1
+
+    for th in ts_hits:
+        chk = str(th.get("check") or "")
+        rule = str(th.get("rule") or "")
+        if not chk:
+            continue
+        if not _seeded_finding_hits_injected(
+            record_ids=[],
+            subject=str(th.get("subject") or ""),
+            rule=rule,
+            target_ids=target_ids,
+            injected_pair_roots=injected_pair_roots,
+        ):
+            continue
+        raised_rules.add(chk)
+        non_info_rules.add(chk)
+        if rule:
+            raised_rules.add(rule)
+            raised_rules.add(f"{chk}:{rule}")
+            non_info_rules.add(rule)
+            non_info_rules.add(f"{chk}:{rule}")
+        by_check[chk] += 1
+
+    exp_set = {str(e) for e in exp_checks}
+    return {
+        "raised_rules": sorted(raised_rules),
+        "non_info_rules": sorted(non_info_rules),
+        "by_check": dict(by_check),
+        "detected": bool(raised_rules & exp_set),
+    }
+
+
 def _evaluate_single_clean_test(
     task: tuple[
         str,
@@ -3588,27 +3871,34 @@ def _evaluate_single_clean_test(
             extra_sources=source_recs,
         )
         fault_disc_s += time.perf_counter() - t_fd0
-        raised_rules = {f["rule"] for f in qcf}
-        non_info_rules = {f["rule"] for f in qcf if f.get("severity") in ("high", "medium")}
-        if disc_h:
-            raised_rules.add("discrepancies")
-            non_info_rules.add("discrepancies")
+        target_ids, injected_pair_roots = _seeded_fault_target_ids(entry["batch_records"], mutated_batch, grounded)
+        judged = _evaluate_seeded_fault_findings(
+            exp_checks=exp_checks,
+            qc_findings=qcf,
+            disc_hits=disc_h,
+            ts_hits=[],
+            target_ids=target_ids,
+            injected_pair_roots=injected_pair_roots,
+        )
 
         sc_name = f"fault::{sid}::{fk}"
         fault_hits.append({
             "fault_key": fk,
             "sc_name": sc_name,
             "exp_checks": exp_checks,
-            "raised_rules": sorted(raised_rules),
-            "non_info_rules": sorted(non_info_rules),
+            "raised_rules": judged["raised_rules"],
+            "non_info_rules": judged["non_info_rules"],
+            "by_check": judged["by_check"],
         })
         local_ts_scenarios.append({
             "name": sc_name,
             "remove_ids": sorted(entry["removed_ids"]),
             "add_records": fault_recs,
             "paper_source_ids": sorted(p_src_ids),
-            "_raised_rules": sorted(raised_rules),
-            "_non_info_rules": sorted(non_info_rules),
+            "_raised_rules": judged["raised_rules"],
+            "_non_info_rules": judged["non_info_rules"],
+            "_target_ids": sorted(target_ids),
+            "_injected_pair_roots": sorted(injected_pair_roots),
         })
 
     return {
@@ -3754,6 +4044,8 @@ def run_stage5_quality_checks(
     todo_kf: list[Any] = []
 
     for item in kf_items:
+        if item.get("polarity") == "target" and not item.get("has_implemented_check", True):
+            continue
         sid = item.get("source_id")
         akey = item.get("archive_key")
         if not sid or not akey:
@@ -3983,8 +4275,8 @@ def run_stage5_quality_checks(
                 for fh in res_ct["fault_hits"]:
                     fk = fh["fault_key"]
                     seeded_results_by_fault[fk]["injected"] += 1
-                    for rr in fh["raised_rules"]:
-                        seeded_results_by_fault[fk]["by_check"][rr] += 1
+                    for rr, rcnt in (fh.get("by_check") or {}).items():
+                        seeded_results_by_fault[fk]["by_check"][rr] += rcnt
                     seeded_ts_meta[fh["sc_name"]] = (fk, tuple(fh["exp_checks"]))
     finally:
         if serial_wctx is not None:
@@ -4022,13 +4314,21 @@ def run_stage5_quality_checks(
         fk, exp_checks = seeded_ts_meta[sc["name"]]
         raised_rules = set(sc.get("_raised_rules") or [])
         non_info_rules = set(sc.get("_non_info_rules") or [])
+        target_ids = set(sc.get("_target_ids") or [])
+        injected_pair_roots = set(sc.get("_injected_pair_roots") or [])
         if ts_hits_by_name:
-            for th in ts_hits_by_name.get(sc["name"], []):
-                chk = str(th.get("check") or "")
-                if chk:
-                    raised_rules.add(chk)
-                    non_info_rules.add(chk)
-                    seeded_results_by_fault[fk]["by_check"][chk] += 1
+            ts_judged = _evaluate_seeded_fault_findings(
+                exp_checks=exp_checks,
+                qc_findings=[],
+                disc_hits=[],
+                ts_hits=ts_hits_by_name.get(sc["name"], []),
+                target_ids=target_ids,
+                injected_pair_roots=injected_pair_roots,
+            )
+            raised_rules.update(ts_judged["raised_rules"])
+            non_info_rules.update(ts_judged["non_info_rules"])
+            for chk, cnt in ts_judged["by_check"].items():
+                seeded_results_by_fault[fk]["by_check"][chk] += cnt
         if any(e in raised_rules for e in exp_checks):
             seeded_results_by_fault[fk]["raised_expected"] += 1
         if non_info_rules:
@@ -4047,9 +4347,26 @@ def run_stage5_quality_checks(
         found = 0
         missed = 0
         cache_missing = 0
+        no_check_impl_n = 0
         miss_reasons: collections.Counter[str] = collections.Counter()
+        missing_checks_counter: collections.Counter[str] = collections.Counter()
         for it in items:
             if it.get("is_massspecgym") and not allow_massspecgym:
+                continue
+            if require_expected_target and not it.get("has_implemented_check", True):
+                no_check_impl_n += 1
+                for mchk in it.get("missing_expected_checks") or it.get("expected_checks") or []:
+                    missing_checks_counter[str(mchk)] += 1
+                rows_out.append({
+                    **it,
+                    "paper_readable": False,
+                    "tables_extracted": False,
+                    "cells_promoted": False,
+                    "expected_check_raised": False,
+                    "status": "no_check_implemented",
+                    "miss_reason": "no_check_implemented",
+                    "checks_raised": [],
+                })
                 continue
             sid = it.get("source_id")
             akey = it.get("archive_key")
@@ -4146,11 +4463,17 @@ def run_stage5_quality_checks(
                 })
 
         eval_total = found + missed
-        unique_papers_eval = len({r.get("source_id") for r in rows_out if r.get("status") != "cache_missing" and r.get("source_id")})
+        unique_papers_eval = len({
+            r.get("source_id")
+            for r in rows_out
+            if r.get("status") not in ("cache_missing", "no_check_implemented") and r.get("source_id")
+        })
         return {
             "total": len(rows_out),
             "unique_papers": unique_papers_eval,
             "evaluated": eval_total,
+            "no_check_implemented": no_check_impl_n,
+            "no_check_implemented_missing_checks": dict(sorted(missing_checks_counter.items())),
             "cache_missing": cache_missing,
             "funnel": {
                 "total": eval_total,
@@ -4166,7 +4489,7 @@ def run_stage5_quality_checks(
             "cases": rows_out,
         }
 
-    # Score real-error targets overall and by bucket
+    # Score known-issue targets overall and by bucket
     targets_res = _evaluate_known_bucket(known["targets"], allow_massspecgym=False, require_expected_target=True)
     by_bucket_res = {
         bname: _evaluate_known_bucket(bitems, allow_massspecgym=False, require_expected_target=True)
@@ -4182,24 +4505,45 @@ def run_stage5_quality_checks(
     seeded_summary: dict[str, Any] = {}
     tot_injected = 0
     tot_raised_expected = 0
+    injectors_total = 0
+    injectors_detected = 0
     for fk, s in seeded_results_by_fault.items():
         inj = s["injected"]
         rexp = s["raised_expected"]
         tot_injected += inj
         tot_raised_expected += rexp
+        if inj > 0:
+            injectors_total += 1
+            if rexp == inj:
+                injectors_detected += 1
         seeded_summary[fk] = {
             "description": s["description"],
             "expected_checks": s["expected_checks"],
             "injected": inj,
-            "raised_expected": rexp,
-            "raised_any_non_info": s["raised_any_non_info"],
-            "detection_rate": round(rexp / inj, 4) if inj else None,
+            "detected_on_injected_record": rexp,
+            "raised_any_non_info_on_injected_record": s["raised_any_non_info"],
+            "smoke_test_passed": bool(inj > 0 and rexp == inj),
+            "smoke_test_pass_share": round(rexp / inj, 4) if inj else None,
             "by_check": dict(sorted(s["by_check"].items())),
         }
+
+    if clean_eligible_sids and clean_dev_sids and not clean_test_sids:
+        smoke_label = (
+            f"fault injectors detected: {injectors_detected} of {injectors_total} "
+            f"(smoke test on {len(clean_dev_sids)} development papers)"
+        )
+    elif clean_eligible_sids:
+        smoke_label = (
+            f"fault injectors detected: {injectors_detected} of {injectors_total} "
+            f"(smoke test on {len(clean_dev_sids)} development papers, {len(clean_test_sids)} test papers)"
+        )
+    else:
+        smoke_label = "fault injectors detected: 0 of 0 (smoke test: not measured, 0 eligible clean papers kept promoted cells)"
 
     stage5 = {
         "split": split,
         "ts_checks_available": ts_available,
+        "implemented_check_keys": known.get("implemented_check_keys") or [],
         "discrepancy_review_provenance_note": (
             "Discrepancy-review targets and negative controls originate from kb/discrepancies.py; "
             "this bucket measures whether isolated paper intake reproduces the finder rather than external ground truth. "
@@ -4210,14 +4554,18 @@ def run_stage5_quality_checks(
         "evidence_concerns_classification_counts": known.get("evidence_concerns_classification_counts") or {},
         "skipped_test_findings_count": len(known.get("skipped_test_findings") or []),
         "known_findings_overall_non_massspecgym": {
+            "total_targets": targets_res["total"],
             "unique_papers": targets_res["unique_papers"],
             "evaluated": targets_res["evaluated"],
+            "no_check_implemented": targets_res["no_check_implemented"],
+            "no_check_implemented_missing_checks": targets_res["no_check_implemented_missing_checks"],
             "cache_missing": targets_res["cache_missing"],
             "funnel": targets_res["funnel"],
             "found": targets_res["found"],
             "missed": targets_res["missed"],
             "recall": targets_res["recall"],
         },
+        "no_check_implemented_targets": known.get("no_check_implemented_targets") or [],
         "known_findings_by_category": {
             bname: {k: v for k, v in bres.items() if k != "cases"}
             for bname, bres in by_bucket_res.items()
@@ -4238,14 +4586,16 @@ def run_stage5_quality_checks(
             "clean_eligible_papers": clean_eligible_sids,
             "clean_dev_papers": clean_dev_sids,
             "clean_test_papers": clean_test_sids,
+            "judged_on": "injected_record_ids",
             "test_half_status": "measured" if clean_test_sids else "not measured: 0 test papers kept promoted cells",
             "overall_status": "measured" if clean_eligible_sids else "not measured: 0 eligible papers kept promoted cells",
+            "smoke_test_label": smoke_label,
+            "fault_injectors_total": injectors_total,
+            "fault_injectors_detected": injectors_detected,
+            "fault_injectors_pass_share": round(injectors_detected / injectors_total, 4) if injectors_total else None,
             "total_injected": tot_injected,
-            "total_raised_expected": tot_raised_expected,
-            "overall_detection_rate": round(tot_raised_expected / tot_injected, 4) if tot_injected else None,
-            "test_half_detection_rate": (
-                round(tot_raised_expected / tot_injected, 4) if (clean_test_sids and not clean_dev_sids and tot_injected) else None
-            ),
+            "total_detected_on_injected_record": tot_raised_expected,
+            "smoke_test_pass_share": round(tot_raised_expected / tot_injected, 4) if tot_injected else None,
             "by_fault": seeded_summary,
         },
         "unmodified_test_flags": {

@@ -1,6 +1,7 @@
 """Unit tests for the paper intake benchmark harness."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 from pathlib import Path
@@ -1370,7 +1371,7 @@ class TestRound3Measurements(unittest.TestCase):
         self.assertNotIn("stage3.fields.split.agreement_all", tracked_keys)
         self.assertNotIn("stage3.fields.dataset_or_subset.agreement_all", tracked_keys)
         self.assertIn("stage3.dataset_linked_to_existing.rate", tracked_keys)
-        self.assertEqual(tracked_keys["stage5.seeded_faults.overall_detection_rate"]["status"], "not_measured")
+        self.assertEqual(tracked_keys["stage5.seeded_faults.smoke_test_pass_share"]["status"], "not_measured")
         self.assertEqual(tracked_keys["stage6.by_step.promotion.hashes_equal_rate"]["status"], "not_measured")
 
         # 1. All stage metrics removed must fail (vacuous reviewer bug).
@@ -1463,6 +1464,444 @@ class TestRound3Measurements(unittest.TestCase):
         v_vac = bench_check.compare_against_baseline(empty_run, empty_base)
         self.assertFalse(v_vac["passed"])
         self.assertEqual(v_vac["structural_failures"][0]["type"], "empty_baseline_metrics")
+
+
+class TestRound4Corrections(unittest.TestCase):
+    def test_code_derived_checks_and_no_check_implemented_targets(self) -> None:
+        import gold as bench_gold
+        import run as bench_run
+
+        derived = bench_gold.derive_implemented_check_keys(REPO_ROOT)
+        self.assertIn("grim-granularity", derived)
+        self.assertIn("copied-table-provenance", derived)
+        self.assertIn("discrepancies:two-study-conflict", derived)
+        self.assertIn("C15", derived)
+        self.assertNotIn("table-arithmetic-consistency", derived)
+        self.assertNotIn("control-configuration-detected", derived)
+
+        snap = bench_common.StoreSnapshot.load(REPO_ROOT)
+        kf_all = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="all")
+        kf_dev = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="dev")
+        self.assertEqual(len(kf_all["no_check_implemented_targets"]), 6)
+        no_impl_ids = {t["finding_id"] for t in kf_all["no_check_implemented_targets"]}
+        self.assertIn("evidence_concern:gfm-guide-20261014-source-hyenadna-arxiv-v2#0", no_impl_ids)
+        self.assertIn("evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0", no_impl_ids)
+        self.assertEqual(sum(1 for t in kf_all["targets"] if t["has_implemented_check"]), 11)
+        self.assertEqual(sum(1 for t in kf_dev["targets"] if t["has_implemented_check"]), 9)
+
+        # Synthetic repo test: custom paper_pipeline rule is picked up strictly from temp root.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "mock_repo"
+            (root / "kb").mkdir(parents=True)
+            (root / "kb/paper_pipeline.py").write_text(
+                "def run_paper_qc(grounded, index):\n"
+                "    return [{'rule': 'synthetic-high-rule', 'severity': 'high'}, {'rule': 'ignored-info', 'severity': 'info'}]\n",
+                encoding="utf-8",
+            )
+            mock_keys = bench_gold.derive_implemented_check_keys(root)
+            self.assertEqual(mock_keys, {"synthetic-high-rule"})
+
+        # Scorecard markdown displays both implemented recall and no-check-implemented count.
+        md = bench_run.format_scorecard_markdown({
+            "schema_version": "intake-benchmark-scorecard@1",
+            "set": "all",
+            "stages": ["5"],
+            "paper_counts": {"total": 40, "dev": 20, "test": 20},
+            "scorecard_sha256": "abc",
+            "metrics": {
+                "stage5": {
+                    "ts_checks_available": True,
+                    "discrepancy_review_claim_counts_by_outcome": {},
+                    "known_findings_overall_non_massspecgym": {
+                        "total_targets": 17,
+                        "unique_papers": 8,
+                        "evaluated": 11,
+                        "no_check_implemented": 6,
+                        "no_check_implemented_missing_checks": {"table-arithmetic-consistency": 6},
+                        "cache_missing": 0,
+                        "funnel": {"total": 11, "paper_readable": 11, "tables_extracted": 5, "cells_promoted": 0, "expected_check_raised": 0},
+                        "found": 0,
+                        "missed": 11,
+                        "recall": 0.0,
+                    },
+                    "known_findings_by_category": {
+                        "evidence_concern_numeric": {
+                            "evaluated": 9,
+                            "no_check_implemented": 6,
+                            "funnel": {"paper_readable": 9, "tables_extracted": 4, "cells_promoted": 0},
+                            "found": 0,
+                            "recall": 0.0,
+                        }
+                    },
+                    "massspecgym_design_set_row": {"evaluated": 0, "funnel": {}, "found": 0, "recall": None},
+                    "seeded_faults": {
+                        "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 4 development papers)",
+                        "eligible_dev_papers": 4,
+                        "total_injected": 32,
+                        "total_detected_on_injected_record": 32,
+                        "by_fault": {},
+                    },
+                    "unmodified_test_flags": {"clean_eligible_papers_count": 4, "total_flags": 4, "sample_count": 4, "by_check_or_rule": {}},
+                }
+            },
+        })
+        self.assertIn("Known-issue targets recall (with implemented check", md)
+        self.assertIn("Known-issue targets with no check implemented (outside recall denominator): 6", md)
+        self.assertIn("fault injectors detected: 8 of 8 (smoke test on 4 development papers)", md)
+
+    def test_seeded_fault_detection_judged_on_injected_record(self) -> None:
+        base_batch = [
+            {
+                "id": "res-existing",
+                "kind": "result",
+                "attributes": {"metric": "auroc", "unit": "fraction", "numeric_value": "0.85"},
+                "links": [],
+            },
+            {
+                "id": "res-target",
+                "kind": "result",
+                "attributes": {"metric": "auroc", "unit": "fraction", "numeric_value": "0.80"},
+                "links": [],
+            },
+        ]
+        mutated_batch = copy.deepcopy(base_batch)
+        mutated_batch[1]["attributes"]["numeric_value"] = "1.42"
+        target_ids, pair_roots = bench_stages._seeded_fault_target_ids(base_batch, mutated_batch)
+        self.assertEqual(target_ids, {"res-target"})
+
+        # Expected rule firing ONLY on non-injected res-existing must NOT count as detected.
+        unrelated_only = bench_stages._evaluate_seeded_fault_findings(
+            exp_checks=("domain-bounds", "C14"),
+            qc_findings=[{"rule": "domain-bounds", "severity": "high", "record_ids": ["res-existing"]}],
+            disc_hits=[],
+            ts_hits=[{"check": "C14", "rule": "domain-bounds", "subject": "res-existing"}],
+            target_ids=target_ids,
+            injected_pair_roots=pair_roots,
+        )
+        self.assertFalse(unrelated_only["detected"])
+        self.assertEqual(unrelated_only["by_check"], {})
+
+        # Expected rule firing on the injected res-target counts as detected.
+        on_target = bench_stages._evaluate_seeded_fault_findings(
+            exp_checks=("domain-bounds", "C14"),
+            qc_findings=[{"rule": "domain-bounds", "severity": "high", "record_ids": ["res-target"]}],
+            disc_hits=[],
+            ts_hits=[],
+            target_ids=target_ids,
+            injected_pair_roots=pair_roots,
+        )
+        self.assertTrue(on_target["detected"])
+        self.assertEqual(on_target["by_check"], {"domain-bounds": 1})
+
+        # Top-k TS subject "id1 vs id2" matches added fault results.
+        topk_batch = copy.deepcopy(base_batch) + [
+            {"id": "res-existing-topk1", "kind": "result", "attributes": {}},
+            {"id": "res-existing-topk5", "kind": "result", "attributes": {}},
+        ]
+        topk_targets, _ = bench_stages._seeded_fault_target_ids(base_batch, topk_batch)
+        topk_hit = bench_stages._evaluate_seeded_fault_findings(
+            exp_checks=("topk-monotonicity", "C14"),
+            qc_findings=[],
+            disc_hits=[],
+            ts_hits=[{"check": "C14", "rule": "topk-monotonicity", "subject": "res-existing-topk1 vs res-existing-topk5"}],
+            target_ids=topk_targets,
+            injected_pair_roots=set(),
+        )
+        self.assertTrue(topk_hit["detected"])
+
+    def test_stage2_col_differs_row_lost_and_leading_decimal(self) -> None:
+        gold = [
+            # Same table, row, and value ("0.565 ± 0.020"), column label differs ("UniProtSMB test split Recall" vs "Rec").
+            {
+                "id": "g-col-diff",
+                "attributes": {
+                    "source_table": "Table 4",
+                    "source_locator": "Table 4 (Tab4), row 3 GraphBind, column 2: UniProtSMB test split Recall",
+                    "printed_value": "0.565 ± 0.020",
+                    "numeric_value": 0.565,
+                },
+            },
+            # Value found in table, row label displaced by block header ("HuRI" vs "GCN").
+            {
+                "id": "g-row-disp",
+                "attributes": {
+                    "source_table": "Table 5",
+                    "source_locator": "Table 5, block 'HuRI', row 'GCN', column 'ESM-IF1'",
+                    "printed_value": "0.4968",
+                    "numeric_value": 0.4968,
+                },
+            },
+            # Value found in table, candidate row label lost ("") with duplicate value across rows.
+            {
+                "id": "g-row-blank1",
+                "attributes": {
+                    "source_table": "Table 5",
+                    "source_locator": "Table 5, block 'HuRI', row 'GS', column 'ESM-IF1'",
+                    "printed_value": "0.250",
+                    "numeric_value": 0.25,
+                },
+            },
+            {
+                "id": "g-row-blank2",
+                "attributes": {
+                    "source_table": "Table 5",
+                    "source_locator": "Table 5, block 'OGBl-ppa', row 'MLP', column 'ESM-IF1'",
+                    "printed_value": "0.250",
+                    "numeric_value": 0.25,
+                },
+            },
+            # Leading decimal point on both gold and candidate sides (e.g. ".615 (.294-1.28)").
+            {
+                "id": "g-lead-dot-cand",
+                "attributes": {
+                    "source_table": "Table 6",
+                    "source_locator": "Table 6, row 'Cox', column 'HR'",
+                    "printed_value": "0.615",
+                    "numeric_value": 0.615,
+                },
+            },
+            {
+                "id": "g-lead-dot-both",
+                "attributes": {
+                    "source_table": "Table 6",
+                    "source_locator": "Table 6, row 'CoxB', column 'HR'",
+                    "printed_value": ".615",
+                    "numeric_value": None,
+                },
+            },
+            {
+                "id": "g-zero",
+                "attributes": {
+                    "source_table": "Table 6",
+                    "source_locator": "Table 6, row 'Null', column 'HR'",
+                    "printed_value": ".000",
+                    "numeric_value": 0.0,
+                },
+            },
+        ]
+        cands = [
+            {
+                "source_locator": "Table 4, row 'GraphBind', column 'Rec'",
+                "anchor": {"label": "Table 4", "table_index": 0},
+                "row_label": "GraphBind",
+                "column_header": ["Rec"],
+                "printed_value": "0.565 ± 0.020",
+                "numeric_value": 0.565,
+            },
+            {
+                "source_locator": "Table 5, row 'HuRI', column 'ESM-IF1'",
+                "anchor": {"label": "Table 5", "table_index": 1},
+                "row_label": "HuRI",
+                "column_header": ["ESM-IF1"],
+                "printed_value": "0.4968",
+                "numeric_value": 0.4968,
+            },
+            {
+                "source_locator": "Table 5, column 'ESM-IF1'",
+                "anchor": {"label": "Table 5", "table_index": 1},
+                "row_label": "",
+                "column_header": ["ESM-IF1"],
+                "printed_value": "0.250",
+                "numeric_value": 0.25,
+            },
+            {
+                "source_locator": "Table 5, column 'ESM-IF1'",
+                "anchor": {"label": "Table 5", "table_index": 1},
+                "row_label": "",
+                "column_header": ["ESM-IF1"],
+                "printed_value": "0.250",
+                "numeric_value": 0.25,
+            },
+            {
+                "source_locator": "Table 6, row 'Cox', column 'HR'",
+                "anchor": {"label": "Table 6", "table_index": 2},
+                "row_label": "Cox",
+                "column_header": ["HR"],
+                "printed_value": ".615 (.294-1.28)",
+                "numeric_value": None,
+            },
+            {
+                "source_locator": "Table 6, row 'CoxB', column 'HR'",
+                "anchor": {"label": "Table 6", "table_index": 2},
+                "row_label": "CoxB",
+                "column_header": ["HR"],
+                "printed_value": ".615 (.294-1.28)",
+                "numeric_value": 0.615,
+            },
+            {
+                "source_locator": "Table 6, row 'Null', column 'HR'",
+                "anchor": {"label": "Table 6", "table_index": 2},
+                "row_label": "Null",
+                "column_header": ["HR"],
+                "printed_value": "0.000",
+                "numeric_value": None,
+            },
+        ]
+        res = bench_stages._pair_paper_cells(gold, cands)
+        matched_map = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
+        self.assertEqual(matched_map["g-lead-dot-cand"], "position_matched")
+        self.assertEqual(matched_map["g-lead-dot-both"], "position_matched")
+        self.assertEqual(matched_map["g-zero"], "position_matched")
+        self.assertEqual(res["position_matched"], 3)
+        self.assertEqual(res["same_row_value_col_differs"], 1)
+        self.assertEqual(res["value_found_row_lost"], 3)
+        self.assertEqual(res["ambiguous"], 0)
+        self.assertEqual(bench_stages._leading_number_str(".615 (.294-1.28)"), ".615")
+
+    def test_evidence_concern_refilings_and_stage4_adjusted_accuracy_provenance(self) -> None:
+        import gold as bench_gold
+
+        rows = {
+            r["concern_id"]: r
+            for r in (
+                json.loads(line)
+                for line in (REPO_ROOT / "kb/benchmark/evidence_concerns_classification.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            )
+        }
+        self.assertEqual(rows["lit-interactions-20261011-plmdta-source-marijan2026#0"]["category"], "numeric-pattern")
+        self.assertEqual(rows["lit-cells-networks-20261011-ye2026grn-source-ye2026#0"]["category"], "numeric-pattern")
+        self.assertEqual(rows["perturbation-ahlmann-20261011-source-data-ed-fig8#0"]["category"], "numeric-pattern")
+        self.assertEqual(rows["lit-cells-networks-20261011-chen2026-source-chen2026#0"]["category"], "methodology")
+        self.assertEqual(rows["lit-structure-20261011-scaffoldlab-source-zheng2026#0"]["category"], "methodology")
+
+        kf_all = bench_gold.build_stage5_known_findings(REPO_ROOT, split="all")
+        kf_dev = bench_gold.build_stage5_known_findings(REPO_ROOT, split="dev")
+        ahl_id = "evidence_concern:perturbation-ahlmann-20261011-source-data-ed-fig8#0"
+        self.assertIn(ahl_id, {t["finding_id"] for t in kf_all["targets"] if t["has_implemented_check"]})
+        self.assertNotIn(ahl_id, {t["finding_id"] for t in kf_dev["targets"]})
+        self.assertIn(ahl_id, {s["finding_id"] for s in kf_dev["skipped_test_findings"]})
+
+        # Stage 4 provenance is computed dynamically from data/provenance/records without hard-coded counts.
+        snap = bench_common.StoreSnapshot.load(REPO_ROOT)
+        s4_gold = bench_gold.build_stage4_gold(REPO_ROOT, snap)
+        prov = bench_stages._compute_stage4_provenance(REPO_ROOT, {c["case_id"] for c in s4_gold["pre554_configurations"]})
+        self.assertIn("2,626 records:add", prov)
+        self.assertIn("243 addUseCaseCoverage", prov)
+        with tempfile.TemporaryDirectory() as td:
+            pdir = Path(td) / "data/provenance/records"
+            pdir.mkdir(parents=True)
+            (pdir / "0.jsonl").write_text(json.dumps({"id": "c1", "added_by": "records:add", "changed_by": []}) + "\n", encoding="utf-8")
+            dyn_prov = bench_stages._compute_stage4_provenance(Path(td), {"c1"})
+            self.assertIn("1 of 1 cases: 1 records:add", dyn_prov)
+
+    def test_test_half_isolation_in_baseline_and_scorecard_md(self) -> None:
+        import check as bench_check
+        import run as bench_run
+
+        full_all = {
+            "schema_version": "intake-benchmark-scorecard@1",
+            "set": "all",
+            "stages": ["1", "2", "3", "4", "6"],
+            "paper_counts": {"total": 2, "dev": 1, "test": 1},
+            "scorecard_sha256": "allsha",
+            "metrics": {
+                "stage1": {
+                    "overall": {"papers": 2, "evaluated": 2, "cache_missing": 0, "with_table": 2, "with_numeric_candidate": 2, "table_share": 1.0, "candidate_share": 1.0, "zero_yield_reasons": {}},
+                    "by_stratum": {},
+                    "by_split": {
+                        "dev": {"papers": 1, "evaluated": 1, "cache_missing": 0, "with_table": 1, "with_numeric_candidate": 1, "table_share": 1.0, "candidate_share": 1.0, "zero_yield_reasons": {}},
+                        "test": {"papers": 1, "evaluated": 1, "cache_missing": 0, "with_table": 1, "with_numeric_candidate": 1, "table_share": 1.0, "candidate_share": 1.0, "zero_yield_reasons": {}},
+                    },
+                    "papers": [
+                        {"source_id": "dev-p", "split": "dev", "stratum": "html", "tables": 1, "candidates": 10},
+                        {"source_id": "test-p-secret", "split": "test", "stratum": "html", "tables": 2, "candidates": 20},
+                    ],
+                },
+                "stage2": {
+                    "gold_results_total": 30,
+                    "position_matched": 15,
+                    "unique_value_matched": 0,
+                    "matched_total": 15,
+                    "matched_exact_printed": 15,
+                    "ambiguous": 0,
+                    "same_row_value_col_differs": 2,
+                    "value_found_row_lost": 1,
+                    "recall_position_matched": 0.5,
+                    "recall_unique_value": 0.0,
+                    "recall_exact_printed": 0.5,
+                    "recall_numeric_equivalent": 0.5,
+                    "unmatched_pipeline_cells": 5,
+                    "precision_sample_count": 2,
+                    "unparsed_gold_locators": {"total": 2, "by_form": {"figure": 2}, "examples_by_form": {"figure": [{"split": "dev", "source_locator": "dev Fig 1"}, {"split": "test", "source_locator": "secret test Fig 9"}]}},
+                    "by_split": {
+                        "dev": {"gold_results": 10, "pipeline_candidates": 10, "matched_exact": 5, "position_matched": 5, "unique_value_matched": 0, "ambiguous": 0, "same_row_value_col_differs": 1, "value_found_row_lost": 0, "unparsed_gold_locators": 1},
+                        "test": {"gold_results": 20, "pipeline_candidates": 20, "matched_exact": 10, "position_matched": 10, "unique_value_matched": 0, "ambiguous": 0, "same_row_value_col_differs": 1, "value_found_row_lost": 1, "unparsed_gold_locators": 1},
+                    },
+                    "per_paper": [
+                        {"source_id": "dev-p", "split": "dev", "stratum": "html", "gold_results": 10, "pipeline_candidates": 10, "position_matched": 5, "unique_value_matched": 0, "matched_total": 5, "recall_numeric_equiv": 0.5, "ambiguous": 0, "same_row_value_col_differs": 1, "value_found_row_lost": 0, "unparsed_gold_locators": 1},
+                        {"source_id": "test-p-secret", "split": "test", "stratum": "html", "gold_results": 20, "pipeline_candidates": 20, "position_matched": 10, "unique_value_matched": 0, "matched_total": 10, "recall_numeric_equiv": 0.5, "ambiguous": 0, "same_row_value_col_differs": 1, "value_found_row_lost": 1, "unparsed_gold_locators": 1},
+                    ],
+                },
+                "stage3": {
+                    "matched_cells": 15,
+                    "matched_and_promoted": 5,
+                    "dropped_in_promote": 10,
+                    "fields": {},
+                    "disagreement_sample_count": 0,
+                    "disagreements_total": 0,
+                    "drop_reasons": {"no_metric_axis": 10},
+                    "by_split": {
+                        "dev": {"papers_with_drops": 0, "matched_cells": 5, "matched_and_promoted": 5, "dropped_in_promote": 0, "reasons": {}},
+                        "test": {"papers_with_drops": 1, "matched_cells": 10, "matched_and_promoted": 0, "dropped_in_promote": 10, "reasons": {"no_metric_axis": 10}},
+                    },
+                    "drop_reasons_by_paper": [
+                        {"source_id": "test-p-secret", "split": "test", "matched_cells": 10, "matched_and_promoted": 0, "dropped_in_promote": 10, "reasons": {"no_metric_axis": 10}},
+                    ],
+                },
+                "stage4": {
+                    "wrong_parent_total": 1,
+                    "implementations": {
+                        "decide_configuration": {
+                            "pre554_configurations": {
+                                "total": 10,
+                                "correct_parent": 7,
+                                "wrong_parent": 2,
+                                "wrong_parent_breakdown": {"uses_model_target": 1, "variant_or_family_related": 0, "wrong": 1},
+                                "abstained": 1,
+                                "decisions": 9,
+                                "accuracy_among_decisions": 0.7778,
+                                "strict_wrong_over_decisions": 0.1111,
+                                "adjusted_accuracy_among_decisions": 0.8889,
+                                "abstention_rate": 0.1,
+                            }
+                        },
+                        "verify_name_rule": {
+                            "default": {"label": "default", "pre554_configurations": {"total": 10, "matched": 7, "rejected": 3, "pass_rate": 0.7}},
+                            "strict": {"pre554_configurations": {"total": 10, "matched": 6, "rejected": 4, "pass_rate": 0.6}},
+                        },
+                    },
+                },
+                "stage6": {
+                    "status": "measured",
+                    "papers_checked": 2,
+                    "hashes_equal": 2,
+                    "hashes_equal_rate": 1.0,
+                    "mismatches": [],
+                    "paper_hashes": {
+                        "dev-p": {"tool_agnostic_sha256": "d1", "pipeline_output_sha256": "d1"},
+                        "test-p-secret": {"tool_agnostic_sha256": "t1", "pipeline_output_sha256": "t1"},
+                    },
+                },
+            },
+        }
+
+        baseline = bench_check.build_baseline_document(full_all)
+        bm = baseline["sets"]["all"]["metrics"]
+        self.assertEqual([r["source_id"] for r in bm["stage1"]["papers"]], ["dev-p"])
+        self.assertEqual([r["source_id"] for r in bm["stage2"]["per_paper"]], ["dev-p"])
+        self.assertEqual(bm["stage3"]["drop_reasons_by_paper"], [])
+        self.assertIn("test-p-secret", bm["stage6"]["paper_hashes"])
+        self.assertEqual(bm["stage2"]["by_split"]["test"]["gold_results"], 20)
+        # Caller artifact retains full per-paper test detail.
+        self.assertEqual(len(full_all["metrics"]["stage2"]["per_paper"]), 2)
+
+        md = bench_run.format_scorecard_markdown(full_all)
+        self.assertIn("| dev-p |", md)
+        self.assertNotIn("test-p-secret", md)
+        self.assertNotIn("secret test Fig 9", md)
+        self.assertIn("test (aggregate totals, 1 papers)", md)
+        self.assertIn("88.9%", md)
 
 
 if __name__ == "__main__":

@@ -1,9 +1,11 @@
 """Gold-set builders for Stage 4 (grounding) and Stage 5 (known findings)."""
 from __future__ import annotations
 
+import ast
 import collections
 import json
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
 
@@ -42,6 +44,117 @@ MASSSPECGYM_DESIGN_SOURCES = [
     "model-pages-20261127-batch9-mvp-source-paper",
     "model-pages-20261127-batch9-molforge-source-msgwild",
 ]
+
+
+def _const_str(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _derive_qc_checks_from_pipeline(pipeline_path: Path) -> set[str]:
+    if not pipeline_path.is_file():
+        return set()
+    tree = ast.parse(pipeline_path.read_text(encoding="utf-8"), filename=str(pipeline_path))
+    keys: set[str] = set()
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.name != "run_paper_qc":
+            continue
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Dict):
+                continue
+            kv: dict[str, str | None] = {}
+            for k_node, v_node in zip(sub.keys, sub.values):
+                k = _const_str(k_node)
+                if k in ("rule", "severity"):
+                    kv[k] = _const_str(v_node)
+            if kv.get("rule") and kv.get("severity") in ("high", "medium"):
+                keys.add(str(kv["rule"]))
+    return keys
+
+
+def _derive_discrepancy_checks(disc_path: Path) -> set[str]:
+    if not disc_path.is_file():
+        return set()
+    tree = ast.parse(disc_path.read_text(encoding="utf-8"), filename=str(disc_path))
+    keys: set[str] = set()
+    for sub in ast.walk(tree):
+        if not isinstance(sub, ast.Call):
+            continue
+        is_finding = (
+            (isinstance(sub.func, ast.Name) and sub.func.id == "Finding")
+            or (isinstance(sub.func, ast.Attribute) and sub.func.attr == "Finding")
+        )
+        if not is_finding:
+            continue
+        rule = _const_str(sub.args[0]) if sub.args else None
+        if not rule:
+            for kw in sub.keywords:
+                if kw.arg == "rule":
+                    rule = _const_str(kw.value)
+                    break
+        if rule:
+            keys.update((rule, f"discrepancies:{rule}", "discrepancies"))
+    return keys
+
+
+def _derive_ts_check_keys(code_root: Path) -> set[str]:
+    checks_dir = code_root / "scripts/omics/checks"
+    if not checks_dir.is_dir():
+        return set()
+    stages_path = code_root / "kb/benchmark/stages.py"
+    ts_files: list[Path] = []
+    if stages_path.is_file():
+        stages_src = stages_path.read_text(encoding="utf-8")
+        # Follow the modules imported by _render_ts_checks_runner.
+        runner_m = re.search(r"def _render_ts_checks_runner\b.*?(?=\ndef |\Z)", stages_src, re.DOTALL)
+        snippet = runner_m.group(0) if runner_m else ""
+        for mod in re.findall(r'checks_dir\s*/\s*"([A-Za-z0-9_]+)"', snippet):
+            cand = checks_dir / f"{mod}.ts"
+            if cand.is_file() and cand not in ts_files:
+                ts_files.append(cand)
+    if not ts_files:
+        ts_files = sorted(checks_dir.glob("*.ts"))
+    keys: set[str] = set()
+    for tf in ts_files:
+        text = tf.read_text(encoding="utf-8")
+        id_m = re.search(r'\bid\s*:\s*"([^"]+)"', text)
+        rules_m = re.search(r'\brules\s*:\s*\[([^\]]*)\]', text, re.DOTALL)
+        if not id_m or not rules_m:
+            continue
+        chk_id = id_m.group(1)
+        keys.add(chk_id)
+        for rule in re.findall(r'"([^"]+)"', rules_m.group(1)):
+            keys.add(rule)
+            keys.add(f"{chk_id}:{rule}")
+    return keys
+
+
+def derive_implemented_check_keys(root: Path = REPO_ROOT) -> set[str]:
+    """Derive the check keys the Stage 5 pipeline can actually emit from source code."""
+    has_local_code = (
+        (root / "kb/paper_pipeline.py").is_file()
+        or (root / "kb/discrepancies.py").is_file()
+        or (root / "scripts/omics/checks").is_dir()
+    )
+    code_root = root if has_local_code else REPO_ROOT
+    keys: set[str] = set()
+    keys.update(_derive_qc_checks_from_pipeline(code_root / "kb/paper_pipeline.py"))
+    keys.update(_derive_discrepancy_checks(code_root / "kb/discrepancies.py"))
+    keys.update(_derive_ts_check_keys(code_root))
+    return keys
+
+
+def _annotate_target_checks(row: dict[str, Any], implemented_checks: set[str]) -> dict[str, Any]:
+    exp_checks = [str(x) for x in (row.get("expected_checks") or [])]
+    impl_exp = [c for c in exp_checks if c in implemented_checks]
+    miss_exp = [c for c in exp_checks if c not in implemented_checks]
+    return {
+        **row,
+        "implemented_expected_checks": impl_exp,
+        "missing_expected_checks": miss_exp,
+        "has_implemented_check": bool(impl_exp) if exp_checks else True,
+    }
 
 
 def is_massspecgym_source(source_id: str) -> bool:
@@ -244,13 +357,14 @@ def build_stage5_known_findings(
     *,
     split: str = "all",
 ) -> dict[str, Any]:
-    """Catalog Stage 5 real-error targets, negative controls, and MassSpecGym design papers.
+    """Catalog Stage 5 known-issue targets, negative controls, and MassSpecGym design papers.
 
     Loads curated targets and 64 classified evidence concerns from
     kb/benchmark/known_findings.jsonl and kb/benchmark/evidence_concerns_classification.jsonl
     when present for this snapshot, and respects split=('dev'|'test'|'all') so test-paper
     known findings do not run on dev PR checks.
     """
+    implemented_checks = derive_implemented_check_keys(root)
     snap = snapshot or StoreSnapshot.load(root)
     _by_sha, objs_by_source = load_archive_index(root)
     norms_by_sha: dict[str, list[str]] = collections.defaultdict(list)
@@ -359,7 +473,7 @@ def build_stage5_known_findings(
                 })
                 continue
             if hydrated["polarity"] == "target":
-                target_findings.append(hydrated)
+                target_findings.append(_annotate_target_checks(hydrated, implemented_checks))
             else:
                 negative_controls.append(hydrated)
     else:
@@ -393,11 +507,11 @@ def build_stage5_known_findings(
                 "target_values": [],
             }
             if entry["polarity"] == "target":
-                target_findings.append(entry)
+                target_findings.append(_annotate_target_checks(entry, implemented_checks))
             elif outcome in ("explained", "false-positive"):
                 negative_controls.append(entry)
 
-    # MassSpecGym design set (separate informational row, never in real-error recall denominator)
+    # MassSpecGym design set (separate informational row, never in known-issue recall denominator)
     msg_cases: list[dict[str, Any]] = []
     for sid in MASSSPECGYM_DESIGN_SOURCES:
         if sid not in snap.sources_by_id:
@@ -423,12 +537,26 @@ def build_stage5_known_findings(
     for it in target_findings:
         by_bucket[it["bucket"]].append(it)
 
+    no_check_targets = [
+        {
+            "finding_id": t["finding_id"],
+            "source_id": t.get("source_id"),
+            "bucket": t["bucket"],
+            "split": t.get("split"),
+            "missing_expected_checks": list(t.get("missing_expected_checks") or []),
+        }
+        for t in target_findings
+        if not t.get("has_implemented_check", True)
+    ]
+
     return {
         "split": split,
         "targets": target_findings,
         "negative_controls": negative_controls,
         "skipped_test_findings": skipped_test_findings,
         "targets_by_bucket": dict(by_bucket),
+        "implemented_check_keys": sorted(implemented_checks),
+        "no_check_implemented_targets": no_check_targets,
         "discrepancy_review_claims": dr_claims,
         "discrepancy_review_outcome_counts": dict(outcome_counts),
         "discrepancy_review_latest_outcome_counts": dict(latest_outcome_counts),

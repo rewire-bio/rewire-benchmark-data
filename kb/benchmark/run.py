@@ -164,6 +164,18 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
                 f"| {st} | {b['papers']} | {b['evaluated']} | {b['with_table']} | {b['with_numeric_candidate']} | "
                 f"{b['candidate_share']:.1%} | {b['zero_yield_reasons']} |"
             )
+        by_sp1 = s1.get("by_split") or {}
+        if by_sp1:
+            lines.append("")
+            for sp_name in ("dev", "test"):
+                if sp_name in by_sp1:
+                    sb = by_sp1[sp_name]
+                    lines.append(
+                        f"- Split `{sp_name}` totals: {sb['evaluated']}/{sb['papers']} evaluated, "
+                        f"tables>=1={sb['with_table']} ({sb['table_share']:.1%}), "
+                        f"candidates>=1={sb['with_numeric_candidate']} ({sb['candidate_share']:.1%}), "
+                        f"zero_yield={sb.get('zero_yield_reasons', {})}"
+                    )
         lines.append("")
 
     if "stage2" in m:
@@ -178,6 +190,8 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             f"- Unique-value recall: {s2.get('unique_value_matched', 0)}/{s2['gold_results_total']} ({_pct(s2.get('recall_unique_value'))})",
             f"- Headline recall (position + unique): {s2['matched_total']}/{s2['gold_results_total']} ({_pct(s2.get('recall_numeric_equivalent'))})",
             f"- Ambiguous (shared value in table without unique/position resolution, excluded from recall): {s2.get('ambiguous', 0)}",
+            f"- Same row and value, column label differs (excluded from recall): {s2.get('same_row_value_col_differs', 0)}",
+            f"- Value found in the table, row label lost (excluded from recall): {s2.get('value_found_row_lost', 0)}",
             f"- Exact printed value among paired cells: {s2['matched_exact_printed']} ({_pct(s2.get('recall_exact_printed'))})",
             f"- Unmatched pipeline cells: {s2['unmatched_pipeline_cells']} | Promoted sample pool: {s2.get('promoted_sample_pool', 0)} (precision sample: {s2['precision_sample_count']})",
         ])
@@ -186,27 +200,55 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             wt3_m = wt3.get("matched_total", 0)
             lines.append(
                 f"- Headline without 3 largest papers ({', '.join(wt3.get('excluded_papers') or [])}): "
-                f"{wt3_m}/{wt3_g} ({_pct(wt3.get('recall_headline'), not_measured_msg='not measured: 0 remaining gold results')}); ambiguous={wt3.get('ambiguous', 0)}"
+                f"{wt3_m}/{wt3_g} ({_pct(wt3.get('recall_headline'), not_measured_msg='not measured: 0 remaining gold results')}); "
+                f"ambiguous={wt3.get('ambiguous', 0)}, "
+                f"same_row_value_col_differs={wt3.get('same_row_value_col_differs', 0)}, "
+                f"value_found_row_lost={wt3.get('value_found_row_lost', 0)}"
             )
         if ul:
             lines.append(f"- Unparsed gold locators: {ul.get('total', 0)} (by form: {ul.get('by_form', {})})")
             ex_map = ul.get("examples_by_form") or {}
             for fm, exs in sorted(ex_map.items()):
-                shown = [e for e in exs if scorecard["set"] == "all" or e.get("split") == "dev"]
+                shown = [e for e in exs if e.get("split") == "dev"]
                 if shown:
-                    lines.append(f"  - `{fm}` examples: {[e['source_locator'] for e in shown[:2]]}")
+                    lines.append(f"  - `{fm}` dev examples: {[e['source_locator'] for e in shown[:2]]}")
         per_p = s2.get("per_paper") or []
-        if per_p:
+        by_sp2 = s2.get("by_split") or {}
+        if per_p or by_sp2:
             lines.extend([
                 "",
-                "| Paper | Split | Stratum | Gold | Cands | Pos | Uniq | Headline | Ambig | Unparsed |",
-                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+                "| Paper | Split | Stratum | Gold | Cands | Pos | Uniq | Headline | Ambig | ColDiff | RowLost | Unparsed |",
+                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
             ])
-            for pr in sorted(per_p, key=lambda r: (r.get("split", ""), -int(r.get("matched_total") or 0), r["source_id"])):
+            shown_rows = [
+                pr for pr in sorted(per_p, key=lambda r: (r.get("split", ""), -int(r.get("matched_total") or 0), r["source_id"]))
+                if scorecard.get("set") != "all" or pr.get("split") != "test"
+            ]
+            for pr in shown_rows:
                 lines.append(
                     f"| {pr['source_id']} | {pr.get('split', '')} | {pr.get('stratum', '')} | {pr['gold_results']} | "
                     f"{pr['pipeline_candidates']} | {pr.get('position_matched', 0)} | {pr.get('unique_value_matched', 0)} | "
-                    f"{pr['matched_total']} ({_pct(pr.get('recall_numeric_equiv'))}) | {pr.get('ambiguous', 0)} | {pr.get('unparsed_gold_locators', 0)} |"
+                    f"{pr['matched_total']} ({_pct(pr.get('recall_numeric_equiv'))}) | {pr.get('ambiguous', 0)} | "
+                    f"{pr.get('same_row_value_col_differs', 0)} | {pr.get('value_found_row_lost', 0)} | "
+                    f"{pr.get('unparsed_gold_locators', 0)} |"
+                )
+            if scorecard.get("set") == "all":
+                test_rows = [pr for pr in per_p if pr.get("split") == "test"]
+                tb = by_sp2.get("test") or {}
+                t_gold = int(tb.get("gold_results") if "gold_results" in tb else sum(r.get("gold_results", 0) for r in test_rows))
+                t_cands = int(tb.get("pipeline_candidates") if "pipeline_candidates" in tb else sum(r.get("pipeline_candidates", 0) for r in test_rows))
+                t_pos = int(tb.get("position_matched") if "position_matched" in tb else sum(r.get("position_matched", 0) for r in test_rows))
+                t_uniq = int(tb.get("unique_value_matched") if "unique_value_matched" in tb else sum(r.get("unique_value_matched", 0) for r in test_rows))
+                t_matched = t_pos + t_uniq
+                t_amb = int(tb.get("ambiguous") if "ambiguous" in tb else sum(r.get("ambiguous", 0) for r in test_rows))
+                t_coldiff = int(tb.get("same_row_value_col_differs") if "same_row_value_col_differs" in tb else sum(r.get("same_row_value_col_differs", 0) for r in test_rows))
+                t_rowlost = int(tb.get("value_found_row_lost") if "value_found_row_lost" in tb else sum(r.get("value_found_row_lost", 0) for r in test_rows))
+                t_unp = int(tb.get("unparsed_gold_locators") if "unparsed_gold_locators" in tb else sum(r.get("unparsed_gold_locators", 0) for r in test_rows))
+                t_rec = (t_matched / t_gold) if t_gold else 0.0
+                lines.append(
+                    f"| test (aggregate totals, {scorecard.get('paper_counts', {}).get('test', len(test_rows))} papers) | test | all | "
+                    f"{t_gold} | {t_cands} | {t_pos} | {t_uniq} | {t_matched} ({_pct(t_rec)}) | "
+                    f"{t_amb} | {t_coldiff} | {t_rowlost} | {t_unp} |"
                 )
         lines.append("")
 
@@ -256,17 +298,30 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         if drop_reasons or s3["dropped_in_promote"]:
             lines.extend(["", "### Promotion Drop Reasons (matched gold cells not promoted)", "", f"- Overall by reason: {drop_reasons}"])
             by_p_drops = s3.get("drop_reasons_by_paper") or []
-            if by_p_drops:
+            s3_by_sp = s3.get("by_split") or {}
+            if by_p_drops or ("test" in s3_by_sp and (s3_by_sp["test"].get("dropped_in_promote") or 0) > 0):
                 lines.extend([
                     "",
                     "| Paper | Split | Matched | Promoted | Dropped | Drop reasons |",
                     "| --- | --- | ---: | ---: | ---: | --- |",
                 ])
-                for dr in by_p_drops:
+                shown_drops = [
+                    dr for dr in by_p_drops
+                    if scorecard.get("set") != "all" or dr.get("split") != "test"
+                ]
+                for dr in shown_drops:
                     lines.append(
                         f"| {dr['source_id']} | {dr['split']} | {dr['matched_cells']} | {dr['matched_and_promoted']} | "
                         f"{dr['dropped_in_promote']} | {dr['reasons']} |"
                     )
+                if scorecard.get("set") == "all":
+                    td = s3_by_sp.get("test") or {}
+                    if td:
+                        lines.append(
+                            f"| test (aggregate totals across {td.get('papers_with_drops', 0)} papers with drops) | test | "
+                            f"{td.get('matched_cells', 0)} | {td.get('matched_and_promoted', 0)} | "
+                            f"{td.get('dropped_in_promote', 0)} | {td.get('reasons', {})} |"
+                        )
         lines.append("")
 
     if "stage4" in m:
@@ -275,6 +330,14 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         vr = s4["implementations"]["verify_name_rule"]
         g = dc["pre554_configurations"]
         wb = g.get("wrong_parent_breakdown") or {}
+        decs = int(g.get("decisions") if "decisions" in g else (int(g.get("correct_parent", 0)) + int(g.get("wrong_parent", 0))))
+        strict_wrong = int(wb.get("wrong", g.get("wrong_parent", 0)))
+        adj_acc = g.get("adjusted_accuracy_among_decisions")
+        if adj_acc is None and decs:
+            adj_acc = (decs - strict_wrong) / decs
+        wrong_over_dec = g.get("strict_wrong_over_decisions")
+        if wrong_over_dec is None and decs:
+            wrong_over_dec = strict_wrong / decs
         lines.extend([
             "## Stage 4: Grounding",
             "",
@@ -286,6 +349,11 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
                 if wb
                 else ""
             ),
+            f"- decide_configuration accuracy among decisions ({decs}): "
+            f"raw={_pct(g.get('accuracy_among_decisions'))} ({g['correct_parent']}/{decs}), "
+            f"adjusted={_pct(adj_acc)} (wrong/decisions={strict_wrong}/{decs} = {_pct(wrong_over_dec)}; "
+            f"uses_model_target={wb.get('uses_model_target', 0)}, "
+            f"variant_or_family_related={wb.get('variant_or_family_related', 0)})",
         ])
         if s4.get("curation_grounding_dropped"):
             lines.append(f"- `curation_grounding`: dropped ({s4.get('curation_grounding_drop_reason', '')})")
@@ -293,16 +361,18 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             lines.append(f"- Gold parent-link provenance: {s4['gold_parent_links_provenance']}")
         lines.extend([
             "",
-            "| Implementation | Gold dataset | Total | Correct | Wrong | Abstained | Accuracy (decisions) | Abstention rate |",
-            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-            f"| decide_configuration | pre554_configurations | {g['total']} | {g['correct_parent']} | {g['wrong_parent']} | "
-            f"{g['abstained']} | {g['accuracy_among_decisions']:.1%} | {g['abstention_rate']:.1%} |",
+            "| Implementation | Gold dataset | Total | Correct | Wrong (uses_model / family / wrong) | Abstained | Raw accuracy | Adjusted accuracy | Abstention rate |",
+            "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            f"| decide_configuration | pre554_configurations | {g['total']} | {g['correct_parent']} | "
+            f"{g['wrong_parent']} ({wb.get('uses_model_target', 0)} / {wb.get('variant_or_family_related', 0)} / {strict_wrong}) | "
+            f"{g['abstained']} | {g['accuracy_among_decisions']:.1%} | "
+            f"{_pct(adj_acc)} ({strict_wrong}/{decs} wrong) | {g['abstention_rate']:.1%} |",
         ])
         def_label = vr["default"].get("label") or "default (tuned on this gold)"
         for mode_label, vr_mode in ((f"verify_name_rule ({def_label})", vr["default"]), ("verify_name_rule (strict=True)", vr["strict"])):
             v = vr_mode["pre554_configurations"]
             lines.append(
-                f"| {mode_label} | pre554_configurations | {v['total']} | {v['matched']} | {v['rejected']} | 0 | {v['pass_rate']:.1%} | 0.0% |"
+                f"| {mode_label} | pre554_configurations | {v['total']} | {v['matched']} | {v['rejected']} | 0 | {v['pass_rate']:.1%} | - | 0.0% |"
             )
         lines.append("")
 
@@ -310,6 +380,8 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         s5 = m["stage5"]
         ov5 = s5["known_findings_overall_non_massspecgym"]
         fn = ov5.get("funnel") or {}
+        no_impl_n = int(ov5.get("no_check_implemented") or 0)
+        no_impl_missing = ov5.get("no_check_implemented_missing_checks") or {}
         lines.extend([
             "## Stage 5: Quality Checks",
             "",
@@ -322,53 +394,57 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         if s5.get("skipped_test_findings_count"):
             lines.append(f"- Known findings on test papers skipped in `{scorecard['set']}` set: {s5['skipped_test_findings_count']}")
         lines.extend([
-            f"- Known real-error findings recall (deduplicated, unique papers={ov5.get('unique_papers', 'n/a')}): "
+            f"- Known-issue targets recall (with implemented check, unique papers={ov5.get('unique_papers', 'n/a')}): "
             f"{ov5['found']}/{ov5['evaluated']} ({_pct(ov5.get('recall'))})",
-            f"- Funnel: total={fn.get('total', ov5['evaluated'])}, readable={fn.get('paper_readable', 'n/a')}, "
+            f"- Known-issue targets with no check implemented (outside recall denominator): {no_impl_n}"
+            + (f" (missing checks: {no_impl_missing})" if no_impl_missing else ""),
+            f"- Funnel (targets with implemented check): total={fn.get('total', ov5['evaluated'])}, readable={fn.get('paper_readable', 'n/a')}, "
             f"tables={fn.get('tables_extracted', 'n/a')}, promoted={fn.get('cells_promoted', 'n/a')}, "
             f"expected_check_raised={fn.get('expected_check_raised', ov5['found'])}",
             "",
-            "| Category | Eval | Readable | Tables | Promoted | Expected raised | Recall |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            "| Category | Eval | No check impl | Readable | Tables | Promoted | Expected raised | Recall |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ])
         for cat, b in s5["known_findings_by_category"].items():
             bf = b.get("funnel") or {}
             lines.append(
-                f"| {cat} | {b['evaluated']} | {bf.get('paper_readable', '-')} | {bf.get('tables_extracted', '-')} | "
+                f"| {cat} | {b['evaluated']} | {b.get('no_check_implemented', 0)} | {bf.get('paper_readable', '-')} | {bf.get('tables_extracted', '-')} | "
                 f"{bf.get('cells_promoted', '-')} | {b['found']} | {_pct(b.get('recall'))} |"
             )
         neg = s5.get("negative_controls_discrepancy_reviews") or {}
         if neg:
             nf = neg.get("funnel") or {}
             lines.append(
-                f"| negative_controls (explained + false-positive) | {neg['evaluated']} | {nf.get('paper_readable', '-')} | "
+                f"| negative_controls (explained + false-positive) | {neg['evaluated']} | 0 | {nf.get('paper_readable', '-')} | "
                 f"{nf.get('tables_extracted', '-')} | {nf.get('cells_promoted', '-')} | {neg['found']} (false alarms) | {_pct(neg.get('recall'))} |"
             )
         mr = s5["massspecgym_design_set_row"]
         mf = mr.get("funnel") or {}
         lines.append(
-            f"| massspecgym_design_set (excluded from recall) | {mr['evaluated']} | {mf.get('paper_readable', '-')} | "
+            f"| massspecgym_design_set (excluded from recall) | {mr['evaluated']} | 0 | {mf.get('paper_readable', '-')} | "
             f"{mf.get('tables_extracted', '-')} | {mf.get('cells_promoted', '-')} | {mr['found']} | {_pct(mr.get('recall'))} |"
         )
         sf = s5["seeded_faults"]
-        elig_n = sf.get("eligible_papers") if "eligible_papers" in sf else len(sf.get("clean_test_papers") or [])
+        smoke_label = sf.get("smoke_test_label")
+        if not smoke_label:
+            inj_tot = int(sf.get("fault_injectors_total") or 0)
+            inj_det = int(sf.get("fault_injectors_detected") or 0)
+            dev_n = int(sf.get("eligible_dev_papers") or 0)
+            smoke_label = f"fault injectors detected: {inj_det} of {inj_tot} (smoke test on {dev_n} development papers)"
         lines.extend([
             "",
-            f"- Seeded faults ({elig_n} papers eligible: {sf.get('eligible_dev_papers', 0)} dev, {sf.get('eligible_test_papers', len(sf.get('clean_test_papers') or []))} test): "
-            + (
-                f"{sf['total_raised_expected']}/{sf['total_injected']} ({_pct(sf.get('overall_detection_rate'))})"
-                if sf.get("total_injected", 0) > 0
-                else "not measured: 0 eligible papers kept promoted cells"
-            ),
+            f"- Seeded faults smoke test: {smoke_label} (total injections={sf.get('total_injected', 0)}, detected on injected record={sf.get('total_detected_on_injected_record', 0)})",
             f"- Seeded faults test-half status: {sf.get('test_half_status', 'not measured')}",
             "",
-            "| Fault | Expected checks | Injected | Raised (expected) | Detection rate | Raised by check |",
-            "| --- | --- | ---: | ---: | ---: | --- |",
+            "| Fault | Expected checks | Injections | Detected on injected record | Smoke test pass | Checks on injected record |",
+            "| --- | --- | ---: | ---: | --- | --- |",
         ])
         for fk, fb in sf["by_fault"].items():
-            rate_str = _pct(fb.get("detection_rate"), not_measured_msg="not measured: 0 injected") if fb.get("injected", 0) > 0 else "not measured"
+            inj_n = int(fb.get("injected") or 0)
+            det_n = int(fb.get("detected_on_injected_record") or 0)
+            pass_str = f"{'pass' if fb.get('smoke_test_passed') else 'fail'} ({det_n}/{inj_n})" if inj_n > 0 else "not measured"
             lines.append(
-                f"| {fk} | {', '.join(fb['expected_checks'])} | {fb['injected']} | {fb['raised_expected']} | {rate_str} | {fb['by_check']} |"
+                f"| {fk} | {', '.join(fb['expected_checks'])} | {inj_n} | {det_n} | {pass_str} | {fb['by_check']} |"
             )
         uf = s5["unmodified_test_flags"]
         uf_n = uf.get("clean_eligible_papers_count", uf.get("clean_test_papers_count", 0))
