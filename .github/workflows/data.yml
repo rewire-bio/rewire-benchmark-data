@@ -450,22 +450,22 @@ jobs:
 
             npx tsx scripts/omics/records.ts add --shapes --root "$SCRATCH_VERIFY" "$RUNNER_TEMP/ci_fix_prom_grounded/combined_add.jsonl" ci-fixture-promote
             python3 - "$SCRATCH_VERIFY" <<'PY'
-import json
-import sys
-from pathlib import Path
+          import json
+          import sys
+          from pathlib import Path
 
-root = Path(sys.argv[1])
-src_path = root / "data/entities/sources.jsonl"
-srcs = [json.loads(l) for l in src_path.read_text("utf-8").splitlines() if l.strip()]
-for s in srcs:
-    s["status"] = "source_checked"
-src_path.write_text("".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) + "\n" for s in srcs), encoding="utf-8")
-for obj_file in (root / "data/archive/objects").glob("*.jsonl"):
-    rows = [json.loads(l) for l in obj_file.read_text("utf-8").splitlines() if l.strip()]
-    for r in rows:
-        r["origin"] = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC9999999/fullTextXML"
-    obj_file.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
-PY
+          root = Path(sys.argv[1])
+          src_path = root / "data/entities/sources.jsonl"
+          srcs = [json.loads(l) for l in src_path.read_text("utf-8").splitlines() if l.strip()]
+          for s in srcs:
+              s["status"] = "source_checked"
+          src_path.write_text("".join(json.dumps(s, ensure_ascii=False, separators=(",", ":")) + "\n" for s in srcs), encoding="utf-8")
+          for obj_file in (root / "data/archive/objects").glob("*.jsonl"):
+              rows = [json.loads(l) for l in obj_file.read_text("utf-8").splitlines() if l.strip()]
+              for r in rows:
+                  r["origin"] = "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC9999999/fullTextXML"
+              obj_file.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
+          PY
             git -C "$SCRATCH_VERIFY" add data/entities data/evidence data/provenance data/vocab data/ontology data/archive/objects data/omics prompts kb/curation
             git -C "$SCRATCH_VERIFY" commit -q -m "base grounded fixture batch"
 
