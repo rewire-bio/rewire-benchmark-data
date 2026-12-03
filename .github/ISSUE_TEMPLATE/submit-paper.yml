@@ -1,14 +1,12 @@
 name: Submit a benchmark paper
 description: Submit a published paper, preprint, or table file for reproducible archival, graph linking, and automated literature QC.
 title: "[Paper]: "
-labels:
-  - paper
 body:
   - type: markdown
     attributes:
       value: |
         Submit a DOI, PMCID, preprint URL, publisher URL, or spreadsheet attachment.
-        Applying the `paper` label archives the source bytes, builds deterministic table candidates, grounds unambiguous models, datasets, and tasks, and posts an automated literature QC report back to this issue.
+        A maintainer reads the submission and applies the `paper` label. That archives the source bytes, builds deterministic table candidates, grounds unambiguous models, datasets, and tasks, and posts an automated literature QC report back to this issue.
   - type: input
     id: target
     attributes:
