@@ -43,7 +43,7 @@ All remaining eligible candidates are assigned to `dev` or `test` by a fixed par
 
 To keep held-out `test` details isolated:
 
-- Pull-request CI runs `--set dev`. Known findings whose sources sit in the held-out `test` split (5 papers) run only in `--set all`.
+- Pull-request CI runs `--set dev`. Known findings whose sources sit in the held-out `test` split (`2` findings across `2` test papers in `kb/benchmark/known_findings.jsonl`, after excluding non-numeric concerns and `investigating` discrepancy claims) run only in the `all` set.
 - This document reports `test` totals in aggregate only and omits all per-paper `test` scores, failure examples, and drop breakdowns.
 - Committed adjudication samples (`kb/benchmark/adjudication/*.jsonl`) contain only `dev` and external non-test rows.
 - Every sample row checks `_is_open_access_source(obj_meta, source_rec)` (`visibility == "public"` and `archive_tier` in `{"t0-public", "t1-public-nc"}` without `"all rights reserved"`, `"no reuse"`, `"publisher copyright"`, or `"nd"` restrictions) and strips `table_text` on non-open-access sources (`t3-verbatim-nd-nc`, `t4-private`, or restricted licences).
@@ -74,7 +74,7 @@ To keep held-out `test` details isolated:
 
 5. **Quality Checks (Stage 5).** Evaluates all 10 checks in `run_paper_qc`, `kb/discrepancies.py`, and TypeScript store validators `C14` to `C16` (when `node_modules/.bin/tsx` is present):
    - Known-finding targets and discrepancy negative controls are committed in `kb/benchmark/known_findings.jsonl`, backed by `kb/benchmark/evidence_concerns_classification.jsonl` which classifies all `64` store `evidence_concerns` entries into `numeric-pattern` (`12`), `prose-versus-table` (`16`), `methodology` (`33`), `licensing` (`1`), and `other` (`2`).
-   - Targets are deduplicated to one finding per real error (`14` items in `all`, `8` items in `dev`): only discrepancy reviews whose latest claim outcome is `confirmed-error` or `awaiting-correction` (`1` unique discrepancy of `20`, `discrepancy-52a714eb6bb63442`, deduplicated with `alphagenome_off_by_one` and its `evidence_concerns` entry so Alavi counts once), `bergquist_copy_of_pejaver` (`1` item), and the `12` `numeric-pattern` evidence concerns. The `17` resolved discrepancy reviews (`13` `explained`, `4` `false-positive`) form a separate negative-control set where raised checks count as false alarms. MassSpecGym design papers remain reported on their own excluded row.
+   - Targets are deduplicated to one finding per real error (`14` items across `9` unique papers in `all`, `13` items across `8` unique papers in `dev`): only discrepancy reviews whose latest claim outcome is `confirmed-error` or `awaiting-correction` (`1` unique discrepancy of `20`, `discrepancy-52a714eb6bb63442`, Alavi 2026 AlphaGenome), deduplicated with `alphagenome_off_by_one` and its `evidence_concerns` entry so Alavi counts once), `bergquist_copy_of_pejaver` (`1` item), and the `12` `numeric-pattern` evidence concerns. The `17` resolved discrepancy reviews (`13` `explained`, `4` `false-positive`) form a separate negative-control set where raised checks count as false alarms. MassSpecGym design papers remain reported on their own excluded row.
    - Because the `discrepancy_review` bucket was originally surfaced by `kb/discrepancies.py`, those cases verify that the isolated paper pipeline path reproduces the finder rather than serving as an independent test of finder validity.
    - Each finding runs in an isolated workspace stripping only the evaluated paper's own study (`{sid}` and its `companion_of` sources), preserving companion study results from other studies referenced on discrepancy claims.
    - Each finding is tracked through a four-step funnel: `paper_readable`, `tables_extracted`, `cells_promoted`, and `expected_check_raised` (requiring an expected check rule to match the named target record IDs or target values rather than counting any unrelated flag on the paper).
@@ -99,10 +99,10 @@ The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests 
 
 ## Scorecard Results
 
-The committed baseline in `kb/benchmark/baseline.json` is populated from two GitHub Actions CI runs on commit `7684337f` (`4` workers, zero `cache_missing`):
+The committed baseline in `kb/benchmark/baseline.json` was populated from CI runs `47202056922` (`all`) and `47202069910` (`dev`) on commit `7684337f` and verified with identical metrics and scorecard hashes on commit `532be3e8` (`4` workers, zero `cache_missing`):
 
-- Full set (`all`, 40 papers): CI run `47202056922` (`workflow_dispatch`, scorecard hash `b296ab3e6ef5060ca800e6b23c5e2b6746aaec0987471cbf6302d526a2cee497`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad`, total wall time `797.60s`).
-- Development set (`dev`, 20 papers): CI run `47202069910` (`pull_request` on the ephemeral merge with `main`, scorecard hash `920bff1302f8e92fd9c6f39434c83305e7f7a0865fde70dad5805a95981e1cd8`, store hash `e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753`, code hash `5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad`, total wall time `718.47s`).
+- Full set (`all`, 40 papers): CI run `47206321915` (`workflow_dispatch`, scorecard hash `b296ab3e6ef5060ca800e6b23c5e2b6746aaec0987471cbf6302d526a2cee497`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad`, total wall time `674.75s`).
+- Development set (`dev`, 20 papers): CI run `47206333132` (`pull_request` on the ephemeral merge with `main`, scorecard hash `920bff1302f8e92fd9c6f39434c83305e7f7a0865fde70dad5805a95981e1cd8`, store hash `e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753`, code hash `5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad`, total wall time `816.35s`).
 
 ### Stage 1: Coverage (`all`, 40 papers)
 
@@ -116,7 +116,7 @@ Evaluated: `40/40` (`cache_missing: 0`), `Tables >= 1`: `21/40` (`52.5%`), `Nume
 | pdf_only | 8 | 8 | 0 | 0 | 0.0% | `no_machine_readable_layer: 8` |
 | spreadsheet_or_csv | 11 | 11 | 9 | 9 | 81.8% | `layer_present_but_no_grid: 1, no_machine_readable_layer: 1` |
 
-On `dev` (`47202069910`): `12/20` (`60.0%`) yielded tables and numeric candidates (`html: 2/2`, `html_403: 0/1`, `jats_xml: 5/7`, `pdf_only: 0/4`, `spreadsheet_or_csv: 5/6`).
+On `dev` (`47206333132`): `12/20` (`60.0%`) yielded tables and numeric candidates (`html: 2/2`, `html_403: 0/1`, `jats_xml: 5/7`, `pdf_only: 0/4`, `spreadsheet_or_csv: 5/6`).
 
 ### Stage 2: Cells (`all`, 40 papers)
 
@@ -156,8 +156,8 @@ Per-paper Stage 2 outcomes on `dev` (`20` papers):
 | `ucc-docking-cluspro-bm5-2020-source` | html_403 | 111 | 0 | 0 | 0 | 0 (0.0%) | 0 | 0 |
 
 Audit of papers that previously had candidates and zero matches:
-- `dev` (`5` papers): `rna-pathogen-20261009-source-devries2021-supp` was a harness alignment fault (fixed via `SuppS2`/`SuppS4` sheet matching, recovering `297/299`); `model-coverage-rhofold-2024-fig2-source` was a partial harness fault (fixed via `fig2hi!CELL` sheet notation for `56/112` sheet cells, while the remaining `56` have Angstrom units refused by `value.ts` in the reader); `lit-cells-networks-20261011-perturbench-v4-source-wu2025` (`html` tables lack `<label>` and `<caption>`), `uc-clinical-20260930-source-oncovi` (`html` tables lack `<label>` and `<caption>`, plus figure/prose locators), and `somatic-20261009-source-guille2025` (benchmarked XML covers main Tables 1 and 2 while gold results sit in supplementary Excel) remain pipeline or source-scope gaps.
-- `test` (`6` papers, reported in aggregate only): `2` papers had harness container or single-sheet alignment faults that are now fixed, while `4` remain pipeline or source-scope gaps (empty HTML labels/captions, a `<graphic>` image table in JATS XML, and an aggregated-means gold sheet versus raw per-seed spreadsheet rows).
+- `dev` (`5` papers): `rna-pathogen-20261009-source-devries2021-supp` was a harness alignment fault (fixed via `SuppS2`/`SuppS4` sheet matching, recovering `297/299`; the remaining `2` cells are non-numeric threshold strings); `model-coverage-rhofold-2024-fig2-source` was a partial harness fault (fixed via `fig2hi!CELL` sheet notation for `56/112` sheet cells, while the remaining `56` have Angstrom units refused by `value.ts` in the reader); `lit-cells-networks-20261011-perturbench-v4-source-wu2025` (the HTML reader emitted `421` candidates, including gold values, but `html-table-grid@1` left `<label>` and `<caption>` empty so tables lack numbers to align), `uc-clinical-20260930-source-oncovi` (the HTML reader left `<label>` and `<caption>` empty on `32` inline candidates, while gold results sit in Supplemental Table S6 and `4` figure/prose locators), and `somatic-20261009-source-guille2025` (benchmarked XML covers main Tables 1 and 2 while gold results sit in supplementary Excel) remain pipeline or source-scope gaps.
+- `test` (`6` papers, reported in aggregate only): `2` papers had harness container or single-sheet alignment faults that are now fixed, while `4` remain pipeline or source-scope gaps (`2` HTML papers whose `html-table-grid@1` output emitted candidates with empty `<label>` and `<caption>`, a `<graphic>` image table in JATS XML, and an aggregated-means gold sheet versus raw per-seed spreadsheet rows).
 
 ### Stage 3: Attachment and Promotion Drop Reasons (`all`, 40 papers)
 
@@ -202,7 +202,7 @@ Exclusions when building non-circular gold: `pre554_configurations` started from
 
 TypeScript store checks (`C14` to `C16`) available: `True`. Discrepancy review claim outcomes across all `26` claims (`explained: 14`, `investigating: 5`, `false-positive: 4`, `confirmed-error: 2`, `awaiting-correction: 1`), collapsing across latest outcome per unique discrepancy (`20` unique) to `confirmed-error: 1`, `investigating: 2`, `explained: 13`, `false-positive: 4`. The three `confirmed-error` / `awaiting-correction` claims belong to one discrepancy (`discrepancy-52a714eb6bb63442`, Alavi 2026 AlphaGenome), deduplicated with `alphagenome_off_by_one` and its evidence concern. All `64` store `evidence_concerns` entries are classified in `kb/benchmark/evidence_concerns_classification.jsonl` (`numeric-pattern: 12`, `prose-versus-table: 16`, `methodology: 33`, `licensing: 1`, `other: 2`).
 
-In `all` (`47202056922`), real-error known-finding recall (`9` unique papers): `0/14` (`0.0%`; funnel: `14` total, `14` readable, `6` with extracted tables, `0` promoted, `0` expected check raised). On `dev` (`47202069910`), `2` findings whose sources belong to the `test` split were skipped, yielding `0/13` (`0.0%`; funnel: `13` total, `13` readable, `5` with extracted tables, `0` promoted, `0` expected check raised).
+In `all` (`47206321915`), real-error known-finding recall (`9` unique papers): `0/14` (`0.0%`; funnel: `14` total, `14` readable, `6` with extracted tables, `0` promoted, `0` expected check raised). On `dev` (`47206333132`), `2` findings whose sources belong to the `test` split were skipped, yielding `0/13` (`0.0%`; funnel: `13` total, `13` readable, `5` with extracted tables, `0` promoted, `0` expected check raised).
 
 | Category (`all`) | Evaluated | Readable | Tables | Promoted | Expected raised | Rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -216,25 +216,25 @@ Seeded single faults (`4` clean `dev` papers eligible, `0` `test` papers eligibl
 
 ### Stage 6: Repeatability
 
-- `all` (`47202056922`): end-to-end `40/40` equal (`100.0%`); per step: `extraction: 20/20` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
-- `dev` (`47202069910`): end-to-end `20/20` equal (`100.0%`); per step: `extraction: 12/12` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
+- `all` (`47206321915`): end-to-end `40/40` equal (`100.0%`); per step: `extraction: 20/20` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
+- `dev` (`47206333132`): end-to-end `20/20` equal (`100.0%`); per step: `extraction: 12/12` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
 
 ### Stage 7: Cost and Performance Comparison
 
-| Phase / Stage | Round 1 `dev` (`011f389`, 1w, `47153314818`) | Round 2 `dev` (`d3b616e`, 4w, `47168483107`) | Round 3 `dev` (`7684337f`, 4w, `47202069910`) | Round 3 `all` (`7684337f`, 4w, `47202056922`) |
+| Phase / Stage | Round 1 `dev` (`011f389`, 1w, `47153314818`) | Round 2 `dev` (`d3b616e`, 4w, `47168483107`) | Round 3 `dev` (`532be3e`, 4w, `47206333132`) | Round 3 `all` (`532be3e`, 4w, `47206321915`) |
 | --- | ---: | ---: | ---: | ---: |
-| `base_db_build` | 12.93s | 7.59s | 11.86s | 10.82s |
-| `papers_1_2_3_6_7` | 1825.90s | 339.52s | 358.66s | 483.42s |
-| `stage4` | 139.37s | 43.73s | 63.41s | 54.80s |
-| `stage5` | 1218.22s | 198.52s | 281.64s | 245.96s |
-| Total wall seconds | 3199.30s | 591.58s | 718.47s | 797.60s |
-| Max Python alloc / RSS | 1201.25 / 3745.74 MiB | 840.27 / 3273.73 MiB | 840.28 / 3327.53 MiB | 840.32 / 3441.95 MiB |
+| `base_db_build` | 12.93s | 7.59s | 12.78s | 7.22s |
+| `papers_1_2_3_6_7` | 1825.90s | 339.52s | 412.38s | 408.64s |
+| `stage4` | 139.37s | 43.73s | 75.56s | 44.19s |
+| `stage5` | 1218.22s | 198.52s | 312.74s | 212.33s |
+| Total wall seconds | 3199.30s | 591.58s | 816.35s | 674.75s |
+| Max Python alloc / RSS | 1201.25 / 3745.74 MiB | 840.27 / 3273.73 MiB | 840.28 / 3325.93 MiB | 840.32 / 3434.69 MiB |
 
-In `all` (`47202056922`), the sum of single-pass `run1` paper wall seconds across 40 papers was `1173.32s` (mean `29.33s`, max `95.72s`), split across `promote: 484.45s`, `kb_index: 342.12s`, `ingest: 265.20s`, `ground: 74.37s`, `workspace_prep: 1.15s`, `qc: 0.14s`, plus `repeat_run2: 478.12s`.
+In `all` (`47206321915`), the sum of single-pass `run1` paper wall seconds across 40 papers was `992.76s` (mean `24.82s`, max `80.52s`), split across `promote: 407.06s`, `kb_index: 285.07s`, `ingest: 229.50s`, `ground: 65.05s`, `workspace_prep: 0.90s`, `qc: 0.10s`, plus `repeat_run2: 415.91s`.
 
 ## Adjudication Samples
 
-The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47202069910`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
+The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47202069910`, verified identical on `47206333132`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
 
 - `kb/benchmark/adjudication/precision_cells.jsonl` (`20` `dev` cells across `12` papers: `10` `promoted_output` and `10` `unmatched_raw_candidate`; `12` open-access rows retain `table_text`, `8` restricted/ND rows strip it).
 - `kb/benchmark/adjudication/attachment_disagreements.jsonl` (`7` disagreements across `dev` promoted matched cells: `1` `reported_name` mismatch in `clape-smb-2024` Table 5 and `6` `metric` mismatches in `dna-pathogen-20261012-metagenn-source` Table 1; `0` swaps in `2ome-lm-2025`).
