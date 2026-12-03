@@ -83,3 +83,8 @@
     skos:altLabel "exact-string transcription"@en ;
     skos:altLabel "manual transcription"@en ;
     skos:definition "Printed values copied from a source by a person or AI agent rather than by a deterministic parser."@en .
+
+:two-reader-table-verification a skos:Concept ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/review-method/> ;
+    skos:prefLabel "Two-reader table verification"@en ;
+    skos:definition "Independent deterministic source parsing paired with an AI reader that confirms row, column, metric, direction, unit and split attachments against the source table."@en .
