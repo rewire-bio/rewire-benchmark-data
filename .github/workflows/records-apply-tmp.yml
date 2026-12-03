@@ -1,0 +1,58 @@
+name: Apply record changes via records CLI (temporary)
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - name: Update CAFA3 source attributes and run records change and add
+        run: |
+          python3 - <<'EOF'
+          import json
+          from pathlib import Path
+
+          targets = {
+              "acquired-source-7470044466b466152cf1",
+              "acquired-source-8594fdd08941d9338591",
+              "acquired-source-8729ad22565c7a738b41",
+          }
+          p = Path("data/entities/sources.jsonl")
+          out = []
+          found = set()
+          for line in p.read_text("utf-8").splitlines():
+              if not line.strip():
+                  continue
+              rec = json.loads(line)
+              if rec["id"] in targets:
+                  rec["attributes"]["archive_doi"] = "10.6084/m9.figshare.8135393.v3"
+                  rec["attributes"]["doi"] = "10.1186/s13059-019-1835-8"
+                  found.add(rec["id"])
+                  out.append(json.dumps(rec, ensure_ascii=False))
+              else:
+                  out.append(line)
+          assert found == targets, f"missing targets: {targets - found}"
+          p.write_text("\n".join(out) + "\n", encoding="utf-8")
+          EOF
+          npm run records -- change docs/reviews/2026-12-02-split-studies.md docs/reviews/2026-12-02-split-studies.md acquired-source-7470044466b466152cf1 acquired-source-8594fdd08941d9338591 acquired-source-8729ad22565c7a738b41
+          npm run records -- add data/omics/discrepancy-review-20261203-feng/batch.jsonl data/omics/discrepancy-review-20261203-feng
+          npm run records -- check
+      - name: Stage modified store files as artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/records-out"
+          git status --porcelain -- data/ | awk '{print $2}' | xargs -I{} cp --parents {} "$RUNNER_TEMP/records-out/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: records-apply-output
+          path: ${{ runner.temp }}/records-out
+          retention-days: 1
