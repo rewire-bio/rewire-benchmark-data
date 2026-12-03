@@ -1,9 +1,11 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-03T11:26:18.000Z",
-  "source_revision": "e8832746e14a5019d18d407b89decec3722e045e",
+  "released_at": "2026-12-03T16:22:26.000Z",
+  "source_revision": "08f8f1a1be07ce9e3367eda9e6a5d47a423ca6b7",
   "changelog": [
-    "Add independent two-reader table verifier and verdict checks (#543)",
-    "Fix intake provenance, canonical linking, split isolation tiers, and checks (#554)"
+    "Add reproducible paper intake pipeline, grounding, and automated QC (Phase 1) (#556)",
+    "Add rule-decided grounding step for promoted configurations (#546)",
+    "The paper form no longer applies the label that starts a live intake run (#557)",
+    "Remove wrong links and copied-table tags from pull request 554 (#559)"
   ]
 }
