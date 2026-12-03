@@ -1773,17 +1773,48 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn(ahl_id, {s["finding_id"] for s in kf_dev["skipped_test_findings"]})
 
         # Stage 4 provenance is computed dynamically from data/provenance/records without hard-coded counts.
+        import subprocess
+
         snap = bench_common.StoreSnapshot.load(REPO_ROOT)
-        s4_gold = bench_gold.build_stage4_gold(REPO_ROOT, snap)
-        prov = bench_stages._compute_stage4_provenance(REPO_ROOT, {c["case_id"] for c in s4_gold["pre554_configurations"]})
-        self.assertIn("2,626 records:add", prov)
-        self.assertIn("243 addUseCaseCoverage", prov)
+        has_pre554 = (
+            subprocess.run(
+                ["git", "cat-file", "-e", f"{bench_gold.PRE_PR554_COMMIT}^{{commit}}"],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+            ).returncode
+            == 0
+        )
+        if has_pre554:
+            s4_gold = bench_gold.build_stage4_gold(REPO_ROOT, snap)
+            prov = bench_stages._compute_stage4_provenance(
+                REPO_ROOT, {c["case_id"] for c in s4_gold["pre554_configurations"]}
+            )
+            self.assertIn("2,626 records:add", prov)
+            self.assertIn("243 addUseCaseCoverage", prov)
+        else:
+            # Shallow checkouts (for example the kb CI job) still verify dynamic provenance reading.
+            cfg_ids = {rid for rid, rec in snap.records_by_id.items() if rec.get("kind") == "configuration"}
+            prov = bench_stages._compute_stage4_provenance(REPO_ROOT, cfg_ids)
+            self.assertIn("records:add", prov)
         with tempfile.TemporaryDirectory() as td:
             pdir = Path(td) / "data/provenance/records"
             pdir.mkdir(parents=True)
-            (pdir / "0.jsonl").write_text(json.dumps({"id": "c1", "added_by": "records:add", "changed_by": []}) + "\n", encoding="utf-8")
-            dyn_prov = bench_stages._compute_stage4_provenance(Path(td), {"c1"})
-            self.assertIn("1 of 1 cases: 1 records:add", dyn_prov)
+            (pdir / "0.jsonl").write_text(
+                json.dumps({
+                    "id": "c1",
+                    "added_by": "records:add",
+                    "changed_by": [{"inputs": "data/omics/amp-feng-parent-links-20261201", "review": ""}],
+                }) + "\n"
+                + json.dumps({
+                    "id": "c2",
+                    "added_by": "addUseCaseCoverage",
+                    "changed_by": [],
+                }) + "\n",
+                encoding="utf-8",
+            )
+            dyn_prov = bench_stages._compute_stage4_provenance(Path(td), {"c1", "c2"})
+            self.assertIn("2 of 2 cases: 1 records:add, 1 addUseCaseCoverage", dyn_prov)
+            self.assertIn("amp-feng-parent-links (1)", dyn_prov)
 
     def test_test_half_isolation_in_baseline_and_scorecard_md(self) -> None:
         import check as bench_check
@@ -1792,9 +1823,22 @@ class TestRound4Corrections(unittest.TestCase):
         full_all = {
             "schema_version": "intake-benchmark-scorecard@1",
             "set": "all",
-            "stages": ["1", "2", "3", "4", "6"],
+            "stages": ["1", "2", "3", "4", "5", "6"],
             "paper_counts": {"total": 2, "dev": 1, "test": 1},
             "scorecard_sha256": "allsha",
+            "cost": {
+                "total_wall_seconds": 12.0,
+                "workers": 1,
+                "stages": {
+                    "stage5": {
+                        "wall_seconds": 5.0,
+                        "breakdown_seconds": {
+                            "known_findings_pipeline": 4.0,
+                            "known_findings_per_item": [{"source_id": "test-p-secret", "pipeline_s": 2.0}],
+                        },
+                    }
+                },
+            },
             "metrics": {
                 "stage1": {
                     "overall": {"papers": 2, "evaluated": 2, "cache_missing": 0, "with_table": 2, "with_numeric_candidate": 2, "table_share": 1.0, "candidate_share": 1.0, "zero_yield_reasons": {}},
@@ -1872,6 +1916,59 @@ class TestRound4Corrections(unittest.TestCase):
                         },
                     },
                 },
+                "stage5": {
+                    "ts_checks_available": True,
+                    "discrepancy_review_claim_counts_by_outcome": {},
+                    "known_findings_overall_non_massspecgym": {
+                        "total_targets": 2,
+                        "unique_papers": 2,
+                        "evaluated": 2,
+                        "no_check_implemented": 0,
+                        "no_check_implemented_missing_checks": {},
+                        "cache_missing": 0,
+                        "funnel": {"total": 2, "paper_readable": 2, "tables_extracted": 1, "cells_promoted": 0, "expected_check_raised": 0},
+                        "found": 0,
+                        "missed": 2,
+                        "recall": 0.0,
+                    },
+                    "no_check_implemented_targets": [
+                        {"finding_id": "nc-dev", "source_id": "dev-p", "split": "dev"},
+                        {"finding_id": "nc-test", "source_id": "test-p-secret", "split": "test"},
+                    ],
+                    "known_findings_by_category": {
+                        "evidence_concern_numeric": {
+                            "evaluated": 2,
+                            "no_check_implemented": 0,
+                            "funnel": {"paper_readable": 2, "tables_extracted": 1, "cells_promoted": 0},
+                            "found": 0,
+                            "recall": 0.0,
+                        }
+                    },
+                    "known_findings_details": {
+                        "evidence_concern_numeric": [
+                            {"finding_id": "kf-dev", "source_id": "dev-p", "split": "dev"},
+                            {"finding_id": "kf-test", "source_id": "test-p-secret", "split": "test"},
+                        ],
+                    },
+                    "massspecgym_design_set_row": {"evaluated": 0, "funnel": {}, "found": 0, "recall": None},
+                    "seeded_faults": {
+                        "eligible_papers": 1,
+                        "eligible_dev_papers": 1,
+                        "eligible_test_papers": 0,
+                        "clean_eligible_papers": ["dev-p"],
+                        "clean_dev_papers": ["dev-p"],
+                        "clean_test_papers": [],
+                        "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 1 development papers)",
+                        "fault_injectors_total": 8,
+                        "fault_injectors_detected": 8,
+                        "fault_injectors_pass_share": 1.0,
+                        "total_injected": 8,
+                        "total_detected_on_injected_record": 8,
+                        "smoke_test_pass_share": 1.0,
+                        "by_fault": {},
+                    },
+                    "unmodified_test_flags": {"clean_eligible_papers_count": 1, "total_flags": 0, "sample_count": 0, "by_check_or_rule": {}},
+                },
                 "stage6": {
                     "status": "measured",
                     "papers_checked": 2,
@@ -1891,14 +1988,19 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual([r["source_id"] for r in bm["stage1"]["papers"]], ["dev-p"])
         self.assertEqual([r["source_id"] for r in bm["stage2"]["per_paper"]], ["dev-p"])
         self.assertEqual(bm["stage3"]["drop_reasons_by_paper"], [])
+        self.assertEqual([r["source_id"] for r in bm["stage5"]["known_findings_details"]["evidence_concern_numeric"]], ["dev-p"])
+        self.assertEqual([r["source_id"] for r in bm["stage5"]["no_check_implemented_targets"]], ["dev-p"])
+        self.assertEqual(bm["stage5"]["known_findings_overall_non_massspecgym"]["evaluated"], 2)
         self.assertIn("test-p-secret", bm["stage6"]["paper_hashes"])
         self.assertEqual(bm["stage2"]["by_split"]["test"]["gold_results"], 20)
         # Caller artifact retains full per-paper test detail.
         self.assertEqual(len(full_all["metrics"]["stage2"]["per_paper"]), 2)
+        self.assertEqual(len(full_all["metrics"]["stage5"]["known_findings_details"]["evidence_concern_numeric"]), 2)
 
         md = bench_run.format_scorecard_markdown(full_all)
         self.assertIn("| dev-p |", md)
         self.assertNotIn("test-p-secret", md)
+        self.assertNotIn("known_findings_per_item", md)
         self.assertNotIn("secret test Fig 9", md)
         self.assertIn("test (aggregate totals, 1 papers)", md)
         self.assertIn("88.9%", md)

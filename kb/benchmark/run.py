@@ -501,6 +501,10 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             ])
             for phase_name, info in cost["stages"].items():
                 det = {k: v for k, v in info.items() if k not in ("wall_seconds", "known_findings_per_item")}
+                if isinstance(det.get("breakdown_seconds"), dict):
+                    det["breakdown_seconds"] = {
+                        bk: bv for bk, bv in det["breakdown_seconds"].items() if bk != "known_findings_per_item"
+                    }
                 lines.append(f"| {phase_name} | {info.get('wall_seconds', 0.0):.2f}s | {det} |")
         lines.append("")
 

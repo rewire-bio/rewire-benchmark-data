@@ -60,19 +60,6 @@ BENCHMARK_DATE = "2026-12-03"
 SEED = 20261203
 EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
-QC_RULES: tuple[str, ...] = (
-    "point-outside-ci",
-    "domain-bounds",
-    "topk-monotonicity",
-    "grim-granularity",
-    "control-configuration-detected",
-    "copied-table-provenance",
-    "stale-or-concerned-compilation",
-    "cross-study-ordering-conflict",
-    "cross-study-value-drift",
-    "use-case-pitfall-checklist",
-)
-
 SEEDED_FAULT_DEFS: list[tuple[str, str, tuple[str, ...]]] = [
     ("point_outside_ci", "a point estimate moved outside its interval", ("point-outside-ci", "C14")),
     ("domain_bounds", "a value outside its metric bounds", ("domain-bounds",)),

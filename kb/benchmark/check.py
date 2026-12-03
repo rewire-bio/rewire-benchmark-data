@@ -596,6 +596,27 @@ def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
     s3 = clean.get("stage3")
     if isinstance(s3, dict) and isinstance(s3.get("drop_reasons_by_paper"), list):
         s3["drop_reasons_by_paper"] = [p for p in s3["drop_reasons_by_paper"] if p.get("split") != "test"]
+    s5 = clean.get("stage5")
+    if isinstance(s5, dict):
+        if isinstance(s5.get("no_check_implemented_targets"), list):
+            s5["no_check_implemented_targets"] = [
+                t for t in s5["no_check_implemented_targets"] if t.get("split") != "test"
+            ]
+        kfd = s5.get("known_findings_details")
+        if isinstance(kfd, dict):
+            s5["known_findings_details"] = {
+                bk: [r for r in rows if r.get("split") != "test"]
+                for bk, rows in kfd.items()
+                if isinstance(rows, list)
+            }
+        sf = s5.get("seeded_faults")
+        if isinstance(sf, dict):
+            ct_set = set(sf.get("clean_test_papers") or [])
+            if ct_set:
+                if isinstance(sf.get("clean_test_papers"), list):
+                    sf["clean_test_papers"] = []
+                if isinstance(sf.get("clean_eligible_papers"), list):
+                    sf["clean_eligible_papers"] = [p for p in sf["clean_eligible_papers"] if p not in ct_set]
     return clean
 
 
