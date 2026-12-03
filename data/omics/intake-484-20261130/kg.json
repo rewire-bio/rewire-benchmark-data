@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "statements": 2853068,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "48cad9047f871acc03150d00e180cd13593bbc4c9188889700f6655101758d97",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "manifest_sha256": "5e78fdf6e48f1c2831abc9333a0172c0b31f853d73604f18df9518910d412d2c",
+    "batch_sha256": "48cad9047f871acc03150d00e180cd13593bbc4c9188889700f6655101758d97",
+    "added": [
+      {
+        "id": "intake-484-20261130-model-modbert",
+        "kind": "model",
+        "label": "ModBERT",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-484-20261130-source-github-ay-lab-modbert-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - ay-lab/ModBERT · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-484-20261130-source-github-ay-lab-modbert-github",
+        "kind": "source",
+        "label": "GitHub - ay-lab/ModBERT · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "benchmark-pages-20261127-batch2-saffron-source-github-repo",
+            "in": "release",
+            "kind": "source",
+            "label": "GitHub API repository record for chitra-lab/SAFFRON",
+            "match": "search"
+          },
+          {
+            "id": "intake-349-20261121-source-github-fraser-lab-kinase-inhibitor-datasets-github",
+            "in": "release",
+            "kind": "source",
+            "label": "GitHub - fraser-lab/Kinase_Inhibitor_Datasets · GitHub",
+            "match": "search"
+          },
+          {
+            "id": "evidence-reported-base-chai-license",
+            "in": "release",
+            "kind": "source",
+            "label": "github.com/chaidiscovery/chai-lab LICENSE",
+            "match": "search"
+          },
+          {
+            "id": "intake-484-20261130-model-modbert",
+            "in": "draft",
+            "kind": "model",
+            "label": "ModBERT",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}

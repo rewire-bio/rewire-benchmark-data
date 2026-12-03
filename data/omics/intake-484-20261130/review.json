@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-11-30T21:00:37Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #484: intake-484-20261130-model-modbert. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "48cad9047f871acc03150d00e180cd13593bbc4c9188889700f6655101758d97",
+    "kg.json": "7545852133c66308c6775e5dbc6c844a38a9771162baad3e301b08191a5fc8d7"
+  },
+  "source_artifacts": {
+    "intake-484-20261130-source-github-ay-lab-modbert-github": "beeaea33279f34af1bd192e697370419fe5ea52329560262be874489d5447b8c"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/46511791346"
+}
