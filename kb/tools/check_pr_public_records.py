@@ -1,5 +1,10 @@
 """Check that no record written by kb/promote.py becomes public in a PR without a verdict.
 
+A promoted record is known by its `promoted_by` attribute, so the check also fails when a pull
+request removes that attribute, or adds a result with the promotion step's fields
+(`candidate_id` and `span`) and no `promoted_by`. Until the verifier supplies verdicts, a promoted
+record cannot become public at all.
+
 Usage:
   python3 kb/tools/check_pr_public_records.py [<base-ref>] [<head-ref>] [--root <dir>]
 """
@@ -29,11 +34,14 @@ class StoreSnapshot:
     links: list[tuple]
     kinds: dict[str, str]
     promoted_ids: set[str]
+    unmarked_ids: set[str]
 
 
 @dataclass(frozen=True)
 class PublicDiffReport:
     failed_promoted: list[tuple[str, str]]
+    marker_removed: list[tuple[str, str]]
+    unmarked: list[tuple[str, str]]
     other_became_public: list[tuple[str, str]]
     stopped_public: list[tuple[str, str]]
 
@@ -58,6 +66,7 @@ def _ingest_text(
     links: list[tuple],
     kinds: dict[str, str],
     promoted_ids: set[str],
+    unmarked_ids: set[str],
 ) -> None:
     for line in text.splitlines():
         if not line.strip():
@@ -71,8 +80,11 @@ def _ingest_text(
             sources.append((rid, src))
         for link in rec.get("links", []):
             links.append((rid, link["relation"], link["target_id"]))
-        if (rec.get("attributes") or {}).get("promoted_by") == PROMOTED_BY_VALUE:
+        attrs = rec.get("attributes") or {}
+        if attrs.get("promoted_by") == PROMOTED_BY_VALUE:
             promoted_ids.add(rid)
+        elif kind == "result" and "candidate_id" in attrs and "span" in attrs:
+            unmarked_ids.add(rid)
 
 
 def load_store_snapshot(root: Path) -> StoreSnapshot:
@@ -82,9 +94,10 @@ def load_store_snapshot(root: Path) -> StoreSnapshot:
     links: list[tuple] = []
     kinds: dict[str, str] = {}
     promoted_ids: set[str] = set()
+    unmarked_ids: set[str] = set()
     for file_path in store_files(root):
-        _ingest_text(Path(file_path).read_text(encoding="utf-8"), rows, sources, links, kinds, promoted_ids)
-    return StoreSnapshot(rows=rows, sources=sources, links=links, kinds=kinds, promoted_ids=promoted_ids)
+        _ingest_text(Path(file_path).read_text(encoding="utf-8"), rows, sources, links, kinds, promoted_ids, unmarked_ids)
+    return StoreSnapshot(rows, sources, links, kinds, promoted_ids, unmarked_ids)
 
 
 def load_git_snapshot(root: Path, ref: str) -> StoreSnapshot:
@@ -102,8 +115,9 @@ def load_git_snapshot(root: Path, ref: str) -> StoreSnapshot:
     links: list[tuple] = []
     kinds: dict[str, str] = {}
     promoted_ids: set[str] = set()
+    unmarked_ids: set[str] = set()
     if not paths:
-        return StoreSnapshot(rows=rows, sources=sources, links=links, kinds=kinds, promoted_ids=promoted_ids)
+        return StoreSnapshot(rows, sources, links, kinds, promoted_ids, unmarked_ids)
 
     with subprocess.Popen(
         ["git", "cat-file", "--batch"],
@@ -121,11 +135,11 @@ def load_git_snapshot(root: Path, ref: str) -> StoreSnapshot:
                 raise RuntimeError(f"Unexpected git cat-file header for {ref}:{path}: {header!r}")
             data = proc.stdout.read(int(parts[2]))
             proc.stdout.read(1)
-            _ingest_text(data.decode("utf-8"), rows, sources, links, kinds, promoted_ids)
+            _ingest_text(data.decode("utf-8"), rows, sources, links, kinds, promoted_ids, unmarked_ids)
         rc = proc.wait()
         if rc != 0:
             raise subprocess.CalledProcessError(rc, ["git", "cat-file", "--batch"])
-    return StoreSnapshot(rows=rows, sources=sources, links=links, kinds=kinds, promoted_ids=promoted_ids)
+    return StoreSnapshot(rows, sources, links, kinds, promoted_ids, unmarked_ids)
 
 
 def check_pr_public_changes(root: Path, base_ref: str = "HEAD^1", head_ref: str = "HEAD") -> PublicDiffReport:
@@ -149,8 +163,12 @@ def check_pr_public_changes(root: Path, base_ref: str = "HEAD^1", head_ref: str 
             other_became_public.append((rid, kind))
 
     stopped_items = [(rid, base.kinds[rid]) for rid in stopped_public]
+    marker_removed = sorted(rid for rid in base.promoted_ids - head.promoted_ids if rid in head.kinds)
+    unmarked = sorted(head.unmarked_ids - base.unmarked_ids)
     return PublicDiffReport(
         failed_promoted=failed_promoted,
+        marker_removed=[(rid, head.kinds[rid]) for rid in marker_removed],
+        unmarked=[(rid, head.kinds[rid]) for rid in unmarked],
         other_became_public=other_became_public,
         stopped_public=stopped_items,
     )
@@ -183,7 +201,16 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    return 0
+    failed = 0
+    for items, message in (
+        (report.marker_removed, "record(s) written by kb/promote.py lost their promoted_by attribute"),
+        (report.unmarked, "result(s) carry candidate_id and span but no promoted_by attribute"),
+    ):
+        if items:
+            formatted = ", ".join(f"{rid} ({kind})" for rid, kind in items[:20])
+            print(f"Error: {len(items)} {message}: {formatted}", file=sys.stderr)
+            failed = 1
+    return failed
 
 
 if __name__ == "__main__":

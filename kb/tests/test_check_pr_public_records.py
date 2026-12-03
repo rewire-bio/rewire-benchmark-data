@@ -179,6 +179,61 @@ class CheckPrPublicRecordsTests(unittest.TestCase):
             for rid in ("cfg-1", "eval-1", "prot-1", "res-1", "sub-1"):
                 self.assertIn(rid, err)
 
+    def test_removing_the_marker_fails_even_when_nothing_becomes_public(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {"data/entities/sources.jsonl": [_rec("src-1", "source", "source_checked")]}
+            files.update(_promoted_batch_files("needs_review"))
+            self._init_repo(root, files)
+            stripped = _promoted_batch_files("needs_review")
+            for recs in stripped.values():
+                for rec in recs:
+                    rec["attributes"].pop("promoted_by")
+            _write_store(root, stripped)
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "strip markers")
+
+            rc, out, err = self._run_cli(root)
+            self.assertEqual(rc, 1)
+            self.assertIn("Other became public: 0", out)
+            self.assertIn("lost their promoted_by attribute", err)
+            for rid in ("cfg-1", "eval-1", "prot-1", "res-1", "sub-1"):
+                self.assertIn(rid, err)
+
+    def test_deleting_a_promoted_record_is_not_a_removed_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            files = {"data/entities/sources.jsonl": [_rec("src-1", "source", "source_checked")]}
+            files.update(_promoted_batch_files("needs_review"))
+            self._init_repo(root, files)
+            _write_store(root, {rel: [] for rel in _promoted_batch_files()})
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "withdraw the batch")
+
+            rc, _, err = self._run_cli(root)
+            self.assertEqual(rc, 0)
+            self.assertEqual(err, "")
+
+    def test_a_new_result_with_promotion_fields_and_no_marker_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._init_repo(root, {"data/entities/sources.jsonl": [_rec("src-1", "source", "source_checked")]})
+            batch = _promoted_batch_files("source_checked")
+            for recs in batch.values():
+                for rec in recs:
+                    rec["attributes"].pop("promoted_by")
+            batch["data/evidence/results/0.jsonl"][0]["attributes"].update(
+                {"candidate_id": "candidate-1", "span": {"exact": "0.91"}}
+            )
+            _write_store(root, batch)
+            _git(root, "add", ".")
+            _git(root, "commit", "-q", "-m", "add an unmarked promoted chain, already checked")
+
+            rc, _, err = self._run_cli(root)
+            self.assertEqual(rc, 1)
+            self.assertIn("no promoted_by attribute", err)
+            self.assertIn("res-1", err)
+
     def test_cleared_by_verdict_hook_default_and_override(self) -> None:
         self.assertFalse(check_pr_public_records.cleared_by_verdict("res-1"))
         with tempfile.TemporaryDirectory() as tmp:

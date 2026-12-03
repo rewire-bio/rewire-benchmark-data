@@ -52,6 +52,8 @@ Not yet automatic in this stage:
 
 > [!IMPORTANT]
 > Precondition enforced before adding promoted batches to the main store: `publicRecords` in `scripts/omics/schema.ts` and `public_ids` in `kb/queries.py` now gate promoted `needs_review` records across releases, the knowledge graph, the serving database, boards, and discrepancy checks. A `needs_review` `evaluation` is public only if at least one of its results is public, and a `needs_review` `configuration`, `protocol`, or `dataset_subset` is public only if at least one public evaluation links to it.
+>
+> Every record `kb/promote.py` writes carries `promoted_by`. `kb/tools/check_pr_public_records.py` fails a pull request in which such a record becomes public, loses that attribute, or in which a result with the promotion step's fields arrives without it. No verdict format exists yet, so a promoted record cannot be published at all until the verifier supplies one.
 
 These downstream stages continue to follow [collection.md](collection.md) and [release.md](release.md).
 

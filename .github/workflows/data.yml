@@ -420,10 +420,13 @@ jobs:
             --batch "$RUNNER_TEMP/ci_fix_prom1/batch.jsonl" \
             --batch "$RUNNER_TEMP/ci_real_prom/batch.jsonl" \
             --serving-db "$RUNNER_TEMP/ci_scratch_serving_leak.sqlite" \
-            --discrepancies "$leak_scratch/public/kg/discrepancies.json"; then
+            --discrepancies "$leak_scratch/public/kg/discrepancies.json" 2> "$RUNNER_TEMP/leak-check.err"; then
             echo "Expected leak check to fail after setting a promoted result to source_checked." >&2
             exit 1
           fi
+          cat "$RUNNER_TEMP/leak-check.err"
+          # A crash would also exit non-zero: the failure must be the leak, naming a promoted record.
+          grep -q "leaked promoted" "$RUNNER_TEMP/leak-check.err"
           rm -rf "$SCRATCH" "$SCRATCH_LEAK" "$RUNNER_TEMP/ci_scratch_serving.sqlite" "$RUNNER_TEMP/ci_scratch_serving_leak.sqlite"
 
   release:
