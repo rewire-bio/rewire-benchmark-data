@@ -162,3 +162,22 @@ On served boards (`kb/board.py --use-cases` against `serving/2026-12-02-2fda23ca
 ### Record and provenance updates
 
 Because `node_modules` is absent on this machine and `npm ci` was not run, `data/entities/sources.jsonl` and the 7 affected shards in `data/provenance/records/` were updated with Node's built-in `JSON.stringify` and `node:crypto` SHA-256 matching `scripts/omics/records.ts` (`recordChanges`), and validated via `python3 kb/migrate.py --check`, `python3 -m unittest discover -s kb/tests`, and CI's `npm run records -- check` and SHACL shape validation.
+
+## Second pass and corrections, 2026-12-03
+
+An independent post-merge review of pull request 535 confirmed the PMC DOI fills, the PerturBench and DART-Eval `companion_of` links, and the removal of the stale `discrepancy-42011857514a9733` ledger line, and identified the follow-up items resolved here:
+
+1. **CAFA3 supplementary sheets joined to the CAFA3 paper (`data/entities/sources.jsonl`).**
+   - *Change:* On `acquired-source-7470044466b466152cf1` (MFO), `acquired-source-8594fdd08941d9338591` (CCO), and `acquired-source-8729ad22565c7a738b41` (BPO), moved the Figshare deposit DOI `10.6084/m9.figshare.8135393.v3` to `attributes.archive_doi` and set `attributes.doi` to the CAFA3 article DOI `10.1186/s13059-019-1835-8` (`evidence-expansion-p2-evidence-discovery-final-cafa3-3802f37548d7`) via `npm run records -- change` in CI.
+   - *Reason:* Store practice (`docs/reviews/2026-11-27-source-dois.md`, FramePool, and `uc-clinical-20260930-source-civic-supp`) is that supplementary files carry their article's DOI while any deposit DOI stays in `archive_doi`. Unlike `companion_of` on a deposit DOI, this also keeps `study_key` in `kb/identity.py` identical across the sheets and the paper (`doi:10.1186/s13059-019-1835-8`) and keeps the Figshare deposit DOI recoverable in a typed DOI attribute.
+   - *Impact:* Because `evidence-expansion-p2-evidence-discovery-final-cafa3-3802f37548d7` has no results, no board rows (`kb/board.py`) or discrepancy findings (`kb/discrepancies.py`) change.
+
+2. **`discrepancy-d257a361d785af4c` settled as a `false-positive` review claim (`data/omics/discrepancy-review-20261203-feng/`).**
+   - *Change:* Added `discrepancy-review-20261203-feng-grover-caduceus` (`field: "discrepancy_review"`, `value: "false-positive"`, `action: "investigated"`, linked to the 166 findings' results) via `npm run records -- add` in CI, matching the BEELINE precedent (`data/omics/discrepancy-review-20261127-beeline/`), and deleted the `discrepancy-d257a361d785af4c` line (which had cited the wrong tracking issue) from `kb/curation/discrepancy_ids_not_reported.jsonl`.
+   - *Reason:* `discrepancy-d257a361d785af4c` was a false positive caused by counting Feng et al. 2025 as two consensus studies, not a real disagreement dropped by a finder rule change. Settling it as `false-positive` keeps `discrepancy-d257a361d785af4c` in `discrepancies.json` as a resolved finding (`resolved: true`) with its explanation, and `python3 kb/check_discrepancy_ids.py` passes with 0 unexplained disappearances.
+
+3. **Study grouping tests strengthened (`kb/tests/test_studies.py`).**
+   - *Change:* Updated `kb/tests/test_studies.py` to check expected study IDs, full expected membership (including paper records such as `evidence-expansion-p2-evidence-discovery-final-cafa3-3802f37548d7`), and that no source outside each group shares the study, across both `kb/migrate.py` (`source_study`) and `kb/discrepancies.py` (`Index.study` and `Index.study_keys`).
+
+4. **PerturBench `version-cell-drift` count clarification.**
+   - In section 9 above, the 84 accepted findings in `kb/audits/baseline.json` are the entire `version-cell-drift` baseline (54 MSAlign findings and 30 PerturBench findings). All 76 active PerturBench v1 results match a v4 cell: 30 differ in value and 46 match within tolerance. Neither `kb/board.py` nor `kb/discrepancies.py` suppresses an earlier version's results yet; v1 currently adds 0 board comparisons only because its `task` assessments lack use-case mappings, and 0 finder comparisons because its configurations lack `configuration_of` links.
