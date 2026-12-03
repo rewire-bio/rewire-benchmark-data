@@ -107,11 +107,27 @@ jobs:
           mkdir -p "$RUNNER_TEMP/subset"
           npm run -s kg -- subset "$RUNNER_TEMP/changed-ids.txt" "$RUNNER_TEMP/subset"
           npm run -s kg:build -- --shapes-only --kg-dir "$RUNNER_TEMP/subset" --context "$RUNNER_TEMP/subset/context.txt"
-      - name: Tests, ${{ matrix.task }} of 6 (fast set on pull requests, all on main)
+      # A pull request that changes only records runs the fast set. One that changes code runs every
+      # test, the release-building ones included: those used to run on main alone, so a code change
+      # could pass its pull request, fail on main and stop the next release.
+      - name: Does this pull request change code?
+        id: prscope
+        if: github.event_name == 'pull_request' && startsWith(matrix.task, 'tests-')
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git fetch --quiet --depth=1 origin "$BASE"
+          if git diff --name-only "origin/$BASE" HEAD | grep -qvE '^(data/|docs/|maintenance/)'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "Code changed: running every test."
+          else
+            echo "Only records and documents changed: running the fast set."
+          fi
+      - name: Tests, ${{ matrix.task }} of 6 (fast set for record-only changes, all for code changes and on main)
         if: startsWith(matrix.task, 'tests-')
         env:
           SHARD: ${{ matrix.task }}
-          SCRIPT: ${{ (github.event_name == 'pull_request' || steps.scope.outputs.full != 'true') && 'test:fast' || 'test' }}
+          SCRIPT: ${{ ((github.event_name == 'pull_request' && steps.prscope.outputs.code != 'true') || (github.event_name != 'pull_request' && steps.scope.outputs.full != 'true')) && 'test:fast' || 'test' }}
         run: npm run "$SCRIPT" -- --shard="${SHARD#tests-}/6"
 
   # The rebuilt core (docs/rebuild.md): load the whole store into one database, read every record

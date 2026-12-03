@@ -18,9 +18,6 @@ const records = loadRecords();
 const base = [...readProvenance().values()]
   .filter((row) => /data\/omics\/(migrated|discovery)\.jsonl$/.test(row.added_in))
   .map((row) => records.find((record) => record.id === row.id)!);
-const profiles = records
-  .filter((record) => record.attributes.profile)
-  .map((record) => ({ id: record.id, profile: record.attributes.profile as OmicsProfile }));
 const snapshot = buildRelease(
   records,
   "2026-09-16T21:00:00Z",
@@ -29,6 +26,11 @@ const snapshot = buildRelease(
 const index = createEvidenceIndex(snapshot);
 const rows = index.all();
 const byId = new Map(snapshot.records.map((record) => [record.id, record]));
+// Profiles of the records a release publishes. An unreviewed record with nothing public behind
+// it is not published, so it has no evidence rows to compare.
+const profiles = records
+  .filter((record) => record.attributes.profile && byId.has(record.id))
+  .map((record) => ({ id: record.id, profile: record.attributes.profile as OmicsProfile }));
 
 function record(
   id: string,
