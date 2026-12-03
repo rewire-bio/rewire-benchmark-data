@@ -72,9 +72,58 @@ def _write_jsonl(path: Path, rows: list[dict[str, Any]]) -> None:
             fh.write(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+def _pct(val: float | None, *, not_measured_msg: str = "not measured") -> str:
+    if val is None:
+        return not_measured_msg
+    return f"{val:.1%}"
+
+
+def export_dev_adjudication_samples(
+    samples_dir: Path,
+    dest_dir: Path,
+    *,
+    papers_path: Path = PAPERS_PATH,
+) -> dict[str, int]:
+    """Copy adjudication JSONL files for dev/non-test scope with non-open-access text stripped."""
+    test_sids: set[str] = set()
+    if papers_path.is_file():
+        for line in papers_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            p = json.loads(line)
+            if p.get("split") == "test" and p.get("source_id"):
+                test_sids.add(str(p["source_id"]))
+
+    counts: dict[str, int] = {}
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for fname in (
+        "precision_cells.jsonl",
+        "attachment_disagreements.jsonl",
+        "grounding_wrong_parents.jsonl",
+        "qc_false_alarms.jsonl",
+    ):
+        src = samples_dir / fname
+        if not src.is_file():
+            continue
+        rows_out: list[dict[str, Any]] = []
+        for raw_line in src.read_text(encoding="utf-8").splitlines():
+            if not raw_line.strip():
+                continue
+            row = json.loads(raw_line)
+            if row.get("split") == "test" or row.get("source_id") in test_sids:
+                continue
+            if "table_text" in row and not row.get("open_access", True):
+                row = {k: v for k, v in row.items() if k != "table_text"}
+            rows_out.append(row)
+        _write_jsonl(dest_dir / fname, rows_out)
+        counts[fname] = len(rows_out)
+    return counts
+
+
 def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
     m = scorecard["metrics"]
     failed = scorecard.get("failed_stages") or []
+    ih = scorecard.get("input_hashes") or {}
     lines: list[str] = [
         f"# Paper Intake Benchmark Scorecard ({scorecard['set']})",
         "",
@@ -82,6 +131,8 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         f"- **Selected papers:** {scorecard['paper_counts']['total']} ({scorecard['paper_counts']['dev']} dev, {scorecard['paper_counts']['test']} test)",
         f"- **Scorecard hash:** `{scorecard['scorecard_sha256']}`",
     ]
+    if ih:
+        lines.append(f"- **Store SHA-256:** `{ih.get('store_sha256', '')}` | **Code SHA-256:** `{ih.get('code_sha256', '')}`")
     if failed:
         lines.append(f"- **Failed stages:** {', '.join(failed)}")
     lines.append("")
@@ -117,97 +168,213 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
 
     if "stage2" in m:
         s2 = m["stage2"]
+        wt3 = s2.get("without_top3_papers") or {}
+        ul = s2.get("unparsed_gold_locators") or {}
         lines.extend([
             "## Stage 2: Cells",
             "",
-            f"- Gold store results (non-circular, excluded promoted_by={s2['excluded_promoted_by_results']}): {s2['gold_results_total']}",
-            f"- Matched exact printed: {s2['matched_exact_printed']} ({s2['recall_exact_printed']:.1%})",
-            f"- Matched numeric equivalent: {s2['matched_total']} ({s2['recall_numeric_equivalent']:.1%})",
-            f"- Unmatched pipeline cells: {s2['unmatched_pipeline_cells']} (adjudication sample: {s2['precision_sample_count']})",
-            "",
+            f"- Gold store results (non-circular, excluded promoted_by={s2.get('excluded_promoted_by_results', 0)}): {s2['gold_results_total']}",
+            f"- Position-matched recall: {s2.get('position_matched', 0)}/{s2['gold_results_total']} ({_pct(s2.get('recall_position_matched'))})",
+            f"- Unique-value recall: {s2.get('unique_value_matched', 0)}/{s2['gold_results_total']} ({_pct(s2.get('recall_unique_value'))})",
+            f"- Headline recall (position + unique): {s2['matched_total']}/{s2['gold_results_total']} ({_pct(s2.get('recall_numeric_equivalent'))})",
+            f"- Ambiguous (shared value in table without unique/position resolution, excluded from recall): {s2.get('ambiguous', 0)}",
+            f"- Exact printed value among paired cells: {s2['matched_exact_printed']} ({_pct(s2.get('recall_exact_printed'))})",
+            f"- Unmatched pipeline cells: {s2['unmatched_pipeline_cells']} | Promoted sample pool: {s2.get('promoted_sample_pool', 0)} (precision sample: {s2['precision_sample_count']})",
         ])
+        if wt3:
+            wt3_g = wt3.get("gold_results_total", 0)
+            wt3_m = wt3.get("matched_total", 0)
+            lines.append(
+                f"- Headline without 3 largest papers ({', '.join(wt3.get('excluded_papers') or [])}): "
+                f"{wt3_m}/{wt3_g} ({_pct(wt3.get('recall_headline'), not_measured_msg='not measured: 0 remaining gold results')}); ambiguous={wt3.get('ambiguous', 0)}"
+            )
+        if ul:
+            lines.append(f"- Unparsed gold locators: {ul.get('total', 0)} (by form: {ul.get('by_form', {})})")
+            ex_map = ul.get("examples_by_form") or {}
+            for fm, exs in sorted(ex_map.items()):
+                shown = [e for e in exs if scorecard["set"] == "all" or e.get("split") == "dev"]
+                if shown:
+                    lines.append(f"  - `{fm}` examples: {[e['source_locator'] for e in shown[:2]]}")
+        per_p = s2.get("per_paper") or []
+        if per_p:
+            lines.extend([
+                "",
+                "| Paper | Split | Stratum | Gold | Cands | Pos | Uniq | Headline | Ambig | Unparsed |",
+                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ])
+            for pr in sorted(per_p, key=lambda r: (r.get("split", ""), -int(r.get("matched_total") or 0), r["source_id"])):
+                lines.append(
+                    f"| {pr['source_id']} | {pr.get('split', '')} | {pr.get('stratum', '')} | {pr['gold_results']} | "
+                    f"{pr['pipeline_candidates']} | {pr.get('position_matched', 0)} | {pr.get('unique_value_matched', 0)} | "
+                    f"{pr['matched_total']} ({_pct(pr.get('recall_numeric_equiv'))}) | {pr.get('ambiguous', 0)} | {pr.get('unparsed_gold_locators', 0)} |"
+                )
+        lines.append("")
 
     if "stage3" in m:
         s3 = m["stage3"]
+        dl = s3.get("dataset_linked_to_existing") or {}
         lines.extend([
             "## Stage 3: Attachment",
             "",
+            f"- Scored on: `{s3.get('scored_on', 'linked_batch.jsonl')}`",
             f"- Matched cells: {s3['matched_cells']}, matched and promoted: {s3['matched_and_promoted']}, dropped in promote: {s3['dropped_in_promote']}",
+            f"- dataset linked to an existing store dataset or subset record: {dl.get('linked', 0)} of {dl.get('total', s3['matched_and_promoted'])}"
+            + (f" ({dl['rate']:.1%})" if dl.get("rate") is not None else " (not measured: 0 matched promoted cells)"),
+            "- `split`: not measured: the pipeline does not produce this field",
+            "- `dataset_or_subset`: not measured: the pipeline does not produce this field",
+            f"- 2ome-lm-2025 Table 1 swapped-cell disagreements: {s3.get('twome_lm_table1_swapped_disagreements', 'n/a')}",
             f"- Disagreement sample count: {s3['disagreement_sample_count']} of {s3['disagreements_total']}",
             "",
             "| Field | Agree | Disagree | Both missing | Agreement (all) | Agreement (populated) |",
             "| --- | ---: | ---: | ---: | ---: | ---: |",
         ])
         for f, st in s3["fields"].items():
-            lines.append(
-                f"| {f} | {st['agree']} | {st['disagree']} | {st['both_missing']} | "
-                f"{st['agreement_all']:.1%} | {st['agreement_populated']:.1%} |"
-            )
+            if st.get("status") == "not_measured":
+                lines.append(f"| {f} | - | - | - | not measured | {st.get('reason', 'not measured')} |")
+            else:
+                lines.append(
+                    f"| {f} | {st['agree']} | {st['disagree']} | {st['both_missing']} | "
+                    f"{_pct(st.get('agreement_all'))} | {_pct(st.get('agreement_populated'))} |"
+                )
+        cohorts = s3.get("cohorts") or {}
+        if cohorts:
+            lines.extend(["", "### Stage 3 by Paper Cohort", ""])
+            for cname, clabel in (("development_papers", "Development papers (2ome-lm-2025, clape-smb-2024)"), ("other_papers", "Other papers")):
+                co = cohorts.get(cname) or {}
+                cdl = co.get("dataset_linked_to_existing") or {}
+                lines.append(
+                    f"- **{clabel}**: matched={co.get('matched_cells', 0)}, promoted={co.get('matched_and_promoted', 0)}, "
+                    f"dropped={co.get('dropped_in_promote', 0)}, dataset_linked={cdl.get('linked', 0)}/{cdl.get('total', 0)}"
+                )
+                for fn in ("reported_name", "metric", "direction", "unit"):
+                    fst = (co.get("fields") or {}).get(fn) or {}
+                    lines.append(
+                        f"  - `{fn}`: agree={fst.get('agree', 0)}/{fst.get('compared', 0)} "
+                        f"(all={_pct(fst.get('agreement_all'))}, pop={_pct(fst.get('agreement_populated'))})"
+                    )
+        drop_reasons = s3.get("drop_reasons") or {}
+        if drop_reasons or s3["dropped_in_promote"]:
+            lines.extend(["", "### Promotion Drop Reasons (matched gold cells not promoted)", "", f"- Overall by reason: {drop_reasons}"])
+            by_p_drops = s3.get("drop_reasons_by_paper") or []
+            if by_p_drops:
+                lines.extend([
+                    "",
+                    "| Paper | Split | Matched | Promoted | Dropped | Drop reasons |",
+                    "| --- | --- | ---: | ---: | ---: | --- |",
+                ])
+                for dr in by_p_drops:
+                    lines.append(
+                        f"| {dr['source_id']} | {dr['split']} | {dr['matched_cells']} | {dr['matched_and_promoted']} | "
+                        f"{dr['dropped_in_promote']} | {dr['reasons']} |"
+                    )
         lines.append("")
 
     if "stage4" in m:
         s4 = m["stage4"]
         dc = s4["implementations"]["decide_configuration"]
         vr = s4["implementations"]["verify_name_rule"]
+        g = dc["pre554_configurations"]
+        wb = g.get("wrong_parent_breakdown") or {}
         lines.extend([
             "## Stage 4: Grounding",
             "",
-            f"- Total wrong-parent cases written: {s4['wrong_parent_total']}",
+            f"- Total wrong-parent cases written: {s4['wrong_parent_total']} "
+            + (
+                f"(uses_model_target={wb.get('uses_model_target', 0)}, "
+                f"variant_or_family_related={wb.get('variant_or_family_related', 0)}, "
+                f"wrong={wb.get('wrong', 0)})"
+                if wb
+                else ""
+            ),
+        ])
+        if s4.get("curation_grounding_dropped"):
+            lines.append(f"- `curation_grounding`: dropped ({s4.get('curation_grounding_drop_reason', '')})")
+        if s4.get("gold_parent_links_provenance"):
+            lines.append(f"- Gold parent-link provenance: {s4['gold_parent_links_provenance']}")
+        lines.extend([
             "",
             "| Implementation | Gold dataset | Total | Correct | Wrong | Abstained | Accuracy (decisions) | Abstention rate |",
             "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            f"| decide_configuration | pre554_configurations | {g['total']} | {g['correct_parent']} | {g['wrong_parent']} | "
+            f"{g['abstained']} | {g['accuracy_among_decisions']:.1%} | {g['abstention_rate']:.1%} |",
         ])
-        for ds in ("pre554_configurations", "curation_grounding"):
-            g = dc[ds]
+        def_label = vr["default"].get("label") or "default (tuned on this gold)"
+        for mode_label, vr_mode in ((f"verify_name_rule ({def_label})", vr["default"]), ("verify_name_rule (strict=True)", vr["strict"])):
+            v = vr_mode["pre554_configurations"]
             lines.append(
-                f"| decide_configuration | {ds} | {g['total']} | {g['correct_parent']} | {g['wrong_parent']} | "
-                f"{g['abstained']} | {g['accuracy_among_decisions']:.1%} | {g['abstention_rate']:.1%} |"
+                f"| {mode_label} | pre554_configurations | {v['total']} | {v['matched']} | {v['rejected']} | 0 | {v['pass_rate']:.1%} | 0.0% |"
             )
-        for mode_label, vr_mode in (("verify_name_rule (default)", vr["default"]), ("verify_name_rule (strict=True)", vr["strict"])):
-            for ds in ("pre554_configurations", "curation_grounding"):
-                v = vr_mode[ds]
-                lines.append(
-                    f"| {mode_label} | {ds} | {v['total']} | {v['matched']} | {v['rejected']} | 0 | {v['pass_rate']:.1%} | 0.0% |"
-                )
         lines.append("")
 
     if "stage5" in m:
         s5 = m["stage5"]
         ov5 = s5["known_findings_overall_non_massspecgym"]
+        fn = ov5.get("funnel") or {}
         lines.extend([
             "## Stage 5: Quality Checks",
             "",
             f"- TypeScript store checks (C14-C16) available: {s5['ts_checks_available']}",
-            f"- Discrepancy review claims by outcome: {s5['discrepancy_review_claim_counts_by_outcome']}",
-            f"- Known findings recall (excluding MassSpecGym design set): {ov5['found']}/{ov5['evaluated']} ({ov5['recall']:.1%})",
+            f"- Provenance caveat: {s5.get('discrepancy_review_provenance_note', '')}",
+            f"- Discrepancy review claims by outcome (all): {s5['discrepancy_review_claim_counts_by_outcome']} "
+            f"(latest per unique discrepancy: {s5.get('discrepancy_review_latest_counts_by_outcome', {})})",
+            f"- Evidence concerns classification (64 store entries): {s5.get('evidence_concerns_classification_counts', {})}",
+        ])
+        if s5.get("skipped_test_findings_count"):
+            lines.append(f"- Known findings on test papers skipped in `{scorecard['set']}` set: {s5['skipped_test_findings_count']}")
+        lines.extend([
+            f"- Known real-error findings recall (deduplicated, unique papers={ov5.get('unique_papers', 'n/a')}): "
+            f"{ov5['found']}/{ov5['evaluated']} ({_pct(ov5.get('recall'))})",
+            f"- Funnel: total={fn.get('total', ov5['evaluated'])} -> readable={fn.get('paper_readable', 'n/a')} -> "
+            f"tables={fn.get('tables_extracted', 'n/a')} -> promoted={fn.get('cells_promoted', 'n/a')} -> "
+            f"expected_check_raised={fn.get('expected_check_raised', ov5['found'])}",
             "",
-            "| Category | Total | Evaluated | Cache missing | Found | Missed | Recall |",
+            "| Category | Eval | Readable | Tables | Promoted | Expected raised | Recall |",
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
         ])
         for cat, b in s5["known_findings_by_category"].items():
+            bf = b.get("funnel") or {}
             lines.append(
-                f"| {cat} | {b['total']} | {b['evaluated']} | {b['cache_missing']} | {b['found']} | {b['missed']} | {b['recall']:.1%} |"
+                f"| {cat} | {b['evaluated']} | {bf.get('paper_readable', '-')} | {bf.get('tables_extracted', '-')} | "
+                f"{bf.get('cells_promoted', '-')} | {b['found']} | {_pct(b.get('recall'))} |"
+            )
+        neg = s5.get("negative_controls_discrepancy_reviews") or {}
+        if neg:
+            nf = neg.get("funnel") or {}
+            lines.append(
+                f"| negative_controls (explained + false-positive) | {neg['evaluated']} | {nf.get('paper_readable', '-')} | "
+                f"{nf.get('tables_extracted', '-')} | {nf.get('cells_promoted', '-')} | {neg['found']} (false alarms) | {_pct(neg.get('recall'))} |"
             )
         mr = s5["massspecgym_design_set_row"]
+        mf = mr.get("funnel") or {}
         lines.append(
-            f"| massspecgym_design_set (excluded from recall) | {mr['total']} | {mr['evaluated']} | {mr['cache_missing']} | {mr['found']} | {mr['missed']} | {mr['recall']:.1%} |"
+            f"| massspecgym_design_set (excluded from recall) | {mr['evaluated']} | {mf.get('paper_readable', '-')} | "
+            f"{mf.get('tables_extracted', '-')} | {mf.get('cells_promoted', '-')} | {mr['found']} | {_pct(mr.get('recall'))} |"
         )
         sf = s5["seeded_faults"]
+        elig_n = sf.get("eligible_papers") if "eligible_papers" in sf else len(sf.get("clean_test_papers") or [])
         lines.extend([
             "",
-            f"- Seeded faults on clean test papers ({len(sf['clean_test_papers'])} papers): {sf['total_raised_expected']}/{sf['total_injected']} ({sf['overall_detection_rate']:.1%})",
+            f"- Seeded faults ({elig_n} papers eligible: {sf.get('eligible_dev_papers', 0)} dev, {sf.get('eligible_test_papers', len(sf.get('clean_test_papers') or []))} test): "
+            + (
+                f"{sf['total_raised_expected']}/{sf['total_injected']} ({_pct(sf.get('overall_detection_rate'))})"
+                if sf.get("total_injected", 0) > 0
+                else "not measured: 0 eligible papers kept promoted cells"
+            ),
+            f"- Seeded faults test-half status: {sf.get('test_half_status', 'not measured')}",
             "",
             "| Fault | Expected checks | Injected | Raised (expected) | Detection rate | Raised by check |",
             "| --- | --- | ---: | ---: | ---: | --- |",
         ])
         for fk, fb in sf["by_fault"].items():
+            rate_str = _pct(fb.get("detection_rate"), not_measured_msg="not measured: 0 injected") if fb.get("injected", 0) > 0 else "not measured"
             lines.append(
-                f"| {fk} | {', '.join(fb['expected_checks'])} | {fb['injected']} | {fb['raised_expected']} | {fb['detection_rate']:.1%} | {fb['by_check']} |"
+                f"| {fk} | {', '.join(fb['expected_checks'])} | {fb['injected']} | {fb['raised_expected']} | {rate_str} | {fb['by_check']} |"
             )
         uf = s5["unmodified_test_flags"]
+        uf_n = uf.get("clean_eligible_papers_count", uf.get("clean_test_papers_count", 0))
         lines.extend([
             "",
-            f"- Unmodified test paper flags: {uf['total_flags']} across {uf['clean_test_papers_count']} papers (sample written: {uf['sample_count']}): {uf['by_check_or_rule']}",
+            f"- Unmodified clean paper flags: {uf['total_flags']} across {uf_n} eligible papers (sample written: {uf['sample_count']}): {uf['by_check_or_rule']}",
             "",
         ])
 
@@ -216,10 +383,25 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         lines.extend([
             "## Stage 6: Repeatability",
             "",
-            f"- Papers checked twice: {s6['hashes_equal']}/{s6['papers_checked']} equal ({s6['hashes_equal_rate']:.1%})",
+            f"- Papers checked twice (all steps end-to-end): {s6['hashes_equal']}/{s6['papers_checked']} equal ({_pct(s6.get('hashes_equal_rate'))})",
             f"- Mismatches: {s6['mismatches']}",
-            "",
         ])
+        by_step = s6.get("by_step") or {}
+        if by_step:
+            lines.extend([
+                "",
+                "| Step | Papers with output | Hashes equal | Rate / Status |",
+                "| --- | ---: | ---: | --- |",
+            ])
+            for step_k in ("extraction", "promotion", "grounding"):
+                sb = by_step.get(step_k) or {}
+                if sb.get("status") == "not_measured":
+                    lines.append(f"| {step_k} | 0 | 0 | {sb.get('reason', 'not measured')} |")
+                else:
+                    lines.append(
+                        f"| {step_k} | {sb.get('papers_with_output', 0)} | {sb.get('hashes_equal', 0)} | {_pct(sb.get('hashes_equal_rate'))} |"
+                    )
+        lines.append("")
 
     cost = scorecard.get("cost") or {}
     if "stage7" in cost or "stages" in cost:
@@ -345,8 +527,8 @@ def run_benchmark(
     if fetch_release:
         keys = {p["archive_key"] for p in papers if "github-release" in (p.get("mirrors") or [])}
         if "5" in active_stages:
-            kf = build_stage5_known_findings(root, snapshot)
-            for b in ("discrepancy_review_cases", "alphagenome_off_by_one", "bergquist_copy_of_pejaver", "evidence_concerns", "massspecgym_design_set"):
+            kf = build_stage5_known_findings(root, snapshot, split=split)
+            for b in ("targets", "negative_controls", "massspecgym_design_set"):
                 for item in kf[b]:
                     if item.get("archive_key"):
                         keys.add(item["archive_key"])
@@ -375,6 +557,7 @@ def run_benchmark(
         scorecard_sha256 = sha256_canonical(hashed_payload)
         scorecard = {
             **hashed_payload,
+            "input_hashes": input_hashes,
             "cost": cost_section,
             "stage_status": stage_status,
             "failed_stages": failed,
@@ -536,7 +719,7 @@ def run_benchmark(
                 stage_status["stage5"] = {"status": "ok", "wall_seconds": s5_cached["wall_seconds"], "resumed": True}
                 cost_stages["stage5"] = {"wall_seconds": s5_cached["wall_seconds"], "resumed": True}
             else:
-                if not paper_promoted_cache and split != "dev":
+                if not paper_promoted_cache:
                     paper_promoted_cache = _load_promoted_cache_from_checkpoints(out_dir, papers)
                 t_s5 = time.perf_counter()
                 try:
@@ -550,6 +733,7 @@ def run_benchmark(
                         resume=resume,
                         input_hash_base=input_hashes,
                         workers=effective_workers,
+                        split=split,
                     )
                     s5_wall = time.perf_counter() - t_s5
                     metrics["stage5"] = s5_res["stage5"]
@@ -579,8 +763,8 @@ def list_needed_sources(
     sources = {p["source_id"] for p in papers}
     if "5" in active_stages:
         snap = StoreSnapshot.load(root)
-        kf = build_stage5_known_findings(root, snap)
-        for b in ("discrepancy_review_cases", "alphagenome_off_by_one", "bergquist_copy_of_pejaver", "evidence_concerns", "massspecgym_design_set"):
+        kf = build_stage5_known_findings(root, snap, split=split)
+        for b in ("targets", "negative_controls", "massspecgym_design_set"):
             for item in kf[b]:
                 if item.get("source_id"):
                     sources.add(item["source_id"])

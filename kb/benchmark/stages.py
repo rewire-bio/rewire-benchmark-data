@@ -57,6 +57,7 @@ import verify as kb_verify  # noqa: E402
 
 BENCHMARK_DATE = "2026-12-03"
 SEED = 20261203
+EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 QC_RULES: tuple[str, ...] = (
     "point-outside-ci",
@@ -131,52 +132,535 @@ def _peak_rss_mb() -> float:
     return rss / (1024.0 * 1024.0) if sys.platform == "darwin" else rss / 1024.0
 
 
+OPEN_ACCESS_TIERS = frozenset({"t0-public", "t1-public-nc"})
+
+
+def _load_layer_container_map(root: Path) -> dict[str, str]:
+    """Map layer_sha256 (and its 12-char prefix) to archive container_path from layers/registry.jsonl."""
+    out: dict[str, str] = {}
+    reg_path = root / "data/omics/layers/registry.jsonl"
+    if not reg_path.is_file():
+        return out
+    for line in reg_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        cp = row.get("container_path")
+        lsha = row.get("layer_sha256")
+        if cp and lsha:
+            out[str(lsha)] = str(cp)
+            out[str(lsha)[:12]] = str(cp)
+    return out
+
+
+def _is_open_access_source(obj_meta: dict[str, Any], source_rec: dict[str, Any]) -> bool:
+    """Return True only when both archive visibility/tier and source licence allow excerpting text."""
+    vis = str(obj_meta.get("visibility") or "").lower()
+    tier = str(obj_meta.get("archive_tier") or "").lower()
+    if vis != "public" or tier not in OPEN_ACCESS_TIERS:
+        return False
+    attrs = source_rec.get("attributes") or {}
+    lic = str(attrs.get("licence") or attrs.get("license") or obj_meta.get("observed_licence") or "").lower()
+    for restricted_tok in ("all rights reserved", "no reuse", "publisher copyright", "nd"):
+        if restricted_tok in lic and "cc-by" not in lic and "creativecommons.org/licenses/by/" not in lic:
+            return False
+    return True
+
+
 def _table_tokens_from_locator(locator: str, extra_title: str = "") -> tuple[set[str], set[str]]:
-    """Extract normalized table identifiers and sheet names from a locator or caption."""
+    """Extract normalized table identifiers and sheet names from a locator, caption, or container path."""
     text = f"{locator or ''} {extra_title or ''}".lower()
     table_ids: set[str] = set()
     sheets: set[str] = set()
 
-    for m in re.finditer(r"\bsheet\s+['\"]([^'\"]+)['\"]", text):
-        raw_sheet = m.group(1).strip()
-        squash = re.sub(r"[^a-z0-9]+", "", raw_sheet)
+    def _add_sheet(raw_sheet: str) -> None:
+        cleaned = raw_sheet.strip()
+        squash = re.sub(r"[^a-z0-9]+", "", cleaned)
         if squash:
             sheets.add(squash)
-        m_num = re.search(r"(?:supp?(?:lementary)?\s*table|suptable|table|tab)\s*[-_ ]*(s?\d+[a-z]?)", raw_sheet, re.I)
+        m_num = re.search(
+            r"(?:supp?(?:lementary)?\s*table|suptable|table|tab)\s*[-_ ]*(s?\d+[a-z]?)",
+            cleaned,
+            re.I,
+        )
         if m_num:
-            table_ids.add(m_num.group(1).lower())
+            tok = m_num.group(1).lower()
+            table_ids.add(tok)
+            if tok.startswith("s"):
+                table_ids.add(tok[1:])
+        m_sup_s = re.search(r"\bsup+[-_ ]*s(\d+[a-z]?)\b", cleaned, re.I)
+        if m_sup_s:
+            num = m_sup_s.group(1).lower()
+            table_ids.add(f"s{num}")
+            table_ids.add(num)
 
-    # Supplementary Table S3 / Table S3 / Extended Data Table 2 / Table 2
+    for m in re.finditer(r"\bsheet\s+['\"]([^'\"]+)['\"]", text):
+        _add_sheet(m.group(1))
+
+    # Quoted or bare SHEET!CELL notation (for example "'Suppl Table 3'!K8" or "fig2hi!D7").
+    for m in re.finditer(r"'([^']+)'!\$?[a-z]{1,3}\$?\d+", text):
+        _add_sheet(m.group(1))
+    for m in re.finditer(r"\b([a-z0-9_.-]+)!\$?[a-z]{1,3}\$?\d+", text):
+        _add_sheet(m.group(1))
+
+    # Supplementary Table S3 / Table S3 / Extended Data Table 2 / Table 2 / Table_S4.xlsx
     for m in re.finditer(
-        r"(?:extended\s+data\s+|supp?(?:lementary|lemental)?\s+)?table\s*(?:no\.?\s*)?(s?\d+[a-z]?)",
+        r"(?:extended\s+data\s+|supp?(?:lementary|lemental)?\s+)?table[\s_-]*(?:no\.?\s*)?(s?\d+[a-z]?)",
         text,
     ):
         tok = m.group(1).lower()
         prefix = text[max(0, m.start() - 20) : m.start()]
         if ("supp" in prefix or "additional" in prefix) and not tok.startswith("s"):
             table_ids.add(f"s{tok}")
+        if tok.startswith("s") and len(tok) > 1:
+            table_ids.add(tok[1:])
         table_ids.add(tok)
 
-    for m in re.finditer(r"\bsup(?:plementary)?table\s*[-_ ]*(\d+[a-z]?)", text):
-        table_ids.add(f"s{m.group(1).lower()}")
-        table_ids.add(m.group(1).lower())
+    # Prefix supplementary table forms such as "S1 Table", "S2 Table", "SuppS2", "SupTable9".
+    for m in re.finditer(r"\bs(\d+[a-z]?)\s+table\b", text):
+        num = m.group(1).lower()
+        table_ids.add(f"s{num}")
+        table_ids.add(num)
+
+    for m in re.finditer(r"\bsup(?:p(?:lementary|lemental)?)?[\s_-]*(?:table[\s_-]*)?s?(\d+[a-z]?)\b", text):
+        num = m.group(1).lower()
+        table_ids.add(f"s{num}")
+        table_ids.add(num)
 
     return table_ids, sheets
 
 
-def _tables_match(store_loc: str, store_table: str, cand: dict[str, Any]) -> bool:
+def _classify_unparsed_locator(loc: str) -> str:
+    low = (loc or "").strip().lower()
+    if not low:
+        return "empty"
+    if "source csv row" in low or ("csv" in low and "row" in low):
+        return "figure_csv_row_col"
+    if any(tok in low for tok in ("fig.", "fig ", "figure ")) and "table" not in low:
+        return "figure_or_panel"
+    if any(tok in low for tok in ("results", "section", "abstract", "methods", "discussion", "paragraph")):
+        return "section_or_prose"
+    return "other"
+
+
+def _cand_container_path(cand: dict[str, Any], container_by_layer_sha: dict[str, str] | None = None) -> str:
+    if not container_by_layer_sha:
+        return ""
+    lsha = str(cand.get("layer_sha256") or "")
+    if lsha and lsha in container_by_layer_sha:
+        return container_by_layer_sha[lsha]
+    c_loc = str(cand.get("source_locator") or "")
+    m = re.search(r"\(layer\s+([0-9a-f]+)\)", c_loc, re.I)
+    if m:
+        return container_by_layer_sha.get(m.group(1).lower(), "")
+    return ""
+
+
+def _tables_match(
+    store_loc: str,
+    store_table: str,
+    cand: dict[str, Any],
+    container_by_layer_sha: dict[str, str] | None = None,
+    *,
+    paper_single_sheet1: bool = False,
+) -> bool:
     s_tabs, s_sheets = _table_tokens_from_locator(f"{store_table} {store_loc}")
     if not s_tabs and not s_sheets:
         return False
     anchor = cand.get("anchor") or {}
     c_loc = cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or ""
-    c_title = f"{anchor.get('label') or ''} {anchor.get('caption') or ''}"
+    c_container = _cand_container_path(cand, container_by_layer_sha)
+    c_title = f"{anchor.get('label') or ''} {anchor.get('caption') or ''} {c_container}"
     c_tabs, c_sheets = _table_tokens_from_locator(c_loc, c_title)
-    if s_sheets and c_sheets and (s_sheets & c_sheets):
+
+    # Disallow matching different zip/container tables merely because both default to 'Sheet1'.
+    non_generic_shared_sheets = (s_sheets & c_sheets) - {"sheet1"}
+    if non_generic_shared_sheets:
         return True
+    if "sheet1" in (s_sheets & c_sheets):
+        if s_tabs and c_tabs:
+            if s_tabs & c_tabs:
+                return True
+            return False
+        if not s_tabs and not c_tabs:
+            return True
     if s_tabs and c_tabs and (s_tabs & c_tabs):
         return True
+    if paper_single_sheet1 and not c_tabs and c_sheets == {"sheet1"} and ("1" in s_tabs or "s1" in s_tabs):
+        return True
     return False
+
+
+def _norm_pos_text(val: str) -> str:
+    s = str(val or "").strip().lower()
+    s = s.replace("\u2212", "-").replace("\u2013", "-").replace("\u2014", "-").replace("'", "'")
+    s = s.strip("\"' ")
+    return re.sub(r"\s+", " ", s)
+
+
+def _extract_cell_refs(locator: str, *, is_gold: bool, cand: dict[str, Any] | None = None) -> list[str]:
+    loc = str(locator or "")
+    if not is_gold:
+        if cand is not None:
+            pos = cand.get("position")
+            if isinstance(pos, dict) and pos.get("cell"):
+                return [str(pos["cell"]).replace("$", "").upper()]
+        m = re.search(r"\bcell\s+\$?([A-Z]{1,3})\$?(\d+)\b", loc)
+        return [f"{m.group(1)}{m.group(2)}"] if m else []
+
+    # Gold locators may cite range plus specific mean/estimate cell (e.g. Sheet1!A38:E38 (mean D38, SD E38)).
+    explicit = re.findall(r"\b(?:mean|value|point|est(?:imate)?)\s+\$?([A-Z]{1,3})\$?(\d+)\b", loc, re.I)
+    if explicit:
+        return [f"{c.upper()}{r}" for c, r in explicit]
+
+    refs: list[str] = []
+    for m in re.finditer(r"(?:\bcell\s+|(?:[A-Za-z0-9_.-]+|'[^']+')!)\$?([A-Z]{1,3})\$?(\d+)\b(?!\s*:)", loc):
+        prefix = loc[max(0, m.start() - 18) : m.start()].lower()
+        if re.search(r"\b(?:method|target|row|tool|col(?:umn)?|sd)\s+$", prefix):
+            continue
+        ref = f"{m.group(1).upper()}{m.group(2)}"
+        if ref not in refs:
+            refs.append(ref)
+    if not refs:
+        for m in re.finditer(r"(?:\bsheet\s+['\"][^'\"]+['\"]|\))\s*,\s*\$?([A-Z]{1,3})\$?(\d+)\b", loc):
+            ref = f"{m.group(1).upper()}{m.group(2)}"
+            if ref not in refs:
+                refs.append(ref)
+    return refs
+
+
+def _extract_row_col(
+    locator: str,
+    *,
+    is_gold: bool,
+    cand: dict[str, Any] | None = None,
+) -> tuple[str | None, list[str], str | None, str]:
+    """Extract normalized (row_label, col_headers, block_label, context_text)."""
+    loc = str(locator or "")
+    if not is_gold and cand is not None:
+        row_raw = str(cand.get("row_label") or "").strip()
+        if not row_raw:
+            mr = re.search(r",\s*row\s+'([^']+)'", loc)
+            if mr:
+                row_raw = mr.group(1)
+        cols_raw = cand.get("column_header") or []
+        if isinstance(cols_raw, str):
+            cols_raw = [cols_raw]
+        cols_clean = [_norm_pos_text(str(c)) for c in cols_raw if str(c).strip()]
+        col_forms: list[str] = []
+        if cols_clean:
+            joined = " ".join(cols_clean)
+            if joined not in col_forms:
+                col_forms.append(joined)
+            if " | ".join(cols_clean) not in col_forms:
+                col_forms.append(" | ".join(cols_clean))
+            for part in reversed(cols_clean):
+                if part not in col_forms:
+                    col_forms.append(part)
+        else:
+            mc = re.search(r",\s*column\s+'([^']+)'", loc)
+            if mc:
+                c_norm = _norm_pos_text(mc.group(1))
+                if c_norm:
+                    col_forms.append(c_norm)
+        span = cand.get("span") or {}
+        ctx = _norm_pos_text(f"{row_raw} {' '.join(col_forms)} {span.get('prefix') or ''}")
+        return (_norm_pos_text(row_raw) or None), col_forms, None, ctx
+
+    block_norm = None
+    mb = re.search(r"\bblock\s+(['\"])(.+?)\1", loc, re.I)
+    if mb:
+        block_norm = _norm_pos_text(mb.group(2)) or None
+
+    row_norm = None
+    mr = re.search(r"\b(?:row|tool)\s+(['\"])(.+?)\1", loc, re.I)
+    if mr:
+        row_norm = _norm_pos_text(mr.group(2)) or None
+    else:
+        mr2 = re.search(
+            r"\b(?:row|tool)\s+(?:\d+\s+)?(.+?)(?=(?:\s*,\s*(?:column|col\b)|\s*;|\s*$))",
+            loc,
+            re.I,
+        )
+        if mr2:
+            row_norm = _norm_pos_text(mr2.group(1)) or None
+
+    col_norm = None
+    mc = re.search(r"\bcolumn\s+(['\"])(.+?)\1", loc, re.I)
+    if mc:
+        col_norm = _norm_pos_text(mc.group(2)) or None
+    else:
+        mc2 = re.search(
+            r"\bcolumn\s+(?:\d+\s*:\s*)?(.+?)(?=(?:\s*;|\s*\((?:single-value|mean|layer)\b|\s*$))",
+            loc,
+            re.I,
+        )
+        if mc2:
+            col_norm = _norm_pos_text(mc2.group(1)) or None
+
+    return row_norm, ([col_norm] if col_norm else []), block_norm, ""
+
+
+def _drop_reason_bucket(reason: str) -> str:
+    r = str(reason or "").strip()
+    if not r:
+        return "not_in_promoted_output"
+    if r == "already_in_store":
+        return "already_in_store"
+    head = r.split(";", 1)[0].split(":", 1)[0].strip()
+    if head.startswith("table shape undetermined"):
+        return "table_shape_undetermined"
+    return head or "excluded"
+
+
+def _cand_table_group_key(cand: dict[str, Any], container_by_layer_sha: dict[str, str] | None = None) -> tuple[str, int, str]:
+    anchor = cand.get("anchor") or {}
+    lsha = str(cand.get("layer_sha256") or "")
+    tidx = int(anchor.get("table_index")) if anchor.get("table_index") is not None else -1
+    tlabel = str(anchor.get("label") or _cand_container_path(cand, container_by_layer_sha) or "")
+    return (lsha, tidx, tlabel)
+
+
+def _pair_paper_cells(
+    gold_results: list[dict[str, Any]],
+    cands: list[dict[str, Any]],
+    container_by_layer_sha: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Pair store gold results against pipeline candidates by position first, else unique table+value.
+
+    Returns exact counts and matched pairs:
+    - 'position_matched': both sides have position and it agrees (sheet+cell ref or row+col).
+    - 'unique_value': position absent on at least one side, and value is unique in table on both sides.
+    - 'ambiguous': value exists in a matching pipeline table without unique/position resolution.
+    - 'matches': list of (s_rec, cand, value_kind, match_basis, s_info).
+    """
+    layer_sheets: dict[str, set[str]] = collections.defaultdict(set)
+    cand_infos: list[dict[str, Any]] = []
+    cand_col_sigs_by_table: dict[tuple[str, int, str], collections.Counter[str]] = collections.defaultdict(collections.Counter)
+
+    cands_by_tok: dict[str, set[int]] = collections.defaultdict(set)
+    for idx_c, cand in enumerate(cands):
+        anchor = cand.get("anchor") or {}
+        c_loc = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
+        c_container = _cand_container_path(cand, container_by_layer_sha)
+        c_title = f"{anchor.get('label') or ''} {anchor.get('caption') or ''} {c_container}"
+        c_tabs, c_sheets = _table_tokens_from_locator(c_loc, c_title)
+        lsha = str(cand.get("layer_sha256") or "")
+        for t in c_tabs:
+            cands_by_tok[f"t:{t}"].add(idx_c)
+        for sh in c_sheets:
+            layer_sheets[lsha].add(sh)
+            cands_by_tok[f"s:{sh}"].add(idx_c)
+        c_refs = _extract_cell_refs(c_loc, is_gold=False, cand=cand)
+        c_row, c_cols, _blk, c_ctx = _extract_row_col(c_loc, is_gold=False, cand=cand)
+        tkey = _cand_table_group_key(cand, container_by_layer_sha)
+        if c_cols:
+            cand_col_sigs_by_table[tkey][c_cols[0]] += 1
+        cand_infos.append({
+            "idx": idx_c,
+            "cand": cand,
+            "tabs": c_tabs,
+            "sheets": c_sheets,
+            "refs": c_refs,
+            "row": c_row,
+            "cols": c_cols,
+            "ctx": c_ctx,
+            "layer": lsha,
+            "table_key": tkey,
+            "val_key": _value_bucket_key(
+                (cand.get("printed_value") or ""),
+                cand.get("numeric_value"),
+            ),
+        })
+
+    all_cand_sheets = {sh for shs in layer_sheets.values() for sh in shs}
+    paper_single_sheet1 = (all_cand_sheets == {"sheet1"}) and bool(cands)
+
+    # Track store locators and per-table value counts on the store side.
+    store_infos: list[dict[str, Any]] = []
+    store_table_val_counts: dict[tuple[tuple[str, ...], tuple[str, ...], str], int] = collections.Counter()
+    unparsed_locators: list[dict[str, str]] = []
+
+    for idx_s, s_rec in enumerate(gold_results):
+        s_attrs = s_rec.get("attributes") or {}
+        s_loc = str(s_attrs.get("source_locator") or "")
+        s_table = str(s_attrs.get("source_table") or "")
+        s_tabs, s_sheets = _table_tokens_from_locator(f"{s_table} {s_loc}")
+        if not s_tabs and not s_sheets:
+            unparsed_locators.append({
+                "result_id": s_rec["id"],
+                "form": _classify_unparsed_locator(s_loc),
+                "source_locator": s_loc,
+            })
+        s_refs = _extract_cell_refs(s_loc, is_gold=True)
+        s_row, s_cols, s_block, _ = _extract_row_col(s_loc, is_gold=True)
+        vkey = _value_bucket_key(
+            str(s_attrs.get("printed_value") or ""),
+            s_attrs.get("numeric_value"),
+        )
+        tgroup = (tuple(sorted(s_tabs)), tuple(sorted(s_sheets - {"sheet1"})))
+        if vkey:
+            store_table_val_counts[(tgroup[0], tgroup[1], vkey)] += 1
+        store_infos.append({
+            "idx": idx_s,
+            "rec": s_rec,
+            "loc": s_loc,
+            "table": s_table,
+            "tabs": s_tabs,
+            "sheets": s_sheets,
+            "refs": s_refs,
+            "row": s_row,
+            "cols": s_cols,
+            "block": s_block,
+            "tgroup": tgroup,
+            "val_key": vkey,
+        })
+
+    # Precompute unique column suffixes within each candidate table for safe verbose-header matching.
+    cand_leaf_unique: dict[tuple[tuple[str, int, str], str], bool] = {}
+    for ci in cand_infos:
+        tkey = ci["table_key"]
+        for c_col in ci["cols"]:
+            if (tkey, c_col) in cand_leaf_unique:
+                continue
+            # Count distinct full column headers sharing this leaf suffix within the table.
+            matches_for_leaf = sum(
+                1 for sig in cand_col_sigs_by_table[tkey]
+                if sig == c_col or sig.endswith(f" {c_col}") or sig.endswith(f"| {c_col}")
+            )
+            cand_leaf_unique[(tkey, c_col)] = (matches_for_leaf == 1)
+
+    def _sets_tables_match(si: dict[str, Any], ci: dict[str, Any]) -> bool:
+        s_tabs, s_sheets = si["tabs"], si["sheets"]
+        c_tabs, c_sheets = ci["tabs"], ci["sheets"]
+        if not s_tabs and not s_sheets:
+            return False
+        if (s_sheets & c_sheets) - {"sheet1"}:
+            return True
+        if "sheet1" in (s_sheets & c_sheets):
+            if s_tabs and c_tabs:
+                return bool(s_tabs & c_tabs)
+            if not s_tabs and not c_tabs:
+                return True
+        if s_tabs and c_tabs and (s_tabs & c_tabs):
+            return True
+        if paper_single_sheet1 and not c_tabs and c_sheets == {"sheet1"} and ("1" in s_tabs or "s1" in s_tabs):
+            return True
+        return False
+
+    def _positions_rel(si: dict[str, Any], ci: dict[str, Any]) -> str:
+        if si["refs"] and ci["refs"]:
+            return "match" if (set(si["refs"]) & set(ci["refs"])) else "mismatch"
+        if si["row"] and si["cols"] and ci["row"] and ci["cols"]:
+            s_row = si["row"]
+            c_row = ci["row"]
+            row_ok = (c_row == s_row)
+            if not row_ok and si["block"]:
+                row_ok = (c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}")
+            if not row_ok:
+                return "mismatch"
+            s_col = si["cols"][0]
+            col_ok = False
+            for c_col in ci["cols"]:
+                if c_col == s_col:
+                    col_ok = True
+                    break
+                if len(c_col) >= 2 and s_col.endswith(" " + c_col) and cand_leaf_unique.get((ci["table_key"], c_col)):
+                    col_ok = True
+                    break
+            return "match" if col_ok else "mismatch"
+        return "unknown"
+
+    # Build compatible edges per store cell via preindexed table tokens.
+    edges_by_s: dict[int, list[tuple[int, str, str]]] = collections.defaultdict(list)
+    for si in store_infos:
+        if not si["tabs"] and not si["sheets"]:
+            continue
+        compat_idxs: set[int] = set()
+        for t in si["tabs"]:
+            compat_idxs.update(cands_by_tok.get(f"t:{t}", ()))
+        for sh in si["sheets"]:
+            compat_idxs.update(cands_by_tok.get(f"s:{sh}", ()))
+        if paper_single_sheet1 and ("1" in si["tabs"] or "s1" in si["tabs"]):
+            compat_idxs.update(cands_by_tok.get("s:sheet1", ()))
+        if not compat_idxs:
+            continue
+        for c_idx in sorted(compat_idxs):
+            ci = cand_infos[c_idx]
+            if not _sets_tables_match(si, ci):
+                continue
+            vkind = _cell_match_kind_values_only(si["rec"], ci["cand"])
+            if vkind is None:
+                continue
+            pos_rel = _positions_rel(si, ci)
+            edges_by_s[si["idx"]].append((c_idx, vkind, pos_rel))
+
+    used_cand_indices: set[int] = set()
+    used_store_indices: set[int] = set()
+    matches_out: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
+    pos_matched_n = 0
+    unique_matched_n = 0
+    ambiguous_n = 0
+
+    # Pass 1: exact position match (sheet+cell ref or row+col).
+    for si in store_infos:
+        pos_edges = [e for e in edges_by_s.get(si["idx"], []) if e[2] == "match" and e[0] not in used_cand_indices]
+        if not pos_edges:
+            continue
+        # If multiple block candidates share identical row+col, prefer unique block mention in context.
+        if len(pos_edges) > 1 and si["block"]:
+            blk = si["block"]
+            blk_edges = [e for e in pos_edges if blk in cand_infos[e[0]]["ctx"]]
+            if len(blk_edges) == 1:
+                pos_edges = blk_edges
+        # If still multiple candidates at the exact same position in the table without disambiguation, wait unless unique cell_ref.
+        if len(pos_edges) > 1:
+            if not (si["refs"] and all(set(cand_infos[e[0]]["refs"]) & set(si["refs"]) for e in pos_edges)):
+                continue
+        pos_edges.sort(key=lambda e: (0 if e[1] == "exact_printed" else 1, e[0]))
+        c_idx, vkind, _ = pos_edges[0]
+        used_cand_indices.add(c_idx)
+        used_store_indices.add(si["idx"])
+        pos_matched_n += 1
+        matches_out.append((si["rec"], cand_infos[c_idx]["cand"], vkind, "position_matched"))
+
+    # Pass 2: unique-value fallback when position wasn't resolved on both sides, else classify ambiguous.
+    for si in store_infos:
+        if si["idx"] in used_store_indices:
+            continue
+        all_val_edges = edges_by_s.get(si["idx"], [])
+        if not all_val_edges:
+            continue
+        # Count total matching candidates across compatible tables (not just unused ones).
+        c_count_in_compat_tables = len(all_val_edges)
+        s_count_in_table = store_table_val_counts.get((si["tgroup"][0], si["tgroup"][1], si["val_key"]), 1)
+        # If any edge had explicit position match but was skipped above (multi-block collision), treat as ambiguous.
+        has_pos_match_blocked = any(e[2] == "match" for e in all_val_edges)
+        unknown_pos_edges = [e for e in all_val_edges if e[2] == "unknown" and e[0] not in used_cand_indices]
+
+        if (
+            not has_pos_match_blocked
+            and s_count_in_table == 1
+            and c_count_in_compat_tables == 1
+            and len(unknown_pos_edges) == 1
+        ):
+            c_idx, vkind, _ = unknown_pos_edges[0]
+            used_cand_indices.add(c_idx)
+            used_store_indices.add(si["idx"])
+            unique_matched_n += 1
+            matches_out.append((si["rec"], cand_infos[c_idx]["cand"], vkind, "unique_value"))
+        elif has_pos_match_blocked or any(e[2] == "unknown" for e in all_val_edges):
+            # Ambiguous when position could not decide (unknown or blocked collision) and uniqueness failed.
+            ambiguous_n += 1
+
+    return {
+        "matches": matches_out,
+        "used_cand_indices": used_cand_indices,
+        "position_matched": pos_matched_n,
+        "unique_value_matched": unique_matched_n,
+        "ambiguous": ambiguous_n,
+        "unparsed_locators": unparsed_locators,
+    }
 
 
 def _norm_printed(val: str) -> str:
@@ -206,12 +690,19 @@ def _float_or_none(val: Any) -> float | None:
         return None
 
 
-def _cell_match_kind(store_res: dict[str, Any], cand: dict[str, Any]) -> str | None:
-    """Return 'exact_printed', 'numeric_equivalent', or None for table + value match."""
-    s_attrs = store_res.get("attributes") or {}
-    if not _tables_match(str(s_attrs.get("source_locator") or ""), str(s_attrs.get("source_table") or ""), cand):
-        return None
+def _value_bucket_key(printed: Any, numeric: Any) -> str:
+    lead = _leading_number_str(str(printed or ""))
+    num = _float_or_none(numeric)
+    if num is None:
+        num = _float_or_none(lead)
+    if num is not None:
+        return f"n:{num:.9g}"
+    p = _norm_printed(str(printed or ""))
+    return f"p:{p}" if p else ""
 
+
+def _cell_match_kind_values_only(store_res: dict[str, Any], cand: dict[str, Any]) -> str | None:
+    s_attrs = store_res.get("attributes") or {}
     s_printed = _norm_printed(str(s_attrs.get("printed_value") or s_attrs.get("numeric_value") or ""))
     c_printed = _norm_printed(str(cand.get("printed_value") or cand.get("numeric_value") or ""))
     if not s_printed or not c_printed:
@@ -222,7 +713,6 @@ def _cell_match_kind(store_res: dict[str, Any], cand: dict[str, Any]) -> str | N
     if s_printed == c_printed or s_core == c_core:
         return "exact_printed"
 
-    # Match leading scalar before parenthetical CI or +/- uncertainty when identical string.
     s_lead = _leading_number_str(s_core)
     c_lead = _leading_number_str(c_core)
     if s_lead and c_lead and s_lead == c_lead:
@@ -231,11 +721,26 @@ def _cell_match_kind(store_res: dict[str, Any], cand: dict[str, Any]) -> str | N
     s_num = _float_or_none(s_attrs.get("numeric_value")) or _float_or_none(s_lead)
     c_num = _float_or_none(cand.get("numeric_value")) or _float_or_none(c_lead)
     if s_num is not None and c_num is not None:
-        # Handle spreadsheet trimming of trailing zeros (0.8 vs 0.800) at 1e-9.
         if abs(s_num - c_num) <= 1e-9 * max(1.0, abs(s_num), abs(c_num)):
             return "numeric_equivalent"
-        # Handle % vs fraction normalization mismatch only when unit differs by 100x? Keep strict: do not count 100x as same printed value.
     return None
+
+
+def _cell_match_kind(
+    store_res: dict[str, Any],
+    cand: dict[str, Any],
+    container_by_layer_sha: dict[str, str] | None = None,
+) -> str | None:
+    """Return 'exact_printed', 'numeric_equivalent', or None for table + value match."""
+    s_attrs = store_res.get("attributes") or {}
+    if not _tables_match(
+        str(s_attrs.get("source_locator") or ""),
+        str(s_attrs.get("source_table") or ""),
+        cand,
+        container_by_layer_sha,
+    ):
+        return None
+    return _cell_match_kind_values_only(store_res, cand)
 
 
 def _table_context_snippet(cand: dict[str, Any]) -> str:
@@ -283,7 +788,7 @@ def _extract_store_attachment(res: dict[str, Any], snap: StoreSnapshot) -> dict[
     }
 
 
-def _extract_promoted_attachment(res: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> dict[str, str | None]:
+def _extract_promoted_attachment(res: dict[str, Any], by_id: dict[str, dict[str, Any]]) -> dict[str, Any]:
     attrs = res.get("attributes") or {}
     ev_id = next((l["target_id"] for l in (res.get("links") or []) if l.get("relation") in ("evaluation", "about")), None)
     ev = by_id.get(ev_id) if ev_id else None
@@ -293,6 +798,11 @@ def _extract_promoted_attachment(res: dict[str, Any], by_id: dict[str, dict[str,
     sys_attrs = (sys_rec or {}).get("attributes") or {}
     ds_id = next((l["target_id"] for l in ((ev or {}).get("links") or []) if l.get("relation") == "data"), None)
     ds_rec = by_id.get(ds_id) if ds_id else None
+    ds_same_as = [
+        l["target_id"]
+        for l in ((ds_rec or {}).get("links") or [])
+        if l.get("relation") == "same_data_as" and l.get("target_id")
+    ]
 
     reported_name = sys_attrs.get("reported_name") or (sys_rec or {}).get("name")
     comp = ev_attrs.get("comparison") if isinstance(ev_attrs.get("comparison"), dict) else {}
@@ -305,6 +815,7 @@ def _extract_promoted_attachment(res: dict[str, Any], by_id: dict[str, dict[str,
         "unit": str(attrs.get("unit")) if attrs.get("unit") else None,
         "split": str(split) if split else None,
         "dataset_or_subset": str(dataset_or_subset) if dataset_or_subset else None,
+        "dataset_linked_targets": ds_same_as,
     }
 
 
@@ -779,6 +1290,7 @@ class _WorkerContext:
         self.base_disc_cache: _BaseDiscCache | None = _BaseDiscCache(self.mem_conn) if load_disc_cache else None
         self.sources_by_id = sources_by_id
         self.objs_by_sha = objs_by_sha
+        self.layer_containers = _load_layer_container_map(root)
 
     def ensure_disc_cache(self) -> _BaseDiscCache:
         if self.base_disc_cache is None:
@@ -994,6 +1506,8 @@ def _run_paper_pipeline_isolated(
     batch_records = [
         json.loads(l) for l in (out_dir / "batch.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
+    promote_path = out_dir / "promote.json"
+    promote_json = json.loads(promote_path.read_text(encoding="utf-8")) if promote_path.is_file() else {}
     linked_records = [
         json.loads(l) for l in (out_dir / "linked_batch.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
@@ -1037,6 +1551,7 @@ def _run_paper_pipeline_isolated(
         "ingest_json": ingest_json,
         "candidates": candidates,
         "batch_records": batch_records,
+        "promote_json": promote_json,
         "linked_records": linked_records,
         "source_records": source_records,
         "ingest_source_ids": ingest_source_ids,
@@ -1144,6 +1659,11 @@ def _evaluate_single_paper(
     repeat_checked = 0
     repeat_equal = 0
     repeat_mismatch: dict[str, Any] | None = None
+    repeat_by_step: dict[str, tuple[bool, bool]] = {
+        "extraction": (False, False),
+        "promotion": (False, False),
+        "grounding": (False, False),
+    }
     repeat_elapsed_s = 0.0
     if repeats >= 2:
         run_dir_2 = scratch_dir / "papers" / sid / "run2"
@@ -1162,11 +1682,27 @@ def _evaluate_single_paper(
         )
         repeat_elapsed_s = res2["total_with_prep_s"]
         repeat_checked = 1
-        diff_fields = [k for k in res1["hashes"] if res1["hashes"][k] != res2["hashes"][k]]
+        h1, h2 = res1["hashes"], res2["hashes"]
+        diff_fields = [k for k in h1 if h1[k] != h2[k]]
         if not diff_fields:
             repeat_equal = 1
         else:
             repeat_mismatch = {"source_id": sid, "diff_fields": diff_fields}
+
+        ext_has = h1.get("candidates_sha256", "") not in ("", EMPTY_SHA256)
+        ext_eq = ext_has and (h1.get("candidates_sha256") == h2.get("candidates_sha256"))
+        pro_has = h1.get("promote_batch_sha256", "") not in ("", EMPTY_SHA256)
+        pro_eq = pro_has and (h1.get("promote_batch_sha256") == h2.get("promote_batch_sha256"))
+        gnd_has = h1.get("linked_batch_sha256", "") not in ("", EMPTY_SHA256)
+        gnd_eq = gnd_has and (
+            h1.get("linked_batch_sha256") == h2.get("linked_batch_sha256")
+            and h1.get("grounding_changes_sha256") == h2.get("grounding_changes_sha256")
+        )
+        repeat_by_step = {
+            "extraction": (ext_has, ext_eq),
+            "promotion": (pro_has, pro_eq),
+            "grounding": (gnd_has, gnd_eq),
+        }
         shutil.rmtree(run_dir_2, ignore_errors=True)
 
     shutil.rmtree(run_dir_1, ignore_errors=True)
@@ -1180,8 +1716,9 @@ def _evaluate_single_paper(
 
     kept_cells = int(res1["receipt"]["promote"]["kept_cells"])
     promoted_cache_entry: dict[str, Any] | None = None
-    if split == "test" and not is_massspecgym_source(sid) and kept_cells > 0:
+    if not is_massspecgym_source(sid) and kept_cells > 0:
         promoted_cache_entry = {
+            "split": split,
             "paper": paper,
             "batch_records": res1["batch_records"],
             "linked_records": res1["linked_records"],
@@ -1219,33 +1756,24 @@ def _evaluate_single_paper(
     gold_results = gold_bundle["gold_results"]
     excluded_promoted = int(gold_bundle["excluded_promoted"])
 
-    cands = res1["candidates"]
-    used_cand_indices: set[int] = set()
-    matches_for_paper: list[tuple[dict[str, Any], dict[str, Any], str]] = []
-    paper_matched_exact = 0
-    paper_matched_equiv = 0
+    container_map = worker_ctx.layer_containers if worker_ctx is not None else _load_layer_container_map(root)
+    src_rec = (
+        worker_ctx.sources_by_id.get(sid, {})
+        if worker_ctx is not None
+        else (snapshot.sources_by_id.get(sid, {}) if snapshot is not None else {})
+    )
+    is_open_access = _is_open_access_source(obj_meta, src_rec)
 
-    for s_rec in gold_results:
-        exact_idx = None
-        equiv_idx = None
-        for idx_c, cand in enumerate(cands):
-            if idx_c in used_cand_indices:
-                continue
-            kind = _cell_match_kind(s_rec, cand)
-            if kind == "exact_printed":
-                exact_idx = idx_c
-                break
-            if kind == "numeric_equivalent" and equiv_idx is None:
-                equiv_idx = idx_c
-        chosen = exact_idx if exact_idx is not None else equiv_idx
-        if chosen is not None:
-            used_cand_indices.add(chosen)
-            mk = "exact_printed" if exact_idx is not None else "numeric_equivalent"
-            matches_for_paper.append((s_rec, cands[chosen], mk))
-            if mk == "exact_printed":
-                paper_matched_exact += 1
-            else:
-                paper_matched_equiv += 1
+    cands = res1["candidates"]
+    pairing = _pair_paper_cells(gold_results, cands, container_map)
+    matches_for_paper = pairing["matches"]
+    used_cand_indices = pairing["used_cand_indices"]
+    paper_matched_exact = sum(1 for _s, _c, mk, _mb in matches_for_paper if mk == "exact_printed")
+    paper_matched_equiv = sum(1 for _s, _c, mk, _mb in matches_for_paper if mk == "numeric_equivalent")
+    paper_pos_matched = int(pairing["position_matched"])
+    paper_unique_matched = int(pairing["unique_value_matched"])
+    paper_ambiguous = int(pairing["ambiguous"])
+    paper_unparsed_locators = pairing["unparsed_locators"]
 
     paper_gold_n = len(gold_results)
     paper_matched_total = len(matches_for_paper)
@@ -1257,59 +1785,103 @@ def _evaluate_single_paper(
         "pipeline_candidates": len(cands),
         "matched_exact_printed": paper_matched_exact,
         "matched_total": paper_matched_total,
+        "position_matched": paper_pos_matched,
+        "unique_value_matched": paper_unique_matched,
+        "ambiguous": paper_ambiguous,
+        "unparsed_gold_locators": len(paper_unparsed_locators),
         "recall_exact": round(paper_matched_exact / paper_gold_n, 4) if paper_gold_n else 0.0,
+        "recall_position_matched": round(paper_pos_matched / paper_gold_n, 4) if paper_gold_n else 0.0,
+        "recall_unique_value": round(paper_unique_matched / paper_gold_n, 4) if paper_gold_n else 0.0,
         "recall_numeric_equiv": round(paper_matched_total / paper_gold_n, 4) if paper_gold_n else 0.0,
     }
 
     unmatched_pool_rows: list[dict[str, Any]] = []
     for idx_c, cand in enumerate(cands):
         if idx_c not in used_cand_indices:
-            unmatched_pool_rows.append({
+            row_u: dict[str, Any] = {
+                "pool": "unmatched_raw_candidate",
                 "source_id": sid,
                 "doi": paper["doi"],
                 "split": split,
                 "stratum": stratum,
+                "open_access": is_open_access,
                 "candidate_id": cand.get("candidate_id"),
                 "source_locator": cand.get("source_locator"),
                 "printed_value": cand.get("printed_value"),
                 "numeric_value": cand.get("numeric_value"),
                 "metric_decided": (cand.get("metric") or {}).get("decided"),
                 "model_printed": (cand.get("model") or {}).get("printed"),
-                "table_text": _table_context_snippet(cand),
-            })
+            }
+            if is_open_access:
+                row_u["table_text"] = _table_context_snippet(cand)
+            unmatched_pool_rows.append(row_u)
 
-    prom_by_id = {r["id"]: r for r in res1["batch_records"]}
+    # Index promote.json drop reasons and kept candidate-to-result mappings.
+    promote_json = res1.get("promote_json") or {}
+    drop_reason_by_cid: dict[str, str] = {}
+    shape_reason_by_tidx: dict[int, str] = {}
+    promoted_cid_by_resid: dict[str, str] = {}
+    for tbl in promote_json.get("table_reports") or []:
+        tidx = tbl.get("table_index")
+        if tidx is not None and tbl.get("shape") == "refused":
+            shape_reason_by_tidx[int(tidx)] = str(tbl.get("shape_reason") or "table_refused")
+        for kc in tbl.get("kept_cells") or []:
+            if kc.get("result_id") and kc.get("candidate_id"):
+                promoted_cid_by_resid[str(kc["result_id"])] = str(kc["candidate_id"])
+        for ex in tbl.get("excluded_cells") or []:
+            if ex.get("candidate_id"):
+                drop_reason_by_cid[str(ex["candidate_id"])] = str(
+                    ex.get("reason") or tbl.get("shape_reason") or "excluded"
+                )
+        for ais in tbl.get("already_in_store") or []:
+            if ais.get("candidate_id"):
+                drop_reason_by_cid[str(ais["candidate_id"])] = "already_in_store"
+
+    # Stage 3 scores grounded output (`linked_records` after ground_promoted_batch).
+    scored_records = res1["linked_records"] if res1["linked_records"] else res1["batch_records"]
+    prom_by_id = {r["id"]: r for r in scored_records}
     prom_results_by_key: dict[tuple[str, str], list[dict[str, Any]]] = collections.defaultdict(list)
-    for r in res1["batch_records"]:
+    prom_results_by_cid: dict[str, dict[str, Any]] = {}
+    for r in scored_records:
         if r.get("kind") != "result":
             continue
         attrs = r.get("attributes") or {}
         loc = str(attrs.get("source_locator") or "")
         pv = _norm_printed(str(attrs.get("printed_value") or ""))
         prom_results_by_key[(loc, pv)].append(r)
+        cid_k = promoted_cid_by_resid.get(r["id"])
+        if cid_k:
+            prom_results_by_cid[cid_k] = r
 
-    attach_fields = ("reported_name", "metric", "direction", "unit", "split", "dataset_or_subset")
+    attach_fields = ("reported_name", "metric", "direction", "unit")
     attach_counts: dict[str, dict[str, int]] = {
         f: {"compared": 0, "agree": 0, "disagree": 0, "both_missing": 0, "store_only": 0, "pipeline_only": 0}
         for f in attach_fields
     }
+    dataset_linked_count = 0
     matched_cells_count = 0
     matched_and_promoted = 0
     dropped_in_promote = 0
+    drop_reasons_paper: collections.Counter[str] = collections.Counter()
+    drop_reasons_exact_paper: collections.Counter[str] = collections.Counter()
     disagreements_rows: list[dict[str, Any]] = []
     used_prom_ids: set[str] = set()
 
-    for s_rec, cand, _mk in matches_for_paper:
+    for s_rec, cand, _mk, _mb in matches_for_paper:
         matched_cells_count += 1
         c_loc = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
         c_pv = _norm_printed(str(cand.get("printed_value") or ""))
-        prom_match = None
-        for pr in prom_results_by_key.get((c_loc, c_pv), []):
-            if pr["id"] not in used_prom_ids:
-                prom_match = pr
-                break
+        cid_val = str(cand.get("candidate_id") or "")
+        prom_match = prom_results_by_cid.get(cid_val)
+        if prom_match is not None and prom_match["id"] in used_prom_ids:
+            prom_match = None
         if prom_match is None:
-            for pr in res1["batch_records"]:
+            for pr in prom_results_by_key.get((c_loc, c_pv), []):
+                if pr["id"] not in used_prom_ids:
+                    prom_match = pr
+                    break
+        if prom_match is None:
+            for pr in scored_records:
                 if pr.get("kind") != "result" or pr["id"] in used_prom_ids:
                     continue
                 pattrs = pr.get("attributes") or {}
@@ -1318,12 +1890,23 @@ def _evaluate_single_paper(
                     break
         if prom_match is None:
             dropped_in_promote += 1
+            raw_reason = drop_reason_by_cid.get(cid_val)
+            if not raw_reason:
+                tidx = (cand.get("anchor") or {}).get("table_index")
+                if tidx is not None and int(tidx) in shape_reason_by_tidx:
+                    raw_reason = shape_reason_by_tidx[int(tidx)]
+                else:
+                    raw_reason = "not_in_promoted_output"
+            drop_reasons_exact_paper[raw_reason] += 1
+            drop_reasons_paper[_drop_reason_bucket(raw_reason)] += 1
             continue
 
         used_prom_ids.add(prom_match["id"])
         matched_and_promoted += 1
         s_fields = gold_bundle["attachments_by_id"][s_rec["id"]]
         p_fields = _extract_promoted_attachment(prom_match, prom_by_id)
+        if p_fields.get("dataset_linked_targets"):
+            dataset_linked_count += 1
         for field in attach_fields:
             st = attach_counts[field]
             st["compared"] += 1
@@ -1341,10 +1924,11 @@ def _evaluate_single_paper(
                     st["store_only"] += 1
                 elif sv_norm is None and pv_norm is not None:
                     st["pipeline_only"] += 1
-                disagreements_rows.append({
+                row_d: dict[str, Any] = {
                     "source_id": sid,
                     "split": split,
                     "stratum": stratum,
+                    "open_access": is_open_access,
                     "field": field,
                     "store_result_id": s_rec["id"],
                     "promoted_result_id": prom_match["id"],
@@ -1352,8 +1936,47 @@ def _evaluate_single_paper(
                     "pipeline_value": pv_raw,
                     "source_locator": c_loc,
                     "printed_value": cand.get("printed_value"),
-                    "table_text": _table_context_snippet(cand),
-                })
+                }
+                if is_open_access:
+                    row_d["table_text"] = _table_context_snippet(cand)
+                disagreements_rows.append(row_d)
+
+    cand_by_loc_pv: dict[tuple[str, str], dict[str, Any]] = {}
+    for cand in cands:
+        cl = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
+        pv = _norm_printed(str(cand.get("printed_value") or ""))
+        cand_by_loc_pv.setdefault((cl, pv), cand)
+
+    promoted_pool_rows: list[dict[str, Any]] = []
+    for r in scored_records:
+        if r.get("kind") != "result":
+            continue
+        attrs = r.get("attributes") or {}
+        p_att = _extract_promoted_attachment(r, prom_by_id)
+        rloc = str(attrs.get("source_locator") or "")
+        rpv = _norm_printed(str(attrs.get("printed_value") or ""))
+        src_cand = cand_by_loc_pv.get((rloc, rpv))
+        row_p: dict[str, Any] = {
+            "pool": "promoted_output",
+            "source_id": sid,
+            "doi": paper["doi"],
+            "split": split,
+            "stratum": stratum,
+            "open_access": is_open_access,
+            "result_id": r["id"],
+            "candidate_id": promoted_cid_by_resid.get(r["id"]) or (src_cand.get("candidate_id") if src_cand else None),
+            "matched_to_gold": r["id"] in used_prom_ids,
+            "source_locator": rloc,
+            "printed_value": attrs.get("printed_value"),
+            "numeric_value": attrs.get("numeric_value"),
+            "metric_decided": p_att.get("metric"),
+            "model_printed": p_att.get("reported_name"),
+            "unit": p_att.get("unit"),
+            "direction": p_att.get("direction"),
+        }
+        if is_open_access and src_cand is not None:
+            row_p["table_text"] = _table_context_snippet(src_cand)
+        promoted_pool_rows.append(row_p)
 
     return {
         "source_id": sid,
@@ -1369,16 +1992,25 @@ def _evaluate_single_paper(
         "excluded_promoted": excluded_promoted,
         "matched_exact": paper_matched_exact,
         "matched_equiv": paper_matched_equiv,
+        "position_matched": paper_pos_matched,
+        "unique_value_matched": paper_unique_matched,
+        "ambiguous": paper_ambiguous,
+        "unparsed_locators": paper_unparsed_locators,
         "per_paper_cell_row": per_paper_cell_row,
         "unmatched_pool_rows": unmatched_pool_rows,
+        "promoted_pool_rows": promoted_pool_rows,
         "matched_cells_count": matched_cells_count,
         "matched_and_promoted": matched_and_promoted,
         "dropped_in_promote": dropped_in_promote,
+        "dataset_linked_count": dataset_linked_count,
+        "drop_reasons": dict(drop_reasons_paper),
+        "drop_reasons_exact": dict(drop_reasons_exact_paper),
         "attach_counts": attach_counts,
         "disagreements_rows": disagreements_rows,
         "repeat_checked": repeat_checked,
         "repeat_equal": repeat_equal,
         "repeat_mismatch": repeat_mismatch,
+        "repeat_by_step": repeat_by_step,
         "paper_hash_entry": paper_hash_entry,
         "cost_row": cost_row,
         "promoted_cache_entry": promoted_cache_entry,
@@ -1516,24 +2148,51 @@ def run_papers_stages_1_2_3_6_7(
     gold_total = 0
     matched_exact = 0
     matched_equiv = 0
+    pos_matched_total = 0
+    unique_matched_total = 0
+    ambiguous_total = 0
     excluded_promoted = 0
     unmatched_pool: list[dict[str, Any]] = []
+    promoted_pool: list[dict[str, Any]] = []
+    unparsed_locators_all: list[dict[str, Any]] = []
     cells_by_split: dict[str, dict[str, int]] = collections.defaultdict(lambda: collections.Counter())
     per_paper_cells: list[dict[str, Any]] = []
 
     matched_cells_count = 0
     matched_and_promoted = 0
     dropped_in_promote = 0
-    attach_fields = ("reported_name", "metric", "direction", "unit", "split", "dataset_or_subset")
+    dataset_linked_total = 0
+    drop_reasons_total: collections.Counter[str] = collections.Counter()
+    drop_reasons_exact_total: collections.Counter[str] = collections.Counter()
+    drop_reasons_by_paper: list[dict[str, Any]] = []
+    attach_fields = ("reported_name", "metric", "direction", "unit")
     attach_stats: dict[str, dict[str, int]] = {
         f: {"compared": 0, "agree": 0, "disagree": 0, "both_missing": 0, "store_only": 0, "pipeline_only": 0}
         for f in attach_fields
+    }
+    dev_papers_set = {"2ome-lm-2025", "clape-smb-2024"}
+    cohort_accum: dict[str, dict[str, Any]] = {
+        c_name: {
+            "matched_cells": 0,
+            "matched_and_promoted": 0,
+            "dropped_in_promote": 0,
+            "dataset_linked": 0,
+            "fields": {
+                f: {"compared": 0, "agree": 0, "disagree": 0, "both_missing": 0, "store_only": 0, "pipeline_only": 0}
+                for f in attach_fields
+            },
+        }
+        for c_name in ("development_papers", "other_papers")
     }
     disagreements_all: list[dict[str, Any]] = []
 
     repeat_checked = 0
     repeat_equal = 0
     repeat_mismatches: list[dict[str, Any]] = []
+    repeat_step_counts: dict[str, dict[str, int]] = {
+        step: {"checked": 0, "equal": 0}
+        for step in ("extraction", "promotion", "grounding")
+    }
     paper_hashes: dict[str, dict[str, Any]] = {}
     paper_promoted_cache: dict[str, dict[str, Any]] = {}
     cost_rows: list[dict[str, Any]] = []
@@ -1564,22 +2223,57 @@ def run_papers_stages_1_2_3_6_7(
         excluded_promoted += pr["excluded_promoted"]
         matched_exact += pr["matched_exact"]
         matched_equiv += pr["matched_equiv"]
+        pos_matched_total += pr["position_matched"]
+        unique_matched_total += pr["unique_value_matched"]
+        ambiguous_total += pr["ambiguous"]
         cells_by_split[split]["gold_results"] += pr["gold_results_total"]
         cells_by_split[split]["matched_exact"] += pr["matched_exact"]
         cells_by_split[split]["matched_equiv"] += pr["matched_equiv"]
+        cells_by_split[split]["position_matched"] += pr["position_matched"]
+        cells_by_split[split]["unique_value_matched"] += pr["unique_value_matched"]
+        cells_by_split[split]["ambiguous"] += pr["ambiguous"]
         per_paper_cells.append(pr["per_paper_cell_row"])
         unmatched_pool.extend(pr["unmatched_pool_rows"])
+        promoted_pool.extend(pr.get("promoted_pool_rows") or [])
+        for ul in pr.get("unparsed_locators") or []:
+            unparsed_locators_all.append({**ul, "source_id": sid, "split": split})
 
         matched_cells_count += pr["matched_cells_count"]
         matched_and_promoted += pr["matched_and_promoted"]
         dropped_in_promote += pr["dropped_in_promote"]
+        dataset_linked_total += pr.get("dataset_linked_count", 0)
+        p_drops = pr.get("drop_reasons") or {}
+        if pr["dropped_in_promote"] > 0:
+            drop_reasons_total.update(p_drops)
+            drop_reasons_exact_total.update(pr.get("drop_reasons_exact") or {})
+            drop_reasons_by_paper.append({
+                "source_id": sid,
+                "split": split,
+                "matched_cells": pr["matched_cells_count"],
+                "matched_and_promoted": pr["matched_and_promoted"],
+                "dropped_in_promote": pr["dropped_in_promote"],
+                "reasons": dict(sorted(p_drops.items(), key=lambda kv: (-kv[1], kv[0]))),
+            })
+        cohort_key = "development_papers" if sid in dev_papers_set else "other_papers"
+        co = cohort_accum[cohort_key]
+        co["matched_cells"] += pr["matched_cells_count"]
+        co["matched_and_promoted"] += pr["matched_and_promoted"]
+        co["dropped_in_promote"] += pr["dropped_in_promote"]
+        co["dataset_linked"] += pr.get("dataset_linked_count", 0)
         for field in attach_fields:
             for k, v in pr["attach_counts"][field].items():
                 attach_stats[field][k] += v
+                co["fields"][field][k] += v
         disagreements_all.extend(pr["disagreements_rows"])
 
         repeat_checked += pr["repeat_checked"]
         repeat_equal += pr["repeat_equal"]
+        if pr["repeat_checked"]:
+            for step_k, (has_out, is_eq) in (pr.get("repeat_by_step") or {}).items():
+                if has_out and step_k in repeat_step_counts:
+                    repeat_step_counts[step_k]["checked"] += 1
+                    if is_eq:
+                        repeat_step_counts[step_k]["equal"] += 1
         if pr.get("repeat_mismatch"):
             repeat_mismatches.append(pr["repeat_mismatch"])
         paper_hashes[sid] = pr["paper_hash_entry"]
@@ -1587,13 +2281,59 @@ def run_papers_stages_1_2_3_6_7(
         if pr.get("promoted_cache_entry"):
             paper_promoted_cache[sid] = pr["promoted_cache_entry"]
 
-    # Fixed-seed sampling for precision cells (20 dev, 40 test) & attachment disagreements (20 dev, 40 test)
+    def _stratified_sample(
+        rows: list[dict[str, Any]],
+        n_target: int,
+        key_fn: Any,
+    ) -> list[dict[str, Any]]:
+        if n_target <= 0 or not rows:
+            return []
+        by_paper: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+        for r in sorted(rows, key=key_fn):
+            by_paper[str(r["source_id"])].append(r)
+        paper_order = sorted(by_paper)
+        rng.shuffle(paper_order)
+        for sid_k in paper_order:
+            rng.shuffle(by_paper[sid_k])
+        picked: list[dict[str, Any]] = []
+        idx_map = {sid_k: 0 for sid_k in paper_order}
+        while len(picked) < n_target:
+            added_round = False
+            for sid_k in paper_order:
+                if len(picked) >= n_target:
+                    break
+                lst = by_paper[sid_k]
+                pos = idx_map[sid_k]
+                if pos < len(lst):
+                    picked.append(lst[pos])
+                    idx_map[sid_k] = pos + 1
+                    added_round = True
+            if not added_round:
+                break
+        return picked
+
+    # Draw stratified precision sample from BOTH promoted output and unmatched raw candidates.
     rng = random.Random(SEED)
-    unmatched_dev = sorted([u for u in unmatched_pool if u["split"] == "dev"], key=lambda x: (x["source_id"], str(x["candidate_id"])))
-    unmatched_test = sorted([u for u in unmatched_pool if u["split"] == "test"], key=lambda x: (x["source_id"], str(x["candidate_id"])))
-    precision_sample = rng.sample(unmatched_dev, min(20, len(unmatched_dev))) + rng.sample(
-        unmatched_test, min(40, len(unmatched_test))
-    )
+    def _sample_split_precision(sp_name: str, quota: int) -> list[dict[str, Any]]:
+        sp_prom = [u for u in promoted_pool if u["split"] == sp_name]
+        sp_unm = [u for u in unmatched_pool if u["split"] == sp_name]
+        take_prom = min(len(sp_prom), max(0, quota // 2) if sp_unm else quota)
+        if sp_prom and take_prom == 0 and quota > 0:
+            take_prom = min(len(sp_prom), quota)
+        chosen_prom = _stratified_sample(
+            sp_prom,
+            take_prom,
+            key_fn=lambda x: (x["source_id"], str(x.get("result_id") or x.get("candidate_id"))),
+        )
+        rem_q = max(0, quota - len(chosen_prom))
+        chosen_unm = _stratified_sample(
+            sp_unm,
+            rem_q,
+            key_fn=lambda x: (x["source_id"], str(x.get("candidate_id"))),
+        )
+        return chosen_prom + chosen_unm
+
+    precision_sample = _sample_split_precision("dev", 20) + _sample_split_precision("test", 40)
 
     dis_dev = sorted([d for d in disagreements_all if d["split"] == "dev"], key=lambda x: (x["source_id"], x["store_result_id"], x["field"]))
     dis_test = sorted([d for d in disagreements_all if d["split"] == "test"], key=lambda x: (x["source_id"], x["store_result_id"], x["field"]))
@@ -1645,42 +2385,152 @@ def run_papers_stages_1_2_3_6_7(
         "papers": stage1_papers,
     }
 
-    matched_total = matched_exact + matched_equiv
+    matched_total = pos_matched_total + unique_matched_total
+    # Headline excluding the three largest matching/gold contributors.
+    top3_sids = [
+        row["source_id"]
+        for row in sorted(
+            per_paper_cells,
+            key=lambda r: (-int(r.get("matched_total") or 0), -int(r.get("gold_results") or 0), r["source_id"]),
+        )[:3]
+    ]
+    top3_set = set(top3_sids)
+    excl_top3_gold = sum(r["gold_results"] for r in per_paper_cells if r["source_id"] not in top3_set)
+    excl_top3_pos = sum(r["position_matched"] for r in per_paper_cells if r["source_id"] not in top3_set)
+    excl_top3_uniq = sum(r["unique_value_matched"] for r in per_paper_cells if r["source_id"] not in top3_set)
+    excl_top3_amb = sum(r["ambiguous"] for r in per_paper_cells if r["source_id"] not in top3_set)
+    excl_top3_matched = excl_top3_pos + excl_top3_uniq
+
+    unparsed_by_form: collections.Counter[str] = collections.Counter()
+    unparsed_examples_by_form: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+    for ul in unparsed_locators_all:
+        fm = ul["form"]
+        unparsed_by_form[fm] += 1
+        if len(unparsed_examples_by_form[fm]) < 5:
+            unparsed_examples_by_form[fm].append({
+                "source_id": ul["source_id"],
+                "split": ul["split"],
+                "result_id": ul["result_id"],
+                "source_locator": ul["source_locator"],
+            })
+
     stage2 = {
         "gold_results_total": gold_total,
         "excluded_promoted_by_results": excluded_promoted,
         "matched_exact_printed": matched_exact,
         "matched_numeric_equivalent": matched_equiv,
+        "position_matched": pos_matched_total,
+        "unique_value_matched": unique_matched_total,
         "matched_total": matched_total,
+        "ambiguous": ambiguous_total,
+        "recall_position_matched": round(pos_matched_total / gold_total, 4) if gold_total else 0.0,
+        "recall_unique_value": round(unique_matched_total / gold_total, 4) if gold_total else 0.0,
         "recall_exact_printed": round(matched_exact / gold_total, 4) if gold_total else 0.0,
         "recall_numeric_equivalent": round(matched_total / gold_total, 4) if gold_total else 0.0,
+        "without_top3_papers": {
+            "excluded_papers": top3_sids,
+            "gold_results_total": excl_top3_gold,
+            "position_matched": excl_top3_pos,
+            "unique_value_matched": excl_top3_uniq,
+            "matched_total": excl_top3_matched,
+            "ambiguous": excl_top3_amb,
+            "recall_position_matched": round(excl_top3_pos / excl_top3_gold, 4) if excl_top3_gold else None,
+            "recall_unique_value": round(excl_top3_uniq / excl_top3_gold, 4) if excl_top3_gold else None,
+            "recall_headline": round(excl_top3_matched / excl_top3_gold, 4) if excl_top3_gold else None,
+        },
+        "unparsed_gold_locators": {
+            "total": len(unparsed_locators_all),
+            "by_form": dict(sorted(unparsed_by_form.items())),
+            "examples_by_form": dict(unparsed_examples_by_form),
+        },
         "unmatched_pipeline_cells": len(unmatched_pool),
+        "promoted_sample_pool": len(promoted_pool),
         "precision_sample_count": len(precision_sample),
         "by_split": {sp: dict(cnt) for sp, cnt in sorted(cells_by_split.items())},
         "per_paper": per_paper_cells,
     }
 
-    field_rates: dict[str, Any] = {}
-    for f, st in attach_stats.items():
-        non_empty = st["compared"] - st["both_missing"]
-        field_rates[f] = {
-            **st,
-            "agreement_all": round((st["agree"] + st["both_missing"]) / st["compared"], 4) if st["compared"] else 0.0,
-            "agreement_populated": round(st["agree"] / non_empty, 4) if non_empty else 0.0,
-        }
+    def _finalize_attach_fields(raw_fields: dict[str, dict[str, int]]) -> dict[str, Any]:
+        out_f: dict[str, Any] = {}
+        for f, st in raw_fields.items():
+            non_empty = st["compared"] - st["both_missing"]
+            out_f[f] = {
+                **st,
+                "agreement_all": round((st["agree"] + st["both_missing"]) / st["compared"], 4) if st["compared"] else None,
+                "agreement_populated": round(st["agree"] / non_empty, 4) if non_empty else None,
+            }
+        out_f["split"] = {"status": "not_measured", "reason": "not measured: the pipeline does not produce this field"}
+        out_f["dataset_or_subset"] = {"status": "not_measured", "reason": "not measured: the pipeline does not produce this field"}
+        return out_f
+
+    twome_t1_swaps = sum(
+        1
+        for d in disagreements_all
+        if d["source_id"] == "2ome-lm-2025"
+        and d["field"] in ("reported_name", "metric")
+        and "table 1" in str(d.get("source_locator") or "").lower()
+    )
+
     stage3 = {
+        "scored_on": "linked_batch.jsonl",
         "matched_cells": matched_cells_count,
         "matched_and_promoted": matched_and_promoted,
         "dropped_in_promote": dropped_in_promote,
-        "fields": field_rates,
+        "dataset_linked_to_existing": {
+            "linked": dataset_linked_total,
+            "total": matched_and_promoted,
+            "rate": round(dataset_linked_total / matched_and_promoted, 4) if matched_and_promoted else None,
+        },
+        "fields": _finalize_attach_fields(attach_stats),
+        "cohorts": {
+            c_name: {
+                "matched_cells": co["matched_cells"],
+                "matched_and_promoted": co["matched_and_promoted"],
+                "dropped_in_promote": co["dropped_in_promote"],
+                "dataset_linked_to_existing": {
+                    "linked": co["dataset_linked"],
+                    "total": co["matched_and_promoted"],
+                    "rate": round(co["dataset_linked"] / co["matched_and_promoted"], 4) if co["matched_and_promoted"] else None,
+                },
+                "fields": _finalize_attach_fields(co["fields"]),
+            }
+            for c_name, co in cohort_accum.items()
+        },
+        "drop_reasons": dict(sorted(drop_reasons_total.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "drop_reasons_exact": dict(sorted(drop_reasons_exact_total.items(), key=lambda kv: (-kv[1], kv[0]))),
+        "drop_reasons_by_paper": sorted(drop_reasons_by_paper, key=lambda r: (-r["dropped_in_promote"], r["source_id"])),
+        "twome_lm_table1_swapped_disagreements": twome_t1_swaps,
         "disagreements_total": len(disagreements_all),
         "disagreement_sample_count": len(disagreement_sample),
     }
 
+    stage6_by_step: dict[str, Any] = {}
+    for step_k in ("extraction", "promotion", "grounding"):
+        st = repeat_step_counts[step_k]
+        chk_n = st["checked"]
+        eq_n = st["equal"]
+        if chk_n:
+            stage6_by_step[step_k] = {
+                "status": "measured",
+                "papers_with_output": chk_n,
+                "hashes_equal": eq_n,
+                "hashes_equal_rate": round(eq_n / chk_n, 4),
+            }
+        else:
+            stage6_by_step[step_k] = {
+                "status": "not_measured",
+                "papers_with_output": 0,
+                "hashes_equal": 0,
+                "hashes_equal_rate": None,
+                "reason": f"not measured: 0 papers produced {step_k} output",
+            }
+
     stage6 = {
+        "status": "measured" if repeat_checked else "not_measured",
         "papers_checked": repeat_checked,
         "hashes_equal": repeat_equal,
-        "hashes_equal_rate": round(repeat_equal / repeat_checked, 4) if repeat_checked else 0.0,
+        "hashes_equal_rate": round(repeat_equal / repeat_checked, 4) if repeat_checked else None,
+        "by_step": stage6_by_step,
         "mismatches": repeat_mismatches,
         "paper_hashes": paper_hashes,
     }
@@ -1749,11 +2599,54 @@ def _decide_cfg_chunk(cfgs: list[dict[str, Any]]) -> list[tuple[str, dict[str, A
     return [(cfg["id"], kb_ground.decide_configuration(cfg, _DECIDE_CFG_STORE)) for cfg in cfgs]
 
 
+def _classify_stage4_wrong_parent(
+    case: dict[str, Any],
+    pred: str,
+    records_by_id: dict[str, dict[str, Any]],
+    vf_parents: dict[str, set[str]],
+    vf_children: dict[str, set[str]],
+) -> str:
+    """Classify a non-matching decide_configuration parent into uses_model, variant/family, or wrong."""
+    cid = case["case_id"]
+    stripped = case.get("stripped_record") or {}
+    snap_cfg = records_by_id.get(cid) or {}
+    um_targets: set[str] = set()
+    for rec_src in (stripped, snap_cfg):
+        for lk in rec_src.get("links") or []:
+            if lk.get("relation") == "uses_model" and lk.get("target_id"):
+                um_targets.add(str(lk["target_id"]))
+    if pred in um_targets:
+        return "uses_model_target"
+
+    # Check if pred is a variant_of or family ancestor or descendant of gold_root_id / gold_parent_id.
+    seeds = {s for s in (case.get("gold_root_id"), case.get("gold_parent_id")) if s}
+    ancestors: set[str] = set(seeds)
+    q = collections.deque(seeds)
+    while q:
+        cur = q.popleft()
+        for nxt in vf_parents.get(cur, ()):
+            if nxt not in ancestors:
+                ancestors.add(nxt)
+                q.append(nxt)
+    descendants: set[str] = set(seeds)
+    q = collections.deque(seeds)
+    while q:
+        cur = q.popleft()
+        for nxt in vf_children.get(cur, ()):
+            if nxt not in descendants:
+                descendants.add(nxt)
+                q.append(nxt)
+    if pred in ancestors or pred in descendants:
+        return "variant_or_family_related"
+    return "wrong"
+
+
 def _score_decide_configuration(
     cases: list[dict[str, Any]],
     store: Any,
     *,
     dec_by_id: dict[str, dict[str, Any]] | None = None,
+    records_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     if dec_by_id is None:
         dec_by_id = {}
@@ -1763,9 +2656,24 @@ def _score_decide_configuration(
             if cid not in dec_by_id:
                 dec_by_id[cid] = kb_ground.decide_configuration(cfg, store)
 
+    rec_map = records_by_id or {}
+    vf_parents: dict[str, set[str]] = collections.defaultdict(set)
+    vf_children: dict[str, set[str]] = collections.defaultdict(set)
+    for rid, rec in rec_map.items():
+        for lk in rec.get("links") or []:
+            if lk.get("relation") in ("variant_of", "family") and lk.get("target_id"):
+                tgt = str(lk["target_id"])
+                vf_parents[rid].add(tgt)
+                vf_children[tgt].add(rid)
+
     correct = 0
     wrong = 0
     abstained = 0
+    wrong_breakdown: collections.Counter[str] = collections.Counter({
+        "uses_model_target": 0,
+        "variant_or_family_related": 0,
+        "wrong": 0,
+    })
     by_decision: collections.Counter[str] = collections.Counter()
     by_rule: collections.Counter[str] = collections.Counter()
     wrong_cases: list[dict[str, Any]] = []
@@ -1784,15 +2692,19 @@ def _score_decide_configuration(
             correct += 1
         else:
             wrong += 1
+            err_cls = _classify_stage4_wrong_parent(c, pred, rec_map, vf_parents, vf_children)
+            wrong_breakdown[err_cls] += 1
             wrong_cases.append({
                 "implementation": "decide_configuration",
                 "rule": r_kind,
                 "dataset": c["dataset"],
                 "case_id": c["case_id"],
                 "reported_name": c["reported_name"],
+                "gold_parent_id": c["gold_parent_id"],
                 "gold_root_id": c["gold_root_id"],
                 "gold_root_name": c["gold_root_name"],
                 "predicted_parent_id": pred,
+                "error_class": err_cls,
             })
 
     total = len(cases)
@@ -1801,6 +2713,11 @@ def _score_decide_configuration(
         "total": total,
         "correct_parent": correct,
         "wrong_parent": wrong,
+        "wrong_parent_breakdown": {
+            "uses_model_target": wrong_breakdown["uses_model_target"],
+            "variant_or_family_related": wrong_breakdown["variant_or_family_related"],
+            "wrong": wrong_breakdown["wrong"],
+        },
         "abstained": abstained,
         "decisions": decisions,
         "accuracy_among_decisions": round(correct / decisions, 4) if decisions else 0.0,
@@ -1875,9 +2792,8 @@ def run_stage4_grounding(
     gold = build_stage4_gold(root, snapshot)
     t_gold = time.perf_counter() - t0
     pre_cases = gold["pre554_configurations"]
-    cur_cases = gold["curation_grounding"]
 
-    all_cfg_ids = {c["stripped_record"]["id"] for c in pre_cases} | {c["stripped_record"]["id"] for c in cur_cases}
+    all_cfg_ids = {c["stripped_record"]["id"] for c in pre_cases}
     t_idx0 = time.perf_counter()
     masked_records = _build_masked_ground_records(snapshot, all_cfg_ids)
     store = kb_ground.build_store_index(masked_records)
@@ -1885,7 +2801,7 @@ def run_stage4_grounding(
 
     t_dec0 = time.perf_counter()
     unique_cfg_map: dict[str, dict[str, Any]] = {}
-    for c in pre_cases + cur_cases:
+    for c in pre_cases:
         cfg = c["stripped_record"]
         unique_cfg_map.setdefault(cfg["id"], cfg)
     dec_by_id: dict[str, dict[str, Any]] = {}
@@ -1907,8 +2823,12 @@ def run_stage4_grounding(
         for cfg in unique_cfgs:
             dec_by_id[cfg["id"]] = kb_ground.decide_configuration(cfg, store)
 
-    dc_pre, wrong_pre = _score_decide_configuration(pre_cases, store, dec_by_id=dec_by_id)
-    dc_cur, wrong_cur = _score_decide_configuration(cur_cases, store, dec_by_id=dec_by_id)
+    dc_pre, wrong_pre = _score_decide_configuration(
+        pre_cases,
+        store,
+        dec_by_id=dec_by_id,
+        records_by_id=snapshot.records_by_id,
+    )
     t_dec = time.perf_counter() - t_dec0
 
     pub_ids = kb_gr._compute_public_ids_from_dict(snapshot.records_by_id)
@@ -1918,48 +2838,47 @@ def run_stage4_grounding(
     vr_def_pre, vmis_def_pre = _score_verifier_name_rule(
         pre_cases, snapshot.records_by_id, strict=False, public_ids=pub_ids, alias_children=alias_children
     )
-    vr_def_cur, vmis_def_cur = _score_verifier_name_rule(
-        cur_cases, snapshot.records_by_id, strict=False, public_ids=pub_ids, alias_children=alias_children
-    )
     t_vdef = time.perf_counter() - t_vdef0
 
     t_vstr0 = time.perf_counter()
     vr_str_pre, vmis_str_pre = _score_verifier_name_rule(
         pre_cases, snapshot.records_by_id, strict=True, public_ids=pub_ids, alias_children=alias_children
     )
-    vr_str_cur, vmis_str_cur = _score_verifier_name_rule(
-        cur_cases, snapshot.records_by_id, strict=True, public_ids=pub_ids, alias_children=alias_children
-    )
     t_vstr = time.perf_counter() - t_vstr0
 
     return {
         "stage4": {
+            "curation_grounding_dropped": bool(gold.get("curation_grounding_dropped", True)),
+            "curation_grounding_drop_reason": str(gold.get("curation_grounding_drop_reason") or ""),
+            "gold_parent_links_provenance": (
+                "Created primarily by paper-reading extraction batches (2,627 records:add, 243 addUseCaseCoverage, "
+                "50 other review batches) and targeted agent remediation batches (amp-feng-parent-links, "
+                "alphagenome-comparators); not created by a bulk name-matching script."
+            ),
             "implementations": {
                 "decide_configuration": {
                     "pre554_configurations": dc_pre,
-                    "curation_grounding": dc_cur,
                 },
                 "verify_name_rule": {
                     "default": {
                         "strict": False,
+                        "label": "default (tuned on this gold)",
+                        "provenance": "tuned on this gold",
                         "pre554_configurations": vr_def_pre,
-                        "curation_grounding": vr_def_cur,
                     },
                     "strict": {
                         "strict": True,
                         "pre554_configurations": vr_str_pre,
-                        "curation_grounding": vr_str_cur,
                     },
                 },
             },
             "exclusions": {
                 "pre554_configurations": gold["pre554_exclusions"],
-                "curation_grounding": gold["curation_exclusions"],
             },
-            "wrong_parent_total": len(wrong_pre) + len(wrong_cur),
+            "wrong_parent_total": len(wrong_pre),
         },
-        "wrong_parents": wrong_pre + wrong_cur,
-        "verifier_rejections_sample": vmis_def_pre + vmis_def_cur + vmis_str_pre + vmis_str_cur,
+        "wrong_parents": wrong_pre,
+        "verifier_rejections_sample": vmis_def_pre + vmis_str_pre,
         "timing_s": {
             "build_gold": round(t_gold, 4),
             "build_index": round(t_idx, 4),
@@ -2084,16 +3003,22 @@ def _find_clean_test_papers(
     known: dict[str, Any],
     snapshot: StoreSnapshot,
 ) -> list[str]:
-    """Exclude papers/DOIs involved in known findings or concerns from clean test fault injection."""
+    """Return clean papers (dev or test) that kept promoted cells and have no known error/concern/MSG status."""
     dirty_sources: set[str] = set()
-    for bucket in ("discrepancy_review_cases", "alphagenome_off_by_one", "bergquist_copy_of_pejaver", "evidence_concerns", "massspecgym_design_set"):
-        for item in known[bucket]:
+    for bucket in ("targets", "negative_controls", "massspecgym_design_set"):
+        for item in known.get(bucket) or []:
             for sid in item.get("all_source_ids") or ([item["source_id"]] if item.get("source_id") else []):
+                dirty_sources.add(sid)
+    for sid, srec in snapshot.sources_by_id.items():
+        if (srec.get("attributes") or {}).get("evidence_concerns") or is_massspecgym_source(sid):
+            dirty_sources.add(sid)
+    for claim in snapshot.claims_by_id.values():
+        if (claim.get("attributes") or {}).get("field") == "discrepancy_review":
+            for sid in claim.get("source_ids") or []:
                 dirty_sources.add(sid)
     dirty_studies = snapshot.study_companion_sources(dirty_sources)
     clean = [sid for sid in sorted(paper_promoted_cache) if sid not in dirty_studies]
     if not clean:
-        # Fallback to any non-concern, non-MSG test paper with promoted cells if all had sibling links.
         clean = [sid for sid in sorted(paper_promoted_cache) if sid not in dirty_sources]
     return clean
 
@@ -2491,13 +3416,40 @@ def _evaluate_single_kf_item(
             "paper_source_ids": sorted(paper_src_ids),
         }
     shutil.rmtree(run_dir, ignore_errors=True)
+    promoted_index: dict[str, Any] = {}
+    if kept > 0:
+        for r in res["linked_records"]:
+            rid = r.get("id")
+            if not rid:
+                continue
+            attrs = r.get("attributes") or {}
+            promoted_index[str(rid)] = {
+                "kind": r.get("kind"),
+                "name": r.get("name"),
+                "pv": attrs.get("printed_value"),
+                "nv": attrs.get("numeric_value"),
+                "metric": attrs.get("metric"),
+                "reported_name": attrs.get("reported_name"),
+                "links": [
+                    str(l["target_id"])
+                    for l in (r.get("links") or [])
+                    if l.get("target_id")
+                ],
+            }
+    ingest_json = res["ingest_json"]
+    paper_readable = (
+        detect_fetch_refused(obj_meta, raw_bytes) is None
+        and bool(ingest_json.get("copies"))
+    )
     run_res = {
         "status": "evaluated",
+        "paper_readable": paper_readable,
         "tables": int(res["receipt"]["ingest"]["tables"]),
         "candidates": int(res["receipt"]["ingest"]["candidate_cells"]),
         "kept_cells": kept,
         "qc_findings": qc_findings,
         "disc_hits": disc_hits,
+        "promoted_index": promoted_index,
     }
     cost_row = {
         "source_id": sid,
@@ -2675,6 +3627,82 @@ def _evaluate_clean_test_task(
     return _evaluate_single_clean_test(task, _POOL_WORKER_CTX)
 
 
+def _collect_finding_candidates(run_res: dict[str, Any]) -> list[dict[str, Any]]:
+    cands_f: list[dict[str, Any]] = []
+    for f in run_res.get("qc_findings", []):
+        if f.get("severity") not in ("high", "medium"):
+            continue
+        rule = str(f.get("rule") or "")
+        cands_f.append({
+            "label": rule,
+            "check_keys": {rule},
+            "record_ids": {str(r) for r in (f.get("record_ids") or []) if r},
+            "text": f"{f.get('summary') or ''} {json.dumps(f.get('details') or {}, sort_keys=True)}".lower(),
+        })
+    for d in run_res.get("disc_hits", []):
+        rule = str(d.get("rule") or "")
+        cands_f.append({
+            "label": f"discrepancies:{rule}",
+            "check_keys": {f"discrepancies:{rule}", rule, "discrepancies"},
+            "record_ids": {str(r) for r in (d.get("record_ids") or []) if r},
+            "text": str(d.get("summary") or "").lower(),
+        })
+    for t in run_res.get("ts_hits", []):
+        chk = str(t.get("check") or "")
+        rule = str(t.get("rule") or "")
+        subj = str(t.get("subject") or "")
+        cands_f.append({
+            "label": f"{chk}:{rule}" if rule else chk,
+            "check_keys": {k for k in (f"{chk}:{rule}" if rule else chk, chk, rule) if k},
+            "record_ids": {subj} if subj else set(),
+            "text": str(t.get("summary") or "").lower(),
+        })
+    return cands_f
+
+
+def _finding_hits_item_target(
+    finding: dict[str, Any],
+    target_ids: set[str],
+    target_vals: list[str],
+    promoted_index: dict[str, Any],
+) -> bool:
+    if not target_ids and not target_vals:
+        return True
+    expanded_ids = set(finding["record_ids"])
+    frontier = list(finding["record_ids"])
+    seen = set(frontier)
+    while frontier:
+        cur = frontier.pop()
+        pinfo = promoted_index.get(cur)
+        if not pinfo:
+            continue
+        for nxt in pinfo.get("links") or []:
+            if nxt not in seen:
+                seen.add(nxt)
+                expanded_ids.add(nxt)
+                frontier.append(nxt)
+    if target_ids and (expanded_ids & target_ids):
+        return True
+    if target_vals:
+        norm_tvals = {_norm_printed(v) for v in target_vals if v}
+        for rid in expanded_ids:
+            pinfo = promoted_index.get(rid)
+            if not pinfo:
+                continue
+            for vfield in (pinfo.get("pv"), pinfo.get("nv")):
+                if vfield is not None and _norm_printed(str(vfield)) in norm_tvals:
+                    return True
+        text = finding["text"]
+        for v in target_vals:
+            if v and v.lower() in text:
+                return True
+    text = finding["text"]
+    for tid in target_ids:
+        if tid.lower() in text:
+            return True
+    return False
+
+
 def run_stage5_quality_checks(
     *,
     root: Path,
@@ -2686,8 +3714,9 @@ def run_stage5_quality_checks(
     resume: bool = False,
     input_hash_base: dict[str, Any] | None = None,
     workers: int = 1,
+    split: str = "all",
 ) -> dict[str, Any]:
-    """Run Stage 5 quality check evaluations (known findings, MassSpecGym row, seeded faults, false alarms)."""
+    """Run Stage 5 quality check evaluations (known findings funnel, negative controls, seeded faults, false alarms)."""
     t_stage5_start = time.perf_counter()
     t_kf_pipe = 0.0
     t_kf_disc = 0.0
@@ -2696,14 +3725,14 @@ def run_stage5_quality_checks(
     t_fault_disc = 0.0
     t_ts = 0.0
 
-    known = build_stage5_known_findings(root, snapshot)
+    known = build_stage5_known_findings(root, snapshot, split=split)
     objs_by_sha, _ = load_archive_index(root)
     directions = kb_disc.default_directions(root / "data/vocab/metric.ttl")
     disc_rules = kb_disc.load_rules(root)
 
-    # Deduplicate Known-Finding pipeline runs by (source_id, archive_key) to avoid running identical inputs twice.
+    # Deduplicate Known-Finding pipeline runs by (source_id, archive_key) across targets, negative controls, and MSG.
     kf_items: list[dict[str, Any]] = []
-    for bucket in ("discrepancy_review_cases", "alphagenome_off_by_one", "bergquist_copy_of_pejaver", "evidence_concerns", "massspecgym_design_set"):
+    for bucket in ("targets", "negative_controls", "massspecgym_design_set"):
         kf_items.extend(known[bucket])
 
     kf_order: list[tuple[str, str]] = []
@@ -2727,13 +3756,20 @@ def run_stage5_quality_checks(
 
         raw_bytes = read_archive_bytes(akey, root)
         if raw_bytes is None:
-            kf_run_cache[cache_k] = {"status": "cache_missing", "checks_raised": [], "qc_findings": [], "disc_hits": []}
+            kf_run_cache[cache_k] = {
+                "status": "cache_missing",
+                "paper_readable": False,
+                "tables": 0,
+                "kept_cells": 0,
+                "checks_raised": [],
+                "qc_findings": [],
+                "disc_hits": [],
+                "promoted_index": {},
+            }
             continue
 
-        strip_set = set(item.get("all_source_ids") or [sid])
-        # When running Bergquist copy of Pejaver, strip ONLY Bergquist (not Pejaver).
-        if item["category"] == "bergquist_copy_of_pejaver":
-            strip_set = {sid}
+        # Strip ONLY the evaluated paper's own study (via companion DOI), never other studies in a discrepancy.
+        strip_set = {sid}
 
         kf_input_hash = sha256_canonical({
             "source_id": sid,
@@ -2773,7 +3809,16 @@ def run_stage5_quality_checks(
             kf_input_hash,
         ))
 
-    clean_test_sids = _find_clean_test_papers(paper_promoted_cache, known, snapshot)
+    clean_eligible_sids = _find_clean_test_papers(paper_promoted_cache, known, snapshot)
+    clean_test_sids = [
+        sid for sid in clean_eligible_sids
+        if (paper_promoted_cache[sid].get("split") or paper_promoted_cache[sid]["paper"].get("split")) == "test"
+    ]
+    clean_dev_sids = [
+        sid for sid in clean_eligible_sids
+        if (paper_promoted_cache[sid].get("split") or paper_promoted_cache[sid]["paper"].get("split")) == "dev"
+    ]
+    clean_run_sids = clean_eligible_sids
     rng = random.Random(SEED)
 
     serial_wctx: _WorkerContext | None = None
@@ -2850,7 +3895,7 @@ def run_stage5_quality_checks(
     seeded_ts_meta: dict[str, tuple[str, tuple[str, ...]]] = {}
 
     try:
-        if clean_test_sids:
+        if clean_run_sids:
             if serial_wctx is None:
                 donor_wctx = _WorkerContext(
                     root=root,
@@ -2881,7 +3926,7 @@ def run_stage5_quality_checks(
 
             clean_tasks = [
                 (sid, paper_promoted_cache[sid], donors, root, directions, disc_rules)
-                for sid in clean_test_sids
+                for sid in clean_run_sids
             ]
             clean_out_by_sid: dict[str, dict[str, Any]] = {}
             if workers > 1 and len(clean_tasks) > 1:
@@ -2916,7 +3961,7 @@ def run_stage5_quality_checks(
                     res_ct = _evaluate_single_clean_test(task, donor_wctx)
                     clean_out_by_sid[res_ct["sid"]] = res_ct
 
-            for sid in clean_test_sids:
+            for sid in clean_run_sids:
                 res_ct = clean_out_by_sid[sid]
                 t_clean_disc += res_ct["clean_disc_s"]
                 t_fault_gqc += res_ct["fault_gqc_s"]
@@ -2949,12 +3994,13 @@ def run_stage5_quality_checks(
         for (sid, akey), res_entry in kf_run_cache.items():
             ts_h = ts_hits_by_name.get(f"kf::{sid}::{akey}", [])
             res_entry["ts_hits"] = ts_h
-        for sid in clean_test_sids:
+        for sid in clean_run_sids:
             for th in ts_hits_by_name.get(f"clean::{sid}", []):
                 cname = str(th.get("check") or "C14-C16")
                 unmodified_counts_by_rule[cname] += 1
                 unmodified_flags_pool.append({
                     "source_id": sid,
+                    "split": paper_promoted_cache[sid].get("split") or paper_promoted_cache[sid]["paper"].get("split"),
                     "check": cname,
                     "severity": th.get("severity"),
                     "summary": th.get("summary"),
@@ -2978,9 +4024,16 @@ def run_stage5_quality_checks(
         if non_info_rules:
             seeded_results_by_fault[fk]["raised_any_non_info"] += 1
 
-    # Summarize Known Findings (excluding MassSpecGym from recall!)
-    def evaluate_known_bucket(items: list[dict[str, Any]], *, allow_massspecgym: bool = False) -> dict[str, Any]:
+    def _evaluate_known_bucket(
+        items: list[dict[str, Any]],
+        *,
+        allow_massspecgym: bool = False,
+        require_expected_target: bool = True,
+    ) -> dict[str, Any]:
         rows_out: list[dict[str, Any]] = []
+        readable_n = 0
+        tables_n = 0
+        promoted_n = 0
         found = 0
         missed = 0
         cache_missing = 0
@@ -2994,51 +4047,123 @@ def run_stage5_quality_checks(
             if run_res is None:
                 missed += 1
                 miss_reasons["no_archived_object"] += 1
-                rows_out.append({**it, "status": "missed", "miss_reason": "no_archived_object", "checks_raised": []})
+                rows_out.append({
+                    **it,
+                    "paper_readable": False,
+                    "tables_extracted": False,
+                    "cells_promoted": False,
+                    "expected_check_raised": False,
+                    "status": "missed",
+                    "miss_reason": "no_archived_object",
+                    "checks_raised": [],
+                })
                 continue
             if run_res["status"] == "cache_missing":
                 cache_missing += 1
-                rows_out.append({**it, "status": "cache_missing", "miss_reason": "cache_missing", "checks_raised": []})
+                rows_out.append({
+                    **it,
+                    "paper_readable": False,
+                    "tables_extracted": False,
+                    "cells_promoted": False,
+                    "expected_check_raised": False,
+                    "status": "cache_missing",
+                    "miss_reason": "cache_missing",
+                    "checks_raised": [],
+                })
                 continue
 
-            actionable_qc = [f["rule"] for f in run_res.get("qc_findings", []) if f.get("severity") in ("high", "medium")]
-            disc_checks = [f"discrepancies:{d['rule']}" for d in run_res.get("disc_hits", [])]
-            ts_checks = [f"{t['check']}:{t['rule']}" for t in run_res.get("ts_hits", [])]
-            all_raised = sorted(set(actionable_qc + disc_checks + ts_checks))
-            if all_raised:
+            is_readable = bool(run_res.get("paper_readable"))
+            has_tables = int(run_res.get("tables") or 0) > 0
+            has_promo = int(run_res.get("kept_cells") or 0) > 0
+            if is_readable:
+                readable_n += 1
+            if has_tables:
+                tables_n += 1
+            if has_promo:
+                promoted_n += 1
+
+            cands_f = _collect_finding_candidates(run_res)
+            all_raised = sorted({f["label"] for f in cands_f})
+            if not require_expected_target:
+                matched_labels = all_raised
+            else:
+                exp_set = {str(x) for x in (it.get("expected_checks") or [])}
+                t_ids = {str(x) for x in (it.get("target_record_ids") or [])}
+                t_vals = [str(x) for x in (it.get("target_values") or [])]
+                p_idx = run_res.get("promoted_index") or {}
+                matched_labels = sorted({
+                    f["label"]
+                    for f in cands_f
+                    if (not exp_set or (f["check_keys"] & exp_set))
+                    and _finding_hits_item_target(f, t_ids, t_vals, p_idx)
+                })
+
+            if matched_labels:
                 found += 1
-                rows_out.append({**it, "status": "found", "checks_raised": all_raised})
+                rows_out.append({
+                    **it,
+                    "paper_readable": is_readable,
+                    "tables_extracted": has_tables,
+                    "cells_promoted": has_promo,
+                    "expected_check_raised": True,
+                    "status": "found",
+                    "checks_raised": matched_labels,
+                    "all_checks_raised": all_raised,
+                })
             else:
                 missed += 1
-                if run_res.get("tables", 0) == 0:
+                if not is_readable:
+                    mr = "unreadable_or_fetch_refused"
+                elif not has_tables:
                     mr = "no_table_extracted"
-                elif run_res.get("kept_cells", 0) == 0:
+                elif not has_promo:
                     mr = "zero_promoted_results"
+                elif all_raised:
+                    mr = "wrong_check_or_record"
                 else:
                     mr = "no_flag_raised"
                 miss_reasons[mr] += 1
-                rows_out.append({**it, "status": "missed", "miss_reason": mr, "checks_raised": []})
+                rows_out.append({
+                    **it,
+                    "paper_readable": is_readable,
+                    "tables_extracted": has_tables,
+                    "cells_promoted": has_promo,
+                    "expected_check_raised": False,
+                    "status": "missed",
+                    "miss_reason": mr,
+                    "checks_raised": [],
+                    "all_checks_raised": all_raised,
+                })
 
         eval_total = found + missed
+        unique_papers_eval = len({r.get("source_id") for r in rows_out if r.get("status") != "cache_missing" and r.get("source_id")})
         return {
             "total": len(rows_out),
+            "unique_papers": unique_papers_eval,
             "evaluated": eval_total,
             "cache_missing": cache_missing,
+            "funnel": {
+                "total": eval_total,
+                "paper_readable": readable_n,
+                "tables_extracted": tables_n,
+                "cells_promoted": promoted_n,
+                "expected_check_raised": found,
+            },
             "found": found,
             "missed": missed,
-            "recall": round(found / eval_total, 4) if eval_total else 0.0,
+            "recall": round(found / eval_total, 4) if eval_total else None,
             "miss_reasons": dict(sorted(miss_reasons.items())),
             "cases": rows_out,
         }
 
-    kf_non_msg_dr = evaluate_known_bucket(known["discrepancy_review_cases"], allow_massspecgym=False)
-    kf_alavi = evaluate_known_bucket(known["alphagenome_off_by_one"], allow_massspecgym=False)
-    kf_bergquist = evaluate_known_bucket(known["bergquist_copy_of_pejaver"], allow_massspecgym=False)
-    kf_concerns = evaluate_known_bucket(known["evidence_concerns"], allow_massspecgym=False)
-    kf_msg_row = evaluate_known_bucket(known["massspecgym_design_set"], allow_massspecgym=True)
-
-    recall_found = kf_non_msg_dr["found"] + kf_alavi["found"] + kf_bergquist["found"] + kf_concerns["found"]
-    recall_eval = kf_non_msg_dr["evaluated"] + kf_alavi["evaluated"] + kf_bergquist["evaluated"] + kf_concerns["evaluated"]
+    # Score real-error targets overall and by bucket
+    targets_res = _evaluate_known_bucket(known["targets"], allow_massspecgym=False, require_expected_target=True)
+    by_bucket_res = {
+        bname: _evaluate_known_bucket(bitems, allow_massspecgym=False, require_expected_target=True)
+        for bname, bitems in sorted(known["targets_by_bucket"].items())
+    }
+    neg_res = _evaluate_known_bucket(known["negative_controls"], allow_massspecgym=False, require_expected_target=False)
+    kf_msg_row = _evaluate_known_bucket(known["massspecgym_design_set"], allow_massspecgym=True, require_expected_target=False)
 
     # Fixed-seed sample of up to 40 flags on unmodified clean test papers for adjudication
     unmod_sorted = sorted(unmodified_flags_pool, key=lambda x: (x["source_id"], str(x["check"]), str(x["summary"])))
@@ -3058,42 +4183,63 @@ def run_stage5_quality_checks(
             "injected": inj,
             "raised_expected": rexp,
             "raised_any_non_info": s["raised_any_non_info"],
-            "detection_rate": round(rexp / inj, 4) if inj else 0.0,
+            "detection_rate": round(rexp / inj, 4) if inj else None,
             "by_check": dict(sorted(s["by_check"].items())),
         }
 
     stage5 = {
+        "split": split,
         "ts_checks_available": ts_available,
+        "discrepancy_review_provenance_note": (
+            "Discrepancy-review targets and negative controls originate from kb/discrepancies.py; "
+            "this bucket measures whether isolated paper intake reproduces the finder rather than external ground truth. "
+            "The three awaiting-correction/confirmed-error claim revisions in the store all belong to one unique discrepancy (discrepancy-52a714eb6bb63442, Alavi 2026 AlphaGenome)."
+        ),
         "discrepancy_review_claim_counts_by_outcome": known["discrepancy_review_outcome_counts"],
         "discrepancy_review_latest_counts_by_outcome": known["discrepancy_review_latest_outcome_counts"],
+        "evidence_concerns_classification_counts": known.get("evidence_concerns_classification_counts") or {},
+        "skipped_test_findings_count": len(known.get("skipped_test_findings") or []),
         "known_findings_overall_non_massspecgym": {
-            "evaluated": recall_eval,
-            "found": recall_found,
-            "missed": recall_eval - recall_found,
-            "recall": round(recall_found / recall_eval, 4) if recall_eval else 0.0,
+            "unique_papers": targets_res["unique_papers"],
+            "evaluated": targets_res["evaluated"],
+            "cache_missing": targets_res["cache_missing"],
+            "funnel": targets_res["funnel"],
+            "found": targets_res["found"],
+            "missed": targets_res["missed"],
+            "recall": targets_res["recall"],
         },
         "known_findings_by_category": {
-            "discrepancy_review": {k: v for k, v in kf_non_msg_dr.items() if k != "cases"},
-            "alphagenome_off_by_one": {k: v for k, v in kf_alavi.items() if k != "cases"},
-            "bergquist_copy_of_pejaver": {k: v for k, v in kf_bergquist.items() if k != "cases"},
-            "evidence_concerns": {k: v for k, v in kf_concerns.items() if k != "cases"},
+            bname: {k: v for k, v in bres.items() if k != "cases"}
+            for bname, bres in by_bucket_res.items()
+        },
+        "negative_controls_discrepancy_reviews": {
+            k: v for k, v in neg_res.items() if k != "cases"
         },
         "massspecgym_design_set_row": {k: v for k, v in kf_msg_row.items() if k != "cases"},
         "known_findings_details": {
-            "discrepancy_review": kf_non_msg_dr["cases"],
-            "alphagenome_off_by_one": kf_alavi["cases"],
-            "bergquist_copy_of_pejaver": kf_bergquist["cases"],
-            "evidence_concerns": kf_concerns["cases"],
+            **{bname: bres["cases"] for bname, bres in by_bucket_res.items()},
+            "negative_controls": neg_res["cases"],
             "massspecgym_design_set": kf_msg_row["cases"],
         },
         "seeded_faults": {
+            "eligible_papers": len(clean_eligible_sids),
+            "eligible_dev_papers": len(clean_dev_sids),
+            "eligible_test_papers": len(clean_test_sids),
+            "clean_eligible_papers": clean_eligible_sids,
+            "clean_dev_papers": clean_dev_sids,
             "clean_test_papers": clean_test_sids,
+            "test_half_status": "measured" if clean_test_sids else "not measured: 0 test papers kept promoted cells",
+            "overall_status": "measured" if clean_eligible_sids else "not measured: 0 eligible papers kept promoted cells",
             "total_injected": tot_injected,
             "total_raised_expected": tot_raised_expected,
-            "overall_detection_rate": round(tot_raised_expected / tot_injected, 4) if tot_injected else 0.0,
+            "overall_detection_rate": round(tot_raised_expected / tot_injected, 4) if tot_injected else None,
+            "test_half_detection_rate": (
+                round(tot_raised_expected / tot_injected, 4) if (clean_test_sids and not clean_dev_sids and tot_injected) else None
+            ),
             "by_fault": seeded_summary,
         },
         "unmodified_test_flags": {
+            "clean_eligible_papers_count": len(clean_eligible_sids),
             "clean_test_papers_count": len(clean_test_sids),
             "total_flags": len(unmodified_flags_pool),
             "by_check_or_rule": dict(sorted(unmodified_counts_by_rule.items())),

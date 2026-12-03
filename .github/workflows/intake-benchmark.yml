@@ -48,13 +48,17 @@ jobs:
 
       - name: Select benchmark set and stages
         id: cfg
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SET: ${{ inputs.set }}
+          INPUT_STAGES: ${{ inputs.stages }}
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
             echo "bench_set=dev" >> "$GITHUB_OUTPUT"
             echo "bench_stages=all" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "bench_set=${{ inputs.set || 'all' }}" >> "$GITHUB_OUTPUT"
-            echo "bench_stages=${{ inputs.stages || 'all' }}" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "bench_set=${INPUT_SET:-all}" >> "$GITHUB_OUTPUT"
+            echo "bench_stages=${INPUT_STAGES:-all}" >> "$GITHUB_OUTPUT"
           else
             echo "bench_set=all" >> "$GITHUB_OUTPUT"
             echo "bench_stages=all" >> "$GITHUB_OUTPUT"
@@ -83,14 +87,17 @@ jobs:
         run: python3 -m unittest kb/tests/test_benchmark.py
 
       - name: List needed archive sources
+        env:
+          BENCH_SET: ${{ steps.cfg.outputs.bench_set }}
+          BENCH_STAGES: ${{ steps.cfg.outputs.bench_stages }}
         run: |
-          python3 kb/benchmark/run.py --set "${{ steps.cfg.outputs.bench_set }}" --stage "${{ steps.cfg.outputs.bench_stages }}" --list-sources "$RUNNER_TEMP/intake-bench-sources.txt"
+          python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --list-sources "$RUNNER_TEMP/intake-bench-sources.txt"
 
       - name: Pull public GitHub Release archive objects
         run: |
           npx tsx scripts/archive/cli.ts pull --from release --sources-from "$RUNNER_TEMP/intake-bench-sources.txt" --quiet
 
-      - name: Pull R2 archive objects when credentials are configured
+      - name: Pull R2 archive objects and snapshot cache before benchmark
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -100,12 +107,17 @@ jobs:
           if [ -n "${R2_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_BUCKET:-}" ]; then
             npx tsx scripts/archive/cli.ts pull --from r2 --sources-from "$RUNNER_TEMP/intake-bench-sources.txt" --quiet
           else
-            echo "R2 secrets not set; skipping R2 archive pull."
+            echo "::error::R2 archive credentials (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET) are required so restricted papers are not silently omitted."
+            exit 1
           fi
+          find data/archive/cache -type f 2>/dev/null | sort > "$RUNNER_TEMP/archive-cache-before.txt" || true
 
       - name: Run paper intake benchmark
+        env:
+          BENCH_SET: ${{ steps.cfg.outputs.bench_set }}
+          BENCH_STAGES: ${{ steps.cfg.outputs.bench_stages }}
         run: |
-          python3 kb/benchmark/run.py --set "${{ steps.cfg.outputs.bench_set }}" --stage "${{ steps.cfg.outputs.bench_stages }}" --out "$RUNNER_TEMP/intake-benchmark-out"
+          python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --out "$RUNNER_TEMP/intake-benchmark-out"
 
       - name: Print scorecard summary
         if: always()
@@ -126,13 +138,24 @@ jobs:
           name: intake-benchmark-scorecard
           path: ${{ runner.temp }}/intake-benchmark-out/
 
-      - name: Verify working tree is clean after benchmark
+      - name: Verify working tree and ignored scratch paths are clean after benchmark
         if: always()
         run: |
           dirty=$(git status --porcelain)
           if [ -n "$dirty" ]; then
             echo "::error::Benchmark left the repository working tree dirty:"
             echo "$dirty"
+            exit 1
+          fi
+          ignored_build=$(git status --porcelain --ignored -- kb/build)
+          if [ -n "$ignored_build" ] || [ -e kb/build ]; then
+            echo "::error::Benchmark wrote ignored kb/build files:"
+            echo "$ignored_build"
+            exit 1
+          fi
+          find data/archive/cache -type f 2>/dev/null | sort > "$RUNNER_TEMP/archive-cache-after.txt" || true
+          if ! diff -u "$RUNNER_TEMP/archive-cache-before.txt" "$RUNNER_TEMP/archive-cache-after.txt"; then
+            echo "::error::Benchmark modified data/archive/cache during execution."
             exit 1
           fi
 

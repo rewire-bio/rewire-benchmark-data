@@ -18,7 +18,7 @@ if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
 from common import PAPERS_PATH, REPO_ROOT  # noqa: E402
-from run import run_benchmark  # noqa: E402
+from run import export_dev_adjudication_samples, run_benchmark  # noqa: E402
 
 DEFAULT_BASELINE = BENCH_DIR / "baseline.json"
 
@@ -34,76 +34,297 @@ TOLERANCES: dict[str, dict[str, Any]] = {
 }
 
 
+def _infer_stage_denominator_cache_missing(scorecard: dict[str, Any]) -> tuple[int, list[str]]:
+    """Return total cache_missing count and descriptive issues across Stage 1 and Stage 5."""
+    m = scorecard.get("metrics") or {}
+    missing_total = 0
+    details: list[str] = []
+
+    s1 = m.get("stage1")
+    if isinstance(s1, dict):
+        ov_miss = int((s1.get("overall") or {}).get("cache_missing") or 0)
+        if ov_miss > 0:
+            missing_total += ov_miss
+            details.append(f"stage1.overall.cache_missing={ov_miss}")
+        else:
+            st_miss = sum(int(b.get("cache_missing") or 0) for b in (s1.get("by_stratum") or {}).values())
+            if st_miss > 0:
+                missing_total += st_miss
+                details.append(f"stage1.by_stratum.cache_missing={st_miss}")
+
+    s5 = m.get("stage5")
+    if isinstance(s5, dict):
+        s5_miss = 0
+        kf_ov = s5.get("known_findings_overall_non_massspecgym") or {}
+        if int(kf_ov.get("cache_missing") or 0) > 0:
+            s5_miss += int(kf_ov["cache_missing"])
+        else:
+            for b in (s5.get("known_findings_by_category") or {}).values():
+                s5_miss += int(b.get("cache_missing") or 0)
+        neg = s5.get("negative_controls_discrepancy_reviews") or {}
+        s5_miss += int(neg.get("cache_missing") or 0)
+        if s5_miss > 0:
+            missing_total += s5_miss
+            details.append(f"stage5.cache_missing={s5_miss}")
+
+    return missing_total, details
+
+
 def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
-    """Extract comparable scalar metrics from a scorecard with direction and tolerance."""
+    """Extract comparable scalar (or not_measured) metrics from a scorecard with direction, tolerance, and denominator."""
     m = scorecard.get("metrics") or {}
     out: list[dict[str, Any]] = []
 
-    def add(key: str, val: Any, spec_name: str) -> None:
-        if val is None:
-            return
+    def add(key: str, val: Any, spec_name: str, *, denom: Any = None, not_measured_reason: str | None = None) -> None:
         spec = TOLERANCES[spec_name]
+        if val is None or not_measured_reason is not None:
+            if not_measured_reason is not None or (denom is not None and int(denom) == 0):
+                out.append({
+                    "key": key,
+                    "status": "not_measured",
+                    "value": None,
+                    "reason": not_measured_reason or "not measured",
+                    "direction": spec["direction"],
+                    "tolerance": spec["tolerance"],
+                    "denominator": int(denom) if denom is not None else 0,
+                })
+            return
         out.append({
             "key": key,
+            "status": "measured",
             "value": float(val),
             "direction": spec["direction"],
             "tolerance": spec["tolerance"],
+            "denominator": int(denom) if denom is not None else None,
         })
 
     if "stage1" in m:
         s1 = m["stage1"]
-        add("stage1.overall.table_share", s1["overall"].get("table_share"), "rate_higher")
-        add("stage1.overall.candidate_share", s1["overall"].get("candidate_share"), "rate_higher")
-        for st, b in sorted(s1.get("by_stratum", {}).items()):
-            add(f"stage1.by_stratum.{st}.table_share", b.get("table_share"), "rate_higher")
-            add(f"stage1.by_stratum.{st}.candidate_share", b.get("candidate_share"), "rate_higher")
+        ov = s1.get("overall") or {}
+        ov_denom = ov.get("papers")
+        ov_nm = "not measured: 0 papers" if ("papers" in ov and int(ov_denom or 0) == 0) else None
+        add("stage1.overall.table_share", ov.get("table_share"), "rate_higher", denom=ov_denom, not_measured_reason=ov_nm)
+        add("stage1.overall.candidate_share", ov.get("candidate_share"), "rate_higher", denom=ov_denom, not_measured_reason=ov_nm)
+        for st, b in sorted((s1.get("by_stratum") or {}).items()):
+            st_denom = b.get("papers")
+            st_nm = f"not measured: 0 papers in stratum {st}" if ("papers" in b and int(st_denom or 0) == 0) else None
+            add(f"stage1.by_stratum.{st}.table_share", b.get("table_share"), "rate_higher", denom=st_denom, not_measured_reason=st_nm)
+            add(f"stage1.by_stratum.{st}.candidate_share", b.get("candidate_share"), "rate_higher", denom=st_denom, not_measured_reason=st_nm)
 
     if "stage2" in m:
         s2 = m["stage2"]
-        add("stage2.recall_exact_printed", s2.get("recall_exact_printed"), "rate_higher")
-        add("stage2.recall_numeric_equivalent", s2.get("recall_numeric_equivalent"), "rate_higher")
+        g_tot = s2.get("gold_results_total")
+        s2_nm = "not measured: 0 gold results" if ("gold_results_total" in s2 and int(g_tot or 0) == 0) else None
+        add("stage2.recall_position_matched", s2.get("recall_position_matched"), "rate_higher", denom=g_tot, not_measured_reason=s2_nm)
+        add("stage2.recall_unique_value", s2.get("recall_unique_value"), "rate_higher", denom=g_tot, not_measured_reason=s2_nm)
+        add("stage2.recall_exact_printed", s2.get("recall_exact_printed"), "rate_higher", denom=g_tot, not_measured_reason=s2_nm)
+        add("stage2.recall_numeric_equivalent", s2.get("recall_numeric_equivalent"), "rate_higher", denom=g_tot, not_measured_reason=s2_nm)
+        wt3 = s2.get("without_top3_papers") or {}
+        if wt3:
+            wt3_g = wt3.get("gold_results_total")
+            wt3_nm = "not measured: no gold results outside top 3" if ("gold_results_total" in wt3 and int(wt3_g or 0) == 0) else None
+            add(
+                "stage2.without_top3_papers.recall_headline",
+                None if wt3_nm else wt3.get("recall_headline"),
+                "rate_higher",
+                denom=wt3_g,
+                not_measured_reason=wt3_nm,
+            )
 
     if "stage3" in m:
         s3 = m["stage3"]
+        dl = s3.get("dataset_linked_to_existing") or {}
+        if dl:
+            dl_tot = dl.get("total")
+            dl_nm = "not measured: 0 matched promoted cells" if ("total" in dl and int(dl_tot or 0) == 0) else None
+            add(
+                "stage3.dataset_linked_to_existing.rate",
+                None if dl_nm else dl.get("rate"),
+                "rate_higher",
+                denom=dl_tot,
+                not_measured_reason=dl_nm,
+            )
         for f, st in sorted((s3.get("fields") or {}).items()):
-            add(f"stage3.fields.{f}.agreement_all", st.get("agreement_all"), "rate_higher")
-            add(f"stage3.fields.{f}.agreement_populated", st.get("agreement_populated"), "rate_higher")
+            if f in ("split", "dataset_or_subset") or st.get("status") == "not_measured":
+                # Pipeline does not produce split or dataset_or_subset; never assert 0% baselines on them.
+                continue
+            cmp_n = st.get("compared")
+            cmp_nm = "not measured: 0 cells compared" if ("compared" in st and int(cmp_n or 0) == 0) else None
+            non_empty = (int(cmp_n) - int(st.get("both_missing") or 0)) if cmp_n is not None else None
+            ne_nm = "not measured: 0 populated cells compared" if (non_empty is not None and non_empty == 0) else None
+            add(
+                f"stage3.fields.{f}.agreement_all",
+                None if cmp_nm else st.get("agreement_all"),
+                "rate_higher",
+                denom=cmp_n,
+                not_measured_reason=cmp_nm,
+            )
+            add(
+                f"stage3.fields.{f}.agreement_populated",
+                None if ne_nm else st.get("agreement_populated"),
+                "rate_higher",
+                denom=non_empty,
+                not_measured_reason=ne_nm,
+            )
 
     if "stage4" in m:
         s4 = m["stage4"]
         dc = (s4.get("implementations") or {}).get("decide_configuration") or {}
-        for ds in ("pre554_configurations", "curation_grounding"):
-            if ds in dc:
-                add(f"stage4.decide_configuration.{ds}.accuracy_among_decisions", dc[ds].get("accuracy_among_decisions"), "rate_higher")
-                add(f"stage4.decide_configuration.{ds}.abstention_rate", dc[ds].get("abstention_rate"), "rate_lower")
+        pre_dc = dc.get("pre554_configurations")
+        if pre_dc is not None:
+            d_tot = pre_dc.get("total")
+            add(
+                "stage4.decide_configuration.pre554_configurations.accuracy_among_decisions",
+                pre_dc.get("accuracy_among_decisions"),
+                "rate_higher",
+                denom=d_tot,
+            )
+            add(
+                "stage4.decide_configuration.pre554_configurations.abstention_rate",
+                pre_dc.get("abstention_rate"),
+                "rate_lower",
+                denom=d_tot,
+            )
         vr = (s4.get("implementations") or {}).get("verify_name_rule") or {}
         for mode in ("default", "strict"):
             vr_mode = vr.get(mode) or {}
-            for ds in ("pre554_configurations", "curation_grounding"):
-                if ds in vr_mode:
-                    add(f"stage4.verify_name_rule.{mode}.{ds}.pass_rate", vr_mode[ds].get("pass_rate"), "rate_higher")
-        add("stage4.wrong_parent_total", s4.get("wrong_parent_total"), "count_lower_strict")
+            pre_vr = vr_mode.get("pre554_configurations")
+            if pre_vr is not None:
+                add(
+                    f"stage4.verify_name_rule.{mode}.pre554_configurations.pass_rate",
+                    pre_vr.get("pass_rate"),
+                    "rate_higher",
+                    denom=pre_vr.get("total"),
+                )
+        pre_tot_denom = (pre_dc or {}).get("total")
+        add("stage4.wrong_parent_total", s4.get("wrong_parent_total"), "count_lower_strict", denom=pre_tot_denom)
+        wb = (pre_dc or {}).get("wrong_parent_breakdown") or {}
+        if "wrong" in wb:
+            add("stage4.wrong_parent_genuinely_wrong", wb.get("wrong"), "count_lower_strict", denom=pre_tot_denom)
 
     if "stage5" in m:
         s5 = m["stage5"]
         kf = s5.get("known_findings_overall_non_massspecgym") or {}
-        add("stage5.known_findings.recall", kf.get("recall"), "rate_higher")
+        if kf:
+            kf_eval = kf.get("evaluated")
+            kf_nm = "not measured: 0 known findings evaluated" if ("evaluated" in kf and int(kf_eval or 0) == 0) else None
+            add(
+                "stage5.known_findings.recall",
+                None if kf_nm else kf.get("recall"),
+                "rate_higher",
+                denom=kf_eval,
+                not_measured_reason=kf_nm,
+            )
         for cat, b in sorted((s5.get("known_findings_by_category") or {}).items()):
-            add(f"stage5.known_findings.{cat}.recall", b.get("recall"), "rate_higher")
+            b_eval = b.get("evaluated")
+            b_nm = "not measured: 0 findings evaluated" if ("evaluated" in b and int(b_eval or 0) == 0) else None
+            add(
+                f"stage5.known_findings.{cat}.recall",
+                None if b_nm else b.get("recall"),
+                "rate_higher",
+                denom=b_eval,
+                not_measured_reason=b_nm,
+            )
+        neg = s5.get("negative_controls_discrepancy_reviews") or {}
+        if neg:
+            neg_eval = neg.get("evaluated")
+            neg_nm = "not measured: 0 negative controls evaluated" if ("evaluated" in neg and int(neg_eval or 0) == 0) else None
+            add(
+                "stage5.negative_controls.false_alarm_rate",
+                None if neg_nm else neg.get("recall"),
+                "rate_lower",
+                denom=neg_eval,
+                not_measured_reason=neg_nm,
+            )
         sf = s5.get("seeded_faults") or {}
-        if sf.get("clean_test_papers"):
-            add("stage5.seeded_faults.overall_detection_rate", sf.get("overall_detection_rate"), "rate_higher")
+        if sf:
+            elig_n = (
+                sf["eligible_papers"]
+                if "eligible_papers" in sf
+                else (len(sf["clean_test_papers"]) if "clean_test_papers" in sf else None)
+            )
+            tot_inj = sf.get("total_injected")
+            sf_nm = None
+            if (
+                str(sf.get("overall_status") or "").startswith("not measured")
+                or (elig_n is not None and int(elig_n) == 0)
+                or (tot_inj is not None and int(tot_inj) == 0)
+            ):
+                sf_nm = (
+                    sf["overall_status"]
+                    if str(sf.get("overall_status") or "").startswith("not measured")
+                    else "not measured: 0 eligible clean papers kept promoted cells"
+                )
+            add(
+                "stage5.seeded_faults.overall_detection_rate",
+                None if sf_nm else sf.get("overall_detection_rate"),
+                "rate_higher",
+                denom=int(tot_inj or 0) if sf_nm is not None else tot_inj,
+                not_measured_reason=sf_nm,
+            )
             for fk, fb in sorted((sf.get("by_fault") or {}).items()):
-                if fb.get("injected", 0) > 0:
-                    add(f"stage5.seeded_faults.{fk}.detection_rate", fb.get("detection_rate"), "rate_higher")
+                f_inj = fb.get("injected")
+                if f_inj is None or int(f_inj) > 0:
+                    add(f"stage5.seeded_faults.{fk}.detection_rate", fb.get("detection_rate"), "rate_higher", denom=f_inj)
         uf = s5.get("unmodified_test_flags") or {}
-        if uf.get("clean_test_papers_count", 0) > 0:
-            add("stage5.unmodified_test_flags.total_flags", uf.get("total_flags"), "count_lower_flags")
+        if uf:
+            uf_papers = (
+                uf["clean_eligible_papers_count"]
+                if "clean_eligible_papers_count" in uf
+                else uf.get("clean_test_papers_count")
+            )
+            uf_nm = "not measured: 0 clean papers with promoted cells" if (uf_papers is not None and int(uf_papers) == 0) else None
+            add(
+                "stage5.unmodified_test_flags.total_flags",
+                None if uf_nm else uf.get("total_flags"),
+                "count_lower_flags",
+                denom=uf_papers,
+                not_measured_reason=uf_nm,
+            )
 
     if "stage6" in m:
         s6 = m["stage6"]
-        add("stage6.hashes_equal_rate", s6.get("hashes_equal_rate"), "repeatability")
+        p_chk = s6.get("papers_checked")
+        p_nm = (
+            "not measured: 0 papers checked"
+            if (s6.get("status") == "not_measured" or ("papers_checked" in s6 and int(p_chk or 0) == 0))
+            else None
+        )
+        add(
+            "stage6.hashes_equal_rate",
+            None if p_nm else s6.get("hashes_equal_rate"),
+            "repeatability",
+            denom=p_chk,
+            not_measured_reason=p_nm,
+        )
+        for step_k, sb in sorted((s6.get("by_step") or {}).items()):
+            sw = sb.get("papers_with_output")
+            sw_nm = (
+                sb.get("reason") or f"not measured: 0 papers produced {step_k} output"
+                if (sb.get("status") == "not_measured" or ("papers_with_output" in sb and int(sw or 0) == 0))
+                else None
+            )
+            add(
+                f"stage6.by_step.{step_k}.hashes_equal_rate",
+                None if sw_nm else sb.get("hashes_equal_rate"),
+                "repeatability",
+                denom=sw,
+                not_measured_reason=sw_nm,
+            )
 
+    return out
+
+
+def _expected_stages_in_scorecard(sc: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for s in sc.get("stages") or []:
+        s_str = str(s)
+        if s_str in ("1", "2", "3", "4", "5", "6") and s_str not in out:
+            out.append(s_str)
+    if not out:
+        for k in ("stage1", "stage2", "stage3", "stage4", "stage5", "stage6"):
+            if k in (sc.get("metrics") or {}):
+                out.append(k.removeprefix("stage"))
     return out
 
 
@@ -120,40 +341,158 @@ def compare_against_baseline(
     if base_scorecard is None:
         raise KeyError(f"Baseline does not contain an entry for set '{split}'")
 
-    base_map = {item["key"]: item for item in extract_tracked_metrics(base_scorecard)}
-    cur_list = extract_tracked_metrics(scorecard)
+    base_stages = _expected_stages_in_scorecard(base_scorecard)
+    cur_stages_declared = set(str(s) for s in (scorecard.get("stages") or []))
+    cur_metrics = scorecard.get("metrics") or {}
+    cur_stage_status = scorecard.get("stage_status") or {}
+    cur_failed_list = set(scorecard.get("failed_stages") or [])
+
+    structural_failures: list[dict[str, Any]] = []
+    for st_num in base_stages:
+        st_key = f"stage{st_num}"
+        st_status = (cur_stage_status.get(st_key) or {}).get("status")
+        if st_key in cur_failed_list or st_status == "failed":
+            structural_failures.append({"type": "failed_stage", "stage": st_key, "detail": f"Stage {st_key} failed"})
+        elif st_num not in cur_stages_declared or st_key not in cur_metrics:
+            structural_failures.append({"type": "missing_stage", "stage": st_key, "detail": f"Baseline stage {st_key} is missing from run"})
+
+    # Reject any run with missing archive objects (e.g., missing R2 credentials / incomplete cache pull).
+    cache_missing_total, cache_missing_details = _infer_stage_denominator_cache_missing(scorecard)
+    if cache_missing_total > 0:
+        structural_failures.append({
+            "type": "cache_missing",
+            "count": cache_missing_total,
+            "details": cache_missing_details,
+            "detail": (
+                f"Archive cache missing {cache_missing_total} object(s) ({', '.join(cache_missing_details)}); "
+                "possible missing R2 archive credentials or incomplete cache pull; refusing to pass with smaller denominators."
+            ),
+        })
+
+    base_list = extract_tracked_metrics(base_scorecard)
+    if not base_list:
+        structural_failures.append({
+            "type": "empty_baseline_metrics",
+            "detail": "Baseline contains zero tracked metrics; refusing vacuous pass",
+        })
+    cur_map = {item["key"]: item for item in extract_tracked_metrics(scorecard)}
 
     changes: list[dict[str, Any]] = []
     regressions: list[dict[str, Any]] = []
     comparisons: list[dict[str, Any]] = []
+    missing_metrics: list[dict[str, Any]] = []
+    denominator_mismatches: list[dict[str, Any]] = []
 
-    for cur in cur_list:
-        k = cur["key"]
-        if k not in base_map:
+    for base_item in base_list:
+        k = base_item["key"]
+        cur = cur_map.get(k)
+        if cur is None:
+            miss_row = {"key": k, "baseline": base_item.get("value"), "reason": "metric missing from current run"}
+            missing_metrics.append(miss_row)
+            regressions.append({
+                "key": k,
+                "baseline": base_item.get("value"),
+                "current": None,
+                "delta": None,
+                "direction": base_item["direction"],
+                "tolerance": base_item["tolerance"],
+                "regressed": True,
+                "reason": "missing_metric",
+            })
             continue
-        bval = base_map[k]["value"]
-        cval = cur["value"]
+
+        b_status = base_item.get("status", "measured")
+        c_status = cur.get("status", "measured")
+        if b_status == "not_measured":
+            if c_status == "not_measured":
+                comparisons.append({
+                    "key": k,
+                    "status": "not_measured",
+                    "baseline": None,
+                    "current": None,
+                    "delta": 0.0,
+                    "regressed": False,
+                })
+            else:
+                # Changing from "not measured" to "measured" is reported, not failed.
+                row = {
+                    "key": k,
+                    "status": "became_measured",
+                    "baseline": "not_measured",
+                    "current": cur["value"],
+                    "delta": None,
+                    "direction": cur["direction"],
+                    "tolerance": cur["tolerance"],
+                    "regressed": False,
+                }
+                comparisons.append(row)
+                changes.append(row)
+            continue
+
+        if c_status == "not_measured":
+            row = {
+                "key": k,
+                "status": "became_not_measured",
+                "baseline": base_item["value"],
+                "current": "not_measured",
+                "delta": None,
+                "direction": cur["direction"],
+                "tolerance": cur["tolerance"],
+                "regressed": True,
+                "reason": cur.get("reason") or "became_not_measured",
+            }
+            comparisons.append(row)
+            changes.append(row)
+            regressions.append(row)
+            continue
+
+        bval = float(base_item["value"])
+        cval = float(cur["value"])
+        b_denom = base_item.get("denominator")
+        c_denom = cur.get("denominator")
+        denom_diff = (b_denom is not None and c_denom is not None and int(b_denom) != int(c_denom))
+        if denom_diff:
+            denominator_mismatches.append({
+                "key": k,
+                "baseline_denominator": int(b_denom),
+                "current_denominator": int(c_denom),
+            })
+
         delta = round(cval - bval, 6)
         tol = cur["tolerance"]
         if cur["direction"] == "higher":
-            regressed = cval < (bval - tol - 1e-12)
+            val_regressed = cval < (bval - tol - 1e-12)
         else:
-            regressed = cval > (bval + tol + 1e-12)
+            val_regressed = cval > (bval + tol + 1e-12)
+        regressed = bool(val_regressed or denom_diff)
 
         row = {
             "key": k,
             "baseline": bval,
             "current": cval,
+            "baseline_denominator": b_denom,
+            "current_denominator": c_denom,
+            "denominator_changed": denom_diff,
             "delta": delta,
             "direction": cur["direction"],
             "tolerance": tol,
             "regressed": regressed,
         }
         comparisons.append(row)
-        if abs(delta) > 1e-12:
+        if abs(delta) > 1e-12 or denom_diff:
             changes.append(row)
         if regressed:
             regressions.append(row)
+
+    # Compare store content hash & pipeline code hash against baseline.
+    base_hashes_meta = base_scorecard.get("input_hashes") or baseline_doc.get("input_hashes") or {}
+    cur_hashes_meta = scorecard.get("input_hashes") or {}
+    base_store_sha = base_hashes_meta.get("store_sha256")
+    cur_store_sha = cur_hashes_meta.get("store_sha256")
+    base_code_sha = base_hashes_meta.get("code_sha256")
+    cur_code_sha = cur_hashes_meta.get("code_sha256")
+    store_hash_changed = bool(base_store_sha and cur_store_sha and base_store_sha != cur_store_sha)
+    code_hash_changed = bool(base_code_sha and cur_code_sha and base_code_sha != cur_code_sha)
 
     # Compare Stage 6 paper hashes against baseline's committed hashes
     base_hashes = ((base_scorecard.get("metrics") or {}).get("stage6") or {}).get("paper_hashes") or {}
@@ -185,24 +524,38 @@ def compare_against_baseline(
             })
 
     hash_regressed = strict_hashes and any(not d["tool_agnostic_equal"] for d in hash_diffs)
+    passed = (
+        len(structural_failures) == 0
+        and len(regressions) == 0
+        and not hash_regressed
+    )
     return {
         "set": split,
         "baseline_scorecard_sha256": base_scorecard.get("scorecard_sha256"),
         "current_scorecard_sha256": scorecard.get("scorecard_sha256"),
+        "store_sha256_baseline": base_store_sha,
+        "store_sha256_current": cur_store_sha,
+        "store_hash_changed": store_hash_changed,
+        "code_sha256_baseline": base_code_sha,
+        "code_sha256_current": cur_code_sha,
+        "code_hash_changed": code_hash_changed,
         "compared_count": len(comparisons),
+        "structural_failures": structural_failures,
+        "missing_metrics": missing_metrics,
+        "denominator_mismatches": denominator_mismatches,
         "changes": changes,
         "regressions": regressions,
         "hashes_checked": hashes_checked,
         "tool_agnostic_equal": tool_agnostic_equal,
         "pipeline_output_equal": pipeline_equal,
         "hash_diffs": hash_diffs,
-        "passed": len(regressions) == 0 and not hash_regressed,
+        "passed": passed,
     }
 
 
 def _strip_transient_cost(scorecard: dict[str, Any]) -> dict[str, Any]:
     """Keep deterministic metrics and non-timestamp metadata in committed baseline."""
-    return {
+    out = {
         "schema_version": scorecard["schema_version"],
         "set": scorecard["set"],
         "stages": scorecard["stages"],
@@ -210,6 +563,9 @@ def _strip_transient_cost(scorecard: dict[str, Any]) -> dict[str, Any]:
         "metrics": scorecard["metrics"],
         "scorecard_sha256": scorecard["scorecard_sha256"],
     }
+    if scorecard.get("input_hashes"):
+        out["input_hashes"] = scorecard["input_hashes"]
+    return out
 
 
 def build_baseline_document(
@@ -219,11 +575,14 @@ def build_baseline_document(
     sets: dict[str, Any] = {all_scorecard["set"]: _strip_transient_cost(all_scorecard)}
     if dev_scorecard is not None:
         sets[dev_scorecard["set"]] = _strip_transient_cost(dev_scorecard)
-    return {
+    doc: dict[str, Any] = {
         "schema_version": "intake-benchmark-baseline@1",
         "tolerances": TOLERANCES,
         "sets": sets,
     }
+    if all_scorecard.get("input_hashes"):
+        doc["input_hashes"] = all_scorecard["input_hashes"]
+    return doc
 
 
 def main() -> int:
@@ -233,9 +592,20 @@ def main() -> int:
     parser.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="Baseline JSON path")
     parser.add_argument("--set", dest="split", choices=("dev", "test", "all"), default="all", help="Split to run if --scorecard is omitted")
     parser.add_argument("--write-baseline", action="store_true", help="Write or update baseline JSON from --scorecard")
+    parser.add_argument("--samples-dir", type=Path, help="Path to samples directory from a dev CI run (used with --write-adjudication-dev)")
+    parser.add_argument("--write-adjudication-dev", type=Path, help="Export filtered dev-only adjudication JSONL samples into this directory")
     parser.add_argument("--strict-hashes", action="store_true", help="Fail if Stage 6 tool-agnostic hashes differ from baseline")
     parser.add_argument("--json", action="store_true", help="Emit comparison report as JSON")
     args = parser.parse_args()
+
+    if args.write_adjudication_dev is not None:
+        if args.samples_dir is None or not args.samples_dir.is_dir():
+            print("--samples-dir pointing to an existing directory is required with --write-adjudication-dev", file=sys.stderr)
+            return 2
+        counts = export_dev_adjudication_samples(args.samples_dir, args.write_adjudication_dev)
+        print(f"Wrote dev adjudication samples to {args.write_adjudication_dev}: {counts}")
+        if not args.write_baseline and args.scorecard is None:
+            return 0
 
     if args.scorecard is not None:
         if not args.scorecard.is_file():
@@ -247,12 +617,26 @@ def main() -> int:
             scorecard = run_benchmark(root=REPO_ROOT, papers_path=PAPERS_PATH, split=args.split, out_dir=Path(td))
 
     if args.write_baseline:
+        all_miss, all_miss_det = _infer_stage_denominator_cache_missing(scorecard)
+        if all_miss > 0:
+            print(
+                f"Refusing --write-baseline: primary scorecard has cache_missing={all_miss} ({', '.join(all_miss_det)})",
+                file=sys.stderr,
+            )
+            return 2
         dev_sc = None
         if args.dev_scorecard is not None:
             if not args.dev_scorecard.is_file():
                 print(f"Dev scorecard file not found: {args.dev_scorecard}", file=sys.stderr)
                 return 2
             dev_sc = json.loads(args.dev_scorecard.read_text(encoding="utf-8"))
+            dev_miss, dev_miss_det = _infer_stage_denominator_cache_missing(dev_sc)
+            if dev_miss > 0:
+                print(
+                    f"Refusing --write-baseline: dev scorecard has cache_missing={dev_miss} ({', '.join(dev_miss_det)})",
+                    file=sys.stderr,
+                )
+                return 2
         doc = build_baseline_document(scorecard, dev_sc)
         args.baseline.parent.mkdir(parents=True, exist_ok=True)
         args.baseline.write_text(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -277,16 +661,39 @@ def main() -> int:
         print(json.dumps(verdict, indent=2, sort_keys=True))
     else:
         print(f"Intake benchmark check ({verdict['set']}): compared {verdict['compared_count']} metrics")
+        if verdict.get("store_hash_changed"):
+            print(
+                f"Note: the gold moved (store_sha256 changed: {verdict['store_sha256_baseline']} -> {verdict['store_sha256_current']}); "
+                "score or denominator changes may come from newly merged store records."
+            )
+        if verdict.get("structural_failures"):
+            print("Structural failures:")
+            for sf in verdict["structural_failures"]:
+                print(f"  [FAIL] {sf['type']}: {sf['detail']}")
         if verdict["changes"]:
             print("Changes vs baseline:")
             for c in verdict["changes"]:
                 tag = "REGRESSION" if c["regressed"] else "changed"
-                print(
-                    f"  [{tag}] {c['key']}: baseline={c['baseline']} current={c['current']} "
-                    f"(delta={c['delta']:+.4f}, tol={c['tolerance']})"
-                )
+                if isinstance(c.get("delta"), (int, float)):
+                    print(
+                        f"  [{tag}] {c['key']}: baseline={c['baseline']} current={c['current']} "
+                        f"(delta={c['delta']:+.4f}, tol={c['tolerance']})"
+                    )
+                else:
+                    print(f"  [{tag}] {c['key']}: baseline={c.get('baseline')} current={c.get('current')}")
         else:
             print("No metric changes vs baseline.")
+        if verdict.get("missing_metrics"):
+            print("Missing baseline metrics:")
+            for mm in verdict["missing_metrics"]:
+                print(f"  [FAIL] {mm['key']}: {mm['reason']}")
+        if verdict.get("denominator_mismatches"):
+            print("Denominator mismatches:")
+            for dm in verdict["denominator_mismatches"]:
+                print(
+                    f"  [FAIL] {dm['key']}: baseline_denom={dm['baseline_denominator']} "
+                    f"current_denom={dm['current_denominator']}"
+                )
         print(
             f"Committed hashes matched: tool_agnostic={verdict['tool_agnostic_equal']}/{verdict['hashes_checked']}, "
             f"pipeline_output={verdict['pipeline_output_equal']}/{verdict['hashes_checked']}"

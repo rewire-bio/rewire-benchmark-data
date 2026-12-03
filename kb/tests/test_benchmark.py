@@ -861,7 +861,7 @@ class TestStageScoringAndFaults(unittest.TestCase):
         self.assertIn("all", sets)
         self.assertIn("dev", sets)
 
-        # Partial stage run against dev compares only the stages present.
+        # Partial stage run against dev must fail when baseline stages or metrics are missing.
         dev_partial = {
             "schema_version": sets["dev"]["schema_version"],
             "set": "dev",
@@ -871,10 +871,9 @@ class TestStageScoringAndFaults(unittest.TestCase):
             "metrics": {"stage1": sets["dev"]["metrics"]["stage1"]},
         }
         verdict = bench_check.compare_against_baseline(dev_partial, doc)
-        self.assertTrue(verdict["passed"])
-        self.assertTrue(all(c["key"].startswith("stage1.") for c in verdict["changes"]))
-        self.assertGreater(verdict["compared_count"], 0)
-        self.assertEqual(verdict["hashes_checked"], 0)
+        self.assertFalse(verdict["passed"])
+        self.assertTrue(any(sf["type"] == "missing_stage" for sf in verdict["structural_failures"]))
+        self.assertGreater(len(verdict["missing_metrics"]), 0)
 
         adj_dir = BENCH_DIR / "adjudication"
         for fname in (
@@ -884,6 +883,496 @@ class TestStageScoringAndFaults(unittest.TestCase):
             "qc_false_alarms.jsonl",
         ):
             self.assertTrue((adj_dir / fname).is_file(), f"Missing adjudication file {fname}")
+
+
+class TestRound3Measurements(unittest.TestCase):
+    def test_stage2_pairing_position_unique_ambiguous_and_locators(self) -> None:
+        # Swapped identical values in the same table pair strictly by position, never cross-wiring.
+        gold = [
+            {
+                "id": "g-r1",
+                "attributes": {
+                    "source_table": "Table 1",
+                    "source_locator": "Table 1, row 'Model A', column 'AUROC'",
+                    "printed_value": "0.85",
+                    "numeric_value": 0.85,
+                },
+            },
+            {
+                "id": "g-r2",
+                "attributes": {
+                    "source_table": "Table 1",
+                    "source_locator": "Table 1, row 'Model B', column 'AUROC'",
+                    "printed_value": "0.85",
+                    "numeric_value": 0.85,
+                },
+            },
+            # Position absent on candidate side and value unique in table yields unique_value_matched.
+            {
+                "id": "g-uniq",
+                "attributes": {
+                    "source_table": "Table 1",
+                    "source_locator": "Table 1, row 'Model C', column 'AUROC'",
+                    "printed_value": "0.91",
+                    "numeric_value": 0.91,
+                },
+            },
+            # Position absent and value duplicated in same table counts as ambiguous (not recall).
+            {
+                "id": "g-amb1",
+                "attributes": {
+                    "source_table": "Table 2",
+                    "source_locator": "Table 2, value in abstract",
+                    "printed_value": "0.70",
+                    "numeric_value": 0.70,
+                },
+            },
+            {
+                "id": "g-amb2",
+                "attributes": {
+                    "source_table": "Table 2",
+                    "source_locator": "Table 2, value in footnote",
+                    "printed_value": "0.70",
+                    "numeric_value": 0.70,
+                },
+            },
+            # Spreadsheet locator forms: fig2hi!K7, S1 Table cell B5, and SuppS2 with mean D38.
+            {
+                "id": "g-fig2hi",
+                "attributes": {
+                    "source_table": "",
+                    "source_locator": "fig2hi!K7",
+                    "printed_value": "0.62",
+                    "numeric_value": 0.62,
+                },
+            },
+            {
+                "id": "g-s1cell",
+                "attributes": {
+                    "source_table": "",
+                    "source_locator": "S1 Table cell B5",
+                    "printed_value": "0.73",
+                    "numeric_value": 0.73,
+                },
+            },
+            {
+                "id": "g-supps2",
+                "attributes": {
+                    "source_table": "",
+                    "source_locator": "SuppS2 Sheet1!A38:E38 (mean D38, SD E38)",
+                    "printed_value": "0.88",
+                    "numeric_value": 0.88,
+                },
+            },
+            # Unparsed prose/figure locator reported separately.
+            {
+                "id": "g-unparsed",
+                "attributes": {
+                    "source_table": "",
+                    "source_locator": "Figure 3B",
+                    "printed_value": "0.55",
+                    "numeric_value": 0.55,
+                },
+            },
+        ]
+        cands = [
+            # Table 1 candidates in reverse order with wrong order if unpositioned, but row+col fixes pairing.
+            {
+                "source_locator": "Table 1, row 'Model B', column 'AUROC'",
+                "anchor": {"label": "Table 1", "table_index": 0},
+                "row_label": "Model B",
+                "column_header": ["AUROC"],
+                "printed_value": "0.85",
+                "numeric_value": 0.85,
+            },
+            {
+                "source_locator": "Table 1, row 'Model A', column 'AUROC'",
+                "anchor": {"label": "Table 1", "table_index": 0},
+                "row_label": "Model A",
+                "column_header": ["AUROC"],
+                "printed_value": "0.85",
+                "numeric_value": 0.85,
+            },
+            {
+                "source_locator": "Table 1",
+                "anchor": {"label": "Table 1", "table_index": 0},
+                "printed_value": "0.91",
+                "numeric_value": 0.91,
+            },
+            {
+                "source_locator": "Table 2",
+                "anchor": {"label": "Table 2", "table_index": 1},
+                "printed_value": "0.70",
+                "numeric_value": 0.70,
+            },
+            {
+                "source_locator": "Sheet 'fig2hi', cell K7",
+                "anchor": {"label": "fig2hi", "table_index": 2},
+                "position": {"sheet": "fig2hi", "cell": "K7"},
+                "printed_value": "0.62",
+                "numeric_value": 0.62,
+            },
+            {
+                "source_locator": "Sheet 'Sheet1', cell B5",
+                "anchor": {"label": "Supplementary Table S1", "table_index": 3},
+                "position": {"sheet": "Sheet1", "cell": "B5"},
+                "printed_value": "0.73",
+                "numeric_value": 0.73,
+            },
+            {
+                "source_locator": "Sheet 'Sheet1', cell D38",
+                "layer_sha256": "deadbeef1111",
+                "anchor": {"label": "Sheet1", "table_index": 4},
+                "position": {"sheet": "Sheet1", "cell": "D38"},
+                "printed_value": "0.88",
+                "numeric_value": 0.88,
+            },
+            {
+                "source_locator": "Sheet 'Sheet1', cell D38",
+                "layer_sha256": "deadbeef2222",
+                "anchor": {"label": "Sheet1", "table_index": 5},
+                "position": {"sheet": "Sheet1", "cell": "D38"},
+                "printed_value": "0.88",
+                "numeric_value": 0.88,
+            },
+        ]
+        res = bench_stages._pair_paper_cells(
+            gold,
+            cands,
+            container_by_layer_sha={"deadbeef1111": "SuppS2.xlsx", "deadbeef2222": "SuppS4.xlsx"},
+        )
+        matched_map = {s["id"]: (c, kind, basis) for s, c, kind, basis in res["matches"]}
+        self.assertEqual(matched_map["g-r1"][0]["row_label"], "Model A")
+        self.assertEqual(matched_map["g-r1"][2], "position_matched")
+        self.assertEqual(matched_map["g-r2"][0]["row_label"], "Model B")
+        self.assertEqual(matched_map["g-r2"][2], "position_matched")
+        self.assertEqual(matched_map["g-uniq"][2], "unique_value")
+        self.assertEqual(matched_map["g-fig2hi"][0]["position"]["sheet"], "fig2hi")
+        self.assertEqual(matched_map["g-s1cell"][2], "position_matched")
+        self.assertEqual(matched_map["g-supps2"][0]["layer_sha256"], "deadbeef1111")
+        self.assertEqual(res["position_matched"], 5)
+        self.assertEqual(res["unique_value_matched"], 1)
+        self.assertEqual(res["ambiguous"], 2)
+        self.assertEqual(len(res["unparsed_locators"]), 1)
+        self.assertEqual(res["unparsed_locators"][0]["form"], "figure_or_panel")
+
+    def test_open_access_gating_and_dev_adjudication_export(self) -> None:
+        import run as bench_run
+
+        self.assertTrue(bench_stages._is_open_access_source({"visibility": "public", "archive_tier": "t0-public"}, {}))
+        self.assertTrue(bench_stages._is_open_access_source({"visibility": "public", "archive_tier": "t1-public-nc"}, {}))
+        self.assertFalse(bench_stages._is_open_access_source({"visibility": "public", "archive_tier": "t3-verbatim-nd-nc"}, {}))
+        self.assertFalse(bench_stages._is_open_access_source({"visibility": "restricted", "archive_tier": "t4-private"}, {}))
+        self.assertFalse(
+            bench_stages._is_open_access_source(
+                {"visibility": "public", "archive_tier": "t0-public"},
+                {"attributes": {"licence": "Publisher Copyright - All Rights Reserved"}},
+            )
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            papers = td_path / "papers.jsonl"
+            papers.write_text(
+                json.dumps({"source_id": "src-dev-oa", "split": "dev"}) + "\n"
+                + json.dumps({"source_id": "src-dev-nd", "split": "dev"}) + "\n"
+                + json.dumps({"source_id": "src-test", "split": "test"}) + "\n",
+                encoding="utf-8",
+            )
+            src_samples = td_path / "samples"
+            src_samples.mkdir()
+            (src_samples / "precision_cells.jsonl").write_text(
+                json.dumps({"source_id": "src-dev-oa", "split": "dev", "open_access": True, "table_text": "OA text"}) + "\n"
+                + json.dumps({"source_id": "src-dev-nd", "split": "dev", "open_access": False, "table_text": "ND secret text"}) + "\n"
+                + json.dumps({"source_id": "src-test", "split": "test", "open_access": True, "table_text": "Test leak"}) + "\n",
+                encoding="utf-8",
+            )
+            dest = td_path / "adj_out"
+            counts = bench_run.export_dev_adjudication_samples(src_samples, dest, papers_path=papers)
+            self.assertEqual(counts["precision_cells.jsonl"], 2)
+            out_rows = [json.loads(l) for l in (dest / "precision_cells.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+            self.assertEqual([r["source_id"] for r in out_rows], ["src-dev-oa", "src-dev-nd"])
+            self.assertEqual(out_rows[0]["table_text"], "OA text")
+            self.assertNotIn("table_text", out_rows[1])
+
+    def test_stage4_wrong_parent_classification_and_curation_drop(self) -> None:
+        import gold as bench_gold
+
+        records_by_id = {
+            "cfg-1": {"id": "cfg-1", "links": [{"relation": "uses_model", "target_id": "m-used"}]},
+        }
+        vf_parents = {"m-gold-var": {"m-gold-root"}, "m-gold-child": {"m-gold-var"}}
+        vf_children = {"m-gold-root": {"m-gold-var"}, "m-gold-var": {"m-gold-child"}}
+        case = {
+            "case_id": "cfg-1",
+            "gold_root_id": "m-gold-root",
+            "gold_parent_id": "m-gold-var",
+            "stripped_record": records_by_id["cfg-1"],
+        }
+        self.assertEqual(
+            bench_stages._classify_stage4_wrong_parent(case, "m-used", records_by_id, vf_parents, vf_children),
+            "uses_model_target",
+        )
+        self.assertEqual(
+            bench_stages._classify_stage4_wrong_parent(case, "m-gold-child", records_by_id, vf_parents, vf_children),
+            "variant_or_family_related",
+        )
+        self.assertEqual(
+            bench_stages._classify_stage4_wrong_parent(case, "m-unrelated", records_by_id, vf_parents, vf_children),
+            "wrong",
+        )
+
+        # build_stage4_gold explicitly drops curation_grounding rather than scoring duplicate configs.
+        g4 = bench_gold.build_stage4_gold(root=REPO_ROOT)
+        self.assertTrue(g4["curation_grounding_dropped"])
+        self.assertNotIn("curation_grounding", g4)
+        self.assertTrue(g4["curation_grounding_drop_reason"])
+        self.assertGreater(len(g4["pre554_configurations"]), 0)
+
+    def test_stage5_known_findings_classifications_and_isolation(self) -> None:
+        import gold as bench_gold
+
+        snap = bench_common.StoreSnapshot.load(REPO_ROOT)
+        kf_all = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="all")
+        kf_dev = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="dev")
+
+        # All 64 store evidence_concerns entries must be covered in the committed classification file.
+        ec_store_count = sum(
+            len((s.get("attributes") or {}).get("evidence_concerns") or [])
+            for s in snap.sources_by_id.values()
+        )
+        self.assertEqual(sum(kf_all["evidence_concerns_classification_counts"].values()), ec_store_count)
+        self.assertGreaterEqual(ec_store_count, 64)
+
+        # Discrepancy review targets + negative controls must come from distinct discrepancies.
+        neg_sids = {c["source_id"] for c in kf_all["negative_controls"]}
+        self.assertGreaterEqual(len(kf_all["negative_controls"]), 17)
+        # dev split must skip all test-paper targets and test-paper negative controls.
+        dev_target_sids = {c["source_id"] for c in kf_dev["targets"] if c.get("source_id")}
+        test_papers = {p["source_id"] for p in bench_common.load_selected_papers(bench_common.PAPERS_PATH, split="test")}
+        self.assertEqual(dev_target_sids & test_papers, set())
+        self.assertEqual({c["source_id"] for c in kf_dev["negative_controls"]} & test_papers, set())
+        self.assertGreater(len(kf_dev["skipped_test_findings"]), 0)
+        self.assertFalse(any(t["source_id"] in test_papers for t in kf_all["targets"]) is False)
+        self.assertGreater(len(neg_sids), 0)
+
+        # Study isolation test: stripping {sid} removes that paper's study and its companion,
+        # while keeping the other study referenced by a discrepancy claim in SQLite.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "iso_repo"
+            (root / "data/entities").mkdir(parents=True)
+            (root / "data/claims").mkdir(parents=True)
+            (root / "data/entities/sources.jsonl").write_text(
+                json.dumps({"id": "s-study-a", "kind": "source", "name": "A", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {}}) + "\n"
+                + json.dumps({"id": "s-study-b", "kind": "source", "name": "B", "status": "source_checked", "facets": {}, "source_ids": [], "links": [{"relation": "companion_of", "target_id": "s-study-a"}], "attributes": {}}) + "\n"
+                + json.dumps({"id": "s-study-c", "kind": "source", "name": "C (other study)", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {}}) + "\n",
+                encoding="utf-8",
+            )
+            (root / "data/entities/models.jsonl").write_text("", encoding="utf-8")
+            (root / "data/entities/results.jsonl").write_text(
+                json.dumps({"id": "res-a", "kind": "result", "name": "rA", "status": "source_checked", "facets": {}, "source_ids": ["s-study-a"], "links": [], "attributes": {"numeric_value": "0.8"}}) + "\n"
+                + json.dumps({"id": "res-b", "kind": "result", "name": "rB", "status": "source_checked", "facets": {}, "source_ids": ["s-study-b"], "links": [], "attributes": {"numeric_value": "0.75"}}) + "\n"
+                + json.dumps({"id": "res-c", "kind": "result", "name": "rC", "status": "source_checked", "facets": {}, "source_ids": ["s-study-c"], "links": [], "attributes": {"numeric_value": "0.6"}}) + "\n",
+                encoding="utf-8",
+            )
+            iso_snap = bench_common.StoreSnapshot.load(root)
+            base_db = bench_common.build_base_sqlite(root, Path(td) / "base.sqlite")
+            raw_bytes = b"<article>hello</article>"
+            sha = bench_common.sha256_bytes(raw_bytes)
+            _, work_db, removed = bench_stages.prepare_paper_workspace(
+                root=root,
+                base_db_path=base_db,
+                snapshot=iso_snap,
+                source_id="s-study-a",
+                archive_key=sha,
+                raw_bytes=raw_bytes,
+                obj_meta={"sha256": sha, "media_type": "application/xml"},
+                work_dir=Path(td) / "work_iso",
+                strip_sources={"s-study-a"},
+            )
+            self.assertIn("res-a", removed)
+            self.assertIn("res-b", removed)
+            self.assertNotIn("res-c", removed)
+            conn = sqlite3.connect(str(work_db))
+            rem_ids = {r[0] for r in conn.execute("SELECT id FROM record WHERE kind = 'result'").fetchall()}
+            conn.close()
+            self.assertEqual(rem_ids, {"res-c"})
+
+    def test_stage5_check_and_target_matching(self) -> None:
+        run_res = {
+            "qc_findings": [
+                {"severity": "high", "rule": "domain-bounds", "record_ids": ["res-other"], "summary": "wrong record"},
+                {"severity": "high", "rule": "grim-granularity", "record_ids": ["res-target"], "summary": "right check right record"},
+            ],
+            "disc_hits": [],
+            "ts_hits": [],
+        }
+        p_idx = {
+            "res-target": {"kind": "result", "pv": "0.51", "nv": 0.51, "links": ["ev-target"]},
+            "res-other": {"kind": "result", "pv": "0.10", "nv": 0.10, "links": []},
+        }
+        cands = bench_stages._collect_finding_candidates(run_res)
+        # Unrelated check on paper must not count for expected check ['domain-bounds'] targeting 'res-target'.
+        hits_wrong_rec = [
+            f for f in cands
+            if (f["check_keys"] & {"domain-bounds"}) and bench_stages._finding_hits_item_target(f, {"res-target"}, ["0.51"], p_idx)
+        ]
+        self.assertEqual(hits_wrong_rec, [])
+        # Expected check hitting the right record counts.
+        hits_right = [
+            f for f in cands
+            if (f["check_keys"] & {"grim-granularity"}) and bench_stages._finding_hits_item_target(f, {"res-target"}, [], p_idx)
+        ]
+        self.assertEqual(len(hits_right), 1)
+
+    def test_check_vacuous_missing_denominator_cache_and_not_measured(self) -> None:
+        from contextlib import redirect_stdout
+        import io
+        from unittest import mock
+
+        full_sc = {
+            "schema_version": "intake-benchmark-scorecard@1",
+            "set": "all",
+            "stages": ["1", "2", "3", "4", "5", "6"],
+            "paper_counts": {"total": 40, "dev": 20, "test": 20},
+            "scorecard_sha256": "full1",
+            "input_hashes": {"store_sha256": "store_v1", "code_sha256": "code_v1"},
+            "metrics": {
+                "stage1": {"overall": {"papers": 40, "table_share": 0.6, "candidate_share": 0.5, "cache_missing": 0}, "by_stratum": {}},
+                "stage2": {
+                    "gold_results_total": 100,
+                    "recall_position_matched": 0.2,
+                    "recall_unique_value": 0.1,
+                    "recall_exact_printed": 0.25,
+                    "recall_numeric_equivalent": 0.3,
+                    "without_top3_papers": {"gold_results_total": 50, "recall_headline": 0.2},
+                },
+                "stage3": {
+                    "dataset_linked_to_existing": {"linked": 1, "total": 10, "rate": 0.1},
+                    "fields": {
+                        "split": {"status": "not_measured", "reason": "not measured: the pipeline does not produce this field"},
+                        "dataset_or_subset": {"status": "not_measured", "reason": "not measured: the pipeline does not produce this field"},
+                        "metric": {"compared": 10, "both_missing": 0, "agreement_all": 0.8, "agreement_populated": 0.8},
+                    },
+                },
+                "stage4": {
+                    "implementations": {
+                        "decide_configuration": {"pre554_configurations": {"total": 20, "accuracy_among_decisions": 0.9, "abstention_rate": 0.1}},
+                        "verify_name_rule": {
+                            "default": {"strict": False, "pre554_configurations": {"total": 20, "pass_rate": 0.7}},
+                            "strict": {"strict": True, "pre554_configurations": {"total": 20, "pass_rate": 0.6}},
+                        },
+                    },
+                    "wrong_parent_total": 2,
+                },
+                "stage5": {
+                    "known_findings_overall_non_massspecgym": {"evaluated": 5, "recall": 0.4, "cache_missing": 0},
+                    "negative_controls_discrepancy_reviews": {"evaluated": 4, "recall": 0.0, "cache_missing": 0},
+                    "seeded_faults": {"eligible_papers": 0, "total_injected": 0, "overall_status": "not measured: 0 eligible clean papers kept promoted cells"},
+                    "unmodified_test_flags": {"clean_eligible_papers_count": 0, "total_flags": 0},
+                },
+                "stage6": {
+                    "status": "measured",
+                    "papers_checked": 40,
+                    "hashes_equal_rate": 1.0,
+                    "by_step": {
+                        "extraction": {"status": "measured", "papers_with_output": 20, "hashes_equal_rate": 1.0},
+                        "promotion": {"status": "not_measured", "papers_with_output": 0, "hashes_equal_rate": None, "reason": "not measured: 0 papers produced promotion output"},
+                    },
+                    "paper_hashes": {"p1": {"tool_agnostic_sha256": "a1", "pipeline_output_sha256": "p1"}},
+                },
+            },
+        }
+        baseline = bench_check.build_baseline_document(full_sc)
+        tracked_keys = {t["key"]: t for t in bench_check.extract_tracked_metrics(full_sc)}
+        self.assertNotIn("stage3.fields.split.agreement_all", tracked_keys)
+        self.assertNotIn("stage3.fields.dataset_or_subset.agreement_all", tracked_keys)
+        self.assertIn("stage3.dataset_linked_to_existing.rate", tracked_keys)
+        self.assertEqual(tracked_keys["stage5.seeded_faults.overall_detection_rate"]["status"], "not_measured")
+        self.assertEqual(tracked_keys["stage6.by_step.promotion.hashes_equal_rate"]["status"], "not_measured")
+
+        # 1. All stage metrics removed must fail (vacuous reviewer bug).
+        empty_run = {"schema_version": "intake-benchmark-scorecard@1", "set": "all", "stages": [], "metrics": {}}
+        v_empty = bench_check.compare_against_baseline(empty_run, baseline)
+        self.assertFalse(v_empty["passed"])
+        self.assertEqual(len(v_empty["structural_failures"]), 6)
+        self.assertGreater(len(v_empty["missing_metrics"]), 0)
+
+        # 2. Removing one baseline metric inside a present stage must fail.
+        drop_one = json.loads(json.dumps(full_sc))
+        del drop_one["metrics"]["stage2"]["recall_position_matched"]
+        v_drop = bench_check.compare_against_baseline(drop_one, baseline)
+        self.assertFalse(v_drop["passed"])
+        self.assertEqual([m["key"] for m in v_drop["missing_metrics"]], ["stage2.recall_position_matched"])
+
+        # 3. Failed stage must fail even if stage key exists.
+        failed_st = json.loads(json.dumps(full_sc))
+        failed_st["failed_stages"] = ["stage3"]
+        v_fail = bench_check.compare_against_baseline(failed_st, baseline)
+        self.assertFalse(v_fail["passed"])
+        self.assertEqual(v_fail["structural_failures"][0]["type"], "failed_stage")
+
+        # 4. cache_missing > 0 (e.g. missing archive credentials) must fail and refuse --write-baseline.
+        miss_sc = json.loads(json.dumps(full_sc))
+        miss_sc["metrics"]["stage1"]["overall"]["cache_missing"] = 5
+        v_miss = bench_check.compare_against_baseline(miss_sc, baseline)
+        self.assertFalse(v_miss["passed"])
+        self.assertEqual(v_miss["structural_failures"][0]["type"], "cache_missing")
+
+        with tempfile.TemporaryDirectory() as td:
+            sc_p = Path(td) / "miss_sc.json"
+            base_p = Path(td) / "base.json"
+            sc_p.write_text(json.dumps(miss_sc), encoding="utf-8")
+            with mock.patch.object(sys, "argv", ["check.py", "--scorecard", str(sc_p), "--baseline", str(base_p), "--write-baseline"]):
+                self.assertEqual(bench_check.main(), 2)
+            self.assertFalse(base_p.exists())
+
+        # 5. Denominator mismatch must fail.
+        bad_denom = json.loads(json.dumps(full_sc))
+        bad_denom["metrics"]["stage2"]["gold_results_total"] = 80
+        v_denom = bench_check.compare_against_baseline(bad_denom, baseline)
+        self.assertFalse(v_denom["passed"])
+        self.assertEqual(v_denom["denominator_mismatches"][0]["key"], "stage2.recall_position_matched")
+
+        # 6. Transition from not_measured to measured passes and reports change; measured to not_measured fails.
+        became_meas = json.loads(json.dumps(full_sc))
+        became_meas["metrics"]["stage6"]["by_step"]["promotion"] = {"status": "measured", "papers_with_output": 3, "hashes_equal_rate": 1.0}
+        v_bm = bench_check.compare_against_baseline(became_meas, baseline)
+        self.assertTrue(v_bm["passed"])
+        self.assertTrue(any(c.get("status") == "became_measured" for c in v_bm["changes"]))
+
+        became_nm = json.loads(json.dumps(full_sc))
+        became_nm["metrics"]["stage2"]["without_top3_papers"] = {"gold_results_total": 0, "recall_headline": None}
+        v_bnm = bench_check.compare_against_baseline(became_nm, baseline)
+        self.assertFalse(v_bnm["passed"])
+
+        # 7. Store hash change explains that the gold moved.
+        moved_gold = json.loads(json.dumps(full_sc))
+        moved_gold["input_hashes"]["store_sha256"] = "store_v2"
+        with tempfile.TemporaryDirectory() as td:
+            sc_p = Path(td) / "moved.json"
+            base_p = Path(td) / "base.json"
+            sc_p.write_text(json.dumps(moved_gold), encoding="utf-8")
+            base_p.write_text(json.dumps(baseline), encoding="utf-8")
+            buf = io.StringIO()
+            with mock.patch.object(sys, "argv", ["check.py", "--scorecard", str(sc_p), "--baseline", str(base_p)]):
+                with redirect_stdout(buf):
+                    rc = bench_check.main()
+            self.assertEqual(rc, 0)
+            self.assertIn("gold moved", buf.getvalue())
+
+        # 8. Vacuous baseline with zero tracked metrics is rejected cleanly.
+        empty_base = bench_check.build_baseline_document({
+            "schema_version": "intake-benchmark-scorecard@1",
+            "set": "all",
+            "stages": [],
+            "paper_counts": {},
+            "scorecard_sha256": "vac",
+            "metrics": {},
+        })
+        v_vac = bench_check.compare_against_baseline(empty_run, empty_base)
+        self.assertFalse(v_vac["passed"])
+        self.assertEqual(v_vac["structural_failures"][0]["type"], "empty_baseline_metrics")
 
 
 if __name__ == "__main__":

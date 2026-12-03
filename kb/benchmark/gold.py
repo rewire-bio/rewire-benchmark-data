@@ -113,7 +113,13 @@ def build_stage4_gold(
     root: Path = REPO_ROOT,
     snapshot: StoreSnapshot | None = None,
 ) -> dict[str, Any]:
-    """Build non-circular grounding gold from git e8832746^ configurations and kb/curation/grounding.jsonl."""
+    """Build non-circular grounding gold from git e8832746^ configurations.
+
+    curation_grounding is intentionally dropped because all 120 configurations in
+    kb/curation/grounding.jsonl already appear in pre554_configurations (reweighted
+    to 465 observations) and system_key encodes sub-entity variant slugs rather than
+    canonical root IDs.
+    """
     snap = snapshot or StoreSnapshot.load(root)
 
     # 1. Pre-PR-554 configurations from git show e8832746^:data/entities/configurations.jsonl
@@ -169,69 +175,15 @@ def build_stage4_gold(
             "dataset": "pre554_configurations",
         })
 
-    # 2. kb/curation/grounding.jsonl
-    curation_path = root / "kb/curation/grounding.jsonl"
-    curation_rows = [json.loads(l) for l in curation_path.read_text(encoding="utf-8").splitlines() if l.strip()]
-    curation_cases: list[dict[str, Any]] = []
-    curation_exclusions: dict[str, int] = collections.Counter()
-    curation_exclusions["total_rows"] = len(curation_rows)
-
-    for row in curation_rows:
-        obs_id = row["observation_id"]
-        res = snap.results_by_id.get(obs_id)
-        if not res:
-            curation_exclusions["missing_observation"] += 1
-            continue
-        ev_id = next((l["target_id"] for l in (res.get("links") or []) if l.get("relation") == "evaluation"), None)
-        ev = snap.evals_by_id.get(ev_id) if ev_id else None
-        sys_id = next((l["target_id"] for l in ((ev or {}).get("links") or []) if l.get("relation") == "system"), None)
-        if not sys_id:
-            curation_exclusions["missing_system_link"] += 1
-            continue
-        sys_rec = snap.systems_by_id.get(sys_id)
-        if not sys_rec:
-            curation_exclusions["missing_system_record"] += 1
-            continue
-        if sys_rec.get("kind") in CATALOGUE_ROOT_KINDS:
-            curation_exclusions["system_is_already_root"] += 1
-            continue
-        pre_rec = pre_configs.get(sys_id) or sys_rec
-        if (pre_rec.get("attributes") or {}).get("promoted_by"):
-            curation_exclusions["promoted_by_rule_excluded"] += 1
-            continue
-        direct_parent_id = next(
-            (l["target_id"] for l in (pre_rec.get("links") or []) if l.get("relation") in DIRECT_PARENT_RELS),
-            None,
-        )
-        if not direct_parent_id:
-            curation_exclusions["no_parent_link"] += 1
-            continue
-        root_id = _trace_active_root(direct_parent_id, merged_for_trace)
-        if not root_id:
-            curation_exclusions["no_active_root_on_main"] += 1
-            continue
-        attrs = sys_rec.get("attributes") or {}
-        reported_name = attrs.get("reported_name") or attrs.get("reported_configuration") or sys_rec.get("name") or ""
-        curation_cases.append({
-            "case_id": f"{obs_id}::{sys_id}",
-            "observation_id": obs_id,
-            "config_id": sys_id,
-            "system_key": row.get("system_key"),
-            "system_label": row.get("system_label"),
-            "gold_parent_id": direct_parent_id,
-            "gold_root_id": root_id,
-            "gold_root_name": snap.records_by_id[root_id].get("name") or root_id,
-            "reported_name": reported_name,
-            "source_ids": list(sys_rec.get("source_ids") or []),
-            "stripped_record": _strip_parent_links(sys_rec),
-            "dataset": "curation_grounding_jsonl",
-        })
-
     return {
         "pre554_configurations": e883_cases,
         "pre554_exclusions": dict(exclusions),
-        "curation_grounding": curation_cases,
-        "curation_exclusions": dict(curation_exclusions),
+        "curation_grounding_dropped": True,
+        "curation_grounding_drop_reason": (
+            "All 120 unique configurations in kb/curation/grounding.jsonl are already covered in "
+            "pre554_configurations (merely observation-weighted to 465 rows), and system_key encodes "
+            "sub-entity checkpoint/variant slugs rather than canonical root IDs."
+        ),
     }
 
 
@@ -289,10 +241,18 @@ def _pick_primary_source_for_claim(
 def build_stage5_known_findings(
     root: Path = REPO_ROOT,
     snapshot: StoreSnapshot | None = None,
+    *,
+    split: str = "all",
 ) -> dict[str, Any]:
-    """Catalog all known findings and MassSpecGym design papers for Stage 5."""
+    """Catalog Stage 5 real-error targets, negative controls, and MassSpecGym design papers.
+
+    Loads curated targets and 64 classified evidence concerns from
+    kb/benchmark/known_findings.jsonl and kb/benchmark/evidence_concerns_classification.jsonl
+    when present for this snapshot, and respects split=('dev'|'test'|'all') so test-paper
+    known findings do not run on dev PR checks.
+    """
     snap = snapshot or StoreSnapshot.load(root)
-    by_sha, objs_by_source = load_archive_index(root)
+    _by_sha, objs_by_source = load_archive_index(root)
     norms_by_sha: dict[str, list[str]] = collections.defaultdict(list)
     reg_path = root / "data/omics/layers/registry.jsonl"
     if reg_path.exists():
@@ -303,7 +263,16 @@ def build_stage5_known_findings(
                 if deriv:
                     norms_by_sha[row["derived_from"]].append(deriv[0])
 
-    # 1. discrepancy_review claims (all claims + deduplicated latest per discrepancy_id)
+    # Load papers.jsonl split map if available so any new/synthetic source also knows its split.
+    paper_split: dict[str, str] = {}
+    papers_path = root / "kb/benchmark/papers.jsonl"
+    if papers_path.is_file():
+        for line in papers_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                p = json.loads(line)
+                paper_split[p["source_id"]] = p.get("split") or "external"
+
+    # Summarize all discrepancy_review claims in the snapshot
     dr_claims: list[dict[str, Any]] = []
     outcome_counts: collections.Counter[str] = collections.Counter()
     by_discrepancy: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
@@ -328,100 +297,142 @@ def build_stage5_known_findings(
         })
         by_discrepancy[did].append(claim)
 
-    latest_dr_cases: list[dict[str, Any]] = []
     latest_outcome_counts: collections.Counter[str] = collections.Counter()
     for did, group in sorted(by_discrepancy.items()):
         active = [c for c in group if c.get("status") not in ("superseded", "excluded")] or group
         chosen = sorted(active, key=lambda c: c["id"])[-1]
-        attrs = chosen.get("attributes") or {}
-        outcome = str(attrs.get("value") or "unknown")
-        latest_outcome_counts[outcome] += 1
-        src_ids = list(chosen.get("source_ids") or [])
-        prim_sid, obj = _pick_primary_source_for_claim(src_ids, snap, objs_by_source, norms_by_sha)
-        latest_dr_cases.append({
-            "finding_id": f"discrepancy_review:{did}",
-            "category": "discrepancy_review",
-            "discrepancy_id": did,
-            "claim_id": chosen["id"],
-            "outcome": outcome,
-            "source_id": prim_sid,
-            "all_source_ids": src_ids,
-            "archive_key": obj["sha256"] if obj else None,
-            "norms": norms_by_sha.get(obj["sha256"], []) if obj else [],
-            "is_massspecgym": any(is_massspecgym_source(s) for s in src_ids),
-        })
+        outcome_counts_val = str((chosen.get("attributes") or {}).get("value") or "unknown")
+        latest_outcome_counts[outcome_counts_val] += 1
 
-    # 2. AlphaGenome off-by-one (Alavi 2026)
-    alavi_cases: list[dict[str, Any]] = []
-    for sid, label in ALAVI_SOURCES:
-        obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha)
-        alavi_cases.append({
-            "finding_id": f"alphagenome_off_by_one:{sid}",
-            "category": "alphagenome_off_by_one",
-            "label": label,
-            "source_id": sid,
-            "all_source_ids": [sid],
-            "archive_key": obj["sha256"] if obj else None,
-            "norms": norms_by_sha.get(obj["sha256"], []) if obj else [],
-            "is_massspecgym": False,
-        })
+    ec_cls_path = root / "kb/benchmark/evidence_concerns_classification.jsonl"
+    ec_cls_counts: collections.Counter[str] = collections.Counter()
+    ec_cls_rows: list[dict[str, Any]] = []
+    if ec_cls_path.is_file():
+        for line in ec_cls_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                ec_cls_rows.append(row)
+                ec_cls_counts[row["category"]] += 1
 
-    # 3. Bergquist 2025 copy of Pejaver 2022
-    bergquist_cases: list[dict[str, Any]] = []
-    for sid, label in BERGQUIST_SOURCES:
-        obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha, prefer_html_grid=True)
-        bergquist_cases.append({
-            "finding_id": f"bergquist_copy_pejaver:{sid}",
-            "category": "bergquist_copy_of_pejaver",
-            "label": label,
-            "source_id": sid,
-            "all_source_ids": [sid],
-            "archive_key": obj["sha256"] if obj else None,
-            "norms": norms_by_sha.get(obj["sha256"], []) if obj else [],
-            "is_massspecgym": False,
-        })
+    kf_path = root / "kb/benchmark/known_findings.jsonl"
+    loaded_rows: list[dict[str, Any]] = []
+    if kf_path.is_file():
+        for line in kf_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                if row.get("source_id") in snap.sources_by_id:
+                    loaded_rows.append(row)
 
-    # 4. evidence_concerns on sources
-    concern_cases: list[dict[str, Any]] = []
-    for sid, src in sorted(snap.sources_by_id.items()):
-        concerns = (src.get("attributes") or {}).get("evidence_concerns")
-        if not concerns:
-            continue
-        obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha)
-        concern_cases.append({
-            "finding_id": f"evidence_concerns:{sid}",
-            "category": "evidence_concerns",
-            "source_id": sid,
-            "all_source_ids": [sid],
-            "archive_key": obj["sha256"] if obj else None,
-            "norms": norms_by_sha.get(obj["sha256"], []) if obj else [],
-            "concern_count": len(concerns) if isinstance(concerns, list) else 1,
-            "is_massspecgym": is_massspecgym_source(sid),
-        })
+    # Build from committed file if it matches the snapshot; otherwise derive dynamically for mock repos.
+    target_findings: list[dict[str, Any]] = []
+    negative_controls: list[dict[str, Any]] = []
+    skipped_test_findings: list[dict[str, Any]] = []
 
-    # 5. MassSpecGym design set (reported in its own row, never in recall denominator)
+    def _keep_for_split(item_split: str) -> bool:
+        if split == "all":
+            return True
+        if split == "dev":
+            return item_split != "test"
+        if split == "test":
+            return item_split == "test"
+        return True
+
+    if loaded_rows:
+        for row in loaded_rows:
+            sid = row.get("source_id")
+            item_split = row.get("split") or paper_split.get(sid or "", "external")
+            obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha, prefer_html_grid=("bergquist" in (sid or ""))) if sid else None
+            hydrated = {
+                **row,
+                "category": row["bucket"],
+                "split": item_split,
+                "archive_key": row.get("archive_key") or (obj["sha256"] if obj else None),
+                "norms": row.get("norms") or (norms_by_sha.get(obj["sha256"], []) if obj else []),
+            }
+            if not _keep_for_split(item_split):
+                skipped_test_findings.append({
+                    "finding_id": hydrated["finding_id"],
+                    "bucket": hydrated["bucket"],
+                    "polarity": hydrated["polarity"],
+                    "source_id": sid,
+                    "split": item_split,
+                })
+                continue
+            if hydrated["polarity"] == "target":
+                target_findings.append(hydrated)
+            else:
+                negative_controls.append(hydrated)
+    else:
+        # Synthetic/mock repo fallback: build directly from snapshot claims/sources.
+        for did, group in sorted(by_discrepancy.items()):
+            active = [c for c in group if c.get("status") not in ("superseded", "excluded")] or group
+            chosen = sorted(active, key=lambda c: c["id"])[-1]
+            outcome = str((chosen.get("attributes") or {}).get("value") or "unknown")
+            src_ids = list(chosen.get("source_ids") or [])
+            prim_sid, obj = _pick_primary_source_for_claim(src_ids, snap, objs_by_source, norms_by_sha)
+            item_split = paper_split.get(prim_sid or "", "external")
+            if not _keep_for_split(item_split):
+                continue
+            entry = {
+                "finding_id": f"discrepancy_review:{did}",
+                "dedup_group": f"discrepancy:{did}",
+                "bucket": "discrepancy_review_error" if outcome in ("confirmed-error", "awaiting-correction") else "discrepancy_review_negative_control",
+                "category": "discrepancy_review_error" if outcome in ("confirmed-error", "awaiting-correction") else "discrepancy_review_negative_control",
+                "polarity": "target" if outcome in ("confirmed-error", "awaiting-correction") else "negative_control",
+                "discrepancy_id": did,
+                "discrepancy_outcome": outcome,
+                "claim_id": chosen["id"],
+                "source_id": prim_sid,
+                "all_source_ids": src_ids,
+                "archive_key": obj["sha256"] if obj else None,
+                "norms": norms_by_sha.get(obj["sha256"], []) if obj else [],
+                "split": item_split,
+                "is_massspecgym": any(is_massspecgym_source(s) for s in src_ids),
+                "expected_checks": ["discrepancies:ordering-reversal", "discrepancies:two-study-conflict", "discrepancies:gap-outlier", "cross-study-ordering-conflict", "cross-study-value-drift"],
+                "target_record_ids": sorted(l["target_id"] for l in (chosen.get("links") or []) if l.get("relation") == "subject"),
+                "target_values": [],
+            }
+            if entry["polarity"] == "target":
+                target_findings.append(entry)
+            elif outcome in ("explained", "false-positive"):
+                negative_controls.append(entry)
+
+    # MassSpecGym design set (separate informational row, never in real-error recall denominator)
     msg_cases: list[dict[str, Any]] = []
     for sid in MASSSPECGYM_DESIGN_SOURCES:
         if sid not in snap.sources_by_id:
+            continue
+        item_split = paper_split.get(sid, "external")
+        if not _keep_for_split(item_split):
             continue
         obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha, prefer_html_grid=True)
         msg_cases.append({
             "finding_id": f"massspecgym_design:{sid}",
             "category": "massspecgym_design_set",
+            "bucket": "massspecgym_design_set",
             "source_id": sid,
             "all_source_ids": [sid],
             "archive_key": obj["sha256"] if obj else None,
             "norms": norms_by_sha.get(obj["sha256"], []) if obj else [],
+            "split": item_split,
             "is_massspecgym": True,
         })
 
+    # Also group targets by bucket for per-bucket summary reporting
+    by_bucket: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+    for it in target_findings:
+        by_bucket[it["bucket"]].append(it)
+
     return {
+        "split": split,
+        "targets": target_findings,
+        "negative_controls": negative_controls,
+        "skipped_test_findings": skipped_test_findings,
+        "targets_by_bucket": dict(by_bucket),
         "discrepancy_review_claims": dr_claims,
         "discrepancy_review_outcome_counts": dict(outcome_counts),
         "discrepancy_review_latest_outcome_counts": dict(latest_outcome_counts),
-        "discrepancy_review_cases": latest_dr_cases,
-        "alphagenome_off_by_one": alavi_cases,
-        "bergquist_copy_of_pejaver": bergquist_cases,
-        "evidence_concerns": concern_cases,
+        "evidence_concerns_classification_counts": dict(ec_cls_counts),
+        "evidence_concerns_classifications": ec_cls_rows,
         "massspecgym_design_set": msg_cases,
     }
