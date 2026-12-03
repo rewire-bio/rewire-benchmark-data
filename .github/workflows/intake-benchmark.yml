@@ -1,0 +1,101 @@
+name: Intake benchmark
+
+on:
+  pull_request:
+    paths:
+      - "kb/**"
+      - "inbox/**"
+      - "docs/intake-benchmark.md"
+      - ".github/workflows/intake-benchmark.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "kb/**"
+      - "inbox/**"
+      - "docs/intake-benchmark.md"
+      - ".github/workflows/intake-benchmark.yml"
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  intake-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install system PDF tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run benchmark unit tests
+        run: python3 -m unittest kb/tests/test_benchmark.py
+
+      - name: List needed archive sources
+        run: |
+          python3 kb/benchmark/run.py --set all --list-sources /tmp/intake-bench-sources.txt
+
+      - name: Pull public GitHub Release archive objects
+        run: |
+          npx tsx scripts/archive/cli.ts pull --from release --sources-from /tmp/intake-bench-sources.txt --quiet
+
+      - name: Pull R2 archive objects when credentials are configured
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          if [ -n "${R2_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_BUCKET:-}" ]; then
+            npx tsx scripts/archive/cli.ts pull --from r2 --sources-from /tmp/intake-bench-sources.txt --quiet
+          else
+            echo "R2 secrets not set; skipping R2 archive pull."
+          fi
+
+      - name: Run paper intake benchmark (dev + test)
+        run: |
+          python3 kb/benchmark/run.py --set all --out /tmp/intake-benchmark-out
+
+      - name: Print scorecard summary
+        run: |
+          cat /tmp/intake-benchmark-out/scorecard.md
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat /tmp/intake-benchmark-out/scorecard.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload scorecard and adjudication samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intake-benchmark-scorecard
+          path: /tmp/intake-benchmark-out/
+
+      - name: Check against committed baseline
+        run: |
+          if grep -q '"placeholder": true' kb/benchmark/baseline.json; then
+            echo "Baseline is currently a placeholder before initial CI measurement."
+          else
+            python3 kb/benchmark/check.py --scorecard /tmp/intake-benchmark-out/scorecard.json --baseline kb/benchmark/baseline.json
+          fi

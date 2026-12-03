@@ -1,0 +1,12 @@
+{
+  "schema_version": "intake-benchmark-baseline@1",
+  "placeholder": true,
+  "tolerances": {
+    "rate_higher": {"direction": "higher", "tolerance": 0.01},
+    "rate_lower": {"direction": "lower", "tolerance": 0.01},
+    "repeatability": {"direction": "higher", "tolerance": 0.0},
+    "count_lower_strict": {"direction": "lower", "tolerance": 1},
+    "count_lower_flags": {"direction": "lower", "tolerance": 2}
+  },
+  "sets": {}
+}
