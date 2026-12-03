@@ -1,17 +1,47 @@
 {
   "input_hashes": {
-    "code_sha256": "5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad",
+    "code_sha256": "7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58",
     "store_sha256": "c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838"
   },
   "schema_version": "intake-benchmark-baseline@1",
   "sets": {
     "all": {
       "input_hashes": {
-        "code_sha256": "5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad",
+        "code_sha256": "7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58",
         "store_sha256": "c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838"
       },
       "metrics": {
         "stage1": {
+          "by_split": {
+            "dev": {
+              "cache_missing": 0,
+              "candidate_share": 0.6,
+              "evaluated": 20,
+              "papers": 20,
+              "table_share": 0.6,
+              "with_numeric_candidate": 12,
+              "with_table": 12,
+              "zero_yield_reasons": {
+                "fetch_refused": 1,
+                "layer_present_but_no_grid": 2,
+                "no_machine_readable_layer": 5
+              }
+            },
+            "test": {
+              "cache_missing": 0,
+              "candidate_share": 0.4,
+              "evaluated": 20,
+              "papers": 20,
+              "table_share": 0.45,
+              "with_numeric_candidate": 8,
+              "with_table": 9,
+              "zero_yield_reasons": {
+                "fetch_refused": 2,
+                "layer_present_but_no_grid": 6,
+                "no_machine_readable_layer": 4
+              }
+            }
+          },
           "by_stratum": {
             "html": {
               "cache_missing": 0,
@@ -249,194 +279,42 @@
               "stratum": "spreadsheet_or_csv",
               "tables": 0,
               "zero_yield_reason": "no_machine_readable_layer"
-            },
-            {
-              "candidates": 0,
-              "source_id": "structural-20261009-source-smorodina2026",
-              "split": "test",
-              "stratum": "html",
-              "tables": 0,
-              "zero_yield_reason": "layer_present_but_no_grid"
-            },
-            {
-              "candidates": 0,
-              "source_id": "uc-binder-20261022-source-adaptyv-preprint",
-              "split": "test",
-              "stratum": "html",
-              "tables": 0,
-              "zero_yield_reason": "layer_present_but_no_grid"
-            },
-            {
-              "candidates": 1002,
-              "source_id": "expansion-p3-pfmbench",
-              "split": "test",
-              "stratum": "html",
-              "tables": 9,
-              "zero_yield_reason": null
-            },
-            {
-              "candidates": 336,
-              "source_id": "lit-otheromics-20261011-pepspecbench-source-yang2026",
-              "split": "test",
-              "stratum": "html",
-              "tables": 26,
-              "zero_yield_reason": null
-            },
-            {
-              "candidates": 0,
-              "source_id": "uc-clinical-20260930-source-enigma",
-              "split": "test",
-              "stratum": "html_403",
-              "tables": 0,
-              "zero_yield_reason": "fetch_refused"
-            },
-            {
-              "candidates": 0,
-              "source_id": "vep-uc-20261014-source-bergquist2025",
-              "split": "test",
-              "stratum": "html_403",
-              "tables": 0,
-              "zero_yield_reason": "fetch_refused"
-            },
-            {
-              "candidates": 0,
-              "source_id": "ctdnalit-20261011-fragmentia2026-source-article",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tables": 1,
-              "zero_yield_reason": "layer_present_but_no_grid"
-            },
-            {
-              "candidates": 36,
-              "source_id": "dna-pathogen-20261012-bertax-source-pdf",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tables": 1,
-              "zero_yield_reason": null
-            },
-            {
-              "candidates": 128,
-              "source_id": "lit-rna-20261011-rna3d-source-ludaic2026",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tables": 5,
-              "zero_yield_reason": null
-            },
-            {
-              "candidates": 0,
-              "source_id": "model-execution-20261009-source-samarakoon2025",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tables": 0,
-              "zero_yield_reason": "layer_present_but_no_grid"
-            },
-            {
-              "candidates": 0,
-              "source_id": "reanalysis-kaschta-20261010-source-kaschta2026",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tables": 0,
-              "zero_yield_reason": "layer_present_but_no_grid"
-            },
-            {
-              "candidates": 0,
-              "source_id": "lit-agents-20261013-biomlbench-source-miller2025-v3",
-              "split": "test",
-              "stratum": "pdf_only",
-              "tables": 0,
-              "zero_yield_reason": "no_machine_readable_layer"
-            },
-            {
-              "candidates": 0,
-              "source_id": "lit-interactions-20261011-leakctl-source-wang2026",
-              "split": "test",
-              "stratum": "pdf_only",
-              "tables": 0,
-              "zero_yield_reason": "no_machine_readable_layer"
-            },
-            {
-              "candidates": 0,
-              "source_id": "rna-fusion-20261009-source-tamura2026",
-              "split": "test",
-              "stratum": "pdf_only",
-              "tables": 0,
-              "zero_yield_reason": "no_machine_readable_layer"
-            },
-            {
-              "candidates": 0,
-              "source_id": "uc-clinical-20260930-source-talos",
-              "split": "test",
-              "stratum": "pdf_only",
-              "tables": 0,
-              "zero_yield_reason": "no_machine_readable_layer"
-            },
-            {
-              "candidates": 0,
-              "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tables": 0,
-              "zero_yield_reason": "layer_present_but_no_grid"
-            },
-            {
-              "candidates": 4887,
-              "source_id": "amp-source-dragen-supplementary-tables",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tables": 17,
-              "zero_yield_reason": null
-            },
-            {
-              "candidates": 34755,
-              "source_id": "perturbation-ahlmann-20261011-source-data-ed-fig8",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tables": 2,
-              "zero_yield_reason": null
-            },
-            {
-              "candidates": 20,
-              "source_id": "uc20260930-source-framepool-s1",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tables": 1,
-              "zero_yield_reason": null
-            },
-            {
-              "candidates": 7273,
-              "source_id": "model-coverage-glycangt-table-s4-20260923-source",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tables": 9,
-              "zero_yield_reason": null
             }
           ]
         },
         "stage2": {
-          "ambiguous": 12,
+          "ambiguous": 0,
           "by_split": {
             "dev": {
-              "ambiguous": 12,
+              "ambiguous": 0,
               "gold_results": 7121,
               "matched_equiv": 328,
-              "matched_exact": 1760,
-              "position_matched": 1842,
-              "unique_value_matched": 246
+              "matched_exact": 1764,
+              "pipeline_candidates": 56159,
+              "position_matched": 1846,
+              "same_row_value_col_differs": 32,
+              "unique_value_matched": 246,
+              "unparsed_gold_locators": 16,
+              "value_found_row_lost": 54
             },
             "test": {
               "ambiguous": 0,
               "gold_results": 1980,
               "matched_equiv": 20,
               "matched_exact": 262,
+              "pipeline_candidates": 48437,
               "position_matched": 282,
-              "unique_value_matched": 0
+              "same_row_value_col_differs": 0,
+              "unique_value_matched": 0,
+              "unparsed_gold_locators": 242,
+              "value_found_row_lost": 0
             }
           },
           "excluded_promoted_by_results": 0,
           "gold_results_total": 9101,
-          "matched_exact_printed": 2022,
+          "matched_exact_printed": 2026,
           "matched_numeric_equivalent": 348,
-          "matched_total": 2370,
+          "matched_total": 2374,
           "per_paper": [
             {
               "ambiguous": 0,
@@ -449,11 +327,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "lit-cells-networks-20261011-perturbench-v4-source-wu2025",
               "split": "dev",
               "stratum": "html",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -466,11 +346,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "uc-clinical-20260930-source-oncovi",
               "split": "dev",
               "stratum": "html",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 4
+              "unparsed_gold_locators": 4,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -483,11 +365,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "ucc-docking-cluspro-bm5-2020-source",
               "split": "dev",
               "stratum": "html_403",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -500,11 +384,13 @@
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 0.9881,
               "recall_unique_value": 0.0119,
+              "same_row_value_col_differs": 0,
               "source_id": "2ome-lm-2025",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 1,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -517,11 +403,13 @@
               "recall_numeric_equiv": 0.4444,
               "recall_position_matched": 0.4222,
               "recall_unique_value": 0.0222,
+              "same_row_value_col_differs": 22,
               "source_id": "clape-smb-2024",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 1,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -534,14 +422,16 @@
               "recall_numeric_equiv": 0.5,
               "recall_position_matched": 0.5,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "dna-pathogen-20261012-metagenn-source",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 12
+              "unparsed_gold_locators": 12,
+              "value_found_row_lost": 0
             },
             {
-              "ambiguous": 12,
+              "ambiguous": 0,
               "gold_results": 308,
               "matched_exact_printed": 244,
               "matched_total": 244,
@@ -551,11 +441,13 @@
               "recall_numeric_equiv": 0.7922,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.7922,
+              "same_row_value_col_differs": 10,
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 244,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 54
             },
             {
               "ambiguous": 0,
@@ -568,11 +460,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "somatic-20261009-source-guille2025",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -585,11 +479,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "ctdnalit-20261011-helzer2025-source-article",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -602,11 +498,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "model-execution-20261009-source-franzoso2025",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -619,11 +517,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "gfm2-20261011-you2026-source",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -636,11 +536,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "model-execution-20261009-source-oconnell2023",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -653,11 +555,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "perturbation-response-20261009-source-csendes2025-supp",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -670,28 +574,32 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
               "gold_results": 473,
-              "matched_exact_printed": 469,
-              "matched_total": 469,
+              "matched_exact_printed": 473,
+              "matched_total": 473,
               "pipeline_candidates": 18603,
-              "position_matched": 469,
-              "recall_exact": 0.9915,
-              "recall_numeric_equiv": 0.9915,
-              "recall_position_matched": 0.9915,
+              "position_matched": 473,
+              "recall_exact": 1.0,
+              "recall_numeric_equiv": 1.0,
+              "recall_position_matched": 1.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -704,11 +612,13 @@
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 1.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -721,11 +631,13 @@
               "recall_numeric_equiv": 0.5,
               "recall_position_matched": 0.5,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "model-coverage-rhofold-2024-fig2-source",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -738,11 +650,13 @@
               "recall_numeric_equiv": 0.9933,
               "recall_position_matched": 0.9933,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "rna-pathogen-20261009-source-devries2021-supp",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -755,11 +669,13 @@
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 1.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "source-alphagenome-nature2026-tables",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -772,362 +688,25 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "somatic-hg008-20261011-source-hasan2026-zenodo",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 23,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "structural-20261009-source-smorodina2026",
-              "split": "test",
-              "stratum": "html",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 23
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 18,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "uc-binder-20261022-source-adaptyv-preprint",
-              "split": "test",
-              "stratum": "html",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 18
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 141,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 1002,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "expansion-p3-pfmbench",
-              "split": "test",
-              "stratum": "html",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 168,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 336,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "lit-otheromics-20261011-pepspecbench-source-yang2026",
-              "split": "test",
-              "stratum": "html",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 39,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "uc-clinical-20260930-source-enigma",
-              "split": "test",
-              "stratum": "html_403",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 9
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 63,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "vep-uc-20261014-source-bergquist2025",
-              "split": "test",
-              "stratum": "html_403",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 19,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "ctdnalit-20261011-fragmentia2026-source-article",
-              "split": "test",
-              "stratum": "jats_xml",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 63,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 36,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "dna-pathogen-20261012-bertax-source-pdf",
-              "split": "test",
-              "stratum": "jats_xml",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 190,
-              "matched_exact_printed": 115,
-              "matched_total": 115,
-              "pipeline_candidates": 128,
-              "position_matched": 115,
-              "recall_exact": 0.6053,
-              "recall_numeric_equiv": 0.6053,
-              "recall_position_matched": 0.6053,
-              "recall_unique_value": 0.0,
-              "source_id": "lit-rna-20261011-rna3d-source-ludaic2026",
-              "split": "test",
-              "stratum": "jats_xml",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 195,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "model-execution-20261009-source-samarakoon2025",
-              "split": "test",
-              "stratum": "jats_xml",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 26,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "reanalysis-kaschta-20261010-source-kaschta2026",
-              "split": "test",
-              "stratum": "jats_xml",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 26
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 112,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "lit-agents-20261013-biomlbench-source-miller2025-v3",
-              "split": "test",
-              "stratum": "pdf_only",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 279,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "lit-interactions-20261011-leakctl-source-wang2026",
-              "split": "test",
-              "stratum": "pdf_only",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 288,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "rna-fusion-20261009-source-tamura2026",
-              "split": "test",
-              "stratum": "pdf_only",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 22,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "uc-clinical-20260930-source-talos",
-              "split": "test",
-              "stratum": "pdf_only",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 22
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 144,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 144
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 46,
-              "matched_exact_printed": 34,
-              "matched_total": 44,
-              "pipeline_candidates": 4887,
-              "position_matched": 44,
-              "recall_exact": 0.7391,
-              "recall_numeric_equiv": 0.9565,
-              "recall_position_matched": 0.9565,
-              "recall_unique_value": 0.0,
-              "source_id": "amp-source-dragen-supplementary-tables",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 21,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 34755,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "source_id": "perturbation-ahlmann-20261011-source-data-ed-fig8",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 20,
-              "matched_exact_printed": 20,
-              "matched_total": 20,
-              "pipeline_candidates": 20,
-              "position_matched": 20,
-              "recall_exact": 1.0,
-              "recall_numeric_equiv": 1.0,
-              "recall_position_matched": 1.0,
-              "recall_unique_value": 0.0,
-              "source_id": "uc20260930-source-framepool-s1",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
-            },
-            {
-              "ambiguous": 0,
-              "gold_results": 103,
-              "matched_exact_printed": 93,
-              "matched_total": 103,
-              "pipeline_candidates": 7273,
-              "position_matched": 103,
-              "recall_exact": 0.9029,
-              "recall_numeric_equiv": 1.0,
-              "recall_position_matched": 1.0,
-              "recall_unique_value": 0.0,
-              "source_id": "model-coverage-glycangt-table-s4-20260923-source",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             }
           ],
-          "position_matched": 2124,
+          "position_matched": 2128,
           "precision_sample_count": 60,
           "promoted_sample_pool": 207,
-          "recall_exact_printed": 0.2222,
-          "recall_numeric_equivalent": 0.2604,
-          "recall_position_matched": 0.2334,
+          "recall_exact_printed": 0.2226,
+          "recall_numeric_equivalent": 0.2609,
+          "recall_position_matched": 0.2338,
           "recall_unique_value": 0.027,
+          "same_row_value_col_differs": 32,
           "unique_value_matched": 246,
-          "unmatched_pipeline_cells": 102226,
+          "unmatched_pipeline_cells": 102222,
           "unparsed_gold_locators": {
             "by_form": {
               "figure_csv_row_col": 144,
@@ -1135,38 +714,7 @@
               "section_or_prose": 97
             },
             "examples_by_form": {
-              "figure_csv_row_col": [
-                {
-                  "result_id": "acquired-result-110554b167c428706aca",
-                  "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-                  "source_locator": "Figure 2 source CSV row 12, column 5",
-                  "split": "test"
-                },
-                {
-                  "result_id": "acquired-result-202d9ad07d7a6cdff2b7",
-                  "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-                  "source_locator": "Figure 2 source CSV row 6, column 13",
-                  "split": "test"
-                },
-                {
-                  "result_id": "acquired-result-766a921559aed48e3dd7",
-                  "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-                  "source_locator": "Figure 2 source CSV row 4, column 7",
-                  "split": "test"
-                },
-                {
-                  "result_id": "acquired-result-7f5d8fee44669d26a406",
-                  "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-                  "source_locator": "Figure 2 source CSV row 10, column 13",
-                  "split": "test"
-                },
-                {
-                  "result_id": "acquired-result-946b86e9ca222243f0ea",
-                  "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-                  "source_locator": "Figure 2 source CSV row 3, column 9",
-                  "split": "test"
-                }
-              ],
+              "figure_csv_row_col": [],
               "figure_or_panel": [
                 {
                   "result_id": "uc-clinical-20260930-oncovi-prior-mtb-expert-concordant-count",
@@ -1205,37 +753,14 @@
                   "source_id": "dna-pathogen-20261012-metagenn-source",
                   "source_locator": "Results 'MetageNN is faster and requires less storage than alignment and k-mer-based tools, respectively' paragraph 3, sentence 5",
                   "split": "dev"
-                },
-                {
-                  "result_id": "structural-20261009-result-smorodina2026-vhh-cognate-vs-shuffled-chai1-average-precision",
-                  "source_id": "structural-20261009-source-smorodina2026",
-                  "source_locator": "Results P11, 'AP = 0.067' for Chai-1",
-                  "split": "test"
-                },
-                {
-                  "result_id": "structural-20261009-result-smorodina2026-vhh-dockq-vs-sampling-af3-n100",
-                  "source_id": "structural-20261009-source-smorodina2026",
-                  "source_locator": "Results P36, AF3 (0.24 to 0.68), N = 100",
-                  "split": "test"
-                },
-                {
-                  "result_id": "structural-20261009-result-smorodina2026-vhh-iptm-dockq-calibration-af3-q2",
-                  "source_id": "structural-20261009-source-smorodina2026",
-                  "source_locator": "Results P19, AF3: share of predictions with ipTM at least 0.5 and DockQ below 0.23 (confident failures, Q2)",
-                  "split": "test"
-                },
-                {
-                  "result_id": "structural-20261009-result-smorodina2026-vhh-dockq-vs-sampling-chai1-n1",
-                  "source_id": "structural-20261009-source-smorodina2026",
-                  "source_locator": "Results P36, Chai-1 (0.04 to 0.19), N = 1",
-                  "split": "test"
                 }
               ]
             },
             "total": 258
           },
+          "value_found_row_lost": 54,
           "without_top3_papers": {
-            "ambiguous": 12,
+            "ambiguous": 0,
             "excluded_papers": [
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
               "brca-20261009-source-cubuk2021-supplementary-tables",
@@ -1247,10 +772,52 @@
             "recall_headline": 0.1096,
             "recall_position_matched": 0.0771,
             "recall_unique_value": 0.0326,
-            "unique_value_matched": 246
+            "same_row_value_col_differs": 32,
+            "unique_value_matched": 246,
+            "value_found_row_lost": 54
           }
         },
         "stage3": {
+          "by_split": {
+            "dev": {
+              "dropped_in_promote": 1982,
+              "matched_and_promoted": 110,
+              "matched_cells": 2092,
+              "papers_with_drops": 7,
+              "reasons": {
+                "no_metric_axis": 1976,
+                "unresolved_metric": 6
+              },
+              "reasons_exact": {
+                "no_metric_axis: 0/0 column metric hits, 0/0 row metric hits": 921,
+                "no_metric_axis: 0/1 column metric hits, 0/8 row metric hits": 152,
+                "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
+                "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
+                "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
+                "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
+                "no_metric_axis: 0/63 column metric hits, 0/84 row metric hits": 168,
+                "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
+                "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
+                "unresolved_metric:Speed (reads/sec)": 6
+              }
+            },
+            "test": {
+              "dropped_in_promote": 282,
+              "matched_and_promoted": 0,
+              "matched_cells": 282,
+              "papers_with_drops": 4,
+              "reasons": {
+                "no_metric_axis": 167,
+                "row_axis_not_identified": 115
+              },
+              "reasons_exact": {
+                "no_metric_axis: 0/0 column metric hits, 0/0 row metric hits": 147,
+                "no_metric_axis: 0/5 column metric hits, 0/4 row metric hits": 20,
+                "row_axis_not_identified: stub header ['Easy targets'] has no system-axis word and caption matched 0 system(s) ([])": 58,
+                "row_axis_not_identified: stub header ['Hard targets'] has no system-axis word and caption matched 0 system(s) ([])": 57
+              }
+            }
+          },
           "cohorts": {
             "development_papers": {
               "dataset_linked_to_existing": {
@@ -1318,7 +885,7 @@
                 "rate": 0.0,
                 "total": 6
               },
-              "dropped_in_promote": 2260,
+              "dropped_in_promote": 2264,
               "fields": {
                 "dataset_or_subset": {
                   "reason": "not measured: the pipeline does not produce this field",
@@ -1370,7 +937,7 @@
                 }
               },
               "matched_and_promoted": 6,
-              "matched_cells": 2266
+              "matched_cells": 2270
             }
           },
           "dataset_linked_to_existing": {
@@ -1381,7 +948,7 @@
           "disagreement_sample_count": 7,
           "disagreements_total": 7,
           "drop_reasons": {
-            "no_metric_axis": 2139,
+            "no_metric_axis": 2143,
             "row_axis_not_identified": 115,
             "unresolved_metric": 6
           },
@@ -1397,11 +964,11 @@
               "split": "dev"
             },
             {
-              "dropped_in_promote": 469,
+              "dropped_in_promote": 473,
               "matched_and_promoted": 0,
-              "matched_cells": 469,
+              "matched_cells": 473,
               "reasons": {
-                "no_metric_axis": 469
+                "no_metric_axis": 473
               },
               "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
               "split": "dev"
@@ -1437,26 +1004,6 @@
               "split": "dev"
             },
             {
-              "dropped_in_promote": 115,
-              "matched_and_promoted": 0,
-              "matched_cells": 115,
-              "reasons": {
-                "row_axis_not_identified": 115
-              },
-              "source_id": "lit-rna-20261011-rna3d-source-ludaic2026",
-              "split": "test"
-            },
-            {
-              "dropped_in_promote": 103,
-              "matched_and_promoted": 0,
-              "matched_cells": 103,
-              "reasons": {
-                "no_metric_axis": 103
-              },
-              "source_id": "model-coverage-glycangt-table-s4-20260923-source",
-              "split": "test"
-            },
-            {
               "dropped_in_promote": 56,
               "matched_and_promoted": 0,
               "matched_cells": 56,
@@ -1465,26 +1012,6 @@
               },
               "source_id": "model-coverage-rhofold-2024-fig2-source",
               "split": "dev"
-            },
-            {
-              "dropped_in_promote": 44,
-              "matched_and_promoted": 0,
-              "matched_cells": 44,
-              "reasons": {
-                "no_metric_axis": 44
-              },
-              "source_id": "amp-source-dragen-supplementary-tables",
-              "split": "test"
-            },
-            {
-              "dropped_in_promote": 20,
-              "matched_and_promoted": 0,
-              "matched_cells": 20,
-              "reasons": {
-                "no_metric_axis": 20
-              },
-              "source_id": "uc20260930-source-framepool-s1",
-              "split": "test"
             },
             {
               "dropped_in_promote": 6,
@@ -1502,7 +1029,7 @@
             "no_metric_axis: 0/1 column metric hits, 0/8 row metric hits": 152,
             "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
             "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
-            "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 301,
+            "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
             "no_metric_axis: 0/5 column metric hits, 0/4 row metric hits": 20,
             "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
             "no_metric_axis: 0/63 column metric hits, 0/84 row metric hits": 168,
@@ -1512,7 +1039,7 @@
             "row_axis_not_identified: stub header ['Hard targets'] has no system-axis word and caption matched 0 system(s) ([])": 57,
             "unresolved_metric:Speed (reads/sec)": 6
           },
-          "dropped_in_promote": 2260,
+          "dropped_in_promote": 2264,
           "fields": {
             "dataset_or_subset": {
               "reason": "not measured: the pipeline does not produce this field",
@@ -1564,7 +1091,7 @@
             }
           },
           "matched_and_promoted": 110,
-          "matched_cells": 2370,
+          "matched_cells": 2374,
           "scored_on": "linked_batch.jsonl",
           "twome_lm_table1_swapped_disagreements": 0
         },
@@ -1578,13 +1105,14 @@
               "total_pre554_configs": 5686
             }
           },
-          "gold_parent_links_provenance": "Created primarily by paper-reading extraction batches (2,626 records:add, 243 addUseCaseCoverage, 50 other extraction and review batches, 2 base:migrated) and targeted agent remediation batches (amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script.",
+          "gold_parent_links_provenance": "Computed from data/provenance/records (2,921 of 2,921 cases: 2,626 records:add, 243 addUseCaseCoverage, 50 other extraction and review batches, 2 base:migrated and targeted agent remediation batches (alphagenome-comparators (9), amp-feng-parent-links (36))); not created by a bulk name-matching script.",
           "implementations": {
             "decide_configuration": {
               "pre554_configurations": {
                 "abstained": 1893,
                 "abstention_rate": 0.6481,
                 "accuracy_among_decisions": 0.9621,
+                "adjusted_accuracy_among_decisions": 0.9981,
                 "by_decision": {
                   "baseline_or_method": 32,
                   "grounded": 1028,
@@ -1601,6 +1129,7 @@
                 },
                 "correct_parent": 989,
                 "decisions": 1028,
+                "strict_wrong_over_decisions": 0.0019,
                 "total": 2921,
                 "wrong_parent": 39,
                 "wrong_parent_breakdown": {
@@ -1652,11 +1181,38 @@
           "discrepancy_review_provenance_note": "Discrepancy-review targets and negative controls originate from kb/discrepancies.py; this bucket measures whether isolated paper intake reproduces the finder rather than external ground truth. The three awaiting-correction/confirmed-error claim revisions in the store all belong to one unique discrepancy (discrepancy-52a714eb6bb63442, Alavi 2026 AlphaGenome).",
           "evidence_concerns_classification_counts": {
             "licensing": 1,
-            "methodology": 33,
-            "numeric-pattern": 12,
+            "methodology": 32,
+            "numeric-pattern": 15,
             "other": 2,
-            "prose-versus-table": 16
+            "prose-versus-table": 14
           },
+          "implemented_check_keys": [
+            "C14",
+            "C14:domain-bounds",
+            "C14:point-outside-ci",
+            "C14:topk-monotonicity",
+            "C15",
+            "C15:undeclared-study-copy",
+            "C16",
+            "C16:unmarked-control-config",
+            "copied-table-provenance",
+            "cross-study-ordering-conflict",
+            "cross-study-value-drift",
+            "discrepancies",
+            "discrepancies:gap-outlier",
+            "discrepancies:ordering-reversal",
+            "discrepancies:two-study-conflict",
+            "domain-bounds",
+            "gap-outlier",
+            "grim-granularity",
+            "ordering-reversal",
+            "point-outside-ci",
+            "stale-or-concerned-compilation",
+            "topk-monotonicity",
+            "two-study-conflict",
+            "undeclared-study-copy",
+            "unmarked-control-config"
+          ],
           "known_findings_by_category": {
             "alphagenome_off_by_one": {
               "cache_missing": 0,
@@ -1673,6 +1229,8 @@
                 "no_table_extracted": 1
               },
               "missed": 1,
+              "no_check_implemented": 0,
+              "no_check_implemented_missing_checks": {},
               "recall": 0.0,
               "total": 1,
               "unique_papers": 1
@@ -1692,29 +1250,35 @@
                 "zero_promoted_results": 1
               },
               "missed": 1,
+              "no_check_implemented": 0,
+              "no_check_implemented_missing_checks": {},
               "recall": 0.0,
               "total": 1,
               "unique_papers": 1
             },
             "evidence_concern_numeric": {
               "cache_missing": 0,
-              "evaluated": 12,
+              "evaluated": 9,
               "found": 0,
               "funnel": {
                 "cells_promoted": 0,
                 "expected_check_raised": 0,
-                "paper_readable": 12,
-                "tables_extracted": 5,
-                "total": 12
+                "paper_readable": 9,
+                "tables_extracted": 2,
+                "total": 9
               },
               "miss_reasons": {
                 "no_table_extracted": 7,
-                "zero_promoted_results": 5
+                "zero_promoted_results": 2
               },
-              "missed": 12,
+              "missed": 9,
+              "no_check_implemented": 6,
+              "no_check_implemented_missing_checks": {
+                "table-arithmetic-consistency": 6
+              },
               "recall": 0.0,
-              "total": 12,
-              "unique_papers": 7
+              "total": 15,
+              "unique_papers": 6
             }
           },
           "known_findings_details": {
@@ -1742,8 +1306,17 @@
                   "cross-study-value-drift"
                 ],
                 "finding_id": "alphagenome_off_by_one:discrepancy-52a714eb6bb63442",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "discrepancies:ordering-reversal",
+                  "discrepancies:two-study-conflict",
+                  "discrepancies:gap-outlier",
+                  "cross-study-ordering-conflict",
+                  "cross-study-value-drift"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -1843,98 +1416,7 @@
                 ]
               }
             ],
-            "bergquist_copy_of_pejaver": [
-              {
-                "all_checks_raised": [],
-                "all_source_ids": [
-                  "vep-uc-20261014-source-bergquist2025"
-                ],
-                "archive_key": "64df3ad74d41569553b75b0e6e9fc9e39bc1957b9d4fa9e3c350def8e1a3fa6c",
-                "bucket": "bergquist_copy_of_pejaver",
-                "category": "bergquist_copy_of_pejaver",
-                "cells_promoted": false,
-                "checks_raised": [],
-                "dedup_group": "bergquist2025_pejaver_copy",
-                "description": "Bergquist 2025 Table 1 copies Pejaver 2022 ClinGen SVI calibration intervals.",
-                "expected_check_raised": false,
-                "expected_checks": [
-                  "copied-table-provenance",
-                  "C15"
-                ],
-                "finding_id": "bergquist_copy_pejaver:vep-uc-20261014-source-bergquist2025",
-                "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
-                "norms": [
-                  "html-table-grid@1",
-                  "html-text@1"
-                ],
-                "paper_readable": true,
-                "polarity": "target",
-                "source_id": "vep-uc-20261014-source-bergquist2025",
-                "split": "test",
-                "status": "missed",
-                "tables_extracted": true,
-                "target_record_ids": [
-                  "vep-uc-20261014-eval-pejaver2022-intervals-mutpred2",
-                  "vep-uc-20261014-eval-pejaver2022-intervals-revel",
-                  "vep-uc-20261014-eval-pejaver2022-intervals-vest4",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-indeterminate",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-minus1",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-minus2",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-minus3",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-minus4",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-plus1",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-plus2",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-plus3",
-                  "vep-uc-20261014-result-bergquist2025-mutpred2-plus4",
-                  "vep-uc-20261014-result-bergquist2025-revel-indeterminate",
-                  "vep-uc-20261014-result-bergquist2025-revel-minus1",
-                  "vep-uc-20261014-result-bergquist2025-revel-minus2",
-                  "vep-uc-20261014-result-bergquist2025-revel-minus3",
-                  "vep-uc-20261014-result-bergquist2025-revel-minus4",
-                  "vep-uc-20261014-result-bergquist2025-revel-plus1",
-                  "vep-uc-20261014-result-bergquist2025-revel-plus2",
-                  "vep-uc-20261014-result-bergquist2025-revel-plus3",
-                  "vep-uc-20261014-result-bergquist2025-revel-plus4",
-                  "vep-uc-20261014-result-bergquist2025-vest4-indeterminate",
-                  "vep-uc-20261014-result-bergquist2025-vest4-minus1",
-                  "vep-uc-20261014-result-bergquist2025-vest4-minus2",
-                  "vep-uc-20261014-result-bergquist2025-vest4-minus3",
-                  "vep-uc-20261014-result-bergquist2025-vest4-minus4",
-                  "vep-uc-20261014-result-bergquist2025-vest4-plus1",
-                  "vep-uc-20261014-result-bergquist2025-vest4-plus2",
-                  "vep-uc-20261014-result-bergquist2025-vest4-plus3",
-                  "vep-uc-20261014-result-bergquist2025-vest4-plus4"
-                ],
-                "target_values": [
-                  "[0.011, 0.031]",
-                  "[0.017, 0.052]",
-                  "[0.032, 0.197]",
-                  "[0.053, 0.183]",
-                  "[0.078, 0.302]",
-                  "[0.184, 0.290]",
-                  "[0.198, 0.391]",
-                  "[0.291, 0.643]",
-                  "[0.303, 0.449]",
-                  "[0.392, 0.736]",
-                  "[0.450, 0.763]",
-                  "[0.644, 0.772]",
-                  "[0.737, 0.828]",
-                  "[0.764, 0.860]",
-                  "[0.773, 0.878]",
-                  "[0.829, 0.894]",
-                  "[0.861, 0.908]",
-                  "[0.879, 0.931]",
-                  "[0.895, 0.931]",
-                  "[0.909, 0.964]",
-                  "≤ 0.010",
-                  "≤ 0.016",
-                  "≤ 0.077",
-                  "≥ 0.932",
-                  "≥ 0.965"
-                ]
-              }
-            ],
+            "bergquist_copy_of_pejaver": [],
             "evidence_concern_numeric": [
               {
                 "all_checks_raised": [],
@@ -1954,8 +1436,14 @@
                   "copied-table-provenance"
                 ],
                 "finding_id": "evidence_concern:benchbench-cloning-20261106-source-arxiv-v1#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "grim-granularity",
+                  "copied-table-provenance"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -1993,8 +1481,15 @@
                   "table-numeric-granularity"
                 ],
                 "finding_id": "evidence_concern:dna-pathogen-20261009-source-song2025#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "grim-granularity"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "zero_promoted_results",
+                "missing_expected_checks": [
+                  "table-numeric-granularity"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
@@ -2016,7 +1511,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "gfm-guide-20261014-source-hyenadna-arxiv-v2"
                 ],
@@ -2032,16 +1526,21 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:gfm-guide-20261014-source-hyenadna-arxiv-v2#0",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "no_table_extracted",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "gfm-guide-20261014-source-hyenadna-arxiv-v2",
                 "split": "external",
-                "status": "missed",
+                "status": "no_check_implemented",
                 "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
@@ -2069,8 +1568,15 @@
                   "copied-table-provenance"
                 ],
                 "finding_id": "evidence_concern:gfm2-20261011-datta2026-source#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-duplicate-cell"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -2106,8 +1612,15 @@
                   "cross-study-value-drift"
                 ],
                 "finding_id": "evidence_concern:gfm2-20261011-datta2026-source#1",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "cross-study-value-drift"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-table-conflict"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -2135,6 +1648,55 @@
                 "category": "evidence_concern_numeric",
                 "cells_promoted": false,
                 "checks_raised": [],
+                "dedup_group": "concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#0",
+                "description": "Table 1 middle column labeled ChIP-seq copies the Nonspecific ChIP-seq mean and std rows of Tables 4 and 6 verbatim (for example 4.211 and 1.703).",
+                "expected_check_raised": false,
+                "expected_checks": [
+                  "within-paper-copied-column",
+                  "copied-table-provenance"
+                ],
+                "finding_id": "evidence_concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance"
+                ],
+                "is_massspecgym": false,
+                "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-copied-column"
+                ],
+                "norms": [
+                  "pdf-text-layer@1"
+                ],
+                "paper_readable": true,
+                "polarity": "target",
+                "source_id": "lit-cells-networks-20261011-ye2026grn-source-ye2026",
+                "split": "external",
+                "status": "missed",
+                "tables_extracted": false,
+                "target_record_ids": [],
+                "target_values": [
+                  "4.211",
+                  "1.703",
+                  "2.266",
+                  "1.299",
+                  "3.002",
+                  "1.563",
+                  "0.990",
+                  "3.025",
+                  "1.793"
+                ]
+              },
+              {
+                "all_checks_raised": [],
+                "all_source_ids": [
+                  "lit-cells-networks-20261011-ye2026grn-source-ye2026"
+                ],
+                "archive_key": "bf40c236b315601aae8fe764873936e8f317d908f66cd952d030ced2726a191d",
+                "bucket": "evidence_concern_numeric",
+                "category": "evidence_concern_numeric",
+                "cells_promoted": false,
+                "checks_raised": [],
                 "dedup_group": "concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#1",
                 "description": "Tables 6 and 7 are titled AUPR/AUPRC yet contain values > 1.0 (AUPRC ratio over random predictor).",
                 "expected_check_raised": false,
@@ -2142,8 +1704,13 @@
                   "domain-bounds"
                 ],
                 "finding_id": "evidence_concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#1",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "domain-bounds"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -2181,8 +1748,15 @@
                   "copied-table-provenance"
                 ],
                 "finding_id": "evidence_concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#2",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-copied-column"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -2202,6 +1776,60 @@
               {
                 "all_checks_raised": [],
                 "all_source_ids": [
+                  "lit-interactions-20261011-plmdta-source-marijan2026"
+                ],
+                "archive_key": "6707fe92eecab6982b3750e9f60ef4addac062830f11301adbb67587f9538db8",
+                "bucket": "evidence_concern_numeric",
+                "category": "evidence_concern_numeric",
+                "cells_promoted": false,
+                "checks_raised": [],
+                "dedup_group": "concern:lit-interactions-20261011-plmdta-source-marijan2026#0",
+                "description": "Table 3 KIBA rows for KronRLS, SimBoost, and DeepDTA copy values verbatim from Ozturk et al. 2018 rather than sharing the 5-seed protocol.",
+                "expected_check_raised": false,
+                "expected_checks": [
+                  "copied-table-provenance",
+                  "C15"
+                ],
+                "finding_id": "evidence_concern:lit-interactions-20261011-plmdta-source-marijan2026#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance",
+                  "C15"
+                ],
+                "is_massspecgym": false,
+                "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
+                "norms": [
+                  "pdf-text-layer@1"
+                ],
+                "paper_readable": true,
+                "polarity": "target",
+                "source_id": "lit-interactions-20261011-plmdta-source-marijan2026",
+                "split": "external",
+                "status": "missed",
+                "tables_extracted": false,
+                "target_record_ids": [
+                  "lit-interactions-20261011-plmdta-eval-kronrls-similarity-vector-similarity-vector-kiba",
+                  "lit-interactions-20261011-plmdta-eval-simboost-similarity-features-similarity-features-kiba",
+                  "lit-interactions-20261011-plmdta-eval-deepdta-1d-conv-1d-conv-kiba",
+                  "lit-interactions-20261011-plmdta-result-kronrls-similarity-vector-similarity-vector-kiba-mse",
+                  "lit-interactions-20261011-plmdta-result-kronrls-similarity-vector-similarity-vector-kiba-ci",
+                  "lit-interactions-20261011-plmdta-result-simboost-similarity-features-similarity-features-kiba-mse",
+                  "lit-interactions-20261011-plmdta-result-simboost-similarity-features-similarity-features-kiba-ci",
+                  "lit-interactions-20261011-plmdta-result-deepdta-1d-conv-1d-conv-kiba-mse",
+                  "lit-interactions-20261011-plmdta-result-deepdta-1d-conv-1d-conv-kiba-ci"
+                ],
+                "target_values": [
+                  "0.411",
+                  "0.782",
+                  "0.222",
+                  "0.836",
+                  "0.194",
+                  "0.863"
+                ]
+              },
+              {
+                "all_source_ids": [
                   "lit-microbial-20261011-virobench-source-ye2026"
                 ],
                 "archive_key": "22ad7d742eeba37dd7f7f407a483776ba15fc38dedfb8c27ec05f5db231f9e42",
@@ -2216,16 +1844,21 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "no_table_extracted",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-microbial-20261011-virobench-source-ye2026",
                 "split": "external",
-                "status": "missed",
+                "status": "no_check_implemented",
                 "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
@@ -2234,7 +1867,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -2250,18 +1882,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#0",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "244",
@@ -2271,7 +1908,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -2287,18 +1923,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#2",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "184",
@@ -2308,7 +1949,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -2324,18 +1964,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#3",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "557",
@@ -2346,7 +1991,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -2362,18 +2006,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#4",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "1068",
@@ -2674,181 +2323,6 @@
               }
             ],
             "negative_controls": [
-              {
-                "all_checks_raised": [],
-                "all_source_ids": [
-                  "acquired-source-0f6c059ffdc338b70a5c",
-                  "acquired-source-31344fb7e5e8ae6b9666",
-                  "acquired-source-3156602fda847ae943b4"
-                ],
-                "archive_key": "21df5e45c94decf352af1861340e2ac4052c477a9c173b643dcfcd146fffe506",
-                "bucket": "discrepancy_review_negative_control",
-                "category": "discrepancy_review_negative_control",
-                "cells_promoted": false,
-                "checks_raised": [],
-                "claim_id": "discrepancy-review-20261127-beeline-grnboost2-ppcor",
-                "dedup_group": "discrepancy:discrepancy-0311356983b743d6",
-                "description": "BEELINE on GRNBoost2 and PPCOR: three source-data files of one paper counted as three studies",
-                "discrepancy_id": "discrepancy-0311356983b743d6",
-                "discrepancy_outcome": "false-positive",
-                "expected_check_raised": false,
-                "expected_checks": [
-                  "discrepancies:ordering-reversal",
-                  "discrepancies:two-study-conflict",
-                  "discrepancies:gap-outlier",
-                  "cross-study-ordering-conflict",
-                  "cross-study-value-drift"
-                ],
-                "finding_id": "negative_discrepancy:discrepancy-0311356983b743d6",
-                "is_massspecgym": false,
-                "miss_reason": "no_table_extracted",
-                "norms": [
-                  "text-utf8@1"
-                ],
-                "paper_readable": true,
-                "polarity": "negative_control",
-                "source_id": "acquired-source-0f6c059ffdc338b70a5c",
-                "split": "test",
-                "status": "missed",
-                "tables_extracted": false,
-                "target_record_ids": [
-                  "acquired-result-003e3111e0ee184b0278",
-                  "acquired-result-00e625b4d7a146df7c2a",
-                  "acquired-result-026f1fa2f8de0e037e77",
-                  "acquired-result-06c8bf3d2808f270e71b",
-                  "acquired-result-0a1a1db90e2be86c65dd",
-                  "acquired-result-0b45de7ba8ede56187ca",
-                  "acquired-result-1015cba9b6e6e0c92f86",
-                  "acquired-result-10ea54829e3158113803",
-                  "acquired-result-1530c6bfb9465a026967",
-                  "acquired-result-1628d025aa9a10c1311b",
-                  "acquired-result-1752dfe79b27306ac1b4",
-                  "acquired-result-18ed1534b735201ba1ae",
-                  "acquired-result-1ab98de20bcf7cf741fd",
-                  "acquired-result-1bcf0e863380cf516a74",
-                  "acquired-result-1c0a365c5b46afab2249",
-                  "acquired-result-1cae0aeeef290ab03e68",
-                  "acquired-result-202d9ad07d7a6cdff2b7",
-                  "acquired-result-2190c239f21ed011516d",
-                  "acquired-result-21ceb0ebfa120d944f28",
-                  "acquired-result-2275f1d89c859d86614f",
-                  "acquired-result-249c2fea05cae05a38fe",
-                  "acquired-result-2a5a8a112ba117c8a750",
-                  "acquired-result-2d3a6ce682065d988921",
-                  "acquired-result-31aba2de94bdf40bf51f",
-                  "acquired-result-35cc8befb7f9b1ea1abe",
-                  "acquired-result-39b9be930a25f2f95fbe",
-                  "acquired-result-3d4d363c02b8c7ec49fc",
-                  "acquired-result-3e63bbd3872bb434af57",
-                  "acquired-result-3e9424399e8f5214f11a",
-                  "acquired-result-4267fe4e96025c2a3d49",
-                  "acquired-result-4766ded7e2f8b6637e60",
-                  "acquired-result-47a5153e30250ab80ea5",
-                  "acquired-result-4c5bf4bd4db845f3977b",
-                  "acquired-result-4d0caa4e6c6070389642",
-                  "acquired-result-4d11f7ba5d11d1ec8594",
-                  "acquired-result-4efbbb195c58ec961a99",
-                  "acquired-result-50483d6234ade14798c8",
-                  "acquired-result-5130ebae78fc7182b0ee",
-                  "acquired-result-51e4256e4a1058a9ee93",
-                  "acquired-result-51e569bcc28676c02d15",
-                  "acquired-result-5223d6a6c0dcb6709cd2",
-                  "acquired-result-5345a708c3f99c769aec",
-                  "acquired-result-53900d07fbb142b5649d",
-                  "acquired-result-5462fe31b30bf8a9db8c",
-                  "acquired-result-55d062d779d68bb540a6",
-                  "acquired-result-562d94a9a6b3d2f59cb7",
-                  "acquired-result-5bf50989696e51dc9877",
-                  "acquired-result-5eb2a91c76e29cbbe8b2",
-                  "acquired-result-5f36bfb90475b508d2c3",
-                  "acquired-result-61fee9399eff42544a03",
-                  "acquired-result-62b53becad9297fe2d76",
-                  "acquired-result-63a920840a78cca8ceab",
-                  "acquired-result-6db73621d3ffe5313dcc",
-                  "acquired-result-6edf31ec515f1175c77b",
-                  "acquired-result-70bdc946e8cb953e6771",
-                  "acquired-result-70e8e9fbac4d8c932600",
-                  "acquired-result-71b480acbb4ad62bfdbe",
-                  "acquired-result-7218add6a83364c3a172",
-                  "acquired-result-7359e191baa68fc864f3",
-                  "acquired-result-75a2cd0114fad6dcb6ee",
-                  "acquired-result-75abc530c0fca6119850",
-                  "acquired-result-7a4e4714f69075b4184b",
-                  "acquired-result-7ae6527eab56e78b9d5b",
-                  "acquired-result-7b3fdb1ef5e92ac633d5",
-                  "acquired-result-7bc360bdc423788656a5",
-                  "acquired-result-7e8cdaf4f5cd8360d05e",
-                  "acquired-result-7f5d8fee44669d26a406",
-                  "acquired-result-80782252e5e6977f3440",
-                  "acquired-result-869d5d33f887e8fa07d8",
-                  "acquired-result-873b0499713f24e8b533",
-                  "acquired-result-8846ffd87351231699d2",
-                  "acquired-result-8974a0222ffa16430976",
-                  "acquired-result-9055617dcafd862b7b12",
-                  "acquired-result-90625c05f64774139842",
-                  "acquired-result-9087b4c042266e178b39",
-                  "acquired-result-91513c2b076fe854dbcf",
-                  "acquired-result-92e09e65ab849410a902",
-                  "acquired-result-97a9f0b5d9b6a95acb7b",
-                  "acquired-result-98bb559c0e4135ba8fab",
-                  "acquired-result-9918261007ff14fd060b",
-                  "acquired-result-9a3735428c5cf2ef2fea",
-                  "acquired-result-9a99722e36ff8b412b92",
-                  "acquired-result-9e3bd4008cfca22133ca",
-                  "acquired-result-9fbc6121b8481b0727d5",
-                  "acquired-result-a0afe30996549769feb4",
-                  "acquired-result-a0cdbbe216e099f97e41",
-                  "acquired-result-a0eee1fd39552840dc23",
-                  "acquired-result-a5909f0a15a35f39b4f5",
-                  "acquired-result-a5d349c05ee73d9e6019",
-                  "acquired-result-a85a22a56468425b27a4",
-                  "acquired-result-a9b2b44e4e90a24ca488",
-                  "acquired-result-ae57d5aeb2bd8c61bb70",
-                  "acquired-result-affec5d881aaebbbaab7",
-                  "acquired-result-b7c5b34bece1f04e47fa",
-                  "acquired-result-bbd11255cf928ea046e2",
-                  "acquired-result-bd9b0e09b9ab71e773ed",
-                  "acquired-result-c3458b0aaab62c0792ee",
-                  "acquired-result-c4c1a26474fb12984d76",
-                  "acquired-result-c67a54356d1f35063e77",
-                  "acquired-result-c98914fa32988dbc9799",
-                  "acquired-result-cbf11f3025dc5e62ccf2",
-                  "acquired-result-cdcba73cd6d347153fb5",
-                  "acquired-result-ce5097107a1078e3051b",
-                  "acquired-result-ced7a67f4be61979650a",
-                  "acquired-result-d093239204d33de5edf0",
-                  "acquired-result-d5e2a658aeb950d7f477",
-                  "acquired-result-d7a0437c29014046fc16",
-                  "acquired-result-d80645f235f512313fa6",
-                  "acquired-result-d892d05273acc0c2b9d3",
-                  "acquired-result-d90f531cfc27873dff58",
-                  "acquired-result-d9539370ac45a76234db",
-                  "acquired-result-db892f4d516c82727662",
-                  "acquired-result-dc2435e0cfeab666f343",
-                  "acquired-result-e0d2d763f2be58a33037",
-                  "acquired-result-e18aab95c6fa84e63e07",
-                  "acquired-result-e1b3670baa11b68b5747",
-                  "acquired-result-e2378836f69b8b235c38",
-                  "acquired-result-e3d6fc5c828a895c4c17",
-                  "acquired-result-e51ac5f05fbc93a21b15",
-                  "acquired-result-e5f483f03f4a31ee6a44",
-                  "acquired-result-e79207ffb112c255e9d5",
-                  "acquired-result-e911883a834d6e47e808",
-                  "acquired-result-ea67f71f50cd984691db",
-                  "acquired-result-f1437d49492d414910c6",
-                  "acquired-result-f193bee8f014def29657",
-                  "acquired-result-f27ff6dfb623db4d9097",
-                  "acquired-result-f3af88cf86823f039ec6",
-                  "acquired-result-f455f26a7ca66ce75eb9",
-                  "acquired-result-f5826c83df631798edc4",
-                  "acquired-result-f7913e727614878aceee",
-                  "acquired-result-f7cd196988eff2676ecc",
-                  "acquired-result-fa786611b77731dad73c",
-                  "acquired-result-febaab96b6c227530147",
-                  "acquired-result-ffbd9f18c83667f4a101"
-                ],
-                "target_values": []
-              },
               {
                 "all_checks_raised": [],
                 "all_source_ids": [
@@ -3945,18 +3419,23 @@
           },
           "known_findings_overall_non_massspecgym": {
             "cache_missing": 0,
-            "evaluated": 14,
+            "evaluated": 11,
             "found": 0,
             "funnel": {
               "cells_promoted": 0,
               "expected_check_raised": 0,
-              "paper_readable": 14,
-              "tables_extracted": 6,
-              "total": 14
+              "paper_readable": 11,
+              "tables_extracted": 3,
+              "total": 11
             },
-            "missed": 14,
+            "missed": 11,
+            "no_check_implemented": 6,
+            "no_check_implemented_missing_checks": {
+              "table-arithmetic-consistency": 6
+            },
             "recall": 0.0,
-            "unique_papers": 9
+            "total_targets": 17,
+            "unique_papers": 8
           },
           "massspecgym_design_set_row": {
             "cache_missing": 0,
@@ -3974,6 +3453,8 @@
               "zero_promoted_results": 10
             },
             "missed": 12,
+            "no_check_implemented": 0,
+            "no_check_implemented_missing_checks": {},
             "recall": 0.0,
             "total": 12,
             "unique_papers": 12
@@ -3995,128 +3476,186 @@
               "zero_promoted_results": 12
             },
             "missed": 17,
+            "no_check_implemented": 0,
+            "no_check_implemented_missing_checks": {},
             "recall": 0.0,
             "total": 17,
             "unique_papers": 12
           },
+          "no_check_implemented_targets": [
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:gfm-guide-20261014-source-hyenadna-arxiv-v2#0",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "gfm-guide-20261014-source-hyenadna-arxiv-v2",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-microbial-20261011-virobench-source-ye2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#0",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#2",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#3",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#4",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            }
+          ],
           "seeded_faults": {
             "by_fault": {
               "copied_disputed_row": {
                 "by_check": {
-                  "stale-or-concerned-compilation": 4,
-                  "use-case-pitfall-checklist": 4
+                  "stale-or-concerned-compilation": 4
                 },
                 "description": "a copied row whose origin is disputed",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "stale-or-concerned-compilation"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "copied_table": {
                 "by_check": {
-                  "copied-table-provenance": 4,
-                  "use-case-pitfall-checklist": 4
+                  "copied-table-provenance": 4
                 },
                 "description": "a table copied from another paper in the store",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "copied-table-provenance",
                   "C15"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "domain_bounds": {
                 "by_check": {
-                  "domain-bounds": 4,
-                  "use-case-pitfall-checklist": 4
+                  "domain-bounds": 4
                 },
                 "description": "a value outside its metric bounds",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "domain-bounds"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "grim_impossibility": {
                 "by_check": {
-                  "grim-granularity": 4,
-                  "use-case-pitfall-checklist": 4
+                  "grim-granularity": 4
                 },
                 "description": "a proportion that cannot be a whole count of N",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "grim-granularity"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "point_outside_ci": {
                 "by_check": {
-                  "point-outside-ci": 4,
-                  "use-case-pitfall-checklist": 4
+                  "point-outside-ci": 4
                 },
                 "description": "a point estimate moved outside its interval",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "point-outside-ci",
                   "C14"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "system_reordering": {
                 "by_check": {
                   "cross-study-ordering-conflict": 4,
-                  "cross-study-value-drift": 4,
-                  "use-case-pitfall-checklist": 4
+                  "cross-study-value-drift": 16
                 },
                 "description": "a pair of systems reordered against two other studies",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "cross-study-ordering-conflict",
                   "discrepancies"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "topk_inverted": {
                 "by_check": {
-                  "topk-monotonicity": 4,
-                  "use-case-pitfall-checklist": 4
+                  "topk-monotonicity": 4
                 },
                 "description": "a top-k curve inverted",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "topk-monotonicity",
                   "C14"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "value_drift_30pct": {
                 "by_check": {
-                  "cross-study-value-drift": 4,
-                  "use-case-pitfall-checklist": 4
+                  "cross-study-value-drift": 4
                 },
                 "description": "a value moved 30 percent from the store value",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "cross-study-value-drift"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               }
             },
             "clean_dev_papers": [
@@ -4135,12 +3674,16 @@
             "eligible_dev_papers": 4,
             "eligible_papers": 4,
             "eligible_test_papers": 0,
-            "overall_detection_rate": 1.0,
+            "fault_injectors_detected": 8,
+            "fault_injectors_pass_share": 1.0,
+            "fault_injectors_total": 8,
+            "judged_on": "injected_record_ids",
             "overall_status": "measured",
-            "test_half_detection_rate": null,
+            "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 4 development papers)",
+            "smoke_test_pass_share": 1.0,
             "test_half_status": "not measured: 0 test papers kept promoted cells",
-            "total_injected": 32,
-            "total_raised_expected": 32
+            "total_detected_on_injected_record": 32,
+            "total_injected": 32
           },
           "skipped_test_findings_count": 0,
           "split": "all",
@@ -4711,7 +4254,7 @@
         "total": 40
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "b296ab3e6ef5060ca800e6b23c5e2b6746aaec0987471cbf6302d526a2cee497",
+      "scorecard_sha256": "81fe794d327e2c313ae58e2343c5bc74985acfd07e894727e0939cf857c3c045",
       "set": "all",
       "stages": [
         "1",
@@ -4725,11 +4268,27 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "5dcaf1d073807dc438a29d1bbcc451c6d80c9456fd4b387723070b7c2a0e10ad",
+        "code_sha256": "7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58",
         "store_sha256": "e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753"
       },
       "metrics": {
         "stage1": {
+          "by_split": {
+            "dev": {
+              "cache_missing": 0,
+              "candidate_share": 0.6,
+              "evaluated": 20,
+              "papers": 20,
+              "table_share": 0.6,
+              "with_numeric_candidate": 12,
+              "with_table": 12,
+              "zero_yield_reasons": {
+                "fetch_refused": 1,
+                "layer_present_but_no_grid": 2,
+                "no_machine_readable_layer": 5
+              }
+            }
+          },
           "by_stratum": {
             "html": {
               "cache_missing": 0,
@@ -4968,22 +4527,26 @@
           ]
         },
         "stage2": {
-          "ambiguous": 12,
+          "ambiguous": 0,
           "by_split": {
             "dev": {
-              "ambiguous": 12,
+              "ambiguous": 0,
               "gold_results": 7121,
               "matched_equiv": 328,
-              "matched_exact": 1760,
-              "position_matched": 1842,
-              "unique_value_matched": 246
+              "matched_exact": 1764,
+              "pipeline_candidates": 56159,
+              "position_matched": 1846,
+              "same_row_value_col_differs": 32,
+              "unique_value_matched": 246,
+              "unparsed_gold_locators": 16,
+              "value_found_row_lost": 54
             }
           },
           "excluded_promoted_by_results": 0,
           "gold_results_total": 7121,
-          "matched_exact_printed": 1760,
+          "matched_exact_printed": 1764,
           "matched_numeric_equivalent": 328,
-          "matched_total": 2088,
+          "matched_total": 2092,
           "per_paper": [
             {
               "ambiguous": 0,
@@ -4996,11 +4559,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "lit-cells-networks-20261011-perturbench-v4-source-wu2025",
               "split": "dev",
               "stratum": "html",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5013,11 +4578,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "uc-clinical-20260930-source-oncovi",
               "split": "dev",
               "stratum": "html",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 4
+              "unparsed_gold_locators": 4,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5030,11 +4597,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "ucc-docking-cluspro-bm5-2020-source",
               "split": "dev",
               "stratum": "html_403",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5047,11 +4616,13 @@
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 0.9881,
               "recall_unique_value": 0.0119,
+              "same_row_value_col_differs": 0,
               "source_id": "2ome-lm-2025",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 1,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5064,11 +4635,13 @@
               "recall_numeric_equiv": 0.4444,
               "recall_position_matched": 0.4222,
               "recall_unique_value": 0.0222,
+              "same_row_value_col_differs": 22,
               "source_id": "clape-smb-2024",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 1,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5081,14 +4654,16 @@
               "recall_numeric_equiv": 0.5,
               "recall_position_matched": 0.5,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "dna-pathogen-20261012-metagenn-source",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 12
+              "unparsed_gold_locators": 12,
+              "value_found_row_lost": 0
             },
             {
-              "ambiguous": 12,
+              "ambiguous": 0,
               "gold_results": 308,
               "matched_exact_printed": 244,
               "matched_total": 244,
@@ -5098,11 +4673,13 @@
               "recall_numeric_equiv": 0.7922,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.7922,
+              "same_row_value_col_differs": 10,
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 244,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 54
             },
             {
               "ambiguous": 0,
@@ -5115,11 +4692,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "somatic-20261009-source-guille2025",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5132,11 +4711,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "ctdnalit-20261011-helzer2025-source-article",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5149,11 +4730,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "model-execution-20261009-source-franzoso2025",
               "split": "dev",
               "stratum": "jats_xml",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5166,11 +4749,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "gfm2-20261011-you2026-source",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5183,11 +4768,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "model-execution-20261009-source-oconnell2023",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5200,11 +4787,13 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "perturbation-response-20261009-source-csendes2025-supp",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5217,28 +4806,32 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
               "gold_results": 473,
-              "matched_exact_printed": 469,
-              "matched_total": 469,
+              "matched_exact_printed": 473,
+              "matched_total": 473,
               "pipeline_candidates": 18603,
-              "position_matched": 469,
-              "recall_exact": 0.9915,
-              "recall_numeric_equiv": 0.9915,
-              "recall_position_matched": 0.9915,
+              "position_matched": 473,
+              "recall_exact": 1.0,
+              "recall_numeric_equiv": 1.0,
+              "recall_position_matched": 1.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5251,11 +4844,13 @@
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 1.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5268,11 +4863,13 @@
               "recall_numeric_equiv": 0.5,
               "recall_position_matched": 0.5,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "model-coverage-rhofold-2024-fig2-source",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5285,11 +4882,13 @@
               "recall_numeric_equiv": 0.9933,
               "recall_position_matched": 0.9933,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "rna-pathogen-20261009-source-devries2021-supp",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5302,11 +4901,13 @@
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 1.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "source-alphagenome-nature2026-tables",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5319,22 +4920,25 @@
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "somatic-hg008-20261011-source-hasan2026-zenodo",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "unique_value_matched": 0,
-              "unparsed_gold_locators": 0
+              "unparsed_gold_locators": 0,
+              "value_found_row_lost": 0
             }
           ],
-          "position_matched": 1842,
+          "position_matched": 1846,
           "precision_sample_count": 20,
           "promoted_sample_pool": 207,
-          "recall_exact_printed": 0.2472,
-          "recall_numeric_equivalent": 0.2932,
-          "recall_position_matched": 0.2587,
+          "recall_exact_printed": 0.2477,
+          "recall_numeric_equivalent": 0.2938,
+          "recall_position_matched": 0.2592,
           "recall_unique_value": 0.0345,
+          "same_row_value_col_differs": 32,
           "unique_value_matched": 246,
-          "unmatched_pipeline_cells": 54071,
+          "unmatched_pipeline_cells": 54067,
           "unparsed_gold_locators": {
             "by_form": {
               "figure_or_panel": 15,
@@ -5384,8 +4988,9 @@
             },
             "total": 16
           },
+          "value_found_row_lost": 54,
           "without_top3_papers": {
-            "ambiguous": 12,
+            "ambiguous": 0,
             "excluded_papers": [
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
               "brca-20261009-source-cubuk2021-supplementary-tables",
@@ -5397,10 +5002,36 @@
             "recall_headline": 0.098,
             "recall_position_matched": 0.0538,
             "recall_unique_value": 0.0441,
-            "unique_value_matched": 246
+            "same_row_value_col_differs": 32,
+            "unique_value_matched": 246,
+            "value_found_row_lost": 54
           }
         },
         "stage3": {
+          "by_split": {
+            "dev": {
+              "dropped_in_promote": 1982,
+              "matched_and_promoted": 110,
+              "matched_cells": 2092,
+              "papers_with_drops": 7,
+              "reasons": {
+                "no_metric_axis": 1976,
+                "unresolved_metric": 6
+              },
+              "reasons_exact": {
+                "no_metric_axis: 0/0 column metric hits, 0/0 row metric hits": 921,
+                "no_metric_axis: 0/1 column metric hits, 0/8 row metric hits": 152,
+                "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
+                "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
+                "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
+                "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
+                "no_metric_axis: 0/63 column metric hits, 0/84 row metric hits": 168,
+                "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
+                "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
+                "unresolved_metric:Speed (reads/sec)": 6
+              }
+            }
+          },
           "cohorts": {
             "development_papers": {
               "dataset_linked_to_existing": {
@@ -5468,7 +5099,7 @@
                 "rate": 0.0,
                 "total": 6
               },
-              "dropped_in_promote": 1978,
+              "dropped_in_promote": 1982,
               "fields": {
                 "dataset_or_subset": {
                   "reason": "not measured: the pipeline does not produce this field",
@@ -5520,7 +5151,7 @@
                 }
               },
               "matched_and_promoted": 6,
-              "matched_cells": 1984
+              "matched_cells": 1988
             }
           },
           "dataset_linked_to_existing": {
@@ -5531,7 +5162,7 @@
           "disagreement_sample_count": 7,
           "disagreements_total": 7,
           "drop_reasons": {
-            "no_metric_axis": 1972,
+            "no_metric_axis": 1976,
             "unresolved_metric": 6
           },
           "drop_reasons_by_paper": [
@@ -5546,11 +5177,11 @@
               "split": "dev"
             },
             {
-              "dropped_in_promote": 469,
+              "dropped_in_promote": 473,
               "matched_and_promoted": 0,
-              "matched_cells": 469,
+              "matched_cells": 473,
               "reasons": {
-                "no_metric_axis": 469
+                "no_metric_axis": 473
               },
               "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
               "split": "dev"
@@ -5611,14 +5242,14 @@
             "no_metric_axis: 0/1 column metric hits, 0/8 row metric hits": 152,
             "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
             "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
-            "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 301,
+            "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
             "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
             "no_metric_axis: 0/63 column metric hits, 0/84 row metric hits": 168,
             "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
             "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
             "unresolved_metric:Speed (reads/sec)": 6
           },
-          "dropped_in_promote": 1978,
+          "dropped_in_promote": 1982,
           "fields": {
             "dataset_or_subset": {
               "reason": "not measured: the pipeline does not produce this field",
@@ -5670,7 +5301,7 @@
             }
           },
           "matched_and_promoted": 110,
-          "matched_cells": 2088,
+          "matched_cells": 2092,
           "scored_on": "linked_batch.jsonl",
           "twome_lm_table1_swapped_disagreements": 0
         },
@@ -5684,13 +5315,14 @@
               "total_pre554_configs": 5686
             }
           },
-          "gold_parent_links_provenance": "Created primarily by paper-reading extraction batches (2,626 records:add, 243 addUseCaseCoverage, 50 other extraction and review batches, 2 base:migrated) and targeted agent remediation batches (amp-feng-parent-links, alphagenome-comparators); not created by a bulk name-matching script.",
+          "gold_parent_links_provenance": "Computed from data/provenance/records (2,921 of 2,921 cases: 2,626 records:add, 243 addUseCaseCoverage, 50 other extraction and review batches, 2 base:migrated and targeted agent remediation batches (alphagenome-comparators (9), amp-feng-parent-links (36))); not created by a bulk name-matching script.",
           "implementations": {
             "decide_configuration": {
               "pre554_configurations": {
                 "abstained": 1893,
                 "abstention_rate": 0.6481,
                 "accuracy_among_decisions": 0.9621,
+                "adjusted_accuracy_among_decisions": 0.9981,
                 "by_decision": {
                   "baseline_or_method": 32,
                   "grounded": 1028,
@@ -5707,6 +5339,7 @@
                 },
                 "correct_parent": 989,
                 "decisions": 1028,
+                "strict_wrong_over_decisions": 0.0019,
                 "total": 2921,
                 "wrong_parent": 39,
                 "wrong_parent_breakdown": {
@@ -5758,11 +5391,38 @@
           "discrepancy_review_provenance_note": "Discrepancy-review targets and negative controls originate from kb/discrepancies.py; this bucket measures whether isolated paper intake reproduces the finder rather than external ground truth. The three awaiting-correction/confirmed-error claim revisions in the store all belong to one unique discrepancy (discrepancy-52a714eb6bb63442, Alavi 2026 AlphaGenome).",
           "evidence_concerns_classification_counts": {
             "licensing": 1,
-            "methodology": 33,
-            "numeric-pattern": 12,
+            "methodology": 32,
+            "numeric-pattern": 15,
             "other": 2,
-            "prose-versus-table": 16
+            "prose-versus-table": 14
           },
+          "implemented_check_keys": [
+            "C14",
+            "C14:domain-bounds",
+            "C14:point-outside-ci",
+            "C14:topk-monotonicity",
+            "C15",
+            "C15:undeclared-study-copy",
+            "C16",
+            "C16:unmarked-control-config",
+            "copied-table-provenance",
+            "cross-study-ordering-conflict",
+            "cross-study-value-drift",
+            "discrepancies",
+            "discrepancies:gap-outlier",
+            "discrepancies:ordering-reversal",
+            "discrepancies:two-study-conflict",
+            "domain-bounds",
+            "gap-outlier",
+            "grim-granularity",
+            "ordering-reversal",
+            "point-outside-ci",
+            "stale-or-concerned-compilation",
+            "topk-monotonicity",
+            "two-study-conflict",
+            "undeclared-study-copy",
+            "unmarked-control-config"
+          ],
           "known_findings_by_category": {
             "alphagenome_off_by_one": {
               "cache_missing": 0,
@@ -5779,29 +5439,35 @@
                 "no_table_extracted": 1
               },
               "missed": 1,
+              "no_check_implemented": 0,
+              "no_check_implemented_missing_checks": {},
               "recall": 0.0,
               "total": 1,
               "unique_papers": 1
             },
             "evidence_concern_numeric": {
               "cache_missing": 0,
-              "evaluated": 12,
+              "evaluated": 8,
               "found": 0,
               "funnel": {
                 "cells_promoted": 0,
                 "expected_check_raised": 0,
-                "paper_readable": 12,
-                "tables_extracted": 5,
-                "total": 12
+                "paper_readable": 8,
+                "tables_extracted": 1,
+                "total": 8
               },
               "miss_reasons": {
                 "no_table_extracted": 7,
-                "zero_promoted_results": 5
+                "zero_promoted_results": 1
               },
-              "missed": 12,
+              "missed": 8,
+              "no_check_implemented": 6,
+              "no_check_implemented_missing_checks": {
+                "table-arithmetic-consistency": 6
+              },
               "recall": 0.0,
-              "total": 12,
-              "unique_papers": 7
+              "total": 14,
+              "unique_papers": 5
             }
           },
           "known_findings_details": {
@@ -5829,8 +5495,17 @@
                   "cross-study-value-drift"
                 ],
                 "finding_id": "alphagenome_off_by_one:discrepancy-52a714eb6bb63442",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "discrepancies:ordering-reversal",
+                  "discrepancies:two-study-conflict",
+                  "discrepancies:gap-outlier",
+                  "cross-study-ordering-conflict",
+                  "cross-study-value-drift"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -5949,8 +5624,14 @@
                   "copied-table-provenance"
                 ],
                 "finding_id": "evidence_concern:benchbench-cloning-20261106-source-arxiv-v1#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "grim-granularity",
+                  "copied-table-provenance"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -5988,8 +5669,15 @@
                   "table-numeric-granularity"
                 ],
                 "finding_id": "evidence_concern:dna-pathogen-20261009-source-song2025#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "grim-granularity"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "zero_promoted_results",
+                "missing_expected_checks": [
+                  "table-numeric-granularity"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
@@ -6011,7 +5699,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "gfm-guide-20261014-source-hyenadna-arxiv-v2"
                 ],
@@ -6027,16 +5714,21 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:gfm-guide-20261014-source-hyenadna-arxiv-v2#0",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "no_table_extracted",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "gfm-guide-20261014-source-hyenadna-arxiv-v2",
                 "split": "external",
-                "status": "missed",
+                "status": "no_check_implemented",
                 "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
@@ -6064,8 +5756,15 @@
                   "copied-table-provenance"
                 ],
                 "finding_id": "evidence_concern:gfm2-20261011-datta2026-source#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-duplicate-cell"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -6101,8 +5800,15 @@
                   "cross-study-value-drift"
                 ],
                 "finding_id": "evidence_concern:gfm2-20261011-datta2026-source#1",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "cross-study-value-drift"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-table-conflict"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -6130,6 +5836,55 @@
                 "category": "evidence_concern_numeric",
                 "cells_promoted": false,
                 "checks_raised": [],
+                "dedup_group": "concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#0",
+                "description": "Table 1 middle column labeled ChIP-seq copies the Nonspecific ChIP-seq mean and std rows of Tables 4 and 6 verbatim (for example 4.211 and 1.703).",
+                "expected_check_raised": false,
+                "expected_checks": [
+                  "within-paper-copied-column",
+                  "copied-table-provenance"
+                ],
+                "finding_id": "evidence_concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance"
+                ],
+                "is_massspecgym": false,
+                "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-copied-column"
+                ],
+                "norms": [
+                  "pdf-text-layer@1"
+                ],
+                "paper_readable": true,
+                "polarity": "target",
+                "source_id": "lit-cells-networks-20261011-ye2026grn-source-ye2026",
+                "split": "external",
+                "status": "missed",
+                "tables_extracted": false,
+                "target_record_ids": [],
+                "target_values": [
+                  "4.211",
+                  "1.703",
+                  "2.266",
+                  "1.299",
+                  "3.002",
+                  "1.563",
+                  "0.990",
+                  "3.025",
+                  "1.793"
+                ]
+              },
+              {
+                "all_checks_raised": [],
+                "all_source_ids": [
+                  "lit-cells-networks-20261011-ye2026grn-source-ye2026"
+                ],
+                "archive_key": "bf40c236b315601aae8fe764873936e8f317d908f66cd952d030ced2726a191d",
+                "bucket": "evidence_concern_numeric",
+                "category": "evidence_concern_numeric",
+                "cells_promoted": false,
+                "checks_raised": [],
                 "dedup_group": "concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#1",
                 "description": "Tables 6 and 7 are titled AUPR/AUPRC yet contain values > 1.0 (AUPRC ratio over random predictor).",
                 "expected_check_raised": false,
@@ -6137,8 +5892,13 @@
                   "domain-bounds"
                 ],
                 "finding_id": "evidence_concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#1",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "domain-bounds"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -6176,8 +5936,15 @@
                   "copied-table-provenance"
                 ],
                 "finding_id": "evidence_concern:lit-cells-networks-20261011-ye2026grn-source-ye2026#2",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance"
+                ],
                 "is_massspecgym": false,
                 "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [
+                  "within-paper-copied-column"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
@@ -6197,6 +5964,60 @@
               {
                 "all_checks_raised": [],
                 "all_source_ids": [
+                  "lit-interactions-20261011-plmdta-source-marijan2026"
+                ],
+                "archive_key": "6707fe92eecab6982b3750e9f60ef4addac062830f11301adbb67587f9538db8",
+                "bucket": "evidence_concern_numeric",
+                "category": "evidence_concern_numeric",
+                "cells_promoted": false,
+                "checks_raised": [],
+                "dedup_group": "concern:lit-interactions-20261011-plmdta-source-marijan2026#0",
+                "description": "Table 3 KIBA rows for KronRLS, SimBoost, and DeepDTA copy values verbatim from Ozturk et al. 2018 rather than sharing the 5-seed protocol.",
+                "expected_check_raised": false,
+                "expected_checks": [
+                  "copied-table-provenance",
+                  "C15"
+                ],
+                "finding_id": "evidence_concern:lit-interactions-20261011-plmdta-source-marijan2026#0",
+                "has_implemented_check": true,
+                "implemented_expected_checks": [
+                  "copied-table-provenance",
+                  "C15"
+                ],
+                "is_massspecgym": false,
+                "miss_reason": "no_table_extracted",
+                "missing_expected_checks": [],
+                "norms": [
+                  "pdf-text-layer@1"
+                ],
+                "paper_readable": true,
+                "polarity": "target",
+                "source_id": "lit-interactions-20261011-plmdta-source-marijan2026",
+                "split": "external",
+                "status": "missed",
+                "tables_extracted": false,
+                "target_record_ids": [
+                  "lit-interactions-20261011-plmdta-eval-kronrls-similarity-vector-similarity-vector-kiba",
+                  "lit-interactions-20261011-plmdta-eval-simboost-similarity-features-similarity-features-kiba",
+                  "lit-interactions-20261011-plmdta-eval-deepdta-1d-conv-1d-conv-kiba",
+                  "lit-interactions-20261011-plmdta-result-kronrls-similarity-vector-similarity-vector-kiba-mse",
+                  "lit-interactions-20261011-plmdta-result-kronrls-similarity-vector-similarity-vector-kiba-ci",
+                  "lit-interactions-20261011-plmdta-result-simboost-similarity-features-similarity-features-kiba-mse",
+                  "lit-interactions-20261011-plmdta-result-simboost-similarity-features-similarity-features-kiba-ci",
+                  "lit-interactions-20261011-plmdta-result-deepdta-1d-conv-1d-conv-kiba-mse",
+                  "lit-interactions-20261011-plmdta-result-deepdta-1d-conv-1d-conv-kiba-ci"
+                ],
+                "target_values": [
+                  "0.411",
+                  "0.782",
+                  "0.222",
+                  "0.836",
+                  "0.194",
+                  "0.863"
+                ]
+              },
+              {
+                "all_source_ids": [
                   "lit-microbial-20261011-virobench-source-ye2026"
                 ],
                 "archive_key": "22ad7d742eeba37dd7f7f407a483776ba15fc38dedfb8c27ec05f5db231f9e42",
@@ -6211,16 +6032,21 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "no_table_extracted",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "pdf-text-layer@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-microbial-20261011-virobench-source-ye2026",
                 "split": "external",
-                "status": "missed",
+                "status": "no_check_implemented",
                 "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
@@ -6229,7 +6055,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -6245,18 +6070,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#0",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "244",
@@ -6266,7 +6096,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -6282,18 +6111,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#2",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "184",
@@ -6303,7 +6137,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -6319,18 +6152,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#3",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "557",
@@ -6341,7 +6179,6 @@
                 ]
               },
               {
-                "all_checks_raised": [],
                 "all_source_ids": [
                   "lit-structure-20261011-afesmfold-source-mahtha2026"
                 ],
@@ -6357,18 +6194,23 @@
                   "table-arithmetic-consistency"
                 ],
                 "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#4",
+                "has_implemented_check": false,
+                "implemented_expected_checks": [],
                 "is_massspecgym": false,
-                "miss_reason": "zero_promoted_results",
+                "miss_reason": "no_check_implemented",
+                "missing_expected_checks": [
+                  "table-arithmetic-consistency"
+                ],
                 "norms": [
                   "europepmc-fulltext-xml@1",
                   "jats-table-grid@1"
                 ],
-                "paper_readable": true,
+                "paper_readable": false,
                 "polarity": "target",
                 "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
                 "split": "external",
-                "status": "missed",
-                "tables_extracted": true,
+                "status": "no_check_implemented",
+                "tables_extracted": false,
                 "target_record_ids": [],
                 "target_values": [
                   "1068",
@@ -7765,18 +7607,23 @@
           },
           "known_findings_overall_non_massspecgym": {
             "cache_missing": 0,
-            "evaluated": 13,
+            "evaluated": 9,
             "found": 0,
             "funnel": {
               "cells_promoted": 0,
               "expected_check_raised": 0,
-              "paper_readable": 13,
-              "tables_extracted": 5,
-              "total": 13
+              "paper_readable": 9,
+              "tables_extracted": 1,
+              "total": 9
             },
-            "missed": 13,
+            "missed": 9,
+            "no_check_implemented": 6,
+            "no_check_implemented_missing_checks": {
+              "table-arithmetic-consistency": 6
+            },
             "recall": 0.0,
-            "unique_papers": 8
+            "total_targets": 15,
+            "unique_papers": 6
           },
           "massspecgym_design_set_row": {
             "cache_missing": 0,
@@ -7794,6 +7641,8 @@
               "zero_promoted_results": 10
             },
             "missed": 12,
+            "no_check_implemented": 0,
+            "no_check_implemented_missing_checks": {},
             "recall": 0.0,
             "total": 12,
             "unique_papers": 12
@@ -7815,128 +7664,186 @@
               "zero_promoted_results": 12
             },
             "missed": 16,
+            "no_check_implemented": 0,
+            "no_check_implemented_missing_checks": {},
             "recall": 0.0,
             "total": 16,
             "unique_papers": 11
           },
+          "no_check_implemented_targets": [
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:gfm-guide-20261014-source-hyenadna-arxiv-v2#0",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "gfm-guide-20261014-source-hyenadna-arxiv-v2",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-microbial-20261011-virobench-source-ye2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#0",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#2",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#3",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            },
+            {
+              "bucket": "evidence_concern_numeric",
+              "finding_id": "evidence_concern:lit-structure-20261011-afesmfold-source-mahtha2026#4",
+              "missing_expected_checks": [
+                "table-arithmetic-consistency"
+              ],
+              "source_id": "lit-structure-20261011-afesmfold-source-mahtha2026",
+              "split": "external"
+            }
+          ],
           "seeded_faults": {
             "by_fault": {
               "copied_disputed_row": {
                 "by_check": {
-                  "stale-or-concerned-compilation": 4,
-                  "use-case-pitfall-checklist": 4
+                  "stale-or-concerned-compilation": 4
                 },
                 "description": "a copied row whose origin is disputed",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "stale-or-concerned-compilation"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "copied_table": {
                 "by_check": {
-                  "copied-table-provenance": 4,
-                  "use-case-pitfall-checklist": 4
+                  "copied-table-provenance": 4
                 },
                 "description": "a table copied from another paper in the store",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "copied-table-provenance",
                   "C15"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "domain_bounds": {
                 "by_check": {
-                  "domain-bounds": 4,
-                  "use-case-pitfall-checklist": 4
+                  "domain-bounds": 4
                 },
                 "description": "a value outside its metric bounds",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "domain-bounds"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "grim_impossibility": {
                 "by_check": {
-                  "grim-granularity": 4,
-                  "use-case-pitfall-checklist": 4
+                  "grim-granularity": 4
                 },
                 "description": "a proportion that cannot be a whole count of N",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "grim-granularity"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "point_outside_ci": {
                 "by_check": {
-                  "point-outside-ci": 4,
-                  "use-case-pitfall-checklist": 4
+                  "point-outside-ci": 4
                 },
                 "description": "a point estimate moved outside its interval",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "point-outside-ci",
                   "C14"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "system_reordering": {
                 "by_check": {
                   "cross-study-ordering-conflict": 4,
-                  "cross-study-value-drift": 4,
-                  "use-case-pitfall-checklist": 4
+                  "cross-study-value-drift": 16
                 },
                 "description": "a pair of systems reordered against two other studies",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "cross-study-ordering-conflict",
                   "discrepancies"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "topk_inverted": {
                 "by_check": {
-                  "topk-monotonicity": 4,
-                  "use-case-pitfall-checklist": 4
+                  "topk-monotonicity": 4
                 },
                 "description": "a top-k curve inverted",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "topk-monotonicity",
                   "C14"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               },
               "value_drift_30pct": {
                 "by_check": {
-                  "cross-study-value-drift": 4,
-                  "use-case-pitfall-checklist": 4
+                  "cross-study-value-drift": 4
                 },
                 "description": "a value moved 30 percent from the store value",
-                "detection_rate": 1.0,
+                "detected_on_injected_record": 4,
                 "expected_checks": [
                   "cross-study-value-drift"
                 ],
                 "injected": 4,
-                "raised_any_non_info": 4,
-                "raised_expected": 4
+                "raised_any_non_info_on_injected_record": 4,
+                "smoke_test_pass_share": 1.0,
+                "smoke_test_passed": true
               }
             },
             "clean_dev_papers": [
@@ -7955,14 +7862,18 @@
             "eligible_dev_papers": 4,
             "eligible_papers": 4,
             "eligible_test_papers": 0,
-            "overall_detection_rate": 1.0,
+            "fault_injectors_detected": 8,
+            "fault_injectors_pass_share": 1.0,
+            "fault_injectors_total": 8,
+            "judged_on": "injected_record_ids",
             "overall_status": "measured",
-            "test_half_detection_rate": null,
+            "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 4 development papers)",
+            "smoke_test_pass_share": 1.0,
             "test_half_status": "not measured: 0 test papers kept promoted cells",
-            "total_injected": 32,
-            "total_raised_expected": 32
+            "total_detected_on_injected_record": 32,
+            "total_injected": 32
           },
-          "skipped_test_findings_count": 2,
+          "skipped_test_findings_count": 3,
           "split": "dev",
           "ts_checks_available": true,
           "unmodified_test_flags": {
@@ -8271,7 +8182,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "920bff1302f8e92fd9c6f39434c83305e7f7a0865fde70dad5805a95981e1cd8",
+      "scorecard_sha256": "d00ad96e151a0d27ca88dd82160006d26710ab00c851b1c2ada7f91c3d10c8a3",
       "set": "dev",
       "stages": [
         "1",
