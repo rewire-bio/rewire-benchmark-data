@@ -1,0 +1,521 @@
+name: Apply record changes via records CLI (temporary)
+on:
+  pull_request:
+permissions:
+  contents: read
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - name: Apply Brief D8 edits and run records change
+        run: |
+          cat <<'SPEC' > "$RUNNER_TEMP/d8_ci_spec.json"
+          {
+            "item1_reparent": {
+              "geneb-method-hyenadna-large-1m": [
+                "mrnabench-variants-2025-method-hyenadna-large-1m",
+                "regulatory-variant-20261009-model-hyenadna"
+              ]
+            },
+            "item1_rm": {
+              "beacon-model-utrbert-3mer": "mrnabench-variants-2025-method-utrbert-3mer",
+              "beacon-model-utrbert-4mer": "mrnabench-variants-2025-method-utrbert-4mer",
+              "beacon-model-utrbert-5mer": "mrnabench-variants-2025-method-utrbert-5mer",
+              "beacon-model-utrbert-6mer": "mrnabench-variants-2025-method-utrbert-6mer",
+              "bend-method-resnet": "beacon-model-resnet",
+              "nabench-method-evo-1-5-8k-base": "mrnabench-variants-2025-method-evo-1-5-8k-base",
+              "nabench-method-evo-1-8k-base": "mrnabench-variants-2025-method-evo-1-8k-base",
+              "paper-model-536a4bbdbe5a079837": "lit-protein-20261011-deepprotein-model-transformer",
+              "reported-model-ab02228f50a37c": "tgtval-20261009-method-c2s-scale"
+            },
+            "item3_rm": {
+              "ag-atlas-20261019-protocol-clinvar-snv-by-consequence-auprc": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "ag-atlas-20261019-protocol-dnm1-active-variant-ap": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "ag-atlas-20261019-protocol-gregor-recall-top50": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "ag-atlas-20261019-protocol-sge-pooled-all-variants-auprc": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "ag-atlas-20261019-protocol-sge-pooled-snv-auprc": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "ag-atlas-20261019-protocol-table-s2-clinvar": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "ag-atlas-20261019-protocol-table-s2-ncvar": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "ag-atlas-20261019-protocol-table-s2-sge": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-10": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-15": [
+                "catalog-task-enhancer-effects"
+              ],
+              "alphagenome-2026-t4-protocol-16": [
+                "catalog-task-enhancer-effects"
+              ],
+              "alphagenome-2026-t4-protocol-17": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-18": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-19": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-2": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "alphagenome-2026-t4-protocol-20": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-21": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-22": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-23": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-24": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-25": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-26": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-3": [
+                "catalog-task-rna-splice-sites"
+              ],
+              "alphagenome-2026-t4-protocol-4": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-5": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-6": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-7": [
+                "catalog-task-rna-splice-sites"
+              ],
+              "alphagenome-2026-t4-protocol-8": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-9-row10": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "alphagenome-2026-t4-protocol-9-row11": [
+                "intake-task-regulatory-track-prediction"
+              ],
+              "amp-feng-20261007-protocol-pathogenic-common-variant-classification": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "amp-feng-20261007-protocol-qtl-eqtl": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "amp-feng-20261007-protocol-qtl-ipaqtl": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "amp-feng-20261007-protocol-qtl-paqtl": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "amp-feng-20261007-protocol-qtl-sqtl": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "amp-oncology-rna-20261007-protocol-fraser-kremer-subsampling": [
+                "catalog-task-rna-splice-sites"
+              ],
+              "brca-20261009-protocol-cubuk2021-brca1": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "brca-20261009-protocol-cubuk2021-brca2": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "brca-20261009-protocol-ramadane2025-binary": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "brca-20261009-protocol-ramadane2025-pp3-bp4": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "cell-type-20261009-protocol-wu2025-hlca-to-ts": [
+                "reported-task-660753ec94e631"
+              ],
+              "cell-type-20261009-protocol-wu2025-ts-to-hlca": [
+                "reported-task-660753ec94e631"
+              ],
+              "dna-pathogen-20261009-protocol-song2025-bsi-vgs-abundance": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "dna-pathogen-20261009-protocol-song2025-zymo-abundance": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "egfrnsclc-20261009-protocol-lin2025-civic-level-assignment": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "egfrnsclc-20261009-protocol-lin2025-foundationone-relevant-vs-vus": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "egfrnsclc-20261009-protocol-lin2025-oncokb-level-assignment": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "egfrnsclc-20261009-protocol-trec2020-pm-phase1-relevance": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "egfrnsclc-20261009-protocol-trec2020-pm-phase2-evidence": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "feng-dna-fm-20261013-protocol-gtex-wb-expression-6kb": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "feng-dna-fm-20261013-protocol-gtex-wb-expression-long-768": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "feng-dna-fm-20261013-protocol-t1-enhancer": [
+                "catalog-task-enhancer-effects"
+              ],
+              "feng-dna-fm-20261013-protocol-t1-enhancer-cohn": [
+                "catalog-task-enhancer-effects"
+              ],
+              "feng-dna-fm-20261013-protocol-t1-enhancer-ensembl": [
+                "catalog-task-enhancer-effects"
+              ],
+              "feng-dna-fm-20261013-protocol-tad-attention-nt-v2": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "feng-dna-fm-20261014-protocol-t2-human-vs-worm": [
+                "intake-task-dna-sequence-classification"
+              ],
+              "gfm-guide-20261014-protocol-evee-clinvar-indel-auroc": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "gfm-guide-20261014-protocol-evee-deconfounded-snv-auroc": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "gfm-guide-20261014-protocol-evee-embedding-extraction-compute": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "gfm2-20261011-datta2026-protocol-fine-tuned-reference": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "gfm2-20261011-datta2026-protocol-frozen-probe": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "gfm2-20261011-you2026-protocol-gtex-acceptors-donors": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "gfm2-20261011-you2026-protocol-gtex-splice-15class": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "gfm2-20261011-you2026-protocol-gtex-splice-53class": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "gfm2-20261011-you2026-protocol-nt-splice-acceptors": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "gfm2-20261011-you2026-protocol-nt-splice-all": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "gfm2-20261011-you2026-protocol-nt-splice-donors": [
+                "intake-task-viral-pathogen-classification"
+              ],
+              "lu-hetero-20261019-protocol-clinvar-variant-type-auroc": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "msalign-2026-table3-task-massspecgym-formula-split-formula-supplied-r-1": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-formula-split-formula-supplied-r-20": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-formula-split-formula-supplied-r-5": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-formula-split-no-formula-r-1": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-formula-split-no-formula-r-20": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-formula-split-no-formula-r-5": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-mces-split-formula-supplied-r-1": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-mces-split-formula-supplied-r-20": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-mces-split-formula-supplied-r-5": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-mces-split-no-formula-r-1": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-mces-split-no-formula-r-20": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "msalign-2026-table3-task-massspecgym-mces-split-no-formula-r-5": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "pheno-20261022-qin2025-protocol-downsampling-rmse": [
+                "intake-task-phenotypic-screen-hit-discovery"
+              ],
+              "phylogpn-20261116-protocol-clinvar-llr-auroc": [
+                "discrepancy-v4-20261023-task-clinical-missense-pathogenicity"
+              ],
+              "regulatory-variant-20261009-protocol-gschwind2026-heldout-weighted": [
+                "catalog-task-enhancer-effects"
+              ],
+              "regulatory-variant-20261009-protocol-gschwind2026-k562-training-weighted": [
+                "catalog-task-enhancer-effects"
+              ],
+              "rna-splicing-20261009-protocol-segarracasas2025-outrider-zscore": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261009-protocol-segers2026-kremer-expression-rank": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-alavi2026-protocol-opa1-extended-positive-calls": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-fortier2026-protocol-barbosa-clinvar": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-fortier2026-protocol-barbosa-deep-intronic": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-fortier2026-protocol-ci-spliceai-benchmark": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-fortier2026-protocol-extended-clinvar": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-fortier2026-protocol-spip": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-silverstein2026-protocol-allelic-imbalance": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261011-silverstein2026-protocol-expression": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261013-spliceai2-protocol-gel-panel-enrichment": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261013-spliceai2-protocol-gtex-sqtl-classification": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261013-spliceai2-protocol-gtex-sqtl-effect-size": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261013-spliceai2-protocol-gtex-tissue-specific": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261013-spliceai2-protocol-population-constraint": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "rna-splicing-20261013-spliceai2-protocol-ukb-proteomics": [
+                "intake-task-clinical-splicing-validation"
+              ],
+              "somatic-oncogenicity-20261009-protocol-chen2020-oncokb-default": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "somatic-oncogenicity-20261009-protocol-chen2020-oncokb-median": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "somatic-oncogenicity-20261009-protocol-chen2020-viability-default": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "somatic-oncogenicity-20261009-protocol-chen2020-viability-median": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "somatic-oncogenicity-20261009-protocol-lee2026-all": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "somatic-oncogenicity-20261009-protocol-lee2026-oncogene": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "somatic-oncogenicity-20261009-protocol-lee2026-tsg": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "structural-20261009-protocol-smorodina2026-vhh-cognate-vs-shuffled": [
+                "catalog-task-complex-structure"
+              ],
+              "uc-binder-20261022-protocol-bennett-insilico-af3-success": [
+                "intake-task-de-novo-binder-design"
+              ],
+              "uc-binder-20261022-protocol-bennett-insilico-rf2-success": [
+                "intake-task-de-novo-binder-design"
+              ],
+              "uc20260930-msalign-v2-protocol-massspecgym-formula-formula-free": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "uc20260930-msalign-v2-protocol-massspecgym-formula-formula-oracle": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "uc20260930-msalign-v2-protocol-massspecgym-mces-formula-free": [
+                "discovery-benchmark-massspecgym-mass-retrieval"
+              ],
+              "uc20260930-msalign-v2-protocol-massspecgym-mces-formula-oracle": [
+                "discovery-benchmark-massspecgym-formula-retrieval"
+              ],
+              "ucc-clinical-egfr-protocol-civicfact-v3-retrieval": [
+                "intake-task-somatic-small-variant-calling"
+              ],
+              "ucc-research-protocol-abdelaal-baron-human-intra": [
+                "reported-task-660753ec94e631"
+              ],
+              "ucc-research-protocol-abdelaal-brain-inter-34pop": [
+                "reported-task-660753ec94e631"
+              ],
+              "ucc-research-protocol-project-score-prioritization": [
+                "intake-task-phenotypic-screen-hit-discovery"
+              ]
+            },
+            "item4_rm": {
+              "brca-20261009-data-ramadane2025-brca1-mave": "gfm-guides-20261014-evo2-brixi2026-data-brca1-sge-findlay2018",
+              "lit-cells-networks-20261011-perturbench-v4-data-norman19": "perturbench-dataset-norman19",
+              "lit-cells-networks-20261011-perturbench-v4-data-srivatsan20": "perturbench-dataset-srivatsan20",
+              "lit-genomics-20261011-gfmbench-data-traitgym-complex": "lit-genomics-20261011-traitgym-data-complex-traits-matched-9",
+              "lit-genomics-20261011-gfmbench-data-traitgym-mendelian": "lit-genomics-20261011-traitgym-data-mendelian-traits-matched-9",
+              "lit-otheromics-20261011-msgwild-data-denovo-bonus": "msgwild-v2-20261202-wildv2-data-denovo-bonus",
+              "lit-otheromics-20261011-msgwild-data-formula-retrieval": "msgwild-v2-20261202-wildv2-data-formula-retrieval",
+              "lit-otheromics-20261011-msgwild-data-mass-retrieval": "msgwild-v2-20261202-wildv2-data-mass-retrieval",
+              "msalign-2026-table3-dataset-massspecgym-mces-split-formula-supplied-candidate-pool": "msgwild-v2-20261202-wildv2-data-formula-retrieval",
+              "msalign-2026-table3-dataset-massspecgym-mces-split-no-formula-candidate-pool": "msgwild-v2-20261202-wildv2-data-mass-retrieval",
+              "msgwild-v2-20261202-diffms-data-denovo-bonus": "msgwild-v2-20261202-wildv2-data-denovo-bonus",
+              "msgwild-v2-20261202-flare-data-formula-retrieval": "msgwild-v2-20261202-wildv2-data-formula-retrieval",
+              "msgwild-v2-20261202-flare-data-mass-retrieval": "msgwild-v2-20261202-wildv2-data-mass-retrieval",
+              "msgwild-v2-20261202-foam-data-denovo-bonus": "msgwild-v2-20261202-wildv2-data-denovo-bonus",
+              "msgwild-v2-20261202-frigidv3-data-denovo-bonus": "msgwild-v2-20261202-wildv2-data-denovo-bonus",
+              "msgwild-v2-20261202-jestr-data-formula-retrieval": "msgwild-v2-20261202-wildv2-data-formula-retrieval",
+              "msgwild-v2-20261202-jestr-data-mass-retrieval": "msgwild-v2-20261202-wildv2-data-mass-retrieval",
+              "msgwild-v2-20261202-madgen-data-denovo-bonus": "msgwild-v2-20261202-wildv2-data-denovo-bonus",
+              "msgwild-v2-20261202-msbart-data-denovo-bonus": "msgwild-v2-20261202-wildv2-data-denovo-bonus",
+              "msgwild-v2-20261202-mvp-data-formula-retrieval": "msgwild-v2-20261202-wildv2-data-formula-retrieval",
+              "msgwild-v2-20261202-mvp-data-mass-retrieval": "msgwild-v2-20261202-wildv2-data-mass-retrieval",
+              "paper-dataset-3f9a5b3d0316153887": "msgwild-v2-20261202-wildv2-data-denovo-bonus",
+              "paper-dataset-43f783b5d7a7151aa9": "msgwild-v2-20261202-wildv2-data-mass-retrieval",
+              "paper-dataset-e3dee7ae24615eecfb": "msgwild-v2-20261202-wildv2-data-formula-retrieval",
+              "pfmbench-dataset-proteingym": "proteingym-dataset-proteingym-substitution-dms-assays",
+              "reported-dataset-9c186c8f4ed3f4": "proteingym-dataset-proteingym-substitution-dms-assays",
+              "uc20260930-msalign-v2-data-massspecgym-formula-formula-free": "msalign-2026-table3-dataset-massspecgym-formula-split-no-formula-candidate-pool",
+              "uc20260930-msalign-v2-data-massspecgym-formula-formula-oracle": "msalign-2026-table3-dataset-massspecgym-formula-split-formula-supplied-candidate-pool",
+              "uc20260930-msalign-v2-data-massspecgym-mces-formula-free": "msgwild-v2-20261202-wildv2-data-mass-retrieval",
+              "uc20260930-msalign-v2-data-massspecgym-mces-formula-oracle": "msgwild-v2-20261202-wildv2-data-formula-retrieval",
+              "uc20260930-msalign-v2-data-spectraverse-formula-free": "msalign-2026-table3-dataset-spectraverse-no-formula-candidate-pool",
+              "uc20260930-msalign-v2-data-spectraverse-formula-oracle": "msalign-2026-table3-dataset-spectraverse-formula-supplied-candidate-pool",
+              "vep-lit-20261014-data-proteingym-dms-substitutions-144fe22": "proteingym-dataset-proteingym-substitution-dms-assays"
+            },
+            "item5_bergquist": {
+              "vep-uc-20261014-eval-bergquist2025-intervals-mutpred2": "vep-uc-20261014-eval-pejaver2022-intervals-mutpred2",
+              "vep-uc-20261014-eval-bergquist2025-intervals-revel": "vep-uc-20261014-eval-pejaver2022-intervals-revel",
+              "vep-uc-20261014-eval-bergquist2025-intervals-vest4": "vep-uc-20261014-eval-pejaver2022-intervals-vest4"
+            }
+          }
+          SPEC
+          python3 - <<'EOF'
+          import json
+          import os
+          from pathlib import Path
+
+          spec = json.loads(Path(os.environ['RUNNER_TEMP'], 'd8_ci_spec.json').read_text('utf-8'))
+          item1_rm = spec['item1_rm']
+          item1_rep = spec['item1_reparent']
+          item3_rm = {k: set(v) for k, v in spec['item3_rm'].items()}
+          item4_rm = spec['item4_rm']
+          item5 = spec['item5_bergquist']
+
+          target_files = sorted(Path('data/entities').glob('*.jsonl')) + sorted(Path('data/evidence').rglob('*.jsonl'))
+          modified_ids = set()
+          for path in target_files:
+              out = []
+              changed = False
+              for line in path.read_text('utf-8').splitlines():
+                  if not line.strip():
+                      continue
+                  rec = json.loads(line)
+                  rid = rec['id']
+                  rc = False
+                  if rid in item1_rm:
+                      t = item1_rm[rid]
+                      before = len(rec.get('links', []))
+                      rec['links'] = [l for l in rec.get('links', []) if not (l['relation'] == 'configuration_of' and l['target_id'] == t)]
+                      assert len(rec['links']) == before - 1, rid
+                      rc = True
+                  if rid in item1_rep:
+                      old_t, new_t = item1_rep[rid]
+                      hits = 0
+                      for l in rec.get('links', []):
+                          if l['relation'] == 'configuration_of' and l['target_id'] == old_t:
+                              l['target_id'] = new_t
+                              hits += 1
+                      assert hits == 1, rid
+                      rc = True
+                  if rid in item3_rm:
+                      drops = item3_rm[rid]
+                      before = len(rec.get('links', []))
+                      rec['links'] = [l for l in rec.get('links', []) if not (l['relation'] == 'evaluates_task' and l['target_id'] in drops)]
+                      assert before - len(rec['links']) == len(drops), rid
+                      rc = True
+                  if rid in item4_rm:
+                      t = item4_rm[rid]
+                      before = len(rec.get('links', []))
+                      rec['links'] = [l for l in rec.get('links', []) if not (l['relation'] == 'same_data_as' and l['target_id'] == t)]
+                      assert len(rec['links']) == before - 1, rid
+                      rc = True
+                  if rid in item5:
+                      orig = item5[rid]
+                      assert rec['attributes'].get('origin') == 'paper_compilation', rid
+                      rec['attributes']['origin'] = 'author_reported'
+                      before = len(rec.get('links', []))
+                      rec['links'] = [l for l in rec.get('links', []) if not (l['relation'] == 'original_evaluation' and l['target_id'] == orig)]
+                      assert len(rec['links']) == before - 1, rid
+                      rc = True
+                  if rc:
+                      out.append(json.dumps(rec, ensure_ascii=False, separators=(',', ':')))
+                      modified_ids.add(rid)
+                      changed = True
+                  else:
+                      out.append(line)
+              if changed:
+                  path.write_text('\n'.join(out) + '\n', encoding='utf-8')
+
+          assert len(modified_ids) == 164, len(modified_ids)
+          Path(os.environ['RUNNER_TEMP'], 'd8_ids.txt').write_text(' '.join(sorted(modified_ids)), encoding='utf-8')
+          print('Edited', len(modified_ids), 'records')
+          EOF
+          npm run records -- change docs/reviews/2026-12-03-remove-wrong-links-pr554.md docs/reviews/2026-12-03-remove-wrong-links-pr554.md $(cat "$RUNNER_TEMP/d8_ids.txt")
+          npm run records -- check
+          npm run check:task-links
+          npm run checks -- baseline || echo "CHECKS_BASELINE_EXIT=$?"
+      - name: Stage modified store files as artifact
+        run: |
+          mkdir -p "$RUNNER_TEMP/records-out"
+          git status --porcelain -- data/ | awk '{print $2}' | xargs -I{} cp --parents {} "$RUNNER_TEMP/records-out/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: records-apply-output
+          path: ${{ runner.temp }}/records-out
+          retention-days: 1
