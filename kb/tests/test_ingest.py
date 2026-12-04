@@ -13,9 +13,12 @@ KB_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KB_DIR))
 sys.path.insert(0, str(KB_DIR / "tools"))
 
+import extract as kb_extract  # noqa: E402
 import identity  # noqa: E402
 import ingest as kb_ingest  # noqa: E402
 import ingest_issue  # noqa: E402
+
+REPO_ROOT = KB_DIR.parent
 
 PAPER_FIXTURE = KB_DIR / "tests" / "fixtures" / "ingest_paper"
 
@@ -284,6 +287,44 @@ class IngestTests(unittest.TestCase):
             self.assertEqual(by_val["0.903"]["row_label_parts"], [])
             self.assertIsNone(by_val["0.903"]["row_label_unresolved"])
             self.assertNotIn("row '", by_val["0.903"]["source_locator"])
+
+    def test_printed_unit_prefix_scoping_and_unicode_minus(self) -> None:
+        self.assertEqual(kb_extract.printed_unit("12.5", "% saved"), "percent")
+        self.assertEqual(kb_extract.printed_unit("12.5", "% change"), "percent")
+        self.assertEqual(kb_extract.printed_unit("12.5", "% cost-savings"), "percent")
+        self.assertIsNone(kb_extract.printed_unit("12.5", "Sample+10%WGS"))
+        self.assertEqual(kb_extract.read_cell_value("\u2212 208.11"), ("-208.11", None))
+
+        decider = kb_extract.build_decider(REPO_ROOT)
+        cond_under_acc, _ = kb_extract.decide_cell(
+            decider,
+            metric_levels=["% tumour", "Accuracy"],
+            metric_read_from="column_header",
+            system_text="ModelA",
+            system_read_from="row_label",
+            assessment_text="Bench",
+            assessment_read_from="caption",
+            printed_value="0.91",
+            header_present=True,
+            header_reason="",
+        )
+        self.assertEqual(cond_under_acc["metric"]["decided"], "accuracy")
+        self.assertIsNone(cond_under_acc["unit"]["decided"])
+
+        pct_saving, _ = kb_extract.decide_cell(
+            decider,
+            metric_levels=["% cost-savings"],
+            metric_read_from="column_header",
+            system_text="AWS",
+            system_read_from="row_label",
+            assessment_text="Bench",
+            assessment_read_from="caption",
+            printed_value="12.5",
+            header_present=True,
+            header_reason="",
+        )
+        self.assertEqual(pct_saving["unit"]["decided"], "percent")
+        self.assertIsNone(pct_saving["metric"]["decided"])
 
 
 class IngestIssueTests(unittest.TestCase):

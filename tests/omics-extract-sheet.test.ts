@@ -18,7 +18,7 @@ import { blockMarker } from "../shared/archive/layers/office/sheet";
 import { indexLayer } from "../shared/omics/spans/offsets";
 import { sliceSpan } from "../shared/omics/layers/index";
 import { buildDecider, decideCell } from "../shared/omics/extract/decide";
-import { RESOURCE_METRICS, resolveMetricHeading, SCIB_CONTEXT_METRICS } from "../shared/omics/extract/labels";
+import { printedUnit, RESOURCE_METRICS, resolveMetricHeading, SCIB_CONTEXT_METRICS } from "../shared/omics/extract/labels";
 import { readCellValue } from "../shared/omics/extract/value";
 import { sheetCandidates } from "../shared/omics/extract/sheet-pass";
 
@@ -242,6 +242,37 @@ describe("the deterministic sheet pass", () => {
       headerReason: null,
     });
     expect(batchParent.fields.metric.decided).toBe("scib-asw-batch");
+
+    expect(printedUnit("12.5", "% saved")).toBe("percent");
+    expect(printedUnit("12.5", "Sample+10%WGS")).toBeNull();
+
+    const condPctUnderAcc = decideCell(decider, {
+      metricLevels: ["% tumour", "Accuracy"],
+      metricReadFrom: "column_header",
+      systemText: "ModelA",
+      systemReadFrom: "row_label",
+      assessmentText: "",
+      assessmentReadFrom: "caption",
+      printedValue: "0.91",
+      headerPresent: true,
+      headerReason: null,
+    });
+    expect(condPctUnderAcc.fields.metric.decided).toBe("accuracy");
+    expect(condPctUnderAcc.fields.unit.decided).toBeNull();
+
+    const pctSaving = decideCell(decider, {
+      metricLevels: ["% cost-savings"],
+      metricReadFrom: "column_header",
+      systemText: "AWS",
+      systemReadFrom: "row_label",
+      assessmentText: "",
+      assessmentReadFrom: "caption",
+      printedValue: "12.5",
+      headerPresent: true,
+      headerReason: null,
+    });
+    expect(pctSaving.fields.unit.decided).toBe("percent");
+    expect(pctSaving.fields.metric.decided).toBeNull();
   });
 
   // Allowed differences between shared/archive/layers/office/sheet.ts and kb/extract.py (ooxml_sheet_tsv):

@@ -134,6 +134,7 @@ export function decideCell(
 
   // Metric.
   let metric: CandidateField;
+  let metricHeading = "";
   if (!input.headerPresent) {
     metric = empty("", input.metricReadFrom);
     undecided.push({
@@ -144,6 +145,7 @@ export function decideCell(
     });
   } else {
     const found = conceptFromHeading(decider.metrics, input.metricLevels, input.metricContext);
+    metricHeading = found.printed;
     if (found.decided) metric = { printed: found.printed, decided: found.decided, read_from: input.metricReadFrom };
     else {
       metric = empty(found.printed, input.metricReadFrom);
@@ -174,7 +176,7 @@ export function decideCell(
 
   // Unit. The percent sign, or a parenthetical the unit scheme already names.
   let unit: CandidateField;
-  const printed = printedUnit(input.printedValue, leaf);
+  const printed = printedUnit(input.printedValue, input.headerPresent ? metricHeading : "");
   const bracket = trailingParenthetical(leaf);
   const fromBracket = bracket ? lookup(decider.units, bracket) : { decided: null, matches: 0 };
   if (printed) unit = { printed: "%", decided: printed, read_from: /%/.test(input.printedValue) ? "printed_value" : input.metricReadFrom };

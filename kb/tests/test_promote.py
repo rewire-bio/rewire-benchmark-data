@@ -1933,6 +1933,152 @@ class PromoteUnitTests(unittest.TestCase):
             t5_names = {_sys_name(r) for r in res if "Table 5" in r["attributes"]["source_locator"]}
             self.assertEqual(t5_names, {"AlphaNet"})
 
+    def test_caption_percent_unit_scoping_and_table_guard(self) -> None:
+        unit_labels = kb_extract.load_scheme_labels("unit", REPO_ROOT)
+        valid_units = kb_promote._load_valid_concepts("unit")
+        metric_labels, _ = kb_promote._load_metric_vocab()
+
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="f1-score",
+                numeric_value="93.8",
+                printed_value="93.8",
+                metric_heading="F1-score (%) performance of different somatic mutation detection methods",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=valid_units,
+                metric_labels=metric_labels,
+                caption_metric_phrase="F1-score",
+                is_caption_metric=True,
+            ),
+            ("percent", None),
+        )
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="f1-score",
+                numeric_value="0.93",
+                printed_value="0.93",
+                metric_heading="F1-score on the 5% purity titration",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=valid_units,
+                metric_labels=metric_labels,
+                caption_metric_phrase="F1-score",
+                is_caption_metric=True,
+            ),
+            ("fraction", None),
+        )
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="auroc",
+                numeric_value="0.91",
+                printed_value="0.91",
+                metric_heading="AUROC for variants below 1% allele frequency",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=valid_units,
+                metric_labels=metric_labels,
+                caption_metric_phrase="AUROC",
+                is_caption_metric=True,
+            ),
+            ("unitless", None),
+        )
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="f1-score",
+                numeric_value="0.88",
+                printed_value="0.88",
+                metric_heading="Accuracy (%) and F1",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=valid_units,
+                metric_labels=metric_labels,
+            ),
+            ("fraction", None),
+        )
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="perplexity",
+                numeric_value="1.5",
+                printed_value="1.5",
+                metric_heading="CPU time (hours) and maximum memory (GB)",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=valid_units,
+                metric_labels=metric_labels,
+            ),
+            ("unitless", None),
+        )
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="runtime",
+                numeric_value="1.5",
+                printed_value="1.5",
+                metric_heading="CPU time (hours) and maximum memory (GB)",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=valid_units,
+                metric_labels=metric_labels,
+            ),
+            ("hour", None),
+        )
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="f1-score",
+                numeric_value="91.2",
+                printed_value="91.2",
+                metric_heading="F1-score (%) performance on Sample+10%WGS",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=valid_units,
+                metric_labels=metric_labels,
+                caption_metric_phrase="F1-score",
+                is_caption_metric=True,
+            ),
+            ("percent", None),
+        )
+
+        with tempfile.TemporaryDirectory(prefix="promote-cap-pct-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "paper.html"
+            html_file.write_text(
+                """<!doctype html><html><head><title>Caption percent test</title></head><body>
+<table>
+  <caption>Table 1. Accuracy of models across tumour fractions.</caption>
+  <thead><tr><th>Model</th><th>% tumour</th><th>10%WGS</th></tr></thead>
+  <tbody>
+    <tr><td>ToolA</td><td>0.81</td><td>0.82</td></tr>
+    <tr><td>ToolB</td><td>0.79</td><td>0.80</td></tr>
+    <tr><td>ToolC</td><td>0.77</td><td>0.78</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. F1-score (%) performance across tools on DREAM3.</caption>
+  <thead><tr><th>Model</th><th>SNV</th><th>INDEL</th></tr></thead>
+  <tbody>
+    <tr><td>ToolA</td><td>0.91</td><td>0.88</td></tr>
+    <tr><td>ToolB</td><td>0.85</td><td>0.83</td></tr>
+    <tr><td>ToolC</td><td>0.82</td><td>0.79</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-04")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            t0, t1 = receipt["tables"]
+            self.assertEqual(t0["shape"], "systems_in_rows")
+            self.assertEqual(t0["totals"]["kept"], 6)
+            self.assertEqual(t1["shape"], "refused")
+            self.assertIn("caption_percent_values_at_most_one", t1["shape_reason"])
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            t0_results = [r for r in recs if r["kind"] == "result"]
+            self.assertEqual(len(t0_results), 6)
+            self.assertTrue(all(r["attributes"]["unit"] == "fraction" for r in t0_results))
+
 
 if __name__ == "__main__":
     unittest.main()

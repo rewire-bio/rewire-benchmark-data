@@ -327,6 +327,6 @@ export function resolveMetricHeading(
  */
 export function printedUnit(value: string, heading: string): string | null {
   if (/%/.test(value)) return "percent";
-  if (/[\(\[]\s*%\s*[\)\]]|\bin\s*%|%\s*[\)\]]/.test(heading)) return "percent";
+  if (/^\s*%\s+\p{L}|[\(\[]\s*%\s*[\)\]]|\bin\s*%(?![A-Za-z])|%\s*[\)\]]/u.test(heading)) return "percent";
   return null;
 }
