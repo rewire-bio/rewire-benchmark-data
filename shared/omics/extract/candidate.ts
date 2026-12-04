@@ -130,6 +130,10 @@ export const candidateSchema = z
       .object({ row: z.number().int(), column: z.number().int(), basis: z.enum(["grid", "a1"]) })
       .strict(),
     row_label: z.string(),
+    /** Ordered label cells for this row, each stub column filled down over blank continuation cells. */
+    row_label_parts: z.array(z.string()),
+    /** Reason when the row's label tuple could not be resolved uniquely within its table. */
+    row_label_unresolved: z.string().nullable(),
     /** One entry per header level over this column, top level first. */
     column_header: z.array(z.string()),
     header_source: z.enum(headerSources),

@@ -146,90 +146,7 @@ NON_RESULT_ROW_EXACT = frozenset(
     }
 )
 
-NON_RESULT_COL_EXACT = frozenset(
-    {
-        "param",
-        "params",
-        "#param",
-        "#params",
-        "# param",
-        "# params",
-        "parameter",
-        "parameters",
-        "parameter count",
-        "num params",
-        "n params",
-        "epochs",
-        "epoch",
-        "batch size",
-        "batch_size",
-        "lr",
-        "learning rate",
-        "dropout",
-        "hidden size",
-        "layers",
-        "#layers",
-        "# layers",
-        "num layers",
-        "heads",
-        "tokens",
-        "samples",
-        "# samples",
-        "sample size",
-        "sequences",
-        "# sequences",
-        "positives",
-        "negatives",
-        "positive",
-        "negative",
-        "train",
-        "test",
-        "validation",
-        "val",
-        "dataset size",
-        "no. datasets",
-        "no. classes",
-        "sequence length",
-        "sequence length (bp)",
-        "split",
-        "size",
-        "total",
-        "count",
-        "counts",
-        "total count",
-        "total counts",
-        "variants",
-        "genes",
-        "proteins",
-        "reads",
-        "records",
-        "entries",
-        "datasets",
-        "samples",
-        "positives",
-        "negatives",
-        "# variants",
-        "# genes",
-        "# proteins",
-        "# reads",
-        "# tools",
-        "# models",
-        "# methods",
-        "# datasets",
-        "# records",
-        "# samples",
-        "# positives",
-        "# negatives",
-        "# cells",
-        "# sequences",
-        "n",
-        "year",
-        "ref",
-        "reference",
-        "references",
-        "citation",
-    }
-)
+NON_RESULT_COL_EXACT = kb_extract.NON_RESULT_COL_EXACT
 
 NON_RESULT_TABLE_CAPTION_RE = re.compile(
     r"\b(?:(?:dataset|cohort|sample|data|benchmark|tool|model|method|variant|gene|cell)\s+"
@@ -526,21 +443,7 @@ def _caption_disambiguates_heading(caption: str, heading: str) -> str | None:
 
 
 def _is_non_result_col(label: str) -> bool:
-    norm = _normalise_key(label)
-    if not norm:
-        return False
-    if norm in NON_RESULT_COL_EXACT:
-        return True
-    if re.match(
-        r"^(?:no\.|#|num\.|number\s+of|total\s+number\s+of|count\s+of)\s+"
-        r"(?:params|parameters|samples|datasets|classes|layers|sequences|epochs|"
-        r"variants|genes|proteins|reads|tools|models|methods|records|entries|items|cases|cells|clusters|batches|positives|negatives)\b",
-        norm,
-    ):
-        return True
-    if re.match(r"^(?:learning rate|batch size|sequence length|dataset size|sample size)\b", norm):
-        return True
-    return False
+    return kb_extract.is_non_result_col(label)
 
 
 def _metric_hits_in_text(text: str, metric_labels: dict[str, list[str]]) -> list[tuple[str, str]]:
@@ -1795,44 +1698,17 @@ def _table_stub_info(
     cand_cols = {col for c in rows if (col := _cand_col_0(c)) is not None}
     if grid_table is not None:
         cell_by_rc = kb_extract._grid_cell_map(grid_table)
-        col_cand_counts = collections.Counter(_cand_col_0(c) for c in rows)
+        col_cand_counts = collections.Counter(col for c in rows if (col := _cand_col_0(c)) is not None)
         h_rows, raw_headers, _, _ = kb_extract._headers_of(grid_table)
         body_start = int(grid_table.get("body_start", h_rows))
         headers_levels = [kb_extract.heading_levels(path) for path in raw_headers]
         ncols = int(grid_table["columns"])
-        col_context = kb_extract.table_metric_context(
+        stub_cols = kb_extract.table_stub_columns(
+            grid_table,
             metric_labels,
-            [headers_levels[c][0] for c in range(ncols) if c < len(headers_levels) and headers_levels[c]],
+            col_cand_counts=col_cand_counts,
+            cell_map=cell_by_rc,
         )
-        stub_cols: list[int] = [0] if ncols > 0 else []
-        for col in range(1, ncols):
-            lvls = headers_levels[col] if col < len(headers_levels) else []
-            leaf = lvls[0] if lvls else ""
-            if (leaf and _lookup_metric(metric_labels, leaf, context_metrics=col_context) is not None) or (
-                leaf and _is_non_result_col(leaf)
-            ):
-                break
-            if col in cand_cols and leaf:
-                break
-            col_cand_rows = col_cand_counts.get(col, 0)
-            body_non_empty = 0
-            body_text_non_num = 0
-            for r in range(body_start, int(grid_table["rows"])):
-                val = ((cell_by_rc.get((r, col)) or {}).get("text") or "").strip()
-                if val:
-                    body_non_empty += 1
-                    if kb_extract.read_cell_value(val) is None:
-                        body_text_non_num += 1
-            if col in cand_cols:
-                # Only allow a blank-header, predominantly text column (e.g. a single ragged shifted row) to stay in stub_cols.
-                if not leaf and body_text_non_num > col_cand_rows and body_text_non_num >= 2:
-                    stub_cols.append(col)
-                    continue
-                break
-            if body_non_empty > 0 or leaf:
-                stub_cols.append(col)
-            else:
-                break
         stub_headers = [
             " / ".join(dict.fromkeys(headers_levels[c])) if c < len(headers_levels) and headers_levels[c] else ""
             for c in stub_cols

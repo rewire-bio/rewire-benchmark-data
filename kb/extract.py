@@ -1438,6 +1438,22 @@ AMBIGUOUS_METRIC_HEADINGS = frozenset(_METRIC_HEADING_RULES["ambiguous_headings"
 # Metrics whose value is a quantity of time, memory, throughput, energy, power or money.
 RESOURCE_METRICS = frozenset(_METRIC_HEADING_RULES["resource_metrics"])
 
+_STUB_RULES_PATH = REPO_ROOT / "shared" / "omics" / "extract" / "stub-rules.json"
+_STUB_RULES = json.loads(_STUB_RULES_PATH.read_text("utf-8"))
+NON_RESULT_COL_EXACT = frozenset(_STUB_RULES["non_result_col_exact"])
+_NON_RESULT_COL_PATTERNS = tuple(re.compile(pat) for pat in _STUB_RULES["non_result_col_patterns"])
+
+
+def is_non_result_col(label: str) -> bool:
+    """Return True if a column heading names a count or hyperparameter column rather than a result metric."""
+    cleaned = re.sub(r"[*\u2020\u2021\u00a7\u00b6]+", "", label)
+    norm = re.sub(r"\s+", " ", cleaned).strip().casefold()
+    if not norm:
+        return False
+    if norm in NON_RESULT_COL_EXACT:
+        return True
+    return any(pat.match(norm) for pat in _NON_RESULT_COL_PATTERNS)
+
 _BATCH_QUALIFIER_RE = re.compile(r"\b(?:batch|batch[- ]correction|batch[- ]mixing|batch[- ]effect)\b", re.IGNORECASE)
 _LABEL_QUALIFIER_RE = re.compile(
     r"\b(?:cell[- ]type|label|labels|bio[- ]conservation|biological[- ]conservation|biological[- ]preservation|bio)\b",
@@ -1786,6 +1802,8 @@ def build_candidate(
     anchor: dict[str, Any],
     position: dict[str, Any],
     row_label: str,
+    row_label_parts: list[str] | None = None,
+    row_label_unresolved: str | None = None,
     column_header: list[str],
     header_source: str,
     header_rule: str | None,
@@ -1804,11 +1822,14 @@ def build_candidate(
             [source_id, layer_sha256, route, str(anchor["index"]), str(position["row"]), str(position["column"])]
         ).encode("utf-8")
     ).hexdigest()[:16]
+    parts = list(row_label_parts) if row_label_parts is not None else ([row_label] if row_label.strip() else [])
+    non_empty_parts = [p.strip() for p in parts if p.strip()]
+    row_selector_text = " | ".join(non_empty_parts) if len(parts) > 1 and non_empty_parts else row_label
     anc = anchor_of(anchor)
     anchors = [anc] if anc else []
     selectors: list[dict[str, Any]] = []
-    if row_label.strip():
-        selectors.append({"key": "row", "value": row_label, "form": "quoted", "raw": f"row '{row_label}'"})
+    if row_selector_text.strip():
+        selectors.append({"key": "row", "value": row_selector_text, "form": "quoted", "raw": f"row '{row_selector_text}'"})
     col_leaf = next((lvl for lvl in reversed(column_header) if lvl.strip()), "")
     if col_leaf:
         selectors.append({"key": "column", "value": col_leaf, "form": "quoted", "raw": f"column '{col_leaf}'"})
@@ -1834,6 +1855,8 @@ def build_candidate(
         "anchor": anchor,
         "position": position,
         "row_label": row_label,
+        "row_label_parts": parts,
+        "row_label_unresolved": row_label_unresolved,
         "column_header": column_header,
         "header_source": header_source,
         "header_rule": header_rule,
@@ -1853,6 +1876,74 @@ def build_candidate(
         "undecided": undecided,
         "complete": len(undecided) == 0,
     }
+
+
+def table_stub_columns(
+    table: dict[str, Any],
+    metric_labels: dict[str, list[str]],
+    *,
+    col_cand_counts: Mapping[int, int] | None = None,
+    cell_map: Mapping[tuple[int, int], dict[str, Any]] | None = None,
+) -> list[int]:
+    """Return leading label-column indices for a table using the shared stub-block rule."""
+    cmap = cell_map if cell_map is not None else _grid_cell_map(table)
+    h_rows, raw_headers, _, _ = _headers_of(table)
+    body_start = int(table.get("body_start", h_rows))
+    headers_levels = [heading_levels(path) for path in raw_headers]
+    ncols = int(table["columns"])
+    if ncols <= 0:
+        return []
+    nrows = int(table["rows"])
+    if col_cand_counts is None:
+        label_col = 0 if ncols > 1 else -1
+        inferred_counts: dict[int, int] = {}
+        for c in table["cells"]:
+            if c["header"] or c["row"] < h_rows or c["column"] == label_col:
+                continue
+            if c["start"] is None or c["end"] is None:
+                continue
+            if read_cell_value(c["text"]) is None:
+                continue
+            inferred_counts[int(c["column"])] = inferred_counts.get(int(c["column"]), 0) + 1
+        cand_counts: Mapping[int, int] = inferred_counts
+    else:
+        cand_counts = col_cand_counts
+
+    col_context = table_metric_context(
+        metric_labels,
+        [headers_levels[c][0] for c in range(ncols) if c < len(headers_levels) and headers_levels[c]],
+    )
+    stub_cols: list[int] = [0]
+    for col in range(1, ncols):
+        lvls = headers_levels[col] if col < len(headers_levels) else []
+        leaf = lvls[0] if lvls else ""
+        if (leaf and resolve_metric_heading(metric_labels, leaf, context_metrics=col_context)[0] is not None) or (
+            leaf and is_non_result_col(leaf)
+        ):
+            break
+        col_cand_rows = cand_counts.get(col, 0)
+        in_cand_cols = col_cand_rows > 0
+        if in_cand_cols and leaf:
+            break
+        body_non_empty = 0
+        body_text_non_num = 0
+        for r in range(body_start, nrows):
+            val = ((cmap.get((r, col)) or {}).get("text") or "").strip()
+            if val:
+                body_non_empty += 1
+                if read_cell_value(val) is None:
+                    body_text_non_num += 1
+        if in_cand_cols:
+            # Keep a blank-header, predominantly text column (e.g. a single ragged shifted row) in stub_cols.
+            if not leaf and body_text_non_num > col_cand_rows and body_text_non_num >= 2:
+                stub_cols.append(col)
+                continue
+            break
+        if body_non_empty > 0 or leaf:
+            stub_cols.append(col)
+        else:
+            break
+    return stub_cols
 
 
 def _grid_cell_map(table: dict[str, Any]) -> dict[tuple[int, int], dict[str, Any]]:
@@ -2056,6 +2147,54 @@ def extract_markup_candidates(
         for mr in sorted(misaligned):
             misaligned_rows.append({"table_index": table["index"], "row": mr, "reason": misaligned[mr]})
 
+        col_cand_counts: dict[int, int] = {}
+        for cell in table["cells"]:
+            if cell["header"] or cell["row"] < h_rows or cell["row"] in misaligned:
+                continue
+            if cell["column"] == label_col:
+                continue
+            if cell["start"] is None or cell["end"] is None:
+                continue
+            if read_cell_value(cell["text"]) is None:
+                continue
+            col_cand_counts[int(cell["column"])] = col_cand_counts.get(int(cell["column"]), 0) + 1
+
+        stub_cols = table_stub_columns(table, decider.metrics, col_cand_counts=col_cand_counts, cell_map=cell_map)
+        row_parts_by_row: dict[int, list[str]] = {}
+        row_unresolved_by_row: dict[int, str | None] = {}
+        if label_col >= 0 and len(stub_cols) >= 2:
+            ncols = int(table["columns"])
+            origin_by_row: dict[int, list[dict[str, Any]]] = {}
+            for c in table["cells"]:
+                origin_by_row.setdefault(int(c["row"]), []).append(c)
+            carry = [""] * len(stub_cols)
+            row_norm_keys: dict[int, tuple[str, ...]] = {}
+            for r in range(h_rows, int(table["rows"])):
+                if r in misaligned:
+                    continue
+                orig = origin_by_row.get(r, [])
+                all_header = bool(orig) and all(bool(c.get("header")) for c in orig)
+                max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
+                banner = len(orig) == 1 and (max_cs >= ncols or not any(read_cell_value(c["text"]) is not None for c in orig))
+                if all_header or banner:
+                    continue
+                parts: list[str] = []
+                for idx_sc, sc in enumerate(stub_cols):
+                    c_sc = cell_map.get((r, sc))
+                    raw_txt = c_sc["text"].strip() if c_sc and c_sc.get("text") else ""
+                    if raw_txt:
+                        carry[idx_sc] = raw_txt
+                    parts.append(carry[idx_sc])
+                row_parts_by_row[r] = parts
+                row_norm_keys[r] = tuple(re.sub(r"\s+", " ", p).strip().lower() for p in parts)
+            norm_counts: dict[tuple[str, ...], int] = {}
+            for nk in row_norm_keys.values():
+                if any(nk):
+                    norm_counts[nk] = norm_counts.get(nk, 0) + 1
+            for r, nk in row_norm_keys.items():
+                if any(nk) and norm_counts.get(nk, 0) >= 2:
+                    row_unresolved_by_row[r] = "duplicate_row_label"
+
         row_labels = []
         for r in range(h_rows, table["rows"]):
             if r in misaligned:
@@ -2125,6 +2264,8 @@ def extract_markup_candidates(
                     anchor={"kind": "table", "index": table["index"], "label": t_label, "caption": caption},
                     position={"row": cell["row"], "column": cell["column"], "basis": "grid"},
                     row_label=row_label,
+                    row_label_parts=row_parts_by_row.get(cell["row"]) if len(stub_cols) >= 2 else ([row_label] if row_label.strip() else []),
+                    row_label_unresolved=row_unresolved_by_row.get(cell["row"]) if len(stub_cols) >= 2 else None,
                     column_header=path,
                     header_source=h_source,
                     header_rule=h_rule,

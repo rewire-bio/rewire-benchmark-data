@@ -330,7 +330,7 @@ def _extract_row_col(
     loc = str(locator or "")
     if not is_gold and cand is not None:
         row_raw = str(cand.get("row_label") or "").strip()
-        if not row_raw:
+        if not row_raw and "row_label" not in cand:
             mr = re.search(r",\s*row\s+'([^']+)'", loc)
             if mr:
                 row_raw = mr.group(1)
