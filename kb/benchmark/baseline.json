@@ -4556,7 +4556,7 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "f2b5a7d8fb75f7500557b1f250360160d2c00ee255dfda5064ace5c421cd9ed1",
+        "code_sha256": "a61b27434c88d92dabc8969439a636007a264391a2e59837c637072d75d44b08",
         "store_sha256": "bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93"
       },
       "metrics": {
@@ -4761,7 +4761,7 @@
               "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev",
               "stratum": "pdf_only",
-              "tables": 13,
+              "tables": 10,
               "zero_yield_reason": null
             },
             {
@@ -4815,27 +4815,27 @@
           ]
         },
         "stage2": {
-          "ambiguous": 43,
+          "ambiguous": 40,
           "by_split": {
             "dev": {
-              "ambiguous": 43,
+              "ambiguous": 40,
               "gold_results": 7121,
               "matched_equiv": 328,
-              "matched_exact": 1943,
+              "matched_exact": 4215,
               "pipeline_candidates": 60531,
-              "position_matched": 2201,
+              "position_matched": 4473,
               "position_matched_partial_label": 0,
-              "same_row_value_col_differs": 1,
+              "same_row_value_col_differs": 4,
               "unique_value_matched": 70,
               "unparsed_gold_locators": 16,
-              "value_found_row_lost": 2568
+              "value_found_row_lost": 296
             }
           },
           "excluded_promoted_by_results": 0,
           "gold_results_total": 7121,
-          "matched_exact_printed": 1943,
+          "matched_exact_printed": 4215,
           "matched_numeric_equivalent": 328,
-          "matched_total": 2271,
+          "matched_total": 4543,
           "per_paper": [
             {
               "ambiguous": 0,
@@ -5098,24 +5098,24 @@
               "value_found_row_lost": 0
             },
             {
-              "ambiguous": 43,
+              "ambiguous": 40,
               "gold_results": 2464,
-              "matched_exact_printed": 148,
-              "matched_total": 148,
+              "matched_exact_printed": 2420,
+              "matched_total": 2420,
               "pipeline_candidates": 4132,
-              "position_matched": 80,
+              "position_matched": 2352,
               "position_matched_partial_label": 0,
-              "recall_exact": 0.0601,
-              "recall_numeric_equiv": 0.0601,
-              "recall_position_matched": 0.0325,
+              "recall_exact": 0.9821,
+              "recall_numeric_equiv": 0.9821,
+              "recall_position_matched": 0.9545,
               "recall_unique_value": 0.0276,
-              "same_row_value_col_differs": 1,
+              "same_row_value_col_differs": 4,
               "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev",
               "stratum": "pdf_only",
               "unique_value_matched": 68,
               "unparsed_gold_locators": 0,
-              "value_found_row_lost": 2272
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5238,18 +5238,18 @@
               "value_found_row_lost": 0
             }
           ],
-          "position_matched": 2201,
+          "position_matched": 4473,
           "position_matched_partial_label": 0,
           "precision_sample_count": 80,
-          "promoted_sample_pool": 9076,
+          "promoted_sample_pool": 11252,
           "promoted_unmatched_sample_pool": 8242,
-          "recall_exact_printed": 0.2729,
-          "recall_numeric_equivalent": 0.3189,
-          "recall_position_matched": 0.3091,
+          "recall_exact_printed": 0.5919,
+          "recall_numeric_equivalent": 0.638,
+          "recall_position_matched": 0.6281,
           "recall_unique_value": 0.0098,
-          "same_row_value_col_differs": 1,
+          "same_row_value_col_differs": 4,
           "unique_value_matched": 70,
-          "unmatched_pipeline_cells": 58260,
+          "unmatched_pipeline_cells": 55988,
           "unparsed_gold_locators": {
             "by_form": {
               "figure_or_panel": 15,
@@ -5299,59 +5299,56 @@
             },
             "total": 16
           },
-          "value_found_row_lost": 2568,
+          "value_found_row_lost": 296,
           "without_top3_papers": {
-            "ambiguous": 43,
+            "ambiguous": 0,
             "excluded_papers": [
+              "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "brca-20261009-source-cubuk2021-supplementary-tables",
-              "rna-pathogen-20261009-source-devries2021-supp"
+              "brca-20261009-source-cubuk2021-supplementary-tables"
             ],
-            "gold_results_total": 5573,
-            "matched_total": 725,
-            "position_matched": 655,
-            "recall_headline": 0.1301,
-            "recall_position_matched": 0.1175,
-            "recall_unique_value": 0.0126,
-            "same_row_value_col_differs": 1,
-            "unique_value_matched": 70,
-            "value_found_row_lost": 2568
+            "gold_results_total": 3408,
+            "matched_total": 874,
+            "position_matched": 872,
+            "recall_headline": 0.2565,
+            "recall_position_matched": 0.2559,
+            "recall_unique_value": 0.0006,
+            "same_row_value_col_differs": 0,
+            "unique_value_matched": 2,
+            "value_found_row_lost": 296
           }
         },
         "stage3": {
           "by_split": {
             "dev": {
-              "dropped_in_promote": 1437,
-              "matched_and_promoted": 834,
-              "matched_cells": 2271,
+              "dropped_in_promote": 1533,
+              "matched_and_promoted": 3010,
+              "matched_cells": 4543,
               "papers_with_drops": 8,
-              "promoted_results": 9076,
+              "promoted_results": 11252,
               "promoted_unmatched": 8242,
               "reasons": {
-                "ambiguous_duplicate_table_without_section": 34,
                 "ambiguous_metric_heading": 176,
-                "blank_or_shifted_header_row": 84,
+                "blank_or_shifted_header_row": 180,
                 "missing_metric_heading": 154,
-                "no_metric_axis": 521,
+                "no_metric_axis": 491,
                 "non_result_column_or_metric": 13,
+                "non_result_row": 64,
                 "ranking_table": 56,
                 "row_axis_not_identified": 254,
                 "unresolved_metric": 145
               },
               "reasons_exact": {
-                "ambiguous_duplicate_table_without_section: multiple tables in 'Table S2' share label, caption, and row keys without a distinguishing section banner": 17,
-                "ambiguous_duplicate_table_without_section: multiple tables in 'Table S3' share label, caption, and row keys without a distinguishing section banner": 17,
                 "ambiguous_metric_heading:ASW": 96,
                 "ambiguous_metric_heading:Batch integration": 80,
-                "blank_or_shifted_header_row: 8 value column(s) have blank headers": 84,
+                "blank_or_shifted_header_row: 8 value column(s) have blank headers": 180,
                 "missing_metric_heading": 154,
-                "no_metric_axis: 0/15 column metric hits, 0/22 row metric hits": 15,
-                "no_metric_axis: 0/15 column metric hits, 0/43 row metric hits": 15,
                 "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
                 "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
                 "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
                 "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
                 "non_result_column_or_metric:Number of samples correctly positive (mixed infections counted as single) out of 13 samples*": 13,
+                "non_result_row:Average": 64,
                 "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
                 "row_axis_not_identified: stub column 1 label(s) ['GCN', 'MLP'] match known or generic systems": 253,
                 "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
@@ -5435,40 +5432,40 @@
               "dataset_linked_to_existing": {
                 "linked": 0,
                 "rate": 0.0,
-                "total": 709
+                "total": 2885
               },
-              "dropped_in_promote": 1436,
+              "dropped_in_promote": 1532,
               "fields": {
                 "dataset_or_subset": {
                   "reason": "not measured: the pipeline does not produce this field",
                   "status": "not_measured"
                 },
                 "direction": {
-                  "agree": 709,
+                  "agree": 2885,
                   "agreement_all": 1.0,
                   "agreement_populated": 1.0,
                   "both_missing": 0,
-                  "compared": 709,
+                  "compared": 2885,
                   "disagree": 0,
                   "pipeline_only": 0,
                   "store_only": 0
                 },
                 "metric": {
-                  "agree": 703,
-                  "agreement_all": 0.9915,
-                  "agreement_populated": 0.9915,
+                  "agree": 2879,
+                  "agreement_all": 0.9979,
+                  "agreement_populated": 0.9979,
                   "both_missing": 0,
-                  "compared": 709,
+                  "compared": 2885,
                   "disagree": 6,
                   "pipeline_only": 0,
                   "store_only": 0
                 },
                 "reported_name": {
-                  "agree": 709,
+                  "agree": 2885,
                   "agreement_all": 1.0,
                   "agreement_populated": 1.0,
                   "both_missing": 0,
-                  "compared": 709,
+                  "compared": 2885,
                   "disagree": 0,
                   "pipeline_only": 0,
                   "store_only": 0
@@ -5478,36 +5475,36 @@
                   "status": "not_measured"
                 },
                 "unit": {
-                  "agree": 709,
+                  "agree": 2885,
                   "agreement_all": 1.0,
                   "agreement_populated": 1.0,
                   "both_missing": 0,
-                  "compared": 709,
+                  "compared": 2885,
                   "disagree": 0,
                   "pipeline_only": 0,
                   "store_only": 0
                 }
               },
-              "matched_and_promoted": 709,
-              "matched_cells": 2145,
-              "promoted_results": 8918,
+              "matched_and_promoted": 2885,
+              "matched_cells": 4417,
+              "promoted_results": 11094,
               "promoted_unmatched": 8209
             }
           },
           "dataset_linked_to_existing": {
             "linked": 0,
             "rate": 0.0,
-            "total": 834
+            "total": 3010
           },
           "disagreement_sample_count": 28,
           "disagreements_total": 28,
           "drop_reasons": {
-            "ambiguous_duplicate_table_without_section": 34,
             "ambiguous_metric_heading": 176,
-            "blank_or_shifted_header_row": 84,
+            "blank_or_shifted_header_row": 180,
             "missing_metric_heading": 154,
-            "no_metric_axis": 521,
+            "no_metric_axis": 491,
             "non_result_column_or_metric": 13,
+            "non_result_row": 64,
             "ranking_table": 56,
             "row_axis_not_identified": 254,
             "unresolved_metric": 145
@@ -5552,6 +5549,19 @@
               "split": "dev"
             },
             {
+              "dropped_in_promote": 244,
+              "matched_and_promoted": 2176,
+              "matched_cells": 2420,
+              "promoted_results": 2196,
+              "promoted_unmatched": 20,
+              "reasons": {
+                "blank_or_shifted_header_row": 180,
+                "non_result_row": 64
+              },
+              "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
+              "split": "dev"
+            },
+            {
               "dropped_in_promote": 232,
               "matched_and_promoted": 65,
               "matched_cells": 297,
@@ -5563,20 +5573,6 @@
                 "unresolved_metric": 65
               },
               "source_id": "rna-pathogen-20261009-source-devries2021-supp",
-              "split": "dev"
-            },
-            {
-              "dropped_in_promote": 148,
-              "matched_and_promoted": 0,
-              "matched_cells": 148,
-              "promoted_results": 20,
-              "promoted_unmatched": 20,
-              "reasons": {
-                "ambiguous_duplicate_table_without_section": 34,
-                "blank_or_shifted_header_row": 84,
-                "no_metric_axis": 30
-              },
-              "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev"
             },
             {
@@ -5617,19 +5613,16 @@
             }
           ],
           "drop_reasons_exact": {
-            "ambiguous_duplicate_table_without_section: multiple tables in 'Table S2' share label, caption, and row keys without a distinguishing section banner": 17,
-            "ambiguous_duplicate_table_without_section: multiple tables in 'Table S3' share label, caption, and row keys without a distinguishing section banner": 17,
             "ambiguous_metric_heading:ASW": 96,
             "ambiguous_metric_heading:Batch integration": 80,
-            "blank_or_shifted_header_row: 8 value column(s) have blank headers": 84,
+            "blank_or_shifted_header_row: 8 value column(s) have blank headers": 180,
             "missing_metric_heading": 154,
-            "no_metric_axis: 0/15 column metric hits, 0/22 row metric hits": 15,
-            "no_metric_axis: 0/15 column metric hits, 0/43 row metric hits": 15,
             "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
             "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
             "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
             "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
             "non_result_column_or_metric:Number of samples correctly positive (mixed infections counted as single) out of 13 samples*": 13,
+            "non_result_row:Average": 64,
             "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
             "row_axis_not_identified: stub column 1 label(s) ['GCN', 'MLP'] match known or generic systems": 253,
             "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
@@ -5644,38 +5637,38 @@
             "unresolved_metric:Tabula Sapiens (483k)": 16,
             "unresolved_metric:Total mNGS hits with PCR data available (TP+FP)": 13
           },
-          "dropped_in_promote": 1437,
+          "dropped_in_promote": 1533,
           "fields": {
             "dataset_or_subset": {
               "reason": "not measured: the pipeline does not produce this field",
               "status": "not_measured"
             },
             "direction": {
-              "agree": 834,
+              "agree": 3010,
               "agreement_all": 1.0,
               "agreement_populated": 1.0,
               "both_missing": 0,
-              "compared": 834,
+              "compared": 3010,
               "disagree": 0,
               "pipeline_only": 0,
               "store_only": 0
             },
             "metric": {
-              "agree": 828,
-              "agreement_all": 0.9928,
-              "agreement_populated": 0.9928,
+              "agree": 3004,
+              "agreement_all": 0.998,
+              "agreement_populated": 0.998,
               "both_missing": 0,
-              "compared": 834,
+              "compared": 3010,
               "disagree": 6,
               "pipeline_only": 0,
               "store_only": 0
             },
             "reported_name": {
-              "agree": 834,
+              "agree": 3010,
               "agreement_all": 1.0,
               "agreement_populated": 1.0,
               "both_missing": 0,
-              "compared": 834,
+              "compared": 3010,
               "disagree": 0,
               "pipeline_only": 0,
               "store_only": 0
@@ -5685,18 +5678,18 @@
               "status": "not_measured"
             },
             "unit": {
-              "agree": 812,
-              "agreement_all": 0.9736,
-              "agreement_populated": 0.9736,
+              "agree": 2988,
+              "agreement_all": 0.9927,
+              "agreement_populated": 0.9927,
               "both_missing": 0,
-              "compared": 834,
+              "compared": 3010,
               "disagree": 22,
               "pipeline_only": 0,
               "store_only": 0
             }
           },
-          "matched_and_promoted": 834,
-          "matched_cells": 2271,
+          "matched_and_promoted": 3010,
+          "matched_cells": 4543,
           "per_paper": [
             {
               "dropped_in_promote": 305,
@@ -5708,6 +5701,17 @@
               "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
               "split": "dev",
               "stratum": "spreadsheet_or_csv"
+            },
+            {
+              "dropped_in_promote": 244,
+              "gold_results": 2464,
+              "matched_and_promoted": 2176,
+              "matched_cells": 2420,
+              "promoted_results": 2196,
+              "promoted_unmatched": 20,
+              "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
+              "split": "dev",
+              "stratum": "pdf_only"
             },
             {
               "dropped_in_promote": 312,
@@ -5752,17 +5756,6 @@
               "source_id": "clape-smb-2024",
               "split": "dev",
               "stratum": "jats_xml"
-            },
-            {
-              "dropped_in_promote": 148,
-              "gold_results": 2464,
-              "matched_and_promoted": 0,
-              "matched_cells": 148,
-              "promoted_results": 20,
-              "promoted_unmatched": 20,
-              "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
-              "split": "dev",
-              "stratum": "pdf_only"
             },
             {
               "dropped_in_promote": 0,
@@ -5919,7 +5912,7 @@
               "stratum": "html_403"
             }
           ],
-          "promoted_results": 9076,
+          "promoted_results": 11252,
           "promoted_unmatched": 8242,
           "scored_on": "linked_batch.jsonl",
           "twome_lm_table1_swapped_disagreements": 0
@@ -8745,16 +8738,16 @@
             },
             "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2": {
               "archive_key": "10a109d80f6f49446ea84bd9f7f6b31c20d634516c8666376ac8a8f51f3236d0",
-              "candidates_sha256": "c042352c5e886acc9e1bb0d6c97d52bc2d830723a72c32afea09de495a79217c",
-              "grounding_changes_sha256": "e1a63e3d84e6d9a82c899fabfd8db899900a727b7ad913045955ffe5b0a84e3e",
-              "ingest_output_sha256": "975e2f6aa099b9110b4dbfb7aa066fd7cd149520f3f811e509b1c4351d3c2096",
-              "linked_batch_sha256": "0bc4c8f15df9b32df093e42b502d2cea8a9d4889bbfaa296252757277d0e04a7",
-              "pipeline_output_sha256": "ddea02ea50c1bc1d09151a4dee73600d58b7263f7a6660bbaaa0a9ecd1def861",
-              "promote_batch_sha256": "6829289fc5ff0d5e63fb739806e7f61133091f34a89167ad74e0453d74b3edec",
-              "promote_output_sha256": "853d18ac27612a0d3123ac5a8e0f57f91d023b2afb56f6b20c73297d4d7f6e16",
+              "candidates_sha256": "6ea99a52e8039e0d2d1711a0e91bd628996c6f7f433cdae34e669c872e4d6bca",
+              "grounding_changes_sha256": "59ba82d9399cd53f9e025a7a069bd36a8d9792e2eeb7468c4086dc689631ebba",
+              "ingest_output_sha256": "d698a3ac3a6681f775d5954ccc7b67194d91509bb894310a2e0e2b22c8d30cf0",
+              "linked_batch_sha256": "cf68aca9df4968c56da9825b68b0e1de77c0388efb07e8169270856e47af2287",
+              "pipeline_output_sha256": "371b80c61588feb4e236570f01be9e4adc1386c90c6392d8fb1a216802c584b2",
+              "promote_batch_sha256": "d4424deb76219f8a95159792bc51c3457bc241c05d8bf8da34a41f89d14a43c4",
+              "promote_output_sha256": "47a47b7a331def66f6caa3585aa321d695cc3a39864c1106695bdfdf02df8a02",
               "split": "dev",
               "stratum": "pdf_only",
-              "tool_agnostic_sha256": "25e7bc3a162f28dca7f68d5ce8283a25e44a44aab41d3baeccb6979b73975cae"
+              "tool_agnostic_sha256": "1d767b0b7082e5592c617e1f7f882d9fb9d71da1ec5c4dee7bd3716192506f47"
             },
             "source-alphagenome-nature2026-tables": {
               "archive_key": "833cb78b6ae6fe39415cfff296ac00c48d800326139f13eb307531a1cc133154",
@@ -8806,7 +8799,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "e5f0595afb46134921c37e2e1a126a8677467350552ade62db53a1db2dd8aea9",
+      "scorecard_sha256": "0bfa67c2731ca313ff7335991d5772252ffa8c48acb90ccbaeeeec8534043b3b",
       "set": "dev",
       "stages": [
         "1",

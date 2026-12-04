@@ -351,6 +351,22 @@ def _split_store_row_parts(raw_row: str, block_norm: str | None) -> tuple[str, .
     return tuple(parts)
 
 
+_STORE_SECTION_QUOTED_RE = re.compile(r"\bsection\s+(['\"])(.+?)\1", re.I)
+_STORE_SECTION_NAMED_RE = re.compile(r"(?:^|,)\s*([^,'\"]+?)\s+section\s*(?=,|$)", re.I)
+
+
+def _store_locator_section(locator: str) -> str | None:
+    """Return the table section a store locator names (`section 'X'` or `, X section,`), normalised."""
+    loc = str(locator or "")
+    m = _STORE_SECTION_QUOTED_RE.search(loc)
+    if m:
+        return _norm_pos_text(m.group(2)) or None
+    m = _STORE_SECTION_NAMED_RE.search(loc)
+    if m:
+        return _norm_pos_text(m.group(1)) or None
+    return None
+
+
 def _is_ordered_subset(needle: tuple[str, ...], haystack: tuple[str, ...]) -> bool:
     """Return True if all items in needle appear in haystack in order."""
     if not needle or len(needle) > len(haystack):
@@ -596,6 +612,11 @@ def _pair_paper_cells(
     metric_labels = _metric_labels_vocab()
 
     cands_by_tok: dict[str, set[int]] = collections.defaultdict(set)
+    sections_by_table: dict[tuple[str, int], dict[str, str]] = {
+        (str(gt.get("source_id") or ""), int(gt["index"])): gt["row_sections"]
+        for gt in (table_grids or ())
+        if gt.get("row_sections") and gt.get("index") is not None and gt.get("kind", "table") == "table"
+    }
     for idx_c, cand in enumerate(cands):
         anchor = cand.get("anchor") or {}
         c_loc = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
@@ -616,6 +637,14 @@ def _pair_paper_cells(
         else:
             c_parts = (c_row,) if c_row else ()
         c_row_unresolved = cand.get("row_label_unresolved")
+        # The section a row sits under is part of which row it is.
+        c_section = None
+        if sections_by_table and anchor.get("kind") == "table" and anchor.get("index") is not None:
+            grid_row = kb_promote._cand_row_0(cand)
+            raw_section = sections_by_table.get((str(cand.get("source_id") or ""), int(anchor["index"])), {}).get(str(grid_row))
+            c_section = _norm_pos_text(raw_section) if raw_section else None
+        if c_section:
+            c_parts = (c_section, *c_parts)
         pos = cand.get("position") or {}
         row_id = ("row", int(pos["row"])) if pos.get("row") is not None else ("cand", idx_c)
         tkey = _cand_table_group_key(cand, container_by_layer_sha)
@@ -633,6 +662,7 @@ def _pair_paper_cells(
             "refs": c_refs,
             "row": c_row,
             "row_parts": c_parts,
+            "section": c_section,
             "row_unresolved": c_row_unresolved,
             "row_id": row_id,
             "cols": c_cols,
@@ -678,6 +708,9 @@ def _pair_paper_cells(
             )
             s_raw_row = s_mr2.group(1) if s_mr2 else ""
         s_parts = _split_store_row_parts(s_raw_row, s_block)
+        s_section = _store_locator_section(s_loc)
+        if s_section and s_parts:
+            s_parts = (s_section, *s_parts)
         vkey = _value_bucket_key(
             str(s_attrs.get("printed_value") or ""),
             s_attrs.get("numeric_value"),
@@ -697,6 +730,7 @@ def _pair_paper_cells(
             "parts": s_parts,
             "cols": s_cols,
             "block": s_block,
+            "section": s_section,
             "tgroup": tgroup,
             "val_key": vkey,
         })
@@ -748,6 +782,17 @@ def _pair_paper_cells(
 
     # Candidate tables whose full row inventory (every printed row, refused rows included) is known.
     inventoried_tkeys: set[tuple[str, int, str]] = set()
+    for tkey, rows in table_all_rows.items():
+        identity_counts = collections.Counter(rows)
+        for ci in cand_infos:
+            if (
+                ci["table_key"] == tkey
+                and ci["section"]
+                and ci["row_unresolved"] == "duplicate_row_label"
+                and identity_counts[ci["row_parts"]] == 1
+            ):
+                ci["row_unresolved"] = None
+
     compat_row_tables: list[tuple[set[str], set[str], list[tuple[str, ...]]]] = []
     if table_grids is not None:
         covered_sigs: set[tuple[int, frozenset[str], frozenset[str]]] = set()
@@ -835,6 +880,9 @@ def _pair_paper_cells(
             return ("match" if (set(si["refs"]) & set(ci["refs"])) else "cell_ref_mismatch"), False
         has_both_cols = bool(si["cols"] and ci["cols"])
         col_ok = _compute_col_ok(si, ci) if has_both_cols else None
+
+        if si["section"] and ci["section"] != si["section"]:
+            return ("row_mismatch_col_match" if col_ok is True else "pos_mismatch"), False
 
         if ci["row_unresolved"]:
             has_row_info = bool(si["row"] and (ci["row"] or ci["row_parts"]))
@@ -1789,8 +1837,13 @@ def _build_paper_gold_bundle(sid: str, snapshot: StoreSnapshot) -> dict[str, Any
 def _collect_paper_table_grids(
     ingest_json: dict[str, Any],
     work_dir: Path,
+    candidates: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Collect full grid body-row label tuples for every parsed table and sheet in the paper."""
+    """Collect full grid body-row label tuples for every parsed table and sheet in the paper.
+
+    Where promotion reads section rows in a table, each row tuple opens with its section and
+    `row_sections` maps grid row to section, so pairing sees the row identity promotion uses.
+    """
     obj_containers: dict[str, str] = {}
     reg_path = work_dir / "data/omics/layers/registry.jsonl"
     if reg_path.is_file():
@@ -1818,9 +1871,16 @@ def _collect_paper_table_grids(
         and s.get("source_id")
         and (str(s.get("obtained_via") or "").lower() == "pdf" or "pdf" in str(s.get("media_type") or "").lower())
     }
+    cands_by_table: dict[tuple[str, int], list[dict[str, Any]]] = collections.defaultdict(list)
+    for cand in candidates or []:
+        anchor = cand.get("anchor") or {}
+        if anchor.get("kind") == "table" and anchor.get("index") is not None:
+            cands_by_table[(str(cand.get("source_id") or ""), int(anchor["index"]))].append(cand)
+    metric_labels = _metric_labels_vocab()
     out: list[dict[str, Any]] = []
     for (sid, kind, tidx), tbl in sorted(grids.items()):
         container = obj_containers.get(sid_to_sha.get(sid, ""), "")
+        row_sections: dict[int, str] = {}
         if kind == "sheet":
             sname = str(tbl.get("name") or "")
             tabs, sheets = _table_tokens_from_locator("", f"{sname} {container}")
@@ -1829,7 +1889,15 @@ def _collect_paper_table_grids(
             lbl = ((tbl.get("label") or {}).get("text") or "").strip()
             cap = ((tbl.get("caption") or {}).get("text") or "").strip()
             tabs, sheets = _table_tokens_from_locator("", f"{lbl} {cap} {container}")
-            rows = kb_extract.grid_row_label_tuples(tbl)
+            table_cands = cands_by_table.get((sid, int(tidx)))
+            if table_cands:
+                row_sections = dict(
+                    kb_promote._table_stub_info(table_cands, grid_table=tbl, metric_labels=metric_labels)["row_sections"]
+                )
+            rows = [
+                ((row_sections[r], *parts) if row_sections.get(r) else parts)
+                for r, parts in kb_extract.grid_row_label_tuples_by_row(tbl)
+            ]
         out.append({
             "source_id": sid,
             "kind": kind,
@@ -1837,6 +1905,7 @@ def _collect_paper_table_grids(
             "tabs": sorted(tabs),
             "sheets": sorted(sheets),
             "rows": [list(r) for r in rows],
+            "row_sections": {str(r): sec for r, sec in sorted(row_sections.items())},
             "complete": sid not in pdf_sids,
         })
     return out
@@ -1909,7 +1978,7 @@ def _run_paper_pipeline_isolated(
     candidates = [
         json.loads(l) for l in (out_dir / "candidates.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
-    table_grids = _collect_paper_table_grids(ingest_json, work_dir)
+    table_grids = _collect_paper_table_grids(ingest_json, work_dir, candidates)
     batch_records = [
         json.loads(l) for l in (out_dir / "batch.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
