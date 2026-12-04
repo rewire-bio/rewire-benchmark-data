@@ -25,7 +25,15 @@ import type { LayerIndex } from "../spans/offsets";
 import type { Candidate, Tally } from "./candidate";
 import { buildCandidate } from "./build";
 import { decideCell, headingLevels, orientationOf, type Decider } from "./decide";
-import { isNonResultCol, namesResourceMetric, resolveMetricHeading, tableMetricContext } from "./labels";
+import {
+  isNonResultCol,
+  isNonResultRow,
+  namesResourceMetric,
+  resolveMetricHeading,
+  SECTION_BANNER_RULES,
+  SECTION_NOTE_PREFIX,
+  tableMetricContext,
+} from "./labels";
 import { spanOfPoints } from "./points";
 
 /** One layer's worth of counts, which is a row of the tally. */
@@ -307,6 +315,167 @@ function tableStubColumns(
   return stubCols;
 }
 
+/** The section rows of a table: grid row to section text.
+ *
+ * A section row is a body row with no value and no candidate whose only text spans the table
+ * (one cell across every column, or text in the first cell and nothing else), short enough to
+ * be a label. A table has sections only when at least two such rows each have result rows
+ * under them; one spanning row alone is not read as a section.
+ */
+export function tableSectionBanners(
+  table: GridTable,
+  headerRows: number,
+  cellMap: Map<string, GridTable["cells"][number]>,
+  misaligned: Map<number, string>,
+  candRows: Set<number>,
+): Map<number, string> {
+  const ncols = table.columns;
+  const originByRow = new Map<number, GridTable["cells"]>();
+  for (const c of table.cells) {
+    const held = originByRow.get(c.row);
+    if (held) held.push(c);
+    else originByRow.set(c.row, [c]);
+  }
+  const squeeze = (text: string): string => text.replace(/\s+/g, " ").trim();
+  const candidateBanners = new Map<number, string>();
+  for (let r = headerRows; r < table.rows; r += 1) {
+    const orig = originByRow.get(r) ?? [];
+    if (orig.length === 0 || candRows.has(r) || misaligned.has(r)) continue;
+    if (orig.some((c) => readCellValue(c.text ?? "") !== null)) continue;
+    const maxCs = orig.reduce((mx, c) => Math.max(mx, c.column_span ?? 1), 0);
+    let bannerTxt = "";
+    if (orig.length === 1 && maxCs >= ncols) {
+      bannerTxt = squeeze(orig[0].text ?? "");
+    } else if (ncols >= 2 && orig.length === ncols) {
+      const c0Txt = squeeze(cellMap.get(`${r}\u0000${0}`)?.text ?? "");
+      let restEmpty = true;
+      for (let c = 1; c < ncols; c += 1) {
+        if ((cellMap.get(`${r}\u0000${c}`)?.text ?? "").trim() !== "") restEmpty = false;
+      }
+      if (c0Txt !== "" && !/\d/.test(c0Txt) && restEmpty) bannerTxt = c0Txt;
+    }
+    if (
+      bannerTxt !== "" &&
+      [...bannerTxt].length <= SECTION_BANNER_RULES.max_chars &&
+      bannerTxt.split(/\s+/).length <= SECTION_BANNER_RULES.max_words &&
+      !bannerTxt.endsWith(".") &&
+      !SECTION_BANNER_RULES.footnote_marks.includes([...bannerTxt][0]) &&
+      !isNonResultRow(bannerTxt) &&
+      !SECTION_NOTE_PREFIX.test(bannerTxt)
+    ) {
+      candidateBanners.set(r, bannerTxt);
+    }
+  }
+  const dataCounts = new Map<number, number>();
+  let curBr: number | null = null;
+  for (let r = headerRows; r < table.rows; r += 1) {
+    if (candidateBanners.has(r)) {
+      curBr = r;
+      dataCounts.set(r, 0);
+    } else if (curBr !== null && candRows.has(r)) {
+      dataCounts.set(curBr, (dataCounts.get(curBr) ?? 0) + 1);
+    }
+  }
+  const valid = new Map<number, string>();
+  for (const [r, txt] of candidateBanners) {
+    if ((dataCounts.get(r) ?? 0) > 0) valid.set(r, txt);
+  }
+  return valid.size >= 2 ? valid : new Map();
+}
+
+/** The section each body row sits under, for tables that have section rows.
+ *
+ * A refused row or a lone cell that is not a section row ends the current section, because the
+ * rows below it may belong to a group whose section line could not be read.
+ */
+export function tableRowSections(
+  table: GridTable,
+  headerRows: number,
+  cellMap: Map<string, GridTable["cells"][number]>,
+  misaligned: Map<number, string>,
+  candRows: Set<number>,
+): Map<number, string> {
+  const banners = tableSectionBanners(table, headerRows, cellMap, misaligned, candRows);
+  const sections = new Map<number, string>();
+  if (banners.size === 0) return sections;
+  const originCount = new Map<number, number>();
+  for (const c of table.cells) originCount.set(c.row, (originCount.get(c.row) ?? 0) + 1);
+  let cur = "";
+  for (let r = headerRows; r < table.rows; r += 1) {
+    if (banners.has(r)) {
+      cur = banners.get(r)!;
+      continue;
+    }
+    if (misaligned.has(r) || ((originCount.get(r) ?? 0) === 1 && !candRows.has(r))) {
+      cur = "";
+      continue;
+    }
+    if (cur !== "") sections.set(r, cur);
+  }
+  return sections;
+}
+
+/** What the locators of one table's result cells need to name one cell each.
+ *
+ * The section goes into the row selector of a row whose label is also printed under another
+ * section, and the group headers into the column selector of a column whose leaf heading
+ * another result column shares. Elsewhere the selectors keep their short form. A row marked as
+ * a repeated label is resolved when its section makes it the only such row; the marker is
+ * removed from `rowUnresolvedByRow`.
+ */
+function tableSelectors(args: {
+  rowSections: Map<number, string>;
+  resultCells: Array<{ row: number; column: number; path: string[]; rowLabel: string }>;
+  rowPartsByRow: Map<number, string[]> | null;
+  rowUnresolvedByRow: Map<number, string>;
+}): { rowsNeedingSection: Set<number>; columnSelectors: Map<number, string> } {
+  const norm = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const rowKeys = new Map<number, string[]>();
+  for (const cell of args.resultCells) {
+    if (rowKeys.has(cell.row)) continue;
+    const parts = args.rowPartsByRow?.get(cell.row);
+    rowKeys.set(cell.row, parts ? parts.map(norm) : [norm(cell.rowLabel)]);
+  }
+  const rowsByKey = new Map<string, number[]>();
+  for (const [r, key] of rowKeys) {
+    if (!key.some((p) => p !== "")) continue;
+    const joined = key.join("\u0000");
+    const held = rowsByKey.get(joined);
+    if (held) held.push(r);
+    else rowsByKey.set(joined, [r]);
+  }
+  const rowsNeedingSection = new Set<number>();
+  for (const rows of rowsByKey.values()) {
+    if (rows.length < 2) continue;
+    const sectionsHere = rows.map((r) => norm(args.rowSections.get(r) ?? ""));
+    rows.forEach((r, i) => {
+      const sec = sectionsHere[i];
+      if (sec === "") return;
+      rowsNeedingSection.add(r);
+      if (sectionsHere.filter((x) => x === sec).length === 1 && args.rowUnresolvedByRow.get(r) === "duplicate_row_label") {
+        args.rowUnresolvedByRow.delete(r);
+      }
+    });
+  }
+  const colPaths = new Map<number, string[]>();
+  for (const cell of args.resultCells) {
+    if (!colPaths.has(cell.column)) colPaths.set(cell.column, cell.path.map((l) => l.trim()).filter((l) => l !== ""));
+  }
+  const leafCounts = new Map<string, number>();
+  for (const levels of colPaths.values()) {
+    if (levels.length === 0) continue;
+    const leaf = norm(levels[levels.length - 1]);
+    leafCounts.set(leaf, (leafCounts.get(leaf) ?? 0) + 1);
+  }
+  const columnSelectors = new Map<number, string>();
+  for (const [col, levels] of colPaths) {
+    if (levels.length > 1 && (leafCounts.get(norm(levels[levels.length - 1])) ?? 0) > 1) {
+      columnSelectors.set(col, levels.join(" | "));
+    }
+  }
+  return { rowsNeedingSection, columnSelectors };
+}
+
 /** Candidates from one grid layer, in table then row then column order. */
 export function gridCandidates(args: {
   decider: Decider;
@@ -415,7 +584,32 @@ export function gridCandidates(args: {
     const orientation = orientationOf(decider, rowLabels, headingLeaves);
     const metricContext = tableMetricContext(decider.metrics, [...headingLeaves, ...rowLabels]);
 
-    for (const cell of [...table.cells].sort((a, b) => a.row - b.row || a.column - b.column)) {
+    const readResult = (cell: GridTable["cells"][number]) => {
+      const path = headers[cell.column] ?? [];
+      const levels = headingLevels(path);
+      const rowLabel = labelColumn >= 0 ? cellAt(table, cell.row, labelColumn)?.text.trim() ?? "" : "";
+      const read =
+        readCellValue(cell.text) ??
+        (namesResourceMetric(decider.metrics, [...levels, rowLabel], metricContext) ? readCellValue(cell.text, true) : null);
+      return { path, levels, rowLabel, read };
+    };
+    const orderedCells = [...table.cells].sort((a, b) => a.row - b.row || a.column - b.column);
+    const resultCells: Array<{ row: number; column: number; path: string[]; rowLabel: string }> = [];
+    for (const cell of orderedCells) {
+      if (cell.header || cell.row < headerRows || cell.column === labelColumn) continue;
+      if (cell.start === null || cell.end === null || misaligned.has(cell.row)) continue;
+      const got = readResult(cell);
+      if (got.read !== null) resultCells.push({ row: cell.row, column: cell.column, path: got.path, rowLabel: got.rowLabel });
+    }
+    const rowSections = tableRowSections(table, headerRows, cellMap, misaligned, new Set(resultCells.map((c) => c.row)));
+    const { rowsNeedingSection, columnSelectors } = tableSelectors({
+      rowSections,
+      resultCells,
+      rowPartsByRow: stubCols.length >= 2 ? rowPartsByRow : null,
+      rowUnresolvedByRow,
+    });
+
+    for (const cell of orderedCells) {
       seen += 1;
       if (cell.header || cell.row < headerRows) {
         header += 1;
@@ -437,14 +631,7 @@ export function gridCandidates(args: {
       // no point value, or words. batch.ts has the rule and it is the same one here: that is
       // not a result, and emitting it as zero or as a missing value would put a number in the
       // store the document does not hold.
-      const path = headers[cell.column] ?? [];
-      const levels = headingLevels(path);
-      const rowLabel = labelColumn >= 0 ? cellAt(table, cell.row, labelColumn)?.text.trim() ?? "" : "";
-      const read =
-        readCellValue(cell.text) ??
-        (namesResourceMetric(decider.metrics, [...levels, rowLabel], metricContext)
-          ? readCellValue(cell.text, true)
-          : null);
+      const { path, levels, rowLabel, read } = readResult(cell);
       if (read === null) {
         notNumeric += 1;
         continue;
@@ -482,6 +669,9 @@ export function gridCandidates(args: {
           row_label: rowLabel,
           row_label_parts: stubCols.length >= 2 ? (rowPartsByRow.get(cell.row) ?? []) : rowLabel.trim() !== "" ? [rowLabel] : [],
           row_label_unresolved: stubCols.length >= 2 ? (rowUnresolvedByRow.get(cell.row) ?? null) : null,
+          row_section: rowSections.get(cell.row) ?? null,
+          section_in_row_selector: rowsNeedingSection.has(cell.row),
+          column_selector: columnSelectors.get(cell.column) ?? null,
           column_header: path,
           header_source: headerSource,
           header_rule: rule,

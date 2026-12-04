@@ -96,56 +96,7 @@ SYSTEM_AXIS_WORDS = frozenset(
 )
 
 # Non-result labels detected deterministically before or after vocabulary lookup.
-NON_RESULT_ROW_EXACT = frozenset(
-    {
-        "change",
-        "delta",
-        "diff",
-        "difference",
-        "improvement",
-        "gain",
-        "relative change",
-        "percentage change",
-        "% change",
-        "p-value",
-        "p value",
-        "pval",
-        "p-val",
-        "q-value",
-        "q value",
-        "fdr",
-        "std",
-        "sd",
-        "se",
-        "sem",
-        "iqr",
-        "variance",
-        "var",
-        "total",
-        "sum",
-        "count",
-        "n",
-        "samples",
-        "# samples",
-        "sample size",
-        "dataset size",
-        "positives",
-        "negatives",
-        "positive",
-        "negative",
-        "train",
-        "test",
-        "validation",
-        "val",
-        "mean",
-        "average",
-        "avg",
-        "median",
-        "min",
-        "max",
-        "#",
-    }
-)
+NON_RESULT_ROW_EXACT = kb_extract.NON_RESULT_ROW_EXACT
 
 NON_RESULT_COL_EXACT = kb_extract.NON_RESULT_COL_EXACT
 
@@ -360,19 +311,7 @@ def _normalise_key(text: str) -> str:
     return re.sub(r"\s+", " ", _strip_footnote_marks(text)).strip().casefold()
 
 
-def _is_non_result_row(label: str) -> bool:
-    norm = _normalise_key(label)
-    if not norm:
-        return False
-    if norm in NON_RESULT_ROW_EXACT:
-        return True
-    if re.match(
-        r"^(?:mean|average|avg|test(?:\s+set)?|validation(?:\s+set)?|val(?:\s+set)?|train(?:\s+set)?|change|delta|diff)\b(?:\s*\([^)]*\))?$",
-        norm,
-    ):
-        return True
-    sq = kb_search.squash(label)
-    return sq in {"change", "pctchange", "relativechange", "pvalue", "samplesize", "datasetsize"}
+_is_non_result_row = kb_extract.is_non_result_row
 
 
 def _generic_system_keys() -> frozenset[str]:
@@ -2035,50 +1974,7 @@ def _table_stub_info(
         for gc in grid_table["cells"]:
             origin_by_row.setdefault(int(gc["row"]), []).append(gc)
         misaligned_rows = kb_extract._misaligned_body_rows(grid_table, h_rows, cell_by_rc, raw_headers)
-        candidate_banners: dict[int, str] = {}
-        for r in range(body_start, int(grid_table["rows"])):
-            orig = origin_by_row.get(r, [])
-            if not orig or r in cand_rows_set or r in misaligned_rows:
-                continue
-            if any(kb_extract.read_cell_value(c.get("text") or "") is not None for c in orig):
-                continue
-            max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
-            banner_txt = ""
-            if len(orig) == 1 and max_cs >= ncols:
-                banner_txt = re.sub(r"\s+", " ", (orig[0].get("text") or "")).strip()
-            elif ncols >= 2 and len(orig) == ncols:
-                c0_txt = re.sub(r"\s+", " ", ((cell_by_rc.get((r, 0)) or {}).get("text") or "")).strip()
-                if (
-                    c0_txt
-                    and not re.search(r"\d", c0_txt)
-                    and all(not ((cell_by_rc.get((r, c)) or {}).get("text") or "").strip() for c in range(1, ncols))
-                ):
-                    banner_txt = c0_txt
-            if (
-                banner_txt
-                and len(banner_txt) <= 60
-                and len(banner_txt.split()) <= 4
-                and not banner_txt.endswith(".")
-                and banner_txt[0] not in "*\u2020\u2021\u00a7\u00b6#"
-                and not _is_non_result_row(banner_txt)
-                and not re.match(r"^(?:note|footnote|source|legend)[:.]", banner_txt, re.I)
-            ):
-                candidate_banners[r] = banner_txt
-
-        banner_data_counts: dict[int, int] = {br: 0 for br in candidate_banners}
-        cur_br: int | None = None
-        for r in range(body_start, int(grid_table["rows"])):
-            if r in candidate_banners:
-                cur_br = r
-            elif cur_br is not None and r in cand_rows_set:
-                banner_data_counts[cur_br] += 1
-        valid_banners = {
-            br: txt
-            for br, txt in candidate_banners.items()
-            if banner_data_counts.get(br, 0) > 0
-        }
-        if len(valid_banners) < 2:
-            valid_banners = {}
+        valid_banners = kb_extract.table_section_banners(grid_table, h_rows, cell_by_rc, misaligned_rows, cand_rows_set)
 
         carry = [""] * len(stub_cols)
         cur_section = ""

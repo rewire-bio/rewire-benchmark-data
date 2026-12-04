@@ -131,6 +131,8 @@ describe("the deterministic table pass", () => {
         value: string;
         row_label_parts: string[];
         row_label_unresolved: string | null;
+        row_section: string | null;
+        locator: string;
       }>;
     }>;
     const decider = buildDecider([], process.cwd());
@@ -157,6 +159,8 @@ describe("the deterministic table pass", () => {
           value: cand.printed_value,
           row_label_parts: cand.row_label_parts ?? [],
           row_label_unresolved: cand.row_label_unresolved ?? null,
+          row_section: cand.row_section ?? null,
+          locator: cand.source_locator.split(" (layer ")[0],
         })),
         c.name,
       ).toEqual(c.expected_cells);

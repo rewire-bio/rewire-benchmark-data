@@ -612,11 +612,6 @@ def _pair_paper_cells(
     metric_labels = _metric_labels_vocab()
 
     cands_by_tok: dict[str, set[int]] = collections.defaultdict(set)
-    sections_by_table: dict[tuple[str, int], dict[str, str]] = {
-        (str(gt.get("source_id") or ""), int(gt["index"])): gt["row_sections"]
-        for gt in (table_grids or ())
-        if gt.get("row_sections") and gt.get("index") is not None and gt.get("kind", "table") == "table"
-    }
     for idx_c, cand in enumerate(cands):
         anchor = cand.get("anchor") or {}
         c_loc = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
@@ -638,11 +633,7 @@ def _pair_paper_cells(
             c_parts = (c_row,) if c_row else ()
         c_row_unresolved = cand.get("row_label_unresolved")
         # The section a row sits under is part of which row it is.
-        c_section = None
-        if sections_by_table and anchor.get("kind") == "table" and anchor.get("index") is not None:
-            grid_row = kb_promote._cand_row_0(cand)
-            raw_section = sections_by_table.get((str(cand.get("source_id") or ""), int(anchor["index"])), {}).get(str(grid_row))
-            c_section = _norm_pos_text(raw_section) if raw_section else None
+        c_section = _norm_pos_text(str(cand.get("row_section") or "")) or None
         if c_section:
             c_parts = (c_section, *c_parts)
         pos = cand.get("position") or {}
@@ -782,17 +773,6 @@ def _pair_paper_cells(
 
     # Candidate tables whose full row inventory (every printed row, refused rows included) is known.
     inventoried_tkeys: set[tuple[str, int, str]] = set()
-    for tkey, rows in table_all_rows.items():
-        identity_counts = collections.Counter(rows)
-        for ci in cand_infos:
-            if (
-                ci["table_key"] == tkey
-                and ci["section"]
-                and ci["row_unresolved"] == "duplicate_row_label"
-                and identity_counts[ci["row_parts"]] == 1
-            ):
-                ci["row_unresolved"] = None
-
     compat_row_tables: list[tuple[set[str], set[str], list[tuple[str, ...]]]] = []
     if table_grids is not None:
         covered_sigs: set[tuple[int, frozenset[str], frozenset[str]]] = set()
@@ -1834,6 +1814,12 @@ def _build_paper_gold_bundle(sid: str, snapshot: StoreSnapshot) -> dict[str, Any
     }
 
 
+def _results_sharing_a_locator(rows: list[dict[str, Any]]) -> int:
+    """Count promoted results of one source whose source_locator another of its results also carries."""
+    counts = collections.Counter(str(r.get("source_locator") or "") for r in rows)
+    return sum(n for loc, n in counts.items() if loc and n > 1)
+
+
 def _collect_paper_table_grids(
     ingest_json: dict[str, Any],
     work_dir: Path,
@@ -2476,6 +2462,7 @@ def _evaluate_single_paper(
         "unmatched_pool_rows": unmatched_pool_rows,
         "promoted_pool_rows": promoted_pool_rows,
         "promoted_results": promoted_results_count,
+        "promoted_sharing_locator": _results_sharing_a_locator(promoted_pool_rows),
         "promoted_unmatched": promoted_unmatched_count,
         "matched_cells_count": matched_cells_count,
         "matched_and_promoted": matched_and_promoted,
@@ -2651,6 +2638,7 @@ def run_papers_stages_1_2_3_6_7(
 
     matched_cells_count = 0
     promoted_results_total = 0
+    promoted_sharing_locator_total = 0
     matched_and_promoted = 0
     promoted_unmatched_total = 0
     dropped_in_promote = 0
@@ -2783,10 +2771,12 @@ def run_papers_stages_1_2_3_6_7(
             "gold_results": pr["gold_results_total"],
             "matched_cells": pr["matched_cells_count"],
             "promoted_results": p_prom_res,
+            "promoted_sharing_locator": int(pr.get("promoted_sharing_locator") or 0),
             "matched_and_promoted": pr["matched_and_promoted"],
             "promoted_unmatched": p_prom_unm,
             "dropped_in_promote": pr["dropped_in_promote"],
         })
+        promoted_sharing_locator_total += int(pr.get("promoted_sharing_locator") or 0)
         p_drops = pr.get("drop_reasons") or {}
         if pr["dropped_in_promote"] > 0:
             drop_reasons_total.update(p_drops)
@@ -3092,6 +3082,8 @@ def run_papers_stages_1_2_3_6_7(
         "scored_on": "linked_batch.jsonl",
         "matched_cells": matched_cells_count,
         "promoted_results": promoted_results_total,
+        # Promoted results whose source_locator another result of the same source also carries.
+        "promoted_sharing_locator": promoted_sharing_locator_total,
         "matched_and_promoted": matched_and_promoted,
         "promoted_unmatched": promoted_unmatched_total,
         "dropped_in_promote": dropped_in_promote,

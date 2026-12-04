@@ -388,6 +388,8 @@ class IngestIssueTests(unittest.TestCase):
                         "value": c["printed_value"],
                         "row_label_parts": c.get("row_label_parts") or [],
                         "row_label_unresolved": c.get("row_label_unresolved"),
+                        "row_section": c.get("row_section"),
+                        "locator": c["source_locator"].split(" (layer ")[0],
                     }
                     for c in out["candidates"]
                 ]
