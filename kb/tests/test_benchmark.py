@@ -2421,6 +2421,79 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual(bench_stages._cand_table_group_key(cands[0])[:2], ("l" * 64, 0))
         self.assertEqual(bench_stages._cand_table_group_key(same_parts_other_table)[:2], ("l" * 64, 4))
 
+    def test_stage3_dropped_candidate_does_not_claim_shared_locator_result(self) -> None:
+        shared_loc = "Table S2, row 'S1 | N1', column 'DREAM3'"
+        snv_res = {
+            "id": "result-snv-1",
+            "kind": "result",
+            "attributes": {"source_locator": shared_loc, "printed_value": "90.1"},
+        }
+        cand_indel = {
+            "candidate_id": "cand-indel",
+            "anchor": {"kind": "table", "index": 2},
+            "source_locator": shared_loc,
+            "printed_value": "90.1",
+        }
+        cand_snv = {
+            "candidate_id": "cand-snv",
+            "anchor": {"kind": "table", "index": 1},
+            "source_locator": shared_loc,
+            "printed_value": "90.1",
+        }
+        cand_unindexed = {
+            "candidate_id": "cand-unindexed",
+            "anchor": {"kind": "table", "index": 3},
+            "source_locator": "Table S9, row 'Sample', column 'SEQC'",
+            "printed_value": "55.0",
+        }
+        drop_reason_by_cid = {"cand-indel": "no_metric_axis: 0/15 column metric hits"}
+        shape_reason_by_tidx = {3: "no_metric_axis: 0/6 column metric hits"}
+        prom_results_by_cid = {"cand-snv": snv_res}
+        prom_results_by_key = {(shared_loc, "90.1"): [snv_res]}
+        used: set[str] = set()
+
+        m_indel, r_indel = bench_stages._match_promoted_result_for_candidate(
+            cand_indel,
+            c_loc=shared_loc,
+            c_pv="90.1",
+            prom_results_by_cid=prom_results_by_cid,
+            prom_results_by_key=prom_results_by_key,
+            scored_records=[snv_res],
+            used_prom_ids=used,
+            drop_reason_by_cid=drop_reason_by_cid,
+            shape_reason_by_tidx=shape_reason_by_tidx,
+        )
+        self.assertIsNone(m_indel)
+        self.assertEqual(r_indel, "no_metric_axis: 0/15 column metric hits")
+
+        m_snv, r_snv = bench_stages._match_promoted_result_for_candidate(
+            cand_snv,
+            c_loc=shared_loc,
+            c_pv="90.1",
+            prom_results_by_cid=prom_results_by_cid,
+            prom_results_by_key=prom_results_by_key,
+            scored_records=[snv_res],
+            used_prom_ids=used,
+            drop_reason_by_cid=drop_reason_by_cid,
+            shape_reason_by_tidx=shape_reason_by_tidx,
+        )
+        self.assertEqual(m_snv, snv_res)
+        self.assertIsNone(r_snv)
+
+        m_unidx, r_unidx = bench_stages._match_promoted_result_for_candidate(
+            cand_unindexed,
+            c_loc="Table S9, row 'Sample', column 'SEQC'",
+            c_pv="55.0",
+            prom_results_by_cid=prom_results_by_cid,
+            prom_results_by_key=prom_results_by_key,
+            scored_records=[snv_res],
+            used_prom_ids=used,
+            drop_reason_by_cid=drop_reason_by_cid,
+            shape_reason_by_tidx=shape_reason_by_tidx,
+        )
+        self.assertIsNone(m_unidx)
+        self.assertEqual(r_unidx, "no_metric_axis: 0/6 column metric hits")
+
 
 if __name__ == "__main__":
     unittest.main()
