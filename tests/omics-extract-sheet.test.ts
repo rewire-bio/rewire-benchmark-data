@@ -91,4 +91,26 @@ describe("the deterministic sheet pass", () => {
     expect(metricByCol.get("Positive predictive value")).toBe("precision");
     expect(metricByCol.get("rank_MEAN_BA")).toBeNull();
   });
+
+  it("resolves bracketed percentage units, level suffixes, and long parenthetical notes without stripping variant modifiers", () => {
+    const extLayer =
+      `${blockMarker}1\tExtended\tA1:G2\n` +
+      "Model\tPositive predictive value (PPV) [%]\tSensitivity [%], hit level\tOverall sensitivity [%], sample level\tTP (viral mNGS hits with positive PCR result, mixed infections counted as double)\tFN (number of PCR-positive hits not reported by mNGS)\tF1 (macro)\n" +
+      "Centrifuge\t100\t93.3\t92.3\t14\t1\t0.85\n";
+    const digest = createHash("sha256").update(extLayer, "utf8").digest("hex");
+    const index = indexLayer(extLayer, digest, "ooxml-sheet-tsv@1");
+    const { candidates } = sheetCandidates({ decider: buildDecider([]), sourceId: "fixture-source", index, sanity: "pass" });
+    const byCol = new Map(candidates.map((c) => [c.column_header[0], c]));
+    expect(byCol.get("Positive predictive value (PPV) [%]")?.metric.decided).toBe("precision");
+    expect(byCol.get("Positive predictive value (PPV) [%]")?.unit.decided).toBe("percent");
+    expect(byCol.get("Sensitivity [%], hit level")?.metric.decided).toBe("recall");
+    expect(byCol.get("Sensitivity [%], hit level")?.unit.decided).toBe("percent");
+    expect(byCol.get("Overall sensitivity [%], sample level")?.metric.decided).toBe("recall");
+    expect(byCol.get("Overall sensitivity [%], sample level")?.unit.decided).toBe("percent");
+    expect(
+      byCol.get("TP (viral mNGS hits with positive PCR result, mixed infections counted as double)")?.metric.decided,
+    ).toBe("true-positive-count");
+    expect(byCol.get("FN (number of PCR-positive hits not reported by mNGS)")?.metric.decided).toBe("false-negative-count");
+    expect(byCol.get("F1 (macro)")?.metric.decided).toBeNull();
+  });
 });

@@ -1511,6 +1511,7 @@
     skos:prefLabel "Precision (positive predictive value)"@en ;
     skos:altLabel "PPV"@en ;
     skos:altLabel "Positive predictive value"@en ;
+    skos:altLabel "Positive predictive value (PPV)"@en ;
     skos:altLabel "PRE"@en ;
     skos:altLabel "PRE (%)"@en ;
     skos:altLabel "Prec."@en ;
@@ -1742,6 +1743,7 @@
     skos:altLabel "Recall"@en ;
     skos:altLabel "SN"@en ;
     skos:altLabel "Sensitivity"@en ;
+    skos:altLabel "Overall sensitivity"@en ;
     skos:altLabel "TPR"@en ;
     skos:altLabel "known_diagnosis_recovery"@en ;
     skos:altLabel "sensitivity"@en ;

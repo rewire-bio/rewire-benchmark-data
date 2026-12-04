@@ -4196,13 +4196,18 @@ def run_stage5_quality_checks(
             else:
                 donor_wctx = serial_wctx
             try:
+                donor_removed_ids: set[str] = {
+                    rid
+                    for sid in clean_run_sids
+                    for rid in (paper_promoted_cache[sid].get("removed_ids") or [])
+                }
                 global_index = object.__new__(kb_pp.KnowledgeBaseIndex)
                 _populate_fast_kb_index(
                     global_index,
                     donor_wctx.base_kb_cache,
                     donor_wctx.mem_conn,
                     "__stage5_donors__",
-                    set(),
+                    donor_removed_ids,
                 )
                 donors = _find_store_donors(global_index)
             finally:

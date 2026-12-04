@@ -842,6 +842,163 @@ class PromoteUnitTests(unittest.TestCase):
             recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
             metrics = {r["attributes"]["metric"] for r in recs if r["kind"] == "result"}
             self.assertEqual(metrics, {"inference-throughput", "precision"})
+            units_by_metric = {r["attributes"]["metric"]: r["attributes"]["unit"] for r in recs if r["kind"] == "result"}
+            self.assertEqual(units_by_metric["inference-throughput"], "sample-per-second")
+
+    def test_bracket_unit_granularity_and_abbr_prose_headers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-headers-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "headers.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Pipeline hit-level summary metrics.</caption>
+  <thead>
+    <tr>
+      <th>Method</th>
+      <th>Positive predictive value (PPV) [%]</th>
+      <th>Sensitivity [%], hit level</th>
+      <th>TP (viral mNGS hits with positive PCR result, mixed infections counted as double, out of 15 positive PCRs)</th>
+      <th>FN (number of PCR-positive hits not reported by mNGS)</th>
+      <th>F1 (macro)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>100</td><td>93.3</td><td>14</td><td>1</td><td>0.85</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. Pipeline sample-level sensitivity.</caption>
+  <thead>
+    <tr><th>Method</th><th>Overall sensitivity [%], sample level</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>92.3</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 5)
+            tbl0, tbl1 = receipt["tables"][0], receipt["tables"][1]
+            self.assertEqual(tbl0["totals"]["kept"], 4)
+            excl = {tuple(e["column_header"]): e["reason"] for e in tbl0["excluded_cells"]}
+            self.assertEqual(excl[("F1 (macro)",)], "unresolved_metric:F1 (macro)")
+            self.assertEqual(tbl1["totals"]["kept"], 1)
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            results = [r["attributes"] for r in recs if r["kind"] == "result"]
+            self.assertEqual(
+                {r["metric"] for r in results},
+                {"precision", "recall", "true-positive-count", "false-negative-count"},
+            )
+            recall_units = {r["unit"] for r in results if r["metric"] == "recall"}
+            self.assertEqual(recall_units, {"percent"})
+            prec_units = {r["unit"] for r in results if r["metric"] == "precision"}
+            self.assertEqual(prec_units, {"percent"})
+
+    def test_canonical_system_rows_and_caption_metric_2d_and_columns(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-2d-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            existing_models = [
+                json.loads(line)
+                for line in (root / "data/entities/models.jsonl").read_text("utf-8").splitlines()
+                if line.strip()
+            ] if (root / "data/entities/models.jsonl").is_file() else []
+            for name in ("Centrifuge", "DAMIAN", "DIAMOND", "Random", "ESM-2", "ProtTrans", "GCN", "MLP"):
+                existing_models.append({
+                    "id": f"model-{name.lower()}",
+                    "kind": "model",
+                    "name": name,
+                    "status": "reviewed",
+                    "facets": {},
+                    "links": [],
+                    "attributes": {},
+                })
+            _write_jsonl(root / "data/entities/models.jsonl", existing_models)
+            _git_commit_all(root, "Add canonical models for shape test")
+
+            html_file = t / "matrices.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Pipeline sensitivity comparison without a stub header.</caption>
+  <thead><tr><th></th><th>Sensitivity [%], hit level</th></tr></thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>93.3</td></tr>
+    <tr><td>DAMIAN</td><td>80.0</td></tr>
+    <tr><td>DIAMOND</td><td>86.7</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. PPI prediction performance (Hits@100) across backbones and embeddings.</caption>
+  <thead>
+    <tr><th></th><th></th><th></th><th>Sequence</th><th>Sequence</th></tr>
+    <tr><th></th><th></th><th>Random</th><th>ESM-2</th><th>ProtTrans</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>OGBl-ppa</td><td>GCN</td><td>0.0588</td><td>0.1604</td><td>0.1677</td></tr>
+    <tr><td></td><td>GS</td><td>0.0104</td><td>0.2421</td><td>0.1383</td></tr>
+    <tr><td>HuRI</td><td>GCN</td><td>0.4350</td><td>0.4438</td><td>0.4501</td></tr>
+    <tr><td>GS</td><td>0.2082</td><td>0.3000</td><td>0.3100</td><td></td></tr>
+    <tr><td></td><td>MLP</td><td>0.1049</td><td>0.2100</td><td>0.2200</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3. Benchmark performance (Accuracy) by dataset.</caption>
+  <thead><tr><th>Dataset</th><th>ESM-2</th><th>ProtTrans</th></tr></thead>
+  <tbody>
+    <tr><td>HuRI</td><td>0.71</td><td>0.68</td></tr>
+    <tr><td>OGBl-ppa</td><td>0.65</td><td>0.61</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            tbl0, tbl1, tbl2 = receipt["tables"][0], receipt["tables"][1], receipt["tables"][2]
+            self.assertEqual(tbl0["shape"], "systems_in_rows")
+            self.assertEqual(tbl0["totals"]["kept"], 3)
+
+            self.assertEqual(tbl1["shape"], "systems_in_rows_and_columns")
+            self.assertEqual(tbl1["totals"]["kept"], 12)
+            excl1 = {e["printed_value"]: e["reason"] for e in tbl1["excluded_cells"]}
+            self.assertEqual(excl1.get("0.3000"), "numeric_system_stub:0.2082")
+
+            self.assertEqual(tbl2["shape"], "systems_in_columns")
+            self.assertEqual(tbl2["totals"]["kept"], 4)
+
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            by_id = {r["id"]: r for r in recs}
+            cfgs = {r["attributes"].get("reported_name") for r in recs if r["kind"] == "configuration"}
+            self.assertIn("GCN / ESM-2", cfgs)
+            self.assertIn("GS / ESM-2", cfgs)
+            self.assertIn("MLP / ProtTrans", cfgs)
+            for r in recs:
+                if r["kind"] != "result":
+                    continue
+                if r["attributes"]["printed_value"] in ("0.2421", "0.2200"):
+                    self.assertEqual(r["attributes"]["metric"], "hits-at-100")
+                    self.assertEqual(r["attributes"]["unit"], "fraction")
+                    ev = by_id[r["links"][0]["target_id"]]
+                    ds = by_id[[l["target_id"] for l in ev["links"] if l["relation"] == "data"][0]]
+                    if r["attributes"]["printed_value"] == "0.2421":
+                        self.assertIn("OGBl-ppa", ds["name"])
+                    if r["attributes"]["printed_value"] == "0.2200":
+                        self.assertIn("HuRI", ds["name"])
+                elif r["attributes"]["printed_value"] in ("0.71", "0.68", "0.65", "0.61"):
+                    self.assertEqual(r["attributes"]["metric"], "accuracy")
+                    self.assertEqual(r["attributes"]["unit"], "fraction")
 
 
 if __name__ == "__main__":

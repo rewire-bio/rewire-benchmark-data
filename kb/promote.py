@@ -234,6 +234,7 @@ PROPORTION_METRICS = frozenset(
         "top-1-accuracy",
         "top-5-accuracy",
         "top-10-accuracy",
+        "hits-at-100",
     }
 )
 UNITLESS_METRICS_NO_PERCENT = frozenset(
@@ -369,7 +370,7 @@ def _metric_hits_in_text(text: str, metric_labels: dict[str, list[str]]) -> list
     """Find unambiguous exact multi-word or token metric mentions inside a caption."""
     if not text.strip():
         return []
-    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9_+.-]*", text)
+    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9_@+.-]*", text)
     hits: dict[str, str] = {}
     for width in range(min(6, len(tokens)), 0, -1):
         for start in range(0, len(tokens) - width + 1):
@@ -423,7 +424,7 @@ def _unit_for_cell(
     # Infer unit if explicit marker is valid, enforcing unit.ttl scope notes (C1).
     cand_unit = decided_unit
     if cand_unit is None:
-        if "%" in printed_value or re.search(r"\(\s*%\s*\)|\bin\s*%|%\s*\)", metric_heading):
+        if "%" in printed_value or re.search(r"[\(\[]\s*%\s*[\)\]]|\bin\s*%|%\s*[\)\]]", metric_heading):
             cand_unit = "percent"
         else:
             par = kb_extract.trailing_parenthetical(metric_heading)
@@ -431,6 +432,8 @@ def _unit_for_cell(
                 dec, _ = kb_extract.lookup(unit_labels, par)
                 if dec:
                     cand_unit = dec
+                elif re.match(r"^(?:reads?|samples?)\s*/\s*s(?:ec)?$", par.strip(), re.I):
+                    cand_unit = "sample-per-second"
             if cand_unit is None and "\u00c5" in printed_value:
                 cand_unit = "angstrom"
 
@@ -551,8 +554,34 @@ def _labels_that_are_systems(labels: list[str], paper_system_labels) -> list[str
     itself a system means the table compares systems: its numbers belong to the rows, not to the
     system in the caption. Such a table is refused rather than read as conditions.
     """
-    known = {_normalise_key(lbl) for lbl in paper_system_labels if lbl and lbl.strip()}
-    return [lbl for lbl in labels if _normalise_key(lbl) in known]
+    known = {_normalise_key(_strip_footnote_marks(lbl)) for lbl in paper_system_labels if lbl and lbl.strip()}
+    seen: set[str] = set()
+    hits: list[str] = []
+    for lbl in labels:
+        clean = _strip_footnote_marks(lbl)
+        k = _normalise_key(clean)
+        if not k or k in seen:
+            continue
+        if k in known:
+            seen.add(k)
+            hits.append(lbl)
+    return hits
+
+
+def _non_numeric_stub_labels(labels: list[str]) -> list[str]:
+    """Return distinct non-empty, non-numeric, non-result stub labels."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for lbl in labels:
+        clean = _strip_footnote_marks(lbl).strip()
+        k = _normalise_key(clean)
+        if not k or k in seen or _is_non_result_row(clean) or _is_non_result_col(clean):
+            continue
+        if re.fullmatch(r"[-+]?\d+(?:\.\d+)?%?", clean):
+            continue
+        seen.add(k)
+        out.append(clean)
+    return out
 
 
 def _match_caption_systems(caption: str, candidates: list[str]) -> list[str]:
@@ -646,6 +675,19 @@ class StoreIndex:
                 }
         self._study_results_key: frozenset[str] | None = None
         self._study_results_by_metric_val: dict[tuple[str, Decimal], list[dict[str, Any]]] = collections.defaultdict(list)
+        self.canonical_system_labels: frozenset[str] = self._load_canonical_system_labels()
+
+    def _load_canonical_system_labels(self) -> frozenset[str]:
+        """Normalised names of known canonical models, methods, pipelines and services in store."""
+        names: set[str] = set()
+        for kind_name, name_val in self.db.execute(
+            "SELECT kind, name FROM record WHERE kind IN ('model', 'method', 'pipeline', 'service') "
+            "AND status NOT IN ('excluded', 'superseded') AND name IS NOT NULL"
+        ).fetchall():
+            k = _normalise_key(str(name_val))
+            if len(k) >= 3 and not _is_non_result_row(k) and not _is_non_result_col(k):
+                names.add(k)
+        return frozenset(names)
 
     def close(self) -> None:
         self.db.close()
@@ -1084,17 +1126,28 @@ def _table_stub_info(
         for col in range(1, ncols):
             lvls = headers_levels[col] if col < len(headers_levels) else []
             leaf = lvls[0] if lvls else ""
-            if (
-                col in cand_cols
-                or (leaf and _lookup_metric(metric_labels, leaf) is not None)
-                or (leaf and _is_non_result_col(leaf))
+            if (leaf and _lookup_metric(metric_labels, leaf) is not None) or (
+                leaf and _is_non_result_col(leaf)
             ):
                 break
-            has_body_text = any(
-                ((kb_extract._cell_at(grid_table, r, col) or {}).get("text") or "").strip()
-                for r in range(body_start, int(grid_table["rows"]))
+            col_cand_rows = sum(
+                1 for c in rows if _cand_col_0(c) == col
             )
-            if has_body_text or leaf:
+            body_non_empty = 0
+            body_text_non_num = 0
+            for r in range(body_start, int(grid_table["rows"])):
+                val = ((kb_extract._cell_at(grid_table, r, col) or {}).get("text") or "").strip()
+                if val:
+                    body_non_empty += 1
+                    if kb_extract.read_cell_value(val) is None:
+                        body_text_non_num += 1
+            if col in cand_cols:
+                # Only allow a blank-header, predominantly text column (e.g. a single ragged shifted row) to stay in stub_cols.
+                if not leaf and body_text_non_num > col_cand_rows and body_text_non_num >= 2:
+                    stub_cols.append(col)
+                    continue
+                break
+            if body_non_empty > 0 or leaf:
                 stub_cols.append(col)
             else:
                 break
@@ -1108,12 +1161,20 @@ def _table_stub_info(
             data_col_indices = [c for c in range(ncols) if c not in stub_cols]
         col_paths = [headers_levels[c] for c in data_col_indices if c < len(headers_levels) and headers_levels[c]]
         col_leafs = [p[0].strip() for p in col_paths if p and p[0].strip()]
+        cand_rows_set = {row for c in rows if (row := _cand_row_0(c)) is not None}
         row_stubs: dict[int, list[str]] = {}
+        last_stub0 = ""
         for r in range(body_start, int(grid_table["rows"])):
             vals = [
                 re.sub(r"\s+", " ", ((kb_extract._cell_at(grid_table, r, c) or {}).get("text") or "")).strip()
                 for c in stub_cols
             ]
+            if len(stub_cols) >= 2 and r in cand_rows_set:
+                col1_is_numeric = bool(vals[1] and re.fullmatch(r"[-+]?\d+(?:\.\d+)?%?", vals[1]))
+                if vals[0] and not col1_is_numeric:
+                    last_stub0 = vals[0]
+                elif not vals[0] and last_stub0 and any(vals[1:]):
+                    vals[0] = last_stub0
             row_stubs[r] = vals
         return {
             "stub_cols": stub_cols,
@@ -1160,8 +1221,10 @@ def _classify_table_shape(
     grid_table: dict[str, Any] | None = None,
     stub_header: str | None = None,
     paper_system_labels: list[str] | set[str] | frozenset[str] = frozenset(),
+    store_system_labels: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Deterministically classify table shape using metric lookups, axis headers, and caption systems."""
+    known_systems = set(paper_system_labels) | set(store_system_labels)
     caption = rows[0]["anchor"].get("caption", "") if rows else ""
     stub_info = _table_stub_info(rows, grid_table=grid_table, metric_labels=metric_labels)
     stub_headers: list[str] = list(stub_info["stub_headers"])
@@ -1311,6 +1374,28 @@ def _classify_table_shape(
                 "row_stubs": stub_info["row_stubs"],
                 "matched_caption_systems": cap_sys,
             }
+        col0_raw = [vals[0] for vals in stub_info["row_stubs"].values() if vals] or row_labels
+        col0_vals = _non_numeric_stub_labels(col0_raw)
+        col0_sys_hits = _labels_that_are_systems(col0_vals, known_systems)
+        if len(col0_vals) >= 3 and len(col0_sys_hits) >= max(3, (len(col0_vals) + 1) // 2):
+            metric_desc = (
+                f"caption metric {cap_metric_key} ({cap_metric_phrase!r})"
+                if cap_metric_key
+                else f"{col_metric_hits}/{len(col_leafs)} column headers resolve to metrics"
+            )
+            return {
+                "shape": "systems_in_rows",
+                "reason": (
+                    f"{metric_desc}; {len(col0_sys_hits)}/{len(col0_vals)} row labels match known systems"
+                ),
+                "caption_metric": cap_metric_key,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": 0,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": [],
+            }
         return {
             "shape": "refused",
             "reason": (
@@ -1406,6 +1491,56 @@ def _classify_table_shape(
             "row_stubs": stub_info["row_stubs"],
             "matched_caption_systems": cap_sys,
         }
+
+    if sys_stub_pos is None and col_metric_hits == 0 and row_metric_hits == 0 and not col_axis_has_word:
+        if len(cap_metrics) == 1 and cap_metric_key is not None:
+            clean_cols = [c for c in col_leafs if c and not _is_non_result_col(c)]
+            col_sys_hits = _labels_that_are_systems(clean_cols, known_systems)
+            if len(clean_cols) >= 2 and len(col_sys_hits) >= max(2, (len(clean_cols) + 1) // 2):
+                row_stubs_dict = stub_info["row_stubs"]
+                if len(stub_cols) >= 2:
+                    c0_list = [vals[0].strip() for vals in row_stubs_dict.values() if vals and vals[0].strip()]
+                    c0_repeats = len(c0_list) > len(set(c0_list))
+                    if c0_repeats:
+                        for sc in range(1, len(stub_cols)):
+                            sc_vals = _non_numeric_stub_labels(
+                                [vals[sc] for vals in row_stubs_dict.values() if sc < len(vals)]
+                            )
+                            sc_hits = _labels_that_are_systems(sc_vals, known_systems)
+                            if len(sc_vals) >= 2 and len(sc_hits) >= 2 and len(set(sc_vals)) >= len(set(c0_list)):
+                                return {
+                                    "shape": "systems_in_rows_and_columns",
+                                    "reason": (
+                                        f"caption metric {cap_metric_key} ({cap_metric_phrase!r}); "
+                                        f"2D system matrix combining stub column {sc} with {len(col_sys_hits)}/{len(clean_cols)} system columns"
+                                    ),
+                                    "caption_metric": cap_metric_key,
+                                    "fixed_system": None,
+                                    "stub_headers": stub_headers,
+                                    "stub_cols": stub_cols,
+                                    "sys_stub_pos": sc,
+                                    "row_stubs": row_stubs_dict,
+                                    "matched_caption_systems": [],
+                                }
+                elif len(stub_cols) == 1:
+                    c0_vals = _non_numeric_stub_labels(
+                        [vals[0] for vals in row_stubs_dict.values() if vals]
+                    )
+                    if not _labels_that_are_systems(c0_vals, known_systems):
+                        return {
+                            "shape": "systems_in_columns",
+                            "reason": (
+                                f"caption metric {cap_metric_key} ({cap_metric_phrase!r}); "
+                                f"{len(col_sys_hits)}/{len(clean_cols)} column headers match known systems"
+                            ),
+                            "caption_metric": cap_metric_key,
+                            "fixed_system": None,
+                            "stub_headers": stub_headers,
+                            "stub_cols": stub_cols,
+                            "sys_stub_pos": None,
+                            "row_stubs": row_stubs_dict,
+                            "matched_caption_systems": [],
+                        }
 
     if NON_RESULT_TABLE_CAPTION_RE.search(caption) or (
         col_non_result > 0 and col_non_result == len(col_leafs)
@@ -1883,7 +2018,10 @@ def promote(
             )
             table_groups.setdefault(key, []).append(c)
 
-        # Pass 1: classify tables with declared axis header words and gather paper systems.
+        # Pass 1: classify tables with declared axis header words or known store systems.
+        known_store_systems = frozenset(
+            lbl for lbl in store.canonical_system_labels if _lookup_metric(metric_labels, lbl) is None
+        )
         pass1_shapes: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
         paper_system_labels: list[str] = []
         seen_sys_norm: set[str] = set()
@@ -1894,6 +2032,7 @@ def promote(
                 rows,
                 metric_labels=metric_labels,
                 grid_table=gtable,
+                store_system_labels=known_store_systems,
             )
             pass1_shapes[tkey] = s_info
             shape1 = s_info["shape"]
@@ -1918,13 +2057,14 @@ def promote(
                         seen_sys_norm.add(_normalise_key(leaf))
                         paper_system_labels.append(leaf)
 
-        # Pass 2: resolve condition tables whose caption names one system from Pass 1.
+        # Pass 2: resolve condition tables whose caption names one system from Pass 1 or new system matrices.
         table_shapes: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
         for tkey, rows in table_groups.items():
             s_info = pass1_shapes[tkey]
             if s_info["shape"] == "refused" and (
                 s_info["reason"].startswith("row_axis_not_identified")
                 or s_info["reason"].startswith("column_axis_not_identified")
+                or s_info["reason"].startswith("no_metric_axis")
             ):
                 source_id, anchor_kind, table_index, _, _ = tkey
                 s_info = _classify_table_shape(
@@ -1932,6 +2072,7 @@ def promote(
                     metric_labels=metric_labels,
                     grid_table=table_grids.get((source_id, anchor_kind, table_index)),
                     paper_system_labels=paper_system_labels,
+                    store_system_labels=known_store_systems,
                 )
             table_shapes[tkey] = s_info
 
@@ -2160,6 +2301,39 @@ def promote(
                     hdr_cond = " / ".join(reversed(cond_parts))
                     cond_key = " | ".join(p for p in [row_cond, hdr_cond] if p)
 
+                elif shape == "systems_in_rows_and_columns":
+                    assert caption_metric is not None
+                    row_sys = _strip_footnote_marks(
+                        stub_vals[sys_stub_pos]
+                        if sys_stub_pos is not None and sys_stub_pos < len(stub_vals)
+                        else rl
+                    ).strip()
+                    col_sys = _strip_footnote_marks(leaf).strip()
+                    if not row_sys or not col_sys:
+                        exclude("missing_system_label")
+                        continue
+                    if re.fullmatch(r"[-+]?\d+(?:\.\d+)?%?", row_sys):
+                        exclude(f"numeric_system_stub:{row_sys}")
+                        continue
+                    if _is_non_result_col(col_sys) or _is_non_result_row(col_sys):
+                        exclude(f"non_result_column_or_metric:{col_sys}")
+                        continue
+                    sys_lbl = f"{row_sys} / {col_sys}"
+                    sec_parts: list[str] = []
+                    for i in range(len(stub_vals)):
+                        if i == sys_stub_pos:
+                            continue
+                        val = stub_vals[i].strip()
+                        if not val:
+                            continue
+                        hdr = stub_headers[i].strip() if i < len(stub_headers) else ""
+                        sec_parts.append(f"{hdr}: {val}" if hdr else val)
+                    sec_cond = "; ".join(sec_parts)
+                    hdr_cond = " / ".join(reversed([p.strip() for p in levels[1:] if p.strip()]))
+                    matched_metric = caption_metric
+                    matched_metric_heading = caption_metric
+                    cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
+
                 elif shape == "systems_in_columns":
                     sys_lbl = leaf
                     if not sys_lbl:
@@ -2168,43 +2342,57 @@ def promote(
                     if _is_non_result_col(sys_lbl) or _is_non_result_row(sys_lbl):
                         exclude(f"non_result_column_or_metric:{sys_lbl}")
                         continue
-                    metric_stub_pos = 0
-                    if len(stub_vals) > 1:
+                    if caption_metric is not None:
+                        sec_parts = []
                         for i_sv, sv in enumerate(stub_vals):
-                            if sv.strip() and _lookup_metric(metric_labels, sv) is not None:
-                                metric_stub_pos = i_sv
-                                break
-                    metric_stub = stub_vals[metric_stub_pos].strip() if metric_stub_pos < len(stub_vals) else rl
-                    if not metric_stub:
-                        exclude("missing_metric_heading")
-                        continue
-                    if _is_non_result_row(metric_stub) or _is_non_result_col(metric_stub):
-                        exclude(f"non_result_column_or_metric:{metric_stub}")
-                        continue
-                    matched_metric, _, metric_sub_cond = kb_extract.resolve_metric_heading(metric_labels, metric_stub)
-                    if not matched_metric or matched_metric not in valid_metrics:
-                        exclude(f"unresolved_metric:{metric_stub}")
-                        continue
-                    matched_metric_heading = metric_stub
-                    sec_parts: list[str] = []
-                    for i_sv, sv in enumerate(stub_vals):
-                        if i_sv == metric_stub_pos:
+                            clean_val = sv.strip()
+                            if not clean_val:
+                                continue
+                            hdr = stub_headers[i_sv].strip() if i_sv < len(stub_headers) else ""
+                            sec_parts.append(f"{hdr}: {clean_val}" if hdr else clean_val)
+                        sec_cond = "; ".join(sec_parts)
+                        hdr_cond = " / ".join(reversed([p.strip() for p in levels[1:] if p.strip()]))
+                        matched_metric = caption_metric
+                        matched_metric_heading = caption_metric
+                        cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
+                    else:
+                        metric_stub_pos = 0
+                        if len(stub_vals) > 1:
+                            for i_sv, sv in enumerate(stub_vals):
+                                if sv.strip() and _lookup_metric(metric_labels, sv) is not None:
+                                    metric_stub_pos = i_sv
+                                    break
+                        metric_stub = stub_vals[metric_stub_pos].strip() if metric_stub_pos < len(stub_vals) else rl
+                        if not metric_stub:
+                            exclude("missing_metric_heading")
                             continue
-                        clean_val = sv.strip()
-                        if not clean_val:
+                        if _is_non_result_row(metric_stub) or _is_non_result_col(metric_stub):
+                            exclude(f"non_result_column_or_metric:{metric_stub}")
                             continue
-                        hdr = stub_headers[i_sv].strip() if i_sv < len(stub_headers) else ""
-                        sec_parts.append(f"{hdr}: {clean_val}" if hdr else clean_val)
-                    sec_cond = "; ".join(sec_parts)
-                    cond_parts = [
-                        p.strip()
-                        for p in levels[1:]
-                        if p.strip() and not _header_has_system_axis_word(p)
-                    ]
-                    if metric_sub_cond:
-                        cond_parts.append(metric_sub_cond)
-                    hdr_cond = " / ".join(reversed(cond_parts))
-                    cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
+                        matched_metric, _, metric_sub_cond = kb_extract.resolve_metric_heading(metric_labels, metric_stub)
+                        if not matched_metric or matched_metric not in valid_metrics:
+                            exclude(f"unresolved_metric:{metric_stub}")
+                            continue
+                        matched_metric_heading = metric_stub
+                        sec_parts = []
+                        for i_sv, sv in enumerate(stub_vals):
+                            if i_sv == metric_stub_pos:
+                                continue
+                            clean_val = sv.strip()
+                            if not clean_val:
+                                continue
+                            hdr = stub_headers[i_sv].strip() if i_sv < len(stub_headers) else ""
+                            sec_parts.append(f"{hdr}: {clean_val}" if hdr else clean_val)
+                        sec_cond = "; ".join(sec_parts)
+                        cond_parts = [
+                            p.strip()
+                            for p in levels[1:]
+                            if p.strip() and not _header_has_system_axis_word(p)
+                        ]
+                        if metric_sub_cond:
+                            cond_parts.append(metric_sub_cond)
+                        hdr_cond = " / ".join(reversed(cond_parts))
+                        cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
 
                 else:  # conditions_in_columns
                     assert fixed_system is not None

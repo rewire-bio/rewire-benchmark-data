@@ -141,7 +141,24 @@ export function lookupMetricKey(index: LabelIndex, printed: string): { decided: 
   return { decided: null, matches: 0 };
 }
 
-/** Resolve a metric heading or `<DATASET>_<metric>` compound column heading. */
+const METRIC_UNIT_BRACKET_RE = /\[\s*%\s*\]/g;
+const METRIC_GRANULARITY_SUFFIX_RE =
+  /,\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$/i;
+const ABBR_PROSE_NOTE_RE = /^([A-Z][A-Z0-9+-]{1,7})\s*\(([^()]+)\)\s*$/;
+const VARIANT_MODIFIER_WORDS = new Set([
+  "macro",
+  "micro",
+  "weighted",
+  "balanced",
+  "adjusted",
+  "normalized",
+  "normalised",
+  "mean",
+  "median",
+  "top",
+]);
+
+/** Resolve a metric heading, `<DATASET>_<metric>`, unit-bracketed, or `<ABBR> (<note>)` heading. */
 export function resolveMetricHeading(
   index: LabelIndex,
   printed: string,
@@ -165,6 +182,24 @@ export function resolveMetricHeading(
       if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: prefix };
     }
   }
+  const strippedUnit = trimmed
+    .replace(METRIC_UNIT_BRACKET_RE, " ")
+    .replace(METRIC_GRANULARITY_SUFFIX_RE, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (strippedUnit !== "" && strippedUnit !== trimmed) {
+    const sub = lookupMetricKey(index, strippedUnit);
+    if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: null };
+  }
+  const abbrMatch = ABBR_PROSE_NOTE_RE.exec(trimmed);
+  if (abbrMatch) {
+    const abbr = abbrMatch[1];
+    const words = (abbrMatch[2].toLowerCase().match(/[a-z]+/g) ?? []);
+    if (words.length >= 4 && !words.some((w) => VARIANT_MODIFIER_WORDS.has(w))) {
+      const sub = lookupMetricKey(index, abbr);
+      if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: null };
+    }
+  }
   return { decided: null, matches: 0, condition: null };
 }
 
@@ -179,6 +214,6 @@ export function resolveMetricHeading(
  */
 export function printedUnit(value: string, heading: string): string | null {
   if (/%/.test(value)) return "percent";
-  if (/\(\s*%\s*\)|\bin\s*%|%\s*\)/.test(heading)) return "percent";
+  if (/[\(\[]\s*%\s*[\)\]]|\bin\s*%|%\s*[\)\]]/.test(heading)) return "percent";
   return null;
 }

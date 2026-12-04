@@ -1354,8 +1354,30 @@ def lookup_metric_key(index: dict[str, list[str]], printed: str) -> tuple[str | 
     return None, 0
 
 
+_METRIC_UNIT_BRACKET_RE = re.compile(r"\[\s*%\s*\]")
+_METRIC_GRANULARITY_SUFFIX_RE = re.compile(
+    r",\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$",
+    re.IGNORECASE,
+)
+_ABBR_PROSE_NOTE_RE = re.compile(r"^([A-Z][A-Z0-9+-]{1,7})\s*\(([^()]+)\)\s*$")
+_VARIANT_MODIFIER_WORDS = frozenset(
+    {
+        "macro",
+        "micro",
+        "weighted",
+        "balanced",
+        "adjusted",
+        "normalized",
+        "normalised",
+        "mean",
+        "median",
+        "top",
+    }
+)
+
+
 def resolve_metric_heading(index: dict[str, list[str]], printed: str) -> tuple[str | None, int, str | None]:
-    """Resolve a metric heading or `<DATASET>_<metric>` compound column heading."""
+    """Resolve a metric heading, `<DATASET>_<metric>`, unit-bracketed, or `<ABBR> (<note>)` heading."""
     dec, cnt = lookup_metric_key(index, printed)
     if dec is not None or cnt > 1:
         return dec, cnt, None
@@ -1375,13 +1397,30 @@ def resolve_metric_heading(index: dict[str, list[str]], printed: str) -> tuple[s
             sub_dec, _ = lookup_metric_key(index, rest)
             if sub_dec is not None:
                 return sub_dec, 1, prefix
+    stripped_unit = re.sub(
+        r"\s+",
+        " ",
+        _METRIC_GRANULARITY_SUFFIX_RE.sub("", _METRIC_UNIT_BRACKET_RE.sub(" ", trimmed)),
+    ).strip()
+    if stripped_unit and stripped_unit != trimmed:
+        sub_dec, _ = lookup_metric_key(index, stripped_unit)
+        if sub_dec is not None:
+            return sub_dec, 1, None
+    abbr_m = _ABBR_PROSE_NOTE_RE.match(trimmed)
+    if abbr_m:
+        abbr = abbr_m.group(1)
+        words = re.findall(r"[a-z]+", abbr_m.group(2).lower())
+        if len(words) >= 4 and not any(w in _VARIANT_MODIFIER_WORDS for w in words):
+            sub_dec, _ = lookup_metric_key(index, abbr)
+            if sub_dec is not None:
+                return sub_dec, 1, None
     return None, 0, None
 
 
 def printed_unit(value: str, heading: str) -> str | None:
     if "%" in value:
         return "percent"
-    if re.search(r"\(\s*%\s*\)|\bin\s*%|%\s*\)", heading):
+    if re.search(r"[\(\[]\s*%\s*[\)\]]|\bin\s*%|%\s*[\)\]]", heading):
         return "percent"
     return None
 
