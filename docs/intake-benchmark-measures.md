@@ -31,26 +31,28 @@ and each link gets its own coverage and accuracy measure in section D.
 
 | Link | Where the store holds it | Pipeline today |
 | --- | --- | --- |
-| Value, metric, direction, unit | result attributes | Produced; agreement 97 to 100% on matched cells |
+| Value, metric, direction (must be higher or lower), unit | result attributes | Produced; agreement 97 to 100% on matched cells |
 | Result to evaluation | `evaluation` link | Produced (new evaluation each time) |
 | Evaluation to configuration | `system` link | Produced |
 | Configuration to parent model | `configuration_of`, `variant_of`, `alias_of`, `family` | `kb/ground.py` runs; not yet scored on pipeline output |
-| Evaluation to protocol, task or benchmark | `assessment` link | **Always a new protocol**; an existing one is never reused in the benchmark configuration |
+| Evaluation to protocol, task or benchmark | `assessment` link | A new protocol unless the reader has already decided an existing one; how often that happens is not measured |
 | Protocol to task | `evaluates_task` | Only when exactly one task follows from a linked dataset |
 | Dataset | `data` links, `same_data_as` | New caption-named subset; linked to an existing one for 1 of 813 |
-| Split and conditions | `attributes.comparison.split`, `conditions` | Not produced |
-| Assessment to use case | use case `assessed_by` plus a claim with relevance | Not produced (curated only) |
+| Split and conditions | `attributes.comparison.split`, `conditions` (conditions enter the grouping; split is not a grouping key of its own) | Not produced |
+| Assessment to use case | use case `assessed_by` plus a claim with relevance direct or proxy | Not produced (curated only) |
+| Public and current | the result, evaluation, assessment and parent are public; the result is not disputed, excluded or superseded | Promoted results are not public until verified |
 | Study | `source_ids` grouped by DOI | Produced |
 
-Consequence: a pipeline result is almost never comparable with anything, because it sits on its own
-new protocol and dataset subset. Reading more cells will not move the leaderboards until the
+Consequence: a pipeline result is rarely comparable with anything, because it usually sits on its
+own new protocol and dataset subset. Reading more cells will not move the leaderboards until the
 protocol and dataset links are made. This is the main thing the current benchmark does not show.
 
 ## The measures
 
 Status: M = measured today, P = partly, N = not measured. "Now" is the latest value where one exists,
-as of 4 December 2026, with its set: (40) the benchmark's 40 papers on main, (dev20) its development half with the PDF
-reader, (sample) the 139-source development sample. Values marked "ceiling" come from a substring
+as of 4 December 2026, with its set: (40) the benchmark's 40 papers on main, run 47289817209; (dev20) its development half on the PDF
+reader's pull request, run 47297637186, not yet on main; (sample) a one-off local count over the 139
+development-half sources, not a benchmark run. Values marked "ceiling" come from a substring
 test and overstate.
 Each measure is reported for rules only and for rules plus agent, on the development half and as
 totals on the held-back half.
@@ -70,8 +72,8 @@ totals on the held-back half.
 | Measure | Definition | Serves | Status | Now |
 | --- | --- | --- | --- | --- |
 | B1 Papers with a table read | | K6 | M | 21 of 40 |
-| B2 Cell recall | Store results found at the right table, row and column | K1 | M | 26.1% (40); 32.6% (dev20) |
-| B3 Row and column fidelity | Value found but row label lost, or column differs | K1 K7 | M | 1,595 and 73 (dev20) |
+| B2 Cell recall | Store results found at the right table, row and column (a minority pair by a value unique in its table, not by position) | K1 | M | 26.1% (40); 32.6% (dev20) |
+| B3 Row and column fidelity | Value found but row label lost, or column differs | K1 K7 | M | 54 and 32 (40); 1,595 and 73 (dev20) |
 | B4 Cell precision | Of cells read, share that are correct transcriptions; adjudicated sample per file type | K1 | N | |
 | B5 Text-layer confirmation | For model-read tables, share of returned rows the source text confirms | K1 K6 | P (in reader stats) | 2,763 of 3,053 rows (sample). The "99% of values read" figure is a value-only ceiling: on the one paper CI scored, all values were read and 59 of 2,464 paired |
 | B6 Caption and header captured | Tables with caption, full header path and compound row label | K2 | N | |
@@ -92,10 +94,10 @@ totals on the held-back half.
 
 | Measure | Definition | Serves | Status | Now |
 | --- | --- | --- | --- | --- |
-| D1 Model link coverage | Share of promoted results whose configuration is linked to a parent record | K2 K4 | N on pipeline output | (the grounding rule alone, on the store's 2,921 configurations: 989 decided, 1,893 undecided) |
+| D1 Model link coverage | Share of promoted results whose configuration is linked to a parent record | K2 K4 | N on pipeline output | (the grounding rule alone, on the store's 2,921 configurations: 1,028 decided, of which 989 right and 39 not matching; 1,893 undecided) |
 | D2 Model link accuracy | Of linked, share on the same parent as the store's matched result; split into wrong model, wrong variant, family only | K2 K4 | N on pipeline output | (rule alone: 99.8% of decisions) |
-| D3 Dataset link coverage and accuracy | Linked to an existing dataset record, and to the one the store's matched result uses | K2 K3 | P (coverage only) | 1 of 813 (dev20) |
-| D4 Protocol, task and benchmark link | Evaluation linked to an existing protocol, task or benchmark record, and to the right one | K2 K3 | N | never reused today |
+| D3 Dataset link coverage and accuracy | Linked to an existing dataset record, and to the one the store's matched result uses | K2 K3 | P (coverage only) | 1 of 813 (development half on main) |
+| D4 Protocol, task and benchmark link | Evaluation linked to an existing protocol, task or benchmark record, and to the right one | K2 K3 | N | |
 | D9 Use-case reach | Results whose assessment is one a use case is assessed by | K3 | N | |
 | D5 Metric canonicalised | Header mapped to the right vocabulary concept; ambiguous headers refused | K1 K2 | P (inside C2) | |
 | D6 Duplicate creation | New record created for an entity the store already has, per kind | K4 K6 | N | |
@@ -124,10 +126,10 @@ kind (model, dataset, protocol).
 | Measure | Definition | Serves | Status | Now |
 | --- | --- | --- | --- | --- |
 | F1 Known-problem recall | Known problems the checks flag | K5 | M | 0 of 11 |
-| F2 False alarms | Flags on papers known to be clean | K5 | M | 0 of 17 |
+| F2 False alarms | Flags on papers whose discrepancy reviews were resolved as no problem. Only 4 of the 17 promote any result today, so this is a weak test | K5 | M | 0 of 17 |
 | F3 Seeded faults | Planted errors detected | K5 | M (smoke test) | 8 of 8 |
 | F4 Disagreement recall | Of the store's recorded cross-study disagreements, share re-found from pipeline output alone | K5 | N | |
-| F5 Flag precision | Of flags raised on new output, share that are real; adjudicated | K5 K7 | N | 2,326 real unit flags seen once |
+| F5 Flag precision | Of flags raised on new output, share that are real; adjudicated | K5 K7 | N | 2,326 out-of-range flags on one paper (dev20), read as a real unit error |
 | F6 Within-paper checks | Table arithmetic, copied columns, value outside its interval | K5 | N (6 known problems wait on a check that does not exist) | |
 | F7 Store audit checks on pipeline output | The ten `kb/audit.py` checks (split studies, unparented configurations, duplicate evaluation metric and others) run on the rebuilt store | K5 K6 | N (not called by the benchmark) | |
 
@@ -159,7 +161,7 @@ If low: a board ranks a model first because it memorised the test set, and the s
 | --- | --- | --- | --- | --- |
 | G1 Locator resolves | Results whose locator points at a cell span in an archived layer and re-reads to the value | K7 K1 | P | |
 | G2 Verifier agreement | Promoted results the verifier passes; verifier's own error rate on a labelled sample | K1 | N | |
-| G3 Gate leak | Unverified promoted results reaching public output | K1 | M (check) | 0 |
+| G3 Gate leak | Unverified promoted results reaching public output | K1 | N (a store check enforces it; the scorecard does not report it) | |
 
 ### H. Repeatability and operations
 
@@ -167,8 +169,8 @@ If low: a board ranks a model first because it memorised the test set, and the s
 | --- | --- | --- | --- | --- |
 | H1 Replay repeatability | Same paper twice, same output (stored model answers replayed). Must be exact | K6 | M | 40 of 40 |
 | H2 Fresh-run agreement | Two runs with no stored answers: share of results identical, and share differing only in a link or label. Tracked with a target, not required to be 100% | K6 | N | |
-| H3 Speed | Wall time per paper and per stage (gather, read, promote, link, check); median and 95th percentile; papers per hour at a given concurrency | K6 | P (seconds per stage recorded, not gated) | promote 101 to 139 s on large papers |
-| H4 Model cost | Calls, input and output tokens, and estimated spend per paper and per stage; spend per result produced; share of calls answered from store | K6 | P (reader only) | about 0.2 cents a PDF page, $1.26 for 24 PDFs |
+| H3 Speed | Wall time per paper and per stage (gather, read, promote, link, check); median and 95th percentile; papers per hour at a given concurrency | K6 | P (seconds per stage recorded, not gated) | promote 101 to 139 s on large papers (dev20) |
+| H4 Model cost | Calls, input and output tokens, and estimated spend per paper and per stage; spend per result produced; share of calls answered from store | K6 | P (reader only) | about 0.2 cents a PDF page, $1.26 for 24 PDFs (sample) |
 | H5 Projected rebuild cost | Time and spend for 1,000 papers, extrapolated from the development tier by file type, with the measured spread | K6 | N | |
 | H6 Benchmark's own cost | Wall time and spend of one smoke, development and held-back run | K6 | P | smoke about 15 to 40 minutes |
 | H7 Every paper accounted for | Share of papers ending in results or a named reason | K6 | P | |
