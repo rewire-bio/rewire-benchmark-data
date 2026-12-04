@@ -2079,6 +2079,324 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(len(t0_results), 6)
             self.assertTrue(all(r["attributes"]["unit"] == "fraction" for r in t0_results))
 
+    def test_multi_stub_systems_in_columns_group_leaf_and_guards(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-multi-stub-sys-cols-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            existing_models = [
+                json.loads(line)
+                for line in (root / "data/entities/models.jsonl").read_text("utf-8").splitlines()
+                if line.strip()
+            ] if (root / "data/entities/models.jsonl").is_file() else []
+            for name in ("VarDict", "DRAGEN", "MuTect2", "Lancet", "Borzoi"):
+                existing_models.append({
+                    "id": f"model-{name.lower()}",
+                    "kind": "model",
+                    "name": name,
+                    "status": "reviewed",
+                    "facets": {},
+                    "links": [],
+                    "attributes": {},
+                })
+            _write_jsonl(root / "data/entities/models.jsonl", existing_models)
+            shared_proto_id = "proto-shared-somatic-eval"
+            _write_jsonl(
+                root / "data/entities/protocols.jsonl",
+                [
+                    {
+                        "id": shared_proto_id,
+                        "kind": "protocol",
+                        "name": "Shared somatic mutation calling protocol",
+                        "description": "Shared evaluation protocol across SNV and INDEL tables.",
+                        "status": "reviewed",
+                        "facets": {},
+                        "links": [{"relation": "task", "target_id": "task-fixture"}],
+                        "attributes": {},
+                    }
+                ],
+            )
+            _git_commit_all(root, "Add models and shared protocol for multi-stub systems_in_columns")
+
+            # 1) Multi-stub (Tumor, Normal) with fill-down and two-level group header (NeuSomatic-S DREAM3),
+            #    plus one stub=system refusal, one stub=metric/AlphaGenome refusal,
+            #    one blank header row refusal, one shifted header row refusal,
+            #    and one duplicate condition refusal.
+            html_file = t / "multi_stub.html"
+            html_file.write_text(
+                """<!doctype html><html><body>
+<table>
+  <caption>Table 1. F1-score (%) performance across callers on WGS pairs (SNVs).</caption>
+  <thead>
+    <tr><th></th><th></th><th></th><th></th><th colspan="2">NeuSomatic-S</th></tr>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>DREAM3</th><th>SEQC</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>SampleA</td><td>Norm1</td><td>81.2</td><td>92.1</td><td>94.5</td><td>95.0</td></tr>
+    <tr><td></td><td>Norm2</td><td>80.0</td><td>91.0</td><td>93.0</td><td>94.1</td></tr>
+    <tr><td>Average</td><td></td><td>80.6</td><td>91.5</td><td>93.7</td><td>94.5</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. F1-score (%) performance across callers when stub has a system.</caption>
+  <thead>
+    <tr><th>Cohort</th><th>Type</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Coh1</td><td>Lancet</td><td>80.1</td><td>90.2</td><td>91.3</td></tr>
+    <tr><td>Coh2</td><td>GCN</td><td>79.1</td><td>89.2</td><td>90.3</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3. F1-score (%) performance with AlphaGenome metric column in stub position 1.</caption>
+  <thead>
+    <tr><th>Benchmark</th><th>Score</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>B1</td><td>AUROC</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td>B2</td><td>Borzoi</td><td>80.5</td><td>90.5</td><td>91.5</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 4. F1-score (%) performance with a blank header row.</caption>
+  <thead>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr>
+    <tr><th></th><th></th><th></th><th></th><th></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td>S2</td><td>N2</td><td>82.0</td><td>92.0</td><td>93.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 5. F1-score (%) performance with a shifted header row.</caption>
+  <thead>
+    <tr><th></th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th><th></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td>S2</td><td>N2</td><td>82.0</td><td>92.0</td><td>93.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 6. F1-score (%) performance with duplicate conditions after fill-down.</caption>
+  <thead>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td></td><td>N1</td><td>71.0</td><td>81.0</td><td>82.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 7. F1-score (%) performance with inline SNV and INDEL banners.</caption>
+  <thead>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr>
+  </thead>
+  <tbody>
+    <tr><td colspan="5">SNVs</td></tr>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td colspan="5">INDELs</td></tr>
+    <tr><td>S1</td><td>N1</td><td>61.0</td><td>71.0</td><td>72.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-04")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            tbls = receipt["tables"]
+            self.assertEqual([tb["shape"] for tb in tbls], [
+                "systems_in_columns",
+                "refused",
+                "refused",
+                "refused",
+                "refused",
+                "refused",
+                "systems_in_columns",
+            ])
+            # Table 1: 2 data rows * 4 callers = 8 kept, Average row excluded.
+            self.assertEqual(tbls[0]["totals"]["kept"], 8)
+            # Table 2 (system in stub), Table 3 (AlphaGenome stub): refused as row_axis_not_identified.
+            self.assertTrue(tbls[1]["shape_reason"].startswith("row_axis_not_identified"))
+            self.assertTrue(tbls[2]["shape_reason"].startswith("row_axis_not_identified"))
+            # Table 4 (blank header row), Table 5 (shifted header row): refused as blank_or_shifted_header_row.
+            self.assertTrue(tbls[3]["shape_reason"].startswith("blank_or_shifted_header_row"))
+            self.assertTrue(tbls[4]["shape_reason"].startswith("blank_or_shifted_header_row"))
+            # Table 6 (duplicate filled condition): refused as duplicate_condition_in_table.
+            self.assertIn("duplicate_condition_in_table", tbls[5]["shape_reason"])
+            # Table 7 (inline SNV & INDEL banners sharing S1/N1): 6 kept without collision.
+            self.assertEqual(tbls[6]["totals"]["kept"], 6)
+
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            by_id = {r["id"]: r for r in recs}
+            cfgs = {r["attributes"].get("reported_name") for r in recs if r["kind"] == "configuration"}
+            self.assertIn("NeuSomatic-S DREAM3", cfgs)
+            self.assertIn("NeuSomatic-S SEQC", cfgs)
+            self.assertNotIn("DREAM3", cfgs)
+            self.assertNotIn("SEQC", cfgs)
+
+            t1_results = [r for r in recs if r["kind"] == "result" and "Table 1" in r["attributes"]["source_locator"]]
+            self.assertEqual(len(t1_results), 8)
+            quals_t1 = {r["attributes"].get("metric_qualifier") for r in t1_results}
+            self.assertEqual(
+                quals_t1,
+                {"SNVs; Tumor: SampleA; Normal: Norm1", "SNVs; Tumor: SampleA; Normal: Norm2"},
+            )
+            for r in t1_results:
+                self.assertEqual(r["attributes"]["metric"], "f1-score")
+                self.assertEqual(r["attributes"]["unit"], "percent")
+                ev = by_id[next(l["target_id"] for l in r["links"] if l["relation"] == "evaluation")]
+                cfg = by_id[next(l["target_id"] for l in ev["links"] if l["relation"] == "system")]
+                # Group header must not leak into condition/protocol name.
+                self.assertNotIn("NeuSomatic-S", r["attributes"].get("metric_qualifier") or "")
+                if "DREAM3" in r["attributes"]["source_locator"]:
+                    self.assertEqual(cfg["attributes"]["reported_name"], "NeuSomatic-S DREAM3")
+
+            t7_quals = {
+                r["attributes"].get("metric_qualifier")
+                for r in recs
+                if r["kind"] == "result" and "Table 7" in r["attributes"]["source_locator"]
+            }
+            self.assertEqual(
+                t7_quals,
+                {"SNVs; Tumor: S1; Normal: N1", "INDELs; Tumor: S1; Normal: N1"},
+            )
+
+            # 2) Separate SNV and INDEL tables sharing row labels, leaves, and a reused protocol must not collide.
+            sep_html = t / "snv_indel_sep.html"
+            sep_html.write_text(
+                """<!doctype html><html><body>
+<table>
+  <caption>Table 1. F1-score (%) performance across callers (SNVs).</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody><tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 2. F1-score (%) performance across callers (INDELs).</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody><tr><td>S1</td><td>N1</td><td>61.0</td><td>71.0</td><td>72.0</td></tr></tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            sep_ing = t / "sep_ing"
+            kb_ingest.ingest(str(sep_html), out_dir=sep_ing, root=root, date_str="2026-12-04")
+            replies_file = t / "replies.json"
+            replies_file.write_text(
+                json.dumps({
+                    "0": {"protocol_id": shared_proto_id, "confidence": 0.99, "reason": "same protocol"},
+                    "1": {"protocol_id": shared_proto_id, "confidence": 0.99, "reason": "same protocol"},
+                }),
+                encoding="utf-8",
+            )
+            sep_prom = kb_promote.promote(
+                sep_ing,
+                out_dir=t / "sep_prom",
+                root=root,
+                use_label_stage=True,
+                replies_path=replies_file,
+                run_audit=False,
+            )
+            self.assertEqual([tb["totals"]["kept"] for tb in sep_prom["tables"]], [3, 3])
+            sep_excl = [e for tb in sep_prom["tables"] for e in tb["excluded_cells"]]
+            self.assertFalse(any("duplicate_evaluation_metric" in e["reason"] for e in sep_excl))
+
+            # 3) Unplaced blank grouped headers: keep placed system columns when >= half of data columns match,
+            #    refuse unplaced blank cells per-cell, and refuse the table if blank columns drop hits below half.
+            unplaced_html = t / "unplaced.html"
+            unplaced_html.write_text(
+                """<!doctype html><html><body>
+<table>
+  <caption>Table 1. F1-score (%) performance with one unplaced column.</caption>
+  <thead>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th><th></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td><td>93.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. F1-score (%) performance with too many unplaced columns.</caption>
+  <thead>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th></th><th></th><th></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td><td>93.0</td><td>94.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            unp_ing = t / "unp_ing"
+            kb_ingest.ingest(str(unplaced_html), out_dir=unp_ing, root=root, date_str="2026-12-04")
+            unp_prom = kb_promote.promote(unp_ing, out_dir=t / "unp_prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(unp_prom["tables"][0]["shape"], "systems_in_columns")
+            self.assertEqual(unp_prom["tables"][0]["totals"]["kept"], 3)
+            self.assertEqual(
+                [e["reason"] for e in unp_prom["tables"][0]["excluded_cells"]],
+                ["missing_system_label"],
+            )
+            self.assertEqual(unp_prom["tables"][1]["shape"], "refused")
+
+            # 4) PDF derived JATS grids are loaded by _load_table_grids so stub columns come from the real grid.
+            pdf_sha = "a" * 64
+            derived_dir = root / "kb/agent/cache/pdf-tables-derived"
+            derived_dir.mkdir(parents=True, exist_ok=True)
+            jats_body = (
+                "<article><body><table-wrap><label>Table S2</label>"
+                "<caption><p>F1-score (%) performance (SNVs)</p></caption>"
+                "<table><thead>"
+                "<tr><th></th><th></th><th></th><th></th><th>NeuSomatic-S</th></tr>"
+                "<tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>DREAM3</th></tr>"
+                "</thead><tbody>"
+                "<tr><td>S1</td><td>N1</td><td>80.1</td><td>91.0</td><td>94.2</td></tr>"
+                "</tbody></table></table-wrap></body></article>\n"
+            )
+            (derived_dir / f"{pdf_sha}.v1.claude-haiku-5-5.json").write_text(
+                json.dumps({"pdf_sha256": pdf_sha, "model": "claude-haiku-5-5", "jats": jats_body}),
+                encoding="utf-8",
+            )
+            fake_pdf_ext = kb_extract.extract_markup_candidates(
+                raw_bytes=jats_body.encode("utf-8"),
+                copy_kind="jats_xml",
+                source_id="src-pdf-fixture",
+                obj_sha=pdf_sha,
+                root=root,
+            )
+            pdf_ing = t / "pdf_ing"
+            pdf_ing.mkdir()
+            pdf_ing_receipt = {
+                "schema_version": "1",
+                "kb_ingest_version": "1",
+                "study_key": "src-pdf-fixture",
+                "sources": [
+                    {
+                        "source_id": "src-pdf-fixture",
+                        "source_key": "src-pdf-fixture",
+                        "obtained_via": "pdf",
+                        "artifact_sha256": pdf_sha,
+                        "media_type": "application/pdf",
+                        "layer_entries": fake_pdf_ext["layer_entries"],
+                    }
+                ],
+                "refusals": [],
+            }
+            (pdf_ing / "ingest.json").write_text(json.dumps(pdf_ing_receipt), encoding="utf-8")
+            (pdf_ing / "candidates.jsonl").write_text(
+                "\n".join(json.dumps(c) for c in fake_pdf_ext["candidates"]) + "\n",
+                encoding="utf-8",
+            )
+            pdf_prom = kb_promote.promote(pdf_ing, out_dir=t / "pdf_prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(pdf_prom["tables"][0]["shape"], "systems_in_columns")
+            self.assertEqual(pdf_prom["tables"][0]["totals"]["kept"], 3)
+            pdf_recs = [json.loads(l) for l in (t / "pdf_prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            pdf_res = [r for r in pdf_recs if r["kind"] == "result"]
+            self.assertTrue(all(r["attributes"].get("metric_qualifier") == "SNVs; Tumor: S1; Normal: N1" for r in pdf_res))
+            pdf_cfgs = {r["attributes"].get("reported_name") for r in pdf_recs if r["kind"] == "configuration"}
+            self.assertEqual(pdf_cfgs, {"VarDict", "DRAGEN", "NeuSomatic-S DREAM3"})
+
 
 if __name__ == "__main__":
     unittest.main()
