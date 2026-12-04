@@ -2,8 +2,10 @@
 
 The model sees one page of `pdftotext -layout` output and returns the tables on it. A row is kept only
 when its numeric cells appear, in order, on a single line of that page, so the model can choose where
-a table's cells are but cannot supply a number. Accepted tables are written as JATS table markup and
-stored by the PDF's hash; the pipeline's markup reader then treats them like any other table.
+a table's cells are but cannot supply a number. Section lines printed inside a table are read from the
+page words, never from the model, and stored as rows of one spanning cell. Accepted tables are written
+as JATS table markup and stored by the PDF's hash; the pipeline's markup reader then treats them like
+any other table.
 """
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ else:
 
 TASK = "pdf-tables"
 PROMPT_VERSION = "1"
-CONFIRM_VERSION = "3"
+CONFIRM_VERSION = "4"
 LAYER_NAME = f"agent-pdf-tables@{PROMPT_VERSION}"
 DERIVED_DIR = Path("kb/agent/cache/pdf-tables-derived")
 # A derived file is committed, so its source must be public under a licence that allows reuse
@@ -913,40 +915,90 @@ def _confirm_label_and_caption(
     return confirmed_lbl, confirmed_cap
 
 
-def _is_section_banner_row(row: list[str]) -> bool:
-    if not row:
-        return False
-    head = row[0].strip()
-    if not head or _DIGIT.search(head):
-        return False
-    return all(not c.strip() for c in row[1:])
+def _is_section_row(row: list[str], width: int) -> bool:
+    """A stored section row is one cell spanning the table; data rows have one cell per column."""
+    return width > 1 and len(row) == 1
 
 
-def _confirm_section_banners(
-    raw_rows: list[list[str]],
-    matched: list[dict[str, Any]],
+def _printed_section_lines(
     lines: list[dict[str, Any]],
-    width: int,
-) -> list[dict[str, Any]]:
-    """Keep digit-free section banner rows when confirmed on a digit-free line between neighboring data rows."""
-    if not matched:
-        return []
-    matched_by_raw_idx = {m["raw_idx"]: m for m in matched}
-    banner_entries: list[dict[str, Any]] = []
-    for ri, row in enumerate(raw_rows):
-        if len(row) != width or ri in matched_by_raw_idx or not _is_section_banner_row(row):
-            continue
-        prev_li = max((m["line_idx"] for m in matched if m["raw_idx"] < ri), default=-1)
-        next_li = min((m["line_idx"] for m in matched if m["raw_idx"] > ri), default=len(lines))
-        text = row[0].strip()
-        for li in range(max(0, prev_li + 1), min(len(lines), next_li)):
-            ln = lines[li]
-            if _STANDALONE_NUM.search(ln["text"]):
-                continue
-            if _band_confirms_cell(text, ln["words"]):
-                banner_entries.append({"raw_idx": ri, "row": list(row), "line_idx": li, "is_banner": True, "boxes": {}, "band": ln["words"]})
-                break
-    return banner_entries
+    verified_data: list[dict[str, Any]],
+    header_rows: list[list[str]],
+    first_num_x0: float,
+    caption_text: str,
+    label_text: str,
+) -> list[dict[str, Any]] | None:
+    """Find the section lines printed inside a table, from the page words only.
+
+    A section line is a line with no digit, made of one run of adjacent words (so it is not a
+    row of cells), that sits directly above the first body row or between two body rows, and
+    whose text is neither a header cell nor part of a cell of the rows next to it (a wrapped
+    cell). Returns one entry per section line, placed before the body row it precedes, or None
+    when two such lines precede the same row and the table cannot be read.
+    """
+    data = sorted(verified_data, key=lambda m: m["line_idx"])
+    data_lis = [m["line_idx"] for m in data]
+    pitches = sorted(
+        lines[b]["y"] - lines[a]["y"] for a, b in zip(data_lis, data_lis[1:]) if lines[b]["y"] > lines[a]["y"]
+    )
+    # With one body row there is no row pitch to measure, so the line height stands in for it.
+    pitch = pitches[len(pitches) // 2] if pitches else max(lines[data_lis[0]]["y1"] - lines[data_lis[0]]["y0"], 1.0) * 1.5
+    header_sq = {_squash(c) for hr in header_rows for c in hr if c.strip()}
+    header_tokens = {w for hr in header_rows for c in hr for w in re.findall(r"[A-Za-z]{2,}", c.lower())}
+
+    def is_header_line(line: dict[str, Any]) -> bool:
+        return bool(line["words"]) and all(
+            any(w["squash"] and w["squash"] in h for h in header_sq) for w in line["words"]
+        )
+
+    def is_data_like(line: dict[str, Any]) -> bool:
+        return any(_DIGIT.search(w["text"]) and w["x0"] >= first_num_x0 - 2.0 for w in line["words"])
+
+    def one_run(line: dict[str, Any]) -> bool:
+        ws = line["words"]
+        heights = sorted(w["y1"] - w["y0"] for w in ws)
+        max_gap = max(heights[len(heights) // 2], 1.0)
+        return all(b["x0"] - a["x1"] <= max_gap for a, b in zip(ws, ws[1:]))
+
+    def in_cells(line: dict[str, Any], rows: list[list[str]]) -> bool:
+        return any(line["squash"] in _squash(c) for row in rows for c in row if c.strip())
+
+    def qualifies(line: dict[str, Any], next_y: float, neighbours: list[list[str]]) -> bool:
+        return (
+            bool(line["squash"])
+            and not _DIGIT.search(line["text"])
+            and 0 < next_y - line["y"] <= 2.5 * pitch
+            and one_run(line)
+            and not is_header_line(line)
+            and not _line_is_caption_or_prose(line, caption_text, label_text, header_tokens)
+            and not in_cells(line, neighbours)
+        )
+
+    found: list[dict[str, Any]] = []
+    for pos, m in enumerate(data):
+        li = m["line_idx"]
+        if pos == 0:
+            gap: list[int] = []
+            for lj in range(li - 1, -1, -1):
+                line = lines[lj]
+                if is_data_like(line) or is_header_line(line) or _TABLE_START_RE.match(line["text"].strip()):
+                    break
+                gap.append(lj)
+            neighbours = [m["row"]]
+        else:
+            prev = data[pos - 1]
+            gap = list(range(prev["line_idx"] + 1, li))
+            neighbours = [prev["row"], m["row"]]
+        hits = [lj for lj in gap if qualifies(lines[lj], lines[li]["y"], neighbours)]
+        if len(hits) > 1:
+            return None
+        if hits:
+            found.append({
+                "raw_idx": m["raw_idx"],
+                "line_idx": hits[0],
+                "row": [" ".join(w["text"] for w in lines[hits[0]]["words"])],
+            })
+    return found
 
 
 def _filter_col_x_outliers(
@@ -989,9 +1041,6 @@ def _filter_col_x_outliers(
 
         kept: list[dict[str, Any]] = []
         for m in cur:
-            if m.get("is_banner"):
-                kept.append(m)
-                continue
             ok = True
             for ci, bx in m["boxes"].items():
                 if ci not in col_anchors:
@@ -1083,7 +1132,7 @@ def confirm_table(
             if chosen_li is not None:
                 break
         if chosen_li is not None and chosen_boxes is not None:
-            matched.append({"raw_idx": ri, "row": list(row), "line_idx": chosen_li, "boxes": chosen_boxes, "band": [], "is_banner": False})
+            matched.append({"raw_idx": ri, "row": list(row), "line_idx": chosen_li, "boxes": chosen_boxes, "band": []})
             search_from = chosen_li + 1
 
     if not matched:
@@ -1171,8 +1220,27 @@ def confirm_table(
             "headers_dropped": len(table["header_rows"]),
         }
 
-    confirmed_banners = _confirm_section_banners(table["rows"], verified_data, lines, width)
-    verified_items = sorted([*verified_data, *confirmed_banners], key=lambda m: (m["raw_idx"], m["line_idx"]))
+    header_rows_padded = [list(h) + [""] * max(0, width - len(h)) for h in table["header_rows"]]
+    section_lines = _printed_section_lines(
+        lines, verified_data, header_rows_padded, first_num_x0, conf_cap or raw_cap, conf_lbl or raw_lbl
+    )
+    if section_lines is None:
+        return {
+            **table,
+            "label": conf_lbl,
+            "caption": conf_cap,
+            "rows": [],
+            "header_rows": [],
+            "rows_returned": len(table["rows"]),
+            "rows_confirmed": 0,
+            "headers_dropped": len(table["header_rows"]),
+        }
+    section_lis = {sl["line_idx"] for sl in section_lines}
+    # A section line sorts just before the body row it precedes.
+    verified_items = sorted(
+        [*verified_data, *section_lines],
+        key=lambda m: (m["raw_idx"], 0 if "boxes" not in m else 1),
+    )
 
     # Build column data x-bounds strictly from verified inlier rows.
     col_boxes: dict[int, list[tuple[float, float]]] = {c: [] for c in range(width)}
@@ -1208,14 +1276,18 @@ def confirm_table(
     }
 
     first_data_li = min(m["line_idx"] for m in verified_data)
-    header_rows_padded = [list(h) + [""] * max(0, width - len(h)) for h in table["header_rows"]]
-    band_lines = _extract_header_band(
-        lines,
-        first_data_li,
-        header_rows_padded,
-        conf_cap or raw_cap,
-        conf_lbl or raw_lbl,
-    )
+    section_ids = {id(lines[lj]) for lj in section_lis}
+    band_lines = [
+        ln
+        for ln in _extract_header_band(
+            lines,
+            first_data_li,
+            header_rows_padded,
+            conf_cap or raw_cap,
+            conf_lbl or raw_lbl,
+        )
+        if id(ln) not in section_ids
+    ]
 
     # Reuse prior section header band only within one multi-section table carrying the same verified printed label.
     if prior_bands is not None:
@@ -1244,7 +1316,7 @@ def confirm_table(
         "rows": kept_rows,
         "header_rows": headers,
         "rows_returned": len(table["rows"]),
-        "rows_confirmed": len(kept_rows),
+        "rows_confirmed": len(verified_data),
         "headers_dropped": headers_changed,
     }
 
@@ -1260,10 +1332,11 @@ def _tables_from_jats(jats: str) -> list[dict[str, Any]]:
             ["".join(th.itertext()) for th in tr.findall("./th")]
             for tr in tw.findall(".//thead/tr")
         ]
-        brows = [
-            ["".join(td.itertext()) for td in tr.findall("./td")]
-            for tr in tw.findall(".//tbody/tr")
-        ]
+        brows = []
+        for tr in tw.findall(".//tbody/tr"):
+            tds = tr.findall("./td")
+            spans = len(tds) == 1 and int(tds[0].get("colspan") or 1) > 1
+            brows.append(["".join(tds[0].itertext())] if spans else ["".join(td.itertext()) for td in tds])
         tables.append(
             {
                 "label": label,
@@ -1288,6 +1361,9 @@ def reconfirm_derived(pdf_bytes: bytes, derived_doc: dict[str, Any]) -> dict[str
     cur_p = 0
 
     for tbl in raw_tables:
+        # Section rows are read from the page again, never taken from the stored file.
+        stored_width = _table_width(tbl)
+        tbl = {**tbl, "rows": [r for r in tbl["rows"] if not _is_section_row(r, stored_width)]}
         # Partition rows across the sequential page(s) whose text lines confirm them.
         row_pages: list[int] = []
         search_line = 0
@@ -1336,7 +1412,7 @@ def reconfirm_derived(pdf_bytes: bytes, derived_doc: dict[str, Any]) -> dict[str
     old_stats = dict(derived_doc.get("stats") or {})
     new_stats = {
         **old_stats,
-        "rows_confirmed": sum(len(t["rows"]) for t in merged),
+        "rows_confirmed": sum(1 for t in merged for r in t["rows"] if not _is_section_row(r, _table_width(t))),
         "tables_kept": len(merged),
     }
     return {
@@ -1361,24 +1437,55 @@ def to_jats(tables: list[dict[str, Any]]) -> str:
         for h in t["header_rows"]:
             parts.append("<tr>" + "".join(f"<th>{esc(c)}</th>" for c in h) + "</tr>")
         parts.append("</thead><tbody>")
+        width = max((len(r) for r in t["rows"]), default=0)
         for r in t["rows"]:
-            parts.append("<tr>" + "".join(f"<td>{esc(c)}</td>" for c in r) + "</tr>")
+            if _is_section_row(r, width):
+                parts.append(f'<tr><td colspan="{width}">{esc(r[0])}</td></tr>')
+            else:
+                parts.append("<tr>" + "".join(f"<td>{esc(c)}</td>" for c in r) + "</tr>")
         parts.append("</tbody></table></table-wrap>")
     parts.append("</body></article>")
     return "\n".join(parts) + "\n"
 
 
+def _table_width(table: dict[str, Any]) -> int:
+    return max((len(r) for r in table["rows"]), default=0)
+
+
 def merge_continued(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Join a table continued on the next page, and the sections of one table read as separate tables.
+
+    Two tables on one page are sections of the same table when they share label, caption,
+    header and width and each opens with its own printed section line.
+    """
     merged: list[dict[str, Any]] = []
     for t in tables:
         prev = merged[-1] if merged else None
-        same = prev is not None and prev["rows"] and t["rows"] and len(prev["rows"][0]) == len(t["rows"][0])
-        if same and (t["continued"] or (t["label"] and t["label"] == prev["label"])) and t["page"] == prev["last_page"] + 1:
+        same = prev is not None and prev["rows"] and t["rows"] and _table_width(prev) == _table_width(t)
+        same_label = bool(same and t["label"] and t["label"] == prev["label"])
+        if same and (t["continued"] or same_label) and t["page"] == prev["last_page"] + 1:
             prev["rows"] = prev["rows"] + t["rows"]
             prev["last_page"] = t["page"]
             continue
+        if (
+            same_label
+            and t["page"] == prev["last_page"]
+            and t["caption"] == prev["caption"]
+            and t["header_rows"] == prev["header_rows"]
+            and _is_section_row(t["rows"][0], _table_width(t))
+            and _is_section_row(prev["rows"][0], _table_width(prev))
+        ):
+            prev["rows"] = prev["rows"] + t["rows"]
+            continue
         merged.append({**t, "last_page": t["page"]})
-    return merged
+    return [t for t in merged if _sections_cover_table(t)]
+
+
+def _sections_cover_table(table: dict[str, Any]) -> bool:
+    """False when a table prints section lines for some of its row groups and not for the first."""
+    width = _table_width(table)
+    has_section = any(_is_section_row(r, width) for r in table["rows"])
+    return not has_section or _is_section_row(table["rows"][0], width)
 
 
 def derived_path(pdf_sha: str, model: str, root: Path = client.REPO_ROOT) -> Path:

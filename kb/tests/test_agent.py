@@ -268,24 +268,37 @@ class AgentPdfTables(unittest.TestCase):
         pdf_tables._require_open_access_for_write(oco_sha, REPO_ROOT, oco_path)
 
         sah_tables = pdf_tables._tables_from_jats(sah_doc["jats"])
-        self.assertEqual(len(sah_tables), 13)
+        self.assertEqual([t["label"] for t in sah_tables], ["Table S1", *[f"Table S{n}" for n in range(2, 11)]])
+        by_label = {t["label"]: t for t in sah_tables}
+        # Section rows are the lines the PDF prints inside each table, stored as one spanning cell.
+        sections = {t["label"]: [r[0] for r in t["rows"] if len(r) == 1] for t in sah_tables}
+        both = ["SNVs", "INDELs"]
+        self.assertEqual(
+            sections,
+            {
+                "Table S1": [], "Table S2": both, "Table S3": both, "Table S4": both, "Table S5": ["SNVs"],
+                "Table S6": ["SNVs"], "Table S7": both, "Table S8": ["SNVs"], "Table S9": both, "Table S10": [],
+            },
+        )
+        for t in sah_tables:
+            if sections[t["label"]]:
+                self.assertEqual(len(t["rows"][0]), 1, t["label"])
         expected_neu = ["DREAM3", "SEQC-WGS-Spike", "SEQC-WGS-GT-50", "SEQC-WGS-GT50-SpikeWGS10"] * 2
-        for ti in (1, 2, 3, 4):
-            h_leaf = sah_tables[ti]["header_rows"][1]
-            self.assertEqual(h_leaf[11:19], expected_neu)
-            self.assertNotIn("SNVs", sah_tables[ti]["caption"])
-            self.assertNotIn("INDELs", sah_tables[ti]["caption"])
+        for label in ("Table S2", "Table S3"):
+            self.assertEqual(by_label[label]["header_rows"][1][11:19], expected_neu)
+            self.assertNotIn("SNVs", by_label[label]["caption"])
+            self.assertNotIn("INDELs", by_label[label]["caption"])
         # Table S3 swaps SomaticSniper before MuSE in the printed PDF.
-        self.assertEqual(sah_tables[3]["header_rows"][1][2:5], ["VarDict", "SomaticSniper", "MuSE"])
+        self.assertEqual(by_label["Table S3"]["header_rows"][1][2:5], ["VarDict", "SomaticSniper", "MuSE"])
         # Table S4, S5, S6 blank bare DREAM3/WES-TCGA where NeuSomatic-S/NeuSomatic sits unaccounted above them.
-        self.assertEqual(sah_tables[5]["header_rows"][0][11], "")
-        self.assertEqual(sah_tables[6]["header_rows"][0][11], "")
-        self.assertEqual(sah_tables[7]["header_rows"][0][11:13], ["", ""])
+        self.assertEqual(by_label["Table S4"]["header_rows"][0][11], "")
+        self.assertEqual(by_label["Table S5"]["header_rows"][0][11], "")
+        self.assertEqual(by_label["Table S6"]["header_rows"][0][11:13], ["", ""])
         # Table S7 keeps cols 2..10 and blanks unplaced 11..22.
-        self.assertEqual(sah_tables[9]["header_rows"][0][2:5], ["VarDict", "SomaticSniper", "MuSE"])
-        self.assertEqual(sah_tables[9]["header_rows"][0][11:], [""] * 12)
-        self.assertEqual(sah_tables[11]["header_rows"][0][1:7], ["NeuSomatic-S"] * 3 + ["NeuSomatic"] * 3)
-        self.assertEqual(sah_tables[12]["header_rows"][0], ["Tool", "CPU time (hours)", "Maximum Memory (GB)"])
+        self.assertEqual(by_label["Table S7"]["header_rows"][0][2:5], ["VarDict", "SomaticSniper", "MuSE"])
+        self.assertEqual(by_label["Table S7"]["header_rows"][0][11:], [""] * 12)
+        self.assertEqual(by_label["Table S9"]["header_rows"][0][1:7], ["NeuSomatic-S"] * 3 + ["NeuSomatic"] * 3)
+        self.assertEqual(by_label["Table S10"]["header_rows"][0], ["Tool", "CPU time (hours)", "Maximum Memory (GB)"])
 
         oco_tbl = pdf_tables._tables_from_jats(oco_doc["jats"])[0]
         self.assertEqual(len(oco_tbl["rows"]), 66)
@@ -440,12 +453,78 @@ class AgentPdfTables(unittest.TestCase):
         res = pdf_tables.confirm_table(tbl, page_txt, pwords)
         self.assertEqual(res["label"], "Table S2")
         self.assertEqual(res["caption"], "F1 on WGS")
-        self.assertEqual(res["rows"], [["SNVs", ""], ["S1", "91.2"], ["INDELs", ""], ["S1", "81.5"]])
+        # Section rows come from the page lines and are stored as one spanning cell.
+        sectioned = [["SNVs"], ["S1", "91.2"], ["INDELs"], ["S1", "81.5"]]
+        self.assertEqual(res["rows"], sectioned)
+        self.assertEqual(res["rows_confirmed"], 2)
+        # The same result when the model returns no section rows at all.
+        no_model_sections = {**tbl, "rows": [["S1", "91.2"], ["S1", "81.5"]]}
+        self.assertEqual(pdf_tables.confirm_table(no_model_sections, page_txt, pwords)["rows"], sectioned)
+        # A section the model wrote that the page does not print is not kept.
+        invented = {**tbl, "rows": [["Germline", ""], ["S1", "91.2"], ["S1", "81.5"]]}
+        self.assertEqual(pdf_tables.confirm_table(invented, page_txt, pwords)["rows"], sectioned)
+        jats = pdf_tables.to_jats([res])
+        self.assertIn('<tr><td colspan="2">SNVs</td></tr>', jats)
+        self.assertEqual(pdf_tables._tables_from_jats(jats)[0]["rows"], sectioned)
 
         bad_tbl = {**tbl, "label": "Table S99", "caption": "Completely fabricated benchmark results"}
         res_bad = pdf_tables.confirm_table(bad_tbl, page_txt, pwords)
         self.assertEqual(res_bad["label"], "")
         self.assertEqual(res_bad["caption"], "")
+
+    def test_section_lines_are_structural_and_partial_coverage_is_refused(self):
+        def table(rows):
+            return {"label": "Table 3", "caption": "Accuracy", "continued": False, "header_rows": [["Sample", "ToolA"]], "rows": rows}
+
+        head = [("Table", 20, 10, 45, 20), ("3", 48, 10, 53, 20), ("Accuracy", 60, 10, 100, 20), ("Sample", 20, 25, 50, 35), ("ToolA", 120, 25, 150, 35)]
+        # No section lines: the rows come back exactly as before, with no spanning cells.
+        plain = _bbox_page([*head, ("K562", 20, 40, 40, 50), ("0.91", 120, 40, 140, 50), ("HepG2", 20, 55, 45, 65), ("0.82", 120, 55, 140, 65)])
+        plain_rows = [["K562", "0.91"], ["HepG2", "0.82"]]
+        res = pdf_tables.confirm_table(table(plain_rows), "Table 3 Accuracy", plain)
+        self.assertEqual(res["rows"], plain_rows)
+        self.assertNotIn("colspan", pdf_tables.to_jats([res]))
+        # Any wording is read, here two cohort names, and a wrapped row label is not a section.
+        cohorts = _bbox_page([
+            *head,
+            ("Training", 20, 40, 60, 50), ("cohort", 63, 40, 95, 50),
+            ("K562", 20, 55, 40, 65), ("long", 43, 55, 60, 65), ("0.91", 120, 55, 140, 65),
+            ("label", 20, 67, 45, 77),
+            ("Held-out", 20, 82, 60, 92), ("cohort", 63, 82, 95, 92),
+            ("HepG2", 20, 97, 45, 107), ("0.82", 120, 97, 140, 107),
+        ])
+        res = pdf_tables.confirm_table(table([["K562 long label", "0.91"], ["HepG2", "0.82"]]), "Table 3 Accuracy", cohorts)
+        self.assertEqual(res["rows"], [["Training cohort"], ["K562 long label", "0.91"], ["Held-out cohort"], ["HepG2", "0.82"]])
+        # A section line for the second group only: the first group's section is unknown, so the table is refused.
+        partial = _bbox_page([
+            *head,
+            ("K562", 20, 40, 40, 50), ("0.91", 120, 40, 140, 50),
+            ("Held-out", 20, 55, 60, 65), ("cohort", 63, 55, 95, 65),
+            ("HepG2", 20, 70, 45, 80), ("0.82", 120, 70, 140, 80),
+        ])
+        res = pdf_tables.confirm_table(table(plain_rows), "Table 3 Accuracy", partial)
+        self.assertEqual(res["rows"], [["K562", "0.91"], ["Held-out cohort"], ["HepG2", "0.82"]])
+        self.assertEqual(pdf_tables.merge_continued([{**res, "page": 1}]), [])
+        # Two section lines above one row cannot be read.
+        stacked = _bbox_page([
+            *head,
+            ("Training", 20, 40, 60, 50), ("cohort", 63, 40, 95, 50),
+            ("Unfiltered", 20, 52, 70, 62),
+            ("K562", 20, 64, 40, 74), ("0.91", 120, 64, 140, 74),
+        ])
+        self.assertEqual(pdf_tables.confirm_table(table([["K562", "0.91"]]), "Table 3 Accuracy", stacked)["rows"], [])
+
+    def test_sections_read_as_separate_tables_on_one_page_are_joined(self):
+        base = {"label": "Table 3", "caption": "Accuracy", "continued": False, "header_rows": [["Sample", "ToolA"]], "page": 2}
+        first = {**base, "rows": [["Training cohort"], ["K562", "0.91"]]}
+        second = {**base, "rows": [["Held-out cohort"], ["K562", "0.82"]]}
+        merged = pdf_tables.merge_continued([first, second])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["rows"], [["Training cohort"], ["K562", "0.91"], ["Held-out cohort"], ["K562", "0.82"]])
+        # Without a section line on each, two same-label tables on a page stay apart.
+        unsectioned = pdf_tables.merge_continued([{**base, "rows": [["K562", "0.91"]]}, {**base, "rows": [["K562", "0.82"]]}])
+        self.assertEqual(len(unsectioned), 2)
+        other_header = pdf_tables.merge_continued([first, {**second, "header_rows": [["Sample", "ToolB"]]}])
+        self.assertEqual(len(other_header), 2)
 
     def test_read_derived_version_hash_model_checks_and_build_derived_archive_tier_guard(self):
         with tempfile.TemporaryDirectory() as td:
