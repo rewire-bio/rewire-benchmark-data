@@ -31,7 +31,7 @@
 /** The grid normalisers, paired with the text normaliser each one shadows. */
 export const gridNormalisers = {
   "jats-table-grid@1": "europepmc-fulltext-xml@1",
-  "html-table-grid@1": "html-text@1",
+  "html-table-grid@2": "html-text@1",
 } as const;
 export type GridNormaliser = keyof typeof gridNormalisers;
 

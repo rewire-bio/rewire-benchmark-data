@@ -14,7 +14,7 @@ from common import CATALOGUE_ROOT_KINDS, REPO_ROOT, StoreSnapshot, load_archive_
 PRE_PR554_COMMIT = "e8832746^"
 PARENT_RELS = ("configuration_of", "variant_of", "alias_of", "family")
 DIRECT_PARENT_RELS = ("configuration_of", "variant_of")
-TABLE_NORMALISERS = ("jats-table-grid@1", "html-table-grid@1", "ooxml-sheet-tsv@1")
+TABLE_NORMALISERS = ("jats-table-grid@1", "html-table-grid@2", "html-table-grid@1", "ooxml-sheet-tsv@1")
 
 ALAVI_SOURCES = [
     ("rna-splicing-20261011-alavi2026-source-article", "Alavi 2026 v1 article PDF"),
@@ -314,7 +314,7 @@ def _pick_best_object(
 
     def score(obj: dict[str, Any]) -> tuple[int, int, int, str]:
         norms = set(norms_by_sha.get(obj["sha256"], []))
-        if prefer_html_grid and "html-table-grid@1" in norms:
+        if prefer_html_grid and ("html-table-grid@2" in norms or "html-table-grid@1" in norms):
             has_table = 0
         elif any(n in norms for n in TABLE_NORMALISERS):
             has_table = 1

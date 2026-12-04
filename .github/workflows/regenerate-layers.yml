@@ -1,0 +1,147 @@
+name: Regenerate layer artifacts
+
+# Regenerates data/omics/layers/registry.jsonl, data/omics/layers/unsupported.jsonl,
+# maintenance/reports/span-resolution-figures.json, its sidecar tables, and tagged figures
+# on the dispatched branch when a layer normaliser version changes.
+#
+# Read-only workflow: hydrates the object cache from GitHub Release assets and R2, rebuilds
+# non-PDF layers while preserving committed pdf-text-layer@1 rows whose pdftotext version
+# differs from the runner's, runs span measurement and retagging, verifies tests, and
+# uploads regenerated files as an artifact without committing or pushing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regenerate-layers-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require R2 archive credentials
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          for name in R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set on this repository."
+              exit 1
+            fi
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - run: npm ci
+
+      - name: Install poppler-utils for PDF layer checks
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -q poppler-utils >/dev/null
+          pdftotext -v 2>&1 | head -1
+
+      - name: Hydrate public release assets
+        run: |
+          npm run -s archive -- pull --from release --json > "$RUNNER_TEMP/pull-release.json" || true
+          node -e '
+            const s = require(`${process.env.RUNNER_TEMP}/pull-release.json`);
+            console.log(`release pull: held=${s.already_held}, downloaded=${s.downloaded}, already_in_r2=${s.already_in_the_bucket}, no_remote=${s.no_remote_copy}, failed=${(s.failed || []).length}`);
+          '
+
+      - name: Hydrate restricted objects from R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          npm run -s archive -- pull --from r2 --json > "$RUNNER_TEMP/pull-r2.json" || true
+          node -e '
+            const s = require(`${process.env.RUNNER_TEMP}/pull-r2.json`);
+            console.log(`r2 pull: held=${s.already_held}, downloaded=${s.downloaded}, failed=${(s.failed || []).length}`);
+            for (const f of (s.failed || []).slice(0, 10)) console.error(`  ${f.key} ${f.status ?? "no status"} ${f.message}`);
+            if ((s.failed || []).length) {
+              console.error("::error::Some R2 objects failed to download.");
+              process.exit(1);
+            }
+          '
+
+      - name: Rebuild layer registry and unsupported list
+        run: |
+          cp data/omics/layers/registry.jsonl "$RUNNER_TEMP/registry.before.jsonl"
+          npm run -s layers -- build | tail -10
+          npx tsx scripts/omics/layers/merge-version-bump.ts "$RUNNER_TEMP/registry.before.jsonl"
+          python3 -c '
+          import json, collections
+          norms = collections.Counter(json.loads(line)["normaliser"] for line in open("data/omics/layers/registry.jsonl") if line.strip())
+          print("normalisers:", dict(sorted(norms.items())))
+          if norms.get("html-table-grid@1", 0) != 0:
+              raise SystemExit("Expected 0 html-table-grid@1 rows after rebuild")
+          if norms.get("html-table-grid@2", 0) == 0:
+              raise SystemExit("Expected html-table-grid@2 rows after rebuild")
+          '
+
+      - name: Re-measure span resolution figures and retag documents
+        run: |
+          npm run -s spans -- measure | tail -8
+          npm run -s spans -- retag
+
+      - name: Verify registry, drift, and reader parity checks
+        run: |
+          mkdir -p "$RUNNER_TEMP/no-cache"
+          ARCHIVE_CACHE="$RUNNER_TEMP/no-cache" npx vitest run tests/omics-report-drift.test.ts tests/omics-layer-registry.test.ts --pool=forks --poolOptions.forks.singleFork
+          python3 kb/tools/check_reader_parity.py --root .
+
+      - name: Collect regenerated files for artifact upload
+        run: |
+          out="$RUNNER_TEMP/regenerated-layers"
+          mkdir -p "$out"
+          python3 - "$out" <<'PY'
+          import os, pathlib, shutil, subprocess, sys
+          out = pathlib.Path(sys.argv[1])
+          status = subprocess.check_output(
+              ["git", "status", "--porcelain", "--", "data/omics/layers", "maintenance/reports", "docs/adr/0002-claim-extraction.html"],
+              text=True,
+          )
+          copied = []
+          for line in status.splitlines():
+              if not line.strip():
+                  continue
+              rel = line[3:].split(" -> ")[-1].strip().strip('"')
+              src = pathlib.Path(rel)
+              if src.is_file():
+                  dst = out / src
+                  dst.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(src, dst)
+                  copied.append(rel)
+          print(f"Collected {len(copied)} file(s):")
+          for c in sorted(copied):
+              print(f"  {c}")
+          PY
+
+      - name: Upload regenerated layer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: regenerated-layer-artifacts
+          path: ${{ runner.temp }}/regenerated-layers/
+          if-no-files-found: error
+          retention-days: 30
