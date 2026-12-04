@@ -2157,9 +2157,10 @@ class TestRound4Corrections(unittest.TestCase):
             "metrics": {"stage1": out["stage1"], "stage2": out["stage2"], "stage3": s3, "stage6": out["stage6"]},
         }
         tracked = {t["key"]: t for t in bench_check.extract_tracked_metrics(sc)}
-        self.assertEqual(tracked["stage3.promoted_results"]["value"], 121.0)
         self.assertEqual(tracked["stage3.matched_and_promoted"]["value"], 6.0)
-        self.assertEqual(tracked["stage3.promoted_unmatched"]["value"], 115.0)
+        # A promoted result with no store counterpart is not known to be wrong, so the totals are reported and not gated.
+        self.assertNotIn("stage3.promoted_results", tracked)
+        self.assertNotIn("stage3.promoted_unmatched", tracked)
         redacted = bench_check._redact_test_per_paper_rows(sc["metrics"])
         self.assertEqual({r["source_id"] for r in redacted["stage3"]["per_paper"]}, {"dev-p1", "dev-p2"})
         md = bench_run.format_scorecard_markdown(sc)

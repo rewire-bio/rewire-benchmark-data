@@ -33,7 +33,6 @@ TOLERANCES: dict[str, dict[str, Any]] = {
     "count_lower_strict": {"direction": "lower", "tolerance": 1},
     "count_lower_flags": {"direction": "lower", "tolerance": 2},
     "count_higher_promoted": {"direction": "higher", "tolerance": 10},
-    "count_lower_unmatched": {"direction": "lower", "tolerance": 25},
 }
 
 
@@ -138,12 +137,8 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
 
     if "stage3" in m:
         s3 = m["stage3"]
-        if "promoted_results" in s3:
-            add("stage3.promoted_results", s3.get("promoted_results"), "count_higher_promoted")
         if "matched_and_promoted" in s3:
             add("stage3.matched_and_promoted", s3.get("matched_and_promoted"), "count_higher_promoted")
-        if "promoted_unmatched" in s3:
-            add("stage3.promoted_unmatched", s3.get("promoted_unmatched"), "count_lower_unmatched")
         dl = s3.get("dataset_linked_to_existing") or {}
         if dl:
             dl_tot = dl.get("total")
