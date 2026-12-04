@@ -109,12 +109,12 @@ def compute_input_hashes(root: Path) -> dict[str, str]:
     """Compute hashes of pipeline/benchmark code and canonical store files for --resume."""
     code_h = hashlib.sha256()
     code_files: list[Path] = []
-    for base in (root / "kb", root / "scripts/omics"):
+    for base in (root / "kb", root / "scripts/omics", root / "shared/omics/extract"):
         if base.is_dir():
             for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
                 dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
                 for fname in sorted(filenames):
-                    if fname.endswith((".py", ".ts")):
+                    if fname.endswith((".py", ".ts", ".json")):
                         code_files.append(Path(dirpath) / fname)
     for p in sorted(set(code_files)):
         rel = p.relative_to(root).as_posix()

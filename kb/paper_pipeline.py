@@ -78,6 +78,7 @@ CI_BRACKET_RE = re.compile(
     re.IGNORECASE,
 )
 PRINT_NUM_RE = re.compile(r"[-+]?(?:\d+(?:\.(\d+))?|\.(\d+))")
+X100_DETAIL_RE = re.compile(r"(?:printed\s*)?[\u00d7x]\s*100\b", re.IGNORECASE)
 CONCERN_STATUSES = frozenset({"superseded", "disputed", "excluded"})
 
 
@@ -135,6 +136,10 @@ def _units_compatible(u1: str, u2: str) -> bool:
     if {n1, n2} <= {"fraction", "unitless"}:
         return True
     return False
+
+
+def _is_printed_x100(unit: str, unit_detail: Any) -> bool:
+    return _norm_unit(unit) == "unitless" and isinstance(unit_detail, str) and bool(X100_DETAIL_RE.search(unit_detail))
 
 
 def _parse_ci(printed_value: str, uncertainty: Any) -> tuple[float, float] | None:
@@ -367,11 +372,14 @@ class KnowledgeBaseIndex:
             ds_canon = self.eval_data_canon.get(eval_id, "")
             task_id = self.eval_task.get(eval_id, "")
             ci = _parse_ci(printed or "", raw_unc if raw_unc is not None else obs_rec.get("extra", {}).get("uncertainty"))
+            obs_unit_detail = str(obs_rec.get("extra", {}).get("unit_detail") or "")
             entry = {
                 "id": oid,
                 "metric": metric,
                 "direction": direction,
                 "unit": unit or "",
+                "unit_detail": obs_unit_detail,
+                "is_x100": _is_printed_x100(unit or "", obs_unit_detail),
                 "value": float(val),
                 "printed_value": printed or "",
                 "metric_qualifier": qual or "",
@@ -766,22 +774,35 @@ def run_paper_qc(
         # Check 2: domain-bounds
         u_norm = _norm_unit(unit)
         m_lo = metric.lower()
+        unit_detail = str(attrs.get("unit_detail") or "")
+        is_x100 = _is_printed_x100(unit, unit_detail)
         out_of_bounds = False
         bound_desc = ""
         if u_norm == "percent" and (val_f < -1e-6 or val_f > 100.0 + 1e-6):
             out_of_bounds, bound_desc = True, "[0, 100]%"
-        elif (m_lo in UNIT_PROB_METRICS or m_lo in PCT_UNIT_METRICS) and u_norm in {"fraction", "unitless"} and (val_f < -1e-6 or val_f > 1.0 + 1e-6):
-            out_of_bounds, bound_desc = True, "[0, 1]"
-        elif m_lo in CORR_METRICS and (val_f < -1.0 - 1e-6 or val_f > 1.0 + 1e-6):
-            out_of_bounds, bound_desc = True, "[-1, 1]"
+        elif (m_lo in UNIT_PROB_METRICS or m_lo in PCT_UNIT_METRICS) and u_norm in {"fraction", "unitless"}:
+            if is_x100:
+                if val_f < -1e-6 or val_f > 100.0 + 1e-6:
+                    out_of_bounds, bound_desc = True, "[0, 100] (printed x100)"
+            elif val_f < -1e-6 or val_f > 1.0 + 1e-6:
+                out_of_bounds, bound_desc = True, "[0, 1]"
+        elif m_lo in CORR_METRICS:
+            if is_x100:
+                if val_f < -100.0 - 1e-6 or val_f > 100.0 + 1e-6:
+                    out_of_bounds, bound_desc = True, "[-100, 100] (printed x100)"
+            elif val_f < -1.0 - 1e-6 or val_f > 1.0 + 1e-6:
+                out_of_bounds, bound_desc = True, "[-1, 1]"
         if out_of_bounds:
+            details: dict[str, Any] = {"metric": metric, "value": val_f, "unit": unit, "expected_bounds": bound_desc}
+            if unit_detail:
+                details["unit_detail"] = unit_detail
             findings.append({
                 "rule": "domain-bounds",
                 "severity": "high",
                 "category": "mathematical_consistency",
                 "summary": f"Result {rec['id']} ({metric}) value {val_f} falls outside domain bounds {bound_desc}.",
                 "record_ids": [rec["id"]],
-                "details": {"metric": metric, "value": val_f, "unit": unit, "expected_bounds": bound_desc},
+                "details": details,
             })
 
         # Accumulate Check 3: topk-monotonicity (keep normalized unit to avoid fraction/percent mixing)
@@ -789,7 +810,11 @@ def run_paper_qc(
         if m_topk and sys_id and pr_id:
             k_val = int(m_topk.group(1))
             family = m_topk.group(2).lower()
-            topk_val = val_f * 100.0 if (family in TOPK_HIGHER and (u_norm == "fraction" or (u_norm == "unitless" and 0.0 <= val_f <= 1.0))) else val_f
+            topk_val = val_f * 100.0 if (
+                family in TOPK_HIGHER
+                and not is_x100
+                and (u_norm == "fraction" or (u_norm == "unitless" and 0.0 <= val_f <= 1.0))
+            ) else val_f
             topk_groups[(sys_id, pr_id, split_val, qual)][family].append((k_val, topk_val, rec["id"]))
 
         # Check 4: grim-granularity (Brown & Heathers 2017)
@@ -822,6 +847,7 @@ def run_paper_qc(
                 "root_id": root_id,
                 "metric": metric,
                 "unit": unit,
+                "is_x100": is_x100,
                 "value": val_f,
                 "origin": str(ev_attrs.get("origin") or "unreported"),
                 "direction": str(attrs.get("metric_direction") or "higher"),
@@ -921,15 +947,15 @@ def run_paper_qc(
 
     # Check 8: cross-study-ordering-conflict & Check 9: cross-study-value-drift
     fresh_cells = [c for c in paper_non_control_cells if not c["is_copied"]]
-    # Group fresh cells by (ds_canon, split, metric, norm_unit) to find unit-consistent pairwise orderings.
-    cells_by_slice: dict[tuple[str, str, str, str], list[dict[str, Any]]] = collections.defaultdict(list)
+    # Group fresh cells by (ds_canon, split, metric, norm_unit, is_x100) to find unit-consistent pairwise orderings.
+    cells_by_slice: dict[tuple[str, str, str, str, bool], list[dict[str, Any]]] = collections.defaultdict(list)
     for c in fresh_cells:
         if c["ds_canon"]:
-            cells_by_slice[(c["ds_canon"], c["split"], c["metric"], _norm_unit(c["unit"]))].append(c)
+            cells_by_slice[(c["ds_canon"], c["split"], c["metric"], _norm_unit(c["unit"]), c["is_x100"])].append(c)
 
     pair_votes: dict[tuple[str, str], dict[str, int]] = collections.defaultdict(lambda: {"a": 0, "b": 0})
     pair_shared_ds: dict[tuple[str, str], set[str]] = collections.defaultdict(set)
-    for (ds_c, _sp, _m, _u), rows in cells_by_slice.items():
+    for (ds_c, _sp, _m, _u, _x100), rows in cells_by_slice.items():
         if len(rows) < 2:
             continue
         by_root: dict[str, dict[str, Any]] = {}
@@ -966,10 +992,10 @@ def run_paper_qc(
         seen_ext_cmp: set[tuple[str, str, str, str, str]] = set()
         for skey in shared_keys:
             rows = index.obs_by_task_or_dataset.get(skey, [])
-            grouped: dict[tuple[str, str, str, str, str], dict[str, dict[str, Any]]] = collections.defaultdict(dict)
+            grouped: dict[tuple[str, str, str, str, str, bool], dict[str, dict[str, Any]]] = collections.defaultdict(dict)
             for e in rows:
                 if e["root_id"] in (ra, rb):
-                    gkey = (e["study_id"], e["dataset_canon"] or e["evaluation_id"], e["split"], e["metric"], _norm_unit(e["unit"]))
+                    gkey = (e["study_id"], e["dataset_canon"] or e["evaluation_id"], e["split"], e["metric"], _norm_unit(e["unit"]), e["is_x100"])
                     if e["root_id"] not in grouped[gkey]:
                         grouped[gkey][e["root_id"]] = e
             for gkey, rm in grouped.items():
@@ -1016,9 +1042,13 @@ def run_paper_qc(
             if not _units_compatible(c["unit"], e["unit"]):
                 continue
             v1, v2 = c["value"], e["value"]
+            if c["is_x100"] != e["is_x100"] and {_norm_unit(c["unit"]), _norm_unit(e["unit"])} <= {"fraction", "unitless"}:
+                v1 = v1 / 100.0 if c["is_x100"] else v1
+                v2 = v2 / 100.0 if e["is_x100"] else v2
             rel = abs(v1 - v2) / max(abs(v1), abs(v2), 1e-9)
             u_norm = _norm_unit(c["unit"] or e["unit"])
-            is_unit = u_norm in {"fraction", "unitless"} and max(abs(v1), abs(v2)) <= 1.0 + 1e-6
+            both_x100 = c["is_x100"] and e["is_x100"]
+            is_unit = u_norm in {"fraction", "unitless"} and not both_x100 and max(abs(v1), abs(v2)) <= 1.0 + 1e-6
             floor = 0.05 if is_unit else 2.0
             if rel < 0.20 or abs(v1 - v2) < floor:
                 continue

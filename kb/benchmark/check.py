@@ -32,6 +32,7 @@ TOLERANCES: dict[str, dict[str, Any]] = {
     "repeatability": {"direction": "higher", "tolerance": 0.0},
     "count_lower_strict": {"direction": "lower", "tolerance": 1},
     "count_lower_flags": {"direction": "lower", "tolerance": 2},
+    "count_higher_promoted": {"direction": "higher", "tolerance": 10},
 }
 
 
@@ -136,6 +137,8 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
 
     if "stage3" in m:
         s3 = m["stage3"]
+        if "matched_and_promoted" in s3:
+            add("stage3.matched_and_promoted", s3.get("matched_and_promoted"), "count_higher_promoted")
         dl = s3.get("dataset_linked_to_existing") or {}
         if dl:
             dl_tot = dl.get("total")
@@ -594,8 +597,11 @@ def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
                 for fm, exs in ul["examples_by_form"].items()
             }
     s3 = clean.get("stage3")
-    if isinstance(s3, dict) and isinstance(s3.get("drop_reasons_by_paper"), list):
-        s3["drop_reasons_by_paper"] = [p for p in s3["drop_reasons_by_paper"] if p.get("split") != "test"]
+    if isinstance(s3, dict):
+        if isinstance(s3.get("drop_reasons_by_paper"), list):
+            s3["drop_reasons_by_paper"] = [p for p in s3["drop_reasons_by_paper"] if p.get("split") != "test"]
+        if isinstance(s3.get("per_paper"), list):
+            s3["per_paper"] = [p for p in s3["per_paper"] if p.get("split") != "test"]
     s5 = clean.get("stage5")
     if isinstance(s5, dict):
         if isinstance(s5.get("no_check_implemented_targets"), list):

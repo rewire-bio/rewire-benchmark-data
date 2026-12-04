@@ -57,9 +57,10 @@ To keep held-out `test` details isolated:
    - **Unique-value recall (`unique_value_matched`):** position is absent on at least one side, and the normalised table plus numeric/printed value appears once on the gold side and once in compatible pipeline tables.
    - **Headline recall:** `position_matched + unique_value_matched` divided by `gold_results_total`. Remaining unmatched gold cells whose table and value match a pipeline candidate are classified outside recall into `ambiguous` (position collisions or unresolved ambiguity), `same_row_value_col_differs` ("same row and value, column label differs", for example gold `"column 2: UniProtSMB test split Recall"` against printed `"Rec"`), and `value_found_row_lost` ("value found in the table, row label lost").
    - Any gold locator still lacking a table or sheet token is reported in `unparsed_gold_locators` with counts by form and non-test examples. Headline recall is also reported excluding the three largest papers by match count (`kedzierska2025`, `cubuk2021`, `devries2021`) so large spreadsheets do not mask behaviour across the rest of the cohort.
-   - Unmatched raw candidates and promoted cells without gold matches are sampled stratified round-robin across papers (`20 dev`, `40 test` in `all` CI artifacts; half promoted and half unmatched where available) with `table_text` included only when `_is_open_access_source` is true.
+   - Promoted output cells without gold matches are sampled stratified round-robin by paper and table (`60` `dev`, `60` `test` in `all` CI artifacts), alongside unmatched raw candidates (`20` `dev`, `20` `test`), with `table_text` included only when `_is_open_access_source` is true.
 
 3. **Attachment and Promotion Drop Reasons (Stage 3).**
+   - Stage 3 reports, overall, by cohort, by split, and per development paper (`stage3.per_paper`, with `test` per-paper rows redacted from committed `baseline.json` and `scorecard.md` while keeping `test` split totals): total promoted results (`promoted_results`), promoted results matched to a store result (`matched_and_promoted`), and promoted results with no store counterpart (`promoted_unmatched`).
    - Attachment is scored on grounded output (`linked_batch.jsonl` after `ground_promoted_batch`), not pre-grounding `batch_records`.
    - `split` and `dataset_or_subset` are reported as `"not measured: the pipeline does not produce this field"` and excluded from `baseline.json` comparisons, because `kb/promote.py` emits no structured split and always creates a new `dataset_subset` record named from the table caption. They are replaced in tracked metrics by `dataset_linked_to_existing` (`same_data_as` link in `linked_batch.jsonl` pointing to an existing store `dataset` or `dataset_subset` record).
    - Field agreement (`reported_name`, `metric`, `direction`, `unit`, plus `dataset_linked_to_existing`) is reported separately for the two reader-development papers (`2ome-lm-2025`, `clape-smb-2024`) and for all other papers. Both values are preserved on disagreements alongside open-access-gated `table_text`.
@@ -91,7 +92,7 @@ To keep held-out `test` details isolated:
 - **Hard structural failures:** any baseline stage missing (`missing_stage`) or marked failed (`failed_stage`), any baseline metric omitted (`missing_metrics`), empty tracked baseline metrics (`empty_baseline_metrics`), any paper or Stage 5 item in `cache_missing` (including missing R2 archive credentials, refusing runs with smaller denominators or `--write-baseline`), any changed metric denominator (`denominator_mismatches`), or any previously `measured` metric becoming `not_measured`.
 - **Not-measured transitions:** metrics recorded as `not_measured` remain tracked as `not_measured`; transitioning from `not_measured` to `measured` is reported as a change without failing.
 - **Gold movement detection:** `check.py` compares `input_hashes.store_sha256` and `input_hashes.code_sha256` against the baseline and notes when `store_sha256` changed so score or denominator shifts after store data merges are explained.
-- **Tolerances:** Stage 1, Stage 2, Stage 3 (`agreement_all`, `agreement_populated`, `dataset_linked_to_existing`), Stage 4 rates, and Stage 5 recall / false-alarm / seeded smoke-test shares allow `0.01`; Stage 4 `wrong_parent_total` and `wrong_parent_genuinely_wrong` allow `+1`; Stage 5 unmodified clean-paper flags allow `+2`; Stage 6 repeatability tolerance is `0.0`.
+- **Tolerances:** Stage 1, Stage 2, Stage 3 (`agreement_all`, `agreement_populated`, `dataset_linked_to_existing`), Stage 4 rates, and Stage 5 recall / false-alarm / seeded smoke-test shares allow `0.01`; Stage 3 `matched_and_promoted` allows `-10` (`count_higher_promoted`); `promoted_results` and `promoted_unmatched` are reported and not gated, because a promoted result with no store counterpart is not known to be wrong; Stage 4 `wrong_parent_total` and `wrong_parent_genuinely_wrong` allow `+1`; Stage 5 unmodified clean-paper flags allow `+2`; Stage 6 repeatability tolerance is `0.0`.
 
 ## CI Workflow
 
@@ -99,10 +100,10 @@ The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests 
 
 ## Scorecard Results
 
-The committed baseline in `kb/benchmark/baseline.json` was populated from the Round 4 CI runs on commit `367ee5a2` (`4` workers, zero `cache_missing`):
+The `all` split entry in `kb/benchmark/baseline.json` (`40` papers) remains populated from the Round 4 CI run on commit `367ee5a2` (`4` workers, zero `cache_missing`) until post-merge `main` re-runs `--set all`:
 
-- Full set (`all`, 40 papers): CI run `47225481674` (`workflow_dispatch`, scorecard hash `81fe794d327e2c313ae58e2343c5bc74985acfd07e894727e0939cf857c3c045`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58`, total wall time `819.36s`).
-- Development set (`dev`, 20 papers): CI run `47225487915` (`pull_request` on the ephemeral merge with `main`, scorecard hash `d00ad96e151a0d27ca88dd82160006d26710ab00c851b1c2ada7f91c3d10c8a3`, store hash `e1f1e280ceaaf8638cbd704e7b9918e3e8d8c95637edcc0118d34a47974a1753`, code hash `7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58`, total wall time `629.65s`).
+- Full set (`all`, 40 papers, Round 4): CI run `47225481674` (`workflow_dispatch`, scorecard hash `81fe794d327e2c313ae58e2343c5bc74985acfd07e894727e0939cf857c3c045`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58`, total wall time `819.36s`).
+- Development set (`dev`, 20 papers, current): populated from `--set dev` CI run `47278024275` on commit `338350f6` (`4` workers, zero `cache_missing`, scorecard hash `88cd79299d7d698ae834cff0df1a28bd35d6b27b796314e3e22ebb1c0055f8d8`, store hash `bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93`, total wall time `1076.42s`). Earlier Round 4 `dev` baseline (`47225487915` on `367ee5a2`) is kept below where Round 4 `all` comparisons are shown.
 
 ### Stage 1: Coverage (`all`, 40 papers)
 
@@ -236,19 +237,37 @@ Seeded faults smoke test (`4` clean `dev` papers eligible, `0` `test` papers eli
 
 In `all` (`47225481674`), the sum of single-pass `run1` paper wall seconds across 40 papers was `1209.99s` (mean `30.25s`, max `97.92s`), split across `promote: 499.02s`, `kb_index: 348.39s`, `ingest: 276.39s`, `ground: 78.46s`, `workspace_prep: 1.09s`, `qc: 0.14s`, plus `repeat_run2: 497.30s`.
 
+### Current Development Stage 3 Promoted Counts (`dev`, 20 papers, CI run `47278024275`)
+
+Overall `dev` Stage 3 totals: `promoted_results = 9,099`, `matched_and_promoted = 813` (of `2,092` matched cells; `1,279` dropped), `promoted_unmatched = 8,286`; `dataset_linked_to_existing = 1/813` (`0.1%`); field agreement `reported_name = 812/813` (`99.9%`), `metric = 807/813` (`99.3%`), `direction = 813/813` (`100.0%`), `unit = 813/813` (`100.0%`). By cohort: development papers (`2ome-lm-2025`, `clape-smb-2024`) `promoted_results = 170`, `matched = 104`, `matched_and_promoted = 104`, `promoted_unmatched = 66`; other papers `promoted_results = 8,929`, `matched = 1,988`, `matched_and_promoted = 709`, `promoted_unmatched = 8,220`.
+
+| Paper (`dev`) | Split | Matched | Promoted | Promoted & matched | Promoted unmatched | Dropped |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `brca-20261009-source-cubuk2021-supplementary-tables` | dev | 473 | 8357 | 168 | 8189 | 305 |
+| `gfm-guides-20261014-kedzierska2025-source-additional-file-1` | dev | 776 | 464 | 464 | 0 | 312 |
+| `2ome-lm-2025` | dev | 84 | 117 | 84 | 33 | 0 |
+| `rna-pathogen-20261009-source-devries2021-supp` | dev | 297 | 65 | 65 | 0 | 232 |
+| `clape-smb-2024` | dev | 20 | 53 | 20 | 33 | 0 |
+| `lit-cells-networks-20261011-perturbench-v4-source-wu2025` | dev | 0 | 31 | 0 | 31 | 0 |
+| `dna-pathogen-20261012-metagenn-source` | dev | 12 | 12 | 12 | 0 | 0 |
+| `lit-interactions-20261011-ppiemb-source-bbag313` | dev | 244 | 0 | 0 | 0 | 244 |
+| `source-alphagenome-nature2026-tables` | dev | 130 | 0 | 0 | 0 | 130 |
+| `model-coverage-rhofold-2024-fig2-source` | dev | 56 | 0 | 0 | 0 | 56 |
+| Remaining 10 `dev` papers with 0 matched and 0 promoted | dev | 0 | 0 | 0 | 0 | 0 |
+
 ## Adjudication Samples
 
-The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47225487915`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
+The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47278024275`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
 
-- `kb/benchmark/adjudication/precision_cells.jsonl` (`20` `dev` cells across `12` papers: `10` `promoted_output` and `10` `unmatched_raw_candidate`; `12` open-access rows retain `table_text`, `8` restricted/ND rows strip it).
+- `kb/benchmark/adjudication/precision_cells.jsonl` (`80` `dev` cells across `11` papers: `60` unmatched `promoted_output` rows stratified by paper and table across the `4` papers with unmatched promoted cells, plus `20` `unmatched_raw_candidate` rows; `42` open-access rows retain `table_text`, `38` restricted/ND rows strip it).
 - `kb/benchmark/adjudication/attachment_disagreements.jsonl` (`7` disagreements across `dev` promoted matched cells: `1` `reported_name` mismatch in `clape-smb-2024` Table 5 and `6` `metric` mismatches in `dna-pathogen-20261012-metagenn-source` Table 1; `0` swaps in `2ome-lm-2025`).
 - `kb/benchmark/adjudication/grounding_wrong_parents.jsonl` (`39` wrong-parent predictions from `decide_configuration` on `pre554_configurations`, broken down into `32` `uses_model_target`, `5` `variant_or_family_related`, and `2` `wrong`).
-- `kb/benchmark/adjudication/qc_false_alarms.jsonl` (`4` info-level `use-case-pitfall-checklist` flags on unmodified clean `dev` papers; `0` high or medium flags).
+- `kb/benchmark/adjudication/qc_false_alarms.jsonl` (`7` info-level `use-case-pitfall-checklist` flags on unmodified clean `dev` papers; `0` high or medium flags).
 
 ## What Each Number Does Not Tell You
 
 - **Stage 1 table and candidate share:** measures only whether `kb/ingest.py` emits at least one structured table and numeric token on the single primary archived artifact selected for each source. It says nothing about whether all tables in a paper or separate supplementary spreadsheets were captured, nor whether optical tables inside PDFs (`pdf_only`) or `<graphic>` images could be read.
-- **Stage 2 cell recall and non-recall value buckets:** measures alignment against checked store results on the selected primary artifact. Results located in figures, prose, or separate supplementary files (`unparsed_gold_locators` and cross-file splits such as `somatic-20261009-source-guille2025`) remain in the recall denominator so completeness gaps are visible. Conversely, `position_matched + unique_value_matched` excludes `ambiguous`, `same_row_value_col_differs`, and `value_found_row_lost` value matches rather than guessing row or column assignments, and precision over unmatched candidates is only bounded by manual adjudication of a 60-cell stratified sample.
+- **Stage 2 cell recall and non-recall value buckets:** measures alignment against checked store results on the selected primary artifact. Results located in figures, prose, or separate supplementary files (`unparsed_gold_locators` and cross-file splits such as `somatic-20261009-source-guille2025`) remain in the recall denominator so completeness gaps are visible. Conversely, `position_matched + unique_value_matched` excludes `ambiguous`, `same_row_value_col_differs`, and `value_found_row_lost` value matches rather than guessing row or column assignments, and precision over unmatched promoted outputs and unmatched raw candidates is only bounded by manual adjudication of stratified samples (`60` unmatched promoted cells and `20` unmatched raw candidates per split).
 - **Stage 3 attachment and promotion drop reasons:** attachment agreement outside `2ome-lm-2025` and `clape-smb-2024` reflects only the tiny fraction of matched cells that survive `kb/promote.py`, so low non-dev sample counts have wide uncertainty. Likewise, `dataset_linked_to_existing` tests automatic linking against store datasets/subsets while `split` and `dataset_or_subset` agreement stay `not measured` until `kb/promote.py` emits structured split extraction and stops always minting caption-named `dataset_subset` records.
 - **Stage 4 grounding accuracy and verifier pass rates:** `decide_configuration` abstains on roughly two thirds of `pre554_configurations`, so high accuracy among non-abstained predictions leaves coverage unmeasured for most legacy names; `verify_name_rule` default mode is explicitly tuned on this gold, so its pass rate cannot be interpreted as held-out generalization.
 - **Stage 5 known-issue targets and seeded faults:** discrepancy-review recall tests whether the isolated paper pipeline path reproduces `kb/discrepancies.py`, not whether `kb/discrepancies.py` itself avoids false assumptions or covers every error type; `17` resolved discrepancy reviews only bound false alarms on known past disputes. Seeded faults are only a smoke test verifying each injector triggers its expected rule on the injected record in clean `dev` papers, not a general detection rate or held-out `test` measurement while zero clean `test` papers keep promoted cells (`use_label_stage=False`).
