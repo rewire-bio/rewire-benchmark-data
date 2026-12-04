@@ -2406,10 +2406,23 @@ class TestRound4Corrections(unittest.TestCase):
             "printed_value": "70.0",
             "numeric_value": "70.0",
         }
-        res = bench_stages._pair_paper_cells(gold, [*cands, same_parts_other_table])
+        all_cands = [*cands, same_parts_other_table]
+        # A store label naming fewer parts than the row needs the full row inventory of each table.
+        rows_by_table: dict[tuple[int, str], list[list[str]]] = {}
+        for c in all_cands:
+            rows = rows_by_table.setdefault((c["anchor"]["index"], c["anchor"]["label"]), [])
+            if c["row_label_parts"] not in rows:
+                rows.append(c["row_label_parts"])
+        table_grids = [
+            {"index": idx, "tabs": [label.split()[-1].lower()], "sheets": [], "rows": rows}
+            for (idx, label), rows in rows_by_table.items()
+        ]
+        res = bench_stages._pair_paper_cells(gold, all_cands, table_grids=table_grids)
         basis_by_gid = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
         self.assertEqual(basis_by_gid.get("g-vs"), "position_matched")
         self.assertEqual(basis_by_gid.get("g-br"), "position_matched")
+        no_inventory = bench_stages._pair_paper_cells(gold, all_cands)
+        self.assertNotIn("g-br", {s["id"] for s, _c, _k, _b in no_inventory["matches"]})
         self.assertEqual(basis_by_gid.get("g-blk-slash"), "position_matched")
         self.assertNotIn("g-br-rev", basis_by_gid)
         self.assertNotIn("g-ambig-row", basis_by_gid)
@@ -2420,6 +2433,98 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual(res["value_found_row_lost"], 2)
         self.assertEqual(bench_stages._cand_table_group_key(cands[0])[:2], ("l" * 64, 0))
         self.assertEqual(bench_stages._cand_table_group_key(same_parts_other_table)[:2], ("l" * 64, 4))
+
+    def test_pairing_partial_row_label_needs_the_printed_row_inventory(self) -> None:
+        def gold(row: str) -> dict:
+            return {
+                "id": "g",
+                "attributes": {
+                    "source_locator": f"Table 2, row {row}, column 'Time'",
+                    "printed_value": "99.9",
+                    "numeric_value": "99.9",
+                },
+            }
+
+        somatic = {
+            "source_locator": "Table 2, row 'AWS | Somatic | GPU | DeepVariant', column 'Time'",
+            "layer_sha256": "l" * 64,
+            "anchor": {"kind": "table", "index": 0, "label": "Table 2"},
+            "position": {"row": 2, "column": 4, "basis": "grid"},
+            "row_label": "AWS",
+            "row_label_parts": ["AWS", "Somatic", "GPU", "DeepVariant"],
+            "row_label_unresolved": None,
+            "column_header": ["Time"],
+            "printed_value": "99.9",
+            "numeric_value": "99.9",
+        }
+        # The paper's AWS, Germline, C6i, DeepVariant row produced no candidate. With no row
+        # inventory the Somatic row is the only row seen, which does not make it the row named.
+        for row in ("3 (AWS, DeepVariant)", "'DeepVariant'"):
+            res = bench_stages._pair_paper_cells([gold(row)], [somatic])
+            self.assertEqual(res["matches"], [], row)
+            self.assertEqual(res["value_found_row_lost"], 1, row)
+        # With the inventory, the Germline row counts and the label is ambiguous.
+        both_rows = [{
+            "index": 0,
+            "tabs": ["2"],
+            "sheets": [],
+            "rows": [["AWS", "Germline", "C6i", "DeepVariant"], ["AWS", "Somatic", "GPU", "DeepVariant"]],
+        }]
+        res = bench_stages._pair_paper_cells([gold("3 (AWS, DeepVariant)")], [somatic], table_grids=both_rows)
+        self.assertEqual(res["matches"], [])
+        only_row = [{**both_rows[0], "rows": [["AWS", "Somatic", "GPU", "DeepVariant"]]}]
+        res = bench_stages._pair_paper_cells([gold("3 (AWS, DeepVariant)")], [somatic], table_grids=only_row)
+        self.assertEqual([m[3] for m in res["matches"]], ["position_matched"])
+        self.assertEqual(res["position_matched_partial_label"], 1)
+
+    def test_grid_row_inventory_lists_refused_rows_with_labels_filled_down(self) -> None:
+        html = (
+            "<html><body><table><thead><tr><th>Platform</th><th>Caller</th><th>Time</th><th>Cost</th></tr></thead>"
+            "<tbody>"
+            "<tr><td>AWS</td><td>GATK</td><td>10.5</td><td>1.5</td></tr>"
+            "<tr><td></td><td>DeepVariant</td><td>12.5</td></tr>"
+            "<tr><td>GCP</td><td>GATK</td><td>11.5</td><td>2.5</td></tr>"
+            "<tr><td></td><td>DeepVariant</td><td>13.5</td><td>3.5</td></tr>"
+            "</tbody></table></body></html>"
+        )
+        kb_extract = bench_stages.kb_extract
+        doc, _ = kb_extract.grid_of(html, "html", "0" * 64)
+        rows = kb_extract.grid_row_label_tuples(doc["tables"][0])
+        # Row 2 is short and refused. It is listed as printed and with AWS filled down, so the
+        # label (AWS, DeepVariant) cannot be read as naming some other row alone.
+        self.assertEqual(
+            rows,
+            [("AWS", "GATK"), ("DeepVariant",), ("AWS", "DeepVariant"), ("GCP", "GATK"), ("GCP", "DeepVariant")],
+        )
+
+    def test_pairing_leaf_suffix_column_counts_headings_across_same_label_tables(self) -> None:
+        def cand(index: int, header: list[str], value: str) -> dict:
+            return {
+                "source_locator": f"Table S2, row 'S1', column '{header[-1]}'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": index, "label": "Table S2"},
+                "position": {"row": 1, "column": 1, "basis": "grid"},
+                "row_label": "S1",
+                "row_label_parts": ["S1"],
+                "row_label_unresolved": None,
+                "column_header": header,
+                "printed_value": value,
+                "numeric_value": value,
+            }
+
+        gold = [{
+            "id": "g-indel",
+            "attributes": {
+                "source_locator": "Table S2, row 'S1', column 'INDEL F1'",
+                "printed_value": "0.9",
+                "numeric_value": "0.9",
+            },
+        }]
+        # Two physical tables share the label. Nothing in the second says INDEL, and F1 is not
+        # the only F1 heading under that label, so the bare leaf does not stand for 'INDEL F1'.
+        res = bench_stages._pair_paper_cells(gold, [cand(1, ["SNV", "F1"], "0.7"), cand(2, ["F1"], "0.9")])
+        self.assertEqual(res["matches"], [])
+        self.assertEqual(res["same_row_value_col_differs"], 1)
 
     def test_stage3_dropped_candidate_does_not_claim_shared_locator_result(self) -> None:
         shared_loc = "Table S2, row 'S1 | N1', column 'DREAM3'"

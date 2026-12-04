@@ -2091,7 +2091,7 @@ class PromoteUnitTests(unittest.TestCase):
                 for line in (root / "data/entities/models.jsonl").read_text("utf-8").splitlines()
                 if line.strip()
             ] if (root / "data/entities/models.jsonl").is_file() else []
-            for name in ("VarDict", "DRAGEN", "MuTect2", "Lancet", "Borzoi"):
+            for name in ("VarDict", "DRAGEN", "MuTect2", "Lancet", "Borzoi", "NeuSomatic-S"):
                 existing_models.append({
                     "id": f"model-{name.lower()}",
                     "kind": "model",
@@ -2794,13 +2794,70 @@ class PromoteReviewFixesTests(unittest.TestCase):
             self.assertEqual(cfgs, {"Enformer", "Borzoi"})
             self.assertEqual(quals, {"Dataset: K562 | Zero-shot", "Dataset: K562 | Fine-tuned"})
             self.assertEqual(
-                kb_promote._column_system_and_cond(
-                    ["NewModel", "Zero-shot"],
-                    frozenset(),
-                    frozenset({"newmodel"}),
-                ),
+                kb_promote._column_system_and_cond(["NewModel", "Zero-shot"], frozenset({"newmodel"})),
                 ("NewModel", "Zero-shot"),
             )
+            self.assertEqual(
+                kb_promote._column_system_and_cond(["NewModel", "Zero-shot"], frozenset()),
+                (None, ""),
+            )
+
+    def test_f23_group_over_unknown_leaf_is_refused_when_nothing_known_names_the_system(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f23b-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["VarDict", "DRAGEN"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 2. F1-score (%) of callers at normal and low coverage.</caption>
+  <thead>
+    <tr><th></th><th></th><th></th><th>Low coverage</th></tr>
+    <tr><th>Sample</th><th>VarDict</th><th>DRAGEN</th><th>NewCaller</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td>S2</td><td>82.0</td><td>92.0</td><td>93.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            tbl = prom["tables"][0]
+            self.assertEqual(tbl["shape"], "systems_in_columns")
+            self.assertEqual(tbl["totals"]["kept"], 4)
+            self.assertEqual(
+                {e["printed_value"]: e["reason"] for e in tbl["excluded_cells"]},
+                {"92.0": "column_system_unresolved", "93.0": "column_system_unresolved"},
+            )
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            cfgs = {r["attributes"].get("reported_name") for r in recs if r["kind"] == "configuration"}
+            self.assertEqual(cfgs, {"VarDict", "DRAGEN"})
+
+    def test_f27_sentence_between_sections_is_not_a_section_condition(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f27b-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["VarDict", "DRAGEN", "MuTect2"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 4. F1-score (%) of callers per sample.</caption>
+  <thead><tr><th>Sample</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody>
+    <tr><td colspan="4">Training cohort</td></tr>
+    <tr><td>S1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td colspan="4">Values below were recomputed after filtering</td></tr>
+    <tr><td>S2</td><td>82.0</td><td>92.0</td><td>93.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom["tables"][0]["shape"], "systems_in_columns")
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            quals = {r["attributes"].get("metric_qualifier") for r in recs if r["kind"] == "result"}
+            self.assertEqual(quals, {"Sample: S1", "Sample: S2"})
 
 
 if __name__ == "__main__":

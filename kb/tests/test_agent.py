@@ -301,6 +301,20 @@ class AgentPdfTables(unittest.TestCase):
                 self.assertEqual(rechecked["jats"], doc["jats"])
                 self.assertEqual(rechecked["stats"], doc["stats"])
 
+    def test_every_committed_derived_file_is_current_and_from_an_open_source(self):
+        derived_dir = REPO_ROOT / pdf_tables.DERIVED_DIR
+        files = sorted(derived_dir.glob("*.json"))
+        self.assertTrue(files, f"No committed derived files under {derived_dir}")
+        for path in files:
+            with self.subTest(file=path.name):
+                doc = json.loads(path.read_text(encoding="utf-8"))
+                sha = path.name.split(".", 1)[0]
+                self.assertTrue(pdf_tables._is_valid_derived_doc(doc, sha))
+                self.assertEqual(path, pdf_tables.derived_path(sha, doc["model"], REPO_ROOT))
+                row = pdf_tables._find_archive_object_row(sha, REPO_ROOT)
+                self.assertIsNotNone(row, "source PDF is not in the archive manifest")
+                self.assertTrue(pdf_tables._is_open_access_archive_row(row))
+
     def test_numeric_matching_rejects_truncation_sign_drop_and_percent_rescaling(self):
         pwords = _bbox_page([
             ("Table", 50, 10, 80, 20), ("1.", 82, 10, 92, 20), ("Results", 95, 10, 130, 20),

@@ -126,7 +126,12 @@ describe("the deterministic table pass", () => {
       name: string;
       html: string;
       expected_misaligned: Array<{ row: number; reason: string }>;
-      expected_cells: Array<{ row: number; value: string; row_label_parts: string[] }>;
+      expected_cells: Array<{
+        row: number;
+        value: string;
+        row_label_parts: string[];
+        row_label_unresolved: string | null;
+      }>;
     }>;
     const decider = buildDecider([], process.cwd());
     for (const c of cases) {
@@ -151,6 +156,7 @@ describe("the deterministic table pass", () => {
           row: cand.position.row,
           value: cand.printed_value,
           row_label_parts: cand.row_label_parts ?? [],
+          row_label_unresolved: cand.row_label_unresolved ?? null,
         })),
         c.name,
       ).toEqual(c.expected_cells);

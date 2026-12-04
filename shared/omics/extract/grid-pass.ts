@@ -360,6 +360,8 @@ export function gridCandidates(args: {
         else originByRow.set(c.row, [c]);
       }
       const carry = new Array<string>(stubCols.length).fill("");
+      // True for a label column whose group label may have been printed in a refused row.
+      const carryRefused = new Array<boolean>(stubCols.length).fill(false);
       const rowNormKeys = new Map<number, { hasAny: boolean; key: string }>();
       for (let r = headerRows; r < table.rows; r += 1) {
         const orig = originByRow.get(r) ?? [];
@@ -368,6 +370,7 @@ export function gridCandidates(args: {
         const banner = orig.length === 1 && (maxCs >= ncols || !orig.some((c) => readCellValue(c.text) !== null));
         if (allHeader || banner || misaligned.has(r)) {
           carry.fill("");
+          carryRefused.fill(!(allHeader || banner));
           continue;
         }
         const parts: string[] = [];
@@ -376,7 +379,13 @@ export function gridCandidates(args: {
           const rawTxt = cSc?.text ? cSc.text.trim() : "";
           if (rawTxt !== "") {
             carry[idxSc] = rawTxt;
-            for (let j = idxSc + 1; j < stubCols.length; j += 1) carry[j] = "";
+            carryRefused[idxSc] = false;
+            for (let j = idxSc + 1; j < stubCols.length; j += 1) {
+              carry[j] = "";
+              carryRefused[j] = false;
+            }
+          } else if (carryRefused[idxSc]) {
+            rowUnresolvedByRow.set(r, "group_label_row_refused");
           }
           parts.push(carry[idxSc]);
         }
@@ -390,7 +399,7 @@ export function gridCandidates(args: {
         if (entry.hasAny) normCounts.set(entry.key, (normCounts.get(entry.key) ?? 0) + 1);
       }
       for (const [r, entry] of rowNormKeys.entries()) {
-        if (entry.hasAny && (normCounts.get(entry.key) ?? 0) >= 2) {
+        if (entry.hasAny && (normCounts.get(entry.key) ?? 0) >= 2 && !rowUnresolvedByRow.has(r)) {
           rowUnresolvedByRow.set(r, "duplicate_row_label");
         }
       }

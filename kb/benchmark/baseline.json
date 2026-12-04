@@ -4556,7 +4556,7 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "b9450aaf9db5743126915fd8ddb54aa048110720a75f8e9d79ed5d1982f0e5ec",
+        "code_sha256": "bd633e5c61f6b5441862cf3919b66c64821527ba8762ca56a1f657afbf558f9b",
         "store_sha256": "bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93"
       },
       "metrics": {
@@ -8655,16 +8655,16 @@
             },
             "lit-interactions-20261011-ppiemb-source-bbag313": {
               "archive_key": "360d4f17b779e07f170c3f0c3755bfbfddd064831bf5a81d2642a4cfffd4866c",
-              "candidates_sha256": "699aa6057af8b87773ff5d4c032d264b8237a35d1a286628ade168e54967a82e",
+              "candidates_sha256": "8eee7674985ff648ae0ed3e68ec0b948eb22e62384b6fad9abed6a6c692245d6",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "14c59e98def2ec57fefb34892af6897018fbed962c304ad1e23a3ace4e2eecd7",
+              "ingest_output_sha256": "22b961034932b1bb1a2c2a3f8cc85af23ef49459193287cb259a9d9dd7c6e062",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "b2c9ce4ec19a06ef93130da246a0d63bbed0b5617ac78dc1aa7d956488933c5a",
+              "pipeline_output_sha256": "3c763a5164bb50541efa25d8ac21d373a1479fb154db2d8bc31eb992c0786547",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "f9be3682beb0e098875049f360a61f5f4345c4ccc9783f543374cf7b528aa0da",
+              "promote_output_sha256": "93ef23bb4f9cf34624caa15a59b3c78f47188a7be3384204365490548e4fc640",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "522810bbee021fe127360b75dfdd9b35e9f2a4910f1ed636fe98220bf20172b9"
+              "tool_agnostic_sha256": "93fd1e733592ce1d6837afa904cbd97510f9fa938552c57b7b44f92d88afb418"
             },
             "model-coverage-rhofold-2024-fig2-source": {
               "archive_key": "9d87837d6e72c8dafd265b9427c1cddd0223b3073eea26bcb4c6a90085a1bb04",
@@ -8820,7 +8820,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "907c0100944e4d800b6b8cfccf23f3d5df442bf266a891ce456f87978d90c96e",
+      "scorecard_sha256": "15daa94e473dd8153fd4d7e199dad47991b8ca579248693eae235a5dff560aa7",
       "set": "dev",
       "stages": [
         "1",
