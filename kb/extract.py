@@ -1144,19 +1144,62 @@ def parse_cell(printed: str, unit: str | None = None) -> tuple[str | None, str |
     return (val, sd)
 
 
+_DURATION_CELL_UNITS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^\d+\s*h\s+\d+\s*m$", re.I), "minute"),
+    (re.compile(r"^\d+:\d{2}:\d{2}$"), "second"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?ms$", re.I), "millisecond"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:sec(?:onds?)?|s)$", re.I), "second"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:minutes?|min)$", re.I), "minute"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:hours?|hrs?|h)$", re.I), "hour"),
+)
+
+_RESOURCE_SUFFIX_STRIP_RE = re.compile(
+    r"^(?:"
+    r"([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:MB|MiB|GB|GiB)"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s+days?"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:USD|\$)"
+    r"|\$\s*([+-]?\d[\d,\s.]*(?:\.\d+)?)"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:W|watts?)"
+    r")$"
+)
+_THROUGHPUT_SUFFIX_STRIP_RE = re.compile(
+    r"^([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:reads?|samples?|items?|seqs?|sequences?|cells?|tokens?|queries?|designs?|clusters?)\s*/\s*(?:s(?:ec(?:onds?)?)?|h(?:ours?|r)?|GPU-?hours?)$",
+    re.I,
+)
+
+
+def _read_plain_or_unit(printed: str) -> tuple[str | None, str | None] | None:
+    res = parse_cell(printed)
+    if res is not None:
+        return res
+    stripped = printed.strip()
+    if stripped.endswith("%"):
+        return parse_cell(printed, unit="percent")
+    s = re.sub(r"\s+", " ", stripped)
+    for pat, unit in _DURATION_CELL_UNITS:
+        if not pat.match(s):
+            continue
+        if unit == "second" and s.endswith("S") and not re.search(r"(?:secs?|seconds?)$", s, re.I):
+            return None
+        if unit == "hour" and s.endswith("H") and not re.search(r"(?:hrs?|hours?)$", s, re.I):
+            return None
+        return parse_cell(s, unit=unit)
+    m = _RESOURCE_SUFFIX_STRIP_RE.match(s)
+    tm = None if m else _THROUGHPUT_SUFFIX_STRIP_RE.match(s)
+    bare = next((g for g in m.groups() if g is not None), "").strip() if m else (tm.group(1).strip() if tm else "")
+    return parse_cell(bare) if bare else None
+
+
 def read_cell_value(printed: str) -> tuple[str, str | None] | None:
-    whole = parse_cell(printed)
-    if whole is None and printed.strip().endswith("%"):
-        whole = parse_cell(printed, unit="percent")
+    whole = _read_plain_or_unit(printed)
     if whole is not None:
         return None if whole[0] is None else whole
     normalized = re.sub(r"\s+", " ", printed).strip()
     m = HEAD_AND_TAIL_RE.match(normalized)
     if not m:
         return None
-    head = parse_cell(m.group(1).strip())
-    if head is None and m.group(1).strip().endswith("%"):
-        head = parse_cell(m.group(1).strip(), unit="percent")
+    head_str = m.group(1).strip()
+    head = _read_plain_or_unit(head_str)
     if head is None or head[0] is None:
         return None
     tail = (m.group(2) if m.group(2) is not None else m.group(3) or "").strip()
@@ -1354,7 +1397,10 @@ def lookup_metric_key(index: dict[str, list[str]], printed: str) -> tuple[str | 
     return None, 0
 
 
-_METRIC_UNIT_BRACKET_RE = re.compile(r"\[\s*%\s*\]")
+_METRIC_UNIT_BRACKET_RE = re.compile(
+    r"(?:\[\s*%\s*\]|[\(\[]\s*(?:(?:gpu|cpu|tpu|wall[-\s]?clock|core)[-\s]+)?(?:ms|msecs?|milliseconds?|s|secs?|seconds?|min|mins?|minutes?|h|hrs?|hours?|d|days?|mb|mib|megabytes?|gb|gib|gigabytes?|watts?|w|usd|\$|(?:reads?|samples?|items?|seqs?|sequences?|designs?|clusters?)\s*(?:/|per)\s*(?:s(?:ec(?:onds?)?)?|(?:gpu|tpu)?[-\s]*hours?|h|hr|j|joule)|per\s+(?:s|sec|second|hour|(?:gpu|tpu)[-\s]*hour)|%)\s*[\)\]]\s*[*\u2020\u2021]*)",
+    re.IGNORECASE,
+)
 _METRIC_GRANULARITY_SUFFIX_RE = re.compile(
     r",\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$",
     re.IGNORECASE,
