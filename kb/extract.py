@@ -1897,6 +1897,122 @@ def _header_row_for(
     return None
 
 
+_PLACEHOLDER_CELL_TEXTS = frozenset({"-", "—", "–", "NA", "N/A", "n/a", "nan", "NaN", "None", "none"})
+
+
+def _cell_alignment_kind(cell: dict[str, Any] | None) -> str:
+    if cell is None or cell.get("start") is None or cell.get("end") is None:
+        return "empty"
+    txt = str(cell.get("text") or "").strip()
+    if not txt:
+        return "empty"
+    if read_cell_value(txt) is not None:
+        return "num"
+    if txt in _PLACEHOLDER_CELL_TEXTS:
+        return "placeholder"
+    return "text"
+
+
+def _misaligned_body_rows(
+    table: dict[str, Any],
+    h_rows: int,
+    cell_map: dict[tuple[int, int], dict[str, Any]],
+) -> dict[int, str]:
+    """Identify body rows whose covered cell count or numeric value placement disagrees with the rest of the table."""
+    ncols = int(table["columns"])
+    nrows = int(table["rows"])
+    if ncols <= 1 or nrows <= h_rows:
+        return {}
+
+    origin_by_row: dict[int, list[dict[str, Any]]] = {}
+    for c in table["cells"]:
+        origin_by_row.setdefault(int(c["row"]), []).append(c)
+
+    cov_by_row: dict[int, int] = {}
+    is_banner_or_header: dict[int, bool] = {}
+    kinds_by_row: dict[int, list[str]] = {}
+    num_rows: list[int] = []
+
+    for r in range(h_rows, nrows):
+        orig = origin_by_row.get(r, [])
+        all_header = bool(orig) and all(bool(c.get("header")) for c in orig)
+        ks = [_cell_alignment_kind(cell_map.get((r, c))) for c in range(ncols)]
+        kinds_by_row[r] = ks
+        has_num = any(k == "num" for k in ks)
+        max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
+        banner = len(orig) == 1 and (max_cs >= ncols or not has_num)
+        is_banner_or_header[r] = all_header or banner
+        cov = sum(1 for c in range(ncols) if (r, c) in cell_map)
+        cov_by_row[r] = cov
+        if not is_banner_or_header[r] and cov > 0 and has_num:
+            num_rows.append(r)
+
+    body_cov_rows = [r for r in range(h_rows, nrows) if not is_banner_or_header[r] and cov_by_row[r] > 0]
+    misaligned: dict[int, str] = {}
+    if len(body_cov_rows) >= 2:
+        cov_counts: dict[int, int] = {}
+        for r in body_cov_rows:
+            cov_counts[cov_by_row[r]] = cov_counts.get(cov_by_row[r], 0) + 1
+        top_cnt = max(cov_counts.values())
+        tied = [cov for cov, cnt in cov_counts.items() if cnt == top_cnt]
+        expected_cov: int | None = None
+        if len(tied) == 1:
+            expected_cov = tied[0]
+        elif ncols in tied and len(cov_counts) > 1:
+            expected_cov = ncols
+        if expected_cov is not None:
+            for r in body_cov_rows:
+                if cov_by_row[r] != expected_cov:
+                    misaligned[r] = "cell_count_mismatch"
+
+    comp_num_rows = [r for r in num_rows if r not in misaligned]
+    if len(comp_num_rows) >= 3:
+        for r in comp_num_rows:
+            others = [o for o in comp_num_rows if o != r]
+            n_num = [sum(1 for o in others if kinds_by_row[o][c] == "num") for c in range(ncols)]
+            n_val = [sum(1 for o in others if kinds_by_row[o][c] in ("num", "placeholder")) for c in range(ncols)]
+            n_text = [sum(1 for o in others if kinds_by_row[o][c] == "text") for c in range(ncols)]
+            n_empty = [sum(1 for o in others if kinds_by_row[o][c] == "empty") for c in range(ncols)]
+            min_val_rows = max(2, (len(others) + 1) // 2)
+            value_cols = [c for c in range(ncols) if n_num[c] > n_text[c] and n_val[c] >= min_val_rows]
+            if not value_cols:
+                continue
+            min_vc = value_cols[0]
+            max_vc = value_cols[-1]
+            ks = kinds_by_row[r]
+
+            left_num_cols = [
+                c
+                for c in range(min_vc)
+                if ks[c] == "num" and n_text[c] >= 1 and n_text[c] > n_num[c] and (c == 0 or n_text[c] >= 2 or n_num[c] == 0)
+            ]
+            if left_num_cols:
+                c0 = left_num_cols[0]
+                trailing_empty = ks[max_vc] == "empty" and n_val[max_vc] > n_empty[max_vc]
+                text_in_val = any(
+                    vc > c0 and ks[vc] == "text" and n_text[vc] == 0 and n_val[vc] > n_empty[vc]
+                    for vc in value_cols
+                )
+                if trailing_empty or text_in_val:
+                    misaligned[r] = "value_position_shifted_left"
+                    continue
+
+            right_num_cols = [c for c in range(max_vc + 1, ncols) if ks[c] == "num" and n_num[c] == 0]
+            if right_num_cols:
+                shifted_overflow = any(n_text[c] == 0 for c in right_num_cols)
+                has_leading_hole = any(
+                    (n_val[vc] > n_empty[vc]) and (ks[vc] == "empty" or (ks[vc] == "text" and n_text[vc] == 0))
+                    for vc in value_cols
+                )
+                text_in_val = any(
+                    (n_val[vc] > n_empty[vc]) and ks[vc] == "text" and n_text[vc] == 0
+                    for vc in value_cols
+                )
+                if has_leading_hole and (shifted_overflow or text_in_val):
+                    misaligned[r] = "value_position_shifted_right"
+    return misaligned
+
+
 def extract_markup_candidates(
     *,
     raw_bytes: bytes,
@@ -1929,15 +2045,21 @@ def extract_markup_candidates(
 
     decider = build_decider(root, records=store_records)
     candidates: list[dict[str, Any]] = []
+    misaligned_rows: list[dict[str, Any]] = []
     for table in sorted(grid["tables"], key=lambda t: t["index"]):
         h_rows, headers, h_source, h_rule = _headers_of(table)
         t_label = table["label"]["text"] if table.get("label") else ""
         caption = table["caption"]["text"] if table.get("caption") else ""
         label_col = 0 if table["columns"] > 1 else -1
         cell_map = _grid_cell_map(table)
+        misaligned = _misaligned_body_rows(table, h_rows, cell_map)
+        for mr in sorted(misaligned):
+            misaligned_rows.append({"table_index": table["index"], "row": mr, "reason": misaligned[mr]})
 
         row_labels = []
         for r in range(h_rows, table["rows"]):
+            if r in misaligned:
+                continue
             lbl_cell = cell_map.get((r, label_col)) if label_col >= 0 else None
             row_labels.append(lbl_cell["text"].strip() if lbl_cell else "")
         head_leaves = [(heading_levels(lvls)[0] if heading_levels(lvls) else "") for lvls in headers]
@@ -1950,6 +2072,8 @@ def extract_markup_candidates(
             if cell["column"] == label_col:
                 continue
             if cell["start"] is None or cell["end"] is None:
+                continue
+            if cell["row"] in misaligned:
                 continue
             path = headers[cell["column"]] if cell["column"] < len(headers) else []
             levels = heading_levels(path)
@@ -2070,6 +2194,7 @@ def extract_markup_candidates(
         "layer_entries": layer_entries,
         "tables": len(grid["tables"]),
         "candidates": candidates,
+        "misaligned_rows": misaligned_rows,
     }
 
 

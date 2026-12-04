@@ -964,7 +964,8 @@ class PromoteUnitTests(unittest.TestCase):
                 encoding="utf-8",
             )
             ing_dir = t / "ing"
-            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            ing_receipt = kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            self.assertTrue(any(ref["reason"].startswith("misaligned_row:") for ref in ing_receipt["refusals"]))
             receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
             tbl0, tbl1, tbl2 = receipt["tables"][0], receipt["tables"][1], receipt["tables"][2]
             self.assertEqual(tbl0["shape"], "systems_in_rows")
@@ -972,8 +973,9 @@ class PromoteUnitTests(unittest.TestCase):
 
             self.assertEqual(tbl1["shape"], "systems_in_rows_and_columns")
             self.assertEqual(tbl1["totals"]["kept"], 12)
-            excl1 = {e["printed_value"]: e["reason"] for e in tbl1["excluded_cells"]}
-            self.assertEqual(excl1.get("0.3000"), "numeric_system_stub:0.2082")
+            # Shifted row (GS, 0.2082, 0.3000, 0.3100, "") is refused during markup extraction.
+            tbl1_cands = [json.loads(l) for l in (ing_dir / "candidates.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            self.assertNotIn("0.3000", {c["printed_value"] for c in tbl1_cands if c["anchor"]["index"] == 1})
 
             self.assertEqual(tbl2["shape"], "systems_in_columns")
             self.assertEqual(tbl2["totals"]["kept"], 4)
@@ -999,6 +1001,53 @@ class PromoteUnitTests(unittest.TestCase):
                 elif r["attributes"]["printed_value"] in ("0.71", "0.68", "0.65", "0.61"):
                     self.assertEqual(r["attributes"]["metric"], "accuracy")
                     self.assertEqual(r["attributes"]["unit"], "fraction")
+
+    def test_numeric_system_stub_excluded_when_present_in_candidates(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-num-stub-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            existing_models = [
+                json.loads(line)
+                for line in (root / "data/entities/models.jsonl").read_text("utf-8").splitlines()
+                if line.strip()
+            ] if (root / "data/entities/models.jsonl").is_file() else []
+            for name in ("Random", "ESM-2", "ProtTrans", "Node2Vec", "DeepWalk"):
+                existing_models.append({
+                    "id": f"model-{name.lower()}",
+                    "kind": "model",
+                    "name": name,
+                    "status": "reviewed",
+                    "facets": {},
+                    "links": [],
+                    "attributes": {},
+                })
+            _write_jsonl(root / "data/entities/models.jsonl", existing_models)
+            _git_commit_all(root, "Add canonical models for numeric stub test")
+
+            html_file = t / "ppi.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 2. PPI prediction performance (Hits@100) across backbones and embeddings.</caption>
+  <thead>
+    <tr><th></th><th></th><th>Random</th><th>ESM-2</th><th>ProtTrans</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>OGBl-ppa</td><td>Node2Vec</td><td>0.0588</td><td>0.1604</td><td>0.1677</td></tr>
+    <tr><td></td><td>DeepWalk</td><td>0.4350</td><td>0.4438</td><td>0.4501</td></tr>
+    <tr><td>HuRI</td><td>0.2082</td><td>0.1049</td><td>0.3000</td><td>0.3100</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            excl = {e["printed_value"]: e["reason"] for e in receipt["tables"][0]["excluded_cells"]}
+            self.assertEqual(excl.get("0.3000"), "numeric_system_stub:0.2082")
 
     def test_refuses_difference_caption_and_handles_large_grid_linearly(self) -> None:
         with tempfile.TemporaryDirectory(prefix="promote-diff-perf-") as tmp:

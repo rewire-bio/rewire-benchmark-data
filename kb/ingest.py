@@ -791,6 +791,13 @@ def py_extract_source(
         root=root,
     )
     _record_layer_entries(root, extracted["layer_entries"])
+    for mrow in extracted.get("misaligned_rows") or []:
+        refusals.append({
+            "copy_kind": copy_kind,
+            "target": source_id,
+            "reason": f"misaligned_row:{mrow['reason']}",
+            "detail": f"table={mrow['table_index']} row={mrow['row']}",
+        })
 
     return extracted["candidates"], extracted["tables"], refusals
 
@@ -1656,7 +1663,16 @@ def ingest(
                 for cand in extracted["candidates"]:
                     cand["normaliser"] = agent_pdf_tables.LAYER_NAME
                 _record_layer_entries(root, extracted["layer_entries"])
-                cands, tables_count, ext_refusals = extracted["candidates"], extracted["tables"], []
+                ext_refusals = [
+                    {
+                        "copy_kind": agent_pdf_tables.LAYER_NAME,
+                        "target": sid,
+                        "reason": f"misaligned_row:{mrow['reason']}",
+                        "detail": f"table={mrow['table_index']} row={mrow['row']}",
+                    }
+                    for mrow in (extracted.get("misaligned_rows") or [])
+                ]
+                cands, tables_count = extracted["candidates"], extracted["tables"]
             elif use_ts:
                 cands, tables_count, ext_refusals = ts_extract_source(
                     sid,

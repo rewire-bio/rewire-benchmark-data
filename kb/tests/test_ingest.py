@@ -135,6 +135,74 @@ class IngestTests(unittest.TestCase):
             self.assertIn(first_sha, manifest)
             self.assertNotIn(second_sha, manifest)
 
+    def test_misaligned_row_missing_leading_blank_and_short_row_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            _init_store(root)
+            xml = """<?xml version="1.0" encoding="utf-8"?>
+<article><front><article-meta><article-id pub-id-type="doi">10.9999/test.misaligned</article-id></article-meta></front><body><sec><title>Results</title>
+<table-wrap id="t1"><label>Table 1</label><caption><p>Scores.</p></caption>
+<table>
+  <thead><tr><th>Family</th><th>Model</th><th>AUROC</th><th>AUPRC</th></tr></thead>
+  <tbody>
+    <tr><td>Linear</td><td>Baseline-A</td><td>0.710</td><td>0.650</td></tr>
+    <tr><td></td><td>Baseline-B</td><td>0.740</td><td>0.680</td></tr>
+    <tr><td>Tree</td><td>Tree-A</td><td>0.810</td><td>0.790</td></tr>
+    <tr><td>Shifted</td><td>0.544</td><td>0.442</td><td></td></tr>
+    <tr><td>Short</td><td>Short-A</td><td>0.610</td></tr>
+  </tbody>
+</table></table-wrap>
+</sec></body></article>"""
+            out = kb_ingest.kb_extract.extract_markup_candidates(
+                raw_bytes=xml.encode("utf-8"),
+                copy_kind="jats_xml",
+                source_id="source-test",
+                obj_sha="a" * 64,
+                root=root,
+            )
+            cands = out["candidates"]
+            values = {c["printed_value"] for c in cands}
+            self.assertEqual(values, {"0.710", "0.650", "0.740", "0.680", "0.810", "0.790"})
+            by_row = {m["row"]: m for m in out["misaligned_rows"]}
+            self.assertIn(4, by_row)
+            self.assertEqual(by_row[4]["table_index"], 0)
+            self.assertIn("shifted", by_row[4]["reason"])
+            self.assertIn(5, by_row)
+            self.assertEqual(by_row[5]["reason"], "cell_count_mismatch")
+
+            # ingest() surfaces misaligned rows as refusals too.
+            xml_path = root / "shifted.xml"
+            xml_path.write_text(xml, encoding="utf-8")
+            ing = kb_ingest.ingest(str(xml_path), out_dir=Path(tmp) / "ing", root=root, date_str="2026-12-02")
+            self.assertTrue(any(ref["reason"].startswith("misaligned_row:") for ref in ing["refusals"]))
+
+    def test_numeric_second_stub_is_not_flagged_misaligned(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            _init_store(root)
+            xml = """<?xml version="1.0" encoding="utf-8"?>
+<article><body><sec><title>Results</title>
+<table-wrap id="t1"><label>Table 1</label><caption><p>K-mer sweep.</p></caption>
+<table>
+  <thead><tr><th>Model</th><th>K-mer</th><th>AUROC</th><th>AUPRC</th></tr></thead>
+  <tbody>
+    <tr><td>SynthDNA</td><td>3</td><td>0.810</td><td>0.750</td></tr>
+    <tr><td></td><td>5</td><td>0.840</td><td>0.780</td></tr>
+    <tr><td></td><td>7</td><td>0.860</td><td>0.800</td></tr>
+    <tr><td></td><td>9</td><td>0.855</td><td></td></tr>
+  </tbody>
+</table></table-wrap>
+</sec></body></article>"""
+            out = kb_ingest.kb_extract.extract_markup_candidates(
+                raw_bytes=xml.encode("utf-8"),
+                copy_kind="jats_xml",
+                source_id="source-test",
+                obj_sha="b" * 64,
+                root=root,
+            )
+            self.assertEqual(out["misaligned_rows"], [])
+            self.assertTrue(any(c["printed_value"] == "0.855" for c in out["candidates"]))
+
 
 class IngestIssueTests(unittest.TestCase):
     def test_extracts_attachment_doi_url_and_pmcid(self) -> None:
