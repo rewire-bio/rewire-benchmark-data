@@ -324,6 +324,45 @@ COUNT_METRICS = frozenset(
         "false-negative-count",
     }
 )
+TIME_RESOURCE_UNITS = frozenset({"millisecond", "second", "minute", "hour", "day"})
+MEMORY_RESOURCE_UNITS = frozenset({"megabyte", "gigabyte"})
+RESOURCE_METRIC_ALLOWED_UNITS: dict[str, frozenset[str]] = {
+    "runtime": TIME_RESOURCE_UNITS,
+    "accelerator-time": TIME_RESOURCE_UNITS,
+    "cpu-time": TIME_RESOURCE_UNITS,
+    "review-time-per-case": TIME_RESOURCE_UNITS,
+    "peak-memory": MEMORY_RESOURCE_UNITS,
+    "mean-memory": MEMORY_RESOURCE_UNITS,
+    "reference-storage-size": MEMORY_RESOURCE_UNITS,
+    "data-io-volume": MEMORY_RESOURCE_UNITS,
+    "inference-throughput": frozenset({"sample-per-second", "count-per-hour"}),
+    "passing-design-clusters-per-accelerator-hour": frozenset({"count-per-hour"}),
+    "energy-efficiency": frozenset({"sample-per-joule"}),
+    "power-draw": frozenset({"watt"}),
+    "compute-cost": frozenset({"us-dollar"}),
+}
+RESOURCE_METRICS = frozenset(RESOURCE_METRIC_ALLOWED_UNITS)
+
+VARIANT_AXIS_HEADER_RE = re.compile(
+    r"\b(?:backbones?|feature\s+extractors?|encoders?|decoders?|embeddings?|"
+    r"variants?|ablations?|architectures?|components?|modules?|"
+    r"loss(?:\s+functions?|es)?|pre-?trained\s+models?|pretrained\s+models?|"
+    r"base\s+models?|language\s+models?|foundation\s+models?)\b",
+    re.IGNORECASE,
+)
+VARIANT_OR_ABLATION_LABEL_RE = re.compile(
+    r"(?:\b(?:w/o|without|ablation|variant|backbone)\b"
+    r"|^[+-]\s+[A-Za-z0-9]"
+    r"|^(?:no|exclude)[-\s]+[A-Za-z0-9]"
+    r"|[A-Za-z0-9][-\s]+only$"
+    r"|\s+(?:backbone|encoder|decoder|variant|ablation)$)",
+    re.IGNORECASE,
+)
+ABLATION_CAPTION_RE = re.compile(
+    r"\b(?:ablation(?:\s+stud(?:y|ies))?|feature\s+extractors?|backbones?|"
+    r"model\s+variants?|architectural\s+variants?)\b",
+    re.IGNORECASE,
+)
 DISALLOWED_DESC_PATTERNS = [
     re.compile(r"^named prediction model family\b", re.IGNORECASE),
     re.compile(r"\bidentity as reported\b", re.IGNORECASE),
@@ -573,6 +612,267 @@ def _is_valid_span(span: Any) -> bool:
     return True
 
 
+_RESOURCE_UNIT_ALIASES: dict[str, str] = {
+    "ms": "millisecond",
+    "msec": "millisecond",
+    "msecs": "millisecond",
+    "millisecond": "millisecond",
+    "milliseconds": "millisecond",
+    "s": "second",
+    "sec": "second",
+    "secs": "second",
+    "second": "second",
+    "seconds": "second",
+    "m": "minute",
+    "min": "minute",
+    "mins": "minute",
+    "minute": "minute",
+    "minutes": "minute",
+    "h": "hour",
+    "hr": "hour",
+    "hrs": "hour",
+    "hour": "hour",
+    "hours": "hour",
+    "d": "day",
+    "day": "day",
+    "days": "day",
+    "mb": "megabyte",
+    "mib": "megabyte",
+    "megabyte": "megabyte",
+    "megabytes": "megabyte",
+    "mebibyte": "megabyte",
+    "mebibytes": "megabyte",
+    "gb": "gigabyte",
+    "gib": "gigabyte",
+    "gigabyte": "gigabyte",
+    "gigabytes": "gigabyte",
+    "gibibyte": "gigabyte",
+    "gibibytes": "gigabyte",
+    "w": "watt",
+    "watt": "watt",
+    "watts": "watt",
+    "$": "us-dollar",
+    "usd": "us-dollar",
+    "us$": "us-dollar",
+    "dollar": "us-dollar",
+    "dollars": "us-dollar",
+    "us dollar": "us-dollar",
+    "us dollars": "us-dollar",
+}
+_UNSUPPORTED_RESOURCE_UNIT_TOKENS = frozenset(
+    {
+        "b",
+        "byte",
+        "bytes",
+        "kb",
+        "kib",
+        "kilobyte",
+        "kilobytes",
+        "tb",
+        "tib",
+        "terabyte",
+        "terabytes",
+        "pb",
+        "unitless",
+        "dimensionless",
+        "ratio",
+        "%",
+        "percent",
+        "percentage",
+        "count",
+    }
+)
+_RESOURCE_DEVICE_PREFIX_RE = re.compile(
+    r"^(?:(?:gpu|cpu|tpu|accelerator|device|wall[-\s]?clock|core|total|mean|peak)[-\s]+)+",
+    re.IGNORECASE,
+)
+_RESOURCE_PER_SEC_RE = re.compile(
+    r"^(?:(?:reads?|samples?|items?|seqs?|sequences?|cells?|tokens?|queries?|variants?|examples?|cases?)\s*(?:/|per)\s*(?:s|sec|secs|seconds?)|per\s+(?:s|sec|second)|s\s*(?:\^|\*\*)\s*-1)$",
+    re.IGNORECASE,
+)
+_RESOURCE_PER_HOUR_RE = re.compile(
+    r"^(?:(?:designs?|clusters?|passing\s+clusters?|distinct\s+passers?|samples?|items?|reads?|sequences?|queries?|cases?|count)?\s*(?:/|per)\s*(?:(?:gpu|tpu|accelerator)[-\s]*)?(?:h|hr|hrs|hour|hours)|(?:hour|hr)\s*(?:\^|\*\*)\s*-1)$",
+    re.IGNORECASE,
+)
+_RESOURCE_ENERGY_RE = re.compile(
+    r"^(?:samples?|tokens?|items?)\s*(?:/|per)\s*(?:j|joule|s\s*/\s*w|sec\s*/\s*w|second\s+per\s+watt)$",
+    re.IGNORECASE,
+)
+
+
+def _map_resource_unit_token(
+    raw_token: str,
+    *,
+    unit_labels: dict[str, list[str]],
+) -> tuple[str | None, str | None]:
+    clean = _strip_footnote_marks(raw_token or "").strip("()[]{}.,:; \t\n")
+    clean = re.sub(r"^\bin\s+", "", clean, flags=re.IGNORECASE).strip()
+    clean = re.sub(r"^units?\s+(?:of|is|are)\s+", "", clean, flags=re.IGNORECASE).strip()
+    if not clean:
+        return None, None
+    stripped_dev = _RESOURCE_DEVICE_PREFIX_RE.sub("", clean).strip()
+    candidates = [clean] if stripped_dev == clean or not stripped_dev else [clean, stripped_dev]
+    for cand in candidates:
+        low = re.sub(r"\s+", " ", cand.lower()).strip()
+        if low in _UNSUPPORTED_RESOURCE_UNIT_TOKENS:
+            return None, clean
+        if low in _RESOURCE_UNIT_ALIASES:
+            return _RESOURCE_UNIT_ALIASES[low], None
+        if _RESOURCE_PER_SEC_RE.match(cand):
+            return "sample-per-second", None
+        if _RESOURCE_PER_HOUR_RE.match(cand):
+            return "count-per-hour", None
+        if _RESOURCE_ENERGY_RE.match(cand):
+            return "sample-per-joule", None
+        dec, _ = kb_extract.lookup(unit_labels, cand)
+        if dec:
+            return dec, None
+    return None, None
+
+
+def _extract_resource_unit_from_cell(
+    printed_value: str,
+    allowed_units: frozenset[str],
+    unit_labels: dict[str, list[str]],
+) -> tuple[str | None, str | None]:
+    text = re.sub(r"\s+", " ", printed_value or "").strip()
+    if not text:
+        return None, None
+    head = text.split("\u00b1")[0].strip()
+    if "(" in head and not re.search(r"\)\s*$", head):
+        head = head.split("(")[0].strip()
+    for probe in (text, head):
+        if not probe:
+            continue
+        if re.match(r"^\d+\s*h\s+\d+\s*m$", probe, re.IGNORECASE) and "minute" in allowed_units:
+            return "minute", None
+        if re.match(r"^\d+:\d{2}:\d{2}$", probe) and "second" in allowed_units:
+            return "second", None
+        if re.match(r"^\$\s*\d", probe):
+            return ("us-dollar", None) if "us-dollar" in allowed_units else (None, "$")
+        m_sfx = re.match(r"^[+-]?\d[\d,\s.]*(?:\.\d+)?\s*(.+?)\s*$", probe)
+        if not m_sfx:
+            continue
+        sfx = _strip_footnote_marks(m_sfx.group(1)).strip("()[]{}.,:; ")
+        if not sfx or sfx in ("S", "M", "H", "Mb", "Gb", "Kb", "Tb"):
+            continue
+        mapped, unsupported = _map_resource_unit_token(sfx, unit_labels=unit_labels)
+        if mapped:
+            return (mapped, None) if mapped in allowed_units else (None, sfx)
+        if unsupported:
+            return None, unsupported
+    return None, None
+
+
+def _scan_unit_mentions_in_text(
+    text: str,
+    *,
+    allowed_units: frozenset[str],
+    unit_labels: dict[str, list[str]],
+    is_caption: bool = False,
+) -> tuple[list[tuple[int, str]], str | None]:
+    clean = _strip_footnote_marks(text or "").strip()
+    if not clean:
+        return [], None
+    hits: list[tuple[int, str]] = []
+    unsupported: str | None = None
+
+    def _record(pos: int, raw_tok: str) -> None:
+        nonlocal unsupported
+        mapped, bad = _map_resource_unit_token(raw_tok, unit_labels=unit_labels)
+        if mapped:
+            if mapped in allowed_units:
+                hits.append((pos, mapped))
+            elif not is_caption and unsupported is None:
+                unsupported = raw_tok.strip()
+        elif bad and unsupported is None and not is_caption:
+            unsupported = bad
+
+    for m in re.finditer(r"(?:\(([^()]{1,32})\)|\[([^\[\]]{1,32})\])", clean):
+        inside = (m.group(1) if m.group(1) is not None else m.group(2) or "").strip()
+        # Skip hardware specs in captions such as "(80 GB A100)" or "(24 hours)".
+        if is_caption and re.match(r"^\d", inside):
+            continue
+        _record(m.start(), inside)
+
+    for m in re.finditer(
+        r"(?:reported|measured|expressed|given|shown)?\s*\bin\s+(?:units?\s+of\s+)?"
+        r"([A-Za-z$%]+(?:\s*(?:/|per)\s*[A-Za-z-]+(?:\s+[A-Za-z-]+)?)?)\b",
+        clean,
+        re.IGNORECASE,
+    ):
+        _record(m.start(), m.group(1))
+
+    if not is_caption:
+        for m in re.finditer(r"(?:,|/|\|)\s*([A-Za-z$%/-]{1,24})\s*$", clean):
+            _record(m.start(), m.group(1))
+    else:
+        for m in re.finditer(
+            r"[,;]\s*(milliseconds?|msecs?|ms|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|"
+            r"MB|MiB|GB|GiB|USD|watts?|reads/s(?:ec)?|samples/s(?:ec|econd)?)\b",
+            clean,
+        ):
+            _record(m.start(), m.group(1))
+
+    return hits, unsupported
+
+
+def _extract_resource_unit_from_context(
+    *,
+    metric_heading: str,
+    header_levels: list[str] | tuple[str, ...],
+    caption: str,
+    allowed_units: frozenset[str],
+    unit_labels: dict[str, list[str]],
+) -> tuple[str | None, str | None, bool]:
+    seen_hdrs: list[str] = []
+    for h in [metric_heading, *header_levels]:
+        hs = (h or "").strip()
+        if hs and hs not in seen_hdrs:
+            seen_hdrs.append(hs)
+
+    hdr_units: list[str] = []
+    hdr_unsupported: str | None = None
+    for h in seen_hdrs:
+        hits, bad = _scan_unit_mentions_in_text(
+            h, allowed_units=allowed_units, unit_labels=unit_labels, is_caption=False
+        )
+        for _, u in hits:
+            if u not in hdr_units:
+                hdr_units.append(u)
+        if bad and hdr_unsupported is None:
+            hdr_unsupported = bad
+    if len(hdr_units) == 1:
+        return hdr_units[0], None, False
+    if len(hdr_units) > 1:
+        return None, None, True
+    if hdr_unsupported:
+        return None, hdr_unsupported, False
+
+    cap_hits, cap_unsupported = _scan_unit_mentions_in_text(
+        caption, allowed_units=allowed_units, unit_labels=unit_labels, is_caption=True
+    )
+    distinct_cap = list(dict.fromkeys(u for _, u in cap_hits))
+    if len(distinct_cap) == 1:
+        return distinct_cap[0], None, False
+    if len(distinct_cap) > 1:
+        clean_cap = _strip_footnote_marks(caption or "").lower()
+        clean_head = re.sub(r"\s+", " ", _strip_footnote_marks(metric_heading or "").lower()).strip()
+        if clean_head:
+            near_units: list[str] = []
+            for hm in re.finditer(re.escape(clean_head), clean_cap):
+                window_end = hm.end() + 40
+                for pos, u in cap_hits:
+                    if hm.end() <= pos <= window_end and u not in near_units:
+                        near_units.append(u)
+            if len(near_units) == 1:
+                return near_units[0], None, False
+        return None, None, True
+    if cap_unsupported:
+        return None, cap_unsupported, False
+    return None, None, False
+
+
 def _unit_for_cell(
     *,
     metric_key: str,
@@ -582,8 +882,35 @@ def _unit_for_cell(
     decided_unit: str | None,
     unit_labels: dict[str, list[str]],
     valid_units: set[str],
-) -> tuple[str, str | None]:
+    header_levels: list[str] | tuple[str, ...] = (),
+    caption: str = "",
+) -> tuple[str | None, str | None]:
     val = float(numeric_value)
+    if metric_key in RESOURCE_METRICS:
+        allowed_units = RESOURCE_METRIC_ALLOWED_UNITS[metric_key]
+        cell_unit, cell_bad = _extract_resource_unit_from_cell(printed_value, allowed_units, unit_labels)
+        if cell_unit and cell_unit in valid_units:
+            return cell_unit, None
+        ctx_unit, ctx_bad, ctx_ambig = _extract_resource_unit_from_context(
+            metric_heading=metric_heading,
+            header_levels=header_levels,
+            caption=caption,
+            allowed_units=allowed_units,
+            unit_labels=unit_labels,
+        )
+        if decided_unit and decided_unit in allowed_units and decided_unit in valid_units and not ctx_ambig:
+            return decided_unit, None
+        if ctx_unit and ctx_unit in valid_units:
+            return ctx_unit, None
+        if decided_unit and decided_unit not in allowed_units:
+            return None, f"unsupported_resource_unit:{metric_key}:{decided_unit}"
+        if ctx_ambig:
+            return None, f"ambiguous_resource_unit:{metric_key}"
+        bad_tok = cell_bad or ctx_bad
+        if bad_tok:
+            return None, f"unsupported_resource_unit:{metric_key}:{bad_tok}"
+        return None, f"missing_resource_unit:{metric_key}"
+
     # Infer unit if explicit marker is valid, enforcing unit.ttl scope notes (C1).
     cand_unit = decided_unit
     if cand_unit is None:
@@ -713,6 +1040,40 @@ def _header_has_system_axis_word(text: str) -> bool:
 def _is_diff_or_delta_label(label: str) -> bool:
     norm = _normalise_key(label)
     return bool(norm and _DIFF_OR_DELTA_LABEL_RE.match(norm))
+
+
+def _condition_axis_conflict_detail(
+    *,
+    axis_name: str,
+    cap_system: str,
+    axis_labels: list[str],
+    axis_headers: list[str],
+    caption: str,
+    paper_system_labels: list[str] | set[str],
+    known_norm: frozenset[str] | set[str],
+) -> str | None:
+    """Detect when rows/columns labeled under one caption system actually compare systems, backbones, or ablations."""
+    paper_hits = _labels_that_are_systems(axis_labels, paper_system_labels)
+    if paper_hits:
+        plural = "row label(s)" if axis_name == "row" else "column header(s)"
+        return f"and {plural} {paper_hits[:5]!r} are themselves systems of this paper"
+    system_hits = _labels_that_are_systems(axis_labels, known_norm, prenormalised=True)
+    if system_hits:
+        return f"and {axis_name} label(s) {system_hits[:5]!r} are known systems"
+    variant_hdrs = [h for h in axis_headers if h and VARIANT_AXIS_HEADER_RE.search(h)]
+    if variant_hdrs:
+        return f"and {axis_name} header {variant_hdrs!r} names a variant, backbone, or ablation axis"
+    cap_sys_pat = re.compile(rf"^{re.escape(cap_system.strip())}(?:\s*[-+/(]|\s+\S)", re.IGNORECASE)
+    variant_lbls = [
+        lbl
+        for lbl in _non_numeric_stub_labels(axis_labels)
+        if VARIANT_OR_ABLATION_LABEL_RE.search(lbl) or cap_sys_pat.match(lbl)
+    ]
+    if variant_lbls:
+        return f"and {axis_name} label(s) {variant_lbls[:5]!r} name variants, backbones, or ablations"
+    if ABLATION_CAPTION_RE.search(caption or ""):
+        return "and the caption describes an ablation, backbone, or variant comparison"
+    return None
 
 
 def _labels_that_are_systems(
@@ -1611,24 +1972,35 @@ def _classify_table_shape(
                 "context_metrics": context_metrics,
             }
         cap_sys = _match_caption_systems(caption, list(paper_system_labels))
-        system_rows = _labels_that_are_systems(row_labels, paper_system_labels)
-        if len(cap_sys) == 1 and system_rows:
-            return {
-                "shape": "refused",
-                "reason": (
-                    f"row_axis_not_identified: stub header {stub_headers!r} has no system-axis word, the caption "
-                    f"names {cap_sys[0]!r}, and row label(s) {system_rows[:5]!r} are themselves systems of this paper, "
-                    "so the rows cannot be read as conditions of one system"
-                ),
-                "caption_metric": None,
-                "fixed_system": None,
-                "stub_headers": stub_headers,
-                "stub_cols": stub_cols,
-                "sys_stub_pos": None,
-                "row_stubs": stub_info["row_stubs"],
-                "matched_caption_systems": cap_sys,
-            }
+        known_norm = known_systems_norm or frozenset(
+            _normalise_key(_strip_footnote_marks(l)) for l in paper_system_labels if l and l.strip()
+        )
+        col0_raw = [vals[0] for vals in stub_info["row_stubs"].values() if vals]
         if len(cap_sys) == 1:
+            conflict = _condition_axis_conflict_detail(
+                axis_name="row",
+                cap_system=cap_sys[0],
+                axis_labels=[*row_labels, *col0_raw],
+                axis_headers=stub_headers,
+                caption=caption,
+                paper_system_labels=paper_system_labels,
+                known_norm=known_norm,
+            )
+            if conflict:
+                return {
+                    "shape": "refused",
+                    "reason": (
+                        f"row_axis_not_identified: stub header {stub_headers!r} has no system-axis word, the caption "
+                        f"names {cap_sys[0]!r} {conflict}, so the rows cannot be read as conditions of the parent system"
+                    ),
+                    "caption_metric": None,
+                    "fixed_system": None,
+                    "stub_headers": stub_headers,
+                    "stub_cols": stub_cols,
+                    "sys_stub_pos": None,
+                    "row_stubs": stub_info["row_stubs"],
+                    "matched_caption_systems": cap_sys,
+                }
             return {
                 "shape": "conditions_in_rows",
                 "reason": (
@@ -1644,8 +2016,7 @@ def _classify_table_shape(
                 "matched_caption_systems": cap_sys,
                 "context_metrics": context_metrics,
             }
-        col0_raw = [vals[0] for vals in stub_info["row_stubs"].values() if vals] or row_labels
-        col0_vals = _non_numeric_stub_labels(col0_raw)
+        col0_vals = _non_numeric_stub_labels(col0_raw or row_labels)
         col0_sys_hits = _labels_that_are_systems(col0_vals, known_systems_norm, prenormalised=True)
         if len(col0_vals) >= 3 and len(col0_sys_hits) >= max(3, (len(col0_vals) + 1) // 2):
             metric_desc = (
@@ -1702,23 +2073,36 @@ def _classify_table_shape(
                 "context_metrics": context_metrics,
             }
         cap_sys = _match_caption_systems(caption, list(paper_system_labels))
-        system_cols = _labels_that_are_systems(col_leafs, paper_system_labels)
-        if len(cap_sys) == 1 and system_cols:
-            return {
-                "shape": "refused",
-                "reason": (
-                    f"column_axis_not_identified: the caption names {cap_sys[0]!r} and column header(s) "
-                    f"{system_cols[:5]!r} are themselves systems of this paper, so the columns cannot be read as "
-                    "conditions of one system"
-                ),
-                "caption_metric": None,
-                "fixed_system": None,
-                "stub_headers": stub_headers,
-                "stub_cols": stub_cols,
-                "sys_stub_pos": None,
-                "row_stubs": stub_info["row_stubs"],
-                "matched_caption_systems": cap_sys,
-            }
+        known_norm = known_systems_norm or frozenset(
+            _normalise_key(_strip_footnote_marks(l)) for l in paper_system_labels if l and l.strip()
+        )
+        system_cols = _labels_that_are_systems(col_leafs, known_norm, prenormalised=True)
+        col_group_headers = [p for path in col_paths for p in path[:-1] if p and p.strip()]
+        if len(cap_sys) == 1:
+            conflict = _condition_axis_conflict_detail(
+                axis_name="column",
+                cap_system=cap_sys[0],
+                axis_labels=col_leafs,
+                axis_headers=col_group_headers,
+                caption=caption,
+                paper_system_labels=paper_system_labels,
+                known_norm=known_norm,
+            )
+            if conflict:
+                return {
+                    "shape": "refused",
+                    "reason": (
+                        f"column_axis_not_identified: the caption names {cap_sys[0]!r} {conflict}, so the columns "
+                        "cannot be read as conditions of the parent system"
+                    ),
+                    "caption_metric": None,
+                    "fixed_system": None,
+                    "stub_headers": stub_headers,
+                    "stub_cols": stub_cols,
+                    "sys_stub_pos": None,
+                    "row_stubs": stub_info["row_stubs"],
+                    "matched_caption_systems": cap_sys,
+                }
         if len(cap_sys) != 1 and len(system_cols) >= 2:
             return {
                 "shape": "systems_in_columns",
@@ -2050,6 +2434,8 @@ def _validate_records_python(
                 problems.append(f"{rid}: metric {m} declares direction {decl} but result has {d}")
             if u not in valid_units:
                 problems.append(f"{rid}: unit {u!r} not in unit.ttl")
+            if m in RESOURCE_METRICS and u == "unitless":
+                problems.append(f"{rid}: resource metric {m!r} must not be promoted as 'unitless'")
             if not isinstance(pv, str) or not pv:
                 problems.append(f"{rid}: empty printed_value")
             if nv is not None and (not isinstance(nv, str) or not DECIMAL_RE.match(nv)):
@@ -2751,6 +3137,7 @@ def promote(
                     dir_key = "unknown"
 
                 dec_unit = (c.get("unit") or {}).get("decided")
+                hdr_probe_levels = levels if shape in ("systems_in_rows", "conditions_in_rows", "systems_in_rows_and_columns") else ([rl, *levels] if rl else levels)
                 unit_key, unit_detail = _unit_for_cell(
                     metric_key=matched_metric,
                     numeric_value=nv,
@@ -2759,7 +3146,12 @@ def promote(
                     decided_unit=dec_unit,
                     unit_labels=unit_labels,
                     valid_units=valid_units,
+                    header_levels=hdr_probe_levels,
+                    caption=caption,
                 )
+                if unit_key is None:
+                    exclude(unit_detail or f"missing_resource_unit:{matched_metric}")
+                    continue
                 prepared_cells.append(
                     (
                         c,

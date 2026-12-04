@@ -141,7 +141,8 @@ export function lookupMetricKey(index: LabelIndex, printed: string): { decided: 
   return { decided: null, matches: 0 };
 }
 
-const METRIC_UNIT_BRACKET_RE = /\[\s*%\s*\]/g;
+const METRIC_UNIT_BRACKET_RE =
+  /(?:\[\s*%\s*\]|[\(\[]\s*(?:(?:gpu|cpu|tpu|wall[-\s]?clock|core)[-\s]+)?(?:ms|msecs?|milliseconds?|s|secs?|seconds?|min|mins?|minutes?|h|hrs?|hours?|d|days?|mb|mib|megabytes?|gb|gib|gigabytes?|watts?|w|usd|\$|(?:reads?|samples?|items?|seqs?|sequences?|designs?|clusters?)\s*(?:\/|per)\s*(?:s(?:ec(?:onds?)?)?|(?:gpu|tpu)?[-\s]*hours?|h|hr|j|joule)|per\s+(?:s|sec|second|hour|(?:gpu|tpu)[-\s]*hour)|%)\s*[\)\]]\s*[*\u2020\u2021]*)/gi;
 const METRIC_GRANULARITY_SUFFIX_RE =
   /,\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$/i;
 const ABBR_PROSE_NOTE_RE = /^([A-Z][A-Z0-9+-]{1,7})\s*\(([^()]+)\)\s*$/;

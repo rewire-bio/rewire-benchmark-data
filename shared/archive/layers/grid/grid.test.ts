@@ -481,9 +481,39 @@ it("agrees with the text layer on every cell of a committed JATS article", () =>
 it("agrees with the text layer on every cell of a committed HTML page", () => {
   const input = fixture(html);
   const text = htmlLayer(input).bytes.toString("utf8");
-  const built = gridOf(scanSource(input), htmlRules, "html-table-grid@1", "html-text@1", "0".repeat(64));
+  const built = gridOf(scanSource(input), htmlRules, "html-table-grid@2", "html-text@1", "0".repeat(64));
   expect(built.text).toBe(text);
   expect(cellsAgree(built.grid, text)).toBeGreaterThan(0);
+});
+
+it("carries HTML captions from figure wrappers, section headers, and Table N headings", () => {
+  const doc =
+    `<!doctype html><html><body>` +
+    `<figure class="ltx_table"><figcaption>Table 1: Benchmark scores</figcaption>` +
+    `<table><thead><tr><th>Model</th><th>AUROC</th></tr></thead><tbody><tr><td>A</td><td>0.91</td></tr></tbody></table></figure>` +
+    `<section class="tw"><h4 class="obj_head">Table 2.</h4><div class="caption p"><p>Validation summary</p></div>` +
+    `<div class="tbl-box"><table><thead><tr><th>Model</th><th>F1</th></tr></thead><tbody><tr><td>B</td><td>0.82</td></tr></tbody></table></div></section>` +
+    `<h3>Table 3. Preceding heading caption</h3>` +
+    `<table><thead><tr><th>Model</th><th>MCC</th></tr></thead><tbody><tr><td>C</td><td>0.73</td></tr></tbody></table>` +
+    `<p>Table 4: unrelated paragraph stays for caption window.</p>` +
+    `<table><thead><tr><th>Model</th><th>MCC</th></tr></thead><tbody><tr><td>D</td><td>0.64</td></tr></tbody></table>` +
+    `<h4>Table 5 shows that unrelated prose heading does not become a caption.</h4>` +
+    `<table><thead><tr><th>Model</th><th>MCC</th></tr></thead><tbody><tr><td>E</td><td>0.55</td></tr></tbody></table>` +
+    `</body></html>`;
+  const input = Buffer.from(doc, "utf8");
+  const layer = htmlLayer(input);
+  const built = gridOf(scanSource(input), htmlRules, "html-table-grid@2", "html-text@1", layer.output_sha256);
+  expect(built.text).toBe(layer.bytes.toString("utf8"));
+  expect(cellsAgree(built.grid, built.text)).toBe(20);
+  expect(built.grid.tables[0].label).toBeNull();
+  expect(built.grid.tables[0].caption?.text).toBe("Table 1: Benchmark scores");
+  expect(built.grid.tables[1].label?.text).toBe("Table 2.");
+  expect(built.grid.tables[1].caption?.text).toBe("Validation summary");
+  expect(built.grid.tables[2].caption?.text).toBe("Table 3. Preceding heading caption");
+  expect(built.grid.tables[3].label).toBeNull();
+  expect(built.grid.tables[3].caption).toBeNull();
+  expect(built.grid.tables[4].label).toBeNull();
+  expect(built.grid.tables[4].caption).toBeNull();
 });
 
 it("builds the layer text the normaliser builds, by the same scan", () => {

@@ -27,6 +27,7 @@ export const normalisers = [
   "ooxml-document-text@1",
   "jats-table-grid@1",
   "html-table-grid@1",
+  "html-table-grid@2",
 ] as const;
 export type Normaliser = (typeof normalisers)[number];
 

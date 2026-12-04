@@ -589,9 +589,29 @@ class _RawTable:
 
 @dataclass
 class _Wrap:
+    tag: str
+    depth: int = 1
     label: _RawRange | None = None
     caption: _RawRange | None = None
     tables: list[_RawTable] = field(default_factory=list)
+
+
+@dataclass
+class _PreBlock:
+    name: str
+    range: _RawRange
+    trailing: list[tuple[int, int]] = field(default_factory=list)
+
+
+_HTML_WRAP_CLASS_TOKENS = frozenset({"tw", "table-wrap", "table_wrap", "table-wrapper", "table_wrapper"})
+_HTML_CAPTION_CLASS_TOKENS = frozenset({"caption", "table-caption", "tbl-caption", "figcaption"})
+_HTML_LABEL_CLASS_TOKENS = frozenset({"obj_head", "table-label", "tbl-label"})
+_HTML_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+_HTML_TABLE_HEAD_RE = re.compile(
+    r"^\s*(?:(?:[Ss]upplementa(?:ry|l)|SUPPLEMENTA(?:RY|L)|[Ee]xtended\s+[Dd]ata|EXTENDED\s+DATA|[Aa]ppendix|APPENDIX)\s+)?"
+    r"(?:[Tt]ables?|TABLES?|[Tt]ab\.?|TAB\.?)\s*([A-Za-z]?[0-9]+[A-Za-z]?(?:\.[0-9]+)?)"
+    r"(?=$|\s*[.:|)\-\u2013\u2014,;]|(?:\s+[\"'(\u2018\u201c]?[A-Z0-9]))([\s\S]*)$"
+)
 
 
 def _attr_value(attributes: str, name: str) -> str | None:
@@ -606,6 +626,13 @@ def _attr_value(attributes: str, name: str) -> str | None:
         if grp is not None:
             return grp
     return None
+
+
+def _has_class_token(attributes: str, tokens: frozenset[str]) -> bool:
+    cls = _attr_value(attributes, "class")
+    if not cls:
+        return False
+    return any(tok.lower() in tokens for tok in cls.strip().split())
 
 
 def _parse_span(attributes: str, name: str, problems: list[str], where: str) -> int:
@@ -626,11 +653,20 @@ def _parse_span(attributes: str, name: str, problems: list[str], where: str) -> 
     return val
 
 
-def _read_tables(markup: str, skip_tags: frozenset[str], boundary_fn: Callable[[str], int]) -> tuple[str, list[_RawTable]]:
+def _read_tables(
+    markup: str,
+    skip_tags: frozenset[str],
+    boundary_fn: Callable[[str], int],
+    *,
+    is_html: bool = False,
+) -> tuple[str, list[_RawTable]]:
     tables: list[_RawTable] = []
     open_tables: list[_RawTable] = []
     wraps: list[_Wrap] = []
     capture: dict[str, Any] | None = None
+    open_block: dict[str, Any] | None = None
+    pre_blocks: list[_PreBlock] = []
+    table_pre_blocks: dict[int, list[_PreBlock]] = {}
     structure = frozenset({"table", "table-wrap", "thead", "tbody", "tfoot", "tr", "td", "th"})
 
     def top() -> _RawTable | None:
@@ -645,26 +681,26 @@ def _read_tables(markup: str, skip_tags: frozenset[str], boundary_fn: Callable[[
             capture["assign"](rng)
         capture = None
 
-    def start_capture(name: str) -> None:
+    def start_capture(tag_name: str, field_name: str | None = None) -> None:
         nonlocal capture
         if capture is not None:
-            if capture["name"] == name:
+            if capture["name"] == tag_name:
                 capture["depth"] += 1
             return
         table = top()
         wrap = wraps[-1] if wraps else None
         if table is None and wrap is None:
             return
-        field_name = "label" if name == "label" else "caption"
+        resolved_field = field_name or ("label" if tag_name == "label" else "caption")
 
         def assign(val: _RawRange) -> None:
             if table is not None:
-                if getattr(table, field_name) is None:
-                    setattr(table, field_name, val)
-            elif wrap is not None and getattr(wrap, field_name) is None:
-                setattr(wrap, field_name, val)
+                if getattr(table, resolved_field) is None:
+                    setattr(table, resolved_field, val)
+            elif wrap is not None and getattr(wrap, resolved_field) is None:
+                setattr(wrap, resolved_field, val)
 
-        capture = {"range": _RawRange(), "name": name, "depth": 1, "assign": assign}
+        capture = {"range": _RawRange(), "name": tag_name, "depth": 1, "assign": assign}
 
     def end_capture(name: str) -> None:
         if capture is None or capture["name"] != name:
@@ -678,21 +714,63 @@ def _read_tables(markup: str, skip_tags: frozenset[str], boundary_fn: Callable[[
         table.row = None
 
     def on_open(name: str, attrs: str) -> None:
+        nonlocal open_block, pre_blocks
         if name in structure:
             close_capture()
-        if name == "table-wrap":
-            wraps.append(_Wrap())
-            return
+        top_wrap = wraps[-1] if wraps else None
+        opens_wrap = name == "table-wrap" or (
+            is_html
+            and (
+                name == "figure"
+                or (name in ("section", "div") and _has_class_token(attrs, _HTML_WRAP_CLASS_TOKENS))
+            )
+        )
+        if opens_wrap:
+            open_block = None
+            if not is_html or name == "table-wrap" or top() is None:
+                wraps.append(_Wrap(tag=name))
+                return
+        elif is_html and top_wrap is not None and top_wrap.tag == name:
+            top_wrap.depth += 1
+
         if name == "table":
+            open_block = None
+            outer_empty = len(open_tables) == 0
             table = _RawTable(index=len(tables))
             tables.append(table)
             open_tables.append(table)
             if wraps:
                 wraps[-1].tables.append(table)
+            if is_html and outer_empty and pre_blocks:
+                table_pre_blocks[table.index] = pre_blocks
+            pre_blocks = []
             return
         if name in ("caption", "label"):
             start_capture(name)
             return
+        if is_html and name == "figcaption":
+            open_block = None
+            start_capture(name, "caption")
+            return
+        if (
+            is_html
+            and wraps
+            and top() is None
+            and capture is None
+            and name in ("div", "p")
+            and _has_class_token(attrs, _HTML_CAPTION_CLASS_TOKENS)
+        ):
+            open_block = None
+            start_capture(name, "caption")
+            return
+        if is_html and top() is None and capture is None:
+            if open_block is not None:
+                if name == open_block["name"]:
+                    open_block["depth"] += 1
+            elif name in _HTML_HEADING_TAGS or (wraps and (name == "p" or _has_class_token(attrs, _HTML_LABEL_CLASS_TOKENS))):
+                open_block = {"name": name, "depth": 1, "range": _RawRange()}
+        if capture is not None and capture["name"] == name:
+            capture["depth"] += 1
         table = top()
         if table is None:
             return
@@ -725,20 +803,46 @@ def _read_tables(markup: str, skip_tags: frozenset[str], boundary_fn: Callable[[
             table.cell = cell
 
     def on_close(name: str) -> None:
-        if name in ("caption", "label"):
+        nonlocal open_block, pre_blocks
+        if capture is not None and capture["name"] == name:
             end_capture(name)
+            if is_html and wraps and wraps[-1].tag == name:
+                wraps[-1].depth -= 1
+                if wraps[-1].depth <= 0:
+                    wrap = wraps.pop()
+                    for tbl in wrap.tables:
+                        if tbl.label is None:
+                            tbl.label = wrap.label
+                        if tbl.caption is None:
+                            tbl.caption = wrap.caption
             return
+        if is_html and open_block is not None and open_block["name"] == name:
+            open_block["depth"] -= 1
+            if open_block["depth"] <= 0:
+                rng: _RawRange = open_block["range"]
+                if rng.start >= 0:
+                    pre_blocks.append(_PreBlock(name=open_block["name"], range=rng))
+                    if len(pre_blocks) > 2:
+                        pre_blocks.pop(0)
+                open_block = None
         if name in ("table", "table-wrap"):
             close_capture()
-        if name == "table-wrap":
-            if wraps:
-                wrap = wraps.pop()
-                for tbl in wrap.tables:
-                    if tbl.label is None:
-                        tbl.label = wrap.label
-                    if tbl.caption is None:
-                        tbl.caption = wrap.caption
-            return
+        if wraps and (name == "table-wrap" or (is_html and wraps[-1].tag == name)):
+            current = wraps[-1]
+            if current.tag == name:
+                current.depth -= 1
+                if current.depth <= 0:
+                    if is_html:
+                        close_capture()
+                    wrap = wraps.pop()
+                    for tbl in wrap.tables:
+                        if tbl.label is None:
+                            tbl.label = wrap.label
+                        if tbl.caption is None:
+                            tbl.caption = wrap.caption
+                    if is_html and not wraps:
+                        pre_blocks = []
+                return
         table = top()
         if table is None:
             return
@@ -751,15 +855,59 @@ def _read_tables(markup: str, skip_tags: frozenset[str], boundary_fn: Callable[[
         elif name == "table":
             close_row(table)
             open_tables.pop()
+            if not open_tables:
+                pre_blocks = []
 
     def on_text(start: int, end: int) -> None:
         if capture is not None:
             capture["range"].extend(start, end)
+        if open_block is not None:
+            open_block["range"].extend(start, end)
+        elif is_html and capture is None and not open_tables and pre_blocks:
+            pre_blocks[-1].trailing.append((start, end))
         for tbl in open_tables:
             if tbl.cell is not None:
                 tbl.cell.range.extend(start, end)
 
     raw = scan_raw(markup, skip_tags, boundary_fn, on_open=on_open, on_close=on_close, on_text=on_text)
+    if is_html and table_pre_blocks:
+        def _clean_span(start: int, end: int) -> str:
+            return re.sub(r"\s+", " ", raw[start:end]).strip()
+
+        def _clean_rng(rng: _RawRange) -> str:
+            return _clean_span(rng.start, rng.end)
+
+        for tbl in tables:
+            blocks = table_pre_blocks.get(tbl.index)
+            if not blocks:
+                continue
+            last = blocks[-1]
+            if any(_clean_span(s, e) != "" for s, e in last.trailing):
+                continue
+            last_text = _clean_rng(last.range)
+            last_head = _HTML_TABLE_HEAD_RE.match(last_text)
+            if last_head:
+                rest = re.sub(r"^[\s.:|)\-\u2013\u2014,;]+", "", last_head.group(2)).strip()
+                if rest == "":
+                    if tbl.label is None:
+                        tbl.label = last.range
+                elif tbl.caption is None and (last.name != "p" or len(last_text) <= 600):
+                    tbl.caption = last.range
+                continue
+            if len(blocks) >= 2:
+                prev = blocks[-2]
+                if any(_clean_span(s, e) != "" for s, e in prev.trailing):
+                    continue
+                prev_head = _HTML_TABLE_HEAD_RE.match(_clean_rng(prev.range))
+                if not prev_head:
+                    continue
+                prev_rest = re.sub(r"^[\s.:|)\-\u2013\u2014,;]+", "", prev_head.group(2)).strip()
+                if prev_rest != "":
+                    continue
+                if tbl.label is None:
+                    tbl.label = prev.range
+                if tbl.caption is None and 0 < len(last_text) <= 1500:
+                    tbl.caption = last.range
     return raw, tables
 
 
@@ -908,10 +1056,10 @@ def grid_of(
     is_html = copy_kind == "html"
     skip = HTML_SKIP if is_html else XML_SKIP
     bfn = html_boundary if is_html else xml_boundary
-    grid_norm = "html-table-grid@1" if is_html else "jats-table-grid@1"
+    grid_norm = "html-table-grid@2" if is_html else "jats-table-grid@1"
     text_norm = "html-text@1" if is_html else "europepmc-fulltext-xml@1"
 
-    raw, tables = _read_tables(markup, skip, bfn)
+    raw, tables = _read_tables(markup, skip, bfn, is_html=is_html)
     text, out = tidy_traced(raw)
     built: list[dict[str, Any]] = []
     for table in tables:
@@ -1144,19 +1292,62 @@ def parse_cell(printed: str, unit: str | None = None) -> tuple[str | None, str |
     return (val, sd)
 
 
+_DURATION_CELL_UNITS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^\d+\s*h\s+\d+\s*m$", re.I), "minute"),
+    (re.compile(r"^\d+:\d{2}:\d{2}$"), "second"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?ms$", re.I), "millisecond"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:sec(?:onds?)?|s)$", re.I), "second"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:minutes?|min)$", re.I), "minute"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:hours?|hrs?|h)$", re.I), "hour"),
+)
+
+_RESOURCE_SUFFIX_STRIP_RE = re.compile(
+    r"^(?:"
+    r"([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:MB|MiB|GB|GiB)"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s+days?"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:USD|\$)"
+    r"|\$\s*([+-]?\d[\d,\s.]*(?:\.\d+)?)"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:W|watts?)"
+    r")$"
+)
+_THROUGHPUT_SUFFIX_STRIP_RE = re.compile(
+    r"^([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:reads?|samples?|items?|seqs?|sequences?|cells?|tokens?|queries?|designs?|clusters?)\s*/\s*(?:s(?:ec(?:onds?)?)?|h(?:ours?|r)?|GPU-?hours?)$",
+    re.I,
+)
+
+
+def _read_plain_or_unit(printed: str) -> tuple[str | None, str | None] | None:
+    res = parse_cell(printed)
+    if res is not None:
+        return res
+    stripped = printed.strip()
+    if stripped.endswith("%"):
+        return parse_cell(printed, unit="percent")
+    s = re.sub(r"\s+", " ", stripped)
+    for pat, unit in _DURATION_CELL_UNITS:
+        if not pat.match(s):
+            continue
+        if unit == "second" and s.endswith("S") and not re.search(r"(?:secs?|seconds?)$", s, re.I):
+            return None
+        if unit == "hour" and s.endswith("H") and not re.search(r"(?:hrs?|hours?)$", s, re.I):
+            return None
+        return parse_cell(s, unit=unit)
+    m = _RESOURCE_SUFFIX_STRIP_RE.match(s)
+    tm = None if m else _THROUGHPUT_SUFFIX_STRIP_RE.match(s)
+    bare = next((g for g in m.groups() if g is not None), "").strip() if m else (tm.group(1).strip() if tm else "")
+    return parse_cell(bare) if bare else None
+
+
 def read_cell_value(printed: str) -> tuple[str, str | None] | None:
-    whole = parse_cell(printed)
-    if whole is None and printed.strip().endswith("%"):
-        whole = parse_cell(printed, unit="percent")
+    whole = _read_plain_or_unit(printed)
     if whole is not None:
         return None if whole[0] is None else whole
     normalized = re.sub(r"\s+", " ", printed).strip()
     m = HEAD_AND_TAIL_RE.match(normalized)
     if not m:
         return None
-    head = parse_cell(m.group(1).strip())
-    if head is None and m.group(1).strip().endswith("%"):
-        head = parse_cell(m.group(1).strip(), unit="percent")
+    head_str = m.group(1).strip()
+    head = _read_plain_or_unit(head_str)
     if head is None or head[0] is None:
         return None
     tail = (m.group(2) if m.group(2) is not None else m.group(3) or "").strip()
@@ -1354,7 +1545,10 @@ def lookup_metric_key(index: dict[str, list[str]], printed: str) -> tuple[str | 
     return None, 0
 
 
-_METRIC_UNIT_BRACKET_RE = re.compile(r"\[\s*%\s*\]")
+_METRIC_UNIT_BRACKET_RE = re.compile(
+    r"(?:\[\s*%\s*\]|[\(\[]\s*(?:(?:gpu|cpu|tpu|wall[-\s]?clock|core)[-\s]+)?(?:ms|msecs?|milliseconds?|s|secs?|seconds?|min|mins?|minutes?|h|hrs?|hours?|d|days?|mb|mib|megabytes?|gb|gib|gigabytes?|watts?|w|usd|\$|(?:reads?|samples?|items?|seqs?|sequences?|designs?|clusters?)\s*(?:/|per)\s*(?:s(?:ec(?:onds?)?)?|(?:gpu|tpu)?[-\s]*hours?|h|hr|j|joule)|per\s+(?:s|sec|second|hour|(?:gpu|tpu)[-\s]*hour)|%)\s*[\)\]]\s*[*\u2020\u2021]*)",
+    re.IGNORECASE,
+)
 _METRIC_GRANULARITY_SUFFIX_RE = re.compile(
     r",\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$",
     re.IGNORECASE,
@@ -1980,7 +2174,7 @@ def extract_markup_candidates(
                 "source_ids": [source_id],
                 "store": "local-cache",
                 "tool": grid["normaliser"],
-                "tool_version": "1",
+                "tool_version": grid["normaliser"].split("@")[1],
                 "visibility": "restricted",
             }
         )

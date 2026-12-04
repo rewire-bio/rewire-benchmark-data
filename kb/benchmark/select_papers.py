@@ -191,10 +191,10 @@ def classify_object(
         subtype = "jats_table_grid" if "jats-table-grid@1" in norm_set else "xml_no_grid"
         return ("jats_xml", subtype)
 
-    if "html" in mt or "html-text@1" in norm_set or "html-table-grid@1" in norm_set:
+    if "html" in mt or "html-text@1" in norm_set or "html-table-grid@2" in norm_set or "html-table-grid@1" in norm_set:
         if "zenodo.org/records/" in origin:
             return None
-        if "html-table-grid@1" in norm_set:
+        if "html-table-grid@2" in norm_set or "html-table-grid@1" in norm_set:
             return ("html", "html_table_grid")
         if size < 30000 and ("pmc.ncbi.nlm.nih.gov" in origin or "transit" in origin):
             return ("html_403", "html_interstitial")

@@ -90,10 +90,25 @@ interface RawTable {
 }
 
 interface Wrap {
+  tag: string;
+  depth: number;
   label: RawRange | null;
   caption: RawRange | null;
   tables: RawTable[];
 }
+
+interface PreBlock {
+  name: string;
+  range: RawRange;
+  trailing: RawRange[];
+}
+
+const WRAP_CLASS_TOKENS = new Set(["tw", "table-wrap", "table_wrap", "table-wrapper", "table_wrapper"]);
+const CAPTION_CLASS_TOKENS = new Set(["caption", "table-caption", "tbl-caption", "figcaption"]);
+const LABEL_CLASS_TOKENS = new Set(["obj_head", "table-label", "tbl-label"]);
+const HEADING_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+const TABLE_HEAD_RE =
+  /^\s*(?:(?:[Ss]upplementa(?:ry|l)|SUPPLEMENTA(?:RY|L)|[Ee]xtended\s+[Dd]ata|EXTENDED\s+DATA|[Aa]ppendix|APPENDIX)\s+)?(?:[Tt]ables?|TABLES?|[Tt]ab\.?|TAB\.?)\s*([A-Za-z]?[0-9]+[A-Za-z]?(?:\.[0-9]+)?)(?=$|\s*[.:|\)\-\u2013\u2014,;]|(?:\s+["'(\u2018\u201c]?[A-Z0-9]))([\s\S]*)$/;
 
 /** The value of one attribute, quoted or not. */
 function attribute(attributes: string, name: string): string | null {
@@ -101,6 +116,12 @@ function attribute(attributes: string, name: string): string | null {
   const match = pattern.exec(attributes);
   if (!match) return null;
   return match[2] ?? match[3] ?? match[4] ?? null;
+}
+
+function hasClassToken(attributes: string, tokens: Set<string>): boolean {
+  const cls = attribute(attributes, "class");
+  if (!cls) return false;
+  return cls.trim().split(/\s+/).some((tok) => tokens.has(tok.toLowerCase()));
 }
 
 /** A span attribute as a whole number of cells. Anything else is one cell
@@ -123,12 +144,16 @@ function span(attributes: string, name: string, problems: string[], where: strin
 
 /** Every table the markup writes, in document order, with each cell's range
  * in the untidied scan. */
-function readTables(markup: string, rules: ScanRules): { raw: string; tables: RawTable[] } {
+function readTables(markup: string, rules: ScanRules, isHtml = false): { raw: string; tables: RawTable[] } {
   const tables: RawTable[] = [];
   const open: RawTable[] = [];
   const wraps: Wrap[] = [];
   /** The label or caption being read, and what it belongs to. */
-  let capture: { range: RawRange; name: string; depth: number; assign: (range: RawRange) => void } | null = null;
+  let capture: { range: RawRange; name: string; field: "label" | "caption"; depth: number; assign: (range: RawRange) => void } | null =
+    null;
+  let openBlock: { name: string; depth: number; range: RawRange } | null = null;
+  let preBlocks: PreBlock[] = [];
+  const tablePreBlocks = new Map<RawTable, PreBlock[]>();
 
   const top = (): RawTable | null => (open.length ? open[open.length - 1] : null);
 
@@ -140,9 +165,9 @@ function readTables(markup: string, rules: ScanRules): { raw: string; tables: Ra
     table.row = null;
   };
 
-  const startCapture = (name: string): void => {
+  const startCapture = (tagName: string, field: "label" | "caption" = tagName === "label" ? "label" : "caption"): void => {
     if (capture) {
-      if (capture.name === name) capture.depth += 1;
+      if (capture.name === tagName) capture.depth += 1;
       return;
     }
     const table = top();
@@ -150,12 +175,11 @@ function readTables(markup: string, rules: ScanRules): { raw: string; tables: Ra
     if (!table && !wrap) return;
     const range = empty();
     const assign = (value: RawRange): void => {
-      const field = name === "label" ? "label" : "caption";
       if (table) {
         if (table[field] === null) table[field] = value;
       } else if (wrap && wrap[field] === null) wrap[field] = value;
     };
-    capture = { range, name, depth: 1, assign };
+    capture = { range, name: tagName, field, depth: 1, assign };
   };
 
   const endCapture = (name: string): void => {
@@ -179,11 +203,23 @@ function readTables(markup: string, rules: ScanRules): { raw: string; tables: Ra
   const events = {
     open: (name: string, attributes: string): void => {
       if (structure.has(name)) closeCapture();
-      if (name === "table-wrap") {
-        wraps.push({ label: null, caption: null, tables: [] });
-        return;
+      const topWrap = wraps.length ? wraps[wraps.length - 1] : null;
+      const opensWrap =
+        name === "table-wrap" ||
+        (isHtml && (name === "figure" || ((name === "section" || name === "div") && hasClassToken(attributes, WRAP_CLASS_TOKENS))));
+      if (opensWrap) {
+        openBlock = null;
+        if (!isHtml || name === "table-wrap" || !top()) {
+          wraps.push({ tag: name, depth: 1, label: null, caption: null, tables: [] });
+          return;
+        }
+      } else if (isHtml && topWrap && topWrap.tag === name) {
+        topWrap.depth += 1;
       }
+
       if (name === "table") {
+        openBlock = null;
+        const outerEmpty = open.length === 0;
         const table: RawTable = {
           index: tables.length,
           rows: [],
@@ -198,11 +234,33 @@ function readTables(markup: string, rules: ScanRules): { raw: string; tables: Ra
         tables.push(table);
         open.push(table);
         if (wraps.length) wraps[wraps.length - 1].tables.push(table);
+        if (isHtml && outerEmpty && preBlocks.length > 0) tablePreBlocks.set(table, preBlocks);
+        preBlocks = [];
         return;
       }
       if (name === "caption" || name === "label") {
         startCapture(name);
         return;
+      }
+      if (isHtml && name === "figcaption") {
+        openBlock = null;
+        startCapture(name, "caption");
+        return;
+      }
+      if (isHtml && wraps.length > 0 && !top() && !capture && (name === "div" || name === "p") && hasClassToken(attributes, CAPTION_CLASS_TOKENS)) {
+        openBlock = null;
+        startCapture(name, "caption");
+        return;
+      }
+      if (isHtml && !top() && !capture) {
+        if (openBlock) {
+          if (name === openBlock.name) openBlock.depth += 1;
+        } else if (HEADING_TAGS.has(name) || (wraps.length > 0 && (name === "p" || hasClassToken(attributes, LABEL_CLASS_TOKENS)))) {
+          openBlock = { name, depth: 1, range: empty() };
+        }
+      }
+      if (capture && capture.name === name) {
+        capture.depth += 1;
       }
       const table = top();
       if (!table) return;
@@ -243,19 +301,47 @@ function readTables(markup: string, rules: ScanRules): { raw: string; tables: Ra
       }
     },
     close: (name: string): void => {
-      if (name === "caption" || name === "label") {
+      if (capture && capture.name === name) {
         endCapture(name);
-        return;
-      }
-      if (name === "table" || name === "table-wrap") closeCapture();
-      if (name === "table-wrap") {
-        const wrap = wraps.pop();
-        if (!wrap) return;
-        for (const table of wrap.tables) {
-          if (table.label === null) table.label = wrap.label;
-          if (table.caption === null) table.caption = wrap.caption;
+        if (isHtml && wraps.length && wraps[wraps.length - 1].tag === name) {
+          wraps[wraps.length - 1].depth -= 1;
+          if (wraps[wraps.length - 1].depth <= 0) {
+            const wrap = wraps.pop()!;
+            for (const t of wrap.tables) {
+              if (t.label === null) t.label = wrap.label;
+              if (t.caption === null) t.caption = wrap.caption;
+            }
+          }
         }
         return;
+      }
+      if (isHtml && openBlock && openBlock.name === name) {
+        openBlock.depth -= 1;
+        if (openBlock.depth <= 0) {
+          if (openBlock.range.from >= 0) {
+            preBlocks.push({ name: openBlock.name, range: openBlock.range, trailing: [] });
+            if (preBlocks.length > 2) preBlocks.shift();
+          }
+          openBlock = null;
+        }
+      }
+      if (name === "table" || name === "table-wrap") closeCapture();
+      if (wraps.length && (name === "table-wrap" || (isHtml && wraps[wraps.length - 1].tag === name))) {
+        const current = wraps[wraps.length - 1];
+        if (current.tag === name) {
+          current.depth -= 1;
+          if (current.depth <= 0) {
+            if (isHtml) closeCapture();
+            const wrap = wraps.pop();
+            if (wrap)
+              for (const t of wrap.tables) {
+                if (t.label === null) t.label = wrap.label;
+                if (t.caption === null) t.caption = wrap.caption;
+              }
+            if (isHtml && wraps.length === 0) preBlocks = [];
+          }
+          return;
+        }
       }
       const table = top();
       if (!table) return;
@@ -265,10 +351,13 @@ function readTables(markup: string, rules: ScanRules): { raw: string; tables: Ra
       else if (name === "table") {
         closeRow(table);
         open.pop();
+        if (open.length === 0) preBlocks = [];
       }
     },
     text: (from: number, to: number): void => {
       if (capture) extend(capture.range, from, to);
+      if (openBlock) extend(openBlock.range, from, to);
+      else if (isHtml && !capture && open.length === 0 && preBlocks.length > 0) preBlocks[preBlocks.length - 1].trailing.push({ from, to });
       // A nested table's text is inside the outer cell as well, so every
       // open cell grows. The inner table keeps its own cell either way.
       for (const table of open) if (table.cell) extend(table.cell.range, from, to);
@@ -276,6 +365,36 @@ function readTables(markup: string, rules: ScanRules): { raw: string; tables: Ra
   };
 
   const raw = scanRaw(markup, rules, events);
+  if (isHtml && tablePreBlocks.size > 0) {
+    const clean = (r: RawRange): string => raw.slice(r.from, r.to).replace(/\s+/g, " ").trim();
+    for (const table of tables) {
+      const blocks = tablePreBlocks.get(table);
+      if (!blocks || blocks.length === 0) continue;
+      const last = blocks[blocks.length - 1];
+      if (last.trailing.some((r) => clean(r) !== "")) continue;
+      const lastText = clean(last.range);
+      const lastHead = TABLE_HEAD_RE.exec(lastText);
+      if (lastHead) {
+        const rest = lastHead[2].replace(/^[\s.:|\)\-\u2013\u2014,;]+/, "").trim();
+        if (rest === "") {
+          if (table.label === null) table.label = last.range;
+        } else if (table.caption === null && (last.name !== "p" || lastText.length <= 600)) {
+          table.caption = last.range;
+        }
+        continue;
+      }
+      if (blocks.length >= 2) {
+        const prev = blocks[blocks.length - 2];
+        if (prev.trailing.some((r) => clean(r) !== "")) continue;
+        const prevHead = TABLE_HEAD_RE.exec(clean(prev.range));
+        if (!prevHead) continue;
+        const prevRest = prevHead[2].replace(/^[\s.:|\)\-\u2013\u2014,;]+/, "").trim();
+        if (prevRest !== "") continue;
+        if (table.label === null) table.label = prev.range;
+        if (table.caption === null && lastText.length > 0 && lastText.length <= 1500 && !lastHead) table.caption = last.range;
+      }
+    }
+  }
   return { raw, tables };
 }
 
@@ -400,7 +519,7 @@ export function gridOf(
   textNormaliser: string,
   textLayerSha256: string,
 ): { grid: Grid; text: string } {
-  const { raw, tables } = readTables(markup, rules);
+  const { raw, tables } = readTables(markup, rules, normaliser.startsWith("html-"));
   const map = mapping(raw);
   const built: GridTable[] = [];
   for (const table of tables) {

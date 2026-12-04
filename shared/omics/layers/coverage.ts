@@ -112,7 +112,7 @@ export function coverageOf(
   // and is not an extraction substrate, so counting one here would let a
   // grid stand as a source's best layer and would put its characters into
   // the extraction surface twice.
-  for (const record of registry.filter((row) => !row.normaliser.endsWith("-table-grid@1"))) {
+  for (const record of registry.filter((row) => !/-table-grid@\d+$/.test(row.normaliser))) {
     const held = byObject.get(record.object_sha256);
     if (held) held.push(record);
     else byObject.set(record.object_sha256, [record]);
