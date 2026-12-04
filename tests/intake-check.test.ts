@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { intakeProblems, problemsByRecord, recordChecks, valueProblems, verifyResultSpan } from "../scripts/agents/intake-check";
+import { intakeProblems, problemsByRecord, recordChecks, RESOURCE_METRICS, valueProblems, verifyResultSpan } from "../scripts/agents/intake-check";
 import { main } from "../scripts/agents/intake.mjs";
 import { upsertRow } from "../scripts/archive/manifest";
 import { putObject } from "../scripts/archive/objects";
@@ -417,5 +417,44 @@ describe("problems by record", () => {
     expect(() =>
       execFileSync("npx", ["tsx", "scripts/agents/intake-check.ts", "--root", root, batchFile], { stdio: "pipe" }),
     ).toThrow();
+
+    // Promoted resource metrics may never carry unit 'unitless'.
+    const unitlessResource = validPromoted().map((r) => {
+      if (r.id !== promotedResult) return r;
+      return {
+        ...r,
+        attributes: { ...r.attributes, metric: "runtime", unit: "unitless", metric_direction: "lower" },
+      };
+    }) as Rec[];
+    expect(
+      intakeProblems(unitlessResource, [], new Map(), {}, { allowPromoted: true, root }).some((p) =>
+        p.includes("must not have unit 'unitless'"),
+      ),
+    ).toBe(true);
+  });
+
+  it("enforces store-wide that no resource-metric result carries unit 'unitless'", () => {
+    const files: string[] = [];
+    const collect = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) collect(full);
+        else if (entry.name.endsWith(".jsonl")) files.push(full);
+      }
+    };
+    collect("data/evidence/results");
+    collect("data/omics");
+    const violations: string[] = [];
+    for (const file of files) {
+      for (const line of readFileSync(file, "utf8").split("\n")) {
+        if (!line.includes('"unitless"') || !line.includes('"result"')) continue;
+        const rec = JSON.parse(line) as Partial<Rec>;
+        if (rec.kind !== "result") continue;
+        const metric = String(rec.attributes?.metric ?? "");
+        const unit = String(rec.attributes?.unit ?? "");
+        if (RESOURCE_METRICS.has(metric) && unit === "unitless") violations.push(`${file}:${rec.id}:${metric}`);
+      }
+    }
+    expect(violations).toEqual([]);
   });
 });

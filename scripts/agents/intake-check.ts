@@ -31,6 +31,7 @@ import { readRegistry } from "../../shared/omics/layers/registry";
 import type { LayerRecord } from "../../shared/omics/layers/types";
 import { layerOf, walk } from "../../shared/archive/layers/index";
 import type { ManifestRow } from "../../shared/archive/schema";
+import { RESOURCE_METRICS } from "../../shared/omics/extract/labels";
 import { relationAllows } from "../../shared/omics/relations";
 import { validateSnapshot } from "../../shared/omics/validation";
 import { readManifest } from "../archive/manifest";
@@ -309,6 +310,7 @@ export function verifyResultSpan(
 const INTAKE_ENTITY_KINDS = new Set(["model", "method", "benchmark", "dataset", "source"]);
 const PROMOTED_AUX_KINDS = new Set(["configuration", "protocol", "dataset_subset"]);
 const TASK_LINK_RELATIONS = new Set(["evaluates_task", "part_of", "parent"]);
+export { RESOURCE_METRICS };
 
 function promotedContext(records: Rec[]) {
   const validResults = new Set<string>();
@@ -358,6 +360,11 @@ export function intakeProblems(
       if (!INTAKE_ENTITY_KINDS.has(record.kind))
         problems.push(`${record.id}: kind ${record.kind} is not an entity the intake agent may add`);
     } else if (record.kind === "result") {
+      const metric = typeof record.attributes.metric === "string" ? record.attributes.metric : "";
+      const unit = typeof record.attributes.unit === "string" ? record.attributes.unit : "";
+      if (RESOURCE_METRICS.has(metric) && unit === "unitless") {
+        problems.push(`${record.id}: promoted result for resource metric ${metric} must not have unit 'unitless'`);
+      }
       if (!promoted!.validResults.has(record.id)) {
         problems.push(`${record.id}: promoted result requires status needs_review, candidate_id, a valid span, and source_ids`);
       } else {

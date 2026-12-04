@@ -29,7 +29,7 @@ import { blocksOf, fieldsOfLine, type SheetField } from "../spans/sheet";
 import type { Candidate } from "./candidate";
 import { buildCandidate } from "./build";
 import { decideCell, headingLevels, orientationOf, type Decider } from "./decide";
-import { resolveMetricHeading, tableMetricContext } from "./labels";
+import { namesResourceMetric, resolveMetricHeading, tableMetricContext } from "./labels";
 import type { LayerTally } from "./grid-pass";
 
 const valueOf = (field: { text: string } | undefined): string => (field === undefined ? "" : unescapeCell(field.text));
@@ -202,14 +202,18 @@ export function sheetCandidates(args: {
           empty += 1;
           continue;
         }
-        const read = readCellValue(printed);
+        const heading = headingText[column - 1] ?? "";
+        const read =
+          readCellValue(printed) ??
+          (namesResourceMetric(decider.metrics, [heading, rowLabel], metricContext)
+            ? readCellValue(printed, true)
+            : null);
         if (read === null) {
           notNumeric += 1;
           continue;
         }
         const { value, spread } = read;
 
-        const heading = headingText[column - 1] ?? "";
         const levels = heading === "" ? [] : headingLevels([heading]);
         const inRows = orientation === "systems_in_rows";
         const { fields: decided, undecided } = decideCell(decider, {

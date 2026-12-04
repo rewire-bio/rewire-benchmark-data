@@ -105,7 +105,7 @@ The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests 
 The `all` split entry in `kb/benchmark/baseline.json` (`40` papers) remains populated from the Round 4 CI run on commit `367ee5a2` (`4` workers, zero `cache_missing`) until post-merge `main` re-runs `--set all`:
 
 - Full set (`all`, 40 papers, Round 4): CI run `47225481674` (`workflow_dispatch`, scorecard hash `81fe794d327e2c313ae58e2343c5bc74985acfd07e894727e0939cf857c3c045`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58`, total wall time `819.36s`).
-- Development set (`dev`, 20 papers, current): populated from `--set dev` CI run `47278024275` on commit `338350f6` (`4` workers, zero `cache_missing`, scorecard hash `88cd79299d7d698ae834cff0df1a28bd35d6b27b796314e3e22ebb1c0055f8d8`, store hash `bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93`, total wall time `1076.42s`). Earlier Round 4 `dev` baseline (`47225487915` on `367ee5a2`) is kept below where Round 4 `all` comparisons are shown.
+- Development set (`dev`, 20 papers, current): populated from `--set dev` CI run `47315217525` on commit `32b1ee6b` (`4` workers, zero `cache_missing`, scorecard hash `d9d2d4c1ed1422b5ae121daa6e09e677913270d5c5a0d34733c345ca041ff138`, store hash `bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93`, total wall time `1382.76s`). Earlier Round 4 `dev` baseline (`47225487915` on `367ee5a2`) is kept below where Round 4 `all` comparisons are shown.
 
 ### Stage 1: Coverage (`all`, 40 papers)
 
@@ -239,9 +239,9 @@ Seeded faults smoke test (`4` clean `dev` papers eligible, `0` `test` papers eli
 
 In `all` (`47225481674`), the sum of single-pass `run1` paper wall seconds across 40 papers was `1209.99s` (mean `30.25s`, max `97.92s`), split across `promote: 499.02s`, `kb_index: 348.39s`, `ingest: 276.39s`, `ground: 78.46s`, `workspace_prep: 1.09s`, `qc: 0.14s`, plus `repeat_run2: 497.30s`.
 
-### Current Development Stage 3 Promoted Counts (`dev`, 20 papers, CI run `47278024275`)
+### Current Development Stage 3 Promoted Counts (`dev`, 20 papers, CI run `47315217525`)
 
-Overall `dev` Stage 3 totals: `promoted_results = 9,099`, `matched_and_promoted = 813` (of `2,092` matched cells; `1,279` dropped), `promoted_unmatched = 8,286`; `dataset_linked_to_existing = 1/813` (`0.1%`); field agreement `reported_name = 812/813` (`99.9%`), `metric = 807/813` (`99.3%`), `direction = 813/813` (`100.0%`), `unit = 813/813` (`100.0%`). By cohort: development papers (`2ome-lm-2025`, `clape-smb-2024`) `promoted_results = 170`, `matched = 104`, `matched_and_promoted = 104`, `promoted_unmatched = 66`; other papers `promoted_results = 8,929`, `matched = 1,988`, `matched_and_promoted = 709`, `promoted_unmatched = 8,220`.
+Overall `dev` Stage 3 totals: `promoted_results = 9,062`, `matched_and_promoted = 834` (of `2,114` matched cells; `1,280` dropped), `promoted_unmatched = 8,228`; `dataset_linked_to_existing = 0/834` (`0.0%`); field agreement `reported_name = 834/834` (`100.0%`), `metric = 828/834` (`99.3%`), `direction = 834/834` (`100.0%`), `unit = 812/834` (`97.4%`). By cohort: development papers (`2ome-lm-2025`, `clape-smb-2024`) `promoted_results = 158`, `matched = 126`, `matched_and_promoted = 125`, `promoted_unmatched = 33`, `dropped = 1`; other papers `promoted_results = 8,904`, `matched = 1,988`, `matched_and_promoted = 709`, `promoted_unmatched = 8,195`, `dropped = 1,279`.
 
 | Paper (`dev`) | Split | Matched | Promoted | Promoted & matched | Promoted unmatched | Dropped |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -249,20 +249,19 @@ Overall `dev` Stage 3 totals: `promoted_results = 9,099`, `matched_and_promoted 
 | `gfm-guides-20261014-kedzierska2025-source-additional-file-1` | dev | 776 | 464 | 464 | 0 | 312 |
 | `2ome-lm-2025` | dev | 84 | 117 | 84 | 33 | 0 |
 | `rna-pathogen-20261009-source-devries2021-supp` | dev | 297 | 65 | 65 | 0 | 232 |
-| `clape-smb-2024` | dev | 20 | 53 | 20 | 33 | 0 |
-| `lit-cells-networks-20261011-perturbench-v4-source-wu2025` | dev | 0 | 31 | 0 | 31 | 0 |
+| `clape-smb-2024` | dev | 42 | 41 | 41 | 0 | 1 |
 | `dna-pathogen-20261012-metagenn-source` | dev | 12 | 12 | 12 | 0 | 0 |
+| `model-coverage-rhofold-2024-fig2-source` | dev | 56 | 6 | 0 | 6 | 56 |
 | `lit-interactions-20261011-ppiemb-source-bbag313` | dev | 244 | 0 | 0 | 0 | 244 |
 | `source-alphagenome-nature2026-tables` | dev | 130 | 0 | 0 | 0 | 130 |
-| `model-coverage-rhofold-2024-fig2-source` | dev | 56 | 0 | 0 | 0 | 56 |
-| Remaining 10 `dev` papers with 0 matched and 0 promoted | dev | 0 | 0 | 0 | 0 | 0 |
+| Remaining 11 `dev` papers with 0 matched and 0 promoted | dev | 0 | 0 | 0 | 0 | 0 |
 
 ## Adjudication Samples
 
-The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47278024275`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
+The committed samples under `kb/benchmark/adjudication/` are exported strictly from `dev` (`47315217525`) with `table_text` stripped on all non-open-access sources (`0` test-split rows, `0` restricted-text leaks):
 
-- `kb/benchmark/adjudication/precision_cells.jsonl` (`80` `dev` cells across `11` papers: `60` unmatched `promoted_output` rows stratified by paper and table across the `4` papers with unmatched promoted cells, plus `20` `unmatched_raw_candidate` rows; `42` open-access rows retain `table_text`, `38` restricted/ND rows strip it).
-- `kb/benchmark/adjudication/attachment_disagreements.jsonl` (`7` disagreements across `dev` promoted matched cells: `1` `reported_name` mismatch in `clape-smb-2024` Table 5 and `6` `metric` mismatches in `dna-pathogen-20261012-metagenn-source` Table 1; `0` swaps in `2ome-lm-2025`).
+- `kb/benchmark/adjudication/precision_cells.jsonl` (`80` `dev` cells across `11` papers: `60` unmatched `promoted_output` rows stratified by paper and table across the `3` papers with unmatched promoted cells, plus `20` `unmatched_raw_candidate` rows; `66` open-access rows retain `table_text`, `14` restricted/ND rows strip it).
+- `kb/benchmark/adjudication/attachment_disagreements.jsonl` (`28` disagreements across `dev` promoted matched cells: `22` `unit` mismatches in `clape-smb-2024` Tables 2 to 4 where Precision and Recall emit `fraction` against store `unitless`, and `6` `metric` mismatches in `dna-pathogen-20261012-metagenn-source` Table 1; `0` swaps in `2ome-lm-2025`).
 - `kb/benchmark/adjudication/grounding_wrong_parents.jsonl` (`39` wrong-parent predictions from `decide_configuration` on `pre554_configurations`, broken down into `32` `uses_model_target`, `5` `variant_or_family_related`, and `2` `wrong`).
 - `kb/benchmark/adjudication/qc_false_alarms.jsonl` (`7` info-level `use-case-pitfall-checklist` flags on unmodified clean `dev` papers; `0` high or medium flags).
 
