@@ -459,6 +459,52 @@ def _index_promote_report(
     return drop_reason_by_cid, shape_reason_by_tidx, promoted_cid_by_resid
 
 
+def _match_promoted_result_for_candidate(
+    cand: dict[str, Any],
+    *,
+    c_loc: str,
+    c_pv: str,
+    prom_results_by_cid: dict[str, dict[str, Any]],
+    prom_results_by_key: dict[tuple[str, str], list[dict[str, Any]]],
+    scored_records: list[dict[str, Any]],
+    used_prom_ids: set[str],
+    drop_reason_by_cid: dict[str, str],
+    shape_reason_by_tidx: dict[int, str],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Match a Stage 2 candidate to its promoted result, without letting dropped cells steal another table's output."""
+    cid_val = str(cand.get("candidate_id") or "")
+    explicitly_dropped = bool(cid_val and cid_val in drop_reason_by_cid)
+    prom_match = prom_results_by_cid.get(cid_val)
+    if prom_match is not None and prom_match["id"] in used_prom_ids:
+        prom_match = None
+    # Dropped candidates (e.g. a refused INDEL section sharing a leaf source_locator with SNVs)
+    # must stay dropped rather than falling back onto another table's promoted result.
+    if prom_match is None and not explicitly_dropped:
+        for pr in prom_results_by_key.get((c_loc, c_pv), []):
+            if pr["id"] not in used_prom_ids:
+                prom_match = pr
+                break
+    if prom_match is None and not explicitly_dropped:
+        for pr in scored_records:
+            if pr.get("kind") != "result" or pr["id"] in used_prom_ids:
+                continue
+            pattrs = pr.get("attributes") or {}
+            if pattrs.get("source_locator") == c_loc:
+                prom_match = pr
+                break
+    if prom_match is not None:
+        return prom_match, None
+    raw_reason = drop_reason_by_cid.get(cid_val)
+    if not raw_reason:
+        anc = cand.get("anchor") or {}
+        tidx = anc.get("index") if anc.get("index") is not None else anc.get("table_index")
+        if tidx is not None and int(tidx) in shape_reason_by_tidx:
+            raw_reason = shape_reason_by_tidx[int(tidx)]
+        else:
+            raw_reason = "not_in_promoted_output"
+    return None, raw_reason
+
+
 _METRIC_LABELS_CACHE: dict[str, list[str]] | None = None
 
 
@@ -2071,32 +2117,20 @@ def _evaluate_single_paper(
         matched_cells_count += 1
         c_loc = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
         c_pv = _norm_printed(str(cand.get("printed_value") or ""))
-        cid_val = str(cand.get("candidate_id") or "")
-        prom_match = prom_results_by_cid.get(cid_val)
-        if prom_match is not None and prom_match["id"] in used_prom_ids:
-            prom_match = None
-        if prom_match is None:
-            for pr in prom_results_by_key.get((c_loc, c_pv), []):
-                if pr["id"] not in used_prom_ids:
-                    prom_match = pr
-                    break
-        if prom_match is None:
-            for pr in scored_records:
-                if pr.get("kind") != "result" or pr["id"] in used_prom_ids:
-                    continue
-                pattrs = pr.get("attributes") or {}
-                if pattrs.get("source_locator") == c_loc:
-                    prom_match = pr
-                    break
+        prom_match, raw_reason = _match_promoted_result_for_candidate(
+            cand,
+            c_loc=c_loc,
+            c_pv=c_pv,
+            prom_results_by_cid=prom_results_by_cid,
+            prom_results_by_key=prom_results_by_key,
+            scored_records=scored_records,
+            used_prom_ids=used_prom_ids,
+            drop_reason_by_cid=drop_reason_by_cid,
+            shape_reason_by_tidx=shape_reason_by_tidx,
+        )
         if prom_match is None:
             dropped_in_promote += 1
-            raw_reason = drop_reason_by_cid.get(cid_val)
-            if not raw_reason:
-                tidx = (cand.get("anchor") or {}).get("table_index")
-                if tidx is not None and int(tidx) in shape_reason_by_tidx:
-                    raw_reason = shape_reason_by_tidx[int(tidx)]
-                else:
-                    raw_reason = "not_in_promoted_output"
+            assert raw_reason is not None
             drop_reasons_exact_paper[raw_reason] += 1
             drop_reasons_paper[_drop_reason_bucket(raw_reason)] += 1
             continue
