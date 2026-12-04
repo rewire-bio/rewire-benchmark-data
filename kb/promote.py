@@ -904,6 +904,7 @@ _CAPTION_BRACKET_RE = re.compile(r"\(([^()]{1,24})\)|\[([^\[\]]{1,24})\]")
 _CAPTION_IN_PERCENT_RE = re.compile(r"\bin\s+(?:percent\b|%(?![A-Za-z]))", re.IGNORECASE)
 _CAPTION_PERCENT_INNER_RE = re.compile(r"^(?:in\s+)?(?:%|percent|pct|percentage)$", re.IGNORECASE)
 _HEADER_PERCENT_RE = re.compile(r"^\s*%\s+[^\W\d_]|[\(\[]\s*%\s*[\)\]]|\bin\s*%(?![A-Za-z])|%\s*[\)\]]")
+_EXPLICIT_HEADER_PERCENT_RE = re.compile(r"[\(\[]\s*%\s*[\)\]]|\bin\s*%(?![A-Za-z])|%\s*[\)\]]")
 
 
 def _caption_unit_markers(caption: str, unit_labels: dict[str, list[str]]) -> list[tuple[int, int, str]]:
@@ -1066,6 +1067,13 @@ def _unit_for_cell(
         else:
             ml = metric_labels if metric_labels is not None else _load_metric_vocab()[0]
             if is_caption_metric:
+                has_explicit_pct = any(
+                    _EXPLICIT_HEADER_PERCENT_RE.search(h)
+                    or any(u == "percent" for _, _, u in _caption_unit_markers(h, unit_labels))
+                    for h in header_levels
+                )
+                if has_explicit_pct:
+                    cand_unit = "percent"
                 treat_as_header = False
             elif is_metric_header:
                 treat_as_header = True
@@ -1831,28 +1839,57 @@ def _cand_col_0(c: dict[str, Any]) -> int | None:
     return col
 
 
-def _column_system_label(levels: list[str] | tuple[str, ...]) -> str:
-    """Return the system name for a column header path, joining any non-axis group header before the leaf."""
+def _repeated_leaf_keys(paths: list[list[str]] | list[tuple[str, ...]]) -> frozenset[str]:
+    """Return normalised leaf names appearing under at least two distinct non-axis parent groups."""
+    groups_by_leaf: dict[str, set[tuple[str, ...]]] = collections.defaultdict(set)
+    for levels in paths:
+        leaf = _strip_footnote_marks(levels[0].strip()) if levels and levels[0] else ""
+        if not leaf:
+            continue
+        groups = tuple(
+            _normalise_key(_strip_footnote_marks(p.strip()))
+            for p in reversed(levels[1:])
+            if p and p.strip() and not _header_has_system_axis_word(p.strip())
+        )
+        if groups:
+            groups_by_leaf[_normalise_key(leaf)].add(groups)
+    return frozenset(k for k, grp_set in groups_by_leaf.items() if len(grp_set) >= 2)
+
+
+def _column_system_and_cond(
+    levels: list[str] | tuple[str, ...],
+    known_systems_norm: frozenset[str] = frozenset(),
+    repeated_leaf_keys: frozenset[str] = frozenset(),
+) -> tuple[str, str]:
+    """Resolve (system_label, header_condition) for a column header path.
+
+    Keeps condition group headers out of the system name whenever the leaf names a known
+    system or repeats across distinct non-system parent groups in the same table (unless
+    the joined label or parent group itself names a known system variant).
+    """
     leaf = _strip_footnote_marks(levels[0].strip()) if levels and levels[0] else ""
     if not leaf:
-        return ""
+        return "", ""
     groups = [
         _strip_footnote_marks(p.strip())
         for p in reversed(levels[1:])
         if p and p.strip() and not _header_has_system_axis_word(p.strip())
     ]
-    return " ".join([*groups, leaf]) if groups else leaf
+    if not groups:
+        return leaf, ""
+    joined = " ".join([*groups, leaf])
+    leaf_key = _normalise_key(leaf)
+    leaf_known = leaf_key in known_systems_norm
+    joined_known = _normalise_key(joined) in known_systems_norm
+    group_known = any(_normalise_key(g) in known_systems_norm for g in groups)
+    if joined_known or (not leaf_known and (group_known or leaf_key not in repeated_leaf_keys)):
+        return joined, ""
+    return leaf, " / ".join(groups)
 
 
-def _caption_section_label(caption: str) -> str:
-    """Extract an exclusive SNVs or INDELs variant-section marker from a caption when only one is named."""
-    has_snv = bool(re.search(r"\bSNVs?\b", caption or "", re.IGNORECASE))
-    has_indel = bool(re.search(r"\bINDELs?\b", caption or "", re.IGNORECASE))
-    if has_snv and not has_indel:
-        return "SNVs"
-    if has_indel and not has_snv:
-        return "INDELs"
-    return ""
+def _column_system_label(levels: list[str] | tuple[str, ...]) -> str:
+    """Return the system name for a column header path, joining non-axis groups before the leaf."""
+    return _column_system_and_cond(levels)[0]
 
 
 def _caption_metric_header_problem(
@@ -1871,6 +1908,9 @@ def _caption_metric_header_problem(
         return "stub headers and leading data column headers are blank (shifted header row)"
     if stub_info.get("partial_stub_blank_with_trailing_blank_data"):
         return "header row has a missing stub heading alongside blank data columns (shifted header row)"
+    blank_data_cols = sum(1 for p in data_col_paths if not any(str(x).strip() for x in p))
+    if blank_data_cols > 0:
+        return f"{blank_data_cols} value column(s) have blank headers"
     stub_sys_hits = _labels_that_are_systems(
         [h for h in stub_headers if h.strip()],
         known_or_generic_norm,
@@ -2016,27 +2056,76 @@ def _table_stub_info(
         origin_by_row: dict[int, list[dict[str, Any]]] = {}
         for gc in grid_table["cells"]:
             origin_by_row.setdefault(int(gc["row"]), []).append(gc)
+        misaligned_rows = kb_extract._misaligned_body_rows(grid_table, h_rows, cell_by_rc, raw_headers)
+        candidate_banners: dict[int, str] = {}
+        for r in range(body_start, int(grid_table["rows"])):
+            orig = origin_by_row.get(r, [])
+            if not orig or r in cand_rows_set or r in misaligned_rows:
+                continue
+            if any(kb_extract.read_cell_value(c.get("text") or "") is not None for c in orig):
+                continue
+            max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
+            banner_txt = ""
+            if len(orig) == 1 and max_cs >= ncols:
+                banner_txt = re.sub(r"\s+", " ", (orig[0].get("text") or "")).strip()
+            elif ncols >= 2 and len(orig) == ncols:
+                c0_txt = re.sub(r"\s+", " ", ((cell_by_rc.get((r, 0)) or {}).get("text") or "")).strip()
+                if (
+                    c0_txt
+                    and not re.search(r"\d", c0_txt)
+                    and all(not ((cell_by_rc.get((r, c)) or {}).get("text") or "").strip() for c in range(1, ncols))
+                ):
+                    banner_txt = c0_txt
+            if (
+                banner_txt
+                and len(banner_txt) <= 60
+                and len(banner_txt.split()) <= 6
+                and not banner_txt.endswith(".")
+                and banner_txt[0] not in "*\u2020\u2021\u00a7\u00b6#"
+                and not _is_non_result_row(banner_txt)
+                and not re.match(r"^(?:note|footnote|source|legend)[:.]", banner_txt, re.I)
+            ):
+                candidate_banners[r] = banner_txt
+
+        banner_data_counts: dict[int, int] = {br: 0 for br in candidate_banners}
+        cur_br: int | None = None
+        for r in range(body_start, int(grid_table["rows"])):
+            if r in candidate_banners:
+                cur_br = r
+            elif cur_br is not None and r in cand_rows_set:
+                banner_data_counts[cur_br] += 1
+        valid_banners = {
+            br: txt
+            for br, txt in candidate_banners.items()
+            if banner_data_counts.get(br, 0) > 0
+        }
+        if len(valid_banners) < 2:
+            valid_banners = {}
+
         carry = [""] * len(stub_cols)
         cur_section = ""
         for r in range(body_start, int(grid_table["rows"])):
             orig = origin_by_row.get(r, [])
             max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
-            banner_txt = re.sub(r"\s+", " ", (orig[0].get("text") or "")).strip() if len(orig) == 1 else ""
-            if (
-                len(orig) == 1
-                and r not in cand_rows_set
-                and (max_cs >= ncols or not any(kb_extract.read_cell_value(c.get("text") or "") is not None for c in orig))
-                and banner_txt
-                and not _is_non_result_row(banner_txt)
-                and not re.match(r"^(?:note|footnote|source|legend)[:.]", banner_txt, re.I)
-            ):
-                cur_section = banner_txt
+            if r in valid_banners:
+                cur_section = valid_banners[r]
+                carry = [""] * len(stub_cols)
+                continue
+            if r in misaligned_rows or (len(orig) == 1 and max_cs >= ncols and r not in cand_rows_set):
+                carry = [""] * len(stub_cols)
+                cur_section = ""
+                continue
+            if len(orig) == 1 and r not in cand_rows_set and max_cs < ncols:
+                carry = [""] * len(stub_cols)
+                cur_section = ""
                 continue
             fvals: list[str] = []
             for i_sc, sc in enumerate(stub_cols):
                 raw_txt = re.sub(r"\s+", " ", ((cell_by_rc.get((r, sc)) or {}).get("text") or "")).strip()
                 if raw_txt:
                     carry[i_sc] = raw_txt
+                    for j in range(i_sc + 1, len(stub_cols)):
+                        carry[j] = ""
                 fvals.append(carry[i_sc])
             filled_row_stubs[r] = fvals
             if cur_section:
@@ -2060,12 +2149,18 @@ def _table_stub_info(
     # Fallback when cached grid XML/HTML is unavailable (synthetic ingest dirs).
     col_paths_fb: list[list[str]] = []
     seen_col_keys: set[tuple[str, ...]] = set()
+    data_col_paths_fb: list[list[str]] = []
+    seen_data_col_indices: set[int] = set()
     col_leafs_fb: list[str] = []
     seen_leafs: set[str] = set()
     row_stubs_fb: dict[int, list[str]] = {}
     filled_stubs_fb: dict[int, list[str]] = {}
     for c in rows:
         lvls = kb_extract.heading_levels(c.get("column_header") or [])
+        c_idx0 = _cand_col_0(c)
+        if c_idx0 is not None and c_idx0 != 0 and c_idx0 not in seen_data_col_indices:
+            seen_data_col_indices.add(c_idx0)
+            data_col_paths_fb.append(lvls)
         if lvls:
             tk = tuple(lvls)
             if tk not in seen_col_keys:
@@ -2087,6 +2182,7 @@ def _table_stub_info(
         "stub_cols": [0],
         "stub_headers": [],
         "col_paths": col_paths_fb,
+        "data_col_paths": data_col_paths_fb if data_col_paths_fb else col_paths_fb,
         "col_leafs": col_leafs_fb,
         "row_stubs": row_stubs_fb,
         "filled_row_stubs": filled_stubs_fb,
@@ -2542,7 +2638,8 @@ def _classify_table_shape(
             candidate_data_paths = [
                 p for p in data_col_paths if not (p and p[0].strip() and _is_non_result_col(p[0]))
             ]
-            col_sys_labels = [_column_system_label(p) for p in candidate_data_paths]
+            rep_leaf_keys = _repeated_leaf_keys(candidate_data_paths)
+            col_sys_labels = [_column_system_and_cond(p, known_systems_norm, rep_leaf_keys)[0] for p in candidate_data_paths]
             non_blank_sys_labels = [lbl for lbl in col_sys_labels if lbl and not _is_non_result_row(lbl)]
             col_sys_hits = _labels_that_are_systems(non_blank_sys_labels, known_systems_norm, prenormalised=True)
             header_bad_reason = _caption_metric_header_problem(
@@ -2551,7 +2648,10 @@ def _classify_table_shape(
                 data_col_paths=candidate_data_paths,
                 known_or_generic_norm=known_systems_norm | generic_keys,
             )
-            if len(candidate_data_paths) >= 2 and len(col_sys_hits) >= max(2, (len(candidate_data_paths) + 1) // 2):
+            has_blank_data_col = any(not any(str(x).strip() for x in p) for p in candidate_data_paths)
+            if (
+                len(candidate_data_paths) >= 2 and len(col_sys_hits) >= max(2, (len(candidate_data_paths) + 1) // 2)
+            ) or (has_blank_data_col and len(col_sys_hits) >= 2):
                 if header_bad_reason:
                     return {
                         "shape": "refused",
@@ -2601,6 +2701,7 @@ def _classify_table_shape(
                     "sys_stub_pos": None,
                     "row_stubs": filled_stubs,
                     "row_sections": stub_info.get("row_sections") or {},
+                    "repeated_leaf_keys": rep_leaf_keys,
                     "matched_caption_systems": [],
                 }
 
@@ -3123,10 +3224,11 @@ def promote(
                         paper_system_labels.append(lbl)
             elif shape1 == "systems_in_columns":
                 cap_met1 = s_info.get("caption_metric")
+                rep1 = s_info.get("repeated_leaf_keys") or frozenset()
                 for r in rows:
                     levels = kb_extract.heading_levels(r.get("column_header") or [])
                     lbl = (
-                        _column_system_label(levels)
+                        _column_system_and_cond(levels, known_store_systems, rep1)[0]
                         if cap_met1 is not None
                         else (_strip_footnote_marks(levels[0].strip()) if levels else "")
                     )
@@ -3155,6 +3257,74 @@ def promote(
                     known_systems_norm=all_known_systems_norm,
                 )
             table_shapes[tkey] = s_info
+
+        # Refuse unsectioned tables within the same source that share identical label and caption
+        # with overlapping columns and unsectioned rows (for example split section halves whose
+        # distinguishing section banners were omitted). Vertical and horizontal continuations remain intact.
+        by_src_title: dict[tuple[str, str, str], list[tuple[str, str, int, str, str]]] = collections.defaultdict(list)
+        for tkey in table_groups:
+            sid, _, _, lbl_t, cap_t = tkey
+            if lbl_t.strip() or cap_t.strip():
+                by_src_title[(sid, lbl_t.strip(), cap_t.strip())].append(tkey)
+        for (_sid, lbl_t, _cap_t), tkeys_same in by_src_title.items():
+            if len(tkeys_same) < 2:
+                continue
+            unsec_rowsets: dict[tuple[str, str, int, str, str], set[tuple[str, ...]]] = {}
+            colsets: dict[tuple[str, str, int, str, str], set[tuple[str, ...]]] = {}
+            for tk in tkeys_same:
+                sh = table_shapes[tk]
+                rs = (
+                    sh.get("row_stubs")
+                    or pass1_stubs[tk].get("filled_row_stubs")
+                    or pass1_stubs[tk].get("row_stubs")
+                    or {}
+                )
+                rsec = sh.get("row_sections") or pass1_stubs[tk].get("row_sections") or {}
+                rset: set[tuple[str, ...]] = set()
+                cset: set[tuple[str, ...]] = set()
+                for cand in table_groups[tk]:
+                    lvls = kb_extract.heading_levels(cand.get("column_header") or [])
+                    if lvls:
+                        cset.add(tuple(_normalise_key(p) for p in lvls if p and p.strip()))
+                    ri = _cand_row_0(cand)
+                    svals = rs.get(ri, [cand.get("row_label", "")]) if ri is not None else [cand.get("row_label", "")]
+                    sec = (rsec.get(ri) or "").strip() if ri is not None else ""
+                    if not sec:
+                        row_tup = tuple(
+                            _normalise_key(v)
+                            for v in svals
+                            if v and v.strip() and v.strip() not in ("-", "–", "—", "n/a", "N/A", "na", "NA")
+                        )
+                        if row_tup:
+                            rset.add(row_tup)
+                unsec_rowsets[tk] = rset
+                colsets[tk] = cset
+            colliding: set[tuple[str, str, int, str, str]] = set()
+            for i_a in range(len(tkeys_same)):
+                for i_b in range(i_a + 1, len(tkeys_same)):
+                    tk_a, tk_b = tkeys_same[i_a], tkeys_same[i_b]
+                    if table_shapes[tk_a]["shape"] == "refused" and table_shapes[tk_b]["shape"] == "refused":
+                        continue
+                    row_ov = unsec_rowsets[tk_a] & unsec_rowsets[tk_b]
+                    col_ov = colsets[tk_a] & colsets[tk_b]
+                    has_row_ov = len(row_ov) >= 2 or (
+                        len(row_ov) == 1 and unsec_rowsets[tk_a] == unsec_rowsets[tk_b]
+                    )
+                    has_col_ov = len(col_ov) >= 2 or (
+                        len(col_ov) == 1 and colsets[tk_a] == colsets[tk_b]
+                    )
+                    if has_row_ov and has_col_ov:
+                        colliding.add(tk_a)
+                        colliding.add(tk_b)
+            title_lbl = lbl_t or _cap_t
+            for tk in colliding:
+                if table_shapes[tk]["shape"] == "refused":
+                    continue
+                table_shapes[tk] = {
+                    **table_shapes[tk],
+                    "shape": "refused",
+                    "reason": f"ambiguous_duplicate_table_without_section: multiple tables in {title_lbl!r} share label, caption, and row keys without a distinguishing section banner",
+                }
 
         records_by_id: dict[str, dict[str, Any]] = {}
         used_configs: dict[str, dict[str, Any]] = {}
@@ -3208,7 +3378,7 @@ def promote(
             sys_stub_pos = shape_info.get("sys_stub_pos")
             row_stubs = shape_info.get("row_stubs") or {}
             row_sections = shape_info.get("row_sections") or {}
-            cap_section = _caption_section_label(caption) if (shape == "systems_in_columns" and caption_metric is not None) else ""
+            repeated_leaf_keys = shape_info.get("repeated_leaf_keys") or frozenset()
 
             if shape == "refused":
                 totals["tables_refused"] += 1
@@ -3434,7 +3604,9 @@ def promote(
 
                 elif shape == "systems_in_columns":
                     if caption_metric is not None:
-                        sys_lbl = _column_system_label(levels)
+                        sys_lbl, hdr_cond = _column_system_and_cond(
+                            levels, all_known_systems_norm, repeated_leaf_keys
+                        )
                         if not sys_lbl:
                             exclude("missing_system_label")
                             continue
@@ -3449,8 +3621,6 @@ def promote(
                         row_sec = (row_sections.get(r_idx) or "").strip() if r_idx is not None else ""
                         if row_sec:
                             sec_parts.append(row_sec)
-                        elif cap_section:
-                            sec_parts.append(cap_section)
                         for i_sv, sv in enumerate(stub_vals):
                             clean_val = sv.strip()
                             if not clean_val:
@@ -3461,7 +3631,7 @@ def promote(
                         matched_metric = caption_metric
                         matched_metric_heading = caption_metric
                         uses_caption_metric = True
-                        cond_key = sec_cond
+                        cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
                     else:
                         sys_lbl = leaf
                         if not sys_lbl:
@@ -3567,8 +3737,13 @@ def promote(
                 unit_obj = c.get("unit") or {}
                 dec_unit = unit_obj.get("decided")
                 hdr_probe_levels = levels if shape in ("systems_in_rows", "conditions_in_rows", "systems_in_rows_and_columns") else ([rl, *levels] if rl else levels)
-                if uses_caption_metric and dec_unit == "percent" and unit_obj.get("read_from") != "printed_value":
-                    # Condition headers on a caption-metric table (for example "% tumour") are not the metric's unit.
+                has_explicit_hdr_pct = any(
+                    _EXPLICIT_HEADER_PERCENT_RE.search(h)
+                    or any(u == "percent" for _, _, u in _caption_unit_markers(h, unit_labels))
+                    for h in hdr_probe_levels
+                )
+                if uses_caption_metric and dec_unit == "percent" and unit_obj.get("read_from") != "printed_value" and not has_explicit_hdr_pct:
+                    # Unbracketed condition headers on a caption-metric table (for example "% tumour") are not the metric's unit.
                     dec_unit = None
                 if (
                     uses_caption_metric

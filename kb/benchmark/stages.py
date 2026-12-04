@@ -247,6 +247,32 @@ def _cand_container_path(cand: dict[str, Any], container_by_layer_sha: dict[str,
     return ""
 
 
+def _table_sets_compatible(
+    s_tabs: set[str],
+    s_sheets: set[str],
+    c_tabs: set[str],
+    c_sheets: set[str],
+    *,
+    paper_single_sheet1: bool = False,
+) -> bool:
+    if not s_tabs and not s_sheets:
+        return False
+    # Disallow matching different zip/container tables merely because both default to 'Sheet1'.
+    if (s_sheets & c_sheets) - {"sheet1"}:
+        return True
+    if "sheet1" in (s_sheets & c_sheets):
+        if s_tabs and c_tabs:
+            return bool(s_tabs & c_tabs)
+        if not s_tabs and not c_tabs:
+            return True
+        return False
+    if s_tabs and c_tabs and (s_tabs & c_tabs):
+        return True
+    if paper_single_sheet1 and not c_tabs and c_sheets == {"sheet1"} and ("1" in s_tabs or "s1" in s_tabs):
+        return True
+    return False
+
+
 def _tables_match(
     store_loc: str,
     store_table: str,
@@ -263,23 +289,7 @@ def _tables_match(
     c_container = _cand_container_path(cand, container_by_layer_sha)
     c_title = f"{anchor.get('label') or ''} {anchor.get('caption') or ''} {c_container}"
     c_tabs, c_sheets = _table_tokens_from_locator(c_loc, c_title)
-
-    # Disallow matching different zip/container tables merely because both default to 'Sheet1'.
-    non_generic_shared_sheets = (s_sheets & c_sheets) - {"sheet1"}
-    if non_generic_shared_sheets:
-        return True
-    if "sheet1" in (s_sheets & c_sheets):
-        if s_tabs and c_tabs:
-            if s_tabs & c_tabs:
-                return True
-            return False
-        if not s_tabs and not c_tabs:
-            return True
-    if s_tabs and c_tabs and (s_tabs & c_tabs):
-        return True
-    if paper_single_sheet1 and not c_tabs and c_sheets == {"sheet1"} and ("1" in s_tabs or "s1" in s_tabs):
-        return True
-    return False
+    return _table_sets_compatible(s_tabs, s_sheets, c_tabs, c_sheets, paper_single_sheet1=paper_single_sheet1)
 
 
 def _norm_pos_text(val: str) -> str:
@@ -567,6 +577,7 @@ def _pair_paper_cells(
     gold_results: list[dict[str, Any]],
     cands: list[dict[str, Any]],
     container_by_layer_sha: dict[str, str] | None = None,
+    table_grids: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Pair store gold results against pipeline candidates by position first, else unique table+value.
 
@@ -713,100 +724,156 @@ def _pair_paper_cells(
             cand_leaf_unique[(tkey, c_col)] = (matches_for_leaf == 1)
 
     def _sets_tables_match(si: dict[str, Any], ci: dict[str, Any]) -> bool:
-        s_tabs, s_sheets = si["tabs"], si["sheets"]
-        c_tabs, c_sheets = ci["tabs"], ci["sheets"]
-        if not s_tabs and not s_sheets:
-            return False
-        if (s_sheets & c_sheets) - {"sheet1"}:
-            return True
-        if "sheet1" in (s_sheets & c_sheets):
-            if s_tabs and c_tabs:
-                return bool(s_tabs & c_tabs)
-            if not s_tabs and not c_tabs:
-                return True
-        if s_tabs and c_tabs and (s_tabs & c_tabs):
-            return True
-        if paper_single_sheet1 and not c_tabs and c_sheets == {"sheet1"} and ("1" in s_tabs or "s1" in s_tabs):
-            return True
-        return False
+        return _table_sets_compatible(
+            si["tabs"], si["sheets"], ci["tabs"], ci["sheets"], paper_single_sheet1=paper_single_sheet1
+        )
 
-    # Index distinct physical rows per candidate table (counting every grid row once).
+    # Index distinct physical rows per candidate table and merge full grid row inventories when provided.
     seen_grid_rows: set[tuple[tuple[str, int, str], Any]] = set()
     table_all_rows: dict[tuple[str, int, str], list[tuple[str, ...]]] = collections.defaultdict(list)
+    table_tokens_by_key: dict[tuple[str, int, str], tuple[set[str], set[str]]] = {}
     for ci in cand_infos:
-        rk = (ci["table_key"], ci["row_id"])
+        tkey = ci["table_key"]
+        if tkey not in table_tokens_by_key:
+            table_tokens_by_key[tkey] = (ci["tabs"], ci["sheets"])
+        rk = (tkey, ci["row_id"])
         if rk in seen_grid_rows:
             continue
         seen_grid_rows.add(rk)
-        table_all_rows[ci["table_key"]].append(ci["row_parts"])
+        table_all_rows[tkey].append(ci["row_parts"])
 
-    subset_match_count_cache: dict[tuple[tuple[str, int, str], tuple[str, ...]], int] = {}
+    compat_row_tables: list[tuple[set[str], set[str], list[tuple[str, ...]]]] = []
+    if table_grids is not None:
+        covered_sigs: set[tuple[int, frozenset[str], frozenset[str]]] = set()
+        for gt in table_grids:
+            gt_tabs = set(gt.get("tabs") or ())
+            gt_sheets = set(gt.get("sheets") or ())
+            gt_rows = [tuple(_norm_pos_text(p) for p in r if _norm_pos_text(p)) for r in (gt.get("rows") or ())]
+            compat_row_tables.append((gt_tabs, gt_sheets, gt_rows))
+            if gt.get("index") is not None:
+                covered_sigs.add((int(gt["index"]), frozenset(gt_tabs), frozenset(gt_sheets)))
+        for tkey, rows in table_all_rows.items():
+            c_tabs, c_sheets = table_tokens_by_key[tkey]
+            if (tkey[1], frozenset(c_tabs), frozenset(c_sheets)) not in covered_sigs:
+                compat_row_tables.append((c_tabs, c_sheets, rows))
+    else:
+        for tkey, rows in table_all_rows.items():
+            c_tabs, c_sheets = table_tokens_by_key[tkey]
+            compat_row_tables.append((c_tabs, c_sheets, rows))
 
-    def _subset_match_count(tkey: tuple[str, int, str], s_parts: tuple[str, ...]) -> int:
-        ck = (tkey, s_parts)
+    subset_match_count_cache: dict[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]], int] = {}
+
+    def _compat_subset_match_count(
+        s_tabs: set[str],
+        s_sheets: set[str],
+        needle: tuple[str, ...],
+    ) -> int:
+        if not needle:
+            return 0
+        ck = (tuple(sorted(s_tabs)), tuple(sorted(s_sheets)), needle)
         cached = subset_match_count_cache.get(ck)
         if cached is not None:
             return cached
-        cnt = sum(1 for r_parts in table_all_rows.get(tkey, ()) if _is_ordered_subset(s_parts, r_parts))
+        cnt = 0
+        for t_tabs, t_sheets, t_rows in compat_row_tables:
+            if not _table_sets_compatible(
+                s_tabs, s_sheets, t_tabs, t_sheets, paper_single_sheet1=paper_single_sheet1
+            ):
+                continue
+            for r_parts in t_rows:
+                if _is_ordered_subset(needle, r_parts):
+                    cnt += 1
         subset_match_count_cache[ck] = cnt
         return cnt
 
-    def _positions_rel(si: dict[str, Any], ci: dict[str, Any]) -> str:
+    def _compute_col_ok(si: dict[str, Any], ci: dict[str, Any]) -> bool:
+        s_col = si["cols"][0]
+        for c_col in ci["cols"]:
+            if c_col == s_col:
+                return True
+            if len(c_col) >= 2 and s_col.endswith(" " + c_col) and cand_leaf_unique.get((ci["table_key"], c_col)):
+                return True
+        if s_col not in cand_col_sigs_by_table[ci["table_key"]]:
+            s_metric, s_prefix = cand_col_metric_cache.setdefault(
+                s_col, _col_metric_and_prefix(s_col, metric_labels)
+            )
+            if s_metric is not None:
+                c_target = next((x for x in ci["cols"] if " | " in x), ci["cols"][0])
+                c_metric, c_prefix = cand_col_metric_cache.setdefault(
+                    c_target, _col_metric_and_prefix(c_target, metric_labels)
+                )
+                if c_metric == s_metric:
+                    metric_cols_n = cand_metric_col_counts.get((ci["table_key"], s_metric), 0)
+                    # Where the metric repeats under several column groups, the store column must
+                    # name this column's group and no other group of the same metric.
+                    named_groups = [
+                        pref
+                        for pref in cand_metric_col_prefixes.get((ci["table_key"], s_metric), ())
+                        if _prefix_names_group(pref, s_prefix)
+                    ]
+                    if metric_cols_n == 1 or named_groups == [c_prefix]:
+                        return True
+        return False
+
+    def _positions_rel(si: dict[str, Any], ci: dict[str, Any]) -> tuple[str, bool]:
         if si["refs"] and ci["refs"]:
-            return "match" if (set(si["refs"]) & set(ci["refs"])) else "cell_ref_mismatch"
+            return ("match" if (set(si["refs"]) & set(ci["refs"])) else "cell_ref_mismatch"), False
+        has_both_cols = bool(si["cols"] and ci["cols"])
+        col_ok = _compute_col_ok(si, ci) if has_both_cols else None
+
         if ci["row_unresolved"]:
-            return "unknown"
+            has_row_info = bool(si["row"] and (ci["row"] or ci["row_parts"]))
+            if has_row_info:
+                row_sub_ok = bool(
+                    (si["parts"] and ci["row_parts"] and _is_ordered_subset(si["parts"], ci["row_parts"]))
+                    or (not ci["row_parts"] and ci["row"] == si["row"])
+                )
+            else:
+                row_sub_ok = None
+            if col_ok is False:
+                if row_sub_ok is True:
+                    return "col_mismatch", False
+                return "pos_mismatch", False
+            if row_sub_ok is False:
+                return ("row_mismatch_col_match" if col_ok is True else "pos_mismatch"), False
+            return "unknown", False
+
         if si["row"] and si["cols"] and (ci["row"] or ci["row_parts"]) and ci["cols"]:
             s_row = si["row"]
             c_row = ci["row"]
             row_ok = False
-            if c_row:
+            row_partial = False
+            if c_row and len(ci["row_parts"]) <= 1:
                 row_ok = (c_row == s_row)
                 if not row_ok and si["block"]:
                     row_ok = (c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}")
             if not row_ok and si["parts"] and ci["row_parts"]:
-                if _is_ordered_subset(si["parts"], ci["row_parts"]) and _subset_match_count(ci["table_key"], si["parts"]) == 1:
+                if (
+                    _is_ordered_subset(si["parts"], ci["row_parts"])
+                    and _compat_subset_match_count(si["tabs"], si["sheets"], si["parts"]) == 1
+                ):
                     row_ok = True
-            s_col = si["cols"][0]
-            col_ok = False
-            for c_col in ci["cols"]:
-                if c_col == s_col:
-                    col_ok = True
-                    break
-                if len(c_col) >= 2 and s_col.endswith(" " + c_col) and cand_leaf_unique.get((ci["table_key"], c_col)):
-                    col_ok = True
-                    break
-            if not col_ok and s_col not in cand_col_sigs_by_table[ci["table_key"]]:
-                s_metric, s_prefix = cand_col_metric_cache.setdefault(
-                    s_col, _col_metric_and_prefix(s_col, metric_labels)
+                    row_partial = (ci["row_parts"] != si["parts"])
+            if not row_ok and c_row and len(ci["row_parts"]) >= 2:
+                direct_match = (c_row == s_row) or (
+                    bool(si["block"]) and ((c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}"))
                 )
-                if s_metric is not None:
-                    c_target = next((x for x in ci["cols"] if " | " in x), ci["cols"][0])
-                    c_metric, c_prefix = cand_col_metric_cache.setdefault(
-                        c_target, _col_metric_and_prefix(c_target, metric_labels)
-                    )
-                    if c_metric == s_metric:
-                        metric_cols_n = cand_metric_col_counts.get((ci["table_key"], s_metric), 0)
-                        # Where the metric repeats under several column groups, the store column must
-                        # name this column's group and no other group of the same metric.
-                        named_groups = [
-                            pref
-                            for pref in cand_metric_col_prefixes.get((ci["table_key"], s_metric), ())
-                            if _prefix_names_group(pref, s_prefix)
-                        ]
-                        if metric_cols_n == 1 or named_groups == [c_prefix]:
-                            col_ok = True
+                if direct_match and _compat_subset_match_count(si["tabs"], si["sheets"], ci["row_parts"]) == 1:
+                    row_ok = True
             if row_ok and col_ok:
-                return "match"
+                return "match", row_partial
             if row_ok and not col_ok:
-                return "col_mismatch"
+                return "col_mismatch", False
             if (not row_ok) and col_ok:
-                return "row_mismatch_col_match"
-            return "pos_mismatch"
-        return "unknown"
+                return "row_mismatch_col_match", False
+            return "pos_mismatch", False
+
+        if col_ok is False:
+            return "pos_mismatch", False
+        return "unknown", False
 
     # Build compatible edges per store cell via preindexed table tokens.
-    edges_by_s: dict[int, list[tuple[int, str, str]]] = collections.defaultdict(list)
+    edges_by_s: dict[int, list[tuple[int, str, str, bool]]] = collections.defaultdict(list)
     for si in store_infos:
         if not si["tabs"] and not si["sheets"]:
             continue
@@ -826,13 +893,14 @@ def _pair_paper_cells(
             vkind = _cell_match_kind_values_only(si["rec"], ci["cand"])
             if vkind is None:
                 continue
-            pos_rel = _positions_rel(si, ci)
-            edges_by_s[si["idx"]].append((c_idx, vkind, pos_rel))
+            pos_rel, row_partial = _positions_rel(si, ci)
+            edges_by_s[si["idx"]].append((c_idx, vkind, pos_rel, row_partial))
 
     used_cand_indices: set[int] = set()
     used_store_indices: set[int] = set()
     matches_out: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
     pos_matched_n = 0
+    pos_matched_partial_n = 0
     unique_matched_n = 0
     ambiguous_n = 0
     same_row_value_col_differs_n = 0
@@ -854,10 +922,12 @@ def _pair_paper_cells(
             if not (si["refs"] and all(set(cand_infos[e[0]]["refs"]) & set(si["refs"]) for e in pos_edges)):
                 continue
         pos_edges.sort(key=lambda e: (0 if e[1] == "exact_printed" else 1, e[0]))
-        c_idx, vkind, _ = pos_edges[0]
+        c_idx, vkind, _, row_partial = pos_edges[0]
         used_cand_indices.add(c_idx)
         used_store_indices.add(si["idx"])
         pos_matched_n += 1
+        if row_partial:
+            pos_matched_partial_n += 1
         matches_out.append((si["rec"], cand_infos[c_idx]["cand"], vkind, "position_matched"))
 
     # Pass 2: unique-value fallback when position wasn't resolved on both sides, else classify unmatched value-found buckets.
@@ -880,7 +950,7 @@ def _pair_paper_cells(
             and c_count_in_compat_tables == 1
             and len(unknown_pos_edges) == 1
         ):
-            c_idx, vkind, _ = unknown_pos_edges[0]
+            c_idx, vkind, _, _ = unknown_pos_edges[0]
             used_cand_indices.add(c_idx)
             used_store_indices.add(si["idx"])
             unique_matched_n += 1
@@ -903,6 +973,7 @@ def _pair_paper_cells(
         "matches": matches_out,
         "used_cand_indices": used_cand_indices,
         "position_matched": pos_matched_n,
+        "position_matched_partial_label": pos_matched_partial_n,
         "unique_value_matched": unique_matched_n,
         "ambiguous": ambiguous_n,
         "same_row_value_col_differs": same_row_value_col_differs_n,
@@ -1695,6 +1766,52 @@ def _build_paper_gold_bundle(sid: str, snapshot: StoreSnapshot) -> dict[str, Any
     }
 
 
+def _collect_paper_table_grids(
+    ingest_json: dict[str, Any],
+    work_dir: Path,
+) -> list[dict[str, Any]]:
+    """Collect full grid body-row label tuples for every parsed table and sheet in the paper."""
+    obj_containers: dict[str, str] = {}
+    reg_path = work_dir / "data/omics/layers/registry.jsonl"
+    if reg_path.is_file():
+        for line in reg_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            osha = row.get("object_sha256")
+            cp = row.get("container_path")
+            if osha and cp:
+                obj_containers[str(osha)] = str(cp)
+
+    sid_to_sha = {
+        str(s["source_id"]): str(s["artifact_sha256"])
+        for s in (ingest_json.get("sources") or [])
+        if isinstance(s, dict) and s.get("source_id") and s.get("artifact_sha256")
+    }
+    grids = kb_promote._load_table_grids(ingest_json, work_dir)
+    out: list[dict[str, Any]] = []
+    for (sid, kind, tidx), tbl in sorted(grids.items()):
+        container = obj_containers.get(sid_to_sha.get(sid, ""), "")
+        if kind == "sheet":
+            sname = str(tbl.get("name") or "")
+            tabs, sheets = _table_tokens_from_locator("", f"{sname} {container}")
+            rows = kb_extract.sheet_row_label_tuples(tbl)
+        else:
+            lbl = ((tbl.get("label") or {}).get("text") or "").strip()
+            cap = ((tbl.get("caption") or {}).get("text") or "").strip()
+            tabs, sheets = _table_tokens_from_locator("", f"{lbl} {cap} {container}")
+            rows = kb_extract.grid_row_label_tuples(tbl)
+        out.append({
+            "source_id": sid,
+            "kind": kind,
+            "index": int(tidx),
+            "tabs": sorted(tabs),
+            "sheets": sorted(sheets),
+            "rows": [list(r) for r in rows],
+        })
+    return out
+
+
 def _run_paper_pipeline_isolated(
     *,
     root: Path,
@@ -1762,6 +1879,7 @@ def _run_paper_pipeline_isolated(
     candidates = [
         json.loads(l) for l in (out_dir / "candidates.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
+    table_grids = _collect_paper_table_grids(ingest_json, work_dir)
     batch_records = [
         json.loads(l) for l in (out_dir / "batch.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
@@ -1809,6 +1927,7 @@ def _run_paper_pipeline_isolated(
         "receipt": receipt,
         "ingest_json": ingest_json,
         "candidates": candidates,
+        "table_grids": table_grids,
         "batch_records": batch_records,
         "promote_json": promote_json,
         "linked_records": linked_records,
@@ -2024,12 +2143,19 @@ def _evaluate_single_paper(
     is_open_access = _is_open_access_source(obj_meta, src_rec)
 
     cands = res1["candidates"]
-    pairing = _pair_paper_cells(gold_results, cands, container_map)
+    table_grids = res1.get("table_grids")
+    pairing = _pair_paper_cells(
+        gold_results,
+        cands,
+        container_map,
+        table_grids=(table_grids if table_grids else None),
+    )
     matches_for_paper = pairing["matches"]
     used_cand_indices = pairing["used_cand_indices"]
     paper_matched_exact = sum(1 for _s, _c, mk, _mb in matches_for_paper if mk == "exact_printed")
     paper_matched_equiv = sum(1 for _s, _c, mk, _mb in matches_for_paper if mk == "numeric_equivalent")
     paper_pos_matched = int(pairing["position_matched"])
+    paper_pos_partial = int(pairing.get("position_matched_partial_label") or 0)
     paper_unique_matched = int(pairing["unique_value_matched"])
     paper_ambiguous = int(pairing["ambiguous"])
     paper_same_row_col_diff = int(pairing["same_row_value_col_differs"])
@@ -2047,6 +2173,7 @@ def _evaluate_single_paper(
         "matched_exact_printed": paper_matched_exact,
         "matched_total": paper_matched_total,
         "position_matched": paper_pos_matched,
+        "position_matched_partial_label": paper_pos_partial,
         "unique_value_matched": paper_unique_matched,
         "ambiguous": paper_ambiguous,
         "same_row_value_col_differs": paper_same_row_col_diff,
@@ -2240,6 +2367,7 @@ def _evaluate_single_paper(
         "matched_exact": paper_matched_exact,
         "matched_equiv": paper_matched_equiv,
         "position_matched": paper_pos_matched,
+        "position_matched_partial_label": paper_pos_partial,
         "unique_value_matched": paper_unique_matched,
         "ambiguous": paper_ambiguous,
         "same_row_value_col_differs": paper_same_row_col_diff,
@@ -2410,6 +2538,7 @@ def run_papers_stages_1_2_3_6_7(
     matched_exact = 0
     matched_equiv = 0
     pos_matched_total = 0
+    pos_partial_total = 0
     unique_matched_total = 0
     ambiguous_total = 0
     same_row_col_diff_total = 0
@@ -2512,6 +2641,7 @@ def run_papers_stages_1_2_3_6_7(
         matched_exact += pr["matched_exact"]
         matched_equiv += pr["matched_equiv"]
         pos_matched_total += pr["position_matched"]
+        pos_partial_total += int(pr.get("position_matched_partial_label") or 0)
         unique_matched_total += pr["unique_value_matched"]
         ambiguous_total += pr["ambiguous"]
         same_row_col_diff_total += pr["same_row_value_col_differs"]
@@ -2521,6 +2651,7 @@ def run_papers_stages_1_2_3_6_7(
         cells_by_split[split]["matched_exact"] += pr["matched_exact"]
         cells_by_split[split]["matched_equiv"] += pr["matched_equiv"]
         cells_by_split[split]["position_matched"] += pr["position_matched"]
+        cells_by_split[split]["position_matched_partial_label"] += int(pr.get("position_matched_partial_label") or 0)
         cells_by_split[split]["unique_value_matched"] += pr["unique_value_matched"]
         cells_by_split[split]["ambiguous"] += pr["ambiguous"]
         cells_by_split[split]["same_row_value_col_differs"] += pr["same_row_value_col_differs"]
@@ -2801,6 +2932,7 @@ def run_papers_stages_1_2_3_6_7(
         "matched_exact_printed": matched_exact,
         "matched_numeric_equivalent": matched_equiv,
         "position_matched": pos_matched_total,
+        "position_matched_partial_label": pos_partial_total,
         "unique_value_matched": unique_matched_total,
         "matched_total": matched_total,
         "ambiguous": ambiguous_total,

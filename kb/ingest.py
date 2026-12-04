@@ -924,6 +924,13 @@ def ts_extract_source(
                 "reason": sk.get("reason", "skipped"),
                 "detail": f"normaliser={sk.get('normaliser')}",
             })
+        for mrow in tally.get("misaligned_rows", []):
+            refusals.append({
+                "copy_kind": str(mrow.get("copy_kind") or copy_kind),
+                "target": source_id,
+                "reason": f"misaligned_row:{mrow['reason']}",
+                "detail": f"table={mrow['table_index']} row={mrow['row']}",
+            })
         if obj_sha and not tally.get("layers") and not refusals:
             unsup_path = root / "data" / "omics" / "layers" / "unsupported.jsonl"
             if unsup_path.is_file():
