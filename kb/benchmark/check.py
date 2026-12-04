@@ -711,6 +711,13 @@ def main() -> int:
                 )
                 return 2
         doc = build_baseline_document(scorecard, dev_sc)
+        if args.baseline.is_file():
+            # A run covers one set; keep the committed baseline of the sets this run did not measure.
+            existing = json.loads(args.baseline.read_text(encoding="utf-8"))
+            for name, kept in (existing.get("sets") or {}).items():
+                doc["sets"].setdefault(name, kept)
+            if scorecard["set"] != "all" and existing.get("input_hashes"):
+                doc["input_hashes"] = existing["input_hashes"]
         args.baseline.parent.mkdir(parents=True, exist_ok=True)
         args.baseline.write_text(json.dumps(doc, indent=2, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
         print(f"Wrote baseline to {args.baseline}")
