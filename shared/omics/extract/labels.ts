@@ -158,13 +158,52 @@ const VARIANT_MODIFIER_WORDS = new Set([
   "top",
 ]);
 
+/** Metrics that disambiguate bare "PCR" in a table as scIB batch PCR rather than diagnostic PCR. */
+export const SCIB_CONTEXT_METRICS = new Set([
+  "scib-asw-label",
+  "scib-asw-batch",
+  "scib-clisi",
+  "scib-ilisi",
+  "scib-kbet",
+  "scib-hvg-overlap",
+  "scib-graph-connectivity",
+  "scib-cell-cycle",
+  "scib-isolated-label-f1",
+  "scib-isolated-label-silhouette",
+  "avg-bio",
+  "average-batch-score",
+]);
+
+function hasScibContext(contextMetrics?: ReadonlySet<string>): boolean {
+  if (!contextMetrics || contextMetrics.size === 0) return false;
+  for (const m of contextMetrics) {
+    if (SCIB_CONTEXT_METRICS.has(m)) return true;
+  }
+  return false;
+}
+
+/** Collect unambiguous metric concepts present across a table's axis labels. */
+export function tableMetricContext(index: LabelIndex, labels: readonly string[]): Set<string> {
+  const found = new Set<string>();
+  for (const label of labels) {
+    if (label.trim() === "") continue;
+    const { decided } = resolveMetricHeading(index, label);
+    if (decided !== null) found.add(decided);
+  }
+  return found;
+}
+
 /** Resolve a metric heading, `<DATASET>_<metric>`, unit-bracketed, or `<ABBR> (<note>)` heading. */
 export function resolveMetricHeading(
   index: LabelIndex,
   printed: string,
+  contextMetrics?: ReadonlySet<string>,
 ): { decided: string | null; matches: number; condition: string | null } {
   const exact = lookupMetricKey(index, printed);
   if (exact.decided !== null || exact.matches > 1) return { ...exact, condition: null };
+  if (normaliseLabel(printed) === "pcr" && hasScibContext(contextMetrics)) {
+    return { decided: "scib-pcr-batch", matches: 1, condition: null };
+  }
   const trimmed = printed.trim();
   const sep = trimmed.indexOf("_");
   if (sep > 0) {

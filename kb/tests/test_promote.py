@@ -1054,6 +1054,34 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(stub_info["stub_cols"], [0, 1, 2])
             self.assertEqual(len(stub_info["row_stubs"]), n_rows)
 
+    def test_refuses_diagnostic_pcr_without_scib_context(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-pcr-context-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "diag.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Supplementary table 3. Taxonomic classification level for PCR positive target viruses.</caption>
+  <thead><tr><th>Level</th><th>Centrifuge</th><th>Fevir</th></tr></thead>
+  <tbody>
+    <tr><td>species</td><td>13</td><td>12</td></tr>
+    <tr><td>serotype</td><td>0</td><td>0</td></tr>
+    <tr><td>PCR</td><td>14</td><td>15</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 0)
+            self.assertEqual(receipt["tables"][0]["shape"], "refused")
+            self.assertTrue(receipt["tables"][0]["shape_reason"].startswith("no_metric_axis"))
+
 
 if __name__ == "__main__":
     unittest.main()

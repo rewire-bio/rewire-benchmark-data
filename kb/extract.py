@@ -1374,13 +1374,52 @@ _VARIANT_MODIFIER_WORDS = frozenset(
         "top",
     }
 )
+# Metrics that disambiguate bare "PCR" in a table as scIB batch PCR rather than diagnostic PCR.
+SCIB_CONTEXT_METRICS = frozenset(
+    {
+        "scib-asw-label",
+        "scib-asw-batch",
+        "scib-clisi",
+        "scib-ilisi",
+        "scib-kbet",
+        "scib-hvg-overlap",
+        "scib-graph-connectivity",
+        "scib-cell-cycle",
+        "scib-isolated-label-f1",
+        "scib-isolated-label-silhouette",
+        "avg-bio",
+        "average-batch-score",
+    }
+)
 
 
-def resolve_metric_heading(index: dict[str, list[str]], printed: str) -> tuple[str | None, int, str | None]:
+def _has_scib_context(context_metrics: set[str] | frozenset[str] | None) -> bool:
+    return bool(context_metrics and (SCIB_CONTEXT_METRICS & set(context_metrics)))
+
+
+def table_metric_context(index: dict[str, list[str]], labels: list[str] | tuple[str, ...]) -> frozenset[str]:
+    """Collect unambiguous metric concepts present across a table's axis labels."""
+    found: set[str] = set()
+    for lbl in labels:
+        if not lbl or not lbl.strip():
+            continue
+        dec, _, _ = resolve_metric_heading(index, lbl)
+        if dec is not None:
+            found.add(dec)
+    return frozenset(found)
+
+
+def resolve_metric_heading(
+    index: dict[str, list[str]],
+    printed: str,
+    context_metrics: set[str] | frozenset[str] | None = None,
+) -> tuple[str | None, int, str | None]:
     """Resolve a metric heading, `<DATASET>_<metric>`, unit-bracketed, or `<ABBR> (<note>)` heading."""
     dec, cnt = lookup_metric_key(index, printed)
     if dec is not None or cnt > 1:
         return dec, cnt, None
+    if normalise_label(printed) == "pcr" and _has_scib_context(context_metrics):
+        return "scib-pcr-batch", 1, None
     trimmed = printed.strip()
     if "_" in trimmed:
         prefix, rest = trimmed.split("_", 1)
@@ -1445,6 +1484,7 @@ def decide_cell(
     *,
     metric_levels: list[str],
     metric_read_from: str,
+    metric_context: set[str] | frozenset[str] | None = None,
     system_text: str,
     system_read_from: str,
     assessment_text: str,
@@ -1471,7 +1511,7 @@ def decide_cell(
         m_printed = leaf
         m_decided = None
         for lvl in metric_levels:
-            dec, cnt, _ = resolve_metric_heading(decider.metrics, lvl)
+            dec, cnt, _ = resolve_metric_heading(decider.metrics, lvl, context_metrics=metric_context)
             if dec:
                 m_printed = lvl
                 m_decided = dec
@@ -1807,6 +1847,7 @@ def extract_markup_candidates(
             row_labels.append(lbl_cell["text"].strip() if lbl_cell else "")
         head_leaves = [(heading_levels(lvls)[0] if heading_levels(lvls) else "") for lvls in headers]
         orientation = orientation_of(decider, row_labels, head_leaves)
+        metric_context = table_metric_context(decider.metrics, [*head_leaves, *row_labels])
 
         for cell in sorted(table["cells"], key=lambda c: (c["row"], c["column"])):
             if cell["header"] or cell["row"] < h_rows:
@@ -1833,6 +1874,7 @@ def extract_markup_candidates(
                 decider,
                 metric_levels=levels if in_rows else ([] if not row_label else [row_label]),
                 metric_read_from="column_header" if in_rows else "row_label",
+                metric_context=metric_context,
                 system_text=row_label if in_rows else (levels[0] if levels else ""),
                 system_read_from="row_label" if in_rows else "column_header",
                 assessment_text=assess_text,
@@ -2236,10 +2278,11 @@ def _detect_sheet_structure(
 
     stub_cols: list[int] = []
     if len(heading_text) > 1:
+        heading_context = table_metric_context(metric_labels, heading_text)
         stub_cols.append(1)
         for col_i in range(2, len(heading_text) + 1):
             hdr = heading_text[col_i - 1]
-            if hdr and resolve_metric_heading(metric_labels, hdr)[0] is not None:
+            if hdr and resolve_metric_heading(metric_labels, hdr, context_metrics=heading_context)[0] is not None:
                 break
             non_empty_col = 0
             numeric_col = 0
@@ -2422,7 +2465,9 @@ def extract_sheet_candidates(
             else:
                 resolved_row_labels.append(("", None))
 
-        orientation = orientation_of(decider, [rl for rl, _ in resolved_row_labels], heading_text)
+        resolved_row_labels_list = [rl for rl, _ in resolved_row_labels]
+        orientation = orientation_of(decider, resolved_row_labels_list, heading_text)
+        metric_context = table_metric_context(decider.metrics, [*heading_text, *resolved_row_labels_list])
         for r in range(header_row + 1, block["rows"] + 1):
             flds = _fields_of_line(index, block["header_line"] + r)
             row_label, label_span_field = resolved_row_labels[r - (header_row + 1)]
@@ -2445,6 +2490,7 @@ def extract_sheet_candidates(
                     decider,
                     metric_levels=levels if in_rows else ([] if not row_label else [row_label]),
                     metric_read_from="column_header" if in_rows else "row_label",
+                    metric_context=metric_context,
                     system_text=row_label if in_rows else heading,
                     system_read_from="row_label" if in_rows else "column_header",
                     assessment_text=block["name"],

@@ -1914,7 +1914,6 @@
 :scib-pcr-batch a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Principal component regression (batch)"@en ;
-    skos:altLabel "PCR"@en ;
     skos:altLabel "PCR_batch"@en ;
     skos:definition "Reduction in variance explained by batch in principal component regression after integration."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> ;

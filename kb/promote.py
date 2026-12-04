@@ -395,9 +395,14 @@ def _metric_hits_in_text(text: str, metric_labels: dict[str, list[str]]) -> list
     return sorted(hits.items())
 
 
-def _lookup_metric(metric_labels: dict[str, list[str]], label: str) -> str | None:
+def _lookup_metric(
+    metric_labels: dict[str, list[str]],
+    label: str,
+    *,
+    context_metrics: set[str] | frozenset[str] | None = None,
+) -> str | None:
     """Resolve a metric label unambiguously using the shared extractor vocabulary rule."""
-    dec, _, _ = kb_extract.resolve_metric_heading(metric_labels, label)
+    dec, _, _ = kb_extract.resolve_metric_heading(metric_labels, label, context_metrics=context_metrics)
     return dec
 
 
@@ -1148,11 +1153,15 @@ def _table_stub_info(
         body_start = int(grid_table.get("body_start", h_rows))
         headers_levels = [kb_extract.heading_levels(path) for path in raw_headers]
         ncols = int(grid_table["columns"])
+        col_context = kb_extract.table_metric_context(
+            metric_labels,
+            [headers_levels[c][0] for c in range(ncols) if c < len(headers_levels) and headers_levels[c]],
+        )
         stub_cols: list[int] = [0] if ncols > 0 else []
         for col in range(1, ncols):
             lvls = headers_levels[col] if col < len(headers_levels) else []
             leaf = lvls[0] if lvls else ""
-            if (leaf and _lookup_metric(metric_labels, leaf) is not None) or (
+            if (leaf and _lookup_metric(metric_labels, leaf, context_metrics=col_context) is not None) or (
                 leaf and _is_non_result_col(leaf)
             ):
                 break
@@ -1276,12 +1285,19 @@ def _classify_table_shape(
 
     col_leafs: list[str] = list(stub_info["col_leafs"])
     col_paths: list[list[str]] = list(stub_info["col_paths"])
+    context_metrics = kb_extract.table_metric_context(metric_labels, [*row_labels, *col_leafs])
 
     row_metric_hits = sum(
-        1 for lbl in row_labels if not _is_non_result_row(lbl) and _lookup_metric(metric_labels, lbl) is not None
+        1
+        for lbl in row_labels
+        if not _is_non_result_row(lbl)
+        and _lookup_metric(metric_labels, lbl, context_metrics=context_metrics) is not None
     )
     col_metric_hits = sum(
-        1 for lbl in col_leafs if not _is_non_result_col(lbl) and _lookup_metric(metric_labels, lbl) is not None
+        1
+        for lbl in col_leafs
+        if not _is_non_result_col(lbl)
+        and _lookup_metric(metric_labels, lbl, context_metrics=context_metrics) is not None
     )
     col_non_result = sum(1 for lbl in col_leafs if _is_non_result_col(lbl))
     row_non_result = sum(1 for lbl in row_labels if _is_non_result_row(lbl))
@@ -1378,6 +1394,7 @@ def _classify_table_shape(
                 "sys_stub_pos": sys_stub_pos,
                 "row_stubs": stub_info["row_stubs"],
                 "matched_caption_systems": [],
+                "context_metrics": context_metrics,
             }
         cap_sys = _match_caption_systems(caption, list(paper_system_labels))
         system_rows = _labels_that_are_systems(row_labels, paper_system_labels)
@@ -1411,6 +1428,7 @@ def _classify_table_shape(
                 "sys_stub_pos": None,
                 "row_stubs": stub_info["row_stubs"],
                 "matched_caption_systems": cap_sys,
+                "context_metrics": context_metrics,
             }
         col0_raw = [vals[0] for vals in stub_info["row_stubs"].values() if vals] or row_labels
         col0_vals = _non_numeric_stub_labels(col0_raw)
@@ -1433,6 +1451,7 @@ def _classify_table_shape(
                 "sys_stub_pos": 0,
                 "row_stubs": stub_info["row_stubs"],
                 "matched_caption_systems": [],
+                "context_metrics": context_metrics,
             }
         return {
             "shape": "refused",
@@ -1466,6 +1485,7 @@ def _classify_table_shape(
                 "sys_stub_pos": None,
                 "row_stubs": stub_info["row_stubs"],
                 "matched_caption_systems": [],
+                "context_metrics": context_metrics,
             }
         cap_sys = _match_caption_systems(caption, list(paper_system_labels))
         system_cols = _labels_that_are_systems(col_leafs, paper_system_labels)
@@ -1499,6 +1519,7 @@ def _classify_table_shape(
                 "sys_stub_pos": None,
                 "row_stubs": stub_info["row_stubs"],
                 "matched_caption_systems": [],
+                "context_metrics": context_metrics,
             }
         if len(cap_sys) == 1:
             return {
@@ -1514,6 +1535,7 @@ def _classify_table_shape(
                 "sys_stub_pos": None,
                 "row_stubs": stub_info["row_stubs"],
                 "matched_caption_systems": cap_sys,
+                "context_metrics": context_metrics,
             }
         return {
             "shape": "refused",
@@ -2166,6 +2188,7 @@ def promote(
             shape_info = table_shapes[tkey]
             shape = shape_info["shape"]
             caption_metric = shape_info["caption_metric"]
+            context_metrics = shape_info.get("context_metrics") or frozenset()
             fixed_system = shape_info.get("fixed_system")
             stub_headers = shape_info.get("stub_headers") or []
             stub_cols = shape_info.get("stub_cols") or [0]
@@ -2283,7 +2306,9 @@ def promote(
                         matched_idx = 0
                         metric_sub_cond: str | None = None
                         for idx_lvl, mlvl in enumerate(levels):
-                            dec, _, sub_cond = kb_extract.resolve_metric_heading(metric_labels, mlvl)
+                            dec, _, sub_cond = kb_extract.resolve_metric_heading(
+                                metric_labels, mlvl, context_metrics=context_metrics
+                            )
                             if dec and dec in valid_metrics:
                                 matched_metric = dec
                                 matched_metric_heading = mlvl
@@ -2331,7 +2356,9 @@ def promote(
                     matched_idx = 0
                     metric_sub_cond = None
                     for idx_lvl, mlvl in enumerate(levels):
-                        dec, _, sub_cond = kb_extract.resolve_metric_heading(metric_labels, mlvl)
+                        dec, _, sub_cond = kb_extract.resolve_metric_heading(
+                            metric_labels, mlvl, context_metrics=context_metrics
+                        )
                         if dec and dec in valid_metrics:
                             matched_metric = dec
                             matched_metric_heading = mlvl
@@ -2409,7 +2436,7 @@ def promote(
                         metric_stub_pos = 0
                         if len(stub_vals) > 1:
                             for i_sv, sv in enumerate(stub_vals):
-                                if sv.strip() and _lookup_metric(metric_labels, sv) is not None:
+                                if sv.strip() and _lookup_metric(metric_labels, sv, context_metrics=context_metrics) is not None:
                                     metric_stub_pos = i_sv
                                     break
                         metric_stub = stub_vals[metric_stub_pos].strip() if metric_stub_pos < len(stub_vals) else rl
@@ -2419,7 +2446,9 @@ def promote(
                         if _is_non_result_row(metric_stub) or _is_non_result_col(metric_stub):
                             exclude(f"non_result_column_or_metric:{metric_stub}")
                             continue
-                        matched_metric, _, metric_sub_cond = kb_extract.resolve_metric_heading(metric_labels, metric_stub)
+                        matched_metric, _, metric_sub_cond = kb_extract.resolve_metric_heading(
+                            metric_labels, metric_stub, context_metrics=context_metrics
+                        )
                         if not matched_metric or matched_metric not in valid_metrics:
                             exclude(f"unresolved_metric:{metric_stub}")
                             continue
@@ -2460,7 +2489,7 @@ def promote(
                     if _is_non_result_row(rl) or _is_non_result_col(rl):
                         exclude(f"non_result_column_or_metric:{rl}")
                         continue
-                    matched_metric = _lookup_metric(metric_labels, rl)
+                    matched_metric = _lookup_metric(metric_labels, rl, context_metrics=context_metrics)
                     if not matched_metric or matched_metric not in valid_metrics:
                         exclude(f"unresolved_metric:{rl}")
                         continue

@@ -113,4 +113,35 @@ describe("the deterministic sheet pass", () => {
     expect(byCol.get("FN (number of PCR-positive hits not reported by mNGS)")?.metric.decided).toBe("false-negative-count");
     expect(byCol.get("F1 (macro)")?.metric.decided).toBeNull();
   });
+
+  it("resolves bare PCR to scib-pcr-batch only when scIB metrics appear in the same table", () => {
+    const pcrLayer = [
+      `${blockMarker}1\tScIB\tA1:D4`,
+      "Metric\tDataset\tModelOne\tModelTwo",
+      "ASW\tDS1\t0.81\t0.75",
+      "PCR\tDS1\t0.55\t0.50",
+      `${blockMarker}2\tDiagnostic\tA1:C3`,
+      "Level\tCentrifuge\tFevir",
+      "species\t13\t12",
+      "PCR\t14\t15",
+      "",
+    ].join("\n");
+    const digest = createHash("sha256").update(pcrLayer, "utf8").digest("hex");
+    const index = indexLayer(pcrLayer, digest, "ooxml-sheet-tsv@1");
+    const { candidates } = sheetCandidates({
+      decider: buildDecider([
+        { id: "model-one", kind: "model", name: "ModelOne" },
+        { id: "model-two", kind: "model", name: "ModelTwo" },
+        { id: "model-centrifuge", kind: "model", name: "Centrifuge" },
+        { id: "model-fevir", kind: "model", name: "Fevir" },
+      ]),
+      sourceId: "fixture-source",
+      index,
+      sanity: "pass",
+    });
+    const scibPcr = candidates.find((c) => c.anchor.label === "ScIB" && c.row_label === "PCR");
+    expect(scibPcr?.metric.decided).toBe("scib-pcr-batch");
+    const diagPcr = candidates.find((c) => c.anchor.label === "Diagnostic" && c.row_label === "PCR");
+    expect(diagPcr?.metric.decided).toBeNull();
+  });
 });

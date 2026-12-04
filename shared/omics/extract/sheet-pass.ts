@@ -29,7 +29,7 @@ import { blocksOf, fieldsOfLine, type SheetField } from "../spans/sheet";
 import type { Candidate } from "./candidate";
 import { buildCandidate } from "./build";
 import { decideCell, headingLevels, orientationOf, type Decider } from "./decide";
-import { resolveMetricHeading } from "./labels";
+import { resolveMetricHeading, tableMetricContext } from "./labels";
 import type { LayerTally } from "./grid-pass";
 
 const valueOf = (field: { text: string } | undefined): string => (field === undefined ? "" : unescapeCell(field.text));
@@ -95,10 +95,11 @@ function detectSheetStructure(index: LayerIndex, block: SheetBlock, decider: Dec
 
   const stubCols: number[] = [];
   if (headingText.length > 1) {
+    const headingContext = tableMetricContext(decider.metrics, headingText);
     stubCols.push(1);
     for (let c = 2; c <= headingText.length; c += 1) {
       const hdr = headingText[c - 1] ?? "";
-      if (hdr !== "" && resolveMetricHeading(decider.metrics, hdr).decided !== null) break;
+      if (hdr !== "" && resolveMetricHeading(decider.metrics, hdr, headingContext).decided !== null) break;
       let nonEmptyInCol = 0;
       let numericInCol = 0;
       for (let r = headerRow + 1; r <= block.rows; r += 1) {
@@ -182,6 +183,7 @@ export function sheetCandidates(args: {
 
     const rowLabels = resolvedRowLabels.map((entry) => entry.rowLabel);
     const orientation = orientationOf(decider, rowLabels, headingText);
+    const metricContext = tableMetricContext(decider.metrics, [...headingText, ...rowLabels]);
 
     for (let row = headerRow + 1; row <= block.rows; row += 1) {
       const fields = fieldsOfLine(index, block.header_line + row);
@@ -213,6 +215,7 @@ export function sheetCandidates(args: {
         const { fields: decided, undecided } = decideCell(decider, {
           metricLevels: inRows ? levels : rowLabel === "" ? [] : [rowLabel],
           metricReadFrom: inRows ? "column_header" : "row_label",
+          metricContext,
           systemText: inRows ? rowLabel : heading,
           systemReadFrom: inRows ? "row_label" : "column_header",
           assessmentText: block.name,
