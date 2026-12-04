@@ -2,6 +2,8 @@
 
 This document describes the reproducible benchmark harness for the paper intake pipeline (`kb/ingest.py`, `kb/promote.py`, `kb/ground.py`, `kb/paper_pipeline.py`, `kb/verify.py`, `kb/discrepancies.py`, and the TypeScript store validators `C14` to `C16`).
 
+The full list of measures the pipeline should be held to, and which of them this benchmark covers so far, is in [intake-benchmark-measures.md](intake-benchmark-measures.md).
+
 ## Goal
 
 Prior automated tests verified only synthetic fixtures and seven structured-text parity sources. This benchmark measures extraction, attachment, entity grounding, automated quality checks, repeatability, and cost across 40 held-out and stratified papers already checked into the store, plus store-wide grounding and known-finding gold sets.
