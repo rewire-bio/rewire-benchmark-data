@@ -31,6 +31,30 @@ Each finished stage writes `stage-<n>.json` and updates `scorecard.json` and `sc
 
 Run `python3 kb/benchmark/select_papers.py` to regenerate `kb/benchmark/papers.jsonl` deterministically from store metadata.
 
+## Fast Local Loop
+
+When iterating locally on rules in `kb/promote.py`, `kb/ground.py`, or `scripts/omics/extract`, use `--fast` to score one paper or the 20 development papers with stages `1,2,3,7`, a single pass per paper, and persistent caches under `--cache-dir` (defaulting to `$INTAKE_BENCH_CACHE` or `~/.cache/rewire-intake-bench`):
+
+```bash
+# Re-score a single paper quickly with warm caches
+python3 kb/benchmark/run.py --fast --paper <source_id> --out <dir>
+
+# Re-score all 20 development papers across 4 workers
+python3 kb/benchmark/run.py --fast --set dev --workers 4 --out <dir>
+```
+
+Prerequisites for `--fast`: `node_modules/.bin/tsx` installed via `npm ci`, `pdftotext` on `PATH`, `ARCHIVE_CACHE` unset, and archived objects for the selected papers present under `data/archive/cache/`. Unlike the full CI path, `--fast` aborts immediately instead of silently skipping papers if any dependency or cached object is missing.
+
+What `--fast` caches:
+
+- Stat-checked store hash (`store_hash_stat_<tag>.json`), falling back to a full SHA-256 read if any store file size or timestamp changes.
+- Persistent base SQLite database (`base/<key>.sqlite`), keyed on `store_sha256` and the Python import closure of `kb/migrate.py`.
+- Pickled base snapshot and parsed store index bundle (`base_cache/<key>.meta.pkl` and `.kb.pkl`), skipping `StoreSnapshot.load` and initial DB scans on warm runs.
+- Manifest-verified per-paper ingest outputs (`ingest/<key>/`), keyed on source ID, target path, object metadata, raw bytes, `BENCHMARK_DATE`, tool versions, TypeScript/JSON/ontology/vocabulary trees, lockfiles, and `kb/ingest.py` / `kb/identity.py` imports (excluding `kb/extract.py` when `tsx` is active).
+- Per-paper split batch audit memos (`audit/before_<key>.json` and `audit/full_<key>.json`) with after-first before-pass reduction.
+
+What stays CI-only: Stage 4 (grounding benchmark), Stage 5 (known findings, TypeScript checks, and seeded faults), Stage 6 (repeat-run determinism verification), `tracemalloc` memory measurement, `--set all` and the `test` split, the `kb/benchmark/check.py` regression gate, and the pull request `fast-loop-equality` job (`kb/benchmark/compare_runs.py`).
+
 ## Paper Set and Dev/Test Separation (`kb/benchmark/papers.jsonl`)
 
 Each selected source has at least 10 results with status `source_checked` or `reproduced`, zero results written by `kb/promote.py`, a non-empty DOI, and at least one archived object. Duplicate DOIs and previously used reader-parity, fixture, or MassSpecGym design papers are excluded from sampling, except the two reader-development JATS XML papers (`2ome-lm-2025` and `clape-smb-2024`), which are pinned to `dev` and excluded from `test`.

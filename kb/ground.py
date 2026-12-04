@@ -80,6 +80,15 @@ REIMPL_TEXT_RE = re.compile(
     r"\b(?:re-?implement\w*|reproduc\w*|re-?train\w*|adapted\s+by)\b",
     re.IGNORECASE,
 )
+_SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_STOP_SEP_RE = re.compile(
+    r"(?:,\s+|;\s+|\band\s+|\bwith\s+|\bagainst\s+|\bversus\s+|\bvs\.?\s+|\bto\s+)",
+    re.IGNORECASE,
+)
+_XREF_TAG_RE = re.compile(r"\[\[XREF:([^\]]+)\]\]")
+_INLINE_PAREN_RE = re.compile(r"^\s*\(([^)]{4,180})\)")
+_PROSE_WORDS_RE = re.compile(r"[A-Za-z]{2,}")
+_COMMA_CAMEL_PAREN_RE = re.compile(r",\s*[A-Z][A-Za-z0-9-]+\s*\(")
 
 ABLATION_RE = re.compile(
     r"(?:\bablation\b|\bw/o\b|\bwithout\b|\bexclude[-_\s]|\bno[-_\s]pretrain|"
@@ -1251,11 +1260,40 @@ def _xml_inline_with_xref_tags(elem: ET.Element) -> str:
     return _gr._norm_ws("".join(parts))
 
 
+def _doc_sentences_for_source(
+    sid: str,
+    doc: _SourceDocInfo,
+    raw_xml_roots: dict[str, ET.Element],
+    doc_sentence_cache: dict[str, list[tuple[str, str, bool]]] | None,
+) -> list[tuple[str, str, bool]]:
+    if doc_sentence_cache is not None and sid in doc_sentence_cache:
+        return doc_sentence_cache[sid]
+    xroot = raw_xml_roots.get(sid)
+    marked_paras: list[str] = []
+    if xroot is not None:
+        for p in xroot.iter():
+            if _local_tag(p.tag).lower() == "p":
+                mp = _xml_inline_with_xref_tags(p)
+                if mp:
+                    marked_paras.append(mp)
+    else:
+        marked_paras = [p[0] for p in doc.paragraphs]
+    sents: list[tuple[str, str, bool]] = [
+        (sent, sent.lower(), sent.isascii())
+        for mp in marked_paras
+        for sent in _SENT_SPLIT_RE.split(mp)
+    ]
+    if doc_sentence_cache is not None:
+        doc_sentence_cache[sid] = sents
+    return sents
+
+
 def _extract_source_evidence_for_row(
     reported_name: str,
     row_locations: list[tuple[str, int, str]],
     source_docs: dict[str, _SourceDocInfo],
     raw_xml_roots: dict[str, ET.Element],
+    doc_sentence_cache: dict[str, list[tuple[str, str, bool]]] | None = None,
 ) -> dict[str, Any]:
     """Read the source layer and XML refs/footnotes tied to a reported row name."""
     clean = _gr._strip_role_and_footnotes_raw(reported_name)
@@ -1291,10 +1329,15 @@ def _extract_source_evidence_for_row(
         if added:
             ev_notes.append(why)
 
+    seen_text_sids: list[str] = []
+    seen_text_sid_set: set[str] = set()
     for sid, tidx, _loc in row_locations:
         doc = source_docs.get(sid)
         if not doc:
             continue
+        if sid not in seen_text_sid_set:
+            seen_text_sid_set.add(sid)
+            seen_text_sids.append(sid)
         row_key = (tidx, norm_tok)
         # 1. Table cell <xref> and footnote references
         for rid in doc.table_row_xrefs.get(row_key, ()):
@@ -1326,55 +1369,45 @@ def _extract_source_evidence_for_row(
                     if sub_rid in doc.refs_by_id:
                         add_ids(doc.refs_by_id[sub_rid], f"footnote {fid} xref {sub_rid}")
 
-        # 2. Local window ties inside XML paragraphs / text layer around `clean`
-        if name_pat:
-            xroot = raw_xml_roots.get(sid)
-            marked_paras: list[str] = []
-            if xroot is not None:
-                for p in xroot.iter():
-                    if _local_tag(p.tag).lower() == "p":
-                        mp = _xml_inline_with_xref_tags(p)
-                        if mp:
-                            marked_paras.append(mp)
-            else:
-                marked_paras = [p[0] for p in doc.paragraphs]
+    # 2. Local window ties inside XML paragraphs / text layer around `clean` (once per unique source doc).
+    if name_pat:
+        clean_lower = clean.lower()
+        clean_ascii = clean.isascii()
+        for sid in seen_text_sids:
+            doc = source_docs[sid]
+            for sent, sent_lower, sent_ascii in _doc_sentences_for_source(sid, doc, raw_xml_roots, doc_sentence_cache):
+                if clean_ascii and sent_ascii and clean_lower not in sent_lower:
+                    continue
+                if not name_pat.search(sent):
+                    continue
+                for m in name_pat.finditer(sent):
+                    right = sent[m.end():]
+                    # Stop at list separators or prepositions introducing comparators (e.g. "with P2Rank [12]")
+                    stop_m = _STOP_SEP_RE.search(right)
+                    local_r = right[:stop_m.start()] if stop_m else right
+                    for xm in _XREF_TAG_RE.finditer(local_r[:28]):
+                        prefix_between = local_r[:xm.start()]
+                        if "," in prefix_between and "]" in prefix_between:
+                            continue
+                        # Do not attribute across arbitrary prose words before an xref
+                        if _PROSE_WORDS_RE.search(_XREF_TAG_RE.sub("", prefix_between)):
+                            continue
+                        xid = xm.group(1).strip()
+                        if xid in doc.refs_by_id:
+                            ref = doc.refs_by_id[xid]
+                            if ref.get("text") and ref["text"] not in citations:
+                                citations.append(ref["text"])
+                            add_ids(ref, f"text citation {xid} next to {clean!r}")
 
-            for mp in marked_paras:
-                for sent in re.split(r"(?<=[.!?])\s+", mp):
-                    if not name_pat.search(sent):
-                        continue
-                    for m in name_pat.finditer(sent):
-                        right = sent[m.end():]
-                        # Stop at list separators or prepositions introducing comparators (e.g. "with P2Rank [12]")
-                        stop_m = re.search(
-                            r"(?:,\s+|;\s+|\band\s+|\bwith\s+|\bagainst\s+|\bversus\s+|\bvs\.?\s+|\bto\s+)",
-                            right,
-                            re.IGNORECASE,
-                        )
-                        local_r = right[:stop_m.start()] if stop_m else right
-                        for xm in re.finditer(r"\[\[XREF:([^\]]+)\]\]", local_r[:28]):
-                            prefix_between = local_r[:xm.start()]
-                            if "," in prefix_between and "]" in prefix_between:
-                                continue
-                            # Do not attribute across arbitrary prose words before an xref
-                            if re.search(r"[A-Za-z]{2,}", re.sub(r"\[\[XREF:[^\]]+\]\]", "", prefix_between)):
-                                continue
-                            xid = xm.group(1).strip()
-                            if xid in doc.refs_by_id:
-                                ref = doc.refs_by_id[xid]
-                                if ref.get("text") and ref["text"] not in citations:
-                                    citations.append(ref["text"])
-                                add_ids(ref, f"text citation {xid} next to {clean!r}")
-
-                        # Immediate parenthetical URL/repo right beside system name: e.g. BERT2OME (https://...)
-                        paren_m = re.match(r"^\s*\(([^)]{4,180})\)", right)
-                        if paren_m:
-                            add_ids(_extract_identifiers_from_text(paren_m.group(1)), f"inline identifier beside {clean!r}")
-                        elif (
-                            any(k in sent.lower() for k in ("source code", "repository", "weights", "web server", "datasets and codes", "code can be obtained"))
-                            and not re.search(r",\s*[A-Z][A-Za-z0-9-]+\s*\(", sent)
-                        ):
-                            add_ids(_extract_identifiers_from_text(sent), f"sentence identifier for {clean!r}")
+                    # Immediate parenthetical URL/repo right beside system name: e.g. BERT2OME (https://...)
+                    paren_m = _INLINE_PAREN_RE.match(right)
+                    if paren_m:
+                        add_ids(_extract_identifiers_from_text(paren_m.group(1)), f"inline identifier beside {clean!r}")
+                    elif (
+                        any(k in sent_lower for k in ("source code", "repository", "weights", "web server", "datasets and codes", "code can be obtained"))
+                        and not _COMMA_CAMEL_PAREN_RE.search(sent)
+                    ):
+                        add_ids(_extract_identifiers_from_text(sent), f"sentence identifier for {clean!r}")
 
     return {
         "dois": sorted(dois),
@@ -1706,6 +1739,7 @@ def decide_configuration(
     row_locations: list[tuple[str, int, str]] | None = None,
     source_docs: dict[str, _SourceDocInfo] | None = None,
     raw_xml_roots: dict[str, ET.Element] | None = None,
+    doc_sentence_cache: dict[str, list[tuple[str, str, bool]]] | None = None,
     allow_model_tiebreak: bool = False,
     model_id: str | None = None,
     model_fn: Callable[..., dict[str, Any]] | None = None,
@@ -1723,6 +1757,7 @@ def decide_configuration(
         row_locations or [],
         source_docs or {},
         raw_xml_roots or {},
+        doc_sentence_cache=doc_sentence_cache,
     )
 
     candidate_map: dict[str, dict[str, Any]] = {}
@@ -2360,6 +2395,7 @@ def ground_batch(
     counts_by_decision = {"grounded": 0, "new_model": 0, "baseline_or_method": 0, "undecided": 0}
     counts_by_rule: dict[str, int] = {}
 
+    doc_sentence_cache: dict[str, list[tuple[str, str, bool]]] = {}
     for cfg in configs:
         cid = str(cfg["id"])
         raw_dec = decide_configuration(
@@ -2368,6 +2404,7 @@ def ground_batch(
             row_locations=row_locs.get(cid, []),
             source_docs=source_docs,
             raw_xml_roots=raw_xml_roots,
+            doc_sentence_cache=doc_sentence_cache,
             allow_model_tiebreak=allow_model_tiebreak,
             model_id=model_id,
             model_fn=model_fn,
@@ -2475,6 +2512,7 @@ def ground_store_unparented(
     # Load source docs lazily for configurations whose sources are present in local archive
     doc_cache: dict[str, _SourceDocInfo | None] = {}
     xml_cache: dict[str, ET.Element] = {}
+    doc_sentence_cache: dict[str, list[tuple[str, str, bool]]] = {}
     resolved_dir = decision_dir if decision_dir is not None else (root / DECISION_STORE_REL)
     today = date_str or dt.datetime.now(dt.timezone.utc).date().isoformat()
     decided_at = f"{today}T00:00:00Z" if date_str else dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -2516,6 +2554,7 @@ def ground_store_unparented(
             row_locations=locs,
             source_docs=local_docs,
             raw_xml_roots=local_xmls,
+            doc_sentence_cache=doc_sentence_cache,
         )
         if write_decisions:
             stored_dec, rel_path = _write_idempotent_decision(

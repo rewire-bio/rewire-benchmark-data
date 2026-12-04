@@ -2594,7 +2594,8 @@ def _validate_records_python(
             if not isinstance(attrs.get("candidate_id"), str) or not attrs["candidate_id"]:
                 problems.append(f"{rid}: missing candidate_id")
             eval_links = [l for l in (rec.get("links") or []) if l["relation"] == "evaluation"]
-            if len(eval_links) != 1 or eval_links[0]["target_id"] not in (set(by_id) | existing_ids):
+            target_ev = eval_links[0]["target_id"] if len(eval_links) == 1 else ""
+            if len(eval_links) != 1 or (target_ev not in by_id and target_ev not in existing_ids):
                 problems.append(f"{rid}: result evaluation link invalid")
             if len(eval_links) == 1 and isinstance(m, str) and m:
                 cond_sig = (

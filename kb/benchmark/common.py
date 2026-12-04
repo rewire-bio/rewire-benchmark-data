@@ -1,11 +1,13 @@
 """Shared utilities for the paper intake benchmark."""
 from __future__ import annotations
 
+import ast
 import collections
 from dataclasses import dataclass
 import glob
 import gzip
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -105,7 +107,180 @@ def atomic_write_json(path: Path, payload: Any, *, indent: int | None = 2) -> No
     atomic_write_text(path, text)
 
 
-def compute_input_hashes(root: Path) -> dict[str, str]:
+WRITABLE_DATA_SUBDIRS: tuple[str, ...] = (
+    "data/archive/objects",
+    "data/archive/cache",
+    "data/entities",
+    "data/evidence",
+    "data/omics/layers",
+    "data/provenance/records",
+)
+
+
+def _normalize_archive_object_manifest(raw_bytes: bytes) -> bytes:
+    """Strip wall-clock first_seen_at from archive object JSONL rows; audits do not read it."""
+    lines_out: list[str] = []
+    for line in raw_bytes.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            lines_out.append(line)
+            continue
+        if isinstance(obj, dict) and "first_seen_at" in obj:
+            obj = dict(obj)
+            obj.pop("first_seen_at", None)
+        lines_out.append(canonical_json_dumps(obj))
+    return ("\n".join(lines_out) + ("\n" if lines_out else "")).encode("utf-8")
+
+
+def hash_writable_data_tree(work_dir: Path) -> str:
+    """Hash all regular files under writable paper work_dir/data subdirectories."""
+    h = hashlib.sha256()
+    root_res = work_dir.resolve()
+    unique: dict[str, Path] = {}
+    for rel in WRITABLE_DATA_SUBDIRS:
+        base = work_dir / rel
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames.sort()
+            for fname in sorted(filenames):
+                p = Path(dirpath) / fname
+                if p.is_file() and not p.is_symlink():
+                    pr = p.resolve()
+                    try:
+                        rel_p = pr.relative_to(root_res).as_posix()
+                    except ValueError:
+                        rel_p = pr.as_posix()
+                    unique[rel_p] = pr
+    for rel_p in sorted(unique):
+        raw = unique[rel_p].read_bytes()
+        if rel_p.startswith("data/archive/objects/") and rel_p.endswith(".jsonl"):
+            raw = _normalize_archive_object_manifest(raw)
+        h.update(rel_p.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(raw)
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def hash_files(paths: list[Path], root: Path) -> str:
+    """Hash a set of files deterministically by relative path and contents."""
+    h = hashlib.sha256()
+    root_res = root.resolve()
+    unique: dict[str, Path] = {}
+    for p in paths:
+        if not p.is_file():
+            continue
+        pr = p.resolve()
+        try:
+            rel = pr.relative_to(root_res).as_posix()
+        except ValueError:
+            rel = pr.as_posix()
+        unique[rel] = pr
+    for rel in sorted(unique):
+        h.update(rel.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(unique[rel].read_bytes())
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def python_import_closure(
+    entry_files: list[Path],
+    root: Path,
+    *,
+    exclude: set[Path] | None = None,
+) -> list[Path]:
+    """Return sorted repository Python files transitively imported by `entry_files`."""
+    root_res = root.resolve()
+    kb_res = root_res / "kb"
+    bench_res = kb_res / "benchmark"
+    excluded = {p.resolve() for p in exclude} if exclude else set()
+
+    def _resolve_mod(mod_name: str, anchor_dir: Path, level: int) -> list[Path]:
+        parts = [p for p in mod_name.split(".") if p] if mod_name else []
+        if level > 0:
+            base = anchor_dir
+            for _ in range(level - 1):
+                base = base.parent
+            bases = [base]
+        else:
+            bases = [anchor_dir, root_res, kb_res, bench_res]
+        found: list[Path] = []
+        for base in bases:
+            if parts:
+                py_cand = base.joinpath(*parts).with_suffix(".py")
+                init_cand = base.joinpath(*parts, "__init__.py")
+            else:
+                py_cand = None
+                init_cand = base / "__init__.py"
+            for cand in (py_cand, init_cand):
+                if cand is not None and cand.is_file():
+                    cr = cand.resolve()
+                    if cr in excluded:
+                        continue
+                    try:
+                        cr.relative_to(root_res)
+                    except ValueError:
+                        continue
+                    found.append(cr)
+        return found
+
+    visited: set[Path] = set()
+    queue: list[Path] = []
+    for ef in entry_files:
+        if ef.is_file():
+            er = ef.resolve()
+            if er not in excluded and er not in visited:
+                visited.add(er)
+                queue.append(er)
+
+    while queue:
+        cur = queue.pop()
+        try:
+            tree = ast.parse(cur.read_text(encoding="utf-8"), filename=str(cur))
+        except (OSError, SyntaxError):
+            continue
+        anchor = cur.parent
+        for node in ast.walk(tree):
+            targets: list[Path] = []
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    targets.extend(_resolve_mod(alias.name, anchor, 0))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                targets.extend(_resolve_mod(mod, anchor, node.level))
+                for alias in node.names:
+                    if alias.name != "*":
+                        sub = f"{mod}.{alias.name}" if mod else alias.name
+                        targets.extend(_resolve_mod(sub, anchor, node.level))
+            for tgt in targets:
+                if tgt not in excluded and tgt not in visited:
+                    visited.add(tgt)
+                    queue.append(tgt)
+    return sorted(visited)
+
+
+def _store_files(root: Path) -> list[Path]:
+    store_patterns = (
+        "data/entities/*.jsonl",
+        "data/evidence/*/*.jsonl",
+        "data/vocab/*.ttl",
+        "data/archive/objects/*.jsonl",
+        "data/omics/layers/registry.jsonl",
+        "kb/curation/*.jsonl",
+        "kb/curation/*.txt",
+    )
+    store_files: list[Path] = []
+    for pat in store_patterns:
+        store_files.extend(Path(p) for p in glob.glob(str(root / pat)))
+    return sorted({p for p in store_files if p.is_file()})
+
+
+def compute_input_hashes(root: Path, *, cache_dir: Path | None = None) -> dict[str, str]:
     """Compute hashes of pipeline/benchmark code and canonical store files for --resume."""
     code_h = hashlib.sha256()
     code_files: list[Path] = []
@@ -123,30 +298,58 @@ def compute_input_hashes(root: Path) -> dict[str, str]:
         code_h.update(p.read_bytes())
         code_h.update(b"\x00")
 
-    store_h = hashlib.sha256()
-    store_patterns = (
-        "data/entities/*.jsonl",
-        "data/evidence/*/*.jsonl",
-        "data/vocab/*.ttl",
-        "data/archive/objects/*.jsonl",
-        "data/omics/layers/registry.jsonl",
-        "kb/curation/*.jsonl",
-        "kb/curation/*.txt",
-    )
-    store_files: list[Path] = []
-    for pat in store_patterns:
-        store_files.extend(Path(p) for p in glob.glob(str(root / pat)))
-    for p in sorted(set(store_files)):
-        if p.is_file():
+    store_files = _store_files(root)
+    store_sha256: str | None = None
+    stat_path: Path | None = None
+    store_stat: list[list[Any]] | None = None
+    if cache_dir is not None:
+        root_tag = sha256_bytes(str(root.resolve()).encode("utf-8"))[:12]
+        stat_path = cache_dir / f"store_hash_stat_{root_tag}.json"
+        store_stat = []
+        for p in store_files:
+            st = p.stat()
+            store_stat.append([
+                p.relative_to(root).as_posix(),
+                st.st_size,
+                st.st_mtime_ns,
+                st.st_ctime_ns,
+                st.st_ino,
+            ])
+        if stat_path.is_file():
+            try:
+                saved = json.loads(stat_path.read_text(encoding="utf-8"))
+                if (
+                    saved.get("root") == str(root.resolve())
+                    and saved.get("files") == store_stat
+                    and isinstance(saved.get("store_sha256"), str)
+                ):
+                    store_sha256 = saved["store_sha256"]
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    if store_sha256 is None:
+        store_h = hashlib.sha256()
+        for p in store_files:
             rel = p.relative_to(root).as_posix()
             store_h.update(rel.encode("utf-8"))
             store_h.update(b"\x00")
             store_h.update(p.read_bytes())
             store_h.update(b"\x00")
+        store_sha256 = store_h.hexdigest()
+        if stat_path is not None and store_stat is not None:
+            atomic_write_json(
+                stat_path,
+                {
+                    "root": str(root.resolve()),
+                    "files": store_stat,
+                    "store_sha256": store_sha256,
+                },
+                indent=None,
+            )
 
     return {
         "code_sha256": code_h.hexdigest(),
-        "store_sha256": store_h.hexdigest(),
+        "store_sha256": store_sha256,
     }
 
 
@@ -428,6 +631,37 @@ def build_base_sqlite(root: Path, db_path: Path) -> Path:
     return db_path
 
 
+def base_sqlite_cache_key(root: Path, store_sha256: str) -> str:
+    """Compute cache key for the persisted base SQLite from store and migrate closure."""
+    migrate_files = python_import_closure([root / "kb" / "migrate.py"], root)
+    code_sha = sha256_canonical({
+        "migrate_closure_sha256": hash_files(migrate_files, root),
+        "build_base_sqlite": inspect.getsource(build_base_sqlite),
+    })
+    return sha256_canonical({"store_sha256": store_sha256, "code_sha256": code_sha})[:32]
+
+
+def ensure_cached_base_sqlite(root: Path, cache_dir: Path, store_sha256: str) -> tuple[Path, bool, str]:
+    """Return `(base_db_path, hit, base_key)`, building atomically and pruning older keys on miss."""
+    key = base_sqlite_cache_key(root, store_sha256)
+    base_dir = cache_dir / "base"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    target = base_dir / f"{key}.sqlite"
+    if target.is_file():
+        return target, True, key
+    tmp = base_dir / f".{key}.{os.getpid()}.tmp"
+    try:
+        build_base_sqlite(root, tmp)
+        tmp.replace(target)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+    for old in base_dir.glob("*.sqlite"):
+        if old.name != target.name:
+            old.unlink(missing_ok=True)
+    return target, False, key
+
+
 def _expand_study_sources_in_db(conn: sqlite3.Connection, seed_sources: set[str]) -> set[str]:
     if not seed_sources:
         return set()
@@ -589,14 +823,7 @@ def prepare_paper_workspace(
     (work_dir / "data").mkdir(parents=True, exist_ok=True)
     for rel in ("data/vocab", "data/ontology"):
         _symlink_if_exists(root / rel, work_dir / rel)
-    for rel in (
-        "data/archive/objects",
-        "data/archive/cache",
-        "data/entities",
-        "data/evidence",
-        "data/omics/layers",
-        "data/provenance/records",
-    ):
+    for rel in WRITABLE_DATA_SUBDIRS:
         (work_dir / rel).mkdir(parents=True, exist_ok=True)
 
     if study_sources_override is not None:

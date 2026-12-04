@@ -2269,5 +2269,537 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertNotIn("| test-p | test |", md)
 
 
+class TestFastLoopCaches(unittest.TestCase):
+    def _make_mock_repo(self, td: str) -> tuple[Path, Path]:
+        import gzip
+
+        xml_bytes = (REPO_ROOT / "kb/tests/fixtures/ingest_paper/paper.xml").read_bytes()
+        xml_sha = bench_common.sha256_bytes(xml_bytes)
+
+        root = Path(td) / "repo"
+        root.mkdir()
+        for rel in ("prompts", "shared", "scripts", "data/vocab", "data/ontology", "node_modules", "package.json", "tsconfig.json"):
+            if (REPO_ROOT / rel).exists():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(REPO_ROOT / rel, root / rel)
+        shutil.copytree(REPO_ROOT / "kb", root / "kb", ignore=shutil.ignore_patterns("__pycache__", "build"))
+
+        for rel in ("data/entities", "data/evidence/evaluations", "data/evidence/results", "data/evidence/claims", "data/archive/objects", "data/omics/layers"):
+            (root / rel).mkdir(parents=True, exist_ok=True)
+
+        gz_path = root / "data/archive/cache" / xml_sha[:2] / f"{xml_sha}.gz"
+        gz_path.parent.mkdir(parents=True, exist_ok=True)
+        gz_path.write_bytes(gzip.compress(xml_bytes))
+        (root / "data/archive/objects/0.jsonl").write_text(
+            json.dumps({"sha256": xml_sha, "media_type": "application/xml", "bytes": len(xml_bytes), "source_ids": ["mock-xml"], "mirrors": [], "origin": "https://example.org/p.xml"}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/sources.jsonl").write_text(
+            json.dumps({"id": "mock-xml", "kind": "source", "name": "Mock XML", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"doi": "10.1000/xml"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/models.jsonl").write_text(
+            json.dumps({"id": "model-synthdna", "kind": "model", "name": "SynthDNA", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"reported_name": "SynthDNA"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/configurations.jsonl").write_text(
+            json.dumps({"id": "cfg-mock", "kind": "configuration", "name": "SynthDNA-Base", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "configuration_of", "target_id": "model-synthdna"}], "attributes": {"reported_name": "SynthDNA-Base"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/datasets.jsonl").write_text("", encoding="utf-8")
+        (root / "data/evidence/evaluations/0.jsonl").write_text(
+            json.dumps({"id": "ev-mock", "kind": "evaluation", "name": "E1", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "system", "target_id": "cfg-mock"}], "attributes": {"comparison": {"split": "test"}}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/evidence/results/0.jsonl").write_text(
+            json.dumps({"id": "res-mock", "kind": "result", "name": "R1", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "evaluation", "target_id": "ev-mock"}], "attributes": {"metric": "auroc", "metric_direction": "higher", "unit": "fraction", "printed_value": "0.912", "numeric_value": "0.912", "source_locator": "Table 1, row 1"}}) + "\n",
+            encoding="utf-8",
+        )
+        papers_path = Path(td) / "papers.jsonl"
+        papers_path.write_text(
+            json.dumps({"source_id": "mock-xml", "doi": "10.1000/xml", "archive_key": xml_sha, "stratum": "jats_xml", "subtype": "jats_table_grid", "split": "dev", "number_of_gold_results": 1, "mirrors": [], "media_type": "application/xml"}) + "\n",
+            encoding="utf-8",
+        )
+        return root, papers_path
+
+    def test_store_stat_cache_and_base_sqlite_staleness(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, _ = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            h1 = bench_common.compute_input_hashes(root, cache_dir=cache_dir)
+            h1_again = bench_common.compute_input_hashes(root, cache_dir=cache_dir)
+            self.assertEqual(h1["store_sha256"], h1_again["store_sha256"])
+
+            db1, hit1, key1 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h1["store_sha256"])
+            self.assertFalse(hit1)
+            self.assertTrue(db1.is_file())
+
+            _, hit2, key2 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h1["store_sha256"])
+            self.assertTrue(hit2)
+            self.assertEqual(key1, key2)
+
+            # Mutating migrate.py invalidates base sqlite key without touching store.
+            migrate_path = root / "kb/migrate.py"
+            migrate_path.write_text(migrate_path.read_text(encoding="utf-8") + "\n# stale\n", encoding="utf-8")
+            _, hit3, key3 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h1["store_sha256"])
+            self.assertFalse(hit3)
+            self.assertNotEqual(key1, key3)
+            self.assertEqual(len(list((cache_dir / "base").glob("*.sqlite"))), 1)
+
+            # Mutating a store file invalidates the stat-cached store hash and sqlite cache.
+            datasets_path = root / "data/entities/datasets.jsonl"
+            datasets_path.write_text(
+                json.dumps({"id": "ds-1", "kind": "dataset", "name": "D1", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {}}) + "\n",
+                encoding="utf-8",
+            )
+            h2 = bench_common.compute_input_hashes(root, cache_dir=cache_dir)
+            self.assertNotEqual(h1["store_sha256"], h2["store_sha256"])
+            _, hit4, key4 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h2["store_sha256"])
+            self.assertFalse(hit4)
+            self.assertNotEqual(key3, key4)
+            self.assertEqual(len(list((cache_dir / "base").glob("*.sqlite"))), 1)
+
+    def test_base_bundle_warm_hit_skips_snapshot_load_and_invalidates(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            out1 = Path(td) / "out1"
+            out2 = Path(td) / "out2"
+            out3 = Path(td) / "out3"
+
+            sc1 = bench_run.run_benchmark(
+                root=root,
+                papers_path=papers_path,
+                split="dev",
+                out_dir=out1,
+                workers=1,
+                fast=True,
+                cache_dir=cache_dir,
+            )
+            self.assertFalse(sc1["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertFalse(sc1["cost"]["stages"]["base_db_build"]["bundle_cached"])
+
+            with mock.patch.object(bench_common.StoreSnapshot, "load", side_effect=AssertionError("unexpected StoreSnapshot.load")):
+                sc2 = bench_run.run_benchmark(
+                    root=root,
+                    papers_path=papers_path,
+                    split="dev",
+                    out_dir=out2,
+                    workers=1,
+                    fast=True,
+                    cache_dir=cache_dir,
+                )
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertEqual(sc1["scorecard_sha256"], sc2["scorecard_sha256"])
+
+            # Mutating gold.py in the mock root invalidates base_bundle_cache_key and prunes old pkl files.
+            gold_path = root / "kb/benchmark/gold.py"
+            gold_path.write_text(gold_path.read_text(encoding="utf-8") + "\n# stale\n", encoding="utf-8")
+            sc3 = bench_run.run_benchmark(
+                root=root,
+                papers_path=papers_path,
+                split="dev",
+                out_dir=out3,
+                workers=1,
+                fast=True,
+                cache_dir=cache_dir,
+            )
+            self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertFalse(sc3["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertEqual(len(list((cache_dir / "base_cache").glob("*.pkl"))), 2)
+
+    def test_audit_reduced_before_matches_two_pass_and_memo_staleness(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root, _ = self._make_mock_repo(td)
+            base_db = Path(td) / "base.sqlite"
+            bench_common.build_base_sqlite(root, base_db)
+            cache_dir = Path(td) / "cache"
+            store_sha = bench_common.compute_input_hashes(root, cache_dir=cache_dir)["store_sha256"]
+            audit_hashes = bench_stages._audit_code_hashes(root)
+
+            def two_pass(conn: sqlite3.Connection, work_dir: Path, recs: list[dict[str, object]], psids: set[str]) -> dict[str, object]:
+                proxy = bench_common.IsolatedSqliteConnectionProxy(conn)
+                akw = {
+                    "boards_path": work_dir / "_bench_absent/boards.json",
+                    "discrepancies_path": work_dir / "_bench_absent/discrepancies.json",
+                    "archive_cache": work_dir / "data/archive/cache",
+                }
+                before_res = bench_stages.kb_audit.run_audits(proxy, work_dir, **akw)
+                conn.execute("SAVEPOINT twopass")
+                try:
+                    bench_stages.kb_promote.insert_records_into_db(proxy, work_dir, recs, paper_source_ids=psids)
+                    after_res = bench_stages.kb_audit.run_audits(proxy, work_dir, **akw)
+                finally:
+                    conn.execute("ROLLBACK TO SAVEPOINT twopass")
+                    conn.execute("RELEASE SAVEPOINT twopass")
+                b_map = bench_stages._finding_sigs(before_res)
+                a_map = bench_stages._finding_sigs(after_res)
+                batch_ids = {r["id"] for r in recs}
+                nf = {}
+                for aid in sorted(a_map):
+                    _, a_sigs = a_map[aid]
+                    _, b_sigs = b_map.get(aid, ("not checked", {}))
+                    added = [v for k, v in sorted(a_sigs.items()) if k not in b_sigs and (set(v["record_ids"]) & batch_ids)]
+                    if added:
+                        nf[aid] = added
+                return {"checked": True, "new_findings": nf, "statuses": {aid: a_map[aid][0] for aid in sorted(a_map)}}
+
+            work_dir = Path(td) / "work"
+            for rel in bench_common.WRITABLE_DATA_SUBDIRS:
+                (work_dir / rel).mkdir(parents=True, exist_ok=True)
+
+            mem_conn = bench_common.clone_sqlite_to_memory(base_db)
+            try:
+                # 1. Clean batch: no finding touches batch so only 1 run_audits pass runs (never only=set()).
+                clean_recs = [
+                    {
+                        "id": "res-clean-1",
+                        "kind": "result",
+                        "name": "Clean result",
+                        "status": "source_checked",
+                        "facets": {},
+                        "source_ids": ["mock-xml"],
+                        "links": [{"relation": "evaluation", "target_id": "ev-mock"}],
+                        "attributes": {
+                            "metric": "auprc",
+                            "metric_direction": "higher",
+                            "unit": "fraction",
+                            "printed_value": "0.85",
+                            "numeric_value": "0.85",
+                            "source_locator": "Table 1, row 2",
+                        },
+                    }
+                ]
+                exp_clean = two_pass(mem_conn, work_dir, clean_recs, {"mock-xml"})
+                orig_run_audits = bench_stages.kb_audit.run_audits
+                call_onlys: list[object] = []
+
+                def spy_audits(*args, **kwargs):
+                    call_onlys.append(kwargs.get("only"))
+                    return orig_run_audits(*args, **kwargs)
+
+                with mock.patch.object(bench_stages.kb_audit, "run_audits", side_effect=spy_audits):
+                    got_clean, mode_clean = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn,
+                        root_dir=work_dir,
+                        records=clean_recs,
+                        paper_source_ids={"mock-xml"},
+                        removed_ids=set(),
+                        cache_dir=None,
+                        store_sha256="",
+                        audit_code_hashes=None,
+                    )
+                self.assertEqual(got_clean, exp_clean)
+                self.assertEqual(call_onlys, [None])
+                self.assertEqual(mode_clean, "reduced")
+
+                # 2. Seeded finding batch (unparented config): reduced before-pass matches 2-pass AND populates split before-memo.
+                def make_unparented_batch(suffix: str, label: str) -> list[dict[str, object]]:
+                    cfg_id = f"cfg-unparented-{suffix}"
+                    ev_id = f"ev-unparented-{suffix}"
+                    res_id = f"res-unparented-{suffix}"
+                    return [
+                        {
+                            "id": cfg_id,
+                            "kind": "configuration",
+                            "name": label,
+                            "status": "source_checked",
+                            "facets": {},
+                            "source_ids": ["mock-xml"],
+                            "links": [],
+                            "attributes": {"reported_name": label},
+                        },
+                        {
+                            "id": ev_id,
+                            "kind": "evaluation",
+                            "name": f"Eval {suffix}",
+                            "status": "source_checked",
+                            "facets": {},
+                            "source_ids": ["mock-xml"],
+                            "links": [{"relation": "system", "target_id": cfg_id}],
+                            "attributes": {"comparison": {"split": "test"}},
+                        },
+                        {
+                            "id": res_id,
+                            "kind": "result",
+                            "name": f"Res {suffix}",
+                            "status": "source_checked",
+                            "facets": {},
+                            "source_ids": ["mock-xml"],
+                            "links": [{"relation": "evaluation", "target_id": ev_id}],
+                            "attributes": {
+                                "metric": "auroc",
+                                "metric_direction": "higher",
+                                "unit": "fraction",
+                                "printed_value": "0.88",
+                                "numeric_value": "0.88",
+                                "source_locator": f"Table 1, row {suffix}",
+                            },
+                        },
+                    ]
+
+                bad_recs = make_unparented_batch("seed1", "OrphanModel-Base")
+                exp_bad = two_pass(mem_conn, work_dir, bad_recs, {"mock-xml"})
+                self.assertIn("unparented-configurations", exp_bad["new_findings"])
+
+                got_bad_1, mode_1 = bench_stages._execute_worker_batch_audit(
+                    mem_conn=mem_conn,
+                    root_dir=work_dir,
+                    records=bad_recs,
+                    paper_source_ids={"mock-xml"},
+                    removed_ids=set(),
+                    cache_dir=cache_dir,
+                    store_sha256=store_sha,
+                    audit_code_hashes=audit_hashes,
+                )
+                self.assertEqual(got_bad_1, exp_bad)
+                self.assertEqual(mode_1, "reduced")
+
+                # Full memo hit: neither run_audits nor insert_records_into_db is called.
+                with mock.patch.object(bench_stages.kb_audit, "run_audits", side_effect=AssertionError("audit should be memoized")), mock.patch.object(
+                    bench_stages.kb_promote, "insert_records_into_db", side_effect=AssertionError("insert should be memoized")
+                ):
+                    got_bad_2, mode_2 = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn,
+                        root_dir=work_dir,
+                        records=bad_recs,
+                        paper_source_ids={"mock-xml"},
+                        removed_ids=set(),
+                        cache_dir=cache_dir,
+                        store_sha256=store_sha,
+                        audit_code_hashes=audit_hashes,
+                    )
+                self.assertEqual(got_bad_2, exp_bad)
+                self.assertEqual(mode_2, "full_memo")
+
+                # Changing a batch field hits before-memo (runs after pass once, zero before pass).
+                bad_recs_2 = make_unparented_batch("seed2", "OrphanModel-Large")
+                before_calls: list[object] = []
+
+                def spy_before(*args, **kwargs):
+                    before_calls.append(kwargs.get("only"))
+                    return orig_run_audits(*args, **kwargs)
+
+                with mock.patch.object(bench_stages.kb_audit, "run_audits", side_effect=spy_before):
+                    got_bad_3, mode_3 = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn,
+                        root_dir=work_dir,
+                        records=bad_recs_2,
+                        paper_source_ids={"mock-xml"},
+                        removed_ids=set(),
+                        cache_dir=cache_dir,
+                        store_sha256=store_sha,
+                        audit_code_hashes=audit_hashes,
+                    )
+                self.assertEqual(mode_3, "before_memo")
+                self.assertEqual(before_calls, [None])
+                self.assertEqual(got_bad_3, two_pass(mem_conn, work_dir, bad_recs_2, {"mock-xml"}))
+
+                # Reordering attribute dict keys must miss full_memo (insert_records_into_db persists attribute_order).
+                reordered = [
+                    {
+                        "id": "res-attr-order",
+                        "kind": "result",
+                        "name": "Order test",
+                        "status": "source_checked",
+                        "facets": {},
+                        "source_ids": ["mock-xml"],
+                        "links": [{"relation": "evaluation", "target_id": "ev-mock"}],
+                        "attributes": {"reported_name": "A", "metric": "auroc"},
+                    }
+                ]
+                _, m_ord1 = bench_stages._execute_worker_batch_audit(
+                    mem_conn=mem_conn, root_dir=work_dir, records=reordered,
+                    paper_source_ids={"mock-xml"}, removed_ids=set(),
+                    cache_dir=cache_dir, store_sha256=store_sha, audit_code_hashes=audit_hashes,
+                )
+                self.assertNotEqual(m_ord1, "full_memo")
+                reordered_swapped = [{**reordered[0], "attributes": {"metric": "auroc", "reported_name": "A"}}]
+                _, m_ord2 = bench_stages._execute_worker_batch_audit(
+                    mem_conn=mem_conn, root_dir=work_dir, records=reordered_swapped,
+                    paper_source_ids={"mock-xml"}, removed_ids=set(),
+                    cache_dir=cache_dir, store_sha256=store_sha, audit_code_hashes=audit_hashes,
+                )
+                self.assertNotEqual(m_ord2, "full_memo")
+
+                # Staleness on removed_ids, paper_source_ids, sources.jsonl, store_sha256, and kb/discrepancies.py.
+                for label in ("removed_ids", "paper_source_ids", "sources", "store_sha", "discrepancies"):
+                    r_ids = {"extra-removed"} if label == "removed_ids" else set()
+                    p_ids = {"mock-xml", "extra-src"} if label == "paper_source_ids" else {"mock-xml"}
+                    s_sha = "deadbeef" * 8 if label == "store_sha" else store_sha
+                    if label == "sources":
+                        (work_dir / "data/entities/sources.jsonl").write_text('{"id":"src-x","kind":"source"}\n', encoding="utf-8")
+                    if label == "discrepancies":
+                        dp = root / "kb/discrepancies.py"
+                        dp.write_text(dp.read_text(encoding="utf-8") + "\n# audit stale\n", encoding="utf-8")
+                        ah = bench_stages._audit_code_hashes(root)
+                    else:
+                        ah = audit_hashes
+                    _, m_stale = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn, root_dir=work_dir, records=bad_recs,
+                        paper_source_ids=p_ids, removed_ids=r_ids,
+                        cache_dir=cache_dir, store_sha256=s_sha, audit_code_hashes=ah,
+                    )
+                    self.assertNotEqual(m_stale, "full_memo", f"Expected full memo miss when mutating {label}")
+            finally:
+                mem_conn.close()
+
+    def test_ingest_cache_hit_excludes_extract_and_detects_staleness_and_corruption(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            # Copy scripts and data/vocab so tests can mutate them without touching REPO_ROOT.
+            for rel in ("scripts", "shared", "data/vocab", "data/ontology"):
+                dst = root / rel
+                if dst.is_symlink():
+                    dst.unlink()
+                    shutil.copytree(REPO_ROOT / rel, dst)
+
+            cache_dir = Path(td) / "cache"
+            out1 = Path(td) / "out1"
+            out2 = Path(td) / "out2"
+            out3 = Path(td) / "out3"
+            out4 = Path(td) / "out4"
+
+            with mock.patch.object(bench_stages.kb_extract, "extract_sheet_candidates", side_effect=AssertionError("kb_extract must not run with tsx")), mock.patch.object(
+                bench_stages.kb_extract, "extract_markup_candidates", side_effect=AssertionError("kb_extract must not run with tsx")
+            ):
+                sc1 = bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", out_dir=out1, workers=1, fast=True, cache_dir=cache_dir
+                )
+            p1 = sc1["cost"]["stage7"]["per_paper"][0]
+            self.assertFalse(p1["ingest_cached"])
+
+            # Mutating kb/extract.py must NOT invalidate ingest cache when tsx is used.
+            extract_py = root / "kb/extract.py"
+            extract_py.write_text(extract_py.read_text(encoding="utf-8") + "\n# extract rule edit\n", encoding="utf-8")
+
+            with mock.patch.object(bench_stages.kb_ingest, "ingest", side_effect=AssertionError("ingest should hit cache")):
+                sc2 = bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", out_dir=out2, workers=1, fast=True, cache_dir=cache_dir
+                )
+            p2 = sc2["cost"]["stage7"]["per_paper"][0]
+            self.assertTrue(p2["ingest_cached"])
+            self.assertEqual(p2["breakdown_s"]["ingest"], 0.0)
+            self.assertEqual(sc1["scorecard_sha256"], sc2["scorecard_sha256"])
+
+            # Mutating scripts/archive, data/vocab, kb/ingest.py, or BENCHMARK_DATE invalidates ingest_code_cache_key.
+            k0 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
+            self.assertNotEqual(k0, bench_stages.ingest_code_cache_key(root, bench_date="2026-12-04", use_ts=True))
+            k_arch = root / "scripts/archive/cli.ts"
+            k_arch.write_text(k_arch.read_text(encoding="utf-8") + "\n// edit\n", encoding="utf-8")
+            k1 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
+            self.assertNotEqual(k0, k1)
+            vocab_ttl = next((root / "data/vocab").glob("*.ttl"))
+            vocab_ttl.write_text(vocab_ttl.read_text(encoding="utf-8") + "\n# vocab\n", encoding="utf-8")
+            k2 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
+            self.assertNotEqual(k1, k2)
+
+            # Mutating kb/ingest.py forces a cold ingest on full benchmark run.
+            ingest_py = root / "kb/ingest.py"
+            ingest_py.write_text(ingest_py.read_text(encoding="utf-8") + "\n# ingest stale\n", encoding="utf-8")
+            sc3 = bench_run.run_benchmark(
+                root=root, papers_path=papers_path, split="dev", out_dir=out3, workers=1, fast=True, cache_dir=cache_dir
+            )
+            p3 = sc3["cost"]["stage7"]["per_paper"][0]
+            self.assertFalse(p3["ingest_cached"])
+
+            # Corrupting a cached file causes manifest verification failure and clean fallback to cold ingest.
+            entry_dirs = [d for d in (cache_dir / "ingest").iterdir() if d.is_dir()]
+            self.assertGreaterEqual(len(entry_dirs), 1)
+            latest_entry = max(entry_dirs, key=lambda d: d.stat().st_mtime)
+            cand_cached = latest_entry / "out/candidates.jsonl"
+            cand_cached.write_bytes(cand_cached.read_bytes() + b"\n")
+            sc4 = bench_run.run_benchmark(
+                root=root, papers_path=papers_path, split="dev", out_dir=out4, workers=1, fast=True, cache_dir=cache_dir
+            )
+            p4 = sc4["cost"]["stage7"]["per_paper"][0]
+            self.assertFalse(p4["ingest_cached"])
+            self.assertEqual(sc1["scorecard_sha256"], sc4["scorecard_sha256"])
+
+            # ARCHIVE_CACHE set must abort in fast mode.
+            with mock.patch.dict(os.environ, {"ARCHIVE_CACHE": str(Path(td) / "ext_cache")}):
+                with self.assertRaises(RuntimeError):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out5", workers=1, fast=True, cache_dir=cache_dir
+                    )
+
+    def test_compare_runs_equality_and_failure_modes(self) -> None:
+        import compare_runs as bench_cmp
+
+        def make_run_dir(base: Path, *, sid: str = "p1", cost_elapsed: float = 1.2, matched_exact: int = 3, sample_bytes: bytes = b"{}\n", warm: bool = True) -> None:
+            (base / "papers").mkdir(parents=True, exist_ok=True)
+            (base / "samples").mkdir(parents=True, exist_ok=True)
+            paper = {
+                "source_id": sid,
+                "split": "dev",
+                "matched_exact": matched_exact,
+                "paper_hash_entry": {"candidates_sha256": "aaa", "promote_output_sha256": "bbb"},
+                "cost_row": {"source_id": sid, "elapsed_s": cost_elapsed, "kept_cells": 2, "ingest_cached": warm, "audit_cached": warm},
+                "worker_peak_rss_mb": 100.0 + cost_elapsed,
+                "input_hash": f"h-{cost_elapsed}",
+                "repeat_checked": 1 if cost_elapsed > 2 else 0,
+                "repeat_equal": 1 if cost_elapsed > 2 else 0,
+                "repeat_mismatch": None,
+                "repeat_by_step": {"extraction": [True, True]},
+            }
+            (base / "papers" / f"{sid}.json").write_text(json.dumps(paper), encoding="utf-8")
+            sc = {
+                "metrics": {
+                    "stage1": {"overall": {"with_table": 1}},
+                    "stage2": {"matched_exact_printed": matched_exact},
+                    "stage3": {"matched_and_promoted": 2},
+                },
+                "cost": {"stages": {"base_db_build": {"cached": warm, "bundle_cached": warm}}},
+            }
+            (base / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
+            for sname in ("precision_cells.jsonl", "attachment_disagreements.jsonl"):
+                (base / "samples" / sname).write_bytes(sample_bytes)
+
+        with tempfile.TemporaryDirectory() as td:
+            root_td = Path(td)
+            dir_full = root_td / "full"
+            dir_fast = root_td / "fast"
+            make_run_dir(dir_full, cost_elapsed=5.0, warm=False)
+            make_run_dir(dir_fast, cost_elapsed=0.4, warm=True)
+
+            ok = bench_cmp.compare_run_dirs(dir_full, dir_fast, assert_warm_b=True)
+            self.assertTrue(ok["equal"], ok)
+            self.assertEqual(ok["papers_compared"], 1)
+
+            # Mutating a non-cost paper field fails.
+            dir_bad_paper = root_td / "bad_paper"
+            make_run_dir(dir_bad_paper, matched_exact=4, warm=True)
+            bad_p = bench_cmp.compare_run_dirs(dir_full, dir_bad_paper)
+            self.assertFalse(bad_p["equal"])
+            self.assertTrue(any("papers/p1.json" in e for e in bad_p["errors"]))
+
+            # Mutating sample bytes fails even when JSON metrics match.
+            dir_bad_sample = root_td / "bad_sample"
+            make_run_dir(dir_bad_sample, sample_bytes=b'{"x":1}\n', warm=True)
+            bad_s = bench_cmp.compare_run_dirs(dir_full, dir_bad_sample)
+            self.assertFalse(bad_s["equal"])
+            self.assertTrue(any("samples/" in e for e in bad_s["errors"]))
+
+            # --subset checks only dir_b's papers against dir_a, and catches --assert-warm-b failure.
+            make_run_dir(dir_full, sid="p2", cost_elapsed=3.0, warm=False)
+            make_run_dir(dir_full, sid="p1", cost_elapsed=5.0, warm=False)
+            dir_sub = root_td / "sub"
+            make_run_dir(dir_sub, sid="p1", cost_elapsed=0.2, warm=False)
+            sub_ok = bench_cmp.compare_run_dirs(dir_full, dir_sub, subset=True)
+            self.assertTrue(sub_ok["equal"], sub_ok)
+            sub_cold_fail = bench_cmp.compare_run_dirs(dir_full, dir_sub, subset=True, assert_warm_b=True)
+            self.assertFalse(sub_cold_fail["equal"])
+            self.assertTrue(any("ingest_cached=True" in e for e in sub_cold_fail["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()

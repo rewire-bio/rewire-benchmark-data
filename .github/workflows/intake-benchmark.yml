@@ -166,3 +166,100 @@ jobs:
           else
             python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --baseline kb/benchmark/baseline.json
           fi
+
+  fast-loop-equality:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install system PDF tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Pull dev archive objects
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python3 kb/benchmark/run.py --set dev --stage 1,2,3 --list-sources "$RUNNER_TEMP/fast-eq-sources.txt"
+          npx tsx scripts/archive/cli.ts pull --from release --sources-from "$RUNNER_TEMP/fast-eq-sources.txt" --quiet
+          if [ -n "${R2_ACCOUNT_ID:-}" ] && [ -n "${R2_ACCESS_KEY_ID:-}" ] && [ -n "${R2_SECRET_ACCESS_KEY:-}" ] && [ -n "${R2_BUCKET:-}" ]; then
+            npx tsx scripts/archive/cli.ts pull --from r2 --sources-from "$RUNNER_TEMP/fast-eq-sources.txt" --quiet
+          else
+            echo "::error::R2 archive credentials (R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET) are required for fast-loop equality verification."
+            exit 1
+          fi
+          find data/archive/cache -type f 2>/dev/null | sort > "$RUNNER_TEMP/eq-archive-before.txt" || true
+
+      - name: Run full dev path (no cache) and fast cold/warm/single-paper paths
+        run: |
+          python3 kb/benchmark/run.py --set dev --stage 1,2,3 --workers 4 --out "$RUNNER_TEMP/eq-full"
+          python3 kb/benchmark/run.py --fast --set dev --workers 4 --cache-dir "$RUNNER_TEMP/fast-cache" --out "$RUNNER_TEMP/eq-cold"
+          python3 kb/benchmark/run.py --fast --set dev --workers 4 --cache-dir "$RUNNER_TEMP/fast-cache" --out "$RUNNER_TEMP/eq-warm"
+          python3 kb/benchmark/run.py --fast --paper dna-pathogen-20261012-metagenn-source --cache-dir "$RUNNER_TEMP/fast-cache" --out "$RUNNER_TEMP/eq-single-kept"
+          python3 kb/benchmark/run.py --fast --paper source-alphagenome-nature2026-tables --cache-dir "$RUNNER_TEMP/fast-cache" --out "$RUNNER_TEMP/eq-single-zero"
+
+      - name: Verify full vs fast cold, warm, and single-paper parity
+        run: |
+          python3 kb/benchmark/compare_runs.py "$RUNNER_TEMP/eq-full" "$RUNNER_TEMP/eq-cold"
+          python3 kb/benchmark/compare_runs.py "$RUNNER_TEMP/eq-full" "$RUNNER_TEMP/eq-warm" --assert-warm-b
+          python3 kb/benchmark/compare_runs.py "$RUNNER_TEMP/eq-full" "$RUNNER_TEMP/eq-single-kept" --subset --assert-warm-b
+          python3 kb/benchmark/compare_runs.py "$RUNNER_TEMP/eq-full" "$RUNNER_TEMP/eq-single-zero" --subset --assert-warm-b
+
+      - name: Assert fast ingest never invokes kb_extract fallback
+        run: |
+          python3 -c '
+          from pathlib import Path
+          import os, sys, tempfile
+          from unittest import mock
+          sys.path.insert(0, "kb"); sys.path.insert(0, "kb/benchmark")
+          import run as bench_run, stages as bench_stages
+          with tempfile.TemporaryDirectory() as td:
+              tp = Path(td)
+              with mock.patch.object(bench_stages.kb_extract, "extract_sheet_candidates", side_effect=AssertionError("extract_sheet_candidates called in fast mode")), mock.patch.object(bench_stages.kb_extract, "extract_markup_candidates", side_effect=AssertionError("extract_markup_candidates called in fast mode")):
+                  bench_run.run_benchmark(
+                      split="dev",
+                      out_dir=tp / "out",
+                      workers=1,
+                      fast=True,
+                      paper_ids=["dna-pathogen-20261012-metagenn-source"],
+                      cache_dir=Path(os.environ["RUNNER_TEMP"]) / "fast-cache-isolated",
+                  )
+          '
+
+      - name: Verify working tree and scratch paths remain clean
+        if: always()
+        run: |
+          dirty=$(git status --porcelain)
+          if [ -n "$dirty" ]; then
+            echo "::error::Fast-loop equality check left working tree dirty:"
+            echo "$dirty"
+            exit 1
+          fi
+          if [ -e kb/build ]; then
+            echo "::error::Fast-loop equality check wrote kb/build."
+            exit 1
+          fi
+          find data/archive/cache -type f 2>/dev/null | sort > "$RUNNER_TEMP/eq-archive-after.txt" || true
+          diff -u "$RUNNER_TEMP/eq-archive-before.txt" "$RUNNER_TEMP/eq-archive-after.txt"
