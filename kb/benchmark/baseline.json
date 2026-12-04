@@ -4556,7 +4556,7 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "014ae6ac3c6370aa2c69f681f829112a9049703c6c1cc033af8d64b1e7448fb0",
+        "code_sha256": "c7e2f5e97564e07ee090e36631e631fda0d87f75c9db5b2ca0d32f1b4858bbfc",
         "store_sha256": "bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93"
       },
       "metrics": {
@@ -4564,16 +4564,16 @@
           "by_split": {
             "dev": {
               "cache_missing": 0,
-              "candidate_share": 0.6,
+              "candidate_share": 0.7,
               "evaluated": 20,
               "papers": 20,
-              "table_share": 0.6,
-              "with_numeric_candidate": 12,
-              "with_table": 12,
+              "table_share": 0.7,
+              "with_numeric_candidate": 14,
+              "with_table": 14,
               "zero_yield_reasons": {
                 "fetch_refused": 1,
                 "layer_present_but_no_grid": 2,
-                "no_machine_readable_layer": 5
+                "no_machine_readable_layer": 3
               }
             }
           },
@@ -4614,14 +4614,14 @@
             },
             "pdf_only": {
               "cache_missing": 0,
-              "candidate_share": 0.0,
+              "candidate_share": 0.5,
               "evaluated": 4,
               "papers": 4,
-              "table_share": 0.0,
-              "with_numeric_candidate": 0,
-              "with_table": 0,
+              "table_share": 0.5,
+              "with_numeric_candidate": 2,
+              "with_table": 2,
               "zero_yield_reasons": {
-                "no_machine_readable_layer": 4
+                "no_machine_readable_layer": 2
               }
             },
             "spreadsheet_or_csv": {
@@ -4639,16 +4639,16 @@
           },
           "overall": {
             "cache_missing": 0,
-            "candidate_share": 0.6,
+            "candidate_share": 0.7,
             "evaluated": 20,
             "papers": 20,
-            "table_share": 0.6,
-            "with_numeric_candidate": 12,
-            "with_table": 12,
+            "table_share": 0.7,
+            "with_numeric_candidate": 14,
+            "with_table": 14,
             "zero_yield_reasons": {
               "fetch_refused": 1,
               "layer_present_but_no_grid": 2,
-              "no_machine_readable_layer": 5
+              "no_machine_readable_layer": 3
             }
           },
           "papers": [
@@ -4701,7 +4701,7 @@
               "zero_yield_reason": null
             },
             {
-              "candidates": 318,
+              "candidates": 307,
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev",
               "stratum": "jats_xml",
@@ -4741,12 +4741,12 @@
               "zero_yield_reason": "no_machine_readable_layer"
             },
             {
-              "candidates": 0,
+              "candidates": 252,
               "source_id": "model-execution-20261009-source-oconnell2023",
               "split": "dev",
               "stratum": "pdf_only",
-              "tables": 0,
-              "zero_yield_reason": "no_machine_readable_layer"
+              "tables": 1,
+              "zero_yield_reason": null
             },
             {
               "candidates": 0,
@@ -4757,12 +4757,12 @@
               "zero_yield_reason": "no_machine_readable_layer"
             },
             {
-              "candidates": 0,
+              "candidates": 4132,
               "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev",
               "stratum": "pdf_only",
-              "tables": 0,
-              "zero_yield_reason": "no_machine_readable_layer"
+              "tables": 13,
+              "zero_yield_reason": null
             },
             {
               "candidates": 18602,
@@ -4815,26 +4815,26 @@
           ]
         },
         "stage2": {
-          "ambiguous": 0,
+          "ambiguous": 39,
           "by_split": {
             "dev": {
-              "ambiguous": 0,
+              "ambiguous": 39,
               "gold_results": 7121,
               "matched_equiv": 328,
-              "matched_exact": 1786,
-              "pipeline_candidates": 56158,
-              "position_matched": 1868,
-              "same_row_value_col_differs": 10,
-              "unique_value_matched": 246,
+              "matched_exact": 4511,
+              "pipeline_candidates": 60531,
+              "position_matched": 4781,
+              "same_row_value_col_differs": 4,
+              "unique_value_matched": 58,
               "unparsed_gold_locators": 16,
-              "value_found_row_lost": 54
+              "value_found_row_lost": 1
             }
           },
           "excluded_promoted_by_results": 0,
           "gold_results_total": 7121,
-          "matched_exact_printed": 1786,
+          "matched_exact_printed": 4511,
           "matched_numeric_equivalent": 328,
-          "matched_total": 2114,
+          "matched_total": 4839,
           "per_paper": [
             {
               "ambiguous": 0,
@@ -4953,21 +4953,21 @@
             {
               "ambiguous": 0,
               "gold_results": 308,
-              "matched_exact_printed": 244,
-              "matched_total": 244,
-              "pipeline_candidates": 318,
-              "position_matched": 0,
-              "recall_exact": 0.7922,
-              "recall_numeric_equiv": 0.7922,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.7922,
-              "same_row_value_col_differs": 10,
+              "matched_exact_printed": 297,
+              "matched_total": 297,
+              "pipeline_candidates": 307,
+              "position_matched": 297,
+              "recall_exact": 0.9643,
+              "recall_numeric_equiv": 0.9643,
+              "recall_position_matched": 0.9643,
+              "recall_unique_value": 0.0,
+              "same_row_value_col_differs": 0,
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev",
               "stratum": "jats_xml",
-              "unique_value_matched": 244,
+              "unique_value_matched": 0,
               "unparsed_gold_locators": 0,
-              "value_found_row_lost": 54
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5048,13 +5048,13 @@
             {
               "ambiguous": 0,
               "gold_results": 252,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
+              "matched_exact_printed": 252,
+              "matched_total": 252,
+              "pipeline_candidates": 252,
+              "position_matched": 252,
+              "recall_exact": 1.0,
+              "recall_numeric_equiv": 1.0,
+              "recall_position_matched": 1.0,
               "recall_unique_value": 0.0,
               "same_row_value_col_differs": 0,
               "source_id": "model-execution-20261009-source-oconnell2023",
@@ -5084,23 +5084,23 @@
               "value_found_row_lost": 0
             },
             {
-              "ambiguous": 0,
+              "ambiguous": 39,
               "gold_results": 2464,
-              "matched_exact_printed": 0,
-              "matched_total": 0,
-              "pipeline_candidates": 0,
-              "position_matched": 0,
-              "recall_exact": 0.0,
-              "recall_numeric_equiv": 0.0,
-              "recall_position_matched": 0.0,
-              "recall_unique_value": 0.0,
-              "same_row_value_col_differs": 0,
+              "matched_exact_printed": 2420,
+              "matched_total": 2420,
+              "pipeline_candidates": 4132,
+              "position_matched": 2364,
+              "recall_exact": 0.9821,
+              "recall_numeric_equiv": 0.9821,
+              "recall_position_matched": 0.9594,
+              "recall_unique_value": 0.0227,
+              "same_row_value_col_differs": 4,
               "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev",
               "stratum": "pdf_only",
-              "unique_value_matched": 0,
+              "unique_value_matched": 56,
               "unparsed_gold_locators": 0,
-              "value_found_row_lost": 0
+              "value_found_row_lost": 1
             },
             {
               "ambiguous": 0,
@@ -5217,17 +5217,17 @@
               "value_found_row_lost": 0
             }
           ],
-          "position_matched": 1868,
+          "position_matched": 4781,
           "precision_sample_count": 80,
-          "promoted_sample_pool": 9056,
-          "promoted_unmatched_sample_pool": 8222,
-          "recall_exact_printed": 0.2508,
-          "recall_numeric_equivalent": 0.2969,
-          "recall_position_matched": 0.2623,
-          "recall_unique_value": 0.0345,
-          "same_row_value_col_differs": 10,
-          "unique_value_matched": 246,
-          "unmatched_pipeline_cells": 54044,
+          "promoted_sample_pool": 10292,
+          "promoted_unmatched_sample_pool": 8243,
+          "recall_exact_printed": 0.6335,
+          "recall_numeric_equivalent": 0.6795,
+          "recall_position_matched": 0.6714,
+          "recall_unique_value": 0.0081,
+          "same_row_value_col_differs": 4,
+          "unique_value_matched": 58,
+          "unmatched_pipeline_cells": 55692,
           "unparsed_gold_locators": {
             "by_form": {
               "figure_or_panel": 15,
@@ -5277,56 +5277,63 @@
             },
             "total": 16
           },
-          "value_found_row_lost": 54,
+          "value_found_row_lost": 1,
           "without_top3_papers": {
             "ambiguous": 0,
             "excluded_papers": [
+              "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "brca-20261009-source-cubuk2021-supplementary-tables",
-              "rna-pathogen-20261009-source-devries2021-supp"
+              "brca-20261009-source-cubuk2021-supplementary-tables"
             ],
-            "gold_results_total": 5573,
-            "matched_total": 568,
-            "position_matched": 322,
-            "recall_headline": 0.1019,
-            "recall_position_matched": 0.0578,
-            "recall_unique_value": 0.0441,
-            "same_row_value_col_differs": 10,
-            "unique_value_matched": 246,
-            "value_found_row_lost": 54
+            "gold_results_total": 3408,
+            "matched_total": 1170,
+            "position_matched": 1168,
+            "recall_headline": 0.3433,
+            "recall_position_matched": 0.3427,
+            "recall_unique_value": 0.0006,
+            "same_row_value_col_differs": 0,
+            "unique_value_matched": 2,
+            "value_found_row_lost": 0
           }
         },
         "stage3": {
           "by_split": {
             "dev": {
-              "dropped_in_promote": 1280,
-              "matched_and_promoted": 834,
-              "matched_cells": 2114,
-              "papers_with_drops": 7,
-              "promoted_results": 9056,
-              "promoted_unmatched": 8222,
+              "dropped_in_promote": 2790,
+              "matched_and_promoted": 2049,
+              "matched_cells": 4839,
+              "papers_with_drops": 9,
+              "promoted_results": 10292,
+              "promoted_unmatched": 8243,
               "reasons": {
                 "ambiguous_metric_heading": 176,
                 "missing_metric_heading": 154,
-                "no_metric_axis": 735,
+                "missing_system_label": 22,
+                "no_metric_axis": 1926,
                 "non_result_column_or_metric": 13,
+                "non_result_row": 45,
                 "ranking_table": 56,
-                "row_axis_not_identified": 1,
+                "row_axis_not_identified": 253,
                 "unresolved_metric": 145
               },
               "reasons_exact": {
                 "ambiguous_metric_heading:ASW": 96,
                 "ambiguous_metric_heading:Batch integration": 80,
                 "missing_metric_heading": 154,
-                "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
-                "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
+                "missing_system_label": 22,
+                "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 297,
+                "no_metric_axis: 0/15 column metric hits, 0/22 row metric hits": 330,
+                "no_metric_axis: 0/15 column metric hits, 0/43 row metric hits": 719,
                 "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
                 "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
                 "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
                 "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
+                "no_metric_axis: 0/8 column metric hits, 0/7 row metric hits": 89,
                 "non_result_column_or_metric:Number of samples correctly positive (mixed infections counted as single) out of 13 samples*": 13,
+                "non_result_row:Average": 45,
                 "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
                 "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
+                "row_axis_not_identified: stub header ['Platform', 'Pipeline', 'VM-type', 'Variant-caller'] has no system-axis word and caption matched 0 system(s) ([])": 252,
                 "unresolved_metric:Encephalitis": 13,
                 "unresolved_metric:Fever": 13,
                 "unresolved_metric:Immune (330k)": 16,
@@ -5407,41 +5414,41 @@
               "dataset_linked_to_existing": {
                 "linked": 0,
                 "rate": 0.0,
-                "total": 709
+                "total": 1924
               },
-              "dropped_in_promote": 1279,
+              "dropped_in_promote": 2789,
               "fields": {
                 "dataset_or_subset": {
                   "reason": "not measured: the pipeline does not produce this field",
                   "status": "not_measured"
                 },
                 "direction": {
-                  "agree": 709,
+                  "agree": 1924,
                   "agreement_all": 1.0,
                   "agreement_populated": 1.0,
                   "both_missing": 0,
-                  "compared": 709,
+                  "compared": 1924,
                   "disagree": 0,
                   "pipeline_only": 0,
                   "store_only": 0
                 },
                 "metric": {
-                  "agree": 703,
-                  "agreement_all": 0.9915,
-                  "agreement_populated": 0.9915,
+                  "agree": 1918,
+                  "agreement_all": 0.9969,
+                  "agreement_populated": 0.9969,
                   "both_missing": 0,
-                  "compared": 709,
+                  "compared": 1924,
                   "disagree": 6,
                   "pipeline_only": 0,
                   "store_only": 0
                 },
                 "reported_name": {
-                  "agree": 709,
-                  "agreement_all": 1.0,
-                  "agreement_populated": 1.0,
+                  "agree": 1918,
+                  "agreement_all": 0.9969,
+                  "agreement_populated": 0.9969,
                   "both_missing": 0,
-                  "compared": 709,
-                  "disagree": 0,
+                  "compared": 1924,
+                  "disagree": 6,
                   "pipeline_only": 0,
                   "store_only": 0
                 },
@@ -5450,39 +5457,55 @@
                   "status": "not_measured"
                 },
                 "unit": {
-                  "agree": 709,
+                  "agree": 1924,
                   "agreement_all": 1.0,
                   "agreement_populated": 1.0,
                   "both_missing": 0,
-                  "compared": 709,
+                  "compared": 1924,
                   "disagree": 0,
                   "pipeline_only": 0,
                   "store_only": 0
                 }
               },
-              "matched_and_promoted": 709,
-              "matched_cells": 1988,
-              "promoted_results": 8898,
-              "promoted_unmatched": 8189
+              "matched_and_promoted": 1924,
+              "matched_cells": 4713,
+              "promoted_results": 10134,
+              "promoted_unmatched": 8210
             }
           },
           "dataset_linked_to_existing": {
             "linked": 0,
             "rate": 0.0,
-            "total": 834
+            "total": 2049
           },
-          "disagreement_sample_count": 28,
-          "disagreements_total": 28,
+          "disagreement_sample_count": 34,
+          "disagreements_total": 34,
           "drop_reasons": {
             "ambiguous_metric_heading": 176,
             "missing_metric_heading": 154,
-            "no_metric_axis": 735,
+            "missing_system_label": 22,
+            "no_metric_axis": 1926,
             "non_result_column_or_metric": 13,
+            "non_result_row": 45,
             "ranking_table": 56,
-            "row_axis_not_identified": 1,
+            "row_axis_not_identified": 253,
             "unresolved_metric": 145
           },
           "drop_reasons_by_paper": [
+            {
+              "dropped_in_promote": 1205,
+              "matched_and_promoted": 1215,
+              "matched_cells": 2420,
+              "promoted_results": 1236,
+              "promoted_unmatched": 21,
+              "reasons": {
+                "missing_system_label": 22,
+                "no_metric_axis": 1138,
+                "non_result_row": 45
+              },
+              "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
+              "split": "dev"
+            },
             {
               "dropped_in_promote": 312,
               "matched_and_promoted": 464,
@@ -5510,15 +5533,27 @@
               "split": "dev"
             },
             {
-              "dropped_in_promote": 244,
+              "dropped_in_promote": 297,
               "matched_and_promoted": 0,
-              "matched_cells": 244,
+              "matched_cells": 297,
               "promoted_results": 0,
               "promoted_unmatched": 0,
               "reasons": {
-                "no_metric_axis": 244
+                "no_metric_axis": 297
               },
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
+              "split": "dev"
+            },
+            {
+              "dropped_in_promote": 252,
+              "matched_and_promoted": 0,
+              "matched_cells": 252,
+              "promoted_results": 0,
+              "promoted_unmatched": 0,
+              "reasons": {
+                "row_axis_not_identified": 252
+              },
+              "source_id": "model-execution-20261009-source-oconnell2023",
               "split": "dev"
             },
             {
@@ -5576,15 +5611,20 @@
             "ambiguous_metric_heading:ASW": 96,
             "ambiguous_metric_heading:Batch integration": 80,
             "missing_metric_heading": 154,
-            "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
-            "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
+            "missing_system_label": 22,
+            "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 297,
+            "no_metric_axis: 0/15 column metric hits, 0/22 row metric hits": 330,
+            "no_metric_axis: 0/15 column metric hits, 0/43 row metric hits": 719,
             "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
             "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
             "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
             "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
+            "no_metric_axis: 0/8 column metric hits, 0/7 row metric hits": 89,
             "non_result_column_or_metric:Number of samples correctly positive (mixed infections counted as single) out of 13 samples*": 13,
+            "non_result_row:Average": 45,
             "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
             "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
+            "row_axis_not_identified: stub header ['Platform', 'Pipeline', 'VM-type', 'Variant-caller'] has no system-axis word and caption matched 0 system(s) ([])": 252,
             "unresolved_metric:Encephalitis": 13,
             "unresolved_metric:Fever": 13,
             "unresolved_metric:Immune (330k)": 16,
@@ -5596,39 +5636,39 @@
             "unresolved_metric:Tabula Sapiens (483k)": 16,
             "unresolved_metric:Total mNGS hits with PCR data available (TP+FP)": 13
           },
-          "dropped_in_promote": 1280,
+          "dropped_in_promote": 2790,
           "fields": {
             "dataset_or_subset": {
               "reason": "not measured: the pipeline does not produce this field",
               "status": "not_measured"
             },
             "direction": {
-              "agree": 834,
+              "agree": 2049,
               "agreement_all": 1.0,
               "agreement_populated": 1.0,
               "both_missing": 0,
-              "compared": 834,
+              "compared": 2049,
               "disagree": 0,
               "pipeline_only": 0,
               "store_only": 0
             },
             "metric": {
-              "agree": 828,
-              "agreement_all": 0.9928,
-              "agreement_populated": 0.9928,
+              "agree": 2043,
+              "agreement_all": 0.9971,
+              "agreement_populated": 0.9971,
               "both_missing": 0,
-              "compared": 834,
+              "compared": 2049,
               "disagree": 6,
               "pipeline_only": 0,
               "store_only": 0
             },
             "reported_name": {
-              "agree": 834,
-              "agreement_all": 1.0,
-              "agreement_populated": 1.0,
+              "agree": 2043,
+              "agreement_all": 0.9971,
+              "agreement_populated": 0.9971,
               "both_missing": 0,
-              "compared": 834,
-              "disagree": 0,
+              "compared": 2049,
+              "disagree": 6,
               "pipeline_only": 0,
               "store_only": 0
             },
@@ -5637,18 +5677,18 @@
               "status": "not_measured"
             },
             "unit": {
-              "agree": 812,
-              "agreement_all": 0.9736,
-              "agreement_populated": 0.9736,
+              "agree": 2027,
+              "agreement_all": 0.9893,
+              "agreement_populated": 0.9893,
               "both_missing": 0,
-              "compared": 834,
+              "compared": 2049,
               "disagree": 22,
               "pipeline_only": 0,
               "store_only": 0
             }
           },
-          "matched_and_promoted": 834,
-          "matched_cells": 2114,
+          "matched_and_promoted": 2049,
+          "matched_cells": 4839,
           "per_paper": [
             {
               "dropped_in_promote": 305,
@@ -5660,6 +5700,17 @@
               "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
               "split": "dev",
               "stratum": "spreadsheet_or_csv"
+            },
+            {
+              "dropped_in_promote": 1205,
+              "gold_results": 2464,
+              "matched_and_promoted": 1215,
+              "matched_cells": 2420,
+              "promoted_results": 1236,
+              "promoted_unmatched": 21,
+              "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
+              "split": "dev",
+              "stratum": "pdf_only"
             },
             {
               "dropped_in_promote": 312,
@@ -5750,10 +5801,10 @@
               "stratum": "html"
             },
             {
-              "dropped_in_promote": 244,
+              "dropped_in_promote": 297,
               "gold_results": 308,
               "matched_and_promoted": 0,
-              "matched_cells": 244,
+              "matched_cells": 297,
               "promoted_results": 0,
               "promoted_unmatched": 0,
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
@@ -5783,10 +5834,10 @@
               "stratum": "jats_xml"
             },
             {
-              "dropped_in_promote": 0,
+              "dropped_in_promote": 252,
               "gold_results": 252,
               "matched_and_promoted": 0,
-              "matched_cells": 0,
+              "matched_cells": 252,
               "promoted_results": 0,
               "promoted_unmatched": 0,
               "source_id": "model-execution-20261009-source-oconnell2023",
@@ -5827,17 +5878,6 @@
               "stratum": "spreadsheet_or_csv"
             },
             {
-              "dropped_in_promote": 0,
-              "gold_results": 2464,
-              "matched_and_promoted": 0,
-              "matched_cells": 0,
-              "promoted_results": 0,
-              "promoted_unmatched": 0,
-              "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
-              "split": "dev",
-              "stratum": "pdf_only"
-            },
-            {
               "dropped_in_promote": 130,
               "gold_results": 130,
               "matched_and_promoted": 0,
@@ -5871,8 +5911,8 @@
               "stratum": "html_403"
             }
           ],
-          "promoted_results": 9056,
-          "promoted_unmatched": 8222,
+          "promoted_results": 10292,
+          "promoted_unmatched": 8243,
           "scored_on": "linked_batch.jsonl",
           "twome_lm_table1_swapped_disagreements": 0
         },
@@ -8301,117 +8341,117 @@
             "by_fault": {
               "copied_disputed_row": {
                 "by_check": {
-                  "stale-or-concerned-compilation": 6
+                  "stale-or-concerned-compilation": 7
                 },
                 "description": "a copied row whose origin is disputed",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "stale-or-concerned-compilation"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "copied_table": {
                 "by_check": {
-                  "copied-table-provenance": 6
+                  "copied-table-provenance": 7
                 },
                 "description": "a table copied from another paper in the store",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "copied-table-provenance",
                   "C15"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "domain_bounds": {
                 "by_check": {
-                  "domain-bounds": 6
+                  "domain-bounds": 7
                 },
                 "description": "a value outside its metric bounds",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "domain-bounds"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "grim_impossibility": {
                 "by_check": {
-                  "grim-granularity": 6
+                  "grim-granularity": 7
                 },
                 "description": "a proportion that cannot be a whole count of N",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "grim-granularity"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "point_outside_ci": {
                 "by_check": {
-                  "point-outside-ci": 6
+                  "point-outside-ci": 7
                 },
                 "description": "a point estimate moved outside its interval",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "point-outside-ci",
                   "C14"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "system_reordering": {
                 "by_check": {
-                  "cross-study-ordering-conflict": 6
+                  "cross-study-ordering-conflict": 7
                 },
                 "description": "a pair of systems reordered against two other studies",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "cross-study-ordering-conflict",
                   "discrepancies"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "topk_inverted": {
                 "by_check": {
-                  "topk-monotonicity": 6
+                  "topk-monotonicity": 7
                 },
                 "description": "a top-k curve inverted",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "topk-monotonicity",
                   "C14"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "value_drift_30pct": {
                 "by_check": {
-                  "cross-study-value-drift": 6
+                  "cross-study-value-drift": 7
                 },
                 "description": "a value moved 30 percent from the store value",
-                "detected_on_injected_record": 6,
+                "detected_on_injected_record": 7,
                 "expected_checks": [
                   "cross-study-value-drift"
                 ],
-                "injected": 6,
-                "raised_any_non_info_on_injected_record": 6,
+                "injected": 7,
+                "raised_any_non_info_on_injected_record": 7,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               }
@@ -8422,7 +8462,8 @@
               "clape-smb-2024",
               "dna-pathogen-20261012-metagenn-source",
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "rna-pathogen-20261009-source-devries2021-supp"
+              "rna-pathogen-20261009-source-devries2021-supp",
+              "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2"
             ],
             "clean_eligible_papers": [
               "2ome-lm-2025",
@@ -8430,54 +8471,55 @@
               "clape-smb-2024",
               "dna-pathogen-20261012-metagenn-source",
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "rna-pathogen-20261009-source-devries2021-supp"
+              "rna-pathogen-20261009-source-devries2021-supp",
+              "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2"
             ],
             "clean_test_papers": [],
-            "eligible_dev_papers": 6,
-            "eligible_papers": 6,
+            "eligible_dev_papers": 7,
+            "eligible_papers": 7,
             "eligible_test_papers": 0,
             "fault_injectors_detected": 8,
             "fault_injectors_pass_share": 1.0,
             "fault_injectors_total": 8,
             "judged_on": "injected_record_ids",
             "overall_status": "measured",
-            "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 6 development papers)",
+            "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 7 development papers)",
             "smoke_test_pass_share": 1.0,
             "test_half_status": "not measured: 0 test papers kept promoted cells",
-            "total_detected_on_injected_record": 48,
-            "total_injected": 48
+            "total_detected_on_injected_record": 56,
+            "total_injected": 56
           },
           "skipped_test_findings_count": 3,
           "split": "dev",
           "ts_checks_available": true,
           "unmodified_test_flags": {
             "by_check_or_rule": {
-              "use-case-pitfall-checklist": 6
+              "use-case-pitfall-checklist": 7
             },
-            "clean_eligible_papers_count": 6,
+            "clean_eligible_papers_count": 7,
             "clean_test_papers_count": 0,
-            "sample_count": 6,
-            "total_flags": 6
+            "sample_count": 7,
+            "total_flags": 7
           }
         },
         "stage6": {
           "by_step": {
             "extraction": {
-              "hashes_equal": 12,
+              "hashes_equal": 14,
               "hashes_equal_rate": 1.0,
-              "papers_with_output": 12,
+              "papers_with_output": 14,
               "status": "measured"
             },
             "grounding": {
-              "hashes_equal": 6,
+              "hashes_equal": 7,
               "hashes_equal_rate": 1.0,
-              "papers_with_output": 6,
+              "papers_with_output": 7,
               "status": "measured"
             },
             "promotion": {
-              "hashes_equal": 6,
+              "hashes_equal": 7,
               "hashes_equal_rate": 1.0,
-              "papers_with_output": 6,
+              "papers_with_output": 7,
               "status": "measured"
             }
           },
@@ -8487,42 +8529,42 @@
           "paper_hashes": {
             "2ome-lm-2025": {
               "archive_key": "54fe4db6f35c03d0d4f3ef4da720eb26a832199372c56d0956609ff07af750ee",
-              "candidates_sha256": "f36ea9187d884f1942443a9476cc9b65e51d537cf64e4f710c50b79a2bfc8177",
+              "candidates_sha256": "de2761a561685ed80e3e2b9637250393ac805df785a6f1c6fb740f54605ed75e",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "347211908595f7e63a8bfacfbaa72f80272642a5ca0881a173889ef2c7c3d6d6",
+              "ingest_output_sha256": "bee998ef04a2084c05a545cd0d12c81a412b48db2cf91516a02159969478ad8f",
               "linked_batch_sha256": "42d0fc4635505949dd098d095671cc2e68eb0464d25770e5fe9de27cdc66390b",
-              "pipeline_output_sha256": "d55aadd0a72a24b78a167a1d08b0fe7398a21bfeba00feecec321ef40e89747d",
+              "pipeline_output_sha256": "c9c38167b325ebed615e7754167e6b2d518126d41303082bf513c5b64ab7c76e",
               "promote_batch_sha256": "42d0fc4635505949dd098d095671cc2e68eb0464d25770e5fe9de27cdc66390b",
-              "promote_output_sha256": "418e80a6d1cb635708b8d215acfb148147ffef023cc5d1659242cb593466bd11",
+              "promote_output_sha256": "d3c15fc016843d56644e212f03f733bf9ace5da519d312cb2ca431eb053fc506",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "c9d72387bc83786280ea054fc764f131eeee5736bd4f1db9fdb878ef635161ea"
+              "tool_agnostic_sha256": "ce6286d5958de5d7ea12486005d8d8c5902d8df0470ff68dcdf281c277da2067"
             },
             "brca-20261009-source-cubuk2021-supplementary-tables": {
               "archive_key": "02df1b0dbf916d598dd8278ba45091022bf78c5722ac13a07d5b1b70d64dc179",
-              "candidates_sha256": "890648b5160b09972b2d1565ae74aa797935f2268ad0b1e3fb6f58b41dfd419b",
+              "candidates_sha256": "75034acb64f1f896fb8c07993b9d6b9834f7ec2edaa817e213e759b011db5d30",
               "grounding_changes_sha256": "7beea9990edbdbede23fbc1fb4ed5167f012ba48fb8f97d93b15d415a3f6e4a1",
-              "ingest_output_sha256": "3b32b14ef609e552c096e6e8b1301a8380ebff5851ebcc2acc39d88e4a8af441",
+              "ingest_output_sha256": "240a48cc67842b9e90b210c7ad193422202a565a67a957e4ca59eb63ca49fc8b",
               "linked_batch_sha256": "7c2a6b10b49086749d9af80fb66498705fc00517e7351aaaef25dcecee586098",
-              "pipeline_output_sha256": "6dabad42108793f3e59290acbb70a3990ff1cd13917d77258588377e140c38a5",
+              "pipeline_output_sha256": "397aec46dd65419bc880bf169b7d03b9e35d84fb4211b8b6385e8432e2996d58",
               "promote_batch_sha256": "3eff1bffe83f39d48e557cad6afdd4f8785edf2be8257cdfa0b86b039c686c0e",
-              "promote_output_sha256": "9dd8e98151b53eb650aaef6c8b71e113b91d21ca53c236464dd3ba0b2c0d3f7d",
+              "promote_output_sha256": "2d27448e99c03ef4cdd54ff914d8c81d9357d2501602ce9deb7f72f5c0a04387",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "07ede56e0fe475a4769b58a697c9cfa8d71997c388d3820004d1634eef5ac3e1"
+              "tool_agnostic_sha256": "e2d966e74cdaf8b662c2d9b4ffadd56610b8c7d0179d7ffae946b143e4b5a102"
             },
             "clape-smb-2024": {
               "archive_key": "5ff537854494ba9db1e1b29f69ecc14acb2ad0a334d2987f3c5e9bba1ad311c5",
-              "candidates_sha256": "75f27ccf3913987c4cef0e082a338bc77f210a32b3690ef0449f041ab08c5528",
+              "candidates_sha256": "ce63e72aaef9a26fb391712940b5cce1d171d4b97f160ceff8508ff127d6fa63",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "2de9e33a20bf391ae61e0976eda27cc239f93a1daec1bdc5964981dd35be212b",
+              "ingest_output_sha256": "c5c5cc566ff8116f88a9ff4a510d894a20b5f8fe2546e0832da84d5d6b426a87",
               "linked_batch_sha256": "671c7d2c8716971e382c6b51c68aabe316739f01524d25b3c27baced9fc44273",
-              "pipeline_output_sha256": "dae029a54cd805e1a83e42875aeb3ba706bac6af40c06d77080a1f75dfb6da24",
+              "pipeline_output_sha256": "682b41704a1de7d637280999f51ecc53f48411d50b5af4c36fffa5299823b4d1",
               "promote_batch_sha256": "671c7d2c8716971e382c6b51c68aabe316739f01524d25b3c27baced9fc44273",
-              "promote_output_sha256": "19b2e9458c5af152cefa84a3719fa1953bd6d5a8da9212aa57940abfe4d92df1",
+              "promote_output_sha256": "d0f1c41496a02379455b1cb8dd5bf7c3526024ae7690a25ccea66edd595fa1f9",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "bdead090724cd33cfd96e8ea0b8169feaa21e999813efde22ae20ad48b1cb8a4"
+              "tool_agnostic_sha256": "82bcf3a43ba614eb717ce38e9af1ae484fbdffddd62e53f8538578b34a851bad"
             },
             "ctdnalit-20261011-helzer2025-source-article": {
               "archive_key": "48e63b9225dd6b4b8f67e25c58a026e9a7183eb790c5900e752a6d2f70ead835",
@@ -8539,29 +8581,29 @@
             },
             "dna-pathogen-20261012-metagenn-source": {
               "archive_key": "ac4b137508d295d5e04e9be263bef40bdcf2c494e096407e5896611194f14e12",
-              "candidates_sha256": "c5c8e5a392edfc51885988d72fe210d15a653553fab984e83800fb6245c1a232",
+              "candidates_sha256": "0f617898e91ecda0d5697f24bcee56cdc139bb9c33ee6d019df6a6590d7d0890",
               "grounding_changes_sha256": "227cfe760ba74eaa3acf5b90743e5b5552cad97fb9f7fe31fc150eac622ee5ad",
-              "ingest_output_sha256": "026e40dc72b52c1405584f91db51c9c1bc2cc1c9c07bd6df2cd95eab41a05389",
+              "ingest_output_sha256": "c5185f7537d1436ce82e1a59e6bb09c368950ccd2c6f0dc44a005a12eafbb07b",
               "linked_batch_sha256": "54292212bec6d53d36d1ea7751df7ef582ee1808cafeb2c8e6c1ae1b39a1fff3",
-              "pipeline_output_sha256": "3b59f30effdb596dcdfb3e95eaae36b1151ad9fd226fae14747e9ec3a4c00c31",
+              "pipeline_output_sha256": "8d053555526b62878cb6216498edf51abcbd08e7b0f87ad260a0e2b233a78a11",
               "promote_batch_sha256": "9b4ca9b309795ecf39a41d8af859296e16dbd3f380217368ad97caa6d99264c9",
-              "promote_output_sha256": "034ee95fa20092feab8a5b7fc561a8586aa5525fc7e37ada5070d4e2f78269de",
+              "promote_output_sha256": "99b203e43a3c63c40b543612cd4cef05e1ff2e2d9a868e02f34ff3c5334f19ef",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "29a234c8d0d5a8bc402dd94538dcf3f9a89b7cbf3e04d388ee7ec9ee4f8d6ee4"
+              "tool_agnostic_sha256": "a7fe78191796f3e9d8d9bf179f18dcc5e985d39462df6b47e3487f38222af29d"
             },
             "gfm-guides-20261014-kedzierska2025-source-additional-file-1": {
               "archive_key": "7adee1211206c4071981a402617c293048baeeeaf415b68ecd13383678003b5e",
-              "candidates_sha256": "e4da72e23540c90bbaa47c9efe8e00117b0c10c0316ceac1ce175a59d6f48f2b",
+              "candidates_sha256": "6eff248e1a6314fa4362e5d8e46411125779903f0ed2385a5d1a281891c04a2d",
               "grounding_changes_sha256": "5dd7b5ea2416dba3f56de3fc3fd746ea103b262f63387a01d97428cf7149f21a",
-              "ingest_output_sha256": "24075acee6935db37889a8ab6f49ca64971140ed4b59d1b106a5cafaf50f1dc6",
+              "ingest_output_sha256": "cdd58dd95371e41a455f9698069281a803e8ec7690c905df1c444fc78625c766",
               "linked_batch_sha256": "6e42f0a9994fcd2400c06df4abb0d0e40cedcda43d74dd473b881a723d520267",
-              "pipeline_output_sha256": "8eacc33e395e28d78395eec2daab3611c70540d184701e9d95e7817626d83ac9",
+              "pipeline_output_sha256": "1f4b0d081fed3b67c8e44c065505dd8aa511dc5a85e0d22d71bd39f81084f16d",
               "promote_batch_sha256": "50441a50ba5966bf175bc0a6475b9f5dcfbebc26b0c44b23525c71e2a01e5d46",
-              "promote_output_sha256": "9e8d257c7eabb333d5b7a010bf1289f57b4855eff96d01bc386dc340323577a5",
+              "promote_output_sha256": "df19a3cef31d26873155b4446a9ad720f56153e2a305aa0449e1b64419b4871e",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "912c208d32e7c13f7196892b151851d14ea60712105f5ba6da8ea356018c8421"
+              "tool_agnostic_sha256": "159c128c8ceda14a9772b6515bc5c5ed09d421cb8dc8c1ba79b60f89c1274f79"
             },
             "gfm2-20261011-you2026-source": {
               "archive_key": "f3049688ea25b684c36a515b92191a57ff9f86034a6c9dc0c3082494b8681c22",
@@ -8578,42 +8620,42 @@
             },
             "lit-cells-networks-20261011-perturbench-v4-source-wu2025": {
               "archive_key": "3ba87841ad89394d58238e13b77998cf08023f0bd3961c9c8990b1358dd11242",
-              "candidates_sha256": "bf418ed170b4a00437f81623ce06df026459e5f9706170d6940f2ffbfb94a38c",
+              "candidates_sha256": "46a9a29d4b29338ae5b38ab5f72e745b64e2e5d8c7a88580e5aa7dce8d329f30",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "8bc289f2f1c21e17bf0b938d7473179cf059b9c5ee87aa49a55a2427be35e918",
+              "ingest_output_sha256": "1a10f94837b8a36e40601721d63a3e709442c29bb837859ab458f86f5870f6d4",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "ebe11056c317017ab808e2e45e33419439b3d0668c1fc1271027926b7d952d76",
+              "pipeline_output_sha256": "d3c44723a8829ad5190a01d784c37ea69f581c055a4371f26b8c961210b714b3",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "d67c016efa897c42cad0fdc312b25c9c5f938dceff0d14e43cf256f355f3a436",
+              "promote_output_sha256": "2197e686f40a7774b1ea5adc7b414f30bb5caf914c8c83a6270bb096056cdca7",
               "split": "dev",
               "stratum": "html",
-              "tool_agnostic_sha256": "4f822bc5c6083e1c73265f52f2e50472df4219e27adef27d7cfb4b4c73f5eeb4"
+              "tool_agnostic_sha256": "29d44f4699d514a1ea874a3c061742781d400977fed99c9f955294cfb09ee3da"
             },
             "lit-interactions-20261011-ppiemb-source-bbag313": {
               "archive_key": "360d4f17b779e07f170c3f0c3755bfbfddd064831bf5a81d2642a4cfffd4866c",
-              "candidates_sha256": "62721aea7b88b473f61515084a34f35e5f45ef0668fbbca138ef4e677819427b",
+              "candidates_sha256": "1b17c12a10249ec9975b5dd7bcdd4739846d2ea0d3ee95998d393874be9837bf",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "19954c310f85080c5c800bd05473bc9e3d28c676dd4164d03b4004ab22092403",
+              "ingest_output_sha256": "4261e313926ecf73752a6870911de8e08aaff5599dff2361a61f23ca7390027c",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "f53e6149e39ea6da4ed002a7b0b1f83f72e305523196c0d5e45307799425fb56",
+              "pipeline_output_sha256": "4c732f29a2050c5a905bb5cf643f39225cfd2ec82e16a49c22a5ecc2d5f53200",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "c76ea45f09daef40fc88e8854a5667c4860bf52f97ee5f109696230da60b3467",
+              "promote_output_sha256": "3059132a36a87d36ff7cf988a357f3f96b27cd5c0bf91d2586a35800ad280d0f",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "fe7cb780e0c6e6037935f4d71a9bf7bd13e62c6f2455c1ffcde03a5d81cac483"
+              "tool_agnostic_sha256": "f34cce44fed2d90a59015339c12776300d2ecce66f3dc29d50b1064e4254852b"
             },
             "model-coverage-rhofold-2024-fig2-source": {
               "archive_key": "9d87837d6e72c8dafd265b9427c1cddd0223b3073eea26bcb4c6a90085a1bb04",
-              "candidates_sha256": "cb30734eac2729dbcda303a75dca690d96b07ea4e24423027c55f332f702e8df",
+              "candidates_sha256": "06d4ddbc3621c1b2571d36adb58a63e93902b6d30143c0bf0075b86bee37bbec",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "f65d8dc180be33affb83ec6557e4a336de820f3f12a03d7228f8289f20478ba0",
+              "ingest_output_sha256": "44bb834dd9171f2ef4b7f405cff522e385269f00000fabb3b4fa683647f465c9",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "e94a879bb1db7136d875657f6b0672278907435128d535a1a2786ee49275a362",
+              "pipeline_output_sha256": "e1b24292586d3828a13de8d847e4a9442018bf2a0bae3a52b27f2bb5a384604c",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "cc992343d12d7028b0ced32ad6ad32187e1c244cb73662dcc8ffc28912cf3bc7",
+              "promote_output_sha256": "42fd70bd5403a5465c77904d3d45ab5f7ec1e51caa828c97d41a1aa4dd7756f7",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "f79c16276b0fdcfe1edcbb3e1bdda8422c2f784f65360f726d750613b6c9d3c1"
+              "tool_agnostic_sha256": "633111207ed3d7331adc5b4a0f5794eb1c1581213ed8d3177985fdfc44e1a0f4"
             },
             "model-execution-20261009-source-franzoso2025": {
               "archive_key": "65ddebf128fb41ddf2c2d7d29094871bdeded0ae0c8c4c89acb29884c65f4d38",
@@ -8630,16 +8672,16 @@
             },
             "model-execution-20261009-source-oconnell2023": {
               "archive_key": "cf42653ca645ac8cc0c2db6e29b404e0261b2ecc61482499ecb4aa5687507425",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "candidates_sha256": "d8cfd7d0e3b3c1c37d537e4d4c292d1ea9a654f5fce3bef5062712f8f9664851",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "1286c83ed3f06a512b925fb374f1f33321eaf62e1ff2121fa2a1a6b301e9c4bd",
+              "ingest_output_sha256": "3434a015609dee2672b3fa3675124d0fac32d1920d687d0f5ca1b58f1a2ae25a",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "b6232a05670779e07c3e50786fc4e5baeff86a630cdd861d3114ec4892364373",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
+              "pipeline_output_sha256": "9858883e0dac8d3bce6505642ad6984b16c68a15c47d33a7aecb5540bd0fb73a",
+              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "promote_output_sha256": "69eeb596b1470bc5b9844dfa5c55ce8b4fe41bf09fc7a16672fe49f0d1407632",
               "split": "dev",
               "stratum": "pdf_only",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
+              "tool_agnostic_sha256": "073e67005fcec9e509097bd3c18cf65b7a913bbb09e8178162ee6a140ea93ed6"
             },
             "perturbation-response-20261009-source-csendes2025-supp": {
               "archive_key": "1dbcc29fb96755531a224ab0f4f7cd4bf25ac3f1dc81b119b498e9798fb33161",
@@ -8656,29 +8698,29 @@
             },
             "rna-pathogen-20261009-source-devries2021-supp": {
               "archive_key": "be0ea61fcffe8ea580077467ca19ef1ac39e88bbc82d916bc65b58a6683214f6",
-              "candidates_sha256": "fee3c303cc4b3412edb98c0b502c9550ab7242001282c33df98e07d7830a32ca",
+              "candidates_sha256": "a2698b7e925d6d10c97bb239b1323c62376b9549822aa08d0a8b148897e0fafb",
               "grounding_changes_sha256": "cc5aada0fc8e6a05e6843d8d5614e93d0e8c309352fd3e90d1f616ad8e5c9dcc",
-              "ingest_output_sha256": "f7a09288106c373e2af13620d6076a289b7e0f80c7da93e312f73ed085867613",
+              "ingest_output_sha256": "c79b5a9809fb8022fd3d62667525cc6195249a7e1366250a323f0f45a185853d",
               "linked_batch_sha256": "6a17d02a3447cb9f104e418f8c5e733ba9d9fcd6e74be172c286c942854f7054",
-              "pipeline_output_sha256": "321612573fd2c6aa7810b2657f6c7960f91279642867534995ad712c0da16327",
+              "pipeline_output_sha256": "da77345358382156b6e8f912577c5c4008f53974157b90013e9f95a3adf60e1c",
               "promote_batch_sha256": "92708c5c04b5e8ae000237e9a30784697d413deb5894585132c4c324a4fe422d",
-              "promote_output_sha256": "f907e0983a9e0f326a5497d4d6d854e7b94ad1bbfc1b231d2482e0f5487f3097",
+              "promote_output_sha256": "f3a6028a1b216263db395f4e27dedbd88943c094dbe26366e371d8ac5da56d48",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "98498361c8c81e76315dbaa376c0100a9f0d31e65f293bb38ba79d6aba4ac01c"
+              "tool_agnostic_sha256": "573875e4579467170f3a300414e5c91629f5acd49e8303ade26d69f135d43537"
             },
             "somatic-20261009-source-guille2025": {
               "archive_key": "2c6fc6f329f7ebea34889de5f0cc8dff2d0d90b9a8dc3192ddac0949281c9827",
-              "candidates_sha256": "06f06aca98388d46d0fbab9df797032b84c99d36f40c8adc31752ec18e22356b",
+              "candidates_sha256": "6d8cc2075a008aab233cd5dbed4b970f32723feae605a3063a8e7caa9426f823",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "16db8ed6904d56c11e20ffa2fb6469f2f40048af2f567997bb41fdac5796a57d",
+              "ingest_output_sha256": "6338725bb8b9a8deb571dae06fb6cd969268633cd107e06a6aaa3f660e3f3545",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "c59dbf095f68ff69944d2f4a91550f8175c0c28503212cc0040718f5eecebf8a",
+              "pipeline_output_sha256": "2a1bc6f592e9bc4972ba17849303ffd4f945aaf876208e8a6616c4ee3cf2150e",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "48ed7080575a55149ddd06b3d3e1103ed0de0deb4a75839fe9f35b71e1dc1204",
+              "promote_output_sha256": "20755c47b381f0a4a25083b4a29e77da562781c2334914ecea1bc53f27e887d8",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "46adc494c79e11c1274e8f8b21528b618f35b226d62665a2a2e81a8eaaf1ea89"
+              "tool_agnostic_sha256": "271624bc1449ecc629be51c5a649b52ca5e24b17428414b107fe823682e41a62"
             },
             "somatic-hg008-20261011-source-hasan2026-zenodo": {
               "archive_key": "629921b1198f4a5290d191857d13f98e54a1d132d722caf0ac83805f7e24a40d",
@@ -8695,42 +8737,42 @@
             },
             "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2": {
               "archive_key": "10a109d80f6f49446ea84bd9f7f6b31c20d634516c8666376ac8a8f51f3236d0",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "98dc31cad744fe836de11e29d18baf2ddd94b85429e5c6e94cc88824b943dca1",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "eeab30094bbc0de4ae7daa286e91fdd75cca4264299978f16a755fcf26879fb8",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
+              "candidates_sha256": "6e845ffa0c5e236288b2374783e1f9d753a8032b27c1eafa9f89c9ec09e9d504",
+              "grounding_changes_sha256": "59ba82d9399cd53f9e025a7a069bd36a8d9792e2eeb7468c4086dc689631ebba",
+              "ingest_output_sha256": "83e1141bf4c3bc13f224e437c718e2ff19f7fceda87225e4cb6d2e79764e6873",
+              "linked_batch_sha256": "9135a57baff9c1c5a3fd1417614cebb03080c9361168fab92a8fdb783ecc4137",
+              "pipeline_output_sha256": "a32beb838923956bf524939571b21731eb78cf34bdf68ca67921829f003f1b73",
+              "promote_batch_sha256": "f03e51050bca2638293ae2e48ce8cce9eafc774ee2873cab1f77505fd6761c5b",
+              "promote_output_sha256": "6a22a96ded1894394e6e5f97ad62dd67fa91f6cc266e9ecaa9cef61a933971da",
               "split": "dev",
               "stratum": "pdf_only",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
+              "tool_agnostic_sha256": "9f3db5651bc8344a0a23b3c8f2ba168e8289090363b0e9204300ee183dd37b36"
             },
             "source-alphagenome-nature2026-tables": {
               "archive_key": "833cb78b6ae6fe39415cfff296ac00c48d800326139f13eb307531a1cc133154",
-              "candidates_sha256": "7f1f27b6476069a33fa4b12a5a9ab0920f85012f3260175c9e49f188362fbe42",
+              "candidates_sha256": "212b8255f4a3770220df78cac21891b641e10e68cd05c5ceeb611bfa55a8e823",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "b88029b98a75ed255037f65d95f07d02bdc512d50349c1a7c6e95df0f51cf4ff",
+              "ingest_output_sha256": "eb8874ca5549490df85af1ce92c2b42825bf07ac1466ecad724bfa32628ce311",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "39b65bdad77d210bd24e830c65e59f7f65e7417c68c409f6b63c6335c6877990",
+              "pipeline_output_sha256": "e9773880b3a8cd7cbdd48f85019b9fb5fe1b48372f23659daff5dde0c527c656",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "a3973b95e816da5f3db95f0acb5de961631dbfd7caef30b0f4ba580cbf5061f4",
+              "promote_output_sha256": "80d323411ae95f993b8d13de09b1e62f3dcb39f789b0f6eacf2fcdcf56eed280",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "c08f2f40e8b8e587b785c3532b714663572751911dc4201f6256b2247109255b"
+              "tool_agnostic_sha256": "25a11962c703f5e0989f8e0940f8b396899cbf6618ae8f05ec169f378bb040d2"
             },
             "uc-clinical-20260930-source-oncovi": {
               "archive_key": "66c74161e3ee18359eeb7f1e8dbb41054ee88395f9e793f3aa5f97fa577ca0f3",
-              "candidates_sha256": "1d329358be2803617597e840e94bb180f70c57e5e710a8888a2784e1bcb7d1e6",
+              "candidates_sha256": "30b7a031b32e219aa477caf221c60b6211627daba4ecfddefe0aa0af0d053474",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "0a9d98e519bdad2d2529267f60a55dbb0e97894144e1d3814844890b36f43cca",
+              "ingest_output_sha256": "7c2773a0840fc099e23bcb056e11efc17775bca6e3d09ecaa442ea82961738d5",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "8996f06431f6661b8f66ec19f73a0a9120f255b3cb076ae5c48c551f355025e7",
+              "pipeline_output_sha256": "8d83c50588204f95d3b369d71d27e056f2dc7ff7bf426b5a57cf4cc72853ca58",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "99da1a0f906b917c419a98abba54fae7027e07e2078bd3dc662207cba121c75d",
+              "promote_output_sha256": "a1181d457623db28989f6f63dc308525f4b9ac240e6baef01ca399c1f08cb5eb",
               "split": "dev",
               "stratum": "html",
-              "tool_agnostic_sha256": "b066d1b9717f4b42c4daa423fb59c663fde9ed63255b4a14b3e4333fd7f870ec"
+              "tool_agnostic_sha256": "6845880172b92e6061e41b5d4137e50b2c78d2967bda6ac65a03160c02cbc0c4"
             },
             "ucc-docking-cluspro-bm5-2020-source": {
               "archive_key": "f4cee12746e708783d2a96c91653a8e54349f01f6f6159afc9e12ef77c9174e4",
@@ -8756,7 +8798,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "a7147cad136706f5e412d66aa5e9d5efcc953494654b60533fe52708dc3bb9e2",
+      "scorecard_sha256": "226ca7db831e855664fc09bfb597365ffbc77a8f651fd5b25d02e20788213a28",
       "set": "dev",
       "stages": [
         "1",
