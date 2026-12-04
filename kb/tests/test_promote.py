@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import collections
+import gzip
+import hashlib
 import io
 import json
 import os
@@ -1883,6 +1885,263 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(t4_names, ["AlphaNet", "AlphaNet w/o attention"])
             t5_names = {_sys_name(r) for r in res if "Table 5" in r["attributes"]["source_locator"]}
             self.assertEqual(t5_names, {"AlphaNet"})
+
+
+def _setup_store_and_ingest_html(
+    tmp_dir: Path,
+    *,
+    html_text: str,
+    model_names: list[str],
+    source_id: str = "src-fixture",
+    ing_name: str = "ing",
+) -> tuple[Path, Path]:
+    """Create a schema-clean temporary store, extract HTML candidates, and write ingest artifacts without tsx."""
+    root = tmp_dir / "store"
+    if not (root / ".git").exists():
+        _init_temp_git_store(root)
+        entities_dir = root / "data" / "entities"
+        models_path = entities_dir / "models.jsonl"
+        models = (
+            [json.loads(l) for l in models_path.read_text("utf-8").splitlines() if l.strip()]
+            if models_path.is_file()
+            else []
+        )
+        existing = {m["name"] for m in models}
+        for name in model_names:
+            if name in existing:
+                continue
+            slug = kb_promote._normalise_key(name).replace(" ", "-")
+            models.append(
+                {
+                    "id": f"model-{slug}",
+                    "kind": "model",
+                    "name": name,
+                    "description": f"Fixture model {name}.",
+                    "status": "discovered",
+                    "facets": {},
+                    "source_ids": [],
+                    "links": [],
+                    "attributes": {},
+                }
+            )
+        _write_jsonl(models_path, models)
+        sources_path = entities_dir / "sources.jsonl"
+        _write_jsonl(
+            sources_path,
+            [
+                {
+                    "id": source_id,
+                    "kind": "source",
+                    "name": "Fixture study",
+                    "description": "Fixture source for promotion tests.",
+                    "status": "discovered",
+                    "facets": {},
+                    "source_ids": [],
+                    "links": [],
+                    "attributes": {"url": "https://example.org/paper", "source_type": "preprint"},
+                }
+            ],
+        )
+        _git_commit_all(root, "Seed fixture models and source without tsx")
+
+    raw_bytes = html_text.encode("utf-8")
+    obj_sha = hashlib.sha256(raw_bytes).hexdigest()
+    gz_path = root / "data" / "archive" / "cache" / obj_sha[:2] / f"{obj_sha}.gz"
+    gz_path.parent.mkdir(parents=True, exist_ok=True)
+    gz_path.write_bytes(gzip.compress(raw_bytes))
+
+    ext = kb_extract.extract_markup_candidates(
+        raw_bytes=raw_bytes,
+        copy_kind="html",
+        source_id=source_id,
+        obj_sha=obj_sha,
+        root=root,
+    )
+    ing_dir = tmp_dir / ing_name
+    ing_dir.mkdir(parents=True, exist_ok=True)
+    receipt = {
+        "schema_version": "1",
+        "kb_ingest_version": "1",
+        "study_key": "example.org/paper",
+        "sources": [
+            {
+                "source_id": source_id,
+                "source_key": "example.org/paper",
+                "obtained_via": "html",
+                "artifact_sha256": obj_sha,
+                "media_type": "text/html",
+                "layer_entries": ext["layer_entries"],
+            }
+        ],
+        "refusals": [],
+    }
+    (ing_dir / "ingest.json").write_text(json.dumps(receipt), encoding="utf-8")
+    (ing_dir / "candidates.jsonl").write_text(
+        "\n".join(json.dumps(c) for c in ext["candidates"]) + "\n",
+        encoding="utf-8",
+    )
+    return root, ing_dir
+
+
+def _ingest_reader_tables(tmp_dir: Path, root: Path, jats: str, name: str = "pdf") -> Path:
+    """Write an ingest directory for tables the PDF table reader produced, as kb/ingest.py does on replay."""
+    pdf_sha = hashlib.sha256(name.encode("utf-8")).hexdigest()
+    derived_dir = root / "kb/agent/cache/pdf-tables-derived"
+    derived_dir.mkdir(parents=True, exist_ok=True)
+    reader = kb_promote.agent_pdf_tables
+    (derived_dir / f"{pdf_sha}.v{reader.PROMPT_VERSION}.claude-haiku-5-5.json").write_text(
+        json.dumps({
+            "pdf_sha256": pdf_sha,
+            "prompt_version": reader.PROMPT_VERSION,
+            "confirm_version": reader.CONFIRM_VERSION,
+            "model": "claude-haiku-5-5",
+            "jats": jats,
+            "content_sha256": reader._content_sha256(jats),
+        }),
+        encoding="utf-8",
+    )
+    extracted = kb_extract.extract_markup_candidates(
+        raw_bytes=jats.encode("utf-8"), copy_kind="jats_xml", source_id=f"src-{name}", obj_sha=pdf_sha, root=root, reader_table=True
+    )
+    for cand in extracted["candidates"]:
+        cand["normaliser"] = reader.LAYER_NAME
+    ing = tmp_dir / f"ing-{name}"
+    ing.mkdir()
+    (ing / "ingest.json").write_text(
+        json.dumps({
+            "schema_version": "1",
+            "kb_ingest_version": "1",
+            "study_key": f"src-{name}",
+            "sources": [{
+                "source_id": f"src-{name}",
+                "source_key": f"src-{name}",
+                "obtained_via": "pdf",
+                "artifact_sha256": pdf_sha,
+                "media_type": "application/pdf",
+                "layer_entries": extracted["layer_entries"],
+            }],
+            "refusals": [],
+        }),
+        encoding="utf-8",
+    )
+    (ing / "candidates.jsonl").write_text("".join(json.dumps(c) + "\n" for c in extracted["candidates"]), encoding="utf-8")
+    return ing
+
+
+def _jats_table(label: str, caption: str, header_rows: list[list[str]], rows: list[list[str]]) -> str:
+    width = max(len(r) for r in rows)
+    head = "".join("<tr>" + "".join(f"<th>{c}</th>" for c in h) + "</tr>" for h in header_rows)
+    body = "".join(
+        f'<tr><td colspan="{width}">{r[0]}</td></tr>' if len(r) == 1 else "<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>"
+        for r in rows
+    )
+    return f"<table-wrap><label>{label}</label><caption><p>{caption}</p></caption><table><thead>{head}</thead><tbody>{body}</tbody></table></table-wrap>"
+
+
+class PromoteReaderTableTests(unittest.TestCase):
+    """Rules that apply only to tables from the PDF table reader, and main's behaviour for the same tables as markup."""
+
+    HEADERS = [["", "", "", "", "NeuNet-S", "NeuNet"], ["Tumor", "Normal", "VarDict", "DRAGEN", "Spike", "Spike"]]
+    ROWS = [["SNVs"], ["T1", "N1", "81.0", "85.0", "91.0", "92.0"], ["INDELs"], ["T1", "N1", "61.0", "65.0", "71.0", "72.0"]]
+
+    def _store(self, t: Path, models: list[str]) -> Path:
+        root, _ = _setup_store_and_ingest_html(
+            t, model_names=models, html_text="<!doctype html><html><body><p>No tables.</p></body></html>"
+        )
+        return root
+
+    def test_sections_groups_and_locators_on_a_reader_table(self) -> None:
+        import verify as kb_verify
+
+        with tempfile.TemporaryDirectory(prefix="promote-reader-") as tmp:
+            t = Path(tmp)
+            root = self._store(t, ["VarDict", "DRAGEN", "NeuNet-S", "NeuNet"])
+            jats = "<article><body>" + _jats_table("Table S2", "F1-score (%) of callers", self.HEADERS, self.ROWS) + "</body></article>"
+            ing = _ingest_reader_tables(t, root, jats)
+            prom = kb_promote.promote(ing, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom["tables"][0]["shape"], "systems_in_columns")
+            self.assertEqual(prom["tables"][0]["totals"]["kept"], 8)
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            results = [r["attributes"] for r in recs if r["kind"] == "result"]
+            self.assertEqual({a["metric_qualifier"] for a in results}, {"SNVs; Tumor: T1; Normal: N1", "INDELs; Tumor: T1; Normal: N1"})
+            self.assertEqual(
+                {r["attributes"].get("reported_name") for r in recs if r["kind"] == "configuration"},
+                {"VarDict", "DRAGEN", "NeuNet-S Spike", "NeuNet Spike"},
+            )
+            locators = [a["source_locator"].split(" (layer ")[0] for a in results]
+            self.assertEqual(
+                sorted(locators),
+                sorted(
+                    f"Table S2, row '{sec} | T1 | N1', column '{col}'"
+                    for sec in ("SNVs", "INDELs")
+                    for col in ("VarDict", "DRAGEN", "NeuNet-S / Spike", "NeuNet / Spike")
+                ),
+            )
+            # Each locator resolves to one row and one column in the verifier's own parse.
+            table = kb_verify._parse_jats_xml_tables(jats.encode("utf-8"))[0][0]
+            for loc in locators:
+                _, row_sel, col_sel = kb_verify._parse_locator_selectors(loc)
+                self.assertEqual(len(kb_verify._match_rows(table.rows, row_sel, table)), 1, loc)
+                cols, ambiguous = kb_verify._match_header_path_with_kind(table.column_headers, col_sel)
+                self.assertEqual((len(cols), ambiguous), (1, False), loc)
+
+    def test_reader_table_refusals(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-reader-refuse-") as tmp:
+            t = Path(tmp)
+            root = self._store(t, ["VarDict", "DRAGEN", "NeuNet-S"])
+            flat = [["Tumor", "Normal", "VarDict", "DRAGEN", ""]]
+            tables = [
+                # A value column with no header: the whole table is refused.
+                _jats_table("Table 1", "F1-score (%) of callers", flat, [["T1", "N1", "81.0", "91.0", "92.0"]]),
+                # A group over a leaf where neither is a known system: that column is excluded.
+                _jats_table("Table 2", "F1-score (%) of callers", [["", "", "", "", "Low coverage"], ["Tumor", "Normal", "VarDict", "DRAGEN", "NewCaller"]], [["T1", "N1", "81.0", "91.0", "92.0"]]),
+                # The same labels twice with no section between them: no row can be named.
+                _jats_table("Table 3", "F1-score (%) of callers", [["Tumor", "Normal", "VarDict", "DRAGEN"]], [["T1", "N1", "81.0", "91.0"], ["T1", "N1", "61.0", "71.0"]]),
+                # A row with no label under a section.
+                _jats_table("Table 4", "F1-score (%) of callers", [["Tumor", "Normal", "VarDict", "DRAGEN"]], [["SNVs"], ["", "", "81.0", "91.0"], ["T1", "N1", "82.0", "92.0"]]),
+            ]
+            ing = _ingest_reader_tables(t, root, "<article><body>" + "".join(tables) + "</body></article>")
+            prom = kb_promote.promote(ing, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            by_label = {tb["label"]: tb for tb in prom["tables"]}
+            self.assertTrue(by_label["Table 1"]["shape_reason"].startswith("blank_or_shifted_header_row"))
+            self.assertEqual(by_label["Table 2"]["totals"]["kept"], 2)
+            self.assertEqual({e["reason"] for e in by_label["Table 2"]["excluded_cells"]}, {"column_system_unresolved"})
+            self.assertEqual(by_label["Table 3"]["totals"]["kept"], 0)
+            self.assertEqual({e["reason"] for e in by_label["Table 3"]["excluded_cells"]}, {"row_label_unresolved:duplicate_row_label"})
+            self.assertEqual(by_label["Table 4"]["totals"]["kept"], 2)
+            self.assertEqual({e["reason"] for e in by_label["Table 4"]["excluded_cells"]}, {"row_label_unresolved:blank_row_label"})
+
+    def test_markup_tables_keep_main_behaviour(self) -> None:
+        def html(caption: str, head_rows: list[list[str]], rows: list[list[str]]) -> str:
+            head = "".join("<tr>" + "".join(f"<th>{c}</th>" for c in h) + "</tr>" for h in head_rows)
+            body = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in rows)
+            return f"<table><caption>{caption}</caption><thead>{head}</thead><tbody>{body}</tbody></table>"
+
+        cases = {
+            # A value column with a blank header loses only that column.
+            "blank_header": (html("Table 2. Accuracy of callers.", [["Sample", "VarDict", "DRAGEN", ""]], [["S1", "0.61", "0.62", "0.63"], ["S2", "0.71", "0.72", "0.73"]]), 4),
+            # A row with a blank label is promoted without a condition; the others are not refused with it.
+            "blank_label": (html("Table 2. Accuracy of callers.", [["Sample", "VarDict", "DRAGEN"]], [["S1", "0.61", "0.62"], ["", "0.65", "0.66"], ["S3", "0.71", "0.72"]]), 6),
+            # A repeated system column: the first occurrence is kept.
+            "repeated_column": (html("Table 2. Accuracy of callers.", [["Sample", "VarDict", "DRAGEN", "VarDict"]], [["S1", "0.61", "0.62", "0.63"], ["S2", "0.71", "0.72", "0.73"]]), 4),
+            # A group that is a known system over an unknown leaf stays a condition; the leaf is the system.
+            "known_group": (html("Table 2. Accuracy of callers.", [["", "", "", "DeepVariant", "DeepVariant"], ["Sample", "VarDict", "DRAGEN", "SNP", "INDEL"]], [["S1", "0.61", "0.62", "0.63", "0.64"]]), 4),
+        }
+        for name, (table_html, kept) in cases.items():
+            with self.subTest(case=name), tempfile.TemporaryDirectory(prefix="promote-markup-") as tmp:
+                t = Path(tmp)
+                root, ing = _setup_store_and_ingest_html(
+                    t, model_names=["VarDict", "DRAGEN", "DeepVariant"], html_text=f"<!doctype html><html><body>{table_html}</body></html>"
+                )
+                prom = kb_promote.promote(ing, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+                self.assertEqual(prom["tables"][0]["shape"], "systems_in_columns")
+                self.assertEqual(prom["tables"][0]["totals"]["kept"], kept)
+                recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+                if name == "known_group":
+                    names = {r["attributes"].get("reported_name") for r in recs if r["kind"] == "configuration"}
+                    self.assertEqual(names, {"VarDict", "DRAGEN", "SNP", "INDEL"})
+                    quals = {r["attributes"]["metric_qualifier"] for r in recs if r["kind"] == "result"}
+                    self.assertEqual(quals, {"Sample: S1", "Sample: S1 | DeepVariant"})
 
 
 if __name__ == "__main__":

@@ -45,6 +45,7 @@ if str(KB_DIR) not in sys.path:
 
 import extract as kb_extract  # noqa: E402
 import identity  # noqa: E402
+from agent import pdf_tables as agent_pdf_tables  # noqa: E402
 
 SCHEMA_VERSION = "1"
 KB_INGEST_VERSION = "1"
@@ -1639,7 +1640,26 @@ def ingest(
             sid = item["source_id"]
             if item["obtained_via"] == "pdf":
                 saw_pdf = True
-            if use_ts:
+            derived = agent_pdf_tables.read_derived(item["artifact_sha256"], root=root) if item["obtained_via"] == "pdf" else None
+            if derived is not None:
+                # Tables a model read from the PDF and the text layer confirmed, stored as table markup.
+                extracted = kb_extract.extract_markup_candidates(
+                    raw_bytes=derived["jats"].encode("utf-8"),
+                    copy_kind="jats_xml",
+                    source_id=sid,
+                    obj_sha=item["artifact_sha256"],
+                    root=root,
+                    reader_table=True,
+                )
+                tool = f"{agent_pdf_tables.LAYER_NAME}:{derived['model']}"
+                for entry in extracted["layer_entries"]:
+                    entry.update({"derivation": agent_pdf_tables.LAYER_NAME, "normaliser": agent_pdf_tables.LAYER_NAME, "tool": tool})
+                for cand in extracted["candidates"]:
+                    cand["normaliser"] = agent_pdf_tables.LAYER_NAME
+                _record_layer_entries(root, extracted["layer_entries"])
+                ext_refusals = []
+                cands, tables_count = extracted["candidates"], extracted["tables"]
+            elif use_ts:
                 cands, tables_count, ext_refusals = ts_extract_source(
                     sid,
                     root,

@@ -1,0 +1,18 @@
+{
+ "confirm_version": "5",
+ "content_sha256": "31dd598d1737a7248d0af57432c81d689514c211350eddec84a0234251d3de55",
+ "jats": "<article><body>\n</body></article>\n",
+ "model": "claude-haiku-5-5",
+ "pdf_sha256": "cf42653ca645ac8cc0c2db6e29b404e0261b2ecc61482499ecb4aa5687507425",
+ "pdftotext_version": "pdftotext version 26.08.0",
+ "prompt_version": "1",
+ "stats": {
+  "estimated_usd": 0.0274,
+  "pages": 15,
+  "pages_sent": 15,
+  "rows_confirmed": 0,
+  "rows_returned": 66,
+  "tables_kept": 0,
+  "tables_returned": 2
+ }
+}

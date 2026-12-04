@@ -320,6 +320,34 @@ def _extract_cell_refs(locator: str, *, is_gold: bool, cand: dict[str, Any] | No
     return refs
 
 
+_STORE_ROW_SPLIT_RE = re.compile(r"\s+vs\s+| \| | / ", re.IGNORECASE)
+
+
+def _split_store_row_parts(locator: str) -> tuple[str, ...]:
+    """Split the row label a store locator quotes on its closed separators (' vs ', ' | ', ' / ')."""
+    m = re.search(r"\b(?:row|tool)\s+(['\"])(.+?)\1", str(locator or ""), re.I)
+    if not m:
+        return ()
+    label = re.sub(r"\s+", " ", m.group(2)).strip()
+    return tuple(p for p in (_norm_pos_text(x) for x in _STORE_ROW_SPLIT_RE.split(label)) if p)
+
+
+_STORE_SECTION_QUOTED_RE = re.compile(r"\bsection\s+(['\"])(.+?)\1", re.I)
+_STORE_SECTION_NAMED_RE = re.compile(r"(?:^|,)\s*([^,'\"]+?)\s+section\s*(?=,|$)", re.I)
+
+
+def _store_locator_section(locator: str) -> str | None:
+    """Return the table section a store locator names (`section 'X'` or `, X section,`), normalised."""
+    loc = str(locator or "")
+    m = _STORE_SECTION_QUOTED_RE.search(loc)
+    if m:
+        return _norm_pos_text(m.group(2)) or None
+    m = _STORE_SECTION_NAMED_RE.search(loc)
+    if m:
+        return _norm_pos_text(m.group(1)) or None
+    return None
+
+
 def _extract_row_col(
     locator: str,
     *,
@@ -522,6 +550,11 @@ def _pair_paper_cells(
             cands_by_tok[f"s:{sh}"].add(idx_c)
         c_refs = _extract_cell_refs(c_loc, is_gold=False, cand=cand)
         c_row, c_cols, _blk, c_ctx = _extract_row_col(c_loc, is_gold=False, cand=cand)
+        # The section a row sits under is part of which row it is.
+        c_section = _norm_pos_text(str(cand.get("row_section") or "")) or None
+        c_parts = tuple(p for p in (_norm_pos_text(str(x)) for x in (cand.get("row_label_parts") or [])) if p)
+        if c_section and c_parts:
+            c_parts = (c_section, *c_parts)
         tkey = _cand_table_group_key(cand, container_by_layer_sha)
         if c_cols:
             cand_col_sigs_by_table[tkey][c_cols[0]] += 1
@@ -533,6 +566,8 @@ def _pair_paper_cells(
             "sheets": c_sheets,
             "refs": c_refs,
             "row": c_row,
+            "row_parts": c_parts,
+            "section": c_section,
             "cols": c_cols,
             "ctx": c_ctx,
             "layer": lsha,
@@ -564,6 +599,10 @@ def _pair_paper_cells(
             })
         s_refs = _extract_cell_refs(s_loc, is_gold=True)
         s_row, s_cols, s_block, _ = _extract_row_col(s_loc, is_gold=True)
+        s_section = _store_locator_section(s_loc)
+        s_parts = _split_store_row_parts(s_loc)
+        if s_section and s_parts:
+            s_parts = (s_section, *s_parts)
         vkey = _value_bucket_key(
             str(s_attrs.get("printed_value") or ""),
             s_attrs.get("numeric_value"),
@@ -580,6 +619,8 @@ def _pair_paper_cells(
             "sheets": s_sheets,
             "refs": s_refs,
             "row": s_row,
+            "parts": s_parts,
+            "section": s_section,
             "cols": s_cols,
             "block": s_block,
             "tgroup": tgroup,
@@ -633,12 +674,19 @@ def _pair_paper_cells(
     def _positions_rel(si: dict[str, Any], ci: dict[str, Any]) -> str:
         if si["refs"] and ci["refs"]:
             return "match" if (set(si["refs"]) & set(ci["refs"])) else "cell_ref_mismatch"
+        # A section the store locator names is required of the candidate, for a position match
+        # and for a unique-value match alike.
+        if si["section"] and ci["section"] != si["section"]:
+            return "pos_mismatch"
         if si["row"] and si["cols"] and ci["row"] and ci["cols"]:
             s_row = si["row"]
             c_row = ci["row"]
             row_ok = (c_row == s_row)
             if not row_ok and si["block"]:
                 row_ok = (c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}")
+            # A row with several label cells: the store label must name every one of them, in order.
+            if not row_ok and len(ci["row_parts"]) > 1:
+                row_ok = ci["row_parts"] == si["parts"]
             s_col = si["cols"][0]
             col_ok = False
             for c_col in ci["cols"]:
@@ -1567,6 +1615,12 @@ def _build_paper_gold_bundle(sid: str, snapshot: StoreSnapshot) -> dict[str, Any
     }
 
 
+def _results_sharing_a_locator(rows: list[dict[str, Any]]) -> int:
+    """Count promoted results of one source whose source_locator another of its results also carries."""
+    counts = collections.Counter(str(r.get("source_locator") or "") for r in rows)
+    return sum(n for loc, n in counts.items() if loc and n > 1)
+
+
 def _run_paper_pipeline_isolated(
     *,
     root: Path,
@@ -2133,6 +2187,7 @@ def _evaluate_single_paper(
         "unmatched_pool_rows": unmatched_pool_rows,
         "promoted_pool_rows": promoted_pool_rows,
         "promoted_results": promoted_results_count,
+        "promoted_sharing_locator": _results_sharing_a_locator(promoted_pool_rows),
         "promoted_unmatched": promoted_unmatched_count,
         "matched_cells_count": matched_cells_count,
         "matched_and_promoted": matched_and_promoted,
@@ -2307,6 +2362,7 @@ def run_papers_stages_1_2_3_6_7(
 
     matched_cells_count = 0
     promoted_results_total = 0
+    promoted_sharing_locator_total = 0
     matched_and_promoted = 0
     promoted_unmatched_total = 0
     dropped_in_promote = 0
@@ -2437,10 +2493,12 @@ def run_papers_stages_1_2_3_6_7(
             "gold_results": pr["gold_results_total"],
             "matched_cells": pr["matched_cells_count"],
             "promoted_results": p_prom_res,
+            "promoted_sharing_locator": int(pr.get("promoted_sharing_locator") or 0),
             "matched_and_promoted": pr["matched_and_promoted"],
             "promoted_unmatched": p_prom_unm,
             "dropped_in_promote": pr["dropped_in_promote"],
         })
+        promoted_sharing_locator_total += int(pr.get("promoted_sharing_locator") or 0)
         p_drops = pr.get("drop_reasons") or {}
         if pr["dropped_in_promote"] > 0:
             drop_reasons_total.update(p_drops)
@@ -2745,6 +2803,8 @@ def run_papers_stages_1_2_3_6_7(
         "scored_on": "linked_batch.jsonl",
         "matched_cells": matched_cells_count,
         "promoted_results": promoted_results_total,
+        # Promoted results whose source_locator another result of the same source also carries.
+        "promoted_sharing_locator": promoted_sharing_locator_total,
         "matched_and_promoted": matched_and_promoted,
         "promoted_unmatched": promoted_unmatched_total,
         "dropped_in_promote": dropped_in_promote,

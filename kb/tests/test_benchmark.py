@@ -298,6 +298,17 @@ class TestStageScoringAndFaults(unittest.TestCase):
         self.assertFalse(v_abs["passed"])
         self.assertEqual(v_abs["regressions"][0]["key"], "stage4.decide_configuration.pre554_configurations.abstention_rate")
 
+        # One promoted result sharing a locator with another, where the baseline has none, fails (tol=0)
+        with_loc = json.loads(json.dumps(base_sc))
+        with_loc["metrics"].setdefault("stage3", {})["promoted_sharing_locator"] = 0
+        baseline_loc = bench_check.build_baseline_document(with_loc)
+        self.assertTrue(bench_check.compare_against_baseline(with_loc, baseline_loc)["passed"])
+        risen = json.loads(json.dumps(with_loc))
+        risen["metrics"]["stage3"]["promoted_sharing_locator"] = 2
+        v_loc = bench_check.compare_against_baseline(risen, baseline_loc)
+        self.assertFalse(v_loc["passed"])
+        self.assertIn("stage3.promoted_sharing_locator", [r["key"] for r in v_loc["regressions"]])
+
     def test_run_benchmark_smoke_on_mock_repo(self) -> None:
         import gzip
         import run as bench_run
@@ -2268,6 +2279,88 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("| dev-p1 | dev |", md)
         self.assertNotIn("| test-p | test |", md)
 
+    def test_pairing_leaf_suffix_column_counts_headings_across_same_label_tables(self) -> None:
+        def cand(index: int, header: list[str], value: str) -> dict:
+            return {
+                "source_locator": f"Table S2, row 'S1', column '{header[-1]}'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": index, "label": "Table S2"},
+                "position": {"row": 1, "column": 1, "basis": "grid"},
+                "row_label": "S1",
+                "row_label_parts": ["S1"],
+                "row_label_unresolved": None,
+                "column_header": header,
+                "printed_value": value,
+                "numeric_value": value,
+            }
+
+        gold = [{
+            "id": "g-indel",
+            "attributes": {
+                "source_locator": "Table S2, row 'S1', column 'INDEL F1'",
+                "printed_value": "0.9",
+                "numeric_value": "0.9",
+            },
+        }]
+        # Two physical tables share the label. Nothing in the second says INDEL, and F1 is not
+        # the only F1 heading under that label, so the bare leaf does not stand for 'INDEL F1'.
+        res = bench_stages._pair_paper_cells(gold, [cand(1, ["SNV", "F1"], "0.7"), cand(2, ["F1"], "0.9")])
+        self.assertEqual(res["matches"], [])
+        self.assertEqual(res["same_row_value_col_differs"], 1)
+
+    def test_results_sharing_a_locator_are_counted_per_source(self) -> None:
+        rows = [
+            {"result_id": "r1", "source_locator": "Table 1, row 'A', column 'F1'"},
+            {"result_id": "r2", "source_locator": "Table 1, row 'A', column 'F1'"},
+            {"result_id": "r3", "source_locator": "Table 1, row 'B', column 'F1'"},
+            {"result_id": "r4", "source_locator": ""},
+            {"result_id": "r5", "source_locator": ""},
+        ]
+        self.assertEqual(bench_stages._results_sharing_a_locator(rows), 2)
+        self.assertEqual(bench_stages._results_sharing_a_locator(rows[2:3]), 0)
+
+    def test_pairing_requires_the_section_a_store_locator_names(self) -> None:
+        def gold(gid: str, where: str, value: str, row: str = "T1 vs N1") -> dict:
+            return {
+                "id": gid,
+                "attributes": {
+                    "source_locator": f"Additional file 2 Table S2, {where}row '{row}', column 'ToolA'",
+                    "printed_value": value,
+                    "numeric_value": value,
+                },
+            }
+
+        def cand(row: int, value: str, section: str | None, parts: list[str]) -> dict:
+            return {
+                **({"row_section": section} if section else {}),
+                "source_id": "src-a",
+                "source_locator": "Table S2, column 'ToolA'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 0, "label": "Table S2"},
+                "position": {"row": row, "column": 2, "basis": "grid"},
+                "row_label": parts[0],
+                "row_label_parts": parts,
+                "row_label_unresolved": None,
+                "column_header": ["ToolA"],
+                "printed_value": value,
+                "numeric_value": value,
+            }
+
+        pair = bench_stages._pair_paper_cells
+        snv, indel = cand(2, "91.5", "SNVs", ["T1", "N1"]), cand(4, "70.5", "INDELs", ["T1", "N1"])
+        res = pair([gold("g-snv", "SNVs section, ", "91.5"), gold("g-indel", "section 'INDELs', ", "70.5")], [snv, indel])
+        self.assertEqual(
+            sorted((s["id"], c["position"]["row"], basis) for s, c, _k, basis in res["matches"]),
+            [("g-indel", 4, "position_matched"), ("g-snv", 2, "position_matched")],
+        )
+        # Equal value, labels and column under the other section, or under none, is not the store's cell,
+        # by position or by unique value.
+        self.assertEqual(pair([gold("g", "INDELs section, ", "91.5")], [snv, indel])["matches"], [])
+        self.assertEqual(pair([gold("g", "SNVs section, ", "91.5")], [cand(2, "91.5", None, ["T1", "N1"])])["matches"], [])
+        # Beyond main's rule (the store label equals the row's first label), a store label pairs
+        # only when it names every label cell of the row, in order.
+        self.assertEqual(pair([gold("g", "SNVs section, ", "91.5", row="N1")], [snv])["matches"], [])
+        self.assertEqual(pair([gold("g", "SNVs section, ", "91.5", row="T1 vs N2")], [snv])["matches"], [])
 
 if __name__ == "__main__":
     unittest.main()

@@ -1897,6 +1897,95 @@ def _header_row_for(
     return None
 
 
+def reader_row_sections(table: dict[str, Any], h_rows: int) -> dict[int, str]:
+    """Return the section each body row sits under in a table written by the PDF table reader.
+
+    The reader writes a section line it read from the page as one cell spanning the table, and
+    refuses a table whose first row group has no section line, so every spanning row here is a
+    section row and it covers the rows down to the next one.
+    """
+    ncols = int(table["columns"])
+    spanning: dict[int, str] = {}
+    cells_in_row: dict[int, int] = {}
+    for c in table["cells"]:
+        r = int(c["row"])
+        cells_in_row[r] = cells_in_row.get(r, 0) + 1
+        if int(c.get("column_span", 1)) >= ncols > 1:
+            spanning[r] = re.sub(r"\s+", " ", c.get("text") or "").strip()
+    sections: dict[int, str] = {}
+    cur = ""
+    for r in range(h_rows, int(table["rows"])):
+        if r in spanning and cells_in_row.get(r) == 1:
+            cur = spanning[r]
+        elif cur:
+            sections[r] = cur
+    return sections
+
+
+def reader_label_columns(candidates: list[dict[str, Any]]) -> list[int]:
+    """The label columns of a reader table: every column left of its first column of results."""
+    cols = [int(c["position"]["column"]) for c in candidates]
+    return list(range(min(cols))) if cols else []
+
+
+def _name_reader_table_cells(
+    table: dict[str, Any],
+    h_rows: int,
+    cell_map: dict[tuple[int, int], dict[str, Any]],
+    candidates: list[dict[str, Any]],
+) -> None:
+    """Give each candidate of a reader table a locator that names one cell, or mark its row unresolved.
+
+    The row selector is the row's section and its label cells joined with " | "; the column
+    selector is the header path joined with " / ". Both forms resolve in kb/verify.py. Label
+    cells are taken as printed, never filled from the row above. A row with no label, or whose
+    section and labels another row repeats, cannot be named and gets `row_label_unresolved`.
+    """
+    if not candidates:
+        return
+    label_cols = reader_label_columns(candidates)
+    sections = reader_row_sections(table, h_rows)
+
+    def norm(text: str) -> str:
+        return re.sub(r"\s+", " ", text).strip().lower()
+
+    parts_by_row: dict[int, list[str]] = {}
+    for c in candidates:
+        r = int(c["position"]["row"])
+        if r not in parts_by_row:
+            parts_by_row[r] = [((cell_map.get((r, col)) or {}).get("text") or "").strip() for col in label_cols]
+    keys = {r: (norm(sections.get(r, "")), *(norm(p) for p in parts)) for r, parts in parts_by_row.items()}
+    key_counts: dict[tuple[str, ...], int] = {}
+    for key in keys.values():
+        key_counts[key] = key_counts.get(key, 0) + 1
+
+    for c in candidates:
+        r = int(c["position"]["row"])
+        parts = parts_by_row[r]
+        printed_parts = [p for p in parts if p]
+        section = sections.get(r)
+        unresolved = None
+        if not printed_parts:
+            unresolved = "blank_row_label"
+        elif key_counts[keys[r]] > 1:
+            unresolved = "duplicate_row_label"
+        c["row_label_parts"] = parts
+        c["row_label_unresolved"] = unresolved
+        if section:
+            c["row_section"] = section
+        locator = c["locator"]
+        selectors = [sel for sel in locator["selectors"] if sel["key"] not in ("row", "column")]
+        row_text = " | ".join(([section] if section else []) + printed_parts) if printed_parts else ""
+        if row_text:
+            selectors.append({"key": "row", "value": row_text, "form": "quoted", "raw": f"row '{row_text}'"})
+        col_text = " / ".join(lvl.strip() for lvl in c["column_header"] if lvl.strip())
+        if col_text:
+            selectors.append({"key": "column", "value": col_text, "form": "quoted", "raw": f"column '{col_text}'"})
+        locator["selectors"] = selectors
+        locator["printed"] = _render_locator(locator["anchors"], locator.get("address"), selectors, locator["qualifiers"])
+        c["source_locator"] = locator["printed"]
+
+
 def extract_markup_candidates(
     *,
     raw_bytes: bytes,
@@ -1905,7 +1994,14 @@ def extract_markup_candidates(
     obj_sha: str,
     root: Path,
     store_records: list[dict[str, Any]] | None = None,
+    reader_table: bool = False,
 ) -> dict[str, Any]:
+    """Read every table of a markup source.
+
+    `reader_table` marks markup written by the PDF table reader (kb/agent/pdf_tables.py). Only
+    then are section rows, label columns and the longer locator forms applied; any other source
+    is read exactly as before.
+    """
     markup, enc = decode_text_bytes(raw_bytes)
     is_html = copy_kind == "html"
     skip = HTML_SKIP if is_html else XML_SKIP
@@ -1935,6 +2031,7 @@ def extract_markup_candidates(
         caption = table["caption"]["text"] if table.get("caption") else ""
         label_col = 0 if table["columns"] > 1 else -1
         cell_map = _grid_cell_map(table)
+        first_table_candidate = len(candidates)
 
         row_labels = []
         for r in range(h_rows, table["rows"]):
@@ -2015,6 +2112,8 @@ def extract_markup_candidates(
                     undecided=undecided,
                 )
             )
+        if reader_table:
+            _name_reader_table_cells(table, h_rows, cell_map, candidates[first_table_candidate:])
 
     layer_entries = [
         {
