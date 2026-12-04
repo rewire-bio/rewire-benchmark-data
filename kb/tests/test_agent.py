@@ -478,6 +478,9 @@ class AgentPdfTables(unittest.TestCase):
                 ("t3-verbatim-nd-nc", "public", "CC-BY-NC-ND-4.0"),
                 ("t4-private", "restricted", "All rights reserved"),
                 ("t0-public", "public", "All rights reserved"),
+                ("t1-public-nc", "public", "CC BY-NC 4.0"),
+                ("t0-public", "public", "CC-BY-NC-4.0"),
+                ("t0-public", "public", ""),
             ]):
                 b_sha = f"{idx_b}" * 64
                 (objs_dir / f"{idx_b}.jsonl").write_text(
@@ -488,6 +491,11 @@ class AgentPdfTables(unittest.TestCase):
                     pdf_tables.build_derived(b"", b_sha, root=root, pages=[])
             with self.assertRaises(PermissionError):
                 pdf_tables.build_derived(b"", "9" * 64, root=root, pages=[])
+            (objs_dir / "ok.jsonl").write_text(
+                json.dumps({"sha256": "c" * 64, "archive_tier": "t0-public", "visibility": "public", "observed_licence": "CC-BY-4.0"}) + "\n",
+                encoding="utf-8",
+            )
+            self.assertIsNotNone(pdf_tables.build_derived(b"", "c" * 64, root=root, pages=[]))
 
 
 if __name__ == "__main__":

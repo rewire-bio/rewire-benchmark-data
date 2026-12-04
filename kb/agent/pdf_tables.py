@@ -29,7 +29,9 @@ PROMPT_VERSION = "1"
 CONFIRM_VERSION = "3"
 LAYER_NAME = f"agent-pdf-tables@{PROMPT_VERSION}"
 DERIVED_DIR = Path("kb/agent/cache/pdf-tables-derived")
-OPEN_ACCESS_TIERS = frozenset({"t0-public", "t1-public-nc"})
+# A derived file is committed, so its source must be public under a licence that allows reuse
+# with no non-commercial or no-derivatives term. Only this archive tier holds such sources.
+DERIVED_WRITE_TIERS = frozenset({"t0-public"})
 _LEFT_WRAPPERS = frozenset("([{~<$")
 _RIGHT_WRAPPERS = frozenset(")]},;*†‡§¶")
 
@@ -769,10 +771,12 @@ def _pdftotext_version() -> str:
 def _is_open_access_archive_row(row: dict[str, Any]) -> bool:
     vis = str(row.get("visibility") or "").lower()
     tier = str(row.get("archive_tier") or "").lower()
-    if vis != "public" or tier not in OPEN_ACCESS_TIERS:
+    if vis != "public" or tier not in DERIVED_WRITE_TIERS:
         return False
     lic = str(row.get("observed_licence") or "").lower()
-    if re.search(r"\bnd\b|no[- ]?deriv", lic):
+    if not lic.strip():
+        return False
+    if re.search(r"\bnd\b|no[- ]?deriv|\bnc\b|non[- ]?commercial", lic):
         return False
     for restricted_tok in ("all rights reserved", "no reuse", "publisher copyright"):
         if restricted_tok in lic and "cc-by" not in lic and "creativecommons.org/licenses/by/" not in lic:
