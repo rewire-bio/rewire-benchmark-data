@@ -12,7 +12,7 @@
  * column headings as systems than it recognises row labels. Deciding per cell would let one
  * table answer in both directions, which is a table nobody could check.
  */
-import { conceptLabels, lookup, printedUnit, recordNames, type LabelIndex, type NamedRecord } from "./labels";
+import { conceptLabels, lookup, printedUnit, recordNames, resolveMetricHeading, type LabelIndex, type NamedRecord } from "./labels";
 import type { CandidateField, Undecided } from "./candidate";
 import fs from "node:fs";
 import path from "node:path";
@@ -86,7 +86,7 @@ export function trailingParenthetical(heading: string): string | null {
 function conceptFromHeading(index: LabelIndex, levels: string[]): { printed: string; decided: string | null; ambiguous: boolean } {
   let ambiguous = false;
   for (const level of levels) {
-    const { decided, matches } = lookup(index, level);
+    const { decided, matches } = resolveMetricHeading(index, level);
     if (decided) return { printed: level, decided, ambiguous: false };
     if (matches > 1) ambiguous = true;
   }

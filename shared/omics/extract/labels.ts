@@ -87,6 +87,87 @@ export function lookup(index: LabelIndex, printed: string): { decided: string | 
   return { decided: held.length === 1 ? held[0] : null, matches: held.length };
 }
 
+const COMPOUND_METRIC_PREFIX_STOPWORDS = new Set([
+  "rank",
+  "delta",
+  "diff",
+  "difference",
+  "change",
+  "rel",
+  "relative",
+  "pct",
+  "percent",
+  "std",
+  "sd",
+  "se",
+  "sem",
+  "var",
+  "variance",
+  "iqr",
+  "min",
+  "max",
+  "ci",
+  "p",
+  "pval",
+  "q",
+  "qval",
+  "fdr",
+  "log",
+  "abs",
+  "adj",
+  "adjusted",
+  "weighted",
+  "macro",
+  "micro",
+  "norm",
+  "normalised",
+  "normalized",
+  "raw",
+  "scaled",
+  "unweighted",
+]);
+
+/** Look up a metric heading, resolving an exact concept key when labels collide. */
+export function lookupMetricKey(index: LabelIndex, printed: string): { decided: string | null; matches: number } {
+  const norm = normaliseLabel(printed);
+  if (norm === "") return { decided: null, matches: 0 };
+  const held = index.get(norm) ?? [];
+  if (held.length === 1) return { decided: held[0], matches: 1 };
+  if (held.length > 1) {
+    const exactId = held.filter((cid) => cid === norm || cid.replace(/-/g, " ") === norm);
+    if (exactId.length === 1) return { decided: exactId[0], matches: 1 };
+    return { decided: null, matches: held.length };
+  }
+  return { decided: null, matches: 0 };
+}
+
+/** Resolve a metric heading or `<DATASET>_<metric>` compound column heading. */
+export function resolveMetricHeading(
+  index: LabelIndex,
+  printed: string,
+): { decided: string | null; matches: number; condition: string | null } {
+  const exact = lookupMetricKey(index, printed);
+  if (exact.decided !== null || exact.matches > 1) return { ...exact, condition: null };
+  const trimmed = printed.trim();
+  const sep = trimmed.indexOf("_");
+  if (sep > 0) {
+    const prefix = trimmed.slice(0, sep).trim();
+    const rest = trimmed.slice(sep + 1).trim();
+    if (
+      prefix !== "" &&
+      !/\s/.test(prefix) &&
+      !COMPOUND_METRIC_PREFIX_STOPWORDS.has(prefix.toLowerCase()) &&
+      /[A-Z0-9]/.test(prefix) &&
+      rest.length >= 2 &&
+      !/^\d+$/.test(rest)
+    ) {
+      const sub = lookupMetricKey(index, rest);
+      if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: prefix };
+    }
+  }
+  return { decided: null, matches: 0, condition: null };
+}
+
 /**
  * The unit the cell itself prints, where it prints one.
  *

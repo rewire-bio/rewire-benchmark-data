@@ -716,85 +716,26 @@ class _MarkupTableParser(HTMLParser):
             self._cur_cell.append(data)
 
 
-def _py_extract_xlsx(raw_bytes: bytes, source_id: str, obj_sha: str) -> tuple[list[dict[str, Any]], int]:
-    """Minimal pure-Python XLSX table reader when Node tools are absent."""
-    import io
-
-    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
-        shared: list[str] = []
-        if "xl/sharedStrings.xml" in zf.namelist():
-            root_el = ET.fromstring(zf.read("xl/sharedStrings.xml"))
-            for si in root_el:
-                shared.append("".join(t.text or "" for t in si.iter() if t.tag.endswith("}t") or t.tag == "t"))
-        sheet_names: list[tuple[str, str]] = []
-        if "xl/workbook.xml" in zf.namelist():
-            wb = ET.fromstring(zf.read("xl/workbook.xml"))
-            for i, sh in enumerate(wb.iter()):
-                if sh.tag.endswith("}sheet") or sh.tag == "sheet":
-                    name = sh.attrib.get("name", f"Sheet{i + 1}")
-                    sheet_names.append((name, f"xl/worksheets/sheet{len(sheet_names) + 1}.xml"))
-        if not sheet_names:
-            for p in sorted(zf.namelist()):
-                if p.startswith("xl/worksheets/sheet") and p.endswith(".xml"):
-                    sheet_names.append((Path(p).stem, p))
-        layer_sha = sha256_bytes(raw_bytes)
-        candidates: list[dict[str, Any]] = []
-        tables_count = 0
-        for s_idx, (sheet_name, part_path) in enumerate(sheet_names, 1):
-            if part_path not in zf.namelist():
-                continue
-            tables_count += 1
-            ws = ET.fromstring(zf.read(part_path))
-            grid_rows: list[list[str]] = []
-            for row_el in ws.iter():
-                if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
-                    continue
-                vals: list[str] = []
-                for c_el in row_el:
-                    if not (c_el.tag.endswith("}c") or c_el.tag == "c"):
-                        continue
-                    ctype = c_el.attrib.get("t", "")
-                    val_text = ""
-                    for child in c_el:
-                        if child.tag.endswith("}v") or child.tag == "v":
-                            raw_v = child.text or ""
-                            val_text = shared[int(raw_v)] if ctype == "s" and raw_v.isdigit() else raw_v
-                        elif child.tag.endswith("}is") or child.tag == "is":
-                            val_text = "".join(x.text or "" for x in child.iter() if x.tag.endswith("}t") or x.tag == "t")
-                    vals.append(val_text.strip())
-                if vals:
-                    grid_rows.append(vals)
-            if len(grid_rows) < 2:
-                continue
-            headers = grid_rows[0]
-            for r_i, row_vals in enumerate(grid_rows[1:], 2):
-                row_label = row_vals[0] if len(row_vals) > 1 else ""
-                start_col = 1 if len(row_vals) > 1 else 0
-                for c_i in range(start_col, len(row_vals)):
-                    parsed = _py_read_cell_value(row_vals[c_i])
-                    if parsed is None:
-                        continue
-                    num_val, spread = parsed
-                    col_head = headers[c_i] if c_i < len(headers) else ""
-                    cid = hashlib.sha256(
-                        f"{source_id}\u0000{layer_sha}\u0000sheet_cell\u0000{s_idx}\u0000{r_i}\u0000{c_i + 1}".encode("utf-8")
-                    ).hexdigest()[:16]
-                    candidates.append({
-                        "candidate_id": cid,
-                        "source_id": source_id,
-                        "layer_sha256": layer_sha,
-                        "normaliser": "ooxml-sheet-tsv@1",
-                        "route": "sheet_cell",
-                        "anchor": {"kind": "sheet", "index": s_idx, "label": sheet_name, "caption": ""},
-                        "position": {"row": r_i, "column": c_i + 1, "basis": "a1"},
-                        "row_label": row_label,
-                        "column_header": [col_head] if col_head else [],
-                        "printed_value": row_vals[c_i],
-                        "numeric_value": num_val,
-                        "uncertainty_printed": spread,
-                        "source_locator": f"sheet '{sheet_name}', row '{row_label}', column '{col_head}'",
-                    })
-        return candidates, tables_count
+def _record_layer_entries(root: Path, layer_entries: list[dict[str, Any]]) -> None:
+    reg_path = root / "data" / "omics" / "layers" / "registry.jsonl"
+    reg_path.parent.mkdir(parents=True, exist_ok=True)
+    reg_rows: list[dict[str, Any]] = []
+    if reg_path.is_file():
+        for line in reg_path.read_text("utf-8").splitlines():
+            if line.strip():
+                reg_rows.append(json.loads(line))
+    changed_reg = False
+    for entry in layer_entries:
+        key = (entry["layer_sha256"], entry["object_sha256"], entry.get("container_path") or "")
+        if not any(
+            (r.get("layer_sha256"), r.get("object_sha256"), r.get("container_path") or "") == key
+            for r in reg_rows
+        ):
+            reg_rows.append(entry)
+            changed_reg = True
+    if changed_reg:
+        reg_rows.sort(key=lambda r: (r["layer_sha256"], r["object_sha256"], r.get("container_path") or ""))
+        reg_path.write_text("".join(canonical_json(r) + "\n" for r in reg_rows), encoding="utf-8")
 
 
 def py_extract_source(
@@ -817,8 +758,14 @@ def py_extract_source(
         return [], 0, refusals
     if copy_kind == "supplement":
         if raw_bytes.startswith(b"PK\x03\x04"):
-            cands, tcount = _py_extract_xlsx(raw_bytes, source_id, obj_sha)
-            return cands, tcount, refusals
+            extracted = kb_extract.extract_sheet_candidates(
+                raw_bytes=raw_bytes,
+                source_id=source_id,
+                obj_sha=obj_sha,
+                root=root,
+            )
+            _record_layer_entries(root, extracted["layer_entries"])
+            return extracted["candidates"], extracted["tables"], refusals
         refusals.append({
             "copy_kind": "supplement",
             "target": source_id,
@@ -842,26 +789,7 @@ def py_extract_source(
         obj_sha=obj_sha,
         root=root,
     )
-
-    reg_path = root / "data" / "omics" / "layers" / "registry.jsonl"
-    reg_path.parent.mkdir(parents=True, exist_ok=True)
-    reg_rows: list[dict[str, Any]] = []
-    if reg_path.is_file():
-        for line in reg_path.read_text("utf-8").splitlines():
-            if line.strip():
-                reg_rows.append(json.loads(line))
-    changed_reg = False
-    for entry in extracted["layer_entries"]:
-        key = (entry["layer_sha256"], entry["object_sha256"], entry.get("container_path") or "")
-        if not any(
-            (r.get("layer_sha256"), r.get("object_sha256"), r.get("container_path") or "") == key
-            for r in reg_rows
-        ):
-            reg_rows.append(entry)
-            changed_reg = True
-    if changed_reg:
-        reg_rows.sort(key=lambda r: (r["layer_sha256"], r["object_sha256"], r.get("container_path") or ""))
-        reg_path.write_text("".join(canonical_json(r) + "\n" for r in reg_rows), encoding="utf-8")
+    _record_layer_entries(root, extracted["layer_entries"])
 
     return extracted["candidates"], extracted["tables"], refusals
 

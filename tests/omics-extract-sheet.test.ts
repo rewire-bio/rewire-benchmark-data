@@ -58,4 +58,37 @@ describe("the deterministic sheet pass", () => {
     // The word in the Notes column is not a number, so it is no candidate.
     expect(candidates.some((candidate) => candidate.printed_value === "tuned")).toBe(false);
   });
+
+  it("skips leading title rows, carries merged stub labels, and resolves compound headers", () => {
+    const layer = [
+      "\f# sheet\t1\tGrouped\tA1:F4",
+      "Table S6 Scores across datasets",
+      "Metric\tDataset\tModelA\t\tModelB\t",
+      "ASW\tDS1\t0.81\t0.81 (0.78 - 0.84)\t0.75\t",
+      "\tDS2\t0.79\t\t0.72\t",
+      "\f# sheet\t2\tCompound\tA1:F2",
+      "tool\tBRCA1_FN\tBRCA1_positive_LR\tSpeed (reads/sec)\trank_MEAN_BA\tPositive predictive value",
+      "ToolA\t12\t4.54\t1424\t1\t0.91",
+      "",
+    ].join("\n");
+    const index = indexLayer(layer, createHash("sha256").update(layer).digest("hex"), "ooxml-sheet-tsv@1");
+    const { candidates } = sheetCandidates({ decider: buildDecider([]), sourceId: "fixture-source", index, sanity: "pass" });
+
+    const grouped = candidates.filter((c) => c.anchor.label === "Grouped");
+    expect(grouped[0].header_source).toBe("inferred");
+    expect(grouped[0].header_rule).toBe("leading_title_skip@1");
+    expect(grouped[0].anchor.caption).toBe("Table S6 Scores across datasets");
+    expect(grouped[0].column_header).toEqual(["ModelA"]);
+    const ds2 = grouped.find((c) => c.position.row === 4 && c.position.column === 3)!;
+    expect(ds2.row_label).toBe("ASW");
+    expect(ds2.row_label_span?.exact).toBe("ASW");
+
+    const compound = candidates.filter((c) => c.anchor.label === "Compound");
+    const metricByCol = new Map(compound.map((c) => [c.column_header[0], c.metric.decided]));
+    expect(metricByCol.get("BRCA1_FN")).toBe("false-negative-count");
+    expect(metricByCol.get("BRCA1_positive_LR")).toBe("likelihood-ratio");
+    expect(metricByCol.get("Speed (reads/sec)")).toBe("inference-throughput");
+    expect(metricByCol.get("Positive predictive value")).toBe("precision");
+    expect(metricByCol.get("rank_MEAN_BA")).toBeNull();
+  });
 });

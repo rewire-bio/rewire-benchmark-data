@@ -10,12 +10,15 @@ from __future__ import annotations
 import bisect
 from decimal import Decimal
 import hashlib
+import io
 import json
 import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+import xml.etree.ElementTree as ET
+import zipfile
 
 CONTEXT_POINTS = 48
 MAX_SPAN = 1000
@@ -1292,6 +1295,89 @@ def lookup(index: dict[str, list[str]], printed: str) -> tuple[str | None, int]:
     return (held[0] if len(held) == 1 else None, len(held))
 
 
+COMPOUND_METRIC_PREFIX_STOPWORDS = frozenset(
+    {
+        "rank",
+        "delta",
+        "diff",
+        "difference",
+        "change",
+        "rel",
+        "relative",
+        "pct",
+        "percent",
+        "std",
+        "sd",
+        "se",
+        "sem",
+        "var",
+        "variance",
+        "iqr",
+        "min",
+        "max",
+        "ci",
+        "p",
+        "pval",
+        "q",
+        "qval",
+        "fdr",
+        "log",
+        "abs",
+        "adj",
+        "adjusted",
+        "weighted",
+        "macro",
+        "micro",
+        "norm",
+        "normalised",
+        "normalized",
+        "raw",
+        "scaled",
+        "unweighted",
+    }
+)
+
+
+def lookup_metric_key(index: dict[str, list[str]], printed: str) -> tuple[str | None, int]:
+    """Look up a metric label, resolving an exact concept ID when aliases collide."""
+    norm = normalise_label(printed)
+    if not norm:
+        return None, 0
+    held = index.get(norm, [])
+    if len(held) == 1:
+        return held[0], 1
+    if len(held) > 1:
+        exact_id = [cid for cid in held if cid == norm or cid.replace("-", " ") == norm]
+        if len(exact_id) == 1:
+            return exact_id[0], 1
+        return None, len(held)
+    return None, 0
+
+
+def resolve_metric_heading(index: dict[str, list[str]], printed: str) -> tuple[str | None, int, str | None]:
+    """Resolve a metric heading or `<DATASET>_<metric>` compound column heading."""
+    dec, cnt = lookup_metric_key(index, printed)
+    if dec is not None or cnt > 1:
+        return dec, cnt, None
+    trimmed = printed.strip()
+    if "_" in trimmed:
+        prefix, rest = trimmed.split("_", 1)
+        prefix = prefix.strip()
+        rest = rest.strip()
+        if (
+            prefix
+            and not re.search(r"\s", prefix)
+            and prefix.lower() not in COMPOUND_METRIC_PREFIX_STOPWORDS
+            and re.search(r"[A-Z0-9]", prefix)
+            and len(rest) >= 2
+            and not rest.isdigit()
+        ):
+            sub_dec, _ = lookup_metric_key(index, rest)
+            if sub_dec is not None:
+                return sub_dec, 1, prefix
+    return None, 0, None
+
+
 def printed_unit(value: str, heading: str) -> str | None:
     if "%" in value:
         return "percent"
@@ -1346,7 +1432,7 @@ def decide_cell(
         m_printed = leaf
         m_decided = None
         for lvl in metric_levels:
-            dec, cnt = lookup(decider.metrics, lvl)
+            dec, cnt, _ = resolve_metric_heading(decider.metrics, lvl)
             if dec:
                 m_printed = lvl
                 m_decided = dec
@@ -1786,5 +1872,592 @@ def extract_markup_candidates(
         "grid_bytes": grid_bytes,
         "layer_entries": layer_entries,
         "tables": len(grid["tables"]),
+        "candidates": candidates,
+    }
+
+
+_A1_REF_RE = re.compile(r"^([A-Za-z]+)([1-9][0-9]*)$")
+_SHEET_BLOCK_RE = re.compile(r"^\f# sheet\t([0-9]+)\t([^\t\n]*)\t([^\n]*)$")
+_MAX_LEADING_HEADER_SCAN = 20
+
+
+def column_label(column: int) -> str:
+    """Convert a 1-based column index to its OOXML A1 column letters."""
+    if column < 1:
+        return ""
+    out = ""
+    n = column
+    while n > 0:
+        n -= 1
+        out = chr(65 + (n % 26)) + out
+        n //= 26
+    return out
+
+
+def parse_a1_reference(reference: str) -> tuple[int, int] | None:
+    """Parse an A1 cell reference into 1-based (row, column), or None if invalid."""
+    m = _A1_REF_RE.match(reference.strip())
+    if not m:
+        return None
+    col = 0
+    for ch in m.group(1).upper():
+        col = col * 26 + (ord(ch) - 64)
+    return int(m.group(2)), col
+
+
+def escape_sheet_cell(value: str) -> str:
+    """Escape tabs, newlines, backslashes, and control characters matching sheet.ts."""
+    out: list[str] = []
+    for ch in value:
+        code = ord(ch)
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\f":
+            out.append("\\f")
+        elif code < 0x20 or code == 0x7F:
+            out.append(f"\\x{code:02x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def unescape_sheet_cell(field: str) -> str:
+    """Reverse escape_sheet_cell matching sheet.ts."""
+    if "\\" not in field:
+        return field
+    out: list[str] = []
+    i = 0
+    n = len(field)
+    while i < n:
+        if field[i] != "\\":
+            out.append(field[i])
+            i += 1
+            continue
+        if i + 1 >= n:
+            out.append("\\")
+            break
+        nxt = field[i + 1]
+        if nxt == "\\":
+            out.append("\\")
+            i += 2
+        elif nxt == "t":
+            out.append("\t")
+            i += 2
+        elif nxt == "n":
+            out.append("\n")
+            i += 2
+        elif nxt == "r":
+            out.append("\r")
+            i += 2
+        elif nxt == "f":
+            out.append("\f")
+            i += 2
+        elif nxt == "x" and i + 3 < n and re.match(r"^[0-9a-f]{2}$", field[i + 2 : i + 4]):
+            out.append(chr(int(field[i + 2 : i + 4], 16)))
+            i += 4
+        else:
+            out.append("\\")
+            i += 1
+    return "".join(out)
+
+
+def _xml_text_skipping_phonetic(elem: ET.Element) -> str:
+    """Collect `<t>` text descendants under an XML node while skipping phonetic runs (`rPh`)."""
+    local = elem.tag.split("}", 1)[-1]
+    if local in ("rPh", "phoneticPr"):
+        return ""
+    if local == "t":
+        parts = [elem.text or ""]
+        for ch in elem:
+            parts.append(_xml_text_skipping_phonetic(ch))
+            if ch.tail:
+                parts.append(ch.tail)
+        return "".join(parts)
+    parts = []
+    for ch in elem:
+        parts.append(_xml_text_skipping_phonetic(ch))
+    return "".join(parts)
+
+
+def ooxml_sheet_tsv(raw_bytes: bytes) -> str:
+    """Render an XLSX package to ooxml-sheet-tsv@1 text matching shared/archive/layers/office/sheet.ts."""
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        parts_lower = {name.lower(): name for name in zf.namelist()}
+
+        def read_part(path_str: str) -> str | None:
+            actual = parts_lower.get(path_str.lower())
+            if not actual:
+                return None
+            return zf.read(actual).decode("utf-8", errors="replace")
+
+        strings: list[str] = []
+        sst_text = read_part("xl/sharedStrings.xml")
+        if sst_text is not None:
+            sst_root = ET.fromstring(sst_text)
+            for si in sst_root:
+                if si.tag.split("}", 1)[-1] == "si":
+                    strings.append(_xml_text_skipping_phonetic(si))
+
+        wb_text = read_part("xl/workbook.xml")
+        if wb_text is None:
+            return ""
+        rel_map: dict[str, str] = {}
+        rels_text = read_part("xl/_rels/workbook.xml.rels")
+        if rels_text is not None:
+            rels_root = ET.fromstring(rels_text)
+            for rel in rels_root:
+                if rel.tag.split("}", 1)[-1].lower() == "relationship":
+                    rid = rel.attrib.get("Id") or rel.attrib.get("id")
+                    tgt = rel.attrib.get("Target") or rel.attrib.get("target")
+                    if rid and tgt:
+                        rel_map[rid] = tgt
+
+        wb_root = ET.fromstring(wb_text)
+        sheets_meta: list[tuple[str, str]] = []
+        for el in wb_root.iter():
+            if el.tag.split("}", 1)[-1] == "sheet":
+                name = el.attrib.get("name") or f"sheet{len(sheets_meta) + 1}"
+                rid = next((v for k, v in el.attrib.items() if k.split("}", 1)[-1] == "id"), None)
+                tgt = rel_map.get(rid) if rid else None
+                if tgt is None:
+                    sh_path = f"xl/worksheets/sheet{len(sheets_meta) + 1}.xml"
+                elif tgt.startswith("/"):
+                    sh_path = tgt.lstrip("/")
+                else:
+                    sh_path = f"xl/{tgt}"
+                sheets_meta.append((name, sh_path))
+
+        out_parts: list[str] = []
+        for idx, (sh_name, sh_path) in enumerate(sheets_meta, 1):
+            sh_text = read_part(sh_path)
+            by_row: dict[int, dict[int, str]] = {}
+            last_row = 0
+            last_col = 0
+            if sh_text is not None:
+                sroot = ET.fromstring(sh_text)
+                row_num = 0
+                for row_el in sroot.iter():
+                    if row_el.tag.split("}", 1)[-1] != "row":
+                        continue
+                    r_attr = row_el.attrib.get("r")
+                    row_num = int(r_attr) if r_attr and r_attr.isdigit() and int(r_attr) > 0 else row_num + 1
+                    col_num = 0
+                    for c_el in row_el:
+                        if c_el.tag.split("}", 1)[-1] != "c":
+                            continue
+                        ref = c_el.attrib.get("r")
+                        parsed_ref = parse_a1_reference(ref) if ref else None
+                        if parsed_ref:
+                            row_num, col_num = parsed_ref
+                        else:
+                            col_num += 1
+                        ctype = c_el.attrib.get("t", "")
+                        val = ""
+                        for child in c_el:
+                            ctag = child.tag.split("}", 1)[-1]
+                            if ctag == "v":
+                                raw_v = child.text or ""
+                                if ctype == "s":
+                                    if raw_v.isdigit() and 0 <= int(raw_v) < len(strings):
+                                        val = strings[int(raw_v)]
+                                else:
+                                    val = raw_v
+                                break
+                            elif ctag == "is":
+                                val = _xml_text_skipping_phonetic(child)
+                                break
+                        if val != "":
+                            by_row.setdefault(row_num, {})[col_num] = val
+                            if row_num > last_row:
+                                last_row = row_num
+                            if col_num > last_col:
+                                last_col = col_num
+            rng = "empty" if last_row == 0 else f"A1:{column_label(last_col)}{last_row}"
+            out_parts.append(f"\f# sheet\t{idx}\t{escape_sheet_cell(sh_name)}\t{rng}\n")
+            for r in range(1, last_row + 1):
+                rmap = by_row.get(r)
+                if not rmap:
+                    out_parts.append("\n")
+                    continue
+                width = max(rmap.keys())
+                fields = [escape_sheet_cell(rmap.get(c, "")) for c in range(1, width + 1)]
+                out_parts.append("\t".join(fields) + "\n")
+        return "".join(out_parts)
+
+
+def _sheet_blocks(index: LayerTextIndex) -> list[dict[str, Any]]:
+    blocks: list[dict[str, Any]] = []
+    for line_no, line in enumerate(index.lines):
+        m = _SHEET_BLOCK_RE.match(line)
+        if not m:
+            continue
+        if blocks:
+            blocks[-1]["rows"] = line_no - blocks[-1]["header_line"] - 1
+        blocks.append(
+            {
+                "index": int(m.group(1)),
+                "name": unescape_sheet_cell(m.group(2)),
+                "range": m.group(3),
+                "header_line": line_no,
+                "rows": 0,
+            }
+        )
+    if blocks:
+        trailing = len(index.lines) - 1 if len(index.lines) > 0 and index.lines[-1] == "" else len(index.lines)
+        blocks[-1]["rows"] = trailing - blocks[-1]["header_line"] - 1
+    return blocks
+
+
+def _fields_of_line(index: LayerTextIndex, line: int) -> list[dict[str, Any]]:
+    text = index.lines[line] if 0 <= line < len(index.lines) else ""
+    base = index.points[line] if 0 <= line < len(index.points) else 0
+    fields: list[dict[str, Any]] = []
+    pos = 0
+    while True:
+        tab = text.find("\t", pos)
+        end = len(text) if tab < 0 else tab
+        fields.append({"text": text[pos:end], "from": base + pos, "to": base + end})
+        if tab < 0:
+            return fields
+        pos = tab + 1
+
+
+def _detect_sheet_structure(
+    index: LayerTextIndex,
+    block: dict[str, Any],
+    metric_labels: dict[str, list[str]],
+) -> dict[str, Any]:
+    val_of = lambda f: "" if f is None else unescape_sheet_cell(f["text"])
+    r1_fields = _fields_of_line(index, block["header_line"] + 1)
+    r1_text = [val_of(f).strip() for f in r1_fields]
+    non_empty1 = sum(1 for t in r1_text if t)
+
+    header_row = 1
+    header_source = "first_row"
+    header_rule: str | None = None
+    caption = ""
+    headings = r1_fields
+    heading_text = r1_text
+
+    if non_empty1 <= 1 and block["rows"] >= 2:
+        scan_limit = min(block["rows"] - 1, _MAX_LEADING_HEADER_SCAN)
+        for r in range(2, scan_limit + 1):
+            flds = _fields_of_line(index, block["header_line"] + r)
+            texts = [val_of(f).strip() for f in flds]
+            if sum(1 for t in texts if t) < 2:
+                continue
+            has_body_num = False
+            for br in range(r + 1, block["rows"] + 1):
+                bf = _fields_of_line(index, block["header_line"] + br)
+                for col_i in range(2, len(bf) + 1):
+                    if read_cell_value(val_of(bf[col_i - 1])) is not None:
+                        has_body_num = True
+                        break
+                if has_body_num:
+                    break
+            if not has_body_num:
+                continue
+            header_row = r
+            header_source = "inferred"
+            header_rule = "leading_title_skip@1"
+            headings = flds
+            heading_text = texts
+            for tr in range(1, header_row):
+                tf = _fields_of_line(index, block["header_line"] + tr)
+                first_txt = next((val_of(f).strip() for f in tf if val_of(f).strip()), "")
+                if first_txt:
+                    caption = first_txt
+                    break
+            break
+
+    stub_cols: list[int] = []
+    if len(heading_text) > 1:
+        stub_cols.append(1)
+        for col_i in range(2, len(heading_text) + 1):
+            hdr = heading_text[col_i - 1]
+            if hdr and resolve_metric_heading(metric_labels, hdr)[0] is not None:
+                break
+            non_empty_col = 0
+            numeric_col = 0
+            for r in range(header_row + 1, block["rows"] + 1):
+                bf = _fields_of_line(index, block["header_line"] + r)
+                val = val_of(bf[col_i - 1]).strip() if col_i - 1 < len(bf) else ""
+                if val:
+                    non_empty_col += 1
+                    if read_cell_value(val) is not None:
+                        numeric_col += 1
+                        break
+            if numeric_col == 0 and non_empty_col > 0:
+                stub_cols.append(col_i)
+            else:
+                break
+
+    return {
+        "header_row": header_row,
+        "header_source": header_source,
+        "header_rule": header_rule,
+        "caption": caption,
+        "headings": headings,
+        "heading_text": heading_text,
+        "stub_cols": stub_cols,
+    }
+
+
+def sheet_grids_of(raw_bytes: bytes, root: Path) -> list[dict[str, Any]]:
+    """Build grid-compatible descriptors for sheets in an XLSX file, for kb/promote.py."""
+    layer_text = ooxml_sheet_tsv(raw_bytes)
+    if not layer_text:
+        return []
+    layer_sha = sha256_bytes(layer_text.encode("utf-8"))
+    index = LayerTextIndex(layer_text, layer_sha, "ooxml-sheet-tsv@1")
+    metric_labels = load_scheme_labels("metric", root)
+    val_of = lambda f: "" if f is None else unescape_sheet_cell(f["text"])
+    grids: list[dict[str, Any]] = []
+
+    for block in _sheet_blocks(index):
+        if block["rows"] < 1:
+            continue
+        struct = _detect_sheet_structure(index, block, metric_labels)
+        header_row = struct["header_row"]
+        heading_text = struct["heading_text"]
+        stub_cols = struct["stub_cols"]
+        multi_stub = len(stub_cols) >= 2
+        row_width = len(heading_text)
+        row_fields_by_r: dict[int, list[str]] = {}
+        for r in range(header_row + 1, block["rows"] + 1):
+            flds = _fields_of_line(index, block["header_line"] + r)
+            texts = [val_of(f).strip() for f in flds]
+            row_fields_by_r[r] = texts
+            if len(texts) > row_width:
+                row_width = len(texts)
+
+        headers = [[heading_text[c] if c < len(heading_text) else ""] for c in range(row_width)]
+        cells: list[dict[str, Any]] = []
+        for c in range(row_width):
+            txt = heading_text[c] if c < len(heading_text) else ""
+            cells.append(
+                {
+                    "row": header_row - 1,
+                    "column": c,
+                    "row_span": 1,
+                    "column_span": 1,
+                    "header": True,
+                    "text": txt,
+                    "start": 0 if txt else None,
+                    "end": 1 if txt else None,
+                }
+            )
+
+        last_stub0 = ""
+        for r in range(header_row + 1, block["rows"] + 1):
+            texts = row_fields_by_r[r]
+            if not any(texts):
+                last_stub0 = ""
+                continue
+            r_cells = list(texts)
+            if stub_cols:
+                s0 = texts[0] if texts else ""
+                if s0:
+                    if multi_stub:
+                        last_stub0 = s0
+                elif multi_stub and last_stub0:
+                    if any((sc - 1 < len(texts) and texts[sc - 1]) for sc in stub_cols[1:]):
+                        if not r_cells:
+                            r_cells = [""]
+                        r_cells[0] = last_stub0
+            for c, txt in enumerate(r_cells):
+                if txt:
+                    cells.append(
+                        {
+                            "row": r - 1,
+                            "column": c,
+                            "row_span": 1,
+                            "column_span": 1,
+                            "header": False,
+                            "text": txt,
+                            "start": 0,
+                            "end": 1,
+                        }
+                    )
+
+        grids.append(
+            {
+                "index": block["index"],
+                "label": {"text": block["name"]},
+                "caption": {"text": struct["caption"]} if struct["caption"] else None,
+                "header_rows": 1,
+                "body_start": header_row,
+                "rows": block["rows"],
+                "columns": row_width,
+                "headers": headers,
+                "cells": cells,
+            }
+        )
+    return grids
+
+
+def extract_sheet_candidates(
+    *,
+    raw_bytes: bytes,
+    source_id: str,
+    obj_sha: str,
+    root: Path,
+    store_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Extract candidates from XLSX sheets matching shared/omics/extract/sheet-pass.ts."""
+    layer_text = ooxml_sheet_tsv(raw_bytes)
+    layer_bytes = layer_text.encode("utf-8")
+    layer_sha = sha256_bytes(layer_bytes)
+    text_norm = "ooxml-sheet-tsv@1"
+    index = LayerTextIndex(layer_text, layer_sha, text_norm)
+    decider = build_decider(root, records=store_records)
+    val_of = lambda f: "" if f is None else unescape_sheet_cell(f["text"])
+    candidates: list[dict[str, Any]] = []
+    blocks = _sheet_blocks(index)
+
+    for block in blocks:
+        if block["rows"] < 1:
+            continue
+        struct = _detect_sheet_structure(index, block, decider.metrics)
+        header_row = struct["header_row"]
+        header_source = struct["header_source"]
+        header_rule = struct["header_rule"]
+        caption = struct["caption"]
+        headings = struct["headings"]
+        heading_text = struct["heading_text"]
+        stub_cols = struct["stub_cols"]
+        label_col = stub_cols[0] if stub_cols else -1
+        multi_stub = len(stub_cols) >= 2
+
+        resolved_row_labels: list[tuple[str, dict[str, Any] | None]] = []
+        last_stub0_text = ""
+        last_stub0_field: dict[str, Any] | None = None
+        for r in range(header_row + 1, block["rows"] + 1):
+            flds = _fields_of_line(index, block["header_line"] + r)
+            if not any(val_of(f).strip() for f in flds):
+                last_stub0_text = ""
+                last_stub0_field = None
+                resolved_row_labels.append(("", None))
+                continue
+            raw_field = flds[label_col - 1] if (label_col >= 1 and label_col - 1 < len(flds)) else None
+            raw_text = val_of(raw_field).strip()
+            if raw_text:
+                if multi_stub:
+                    last_stub0_text = raw_text
+                    last_stub0_field = raw_field
+                resolved_row_labels.append((raw_text, raw_field))
+            elif multi_stub and last_stub0_text:
+                has_sec = any(
+                    sc - 1 < len(flds) and val_of(flds[sc - 1]).strip()
+                    for sc in stub_cols[1:]
+                )
+                if has_sec:
+                    resolved_row_labels.append((last_stub0_text, last_stub0_field))
+                else:
+                    resolved_row_labels.append(("", None))
+            else:
+                resolved_row_labels.append(("", None))
+
+        orientation = orientation_of(decider, [rl for rl, _ in resolved_row_labels], heading_text)
+        for r in range(header_row + 1, block["rows"] + 1):
+            flds = _fields_of_line(index, block["header_line"] + r)
+            row_label, label_span_field = resolved_row_labels[r - (header_row + 1)]
+            for col_i in range(1, len(flds) + 1):
+                if col_i == label_col:
+                    continue
+                fld = flds[col_i - 1]
+                printed = val_of(fld)
+                if not printed.strip():
+                    continue
+                parsed = read_cell_value(printed)
+                if parsed is None:
+                    continue
+                num_val, spread = parsed
+
+                heading = heading_text[col_i - 1] if col_i - 1 < len(heading_text) else ""
+                levels = heading_levels([heading]) if heading else []
+                in_rows = orientation == "systems_in_rows"
+                fields, undecided = decide_cell(
+                    decider,
+                    metric_levels=levels if in_rows else ([] if not row_label else [row_label]),
+                    metric_read_from="column_header" if in_rows else "row_label",
+                    system_text=row_label if in_rows else heading,
+                    system_read_from="row_label" if in_rows else "column_header",
+                    assessment_text=block["name"],
+                    assessment_read_from="sheet_name",
+                    printed_value=printed,
+                    header_present=(len(levels) > 0) if in_rows else bool(row_label),
+                    header_reason="header_blank",
+                )
+                ref = f"{column_label(col_i)}{r}"
+                h_fld = headings[col_i - 1] if col_i - 1 < len(headings) else None
+                r_span = (
+                    index.span_of_points(label_span_field["from"], label_span_field["to"])
+                    if label_span_field is not None and label_span_field["to"] > label_span_field["from"]
+                    else None
+                )
+                c_span = (
+                    index.span_of_points(h_fld["from"], h_fld["to"])
+                    if h_fld is not None and val_of(h_fld).strip()
+                    else None
+                )
+                candidates.append(
+                    build_candidate(
+                        source_id=source_id,
+                        layer_sha256=layer_sha,
+                        normaliser=text_norm,
+                        route="sheet_cell",
+                        grid_layer_sha256=None,
+                        anchor={"kind": "sheet", "index": block["index"], "label": block["name"], "caption": caption},
+                        position={"row": r, "column": col_i, "basis": "a1"},
+                        row_label=row_label,
+                        column_header=[heading] if heading else [],
+                        header_source=header_source,
+                        header_rule=header_rule,
+                        fields=fields,
+                        printed_value=printed,
+                        numeric_value=num_val,
+                        uncertainty_printed=spread,
+                        span=index.span_of_points(fld["from"], fld["to"]),
+                        row_label_span=r_span,
+                        column_header_span=c_span,
+                        address={"kind": "sheet_cell", "value": ref, "raw": f"cell {ref}"},
+                        undecided=undecided,
+                    )
+                )
+
+    layer_entries = [
+        {
+            "bytes": len(layer_bytes),
+            "container_path": None,
+            "derivation": text_norm,
+            "derived_from": obj_sha,
+            "encoding": "utf-8",
+            "identity": obj_sha == layer_sha,
+            "layer_sha256": layer_sha,
+            "media_type": "text/tab-separated-values",
+            "metrics": {"characters": len(layer_text)},
+            "normaliser": text_norm,
+            "object_sha256": obj_sha,
+            "sanity": "pass",
+            "sanity_reasons": [],
+            "source_ids": [source_id],
+            "store": "local-cache",
+            "tool": text_norm,
+            "tool_version": text_norm.split("@")[1],
+            "visibility": "restricted",
+        }
+    ]
+    return {
+        "layer_text": layer_text,
+        "layer_sha256": layer_sha,
+        "layer_entries": layer_entries,
+        "tables": len(blocks),
         "candidates": candidates,
     }

@@ -1,12 +1,14 @@
 """Unit tests for kb/promote.py (shape, system resolution, label cache, validation, determinism)."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import sqlite3
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -664,6 +666,182 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(p2["label_stage"]["calls"], 0)
             self.assertEqual(p2["label_stage"]["cache_hits"], 1)
             self.assertEqual(p2["totals"]["protocols_reused"], 1)
+
+    def test_sheet_title_rows_merged_stubs_and_compound_metric_headers(self) -> None:
+        buf = io.BytesIO()
+        shared = [
+            "Table S4 Average ranking for the evaluated models.",
+            "Model",
+            "Average ranking",
+            "DatasetA",
+            "ModelOne",
+            "ModelTwo",
+            "Table S6 Scores for evaluated models.",
+            "Metric",
+            "Dataset",
+            "ASW",
+            "Batch integration",
+            "PCR",
+            "Table S3 Rankings of median scores across datasets",
+            "tool",
+            "BRCA1_FN",
+            "BRCA2_FN",
+            "BRCA1_positive_LR",
+            "rank_MEAN_BA",
+            "ALL_total",
+            "ToolAlpha",
+            "2.10 (1.80-2.50)",
+            "0.81 (0.78 - 0.84)",
+        ]
+        s_idx = {val: i for i, val in enumerate(shared)}
+
+        def c_str(ref: str, val: str) -> str:
+            return f'<c r="{ref}" t="s"><v>{s_idx[val]}</v></c>'
+
+        def c_num(ref: str, val: str) -> str:
+            return f'<c r="{ref}"><v>{val}</v></c>'
+
+        sheet1 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("B1", "Table S4 Average ranking for the evaluated models.")}</row>'
+            f'<row r="2">{c_str("A2", "Model")}{c_str("B2", "Average ranking")}{c_str("C2", "DatasetA")}</row>'
+            f'<row r="3">{c_str("A3", "ModelOne")}{c_num("B3", "1")}{c_num("C3", "0.91")}</row>'
+            f'<row r="4">{c_str("A4", "ModelTwo")}{c_num("B4", "2")}{c_num("C4", "0.84")}</row>'
+            "</sheetData></worksheet>"
+        )
+        sheet2 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("A1", "Table S6 Scores for evaluated models.")}</row>'
+            f'<row r="2">{c_str("A2", "Metric")}{c_str("B2", "Dataset")}{c_str("C2", "ModelOne")}{c_str("E2", "ModelTwo")}</row>'
+            f'<row r="3">{c_str("A3", "ASW")}{c_str("B3", "DatasetA")}{c_num("C3", "0.81")}{c_str("D3", "0.81 (0.78 - 0.84)")}{c_num("E3", "0.75")}</row>'
+            f'<row r="4">{c_str("B4", "Dataset")}{c_num("C4", "0.79")}{c_num("E4", "0.72")}</row>'
+            f'<row r="5">{c_str("A5", "Batch integration")}{c_str("B5", "DatasetA")}{c_num("C5", "0.68")}{c_num("E5", "0.64")}</row>'
+            f'<row r="6">{c_str("A6", "PCR")}{c_str("B6", "DatasetA")}{c_num("C6", "0.55")}{c_num("E6", "0.50")}</row>'
+            "</sheetData></worksheet>"
+        )
+        sheet3 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("B1", "Table S3 Rankings of median scores across datasets")}</row>'
+            f'<row r="2">{c_str("A2", "Model")}{c_str("B2", "ASW")}{c_str("C2", "PCR")}</row>'
+            f'<row r="3">{c_str("A3", "ModelOne")}{c_num("B3", "1")}{c_num("C3", "2")}</row>'
+            "</sheetData></worksheet>"
+        )
+        sheet4 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("A1", "tool")}{c_str("B1", "BRCA1_FN")}{c_str("C1", "BRCA2_FN")}'
+            f'{c_str("D1", "BRCA1_positive_LR")}{c_str("E1", "rank_MEAN_BA")}{c_str("F1", "ALL_total")}</row>'
+            f'<row r="2">{c_str("A2", "ToolAlpha")}{c_num("B2", "12")}{c_num("C2", "5")}'
+            f'{c_str("D2", "2.10 (1.80-2.50)")}{c_num("E2", "1")}{c_num("F2", "100")}</row>'
+            "</sheetData></worksheet>"
+        )
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "xl/workbook.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+                ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                "<sheets>"
+                '<sheet name="TableS4" sheetId="1" r:id="rId1"/>'
+                '<sheet name="TableS6" sheetId="2" r:id="rId2"/>'
+                '<sheet name="TableS3" sheetId="3" r:id="rId3"/>'
+                '<sheet name="Counts" sheetId="4" r:id="rId4"/>'
+                "</sheets></workbook>",
+            )
+            zf.writestr(
+                "xl/_rels/workbook.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+                '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/>'
+                '<Relationship Id="rId3" Target="worksheets/sheet3.xml"/>'
+                '<Relationship Id="rId4" Target="worksheets/sheet4.xml"/>'
+                "</Relationships>",
+            )
+            zf.writestr(
+                "xl/sharedStrings.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                + "".join(f"<si><t>{s}</t></si>" for s in shared)
+                + "</sst>",
+            )
+            zf.writestr("xl/worksheets/sheet1.xml", sheet1)
+            zf.writestr("xl/worksheets/sheet2.xml", sheet2)
+            zf.writestr("xl/worksheets/sheet3.xml", sheet3)
+            zf.writestr("xl/worksheets/sheet4.xml", sheet4)
+
+        with tempfile.TemporaryDirectory(prefix="promote-xlsx-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            xlsx_path = t / "supp.xlsx"
+            xlsx_path.write_bytes(buf.getvalue())
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(xlsx_path), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(
+                ing_dir,
+                out_dir=t / "prom",
+                root=root,
+                store_commit="commit-1",
+                use_label_stage=False,
+                run_audit=True,
+            )
+            by_label = {tb["label"]: tb for tb in receipt["tables"]}
+            self.assertEqual(by_label["TableS4"]["shape"], "systems_in_rows")
+            self.assertEqual(by_label["TableS4"]["totals"]["kept"], 2)
+            self.assertEqual(by_label["TableS6"]["shape"], "systems_in_columns")
+            self.assertEqual(by_label["TableS6"]["totals"]["kept"], 8)
+            self.assertEqual(by_label["TableS3"]["shape"], "refused")
+            self.assertTrue(by_label["TableS3"]["shape_reason"].startswith("ranking_table"))
+            self.assertEqual(by_label["Counts"]["shape"], "systems_in_rows")
+            self.assertEqual(by_label["Counts"]["totals"]["kept"], 2)
+            cnt_excl = {tuple(e["column_header"]): e["reason"] for e in by_label["Counts"]["excluded_cells"]}
+            self.assertTrue(cnt_excl[("BRCA1_positive_LR",)].startswith("unclassified_interval:"))
+            self.assertEqual(cnt_excl[("rank_MEAN_BA",)], "unresolved_metric:rank_MEAN_BA")
+
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            s4_ranks = [r for r in recs if r["kind"] == "result" and "sheet 'TableS4'" in r["attributes"]["source_locator"]]
+            self.assertEqual(len(s4_ranks), 2)
+            self.assertTrue(all(r["attributes"]["metric"] == "rank" for r in s4_ranks))
+            s6_ds2 = [r for r in recs if r["kind"] == "result" and "sheet 'TableS6', cell C4" in r["attributes"]["source_locator"]]
+            self.assertEqual(len(s6_ds2), 1)
+            self.assertEqual(s6_ds2[0]["attributes"]["metric"], "scib-asw-label")
+            self.assertIn("row 'ASW'", s6_ds2[0]["attributes"]["source_locator"])
+            fn_results = [r for r in recs if r["kind"] == "result" and r["attributes"]["metric"] == "false-negative-count"]
+            self.assertEqual(len(fn_results), 2)
+            self.assertTrue(all(r["attributes"]["unit"] == "count" for r in fn_results))
+            s6_metrics = {r["attributes"]["metric"] for r in recs if r["kind"] == "result" and "sheet 'TableS6'" in r["attributes"]["source_locator"]}
+            self.assertEqual(s6_metrics, {"scib-asw-label", "scib-asw-batch", "scib-pcr-batch"})
+
+    def test_metagenn_new_header_labels(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-labels-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "labels.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Throughput and precision comparison.</caption>
+  <thead><tr><th>Method</th><th>Speed (reads/sec)</th><th>Positive predictive value</th></tr></thead>
+  <tbody>
+    <tr><td>MetageNN</td><td>1424</td><td>0.91</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 2)
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            metrics = {r["attributes"]["metric"] for r in recs if r["kind"] == "result"}
+            self.assertEqual(metrics, {"inference-throughput", "precision"})
 
 
 if __name__ == "__main__":
