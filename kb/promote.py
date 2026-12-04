@@ -899,6 +899,113 @@ def _extract_resource_unit_from_context(
     return None, None, False
 
 
+_CAPTION_BRACKET_RE = re.compile(r"\(([^()]{1,24})\)|\[([^\[\]]{1,24})\]")
+_CAPTION_IN_PERCENT_RE = re.compile(r"\bin\s+(?:percent\b|%(?![A-Za-z]))", re.IGNORECASE)
+_CAPTION_PERCENT_INNER_RE = re.compile(r"^(?:in\s+)?(?:%|percent|pct|percentage)$", re.IGNORECASE)
+_HEADER_PERCENT_RE = re.compile(r"^\s*%\s+[^\W\d_]|[\(\[]\s*%\s*[\)\]]|\bin\s*%(?![A-Za-z])|%\s*[\)\]]")
+
+
+def _caption_unit_markers(caption: str, unit_labels: dict[str, list[str]]) -> list[tuple[int, int, str]]:
+    """Collect explicit unit markers in a caption or heading span along with their resolved unit ID."""
+    markers: list[tuple[int, int, str]] = []
+    bracket_spans: list[tuple[int, int]] = []
+    for m in _CAPTION_BRACKET_RE.finditer(caption):
+        inner = (m.group(1) or m.group(2) or "").strip()
+        if not inner:
+            continue
+        unit_id: str | None = None
+        if _CAPTION_PERCENT_INNER_RE.match(inner):
+            unit_id = "percent"
+        else:
+            dec, _ = kb_extract.lookup(unit_labels, inner)
+            if dec:
+                unit_id = dec
+            elif re.match(r"^(?:reads?|samples?)\s*/\s*s(?:ec)?$", inner, re.I):
+                unit_id = "sample-per-second"
+        if unit_id:
+            markers.append((m.start(), m.end(), unit_id))
+            bracket_spans.append((m.start(), m.end()))
+    for m in _CAPTION_IN_PERCENT_RE.finditer(caption):
+        if any(s <= m.start() and m.end() <= e for s, e in bracket_spans):
+            continue
+        markers.append((m.start(), m.end(), "percent"))
+    markers.sort()
+    return markers
+
+
+def _header_has_non_percent_unit(
+    column_headers: list[str] | tuple[str, ...],
+    unit_labels: dict[str, list[str]],
+) -> bool:
+    for hdr in column_headers:
+        text = hdr.strip()
+        if not text or _HEADER_PERCENT_RE.search(text):
+            continue
+        for _, _, unit_id in _caption_unit_markers(text, unit_labels):
+            if unit_id != "percent":
+                return True
+    return False
+
+
+def _caption_percent_applies(
+    caption: str,
+    metric_key: str,
+    metric_phrase: str | None,
+    metric_labels: dict[str, list[str]],
+    unit_labels: dict[str, list[str]],
+    column_headers: list[str] | tuple[str, ...] = (),
+) -> bool:
+    """Return True only when one caption % marker is attached directly to metric_key with no other % in its clause."""
+    if not caption.strip() or _header_has_non_percent_unit(column_headers, unit_labels):
+        return False
+    markers = _caption_unit_markers(caption, unit_labels)
+    if len(markers) != 1 or markers[0][2] != "percent":
+        return False
+    m_start, m_end, _ = markers[0]
+
+    phrases: list[str] = []
+    if metric_phrase and metric_phrase.rstrip(".,:; "):
+        phrases.append(metric_phrase.rstrip(".,:; "))
+    for k, ph in _metric_hits_in_text(caption, metric_labels):
+        clean_ph = ph.rstrip(".,:; ")
+        if k == metric_key and clean_ph and clean_ph not in phrases:
+            phrases.append(clean_ph)
+    if not phrases:
+        return False
+
+    attached_span: tuple[int, int] | None = None
+    for ph in phrases:
+        pat = re.compile(
+            r"(?<!\w)"
+            + re.escape(ph)
+            + r"(?:\s*\(\s*(?:in\s+)?(?:%|percent|pct|percentage)\s*\)"
+            + r"|\s*\[\s*(?:in\s+)?(?:%|percent|pct|percentage)\s*\]"
+            + r"|\s+in\s+(?:percent\b|%(?![A-Za-z])))",
+            re.IGNORECASE,
+        )
+        for m in pat.finditer(caption):
+            if m.start() < m_start < m.end() == m_end:
+                attached_span = (m.start(), m.end())
+                break
+        if attached_span is not None:
+            break
+    if attached_span is None:
+        return False
+
+    clause_start = 0
+    for sep in re.finditer(r"[.;]\s+", caption):
+        if sep.end() <= attached_span[0]:
+            clause_start = sep.end()
+        elif sep.start() >= attached_span[1]:
+            clause = caption[clause_start : sep.start()]
+            break
+    else:
+        clause = caption[clause_start:]
+
+    stripped_clause = clause[: m_start - clause_start] + clause[m_end - clause_start :]
+    return not re.search(r"%(?![A-Za-z])", stripped_clause)
+
+
 def _unit_for_cell(
     *,
     metric_key: str,
@@ -910,6 +1017,11 @@ def _unit_for_cell(
     valid_units: set[str],
     header_levels: list[str] | tuple[str, ...] = (),
     caption: str = "",
+    metric_labels: dict[str, list[str]] | None = None,
+    caption_metric_phrase: str | None = None,
+    column_headers: list[str] | tuple[str, ...] = (),
+    is_caption_metric: bool = False,
+    is_metric_header: bool = False,
 ) -> tuple[str | None, str | None]:
     val = float(numeric_value)
     if metric_key in RESOURCE_METRICS:
@@ -917,10 +1029,12 @@ def _unit_for_cell(
         cell_unit, cell_bad = _extract_resource_unit_from_cell(printed_value, allowed_units, unit_labels)
         if cell_unit and cell_unit in valid_units:
             return cell_unit, None
+        res_heading = (caption_metric_phrase or metric_key) if is_caption_metric else metric_heading
+        res_caption = caption or (metric_heading if is_caption_metric else "")
         ctx_unit, ctx_bad, ctx_ambig = _extract_resource_unit_from_context(
-            metric_heading=metric_heading,
+            metric_heading=res_heading,
             header_levels=header_levels,
-            caption=caption,
+            caption=res_caption,
             allowed_units=allowed_units,
             unit_labels=unit_labels,
         )
@@ -946,16 +1060,39 @@ def _unit_for_cell(
     # Infer unit if explicit marker is valid, enforcing unit.ttl scope notes (C1).
     cand_unit = decided_unit
     if cand_unit is None:
-        if "%" in printed_value or re.search(r"[\(\[]\s*%\s*[\)\]]|\bin\s*%|%\s*[\)\]]", metric_heading):
+        if "%" in printed_value:
             cand_unit = "percent"
         else:
-            par = kb_extract.trailing_parenthetical(metric_heading)
-            if par:
-                dec, _ = kb_extract.lookup(unit_labels, par)
-                if dec:
-                    cand_unit = dec
-                elif re.match(r"^(?:reads?|samples?)\s*/\s*s(?:ec)?$", par.strip(), re.I):
-                    cand_unit = "sample-per-second"
+            ml = metric_labels if metric_labels is not None else _load_metric_vocab()[0]
+            if is_caption_metric:
+                treat_as_header = False
+            elif is_metric_header:
+                treat_as_header = True
+            else:
+                hdr_dec, _, _ = kb_extract.resolve_metric_heading(ml, metric_heading)
+                treat_as_header = bool(hdr_dec is not None or re.match(r"^\s*%\s+[^\W\d_]", metric_heading))
+
+            if treat_as_header:
+                if _HEADER_PERCENT_RE.search(metric_heading):
+                    cand_unit = "percent"
+                elif len(_caption_unit_markers(metric_heading, unit_labels)) <= 1:
+                    par = kb_extract.trailing_parenthetical(metric_heading)
+                    if par:
+                        dec, _ = kb_extract.lookup(unit_labels, par)
+                        if dec:
+                            cand_unit = dec
+                        elif re.match(r"^(?:reads?|samples?)\s*/\s*s(?:ec)?$", par.strip(), re.I):
+                            cand_unit = "sample-per-second"
+            elif _caption_percent_applies(
+                metric_heading,
+                metric_key,
+                caption_metric_phrase,
+                ml,
+                unit_labels,
+                column_headers,
+            ):
+                cand_unit = "percent"
+
             if cand_unit is None and "\u00c5" in printed_value:
                 cand_unit = "angstrom"
 
@@ -1978,6 +2115,7 @@ def _classify_table_shape(
                     f"{metric_desc}; stub header {stub_headers[sys_stub_pos]!r} identifies system rows"
                 ),
                 "caption_metric": cap_metric_key,
+                "caption_metric_phrase": cap_metric_phrase,
                 "fixed_system": None,
                 "stub_headers": stub_headers,
                 "stub_cols": stub_cols,
@@ -2023,6 +2161,7 @@ def _classify_table_shape(
                     f"stub header {stub_headers!r} has no system-axis word and caption names one system {cap_sys[0]!r}"
                 ),
                 "caption_metric": cap_metric_key,
+                "caption_metric_phrase": cap_metric_phrase,
                 "fixed_system": cap_sys[0],
                 "stub_headers": stub_headers,
                 "stub_cols": stub_cols,
@@ -2045,6 +2184,7 @@ def _classify_table_shape(
                     f"{metric_desc}; {len(col0_sys_hits)}/{len(col0_vals)} row labels match known systems"
                 ),
                 "caption_metric": cap_metric_key,
+                "caption_metric_phrase": cap_metric_phrase,
                 "fixed_system": None,
                 "stub_headers": stub_headers,
                 "stub_cols": stub_cols,
@@ -2079,6 +2219,7 @@ def _classify_table_shape(
                 "shape": "systems_in_columns",
                 "reason": f"{metric_desc}; column group header identifies system columns",
                 "caption_metric": cap_metric_key,
+                "caption_metric_phrase": cap_metric_phrase,
                 "fixed_system": None,
                 "stub_headers": stub_headers,
                 "stub_cols": stub_cols,
@@ -2136,6 +2277,7 @@ def _classify_table_shape(
                     f"{len(system_cols)}/{len(col_leafs)} column headers match {system_cols_source}"
                 ),
                 "caption_metric": cap_metric_key,
+                "caption_metric_phrase": cap_metric_phrase,
                 "fixed_system": None,
                 "stub_headers": stub_headers,
                 "stub_cols": stub_cols,
@@ -2152,6 +2294,7 @@ def _classify_table_shape(
                     f"column group header has no system-axis word and caption names one system {cap_sys[0]!r}"
                 ),
                 "caption_metric": cap_metric_key,
+                "caption_metric_phrase": cap_metric_phrase,
                 "fixed_system": cap_sys[0],
                 "stub_headers": stub_headers,
                 "stub_cols": stub_cols,
@@ -2198,6 +2341,7 @@ def _classify_table_shape(
                                         f"2D system matrix combining stub column {sc} with {len(col_sys_hits)}/{len(clean_cols)} system columns"
                                     ),
                                     "caption_metric": cap_metric_key,
+                                    "caption_metric_phrase": cap_metric_phrase,
                                     "fixed_system": None,
                                     "stub_headers": stub_headers,
                                     "stub_cols": stub_cols,
@@ -2217,6 +2361,7 @@ def _classify_table_shape(
                                 f"{len(col_sys_hits)}/{len(clean_cols)} column headers match known systems"
                             ),
                             "caption_metric": cap_metric_key,
+                            "caption_metric_phrase": cap_metric_phrase,
                             "fixed_system": None,
                             "stub_headers": stub_headers,
                             "stub_cols": stub_cols,
@@ -2816,6 +2961,7 @@ def promote(
             shape_info = table_shapes[tkey]
             shape = shape_info["shape"]
             caption_metric = shape_info["caption_metric"]
+            caption_metric_phrase = shape_info.get("caption_metric_phrase")
             context_metrics = shape_info.get("context_metrics") or frozenset()
             fixed_system = shape_info.get("fixed_system")
             stub_headers = shape_info.get("stub_headers") or []
@@ -2860,8 +3006,10 @@ def promote(
             excluded_cells: list[dict[str, Any]] = []
             # Tuple: (cand, sys_lbl, metric_key, metric_heading, cond_key, unit_key, unit_detail, dir_key, unc_obj, unc_missing, rl_raw)
             prepared_cells: list[tuple[dict[str, Any], str, str, str, str, str, str | None, str, dict[str, Any] | None, dict[str, Any] | None, str]] = []
+            caption_percent_cells = 0
 
             for c in rows:
+                uses_caption_metric = False
                 cid = c["candidate_id"]
                 rl = (c.get("row_label") or "").strip()
                 r_idx = _cand_row_0(c)
@@ -2959,6 +3107,7 @@ def promote(
                             continue
                         matched_metric = caption_metric
                         matched_metric_heading = caption_metric
+                        uses_caption_metric = True
                         hdr_cond = " / ".join(reversed([p.strip() for p in levels if p.strip()]))
                     cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
 
@@ -3039,6 +3188,7 @@ def promote(
                     hdr_cond = " / ".join(reversed([p.strip() for p in levels[1:] if p.strip()]))
                     matched_metric = caption_metric
                     matched_metric_heading = caption_metric
+                    uses_caption_metric = True
                     cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
 
                 elif shape == "systems_in_columns":
@@ -3065,6 +3215,7 @@ def promote(
                         hdr_cond = " / ".join(reversed([p.strip() for p in levels[1:] if p.strip()]))
                         matched_metric = caption_metric
                         matched_metric_heading = caption_metric
+                        uses_caption_metric = True
                         cond_key = " | ".join(p for p in [sec_cond, hdr_cond] if p)
                     else:
                         metric_stub_pos = 0
@@ -3161,18 +3312,40 @@ def promote(
                 if dir_key not in valid_directions:
                     dir_key = "unknown"
 
-                dec_unit = (c.get("unit") or {}).get("decided")
+                unit_obj = c.get("unit") or {}
+                dec_unit = unit_obj.get("decided")
                 hdr_probe_levels = levels if shape in ("systems_in_rows", "conditions_in_rows", "systems_in_rows_and_columns") else ([rl, *levels] if rl else levels)
+                if uses_caption_metric and dec_unit == "percent" and unit_obj.get("read_from") != "printed_value":
+                    # Condition headers on a caption-metric table (for example "% tumour") are not the metric's unit.
+                    dec_unit = None
+                if (
+                    uses_caption_metric
+                    and matched_metric not in RESOURCE_METRICS
+                    and _caption_percent_applies(
+                        caption,
+                        matched_metric,
+                        caption_metric_phrase,
+                        metric_labels,
+                        unit_labels,
+                        levels,
+                    )
+                ):
+                    caption_percent_cells += 1
                 unit_key, unit_detail = _unit_for_cell(
                     metric_key=matched_metric,
                     numeric_value=nv,
                     printed_value=pv,
-                    metric_heading=matched_metric_heading,
+                    metric_heading=caption if uses_caption_metric else matched_metric_heading,
                     decided_unit=dec_unit,
                     unit_labels=unit_labels,
                     valid_units=valid_units,
                     header_levels=hdr_probe_levels,
                     caption=caption,
+                    metric_labels=metric_labels,
+                    caption_metric_phrase=caption_metric_phrase if uses_caption_metric else None,
+                    column_headers=levels,
+                    is_caption_metric=uses_caption_metric,
+                    is_metric_header=not uses_caption_metric,
                 )
                 if unit_key is None:
                     exclude(unit_detail or f"missing_resource_unit:{matched_metric}")
@@ -3193,6 +3366,28 @@ def promote(
                     )
                 )
 
+            refusal_suffix = "zero valid result cells remained after filtering"
+            if (
+                prepared_cells
+                and caption_metric is not None
+                and caption_percent_cells > 0
+                and not any("%" in (it[0].get("printed_value") or "") for it in prepared_cells)
+                and all(float(it[0]["numeric_value"]) <= 1.0 for it in prepared_cells)
+            ):
+                for it in prepared_cells:
+                    cand_c = it[0]
+                    excluded_cells.append(
+                        {
+                            "candidate_id": cand_c["candidate_id"],
+                            "row_label": (cand_c.get("row_label") or "").strip(),
+                            "column_header": cand_c.get("column_header") or [],
+                            "printed_value": cand_c.get("printed_value", ""),
+                            "reason": "caption_percent_values_at_most_one",
+                        }
+                    )
+                prepared_cells.clear()
+                refusal_suffix = "caption_percent_values_at_most_one"
+
             if not prepared_cells:
                 totals["tables_refused"] += 1
                 totals["excluded_cells"] += len(excluded_cells)
@@ -3205,7 +3400,7 @@ def promote(
                         "stub_header": stub_headers,
                         "matched_caption_systems": shape_info.get("matched_caption_systems", []),
                         "shape": "refused",
-                        "shape_reason": f"{shape_info['reason']}; zero valid result cells remained after filtering",
+                        "shape_reason": f"{shape_info['reason']}; {refusal_suffix}",
                         "systems_resolved": [],
                         "systems_new": [],
                         "system_suggestions": [],

@@ -1565,7 +1565,7 @@ def resolve_metric_heading(
 def printed_unit(value: str, heading: str) -> str | None:
     if "%" in value:
         return "percent"
-    if re.search(r"[\(\[]\s*%\s*[\)\]]|\bin\s*%|%\s*[\)\]]", heading):
+    if re.search(r"^\s*%\s+[^\W\d_]|[\(\[]\s*%\s*[\)\]]|\bin\s*%(?![A-Za-z])|%\s*[\)\]]", heading):
         return "percent"
     return None
 
@@ -1602,6 +1602,7 @@ def decide_cell(
     undecided: list[dict[str, Any]] = []
     leaf = metric_levels[0] if metric_levels else ""
 
+    m_printed = leaf if header_present else ""
     if not header_present:
         metric_f = {"printed": "", "decided": None, "read_from": metric_read_from}
         undecided.append(
@@ -1661,7 +1662,8 @@ def decide_cell(
             }
         )
 
-    p_unit = printed_unit(printed_value, leaf)
+    # Only apply heading % rules to the metric heading, not an orthogonal condition header.
+    p_unit = printed_unit(printed_value, m_printed if header_present else "")
     bracket = trailing_parenthetical(leaf)
     b_dec, b_cnt = lookup(decider.units, bracket) if bracket else (None, 0)
     if p_unit:
