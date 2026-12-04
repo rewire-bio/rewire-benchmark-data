@@ -4542,7 +4542,7 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "552660cc1b9238ff7948fcd71aec5d44b6ac5faf821863018324d959eea402fd",
+        "code_sha256": "014ae6ac3c6370aa2c69f681f829112a9049703c6c1cc033af8d64b1e7448fb0",
         "store_sha256": "bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93"
       },
       "metrics": {
@@ -4671,7 +4671,7 @@
               "zero_yield_reason": null
             },
             {
-              "candidates": 89,
+              "candidates": 87,
               "source_id": "clape-smb-2024",
               "split": "dev",
               "stratum": "jats_xml",
@@ -4808,7 +4808,7 @@
               "gold_results": 7121,
               "matched_equiv": 328,
               "matched_exact": 1786,
-              "pipeline_candidates": 56160,
+              "pipeline_candidates": 56158,
               "position_matched": 1868,
               "same_row_value_col_differs": 10,
               "unique_value_matched": 246,
@@ -4903,7 +4903,7 @@
               "gold_results": 45,
               "matched_exact_printed": 42,
               "matched_total": 42,
-              "pipeline_candidates": 89,
+              "pipeline_candidates": 87,
               "position_matched": 41,
               "recall_exact": 0.9333,
               "recall_numeric_equiv": 0.9333,
@@ -5205,15 +5205,15 @@
           ],
           "position_matched": 1868,
           "precision_sample_count": 80,
-          "promoted_sample_pool": 9062,
-          "promoted_unmatched_sample_pool": 8228,
+          "promoted_sample_pool": 9056,
+          "promoted_unmatched_sample_pool": 8222,
           "recall_exact_printed": 0.2508,
           "recall_numeric_equivalent": 0.2969,
           "recall_position_matched": 0.2623,
           "recall_unique_value": 0.0345,
           "same_row_value_col_differs": 10,
           "unique_value_matched": 246,
-          "unmatched_pipeline_cells": 54046,
+          "unmatched_pipeline_cells": 54044,
           "unparsed_gold_locators": {
             "by_form": {
               "figure_or_panel": 15,
@@ -5289,8 +5289,8 @@
               "matched_and_promoted": 834,
               "matched_cells": 2114,
               "papers_with_drops": 7,
-              "promoted_results": 9062,
-              "promoted_unmatched": 8228,
+              "promoted_results": 9056,
+              "promoted_unmatched": 8222,
               "reasons": {
                 "ambiguous_metric_heading": 176,
                 "missing_metric_heading": 154,
@@ -5448,8 +5448,8 @@
               },
               "matched_and_promoted": 709,
               "matched_cells": 1988,
-              "promoted_results": 8904,
-              "promoted_unmatched": 8195
+              "promoted_results": 8898,
+              "promoted_unmatched": 8189
             }
           },
           "dataset_linked_to_existing": {
@@ -5537,8 +5537,8 @@
               "dropped_in_promote": 56,
               "matched_and_promoted": 0,
               "matched_cells": 56,
-              "promoted_results": 6,
-              "promoted_unmatched": 6,
+              "promoted_results": 0,
+              "promoted_unmatched": 0,
               "reasons": {
                 "no_metric_axis": 56
               },
@@ -5703,17 +5703,6 @@
               "stratum": "jats_xml"
             },
             {
-              "dropped_in_promote": 56,
-              "gold_results": 112,
-              "matched_and_promoted": 0,
-              "matched_cells": 56,
-              "promoted_results": 6,
-              "promoted_unmatched": 6,
-              "source_id": "model-coverage-rhofold-2024-fig2-source",
-              "split": "dev",
-              "stratum": "spreadsheet_or_csv"
-            },
-            {
               "dropped_in_promote": 0,
               "gold_results": 790,
               "matched_and_promoted": 0,
@@ -5756,6 +5745,17 @@
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev",
               "stratum": "jats_xml"
+            },
+            {
+              "dropped_in_promote": 56,
+              "gold_results": 112,
+              "matched_and_promoted": 0,
+              "matched_cells": 56,
+              "promoted_results": 0,
+              "promoted_unmatched": 0,
+              "source_id": "model-coverage-rhofold-2024-fig2-source",
+              "split": "dev",
+              "stratum": "spreadsheet_or_csv"
             },
             {
               "dropped_in_promote": 0,
@@ -5857,8 +5857,8 @@
               "stratum": "html_403"
             }
           ],
-          "promoted_results": 9062,
-          "promoted_unmatched": 8228,
+          "promoted_results": 9056,
+          "promoted_unmatched": 8222,
           "scored_on": "linked_batch.jsonl",
           "twome_lm_table1_swapped_disagreements": 0
         },
@@ -8287,117 +8287,117 @@
             "by_fault": {
               "copied_disputed_row": {
                 "by_check": {
-                  "stale-or-concerned-compilation": 7
+                  "stale-or-concerned-compilation": 6
                 },
                 "description": "a copied row whose origin is disputed",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "stale-or-concerned-compilation"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "copied_table": {
                 "by_check": {
-                  "copied-table-provenance": 7
+                  "copied-table-provenance": 6
                 },
                 "description": "a table copied from another paper in the store",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "copied-table-provenance",
                   "C15"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "domain_bounds": {
                 "by_check": {
-                  "domain-bounds": 7
+                  "domain-bounds": 6
                 },
                 "description": "a value outside its metric bounds",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "domain-bounds"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "grim_impossibility": {
                 "by_check": {
-                  "grim-granularity": 7
+                  "grim-granularity": 6
                 },
                 "description": "a proportion that cannot be a whole count of N",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "grim-granularity"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "point_outside_ci": {
                 "by_check": {
-                  "point-outside-ci": 7
+                  "point-outside-ci": 6
                 },
                 "description": "a point estimate moved outside its interval",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "point-outside-ci",
                   "C14"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "system_reordering": {
                 "by_check": {
-                  "cross-study-ordering-conflict": 7
+                  "cross-study-ordering-conflict": 6
                 },
                 "description": "a pair of systems reordered against two other studies",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "cross-study-ordering-conflict",
                   "discrepancies"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "topk_inverted": {
                 "by_check": {
-                  "topk-monotonicity": 7
+                  "topk-monotonicity": 6
                 },
                 "description": "a top-k curve inverted",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "topk-monotonicity",
                   "C14"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               },
               "value_drift_30pct": {
                 "by_check": {
-                  "cross-study-value-drift": 7
+                  "cross-study-value-drift": 6
                 },
                 "description": "a value moved 30 percent from the store value",
-                "detected_on_injected_record": 7,
+                "detected_on_injected_record": 6,
                 "expected_checks": [
                   "cross-study-value-drift"
                 ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
+                "injected": 6,
+                "raised_any_non_info_on_injected_record": 6,
                 "smoke_test_pass_share": 1.0,
                 "smoke_test_passed": true
               }
@@ -8408,7 +8408,6 @@
               "clape-smb-2024",
               "dna-pathogen-20261012-metagenn-source",
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "model-coverage-rhofold-2024-fig2-source",
               "rna-pathogen-20261009-source-devries2021-supp"
             ],
             "clean_eligible_papers": [
@@ -8417,35 +8416,34 @@
               "clape-smb-2024",
               "dna-pathogen-20261012-metagenn-source",
               "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "model-coverage-rhofold-2024-fig2-source",
               "rna-pathogen-20261009-source-devries2021-supp"
             ],
             "clean_test_papers": [],
-            "eligible_dev_papers": 7,
-            "eligible_papers": 7,
+            "eligible_dev_papers": 6,
+            "eligible_papers": 6,
             "eligible_test_papers": 0,
             "fault_injectors_detected": 8,
             "fault_injectors_pass_share": 1.0,
             "fault_injectors_total": 8,
             "judged_on": "injected_record_ids",
             "overall_status": "measured",
-            "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 7 development papers)",
+            "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 6 development papers)",
             "smoke_test_pass_share": 1.0,
             "test_half_status": "not measured: 0 test papers kept promoted cells",
-            "total_detected_on_injected_record": 56,
-            "total_injected": 56
+            "total_detected_on_injected_record": 48,
+            "total_injected": 48
           },
           "skipped_test_findings_count": 3,
           "split": "dev",
           "ts_checks_available": true,
           "unmodified_test_flags": {
             "by_check_or_rule": {
-              "use-case-pitfall-checklist": 7
+              "use-case-pitfall-checklist": 6
             },
-            "clean_eligible_papers_count": 7,
+            "clean_eligible_papers_count": 6,
             "clean_test_papers_count": 0,
-            "sample_count": 7,
-            "total_flags": 7
+            "sample_count": 6,
+            "total_flags": 6
           }
         },
         "stage6": {
@@ -8457,15 +8455,15 @@
               "status": "measured"
             },
             "grounding": {
-              "hashes_equal": 7,
+              "hashes_equal": 6,
               "hashes_equal_rate": 1.0,
-              "papers_with_output": 7,
+              "papers_with_output": 6,
               "status": "measured"
             },
             "promotion": {
-              "hashes_equal": 7,
+              "hashes_equal": 6,
               "hashes_equal_rate": 1.0,
-              "papers_with_output": 7,
+              "papers_with_output": 6,
               "status": "measured"
             }
           },
@@ -8501,16 +8499,16 @@
             },
             "clape-smb-2024": {
               "archive_key": "5ff537854494ba9db1e1b29f69ecc14acb2ad0a334d2987f3c5e9bba1ad311c5",
-              "candidates_sha256": "655c121b688856fcd3507577670112d450d3caa081a2d197ae70be453155eea6",
+              "candidates_sha256": "75f27ccf3913987c4cef0e082a338bc77f210a32b3690ef0449f041ab08c5528",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "73528922d195ef7c64ba347c3719541611d196638ecd9451ef128d124a87d091",
+              "ingest_output_sha256": "2de9e33a20bf391ae61e0976eda27cc239f93a1daec1bdc5964981dd35be212b",
               "linked_batch_sha256": "671c7d2c8716971e382c6b51c68aabe316739f01524d25b3c27baced9fc44273",
-              "pipeline_output_sha256": "8fc14a0203b4c0d62c93ef86f68f105c93beb7930d713e385cf159914c951d80",
+              "pipeline_output_sha256": "dae029a54cd805e1a83e42875aeb3ba706bac6af40c06d77080a1f75dfb6da24",
               "promote_batch_sha256": "671c7d2c8716971e382c6b51c68aabe316739f01524d25b3c27baced9fc44273",
-              "promote_output_sha256": "c9aaa2e1548b10f1e6f6e82684cb2811b185e79f31f4601b4bd91d07094ba8a9",
+              "promote_output_sha256": "19b2e9458c5af152cefa84a3719fa1953bd6d5a8da9212aa57940abfe4d92df1",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "ad0680419f7831de19e36828ac37080f2dbd98864d370793e15eee5a15fa4aa2"
+              "tool_agnostic_sha256": "bdead090724cd33cfd96e8ea0b8169feaa21e999813efde22ae20ad48b1cb8a4"
             },
             "ctdnalit-20261011-helzer2025-source-article": {
               "archive_key": "48e63b9225dd6b4b8f67e25c58a026e9a7183eb790c5900e752a6d2f70ead835",
@@ -8544,9 +8542,9 @@
               "grounding_changes_sha256": "5dd7b5ea2416dba3f56de3fc3fd746ea103b262f63387a01d97428cf7149f21a",
               "ingest_output_sha256": "24075acee6935db37889a8ab6f49ca64971140ed4b59d1b106a5cafaf50f1dc6",
               "linked_batch_sha256": "6e42f0a9994fcd2400c06df4abb0d0e40cedcda43d74dd473b881a723d520267",
-              "pipeline_output_sha256": "a3572ea2c906bd57f88ebe7ed380c119970c71b84d7f4cdb8e95fb1e2cd578eb",
+              "pipeline_output_sha256": "8eacc33e395e28d78395eec2daab3611c70540d184701e9d95e7817626d83ac9",
               "promote_batch_sha256": "50441a50ba5966bf175bc0a6475b9f5dcfbebc26b0c44b23525c71e2a01e5d46",
-              "promote_output_sha256": "4f42ea724381275d035d3e264940783126b2a34bb787666d57f276a7e432956d",
+              "promote_output_sha256": "9e8d257c7eabb333d5b7a010bf1289f57b4855eff96d01bc386dc340323577a5",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
               "tool_agnostic_sha256": "912c208d32e7c13f7196892b151851d14ea60712105f5ba6da8ea356018c8421"
@@ -8593,15 +8591,15 @@
             "model-coverage-rhofold-2024-fig2-source": {
               "archive_key": "9d87837d6e72c8dafd265b9427c1cddd0223b3073eea26bcb4c6a90085a1bb04",
               "candidates_sha256": "cb30734eac2729dbcda303a75dca690d96b07ea4e24423027c55f332f702e8df",
-              "grounding_changes_sha256": "e7497d627badb03c240ddcc92c9fb4b99d3d470a7eb084c153304139ad52f99d",
+              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
               "ingest_output_sha256": "f65d8dc180be33affb83ec6557e4a336de820f3f12a03d7228f8289f20478ba0",
-              "linked_batch_sha256": "cd9c0fbdef49c276c0f7a42c4f69966a6c56aac14fef1e8db36b8c74a9b73a43",
-              "pipeline_output_sha256": "1995ed9a1c8d4d171ace845dac175bdfdbc36f666d28e2d630beea3d7e696134",
-              "promote_batch_sha256": "cf82add2ad6665ed80d55ae4ad0949413575412ebed90c4f467aeb1c51c52cd9",
-              "promote_output_sha256": "1420a54c4ada59fc1149adcc7c6df0c42b0d900cdc4345fdb982c35e630ba67b",
+              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "pipeline_output_sha256": "e94a879bb1db7136d875657f6b0672278907435128d535a1a2786ee49275a362",
+              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+              "promote_output_sha256": "cc992343d12d7028b0ced32ad6ad32187e1c244cb73662dcc8ffc28912cf3bc7",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "720297298f3addc9e175d5b25814fd6ed48a060fc0428c2dc90f10ec960bbfbc"
+              "tool_agnostic_sha256": "f79c16276b0fdcfe1edcbb3e1bdda8422c2f784f65360f726d750613b6c9d3c1"
             },
             "model-execution-20261009-source-franzoso2025": {
               "archive_key": "65ddebf128fb41ddf2c2d7d29094871bdeded0ae0c8c4c89acb29884c65f4d38",
@@ -8744,7 +8742,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "d9d2d4c1ed1422b5ae121daa6e09e677913270d5c5a0d34733c345ca041ff138",
+      "scorecard_sha256": "a7147cad136706f5e412d66aa5e9d5efcc953494654b60533fe52708dc3bb9e2",
       "set": "dev",
       "stages": [
         "1",
