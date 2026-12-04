@@ -1800,6 +1800,16 @@ def _restore_ingest_cache(
     return True
 
 
+def _has_transient_ingest_timeout(ingest_doc: dict[str, Any]) -> bool:
+    for ref in ingest_doc.get("refusals") or []:
+        if not isinstance(ref, dict):
+            continue
+        reason = str(ref.get("reason") or "")
+        if "ETIMEDOUT" in reason or "timed out" in reason.lower():
+            return True
+    return False
+
+
 def _save_ingest_cache(
     entry_dir: Path,
     *,
@@ -1820,6 +1830,8 @@ def _save_ingest_cache(
         return
     cand_sha = sha256_bytes(cand_bytes)
     if not isinstance(ingest_doc, dict) or ingest_doc.get("candidates_sha256") != cand_sha:
+        return
+    if _has_transient_ingest_timeout(ingest_doc):
         return
 
     entry_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -2313,20 +2325,39 @@ def _evaluate_single_paper(
         gold_bundle = _build_paper_gold_bundle(sid, snapshot)
     study_sources_override = set(gold_bundle["study_sources"])
 
+    def _run_with_timeout_retry(run_dir: Path, *, measure_mem: bool) -> dict[str, Any]:
+        res = _run_paper_pipeline_isolated(
+            root=root,
+            base_db_path=base_db_path,
+            snapshot=snapshot,
+            source_id=sid,
+            archive_key=key,
+            raw_bytes=raw_bytes,
+            obj_meta=obj_meta,
+            run_dir=run_dir,
+            study_sources_override=study_sources_override,
+            worker_ctx=worker_ctx,
+            measure_memory=measure_mem,
+        )
+        if _has_transient_ingest_timeout(res["ingest_json"]):
+            shutil.rmtree(run_dir, ignore_errors=True)
+            res = _run_paper_pipeline_isolated(
+                root=root,
+                base_db_path=base_db_path,
+                snapshot=snapshot,
+                source_id=sid,
+                archive_key=key,
+                raw_bytes=raw_bytes,
+                obj_meta=obj_meta,
+                run_dir=run_dir,
+                study_sources_override=study_sources_override,
+                worker_ctx=worker_ctx,
+                measure_memory=measure_mem,
+            )
+        return res
+
     run_dir_1 = scratch_dir / "papers" / sid / "run1"
-    res1 = _run_paper_pipeline_isolated(
-        root=root,
-        base_db_path=base_db_path,
-        snapshot=snapshot,
-        source_id=sid,
-        archive_key=key,
-        raw_bytes=raw_bytes,
-        obj_meta=obj_meta,
-        run_dir=run_dir_1,
-        study_sources_override=study_sources_override,
-        worker_ctx=worker_ctx,
-        measure_memory=measure_memory,
-    )
+    res1 = _run_with_timeout_retry(run_dir_1, measure_mem=measure_memory)
 
     repeat_checked = 0
     repeat_equal = 0
@@ -2339,19 +2370,7 @@ def _evaluate_single_paper(
     repeat_elapsed_s = 0.0
     if repeats >= 2:
         run_dir_2 = scratch_dir / "papers" / sid / "run2"
-        res2 = _run_paper_pipeline_isolated(
-            root=root,
-            base_db_path=base_db_path,
-            snapshot=snapshot,
-            source_id=sid,
-            archive_key=key,
-            raw_bytes=raw_bytes,
-            obj_meta=obj_meta,
-            run_dir=run_dir_2,
-            study_sources_override=study_sources_override,
-            worker_ctx=worker_ctx,
-            measure_memory=False,
-        )
+        res2 = _run_with_timeout_retry(run_dir_2, measure_mem=False)
         repeat_elapsed_s = res2["total_with_prep_s"]
         repeat_checked = 1
         h1, h2 = res1["hashes"], res2["hashes"]

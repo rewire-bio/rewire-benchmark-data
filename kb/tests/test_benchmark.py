@@ -2374,9 +2374,9 @@ class TestFastLoopCaches(unittest.TestCase):
                 root=root,
                 papers_path=papers_path,
                 split="dev",
+                stages=["1", "2", "3", "7"],
                 out_dir=out1,
                 workers=1,
-                fast=True,
                 cache_dir=cache_dir,
             )
             self.assertFalse(sc1["cost"]["stages"]["base_db_build"]["cached"])
@@ -2387,9 +2387,9 @@ class TestFastLoopCaches(unittest.TestCase):
                     root=root,
                     papers_path=papers_path,
                     split="dev",
+                    stages=["1", "2", "3", "7"],
                     out_dir=out2,
                     workers=1,
-                    fast=True,
                     cache_dir=cache_dir,
                 )
             self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["cached"])
@@ -2403,9 +2403,9 @@ class TestFastLoopCaches(unittest.TestCase):
                 root=root,
                 papers_path=papers_path,
                 split="dev",
+                stages=["1", "2", "3", "7"],
                 out_dir=out3,
                 workers=1,
-                fast=True,
                 cache_dir=cache_dir,
             )
             self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["cached"])
@@ -2650,7 +2650,7 @@ class TestFastLoopCaches(unittest.TestCase):
             finally:
                 mem_conn.close()
 
-    def test_ingest_cache_hit_excludes_extract_and_detects_staleness_and_corruption(self) -> None:
+    def test_ingest_cache_staleness_corruption_and_fast_preflight(self) -> None:
         from unittest import mock
         import run as bench_run
 
@@ -2669,45 +2669,47 @@ class TestFastLoopCaches(unittest.TestCase):
             out3 = Path(td) / "out3"
             out4 = Path(td) / "out4"
 
-            with mock.patch.object(bench_stages.kb_extract, "extract_sheet_candidates", side_effect=AssertionError("kb_extract must not run with tsx")), mock.patch.object(
-                bench_stages.kb_extract, "extract_markup_candidates", side_effect=AssertionError("kb_extract must not run with tsx")
-            ):
-                sc1 = bench_run.run_benchmark(
-                    root=root, papers_path=papers_path, split="dev", out_dir=out1, workers=1, fast=True, cache_dir=cache_dir
-                )
+            sc1 = bench_run.run_benchmark(
+                root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=out1, workers=1, cache_dir=cache_dir
+            )
             p1 = sc1["cost"]["stage7"]["per_paper"][0]
             self.assertFalse(p1["ingest_cached"])
 
-            # Mutating kb/extract.py must NOT invalidate ingest cache when tsx is used.
-            extract_py = root / "kb/extract.py"
-            extract_py.write_text(extract_py.read_text(encoding="utf-8") + "\n# extract rule edit\n", encoding="utf-8")
-
             with mock.patch.object(bench_stages.kb_ingest, "ingest", side_effect=AssertionError("ingest should hit cache")):
                 sc2 = bench_run.run_benchmark(
-                    root=root, papers_path=papers_path, split="dev", out_dir=out2, workers=1, fast=True, cache_dir=cache_dir
+                    root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=out2, workers=1, cache_dir=cache_dir
                 )
             p2 = sc2["cost"]["stage7"]["per_paper"][0]
             self.assertTrue(p2["ingest_cached"])
             self.assertEqual(p2["breakdown_s"]["ingest"], 0.0)
             self.assertEqual(sc1["scorecard_sha256"], sc2["scorecard_sha256"])
 
-            # Mutating scripts/archive, data/vocab, kb/ingest.py, or BENCHMARK_DATE invalidates ingest_code_cache_key.
-            k0 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
-            self.assertNotEqual(k0, bench_stages.ingest_code_cache_key(root, bench_date="2026-12-04", use_ts=True))
-            k_arch = root / "scripts/archive/cli.ts"
-            k_arch.write_text(k_arch.read_text(encoding="utf-8") + "\n// edit\n", encoding="utf-8")
-            k1 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
-            self.assertNotEqual(k0, k1)
-            vocab_ttl = next((root / "data/vocab").glob("*.ttl"))
-            vocab_ttl.write_text(vocab_ttl.read_text(encoding="utf-8") + "\n# vocab\n", encoding="utf-8")
-            k2 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
-            self.assertNotEqual(k1, k2)
+            # Mutating kb/extract.py must NOT invalidate ingest_code_cache_key when tsx is active,
+            # while mutating scripts/archive, data/vocab, or BENCHMARK_DATE must invalidate it.
+            with mock.patch.object(
+                bench_stages.kb_ingest,
+                "tool_versions",
+                return_value={"kb_ingest": "1", "python": "3.14", "pipeline": "ts-archive-layers-extract", "node": "v22.0.0", "pdftotext": "24.02.0"},
+            ):
+                k0 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
+                extract_py = root / "kb/extract.py"
+                extract_py.write_text(extract_py.read_text(encoding="utf-8") + "\n# extract rule edit\n", encoding="utf-8")
+                self.assertEqual(k0, bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True))
+                self.assertNotEqual(k0, bench_stages.ingest_code_cache_key(root, bench_date="2026-12-04", use_ts=True))
+                k_arch = root / "scripts/archive/cli.ts"
+                k_arch.write_text(k_arch.read_text(encoding="utf-8") + "\n// edit\n", encoding="utf-8")
+                k1 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
+                self.assertNotEqual(k0, k1)
+                vocab_ttl = next((root / "data/vocab").glob("*.ttl"))
+                vocab_ttl.write_text(vocab_ttl.read_text(encoding="utf-8") + "\n# vocab\n", encoding="utf-8")
+                k2 = bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
+                self.assertNotEqual(k1, k2)
 
             # Mutating kb/ingest.py forces a cold ingest on full benchmark run.
             ingest_py = root / "kb/ingest.py"
             ingest_py.write_text(ingest_py.read_text(encoding="utf-8") + "\n# ingest stale\n", encoding="utf-8")
             sc3 = bench_run.run_benchmark(
-                root=root, papers_path=papers_path, split="dev", out_dir=out3, workers=1, fast=True, cache_dir=cache_dir
+                root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=out3, workers=1, cache_dir=cache_dir
             )
             p3 = sc3["cost"]["stage7"]["per_paper"][0]
             self.assertFalse(p3["ingest_cached"])
@@ -2719,18 +2721,114 @@ class TestFastLoopCaches(unittest.TestCase):
             cand_cached = latest_entry / "out/candidates.jsonl"
             cand_cached.write_bytes(cand_cached.read_bytes() + b"\n")
             sc4 = bench_run.run_benchmark(
-                root=root, papers_path=papers_path, split="dev", out_dir=out4, workers=1, fast=True, cache_dir=cache_dir
+                root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=out4, workers=1, cache_dir=cache_dir
             )
             p4 = sc4["cost"]["stage7"]["per_paper"][0]
             self.assertFalse(p4["ingest_cached"])
             self.assertEqual(sc1["scorecard_sha256"], sc4["scorecard_sha256"])
 
-            # ARCHIVE_CACHE set must abort in fast mode.
+            # Fast-mode preflight checks must abort cleanly on ARCHIVE_CACHE, missing tsx, missing pdftotext, bad stage, or missing cache bytes.
             with mock.patch.dict(os.environ, {"ARCHIVE_CACHE": str(Path(td) / "ext_cache")}):
                 with self.assertRaises(RuntimeError):
                     bench_run.run_benchmark(
                         root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out5", workers=1, fast=True, cache_dir=cache_dir
                     )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ARCHIVE_CACHE", None)
+                with mock.patch.object(bench_run.kb_ingest, "tsx_bin", return_value=None):
+                    with self.assertRaises(RuntimeError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out6", workers=1, fast=True, cache_dir=cache_dir
+                        )
+                with mock.patch.object(bench_run.kb_ingest, "tsx_bin", return_value=Path("/tmp/fake-tsx")), mock.patch.object(
+                    bench_run.shutil, "which", return_value=None
+                ):
+                    with self.assertRaises(RuntimeError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out7", workers=1, fast=True, cache_dir=cache_dir
+                        )
+                with mock.patch.object(bench_run.kb_ingest, "tsx_bin", return_value=Path("/tmp/fake-tsx")), mock.patch.object(
+                    bench_run.shutil, "which", return_value="/usr/bin/pdftotext"
+                ):
+                    with self.assertRaises(ValueError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", stages=["1", "4"], out_dir=Path(td) / "out8", workers=1, fast=True, cache_dir=cache_dir
+                        )
+                    with self.assertRaises(ValueError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out9", workers=1, fast=True, paper_ids=["missing-id"], cache_dir=cache_dir
+                        )
+                    for gz in (root / "data/archive/cache").rglob("*.gz"):
+                        gz.unlink()
+                    with self.assertRaises(RuntimeError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out10", workers=1, fast=True, cache_dir=cache_dir
+                        )
+
+    @unittest.skipUnless(
+        bench_stages.kb_ingest.tsx_bin() is not None and shutil.which("pdftotext") is not None,
+        "requires node_modules/.bin/tsx and pdftotext",
+    )
+    def test_fast_mode_with_tsx_excludes_extract_and_hits_caches(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        if bench_stages.kb_ingest.tsx_bin() is None or shutil.which("pdftotext") is None:
+            self.skipTest("requires node_modules/.bin/tsx and pdftotext")
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            out1 = Path(td) / "out1"
+            out2 = Path(td) / "out2"
+
+            with mock.patch.object(bench_stages.kb_extract, "extract_sheet_candidates", side_effect=AssertionError("kb_extract must not run with tsx")), mock.patch.object(
+                bench_stages.kb_extract, "extract_markup_candidates", side_effect=AssertionError("kb_extract must not run with tsx")
+            ):
+                sc1 = bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", out_dir=out1, workers=1, fast=True, cache_dir=cache_dir
+                )
+            p1 = sc1["cost"]["stage7"]["per_paper"][0]
+            self.assertFalse(p1["ingest_cached"])
+            self.assertEqual(p1["peak_py_mb"], 0.0)
+
+            # Mutating kb/extract.py must NOT invalidate ingest cache when tsx is active.
+            extract_py = root / "kb/extract.py"
+            extract_py.write_text(extract_py.read_text(encoding="utf-8") + "\n# extract rule edit\n", encoding="utf-8")
+
+            with mock.patch.object(bench_common.StoreSnapshot, "load", side_effect=AssertionError("unexpected StoreSnapshot.load")), mock.patch.object(
+                bench_stages.kb_ingest, "ingest", side_effect=AssertionError("ingest should hit cache")
+            ):
+                sc2 = bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", out_dir=out2, workers=1, fast=True, cache_dir=cache_dir
+                )
+            p2 = sc2["cost"]["stage7"]["per_paper"][0]
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertTrue(p2["ingest_cached"])
+            self.assertEqual(p2["breakdown_s"]["ingest"], 0.0)
+            self.assertEqual(sc1["scorecard_sha256"], sc2["scorecard_sha256"])
+
+    def test_ingest_cache_refuses_transient_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            out_dir = tp / "out"
+            work_dir = tp / "work"
+            entry_dir = tp / "cache/ingest/timeoutkey"
+            out_dir.mkdir(parents=True)
+            work_dir.mkdir(parents=True)
+            cand_path = out_dir / "candidates.jsonl"
+            cand_path.write_bytes(b"")
+            cand_sha = bench_common.sha256_bytes(b"")
+            (out_dir / "ingest.json").write_text(
+                json.dumps({
+                    "candidates_sha256": cand_sha,
+                    "refusals": [{"copy_kind": "pdf", "reason": "pdf normaliser failed: spawnSync pdftotext ETIMEDOUT"}],
+                }),
+                encoding="utf-8",
+            )
+            bench_stages._save_ingest_cache(entry_dir, out_dir=out_dir, work_dir=work_dir, ingest_key="timeoutkey")
+            self.assertFalse(entry_dir.exists())
 
     def test_compare_runs_equality_and_failure_modes(self) -> None:
         import compare_runs as bench_cmp
