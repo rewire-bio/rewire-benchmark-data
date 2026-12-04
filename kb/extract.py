@@ -1900,7 +1900,7 @@ def table_stub_columns(
         label_col = 0 if ncols > 1 else -1
         inferred_counts: dict[int, int] = {}
         for c in table["cells"]:
-            if c["header"] or c["row"] < h_rows or c["column"] == label_col:
+            if c["header"] or c["row"] < body_start or c["column"] == label_col:
                 continue
             if c["start"] is None or c["end"] is None:
                 continue
@@ -1919,9 +1919,7 @@ def table_stub_columns(
     for col in range(1, ncols):
         lvls = headers_levels[col] if col < len(headers_levels) else []
         leaf = lvls[0] if lvls else ""
-        if (leaf and resolve_metric_heading(metric_labels, leaf, context_metrics=col_context)[0] is not None) or (
-            leaf and is_non_result_col(leaf)
-        ):
+        if leaf and resolve_metric_heading(metric_labels, leaf, context_metrics=col_context)[0] is not None:
             break
         col_cand_rows = cand_counts.get(col, 0)
         in_cand_cols = col_cand_rows > 0
@@ -1935,6 +1933,11 @@ def table_stub_columns(
                 body_non_empty += 1
                 if read_cell_value(val) is None:
                     body_text_non_num += 1
+        if leaf and is_non_result_col(leaf):
+            if not in_cand_cols and body_text_non_num > 0:
+                stub_cols.append(col)
+                continue
+            break
         if in_cand_cols:
             # Keep a blank-header, predominantly text column (e.g. a single ragged shifted row) in stub_cols.
             if not leaf and body_text_non_num > col_cand_rows and body_text_non_num >= 2:
@@ -2010,12 +2013,19 @@ def _misaligned_body_rows(
     table: dict[str, Any],
     h_rows: int,
     cell_map: dict[tuple[int, int], dict[str, Any]],
+    headers: list[list[str]] | None = None,
 ) -> dict[int, str]:
     """Identify body rows whose covered cell count or numeric value placement disagrees with the rest of the table."""
     ncols = int(table["columns"])
     nrows = int(table["rows"])
     if ncols <= 1 or nrows <= h_rows:
         return {}
+
+    raw_headers = headers if headers is not None else (table.get("headers") or [])
+    col_leaves = [
+        (heading_levels(raw_headers[c])[0] if c < len(raw_headers) and heading_levels(raw_headers[c]) else "")
+        for c in range(ncols)
+    ]
 
     origin_by_row: dict[int, list[dict[str, Any]]] = {}
     for c in table["cells"]:
@@ -2055,7 +2065,8 @@ def _misaligned_body_rows(
             expected_cov = ncols
         if expected_cov is not None:
             for r in body_cov_rows:
-                if cov_by_row[r] != expected_cov:
+                # Never refuse a full-width row whose covered cell count matches the table grid width.
+                if cov_by_row[r] != expected_cov and cov_by_row[r] < ncols:
                     misaligned[r] = "cell_count_mismatch"
 
     comp_num_rows = [r for r in num_rows if r not in misaligned]
@@ -2083,7 +2094,11 @@ def _misaligned_body_rows(
                 c0 = left_num_cols[0]
                 trailing_empty = ks[max_vc] == "empty" and n_val[max_vc] > n_empty[max_vc]
                 text_in_val = any(
-                    vc > c0 and ks[vc] == "text" and n_text[vc] == 0 and n_val[vc] > n_empty[vc]
+                    vc > c0
+                    and ks[vc] == "text"
+                    and n_text[vc] == 0
+                    and n_val[vc] > n_empty[vc]
+                    and any(rc > vc and n_text[rc] > 0 for rc in range(ncols))
                     for vc in value_cols
                 )
                 if trailing_empty or text_in_val:
@@ -2092,18 +2107,157 @@ def _misaligned_body_rows(
 
             right_num_cols = [c for c in range(max_vc + 1, ncols) if ks[c] == "num" and n_num[c] == 0]
             if right_num_cols:
-                shifted_overflow = any(n_text[c] == 0 for c in right_num_cols)
-                has_leading_hole = any(
-                    (n_val[vc] > n_empty[vc]) and (ks[vc] == "empty" or (ks[vc] == "text" and n_text[vc] == 0))
-                    for vc in value_cols
-                )
                 text_in_val = any(
                     (n_val[vc] > n_empty[vc]) and ks[vc] == "text" and n_text[vc] == 0
                     for vc in value_cols
                 )
-                if has_leading_hole and (shifted_overflow or text_in_val):
+                leading_edge_hole = (
+                    n_val[min_vc] > n_empty[min_vc]
+                    and ks[min_vc] in ("empty", "text")
+                    and n_text[min_vc] == 0
+                )
+                blank_hdr_overflow = any(n_text[c] == 0 and not col_leaves[c] for c in right_num_cols)
+                shift_w = max(right_num_cols) - max_vc
+                row_vc_cnt = sum(1 for c in range(min_vc, ncols) if ks[c] in ("num", "placeholder"))
+                peer_vc_counts = [
+                    sum(1 for c in range(min_vc, ncols) if kinds_by_row[o][c] in ("num", "placeholder"))
+                    for o in others
+                ]
+                cnt_hist: dict[int, int] = {}
+                for pvc in peer_vc_counts:
+                    cnt_hist[pvc] = cnt_hist.get(pvc, 0) + 1
+                modal_peer_vc = max(cnt_hist, key=lambda k: (cnt_hist[k], k)) if cnt_hist else 0
+                edge_hole_run = all(
+                    c < ncols and ks[c] in ("empty", "text") and n_text[c] == 0
+                    for c in range(min_vc, min(min_vc + shift_w, ncols))
+                )
+                headed_shift = (
+                    shift_w >= 1
+                    and n_empty[min_vc] == 0
+                    and edge_hole_run
+                    and row_vc_cnt == modal_peer_vc
+                    and any(n_text[c] == 0 for c in right_num_cols)
+                )
+                if (leading_edge_hole or text_in_val) and (text_in_val or blank_hdr_overflow or headed_shift):
                     misaligned[r] = "value_position_shifted_right"
     return misaligned
+
+
+def _extract_stub_row_parts(
+    table: dict[str, Any],
+    h_rows: int,
+    stub_cols: list[int],
+    cell_map: Mapping[tuple[int, int], dict[str, Any]],
+    misaligned: Mapping[int, str],
+    *,
+    include_all_grid_rows: bool = False,
+) -> tuple[dict[int, list[str]], dict[int, str | None], list[tuple[str, ...]]]:
+    """Compute per-row stub label parts with right-column/banner/misaligned carry resets."""
+    row_parts_by_row: dict[int, list[str]] = {}
+    row_unresolved_by_row: dict[int, str | None] = {}
+    all_rows_tuples: list[tuple[str, ...]] = []
+    ncols = int(table["columns"])
+    nrows = int(table["rows"])
+    body_start = int(table.get("body_start", h_rows))
+    if not stub_cols or ncols <= 1:
+        return row_parts_by_row, row_unresolved_by_row, all_rows_tuples
+
+    origin_by_row: dict[int, list[dict[str, Any]]] = {}
+    for c in table["cells"]:
+        origin_by_row.setdefault(int(c["row"]), []).append(c)
+
+    carry = [""] * len(stub_cols)
+    row_norm_keys: dict[int, tuple[str, ...]] = {}
+    for r in range(body_start, nrows):
+        orig = origin_by_row.get(r, [])
+        all_header = bool(orig) and all(bool(c.get("header")) for c in orig)
+        max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
+        banner = len(orig) == 1 and (max_cs >= ncols or not any(read_cell_value(c["text"]) is not None for c in orig))
+        if all_header or banner:
+            carry = [""] * len(stub_cols)
+            continue
+        if r in misaligned:
+            carry = [""] * len(stub_cols)
+            if include_all_grid_rows:
+                raw_parts = tuple(
+                    (cell_map.get((r, sc)) or {}).get("text", "").strip()
+                    for sc in stub_cols
+                )
+                clean_raw = tuple(p for p in raw_parts if p)
+                if clean_raw:
+                    all_rows_tuples.append(clean_raw)
+            continue
+        if len(stub_cols) == 1:
+            c0 = cell_map.get((r, stub_cols[0]))
+            raw0 = c0["text"].strip() if c0 and c0.get("text") else ""
+            if include_all_grid_rows and raw0:
+                all_rows_tuples.append((raw0,))
+            continue
+        parts: list[str] = []
+        for idx_sc, sc in enumerate(stub_cols):
+            c_sc = cell_map.get((r, sc))
+            raw_txt = c_sc["text"].strip() if c_sc and c_sc.get("text") else ""
+            if raw_txt:
+                carry[idx_sc] = raw_txt
+                for j in range(idx_sc + 1, len(stub_cols)):
+                    carry[j] = ""
+            parts.append(carry[idx_sc])
+        row_parts_by_row[r] = parts
+        row_norm_keys[r] = tuple(re.sub(r"\s+", " ", p).strip().lower() for p in parts)
+        if include_all_grid_rows:
+            clean_parts = tuple(p for p in parts if p)
+            if clean_parts:
+                all_rows_tuples.append(clean_parts)
+
+    if len(stub_cols) >= 2:
+        norm_counts: dict[tuple[str, ...], int] = {}
+        for nk in row_norm_keys.values():
+            if any(nk):
+                norm_counts[nk] = norm_counts.get(nk, 0) + 1
+        for r, nk in row_norm_keys.items():
+            if any(nk) and norm_counts.get(nk, 0) >= 2:
+                row_unresolved_by_row[r] = "duplicate_row_label"
+    return row_parts_by_row, row_unresolved_by_row, all_rows_tuples
+
+
+def grid_row_label_tuples(
+    table: dict[str, Any],
+    metric_labels: dict[str, list[str]] | None = None,
+) -> list[tuple[str, ...]]:
+    """Return ordered stub-label tuples for every non-header, non-banner row in a parsed grid table."""
+    ml = metric_labels if metric_labels is not None else load_scheme_labels("metric", REPO_ROOT)
+    h_rows, headers, _, _ = _headers_of(table)
+    cell_map = _grid_cell_map(table)
+    misaligned = _misaligned_body_rows(table, h_rows, cell_map, headers)
+    stub_cols = table_stub_columns(table, ml, cell_map=cell_map)
+    _, _, all_rows = _extract_stub_row_parts(
+        table, h_rows, stub_cols, cell_map, misaligned, include_all_grid_rows=True
+    )
+    return all_rows
+
+
+def sheet_row_label_tuples(
+    sheet: dict[str, Any],
+    metric_labels: dict[str, list[str]] | None = None,
+) -> list[tuple[str, ...]]:
+    """Return stub-label tuples for every non-empty body row in a sheet grid descriptor."""
+    ml = metric_labels if metric_labels is not None else load_scheme_labels("metric", REPO_ROOT)
+    cmap = _grid_cell_map(sheet)
+    stub_cols = table_stub_columns(sheet, ml, cell_map=cmap)
+    if not stub_cols:
+        return []
+    body_start = int(sheet.get("body_start", sheet.get("header_rows", 1)))
+    nrows = int(sheet.get("rows", 0))
+    rows_out: list[tuple[str, ...]] = []
+    for r in range(body_start, nrows):
+        parts = tuple(
+            ((cmap.get((r, sc)) or {}).get("text") or "").strip()
+            for sc in stub_cols
+        )
+        clean = tuple(p for p in parts if p)
+        if clean:
+            rows_out.append(clean)
+    return rows_out
 
 
 def extract_markup_candidates(
@@ -2145,7 +2299,7 @@ def extract_markup_candidates(
         caption = table["caption"]["text"] if table.get("caption") else ""
         label_col = 0 if table["columns"] > 1 else -1
         cell_map = _grid_cell_map(table)
-        misaligned = _misaligned_body_rows(table, h_rows, cell_map)
+        misaligned = _misaligned_body_rows(table, h_rows, cell_map, headers)
         for mr in sorted(misaligned):
             misaligned_rows.append({"table_index": table["index"], "row": mr, "reason": misaligned[mr]})
 
@@ -2165,37 +2319,9 @@ def extract_markup_candidates(
         row_parts_by_row: dict[int, list[str]] = {}
         row_unresolved_by_row: dict[int, str | None] = {}
         if label_col >= 0 and len(stub_cols) >= 2:
-            ncols = int(table["columns"])
-            origin_by_row: dict[int, list[dict[str, Any]]] = {}
-            for c in table["cells"]:
-                origin_by_row.setdefault(int(c["row"]), []).append(c)
-            carry = [""] * len(stub_cols)
-            row_norm_keys: dict[int, tuple[str, ...]] = {}
-            for r in range(h_rows, int(table["rows"])):
-                if r in misaligned:
-                    continue
-                orig = origin_by_row.get(r, [])
-                all_header = bool(orig) and all(bool(c.get("header")) for c in orig)
-                max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
-                banner = len(orig) == 1 and (max_cs >= ncols or not any(read_cell_value(c["text"]) is not None for c in orig))
-                if all_header or banner:
-                    continue
-                parts: list[str] = []
-                for idx_sc, sc in enumerate(stub_cols):
-                    c_sc = cell_map.get((r, sc))
-                    raw_txt = c_sc["text"].strip() if c_sc and c_sc.get("text") else ""
-                    if raw_txt:
-                        carry[idx_sc] = raw_txt
-                    parts.append(carry[idx_sc])
-                row_parts_by_row[r] = parts
-                row_norm_keys[r] = tuple(re.sub(r"\s+", " ", p).strip().lower() for p in parts)
-            norm_counts: dict[tuple[str, ...], int] = {}
-            for nk in row_norm_keys.values():
-                if any(nk):
-                    norm_counts[nk] = norm_counts.get(nk, 0) + 1
-            for r, nk in row_norm_keys.items():
-                if any(nk) and norm_counts.get(nk, 0) >= 2:
-                    row_unresolved_by_row[r] = "duplicate_row_label"
+            row_parts_by_row, row_unresolved_by_row, _ = _extract_stub_row_parts(
+                table, h_rows, stub_cols, cell_map, misaligned, include_all_grid_rows=False
+            )
 
         row_labels = []
         for r in range(h_rows, table["rows"]):

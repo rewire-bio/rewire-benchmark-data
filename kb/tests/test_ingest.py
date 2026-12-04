@@ -219,7 +219,7 @@ class IngestTests(unittest.TestCase):
     <tr><td>HuRI</td><td>GCN</td><td>MLP</td><td>0.710</td><td>0.650</td></tr>
     <tr><td></td><td></td><td>RF</td><td>0.740</td><td>0.680</td></tr>
     <tr><td>OGBl</td><td></td><td>MLP</td><td>0.810</td><td>0.790</td></tr>
-    <tr><td>HuRI</td><td></td><td>RF</td><td>0.755</td><td>0.695</td></tr>
+    <tr><td>HuRI</td><td>GCN</td><td>RF</td><td>0.755</td><td>0.695</td></tr>
     <tr><td>Average</td><td></td><td></td><td>0.754</td><td>0.704</td></tr>
   </tbody>
 </table></table-wrap>
@@ -264,12 +264,12 @@ class IngestTests(unittest.TestCase):
             self.assertEqual(by_val["0.755"]["row_label_parts"], ["HuRI", "GCN", "RF"])
             self.assertEqual(by_val["0.755"]["row_label_unresolved"], "duplicate_row_label")
 
-            # Changing col 0 to OGBl keeps carried GCN in col 1.
-            self.assertEqual(by_val["0.810"]["row_label_parts"], ["OGBl", "GCN", "MLP"])
+            # Changing col 0 to OGBl resets carried inner columns rather than leaking GCN.
+            self.assertEqual(by_val["0.810"]["row_label_parts"], ["OGBl", "", "MLP"])
             self.assertIsNone(by_val["0.810"]["row_label_unresolved"])
 
-            # No summary-word exception: Average carries down previous inner columns.
-            self.assertEqual(by_val["0.754"]["row_label_parts"], ["Average", "GCN", "RF"])
+            # Changing col 0 to Average resets inner columns too instead of inheriting GCN/RF.
+            self.assertEqual(by_val["0.754"]["row_label_parts"], ["Average", "", ""])
 
             # Table 2: repeated category in col 2 keeps first column as row_label.
             self.assertEqual(by_val["0.812"]["row_label"], "Alpha")
@@ -365,6 +365,80 @@ class IngestIssueTests(unittest.TestCase):
         self.assertTrue(ingest_issue.has_matching_comment([{"body": body}], "doi:10.9999/test", "a" * 64))
         rerun = ingest_issue.format_receipt_comment(receipt, changed=False, unchanged_rerun=True)
         self.assertIn("changed nothing", rerun)
+
+    def test_shared_grid_pass_cases_match_expected_misaligned_and_row_parts(self) -> None:
+        cases = json.loads((REPO_ROOT / "shared" / "omics" / "extract" / "grid-pass-cases.json").read_text("utf-8"))
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                out = kb_extract.extract_markup_candidates(
+                    raw_bytes=case["html"].encode("utf-8"),
+                    copy_kind="html",
+                    source_id=f"case-{case['name']}",
+                    obj_sha="0" * 64,
+                    root=REPO_ROOT,
+                )
+                got_mis = [
+                    {"row": int(m["row"]), "reason": m["reason"]}
+                    for m in out["misaligned_rows"]
+                ]
+                self.assertEqual(got_mis, case["expected_misaligned"])
+                got_cells = [
+                    {
+                        "row": int(c["position"]["row"]),
+                        "value": c["printed_value"],
+                        "row_label_parts": c.get("row_label_parts") or [],
+                    }
+                    for c in out["candidates"]
+                ]
+                self.assertEqual(got_cells, case["expected_cells"])
+
+    def test_ts_extract_source_records_misaligned_row_refusals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_store(root)
+            orig_run = kb_ingest.subprocess.run
+
+            class FakeProc:
+                returncode = 0
+                stderr = ""
+                stdout = ""
+
+            def fake_run(cmd, **_kwargs):
+                out_idx = cmd.index("--out") + 1
+                batch_idx = cmd.index("--batch") + 1
+                ext_dir = Path(cmd[out_idx]) / cmd[batch_idx] / "extract"
+                ext_dir.mkdir(parents=True, exist_ok=True)
+                (ext_dir / "candidates.jsonl").write_text("", encoding="utf-8")
+                (ext_dir / "coverage.json").write_text(
+                    json.dumps({
+                        "layers": [{"tables": 1}],
+                        "skipped": [],
+                        "misaligned_rows": [
+                            {"table_index": 0, "row": 2, "reason": "value_position_shifted_left", "copy_kind": "html"}
+                        ],
+                    }),
+                    encoding="utf-8",
+                )
+                return FakeProc()
+
+            kb_ingest.subprocess.run = fake_run  # type: ignore[assignment]
+            try:
+                cands, tables_n, refusals = kb_ingest.ts_extract_source(
+                    "src-ts-mis", root, "2026-12-04", obj_sha="a" * 64, copy_kind="html"
+                )
+            finally:
+                kb_ingest.subprocess.run = orig_run
+            self.assertEqual(cands, [])
+            self.assertEqual(tables_n, 1)
+            self.assertEqual(
+                refusals,
+                [{
+                    "copy_kind": "html",
+                    "target": "src-ts-mis",
+                    "reason": "misaligned_row:value_position_shifted_left",
+                    "detail": "table=0 row=2",
+                }],
+            )
 
 
 if __name__ == "__main__":

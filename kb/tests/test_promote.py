@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import collections
+import gzip
+import hashlib
 import io
 import json
 import os
@@ -2242,7 +2244,7 @@ class PromoteUnitTests(unittest.TestCase):
             quals_t1 = {r["attributes"].get("metric_qualifier") for r in t1_results}
             self.assertEqual(
                 quals_t1,
-                {"SNVs; Tumor: SampleA; Normal: Norm1", "SNVs; Tumor: SampleA; Normal: Norm2"},
+                {"Tumor: SampleA; Normal: Norm1", "Tumor: SampleA; Normal: Norm2"},
             )
             for r in t1_results:
                 self.assertEqual(r["attributes"]["metric"], "f1-score")
@@ -2264,7 +2266,10 @@ class PromoteUnitTests(unittest.TestCase):
                 {"SNVs; Tumor: S1; Normal: N1", "INDELs; Tumor: S1; Normal: N1"},
             )
 
-            # 2) Separate SNV and INDEL tables sharing row labels, leaves, and a reused protocol must not collide.
+            # 2) Separate tables without caption-based SNV/INDEL guessing:
+            #    distinct tables create distinct protocols cleanly when label-stage is off, while forcing
+            #    one shared protocol across unsectioned identical-stub tables triggers duplicate_evaluation_metric
+            #    (requiring inline section banners to share one protocol).
             sep_html = t / "snv_indel_sep.html"
             sep_html.write_text(
                 """<!doctype html><html><body>
@@ -2283,6 +2288,14 @@ class PromoteUnitTests(unittest.TestCase):
             )
             sep_ing = t / "sep_ing"
             kb_ingest.ingest(str(sep_html), out_dir=sep_ing, root=root, date_str="2026-12-04")
+            sep_prom_distinct = kb_promote.promote(
+                sep_ing,
+                out_dir=t / "sep_prom_distinct",
+                root=root,
+                use_label_stage=False,
+                run_audit=False,
+            )
+            self.assertEqual([tb["totals"]["kept"] for tb in sep_prom_distinct["tables"]], [3, 3])
             replies_file = t / "replies.json"
             replies_file.write_text(
                 json.dumps({
@@ -2299,17 +2312,17 @@ class PromoteUnitTests(unittest.TestCase):
                 replies_path=replies_file,
                 run_audit=False,
             )
-            self.assertEqual([tb["totals"]["kept"] for tb in sep_prom["tables"]], [3, 3])
+            self.assertEqual([tb["totals"]["kept"] for tb in sep_prom["tables"]], [3, 0])
             sep_excl = [e for tb in sep_prom["tables"] for e in tb["excluded_cells"]]
-            self.assertFalse(any("duplicate_evaluation_metric" in e["reason"] for e in sep_excl))
+            self.assertTrue(any("duplicate_evaluation_metric" in e["reason"] for e in sep_excl))
 
-            # 3) Unplaced blank grouped headers: keep placed system columns when >= half of data columns match,
-            #    refuse unplaced blank cells per-cell, and refuse the table if blank columns drop hits below half.
+            # 3) Unplaced blank grouped headers: refuse any caption-metric systems_in_columns table
+            #    whenever any value-bearing data column has a blank header path.
             unplaced_html = t / "unplaced.html"
             unplaced_html.write_text(
                 """<!doctype html><html><body>
 <table>
-  <caption>Table 1. F1-score (%) performance with one unplaced column.</caption>
+  <caption>Table 1. F1-score (%) performance with one unplaced value-bearing column.</caption>
   <thead>
     <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th><th></th></tr>
   </thead>
@@ -2332,12 +2345,8 @@ class PromoteUnitTests(unittest.TestCase):
             unp_ing = t / "unp_ing"
             kb_ingest.ingest(str(unplaced_html), out_dir=unp_ing, root=root, date_str="2026-12-04")
             unp_prom = kb_promote.promote(unp_ing, out_dir=t / "unp_prom", root=root, use_label_stage=False, run_audit=False)
-            self.assertEqual(unp_prom["tables"][0]["shape"], "systems_in_columns")
-            self.assertEqual(unp_prom["tables"][0]["totals"]["kept"], 3)
-            self.assertEqual(
-                [e["reason"] for e in unp_prom["tables"][0]["excluded_cells"]],
-                ["missing_system_label"],
-            )
+            self.assertEqual(unp_prom["tables"][0]["shape"], "refused")
+            self.assertTrue(unp_prom["tables"][0]["shape_reason"].startswith("blank_or_shifted_header_row"))
             self.assertEqual(unp_prom["tables"][1]["shape"], "refused")
 
             # 4) PDF derived JATS grids are loaded by _load_table_grids so stub columns come from the real grid.
@@ -2355,7 +2364,15 @@ class PromoteUnitTests(unittest.TestCase):
                 "</tbody></table></table-wrap></body></article>\n"
             )
             (derived_dir / f"{pdf_sha}.v1.claude-haiku-5-5.json").write_text(
-                json.dumps({"pdf_sha256": pdf_sha, "model": "claude-haiku-5-5", "jats": jats_body}),
+                json.dumps(
+                    {
+                        "pdf_sha256": pdf_sha,
+                        "prompt_version": kb_promote.agent_pdf_tables.PROMPT_VERSION,
+                        "confirm_version": kb_promote.agent_pdf_tables.CONFIRM_VERSION,
+                        "model": "claude-haiku-5-5",
+                        "jats": jats_body,
+                    }
+                ),
                 encoding="utf-8",
             )
             fake_pdf_ext = kb_extract.extract_markup_candidates(
@@ -2393,9 +2410,397 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(pdf_prom["tables"][0]["totals"]["kept"], 3)
             pdf_recs = [json.loads(l) for l in (t / "pdf_prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
             pdf_res = [r for r in pdf_recs if r["kind"] == "result"]
-            self.assertTrue(all(r["attributes"].get("metric_qualifier") == "SNVs; Tumor: S1; Normal: N1" for r in pdf_res))
+            self.assertTrue(all(r["attributes"].get("metric_qualifier") == "Tumor: S1; Normal: N1" for r in pdf_res))
             pdf_cfgs = {r["attributes"].get("reported_name") for r in pdf_recs if r["kind"] == "configuration"}
             self.assertEqual(pdf_cfgs, {"VarDict", "DRAGEN", "NeuSomatic-S DREAM3"})
+
+
+def _setup_store_and_ingest_html(
+    tmp_dir: Path,
+    *,
+    html_text: str,
+    model_names: list[str],
+    source_id: str = "src-fixture",
+    ing_name: str = "ing",
+) -> tuple[Path, Path]:
+    """Create a schema-clean temporary store, extract HTML candidates, and write ingest artifacts without tsx."""
+    root = tmp_dir / "store"
+    if not (root / ".git").exists():
+        _init_temp_git_store(root)
+        entities_dir = root / "data" / "entities"
+        models_path = entities_dir / "models.jsonl"
+        models = (
+            [json.loads(l) for l in models_path.read_text("utf-8").splitlines() if l.strip()]
+            if models_path.is_file()
+            else []
+        )
+        existing = {m["name"] for m in models}
+        for name in model_names:
+            if name in existing:
+                continue
+            slug = kb_promote._normalise_key(name).replace(" ", "-")
+            models.append(
+                {
+                    "id": f"model-{slug}",
+                    "kind": "model",
+                    "name": name,
+                    "description": f"Fixture model {name}.",
+                    "status": "discovered",
+                    "facets": {},
+                    "source_ids": [],
+                    "links": [],
+                    "attributes": {},
+                }
+            )
+        _write_jsonl(models_path, models)
+        sources_path = entities_dir / "sources.jsonl"
+        _write_jsonl(
+            sources_path,
+            [
+                {
+                    "id": source_id,
+                    "kind": "source",
+                    "name": "Fixture study",
+                    "description": "Fixture source for promotion tests.",
+                    "status": "discovered",
+                    "facets": {},
+                    "source_ids": [],
+                    "links": [],
+                    "attributes": {"url": "https://example.org/paper", "source_type": "preprint"},
+                }
+            ],
+        )
+        _git_commit_all(root, "Seed fixture models and source without tsx")
+
+    raw_bytes = html_text.encode("utf-8")
+    obj_sha = hashlib.sha256(raw_bytes).hexdigest()
+    gz_path = root / "data" / "archive" / "cache" / obj_sha[:2] / f"{obj_sha}.gz"
+    gz_path.parent.mkdir(parents=True, exist_ok=True)
+    gz_path.write_bytes(gzip.compress(raw_bytes))
+
+    ext = kb_extract.extract_markup_candidates(
+        raw_bytes=raw_bytes,
+        copy_kind="html",
+        source_id=source_id,
+        obj_sha=obj_sha,
+        root=root,
+    )
+    ing_dir = tmp_dir / ing_name
+    ing_dir.mkdir(parents=True, exist_ok=True)
+    receipt = {
+        "schema_version": "1",
+        "kb_ingest_version": "1",
+        "study_key": "example.org/paper",
+        "sources": [
+            {
+                "source_id": source_id,
+                "source_key": "example.org/paper",
+                "obtained_via": "html",
+                "artifact_sha256": obj_sha,
+                "media_type": "text/html",
+                "layer_entries": ext["layer_entries"],
+            }
+        ],
+        "refusals": [],
+    }
+    (ing_dir / "ingest.json").write_text(json.dumps(receipt), encoding="utf-8")
+    (ing_dir / "candidates.jsonl").write_text(
+        "\n".join(json.dumps(c) for c in ext["candidates"]) + "\n",
+        encoding="utf-8",
+    )
+    return root, ing_dir
+
+
+class PromoteReviewFixesTests(unittest.TestCase):
+    def test_f22_blank_right_stub_resets_and_does_not_inherit(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f22-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["VarDict", "DRAGEN", "MuTect2"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 1. F1-score (%) performance by tumour and normal samples.</caption>
+  <thead>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Sample1</td><td>NormA</td><td>80.1</td><td>90.1</td><td>91.1</td></tr>
+    <tr><td>Sample2</td><td></td><td>81.2</td><td>91.2</td><td>92.2</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom["tables"][0]["shape"], "systems_in_columns")
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            quals = {r["attributes"].get("metric_qualifier") for r in recs if r["kind"] == "result"}
+            self.assertIn("Tumor: Sample1; Normal: NormA", quals)
+            self.assertIn("Tumor: Sample2", quals)
+            self.assertNotIn("Tumor: Sample2; Normal: NormA", quals)
+
+    def test_f23_condition_group_over_known_system_preserves_reported_name_and_id(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f23-") as tmp:
+            t = Path(tmp)
+            root, ing_g = _setup_store_and_ingest_html(
+                t,
+                model_names=["Evo 2 7B", "ESM-2", "Borzoi"],
+                ing_name="ing_g",
+                html_text="""<!doctype html><html><head><title>Paper A</title></head><body>
+<table>
+  <caption>Table 1. F1-score (%) across models.</caption>
+  <thead>
+    <tr><th></th><th>With LoRA</th><th>Baseline</th><th>Baseline</th></tr>
+    <tr><th>Task</th><th>Evo 2 7B</th><th>ESM-2</th><th>Borzoi</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Splice</td><td>91.5</td><td>89.0</td><td>88.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            _, ing_u = _setup_store_and_ingest_html(
+                t,
+                model_names=["Evo 2 7B", "ESM-2", "Borzoi"],
+                ing_name="ing_u",
+                html_text="""<!doctype html><html><head><title>Paper A</title></head><body>
+<table>
+  <caption>Table 1. F1-score (%) across models.</caption>
+  <thead>
+    <tr><th>Task</th><th>Evo 2 7B</th><th>ESM-2</th><th>Borzoi</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Splice</td><td>91.5</td><td>89.0</td><td>88.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom_g = kb_promote.promote(ing_g, out_dir=t / "prom_g", root=root, use_label_stage=False, run_audit=False)
+            prom_u = kb_promote.promote(ing_u, out_dir=t / "prom_u", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom_g["tables"][0]["shape"], "systems_in_columns")
+            self.assertEqual(prom_u["tables"][0]["shape"], "systems_in_columns")
+            recs_g = [json.loads(l) for l in (t / "prom_g" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            cfgs_g = {r["attributes"].get("reported_name") for r in recs_g if r["kind"] == "configuration"}
+            self.assertEqual(cfgs_g, {"Evo 2 7B", "ESM-2", "Borzoi"})
+            self.assertNotIn("With LoRA Evo 2 7B", cfgs_g)
+            evo_res_g = next(
+                r for r in recs_g if r["kind"] == "result" and "With LoRA" in (r["attributes"].get("metric_qualifier") or "")
+            )
+            self.assertEqual(evo_res_g["attributes"]["metric_qualifier"], "Task: Splice | With LoRA")
+            by_id_g = {r["id"]: r for r in recs_g}
+            ev_g = by_id_g[next(l["target_id"] for l in evo_res_g["links"] if l["relation"] == "evaluation")]
+            cfg_g = by_id_g[next(l["target_id"] for l in ev_g["links"] if l["relation"] == "system")]
+            self.assertEqual(cfg_g["attributes"]["reported_name"], "Evo 2 7B")
+
+    def test_f24_partial_group_header_and_blank_value_column_refusal(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f24-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["VarDict", "DRAGEN", "MuTect2", "Lancet", "NeuSomatic-S DREAM3"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 1. F1-score (%) callers with missing trailing leaf headers.</caption>
+  <thead>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th><th>Lancet</th><th>DREAM3</th><th></th><th></th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>80.1</td><td>85.2</td><td>86.3</td><td>87.4</td><td>90.1</td><td>91.2</td><td>92.3</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. F1-score (%) callers with valid partial group header and complete leaf headers.</caption>
+  <thead>
+    <tr><th></th><th></th><th></th><th></th><th colspan="1">NeuSomatic-S</th></tr>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>DREAM3</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>80.1</td><td>85.2</td><td>90.1</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom["tables"][0]["shape"], "refused")
+            self.assertTrue(prom["tables"][0]["shape_reason"].startswith("blank_or_shifted_header_row"))
+            self.assertEqual(prom["tables"][1]["shape"], "systems_in_columns")
+            self.assertEqual(prom["tables"][1]["totals"]["kept"], 3)
+
+    def test_f25_caption_metric_keeps_header_percent_and_drops_leading_percent_condition(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f25-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["ESM-2", "ProtTrans"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 4. Accuracy of models on benchmark datasets.</caption>
+  <thead><tr><th>Model</th><th>SetA (%)</th><th>SetB (%)</th></tr></thead>
+  <tbody>
+    <tr><td>ESM-2</td><td>85.3</td><td>75.1</td></tr>
+    <tr><td>ProtTrans</td><td>86.4</td><td>76.2</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 5. Accuracy of models across tumour purity.</caption>
+  <thead><tr><th>Model</th><th>% tumour</th><th>5% tumour</th></tr></thead>
+  <tbody>
+    <tr><td>ESM-2</td><td>0.85</td><td>0.75</td></tr>
+    <tr><td>ProtTrans</td><td>0.86</td><td>0.76</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual([tb["shape"] for tb in prom["tables"]], ["systems_in_rows", "systems_in_rows"])
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            t4_units = {r["attributes"]["unit"] for r in recs if r["kind"] == "result" and "Table 4" in r["attributes"]["source_locator"]}
+            t5_units = {r["attributes"]["unit"] for r in recs if r["kind"] == "result" and "Table 5" in r["attributes"]["source_locator"]}
+            self.assertEqual(t4_units, {"percent"})
+            self.assertEqual(t5_units, {"fraction"})
+
+    def test_f26_no_caption_section_leak_and_duplicate_unsectioned_tables_refused(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f26-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["VarDict", "DRAGEN", "MuTect2"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table S2. F1-score (%) performance (SNVs).</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody><tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr></tbody>
+</table>
+<table>
+  <caption>Table S3. F1-score (%) performance.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody><tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr></tbody>
+</table>
+<table>
+  <caption>Table S3. F1-score (%) performance.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody><tr><td>S1</td><td>N1</td><td>61.0</td><td>71.0</td><td>72.0</td></tr></tbody>
+</table>
+<table>
+  <caption>Table S4. F1-score (%) performance.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>UnkA</th><th>UnkB</th></tr></thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td><td>93.0</td></tr>
+    <tr><td>S2</td><td>N2</td><td>82.0</td><td>92.0</td><td>93.0</td><td>94.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table S4. F1-score (%) performance.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>UnkA</th><th>UnkB</th></tr></thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>-</td><td>81.0</td><td>72.0</td><td>73.0</td></tr>
+    <tr><td>S2</td><td>N2</td><td>-</td><td>82.0</td><td>73.0</td><td>74.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table S5. F1-score (%) continuation.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td>S2</td><td>N2</td><td>82.0</td><td>92.0</td><td>93.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table S5. F1-score (%) continuation.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody>
+    <tr><td>S3</td><td>N3</td><td>83.0</td><td>93.0</td><td>94.0</td></tr>
+    <tr><td>S4</td><td>N4</td><td>84.0</td><td>94.0</td><td>95.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom["tables"][0]["shape"], "systems_in_columns")
+            self.assertEqual(prom["tables"][1]["shape"], "refused")
+            self.assertEqual(prom["tables"][2]["shape"], "refused")
+            self.assertIn("ambiguous_duplicate_table_without_section", prom["tables"][1]["shape_reason"])
+            self.assertEqual(prom["tables"][3]["shape"], "refused")
+            self.assertIn("ambiguous_duplicate_table_without_section", prom["tables"][3]["shape_reason"])
+            self.assertEqual(prom["tables"][4]["shape"], "refused")
+            self.assertEqual(prom["tables"][5]["shape"], "systems_in_columns")
+            self.assertEqual(prom["tables"][6]["shape"], "systems_in_columns")
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            s2_quals = {
+                r["attributes"].get("metric_qualifier")
+                for r in recs
+                if r["kind"] == "result" and "Table S2" in r["attributes"].get("source_locator", "")
+            }
+            self.assertEqual(s2_quals, {"Tumor: S1; Normal: N1"})
+
+    def test_f27_stray_single_cell_body_rows_not_promoted_as_section_condition(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f27-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["VarDict", "DRAGEN", "MuTect2"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 1. F1-score (%) performance with stray prose row and unspanned cell.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody>
+    <tr><td colspan="5">This sentence explains a footnote that ends in a period and is too long to be a banner.</td></tr>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td>OnlyOneCell</td></tr>
+    <tr><td>S2</td><td>N2</td><td>82.0</td><td>92.0</td><td>93.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. F1-score (%) performance with a single banner only.</caption>
+  <thead><tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>DRAGEN</th><th>MuTect2</th></tr></thead>
+  <tbody>
+    <tr><td colspan="5">Single Section</td></tr>
+    <tr><td>S1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual([tb["shape"] for tb in prom["tables"]], ["systems_in_columns", "systems_in_columns"])
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            quals = {r["attributes"].get("metric_qualifier") for r in recs if r["kind"] == "result"}
+            self.assertEqual(quals, {"Tumor: S1; Normal: N1", "Tumor: S2; Normal: N2"})
+
+    def test_f28_caption_metric_with_condition_group_over_every_system_promotes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-f28-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["Enformer", "Borzoi"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 1. AUROC (%) across evaluation settings.</caption>
+  <thead>
+    <tr><th></th><th colspan="2">Zero-shot</th><th colspan="2">Fine-tuned</th></tr>
+    <tr><th>Dataset</th><th>Enformer</th><th>Borzoi</th><th>Enformer</th><th>Borzoi</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>K562</td><td>81.0</td><td>83.0</td><td>88.0</td><td>90.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom["tables"][0]["shape"], "systems_in_columns")
+            self.assertEqual(prom["tables"][0]["totals"]["kept"], 4)
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            cfgs = {r["attributes"].get("reported_name") for r in recs if r["kind"] == "configuration"}
+            quals = {r["attributes"].get("metric_qualifier") for r in recs if r["kind"] == "result"}
+            self.assertEqual(cfgs, {"Enformer", "Borzoi"})
+            self.assertEqual(quals, {"Dataset: K562 | Zero-shot", "Dataset: K562 | Fine-tuned"})
+            self.assertEqual(
+                kb_promote._column_system_and_cond(
+                    ["NewModel", "Zero-shot"],
+                    frozenset(),
+                    frozenset({"newmodel"}),
+                ),
+                ("NewModel", "Zero-shot"),
+            )
 
 
 if __name__ == "__main__":

@@ -2494,6 +2494,224 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIsNone(m_unidx)
         self.assertEqual(r_unidx, "no_metric_axis: 0/6 column metric hits")
 
+    def test_pairing_unresolved_row_label_still_checks_column_and_subset_parts(self) -> None:
+        gold = [
+            {
+                "id": "g-col-bad",
+                "attributes": {
+                    "source_locator": "Table 1, row 'Alpha', column 'AUROC'",
+                    "printed_value": "0.81",
+                    "numeric_value": 0.81,
+                },
+            },
+            {
+                "id": "g-row-bad",
+                "attributes": {
+                    "source_locator": "Table 1, row 'Gamma', column 'Recall'",
+                    "printed_value": "0.72",
+                    "numeric_value": 0.72,
+                },
+            },
+            {
+                "id": "g-agree",
+                "attributes": {
+                    "source_locator": "Table 1, row 'Delta', column 'F1'",
+                    "printed_value": "0.65",
+                    "numeric_value": 0.65,
+                },
+            },
+        ]
+        cands = [
+            {
+                "candidate_id": "c-1",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 1, "column": 1},
+                "row_label": "Alpha | 0.50",
+                "row_label_parts": ["Alpha", "0.50"],
+                "row_label_unresolved": True,
+                "column_header": ["Precision"],
+                "printed_value": "0.81",
+                "numeric_value": 0.81,
+            },
+            {
+                "candidate_id": "c-2",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 2, "column": 2},
+                "row_label": "Beta | 0.50",
+                "row_label_parts": ["Beta", "0.50"],
+                "row_label_unresolved": True,
+                "column_header": ["Recall"],
+                "printed_value": "0.72",
+                "numeric_value": 0.72,
+            },
+            {
+                "candidate_id": "c-3",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 3, "column": 3},
+                "row_label": "Delta | 0.50",
+                "row_label_parts": ["Delta", "0.50"],
+                "row_label_unresolved": True,
+                "column_header": ["F1"],
+                "printed_value": "0.65",
+                "numeric_value": 0.65,
+            },
+        ]
+        res = bench_stages._pair_paper_cells(gold, cands)
+        matched = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
+        self.assertNotIn("g-col-bad", matched)
+        self.assertNotIn("g-row-bad", matched)
+        self.assertEqual(matched.get("g-agree"), "unique_value")
+        self.assertEqual(res["same_row_value_col_differs"], 1)
+        self.assertEqual(res["value_found_row_lost"], 1)
+
+    def test_pairing_subset_counts_grid_rows_across_compatible_tables_and_tracks_partial(self) -> None:
+        gold = [
+            {
+                "id": "g-dash-sibling",
+                "attributes": {
+                    "source_locator": "Table 1, row 'Alpha', column 'AUROC'",
+                    "printed_value": "0.91",
+                    "numeric_value": 0.91,
+                },
+            },
+            {
+                "id": "g-other-t1",
+                "attributes": {
+                    "source_locator": "Table 1, row 'Beta', column 'AUROC'",
+                    "printed_value": "0.84",
+                    "numeric_value": 0.84,
+                },
+            },
+            {
+                "id": "g-unique-partial",
+                "attributes": {
+                    "source_locator": "Table 1, row 'Gamma', column 'AUROC'",
+                    "printed_value": "0.77",
+                    "numeric_value": 0.77,
+                },
+            },
+        ]
+        cands = [
+            {
+                "candidate_id": "c-a",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 1, "column": 2},
+                "row_label": "Alpha | Split 1",
+                "row_label_parts": ["Alpha", "Split 1"],
+                "column_header": ["AUROC"],
+                "printed_value": "0.91",
+                "numeric_value": 0.91,
+            },
+            {
+                "candidate_id": "c-b",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 3, "column": 2},
+                "row_label": "Beta | Train",
+                "row_label_parts": ["Beta", "Train"],
+                "column_header": ["AUROC"],
+                "printed_value": "0.84",
+                "numeric_value": 0.84,
+            },
+            {
+                "candidate_id": "c-b2",
+                "anchor": {"label": "Table 1", "index": 1},
+                "position": {"row": 1, "column": 2},
+                "row_label": "Beta | Test",
+                "row_label_parts": ["Beta", "Test"],
+                "column_header": ["AUROC"],
+                "printed_value": "0.71",
+                "numeric_value": 0.71,
+            },
+            {
+                "candidate_id": "c-g",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 4, "column": 2},
+                "row_label": "Gamma | Train",
+                "row_label_parts": ["Gamma", "Train"],
+                "column_header": ["AUROC"],
+                "printed_value": "0.77",
+                "numeric_value": 0.77,
+            },
+        ]
+        # Grid row inventory includes non-numeric ("Alpha", "Split 2") in index=0
+        # and compatible second table index=1 holding ("Beta", "Test").
+        table_grids = [
+            {
+                "index": 0,
+                "tabs": ["1"],
+                "sheets": [],
+                "rows": [
+                    ["Alpha", "Split 1"],
+                    ["Alpha", "Split 2"],
+                    ["Beta", "Train"],
+                    ["Gamma", "Train"],
+                ],
+            },
+            {
+                "index": 1,
+                "tabs": ["1"],
+                "sheets": [],
+                "rows": [["Beta", "Test"]],
+            },
+        ]
+        res = bench_stages._pair_paper_cells(gold, cands, table_grids=table_grids)
+        matched = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
+        self.assertNotIn("g-dash-sibling", matched)
+        self.assertNotIn("g-other-t1", matched)
+        self.assertEqual(matched.get("g-unique-partial"), "position_matched")
+        self.assertEqual(res["position_matched"], 1)
+        self.assertEqual(res["position_matched_partial_label"], 1)
+        self.assertEqual(res["value_found_row_lost"], 2)
+
+    def test_pairing_multi_part_direct_row_equality_requires_uniqueness(self) -> None:
+        gold = [
+            {
+                "id": "g-dup-prefix",
+                "attributes": {
+                    "source_locator": "Table 1, row 'Alpha Train', column 'AUROC'",
+                    "printed_value": "0.88",
+                    "numeric_value": 0.88,
+                },
+            }
+        ]
+        cands = [
+            {
+                "candidate_id": "c-1",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 1, "column": 2},
+                "row_label": "Alpha Train",
+                "row_label_parts": ["Alpha", "Train"],
+                "column_header": ["AUROC"],
+                "printed_value": "0.88",
+                "numeric_value": 0.88,
+            },
+            {
+                "candidate_id": "c-2",
+                "anchor": {"label": "Table 1", "index": 0},
+                "position": {"row": 2, "column": 2},
+                "row_label": "Alpha Train Extra",
+                "row_label_parts": ["Alpha", "Train", "Extra"],
+                "column_header": ["AUROC"],
+                "printed_value": "0.88",
+                "numeric_value": 0.88,
+            },
+        ]
+        res = bench_stages._pair_paper_cells(gold, cands)
+        self.assertEqual(res["position_matched"], 0)
+        self.assertEqual(res["matches"], [])
+
+    def test_cand_table_group_key_uses_anchor_index_over_table_index(self) -> None:
+        c0 = {"layer_sha256": "l1", "anchor": {"index": 0, "label": "Table S2"}}
+        c1 = {"layer_sha256": "l1", "anchor": {"index": 1, "label": "Table S2"}}
+        c2 = {"layer_sha256": "l1", "anchor": {"table_index": 3, "label": "Table 2"}}
+        k0 = bench_stages._cand_table_group_key(c0)
+        k1 = bench_stages._cand_table_group_key(c1)
+        k2 = bench_stages._cand_table_group_key(c2)
+        self.assertEqual(k0, ("l1", 0, "Table S2"))
+        self.assertEqual(k1, ("l1", 1, "Table S2"))
+        self.assertNotEqual(k0, k1)
+        self.assertEqual(k2, ("l1", 3, "Table 2"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -250,31 +250,230 @@ class AgentPdfTables(unittest.TestCase):
         self.assertEqual(res_drop["rows"], [["GCP", "N2", "10.1"]])
 
     def test_sahraeian_and_oconnell_derived_columns_match_expected(self):
-        sah_path = REPO_ROOT / "kb/agent/cache/pdf-tables-derived/10a109d80f6f49446ea84bd9f7f6b31c20d634516c8666376ac8a8f51f3236d0.v1.claude-haiku-5-5.json"
-        oco_path = REPO_ROOT / "kb/agent/cache/pdf-tables-derived/cf42653ca645ac8cc0c2db6e29b404e0261b2ecc61482499ecb4aa5687507425.v1.claude-haiku-5-5.json"
-        if sah_path.is_file():
-            sah_doc = json.loads(sah_path.read_text(encoding="utf-8"))
-            self.assertEqual(sah_doc.get("confirm_version"), pdf_tables.CONFIRM_VERSION)
-            sah_tables = pdf_tables._tables_from_jats(sah_doc["jats"])
-            self.assertEqual(len(sah_tables), 13)
-            expected_neu = ["DREAM3", "SEQC-WGS-Spike", "SEQC-WGS-GT-50", "SEQC-WGS-GT50-SpikeWGS10"] * 2
-            for ti in (1, 2, 3, 4):
-                h_leaf = sah_tables[ti]["header_rows"][1]
-                self.assertEqual(h_leaf[11:19], expected_neu)
-            # Table S3 swaps SomaticSniper before MuSE in the printed PDF.
-            self.assertEqual(sah_tables[3]["header_rows"][1][2:5], ["VarDict", "SomaticSniper", "MuSE"])
-            # Table S7 blanks fake 3-level NeuSomatic spans while keeping cols 2..10 aligned.
-            self.assertEqual(sah_tables[9]["header_rows"][0][2:5], ["VarDict", "SomaticSniper", "MuSE"])
-            self.assertEqual(sah_tables[9]["header_rows"][0][11:], [""] * 12)
-            self.assertEqual(sah_tables[11]["header_rows"][0][1:7], ["NeuSomatic-S"] * 3 + ["NeuSomatic"] * 3)
-            self.assertEqual(sah_tables[12]["header_rows"][0], ["Tool", "CPU time (hours)", "Maximum Memory (GB)"])
-        if oco_path.is_file():
-            oco_doc = json.loads(oco_path.read_text(encoding="utf-8"))
-            self.assertEqual(oco_doc.get("confirm_version"), pdf_tables.CONFIRM_VERSION)
-            oco_tbl = pdf_tables._tables_from_jats(oco_doc["jats"])[0]
-            self.assertEqual(len(oco_tbl["rows"]), 66)
-            self.assertEqual(oco_tbl["rows"][51][0], "")
-            self.assertEqual(oco_tbl["rows"][52][0], "DGX")
+        sah_sha = "10a109d80f6f49446ea84bd9f7f6b31c20d634516c8666376ac8a8f51f3236d0"
+        oco_sha = "cf42653ca645ac8cc0c2db6e29b404e0261b2ecc61482499ecb4aa5687507425"
+        sah_path = REPO_ROOT / f"kb/agent/cache/pdf-tables-derived/{sah_sha}.v1.claude-haiku-5-5.json"
+        oco_path = REPO_ROOT / f"kb/agent/cache/pdf-tables-derived/{oco_sha}.v1.claude-haiku-5-5.json"
+        self.assertTrue(sah_path.is_file(), f"Missing committed derived file: {sah_path}")
+        self.assertTrue(oco_path.is_file(), f"Missing committed derived file: {oco_path}")
+
+        sah_doc = pdf_tables.read_derived(sah_sha, root=REPO_ROOT)
+        oco_doc = pdf_tables.read_derived(oco_sha, root=REPO_ROOT)
+        self.assertIsNotNone(sah_doc)
+        self.assertIsNotNone(oco_doc)
+        assert sah_doc is not None and oco_doc is not None
+        self.assertEqual(sah_doc.get("confirm_version"), pdf_tables.CONFIRM_VERSION)
+        self.assertEqual(oco_doc.get("confirm_version"), pdf_tables.CONFIRM_VERSION)
+        pdf_tables._require_open_access_for_write(sah_sha, REPO_ROOT, sah_path)
+        pdf_tables._require_open_access_for_write(oco_sha, REPO_ROOT, oco_path)
+
+        sah_tables = pdf_tables._tables_from_jats(sah_doc["jats"])
+        self.assertEqual(len(sah_tables), 13)
+        expected_neu = ["DREAM3", "SEQC-WGS-Spike", "SEQC-WGS-GT-50", "SEQC-WGS-GT50-SpikeWGS10"] * 2
+        for ti in (1, 2, 3, 4):
+            h_leaf = sah_tables[ti]["header_rows"][1]
+            self.assertEqual(h_leaf[11:19], expected_neu)
+            self.assertNotIn("SNVs", sah_tables[ti]["caption"])
+            self.assertNotIn("INDELs", sah_tables[ti]["caption"])
+        # Table S3 swaps SomaticSniper before MuSE in the printed PDF.
+        self.assertEqual(sah_tables[3]["header_rows"][1][2:5], ["VarDict", "SomaticSniper", "MuSE"])
+        # Table S4, S5, S6 blank bare DREAM3/WES-TCGA where NeuSomatic-S/NeuSomatic sits unaccounted above them.
+        self.assertEqual(sah_tables[5]["header_rows"][0][11], "")
+        self.assertEqual(sah_tables[6]["header_rows"][0][11], "")
+        self.assertEqual(sah_tables[7]["header_rows"][0][11:13], ["", ""])
+        # Table S7 keeps cols 2..10 and blanks unplaced 11..22.
+        self.assertEqual(sah_tables[9]["header_rows"][0][2:5], ["VarDict", "SomaticSniper", "MuSE"])
+        self.assertEqual(sah_tables[9]["header_rows"][0][11:], [""] * 12)
+        self.assertEqual(sah_tables[11]["header_rows"][0][1:7], ["NeuSomatic-S"] * 3 + ["NeuSomatic"] * 3)
+        self.assertEqual(sah_tables[12]["header_rows"][0], ["Tool", "CPU time (hours)", "Maximum Memory (GB)"])
+
+        oco_tbl = pdf_tables._tables_from_jats(oco_doc["jats"])[0]
+        self.assertEqual(len(oco_tbl["rows"]), 66)
+        self.assertEqual(oco_tbl["label"], "Table 1")
+        self.assertEqual(oco_tbl["rows"][51][0], "")
+        self.assertEqual(oco_tbl["rows"][52][0], "DGX")
+
+        # When cached archive bytes exist, deterministic reconfirm matches committed JATS and stats.
+        for sha, doc in ((sah_sha, sah_doc), (oco_sha, oco_doc)):
+            raw_pdf = pdf_tables._read_cached_pdf(sha, REPO_ROOT)
+            if raw_pdf is not None:
+                rechecked = pdf_tables.reconfirm_derived(raw_pdf, doc)
+                self.assertEqual(rechecked["jats"], doc["jats"])
+                self.assertEqual(rechecked["stats"], doc["stats"])
+
+    def test_numeric_matching_rejects_truncation_sign_drop_and_percent_rescaling(self):
+        pwords = _bbox_page([
+            ("Table", 50, 10, 80, 20), ("1.", 82, 10, 92, 20), ("Results", 95, 10, 130, 20),
+            ("Alpha", 50, 40, 80, 50), ("0.91", 120, 40, 140, 50), ("-0.50", 170, 40, 195, 50), ("94.1%", 220, 40, 250, 50),
+            ("Beta", 50, 55, 80, 65), ("0.91", 120, 55, 140, 65), ("−", 168, 55, 173, 65), ("0.50", 174, 55, 195, 65), ("94.1%", 220, 55, 250, 65),
+        ])
+        bad_trunc = {"label": "Table 1", "caption": "Results", "continued": False, "header_rows": [["M", "A", "B", "C"]], "rows": [["Alpha", "91", "-0.50", "94.1%"]]}
+        bad_sign = {"label": "Table 1", "caption": "Results", "continued": False, "header_rows": [["M", "A", "B", "C"]], "rows": [["Alpha", "0.91", "0.50", "94.1%"]]}
+        bad_split_sign = {"label": "Table 1", "caption": "Results", "continued": False, "header_rows": [["M", "A", "B", "C"]], "rows": [["Beta", "0.91", "0.50", "94.1%"]]}
+        bad_pct = {"label": "Table 1", "caption": "Results", "continued": False, "header_rows": [["M", "A", "B", "C"]], "rows": [["Alpha", "0.91", "-0.50", "94.1"]]}
+        good_tbl = {"label": "Table 1", "caption": "Results", "continued": False, "header_rows": [["M", "A", "B", "C"]], "rows": [["Alpha", "0.91", "-0.50", "94.1%"]]}
+        for bad in (bad_trunc, bad_sign, bad_split_sign, bad_pct):
+            self.assertEqual(pdf_tables.confirm_table(bad, "Table 1. Results", pwords)["rows"], [])
+        self.assertEqual(len(pdf_tables.confirm_table(good_tbl, "Table 1. Results", pwords)["rows"]), 1)
+        # Fallback text-only line confirmation enforces the same token boundaries.
+        self.assertFalse(pdf_tables.row_confirmed(["Alpha", "91", "-0.50"], ["Alpha 0.91 -0.50"]))
+        self.assertFalse(pdf_tables.row_confirmed(["Alpha", "0.91", "0.50"], ["Alpha 0.91 -0.50"]))
+        self.assertFalse(pdf_tables.row_confirmed(["Alpha", "0.91", "94.1"], ["Alpha 0.91 94.1%"]))
+        self.assertTrue(pdf_tables.row_confirmed(["Alpha", "0.91", "-0.50", "94.1%"], ["Alpha (0.91) -0.50 94.1%"]))
+
+    def test_col_x_outlier_and_col_scoped_non_numeric_verification(self):
+        pwords = _bbox_page([
+            ("M", 50, 20, 65, 30), ("A", 120, 20, 130, 30), ("B", 180, 20, 190, 30), ("C", 240, 20, 250, 30),
+            ("R1", 50, 40, 65, 50), ("0.81", 120, 40, 140, 50), ("0.71", 180, 40, 200, 50), ("0.61", 240, 40, 260, 50),
+            ("R2", 50, 55, 65, 65), ("0.82", 120, 55, 140, 65), ("0.72", 180, 55, 200, 65), ("0.62", 240, 55, 260, 65),
+            ("R3", 50, 70, 65, 80), ("0.83", 120, 70, 140, 80), ("0.73", 180, 70, 200, 80), ("0.63", 240, 70, 260, 80),
+            # Shifted outlier: A has 0.99 printed inside col B's x-range; R5 has "-" only under col C, not col B.
+            ("R4", 50, 85, 65, 95), ("0.99", 180, 85, 200, 95), ("0.69", 240, 85, 260, 95),
+            ("R5", 50, 100, 65, 110), ("0.85", 120, 100, 140, 110), ("0.65", 240, 100, 260, 110), ("-", 250, 100, 255, 110),
+        ])
+        tbl = {
+            "label": "",
+            "caption": "",
+            "continued": False,
+            "header_rows": [["M", "A", "B", "C"]],
+            "rows": [
+                ["R1", "0.81", "0.71", "0.61"],
+                ["R2", "0.82", "0.72", "0.62"],
+                ["R3", "0.83", "0.73", "0.63"],
+                ["R4", "0.99", "0.69", ""],
+                ["R5", "0.85", "-", "0.65"],
+            ],
+        }
+        res = pdf_tables.confirm_table(tbl, "", pwords)
+        self.assertEqual([r[0] for r in res["rows"]], ["R1", "R2", "R3"])
+
+    def test_stub_digits_single_letters_and_ymax_stop_before_omitted_row(self):
+        pwords = _bbox_page([
+            ("Method", 50, 40, 80, 50), ("1", 83, 40, 89, 50), ("0.81", 120, 40, 140, 50),
+            # Omitted printed row sits 10pt below Method 1: Method 2 must NOT confirm Method 1 or leak into its band.
+            ("Method", 50, 50, 80, 60), ("2", 83, 50, 89, 60), ("0.82", 120, 50, 140, 60),
+            ("Model", 50, 70, 75, 80), ("A", 78, 70, 86, 80), ("0.90", 120, 70, 140, 80),
+        ])
+        tbl_wrong = {
+            "label": "",
+            "caption": "",
+            "continued": False,
+            "header_rows": [["M", "S"]],
+            "rows": [
+                ["Method 2", "0.81"],
+                ["Model B", "0.90"],
+            ],
+        }
+        self.assertEqual(pdf_tables.confirm_table(tbl_wrong, "", pwords)["rows"], [])
+        # Even when Method 1 IS requested on row 0 and Method 2 row is omitted, Method 2 label does not confirm inside Method 1 band.
+        tbl_leak = {
+            "label": "",
+            "caption": "",
+            "continued": False,
+            "header_rows": [["M", "S"]],
+            "rows": [
+                ["Method 2", "0.81"],
+                ["Model A", "0.90"],
+            ],
+        }
+        res_leak = pdf_tables.confirm_table(tbl_leak, "", pwords)
+        self.assertEqual(res_leak["rows"], [["Model A", "0.90"]])
+
+    def test_unaccounted_spanning_group_above_leaf_blanks_bare_leaf(self):
+        pwords = _bbox_page([
+            ("NeuSomatic-S", 120, 15, 195, 25),
+            ("NeuSomatic", 240, 15, 310, 25),
+            ("DREAM3", 120, 30, 150, 40), ("SEQC", 180, 30, 205, 40),
+            ("DREAM3", 240, 30, 270, 40), ("SEQC", 300, 30, 325, 40),
+            ("VarDict", 65, 30, 95, 40),
+            ("Sample", 20, 30, 50, 40),
+            ("R1", 20, 50, 35, 60), ("0.71", 65, 50, 90, 60),
+            ("0.81", 120, 50, 145, 60), ("0.82", 180, 50, 205, 60),
+            ("0.91", 240, 50, 265, 60), ("0.92", 300, 50, 325, 60),
+        ])
+        tbl = {
+            "label": "",
+            "caption": "",
+            "continued": False,
+            "header_rows": [["Sample", "VarDict", "DREAM3", "", "", ""]],
+            "rows": [["R1", "0.71", "0.81", "0.82", "0.91", "0.92"]],
+        }
+        res = pdf_tables.confirm_table(tbl, "", pwords)
+        self.assertEqual(res["header_rows"], [["Sample", "VarDict", "", "", "", ""]])
+
+    def test_caption_and_label_verified_against_page_text_and_sections_confirmed(self):
+        pwords = _bbox_page([
+            ("Table", 20, 10, 45, 20), ("S2", 48, 10, 60, 20), ("-", 63, 10, 68, 20), ("F1", 71, 10, 85, 20), ("on", 88, 10, 100, 20), ("WGS", 103, 10, 125, 20),
+            ("Sample", 20, 25, 50, 35), ("DRAGEN", 120, 25, 160, 35),
+            ("SNVs", 20, 40, 45, 50),
+            ("S1", 20, 55, 35, 65), ("91.2", 120, 55, 145, 65),
+            ("INDELs", 20, 70, 55, 80),
+            ("S1", 20, 85, 35, 95), ("81.5", 120, 85, 145, 95),
+        ])
+        page_txt = "Table S2 - F1 on WGS\nSample DRAGEN\nSNVs\nS1 91.2\nINDELs\nS1 81.5\n"
+        tbl = {
+            "label": "Table S2",
+            "caption": "F1 on WGS (SNVs)",
+            "continued": False,
+            "header_rows": [["Sample", "DRAGEN"]],
+            "rows": [
+                ["SNVs", ""],
+                ["S1", "91.2"],
+                ["INDELs", ""],
+                ["S1", "81.5"],
+            ],
+        }
+        res = pdf_tables.confirm_table(tbl, page_txt, pwords)
+        self.assertEqual(res["label"], "Table S2")
+        self.assertEqual(res["caption"], "F1 on WGS")
+        self.assertEqual(res["rows"], [["SNVs", ""], ["S1", "91.2"], ["INDELs", ""], ["S1", "81.5"]])
+
+        bad_tbl = {**tbl, "label": "Table S99", "caption": "Completely fabricated benchmark results"}
+        res_bad = pdf_tables.confirm_table(bad_tbl, page_txt, pwords)
+        self.assertEqual(res_bad["label"], "")
+        self.assertEqual(res_bad["caption"], "")
+
+    def test_read_derived_version_hash_model_checks_and_build_derived_archive_tier_guard(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            derived_dir = root / pdf_tables.DERIVED_DIR
+            derived_dir.mkdir(parents=True)
+            sha = "a" * 64
+            valid = {
+                "pdf_sha256": sha,
+                "model": "custom-reader-model",
+                "prompt_version": pdf_tables.PROMPT_VERSION,
+                "confirm_version": pdf_tables.CONFIRM_VERSION,
+                "jats": "<article><body></body></article>",
+            }
+            p = derived_dir / f"{sha}.v{pdf_tables.PROMPT_VERSION}.custom-reader-model.json"
+            p.write_text(json.dumps(valid), encoding="utf-8")
+            got = pdf_tables.read_derived(sha, root=root)
+            self.assertIsNotNone(got)
+            self.assertEqual(got["model"], "custom-reader-model")  # type: ignore[index]
+
+            for bad_field, bad_val in (("confirm_version", "2"), ("prompt_version", "999"), ("pdf_sha256", "b" * 64)):
+                p.write_text(json.dumps({**valid, bad_field: bad_val}), encoding="utf-8")
+                self.assertIsNone(pdf_tables.read_derived(sha, root=root), bad_field)
+
+            # Archive-tier refusal check for non-open or unarchived PDFs.
+            objs_dir = root / "data" / "archive" / "objects"
+            objs_dir.mkdir(parents=True)
+            for idx_b, (tier, vis, lic) in enumerate([
+                ("t2-verbatim-nd", "public", "CC-BY-ND-4.0"),
+                ("t3-verbatim-nd-nc", "public", "CC-BY-NC-ND-4.0"),
+                ("t4-private", "restricted", "All rights reserved"),
+                ("t0-public", "public", "All rights reserved"),
+            ]):
+                b_sha = f"{idx_b}" * 64
+                (objs_dir / f"{idx_b}.jsonl").write_text(
+                    json.dumps({"sha256": b_sha, "archive_tier": tier, "visibility": vis, "observed_licence": lic}) + "\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaises(PermissionError):
+                    pdf_tables.build_derived(b"", b_sha, root=root, pages=[])
+            with self.assertRaises(PermissionError):
+                pdf_tables.build_derived(b"", "9" * 64, root=root, pages=[])
 
 
 if __name__ == "__main__":

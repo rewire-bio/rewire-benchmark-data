@@ -80,11 +80,18 @@ function misalignedBodyRows(
   table: GridTable,
   headerRows: number,
   cellMap: Map<string, GridTable["cells"][number]>,
+  rawHeaders: string[][],
 ): Map<number, string> {
   const ncols = table.columns;
   const nrows = table.rows;
   const misaligned = new Map<number, string>();
   if (ncols <= 1 || nrows <= headerRows) return misaligned;
+
+  const colLeaves: string[] = [];
+  for (let c = 0; c < ncols; c += 1) {
+    const lvls = c < rawHeaders.length ? headingLevels(rawHeaders[c]) : [];
+    colLeaves.push(lvls[0] ?? "");
+  }
 
   const originByRow = new Map<number, GridTable["cells"]>();
   for (const c of table.cells) {
@@ -136,7 +143,9 @@ function misalignedBodyRows(
     else if (tied.includes(ncols) && covCounts.size > 1) expectedCov = ncols;
     if (expectedCov !== null) {
       for (const r of bodyCovRows) {
-        if (covByRow.get(r) !== expectedCov) misaligned.set(r, "cell_count_mismatch");
+        const cov = covByRow.get(r) ?? 0;
+        // Never refuse a full-width row whose covered cell count matches the table grid width.
+        if (cov !== expectedCov && cov < ncols) misaligned.set(r, "cell_count_mismatch");
       }
     }
   }
@@ -170,7 +179,7 @@ function misalignedBodyRows(
 
       const leftNumCols: number[] = [];
       for (let c = 0; c < minVc; c += 1) {
-        if (ks[c] === "num" && nText[c] >= 1 && nText[c] > nNum[c] && (c === 0 || nText[c] >= 2 || nNum[c] === 0)) {
+        if (ks[c] == "num" && nText[c] >= 1 && nText[c] > nNum[c] && (c === 0 || nText[c] >= 2 || nNum[c] === 0)) {
           leftNumCols.push(c);
         }
       }
@@ -178,7 +187,12 @@ function misalignedBodyRows(
         const c0 = leftNumCols[0];
         const trailingEmpty = ks[maxVc] === "empty" && nVal[maxVc] > nEmpty[maxVc];
         const textInVal = valueCols.some(
-          (vc) => vc > c0 && ks[vc] === "text" && nText[vc] === 0 && nVal[vc] > nEmpty[vc],
+          (vc) =>
+            vc > c0 &&
+            ks[vc] === "text" &&
+            nText[vc] === 0 &&
+            nVal[vc] > nEmpty[vc] &&
+            nText.slice(vc + 1).some((cnt) => cnt > 0),
         );
         if (trailingEmpty || textInVal) {
           misaligned.set(r, "value_position_shifted_left");
@@ -191,14 +205,45 @@ function misalignedBodyRows(
         if (ks[c] === "num" && nNum[c] === 0) rightNumCols.push(c);
       }
       if (rightNumCols.length > 0) {
-        const shiftedOverflow = rightNumCols.some((c) => nText[c] === 0);
-        const hasLeadingHole = valueCols.some(
-          (vc) => nVal[vc] > nEmpty[vc] && (ks[vc] === "empty" || (ks[vc] === "text" && nText[vc] === 0)),
-        );
-        const textInVal = valueCols.some(
-          (vc) => nVal[vc] > nEmpty[vc] && ks[vc] === "text" && nText[vc] === 0,
-        );
-        if (hasLeadingHole && (shiftedOverflow || textInVal)) {
+        const textInVal = valueCols.some((vc) => nVal[vc] > nEmpty[vc] && ks[vc] === "text" && nText[vc] === 0);
+        const leadingEdgeHole = nVal[minVc] > nEmpty[minVc] && (ks[minVc] === "empty" || ks[minVc] === "text") && nText[minVc] === 0;
+        const blankHdrOverflow = rightNumCols.some((c) => nText[c] === 0 && colLeaves[c] === "");
+        const shiftW = Math.max(...rightNumCols) - maxVc;
+        let rowVcCnt = 0;
+        for (let c = minVc; c < ncols; c += 1) {
+          if (ks[c] === "num" || ks[c] === "placeholder") rowVcCnt += 1;
+        }
+        const cntHist = new Map<number, number>();
+        for (const o of others) {
+          const oks = kindsByRow.get(o)!;
+          let pvc = 0;
+          for (let c = minVc; c < ncols; c += 1) {
+            if (oks[c] === "num" || oks[c] === "placeholder") pvc += 1;
+          }
+          cntHist.set(pvc, (cntHist.get(pvc) ?? 0) + 1);
+        }
+        let modalPeerVc = 0;
+        let bestHist = -1;
+        for (const [k, cnt] of cntHist.entries()) {
+          if (cnt > bestHist || (cnt === bestHist && k > modalPeerVc)) {
+            bestHist = cnt;
+            modalPeerVc = k;
+          }
+        }
+        let edgeHoleRun = true;
+        for (let c = minVc; c < Math.min(minVc + shiftW, ncols); c += 1) {
+          if (!((ks[c] === "empty" || ks[c] === "text") && nText[c] === 0)) {
+            edgeHoleRun = false;
+            break;
+          }
+        }
+        const headedShift =
+          shiftW >= 1 &&
+          nEmpty[minVc] === 0 &&
+          edgeHoleRun &&
+          rowVcCnt === modalPeerVc &&
+          rightNumCols.some((c) => nText[c] === 0);
+        if ((leadingEdgeHole || textInVal) && (textInVal || blankHdrOverflow || headedShift)) {
           misaligned.set(r, "value_position_shifted_right");
         }
       }
@@ -227,10 +272,7 @@ function tableStubColumns(
   for (let col = 1; col < ncols; col += 1) {
     const lvls = col < headersLevels.length ? headersLevels[col] : [];
     const leaf = lvls[0] ?? "";
-    if (
-      (leaf !== "" && resolveMetricHeading(decider.metrics, leaf, colContext).decided !== null) ||
-      (leaf !== "" && isNonResultCol(leaf))
-    ) {
+    if (leaf !== "" && resolveMetricHeading(decider.metrics, leaf, colContext).decided !== null) {
       break;
     }
     const colCandRows = colCandCounts.get(col) ?? 0;
@@ -244,6 +286,13 @@ function tableStubColumns(
         bodyNonEmpty += 1;
         if (readCellValue(val) === null) bodyTextNonNum += 1;
       }
+    }
+    if (leaf !== "" && isNonResultCol(leaf)) {
+      if (!inCandCols && bodyTextNonNum > 0) {
+        stubCols.push(col);
+        continue;
+      }
+      break;
     }
     if (inCandCols) {
       if (leaf === "" && bodyTextNonNum > colCandRows && bodyTextNonNum >= 2) {
@@ -275,6 +324,7 @@ export function gridCandidates(args: {
   let label = 0;
   let empty = 0;
   let notNumeric = 0;
+  let misalignedCells = 0;
 
   for (const table of [...grid.tables].sort((a, b) => a.index - b.index)) {
     const { rows: headerRows, headers, source: headerSource, rule } = headersOf(table);
@@ -284,7 +334,7 @@ export function gridCandidates(args: {
     // it is a value or is not, and nothing labels it.
     const labelColumn = table.columns > 1 ? 0 : -1;
     const cellMap = buildCellMap(table);
-    const misaligned = misalignedBodyRows(table, headerRows, cellMap);
+    const misaligned = misalignedBodyRows(table, headerRows, cellMap, headers);
     for (const row of [...misaligned.keys()].sort((a, b) => a - b)) {
       misaligned_rows.push({ table_index: table.index, row, reason: misaligned.get(row)! });
     }
@@ -312,17 +362,22 @@ export function gridCandidates(args: {
       const carry = new Array<string>(stubCols.length).fill("");
       const rowNormKeys = new Map<number, { hasAny: boolean; key: string }>();
       for (let r = headerRows; r < table.rows; r += 1) {
-        if (misaligned.has(r)) continue;
         const orig = originByRow.get(r) ?? [];
         const allHeader = orig.length > 0 && orig.every((c) => c.header);
         const maxCs = orig.reduce((mx, c) => Math.max(mx, c.column_span ?? 1), 0);
         const banner = orig.length === 1 && (maxCs >= ncols || !orig.some((c) => readCellValue(c.text) !== null));
-        if (allHeader || banner) continue;
+        if (allHeader || banner || misaligned.has(r)) {
+          carry.fill("");
+          continue;
+        }
         const parts: string[] = [];
         for (let idxSc = 0; idxSc < stubCols.length; idxSc += 1) {
           const cSc = cellMap.get(`${r}\u0000${stubCols[idxSc]}`);
           const rawTxt = cSc?.text ? cSc.text.trim() : "";
-          if (rawTxt !== "") carry[idxSc] = rawTxt;
+          if (rawTxt !== "") {
+            carry[idxSc] = rawTxt;
+            for (let j = idxSc + 1; j < stubCols.length; j += 1) carry[j] = "";
+          }
           parts.push(carry[idxSc]);
         }
         rowPartsByRow.set(r, parts);
@@ -366,7 +421,7 @@ export function gridCandidates(args: {
         continue;
       }
       if (misaligned.has(cell.row)) {
-        notNumeric += 1;
+        misalignedCells += 1;
         continue;
       }
       // A cell the reader returns nothing for is a dash, an "N/A", a blank, an interval with
@@ -452,6 +507,7 @@ export function gridCandidates(args: {
       cells_label: label,
       cells_empty: empty,
       cells_not_numeric: notNumeric,
+      cells_misaligned: misalignedCells,
       candidates: candidates.length,
     },
     misaligned_rows,

@@ -13,6 +13,8 @@
  * 4. The locator is authored as structure and rendered to the printed string, and the string
  *    parses back to the same structure. ADR 0002 decision 2 requires that of a new batch.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { layerOf, readGrid } from "../shared/archive/layers/index";
 import { canonicalJson } from "../shared/archive/layers/grid/index";
@@ -21,6 +23,7 @@ import { sliceSpan } from "../shared/omics/layers/index";
 import { indexLayer } from "../shared/omics/spans/offsets";
 import { gridCandidates } from "../shared/omics/extract/grid-pass";
 import { buildDecider } from "../shared/omics/extract/decide";
+import { tallySchema } from "../shared/omics/extract/candidate";
 
 const page = `<!doctype html><html><body>
 <p>Results.</p>
@@ -114,6 +117,55 @@ describe("the deterministic table pass", () => {
       expect(parsed.anchors[0].kind).toBe("table");
       expect(parsed.anchors[0].value).toBe("2");
       expect(parsed.residue).toEqual([]);
+    }
+  });
+
+  it("matches shared grid-pass cases for misaligned rows, carry resets, and non-result stub columns", () => {
+    const casesPath = path.resolve(process.cwd(), "shared/omics/extract/grid-pass-cases.json");
+    const cases = JSON.parse(fs.readFileSync(casesPath, "utf8")) as Array<{
+      name: string;
+      html: string;
+      expected_misaligned: Array<{ row: number; reason: string }>;
+      expected_cells: Array<{ row: number; value: string; row_label_parts: string[] }>;
+    }>;
+    const decider = buildDecider([], process.cwd());
+    for (const c of cases) {
+      const tree = layerOf(Buffer.from(c.html, "utf8"), { mediaType: "text/html" });
+      const text = tree.layer!;
+      const grid = tree.grid!;
+      const index = indexLayer(text.bytes.toString("utf8"), text.output_sha256, text.normaliser);
+      const out = gridCandidates({
+        decider,
+        sourceId: `case-${c.name}`,
+        index,
+        grid: readGrid(grid.bytes.toString("utf8")),
+        gridLayerSha256: grid.output_sha256,
+        sanity: "pass",
+      });
+      expect(
+        out.misaligned_rows.map((m) => ({ row: m.row, reason: m.reason })),
+        c.name,
+      ).toEqual(c.expected_misaligned);
+      expect(
+        out.candidates.map((cand) => ({
+          row: cand.position.row,
+          value: cand.printed_value,
+          row_label_parts: cand.row_label_parts ?? [],
+        })),
+        c.name,
+      ).toEqual(c.expected_cells);
+      const parsedTally = tallySchema.parse({
+        source_id: `case-${c.name}`,
+        layers: [out.tally],
+        skipped: [],
+        misaligned_rows: out.misaligned_rows,
+        candidates: out.candidates.length,
+        complete: 0,
+        needs_completion: out.candidates.length,
+        undecided_by_field: {},
+        undecided_by_reason: {},
+      });
+      expect(parsedTally.misaligned_rows).toEqual(out.misaligned_rows);
     }
   });
 });
