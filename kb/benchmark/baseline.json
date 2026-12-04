@@ -4556,7 +4556,7 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "1251448b4947720d98a936271f116550b37cfe456b5ea45503973d1f38ba3682",
+        "code_sha256": "43f60b6b85a92216c44af2ebf620d160664464474877891df0a19cc2eb5be206",
         "store_sha256": "bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93"
       },
       "metrics": {
@@ -4564,16 +4564,16 @@
           "by_split": {
             "dev": {
               "cache_missing": 0,
-              "candidate_share": 0.7,
+              "candidate_share": 0.65,
               "evaluated": 20,
               "papers": 20,
-              "table_share": 0.7,
-              "with_numeric_candidate": 14,
-              "with_table": 14,
+              "table_share": 0.65,
+              "with_numeric_candidate": 13,
+              "with_table": 13,
               "zero_yield_reasons": {
                 "fetch_refused": 1,
                 "layer_present_but_no_grid": 2,
-                "no_machine_readable_layer": 3
+                "no_machine_readable_layer": 4
               }
             }
           },
@@ -4614,14 +4614,14 @@
             },
             "pdf_only": {
               "cache_missing": 0,
-              "candidate_share": 0.5,
+              "candidate_share": 0.25,
               "evaluated": 4,
               "papers": 4,
-              "table_share": 0.5,
-              "with_numeric_candidate": 2,
-              "with_table": 2,
+              "table_share": 0.25,
+              "with_numeric_candidate": 1,
+              "with_table": 1,
               "zero_yield_reasons": {
-                "no_machine_readable_layer": 2
+                "no_machine_readable_layer": 3
               }
             },
             "spreadsheet_or_csv": {
@@ -4639,16 +4639,16 @@
           },
           "overall": {
             "cache_missing": 0,
-            "candidate_share": 0.7,
+            "candidate_share": 0.65,
             "evaluated": 20,
             "papers": 20,
-            "table_share": 0.7,
-            "with_numeric_candidate": 14,
-            "with_table": 14,
+            "table_share": 0.65,
+            "with_numeric_candidate": 13,
+            "with_table": 13,
             "zero_yield_reasons": {
               "fetch_refused": 1,
               "layer_present_but_no_grid": 2,
-              "no_machine_readable_layer": 3
+              "no_machine_readable_layer": 4
             }
           },
           "papers": [
@@ -4701,7 +4701,7 @@
               "zero_yield_reason": null
             },
             {
-              "candidates": 307,
+              "candidates": 318,
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev",
               "stratum": "jats_xml",
@@ -4741,12 +4741,12 @@
               "zero_yield_reason": "no_machine_readable_layer"
             },
             {
-              "candidates": 252,
+              "candidates": 0,
               "source_id": "model-execution-20261009-source-oconnell2023",
               "split": "dev",
               "stratum": "pdf_only",
-              "tables": 1,
-              "zero_yield_reason": null
+              "tables": 0,
+              "zero_yield_reason": "no_machine_readable_layer"
             },
             {
               "candidates": 0,
@@ -4757,11 +4757,11 @@
               "zero_yield_reason": "no_machine_readable_layer"
             },
             {
-              "candidates": 4132,
+              "candidates": 3658,
               "source_id": "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2",
               "split": "dev",
               "stratum": "pdf_only",
-              "tables": 10,
+              "tables": 9,
               "zero_yield_reason": null
             },
             {
@@ -4821,21 +4821,20 @@
               "ambiguous": 40,
               "gold_results": 7121,
               "matched_equiv": 328,
-              "matched_exact": 4215,
-              "pipeline_candidates": 60531,
-              "position_matched": 4473,
-              "position_matched_partial_label": 0,
-              "same_row_value_col_differs": 4,
-              "unique_value_matched": 70,
+              "matched_exact": 4206,
+              "pipeline_candidates": 59816,
+              "position_matched": 4220,
+              "same_row_value_col_differs": 14,
+              "unique_value_matched": 314,
               "unparsed_gold_locators": 16,
-              "value_found_row_lost": 296
+              "value_found_row_lost": 54
             }
           },
           "excluded_promoted_by_results": 0,
           "gold_results_total": 7121,
-          "matched_exact_printed": 4215,
+          "matched_exact_printed": 4206,
           "matched_numeric_equivalent": 328,
-          "matched_total": 4543,
+          "matched_total": 4534,
           "per_paper": [
             {
               "ambiguous": 0,
@@ -4844,7 +4843,6 @@
               "matched_total": 0,
               "pipeline_candidates": 421,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -4864,7 +4862,6 @@
               "matched_total": 0,
               "pipeline_candidates": 32,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -4884,7 +4881,6 @@
               "matched_total": 0,
               "pipeline_candidates": 0,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -4904,7 +4900,6 @@
               "matched_total": 84,
               "pipeline_candidates": 126,
               "position_matched": 83,
-              "position_matched_partial_label": 0,
               "recall_exact": 1.0,
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 0.9881,
@@ -4924,7 +4919,6 @@
               "matched_total": 42,
               "pipeline_candidates": 87,
               "position_matched": 41,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.9333,
               "recall_numeric_equiv": 0.9333,
               "recall_position_matched": 0.9111,
@@ -4944,7 +4938,6 @@
               "matched_total": 12,
               "pipeline_candidates": 12,
               "position_matched": 12,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.5,
               "recall_numeric_equiv": 0.5,
               "recall_position_matched": 0.5,
@@ -4960,22 +4953,21 @@
             {
               "ambiguous": 0,
               "gold_results": 308,
-              "matched_exact_printed": 253,
-              "matched_total": 253,
-              "pipeline_candidates": 307,
-              "position_matched": 253,
-              "position_matched_partial_label": 0,
-              "recall_exact": 0.8214,
-              "recall_numeric_equiv": 0.8214,
-              "recall_position_matched": 0.8214,
-              "recall_unique_value": 0.0,
-              "same_row_value_col_differs": 0,
+              "matched_exact_printed": 244,
+              "matched_total": 244,
+              "pipeline_candidates": 318,
+              "position_matched": 0,
+              "recall_exact": 0.7922,
+              "recall_numeric_equiv": 0.7922,
+              "recall_position_matched": 0.0,
+              "recall_unique_value": 0.7922,
+              "same_row_value_col_differs": 10,
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev",
               "stratum": "jats_xml",
-              "unique_value_matched": 0,
+              "unique_value_matched": 244,
               "unparsed_gold_locators": 0,
-              "value_found_row_lost": 44
+              "value_found_row_lost": 54
             },
             {
               "ambiguous": 0,
@@ -4984,7 +4976,6 @@
               "matched_total": 0,
               "pipeline_candidates": 30,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -5004,7 +4995,6 @@
               "matched_total": 0,
               "pipeline_candidates": 0,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -5024,7 +5014,6 @@
               "matched_total": 0,
               "pipeline_candidates": 0,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -5044,7 +5033,6 @@
               "matched_total": 0,
               "pipeline_candidates": 0,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -5062,9 +5050,8 @@
               "gold_results": 252,
               "matched_exact_printed": 0,
               "matched_total": 0,
-              "pipeline_candidates": 252,
+              "pipeline_candidates": 0,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -5075,7 +5062,7 @@
               "stratum": "pdf_only",
               "unique_value_matched": 0,
               "unparsed_gold_locators": 0,
-              "value_found_row_lost": 252
+              "value_found_row_lost": 0
             },
             {
               "ambiguous": 0,
@@ -5084,7 +5071,6 @@
               "matched_total": 0,
               "pipeline_candidates": 0,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -5102,9 +5088,8 @@
               "gold_results": 2464,
               "matched_exact_printed": 2420,
               "matched_total": 2420,
-              "pipeline_candidates": 4132,
+              "pipeline_candidates": 3658,
               "position_matched": 2352,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.9821,
               "recall_numeric_equiv": 0.9821,
               "recall_position_matched": 0.9545,
@@ -5124,7 +5109,6 @@
               "matched_total": 473,
               "pipeline_candidates": 18602,
               "position_matched": 473,
-              "position_matched_partial_label": 0,
               "recall_exact": 1.0,
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 1.0,
@@ -5144,7 +5128,6 @@
               "matched_total": 776,
               "pipeline_candidates": 1410,
               "position_matched": 776,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.7616,
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 1.0,
@@ -5164,7 +5147,6 @@
               "matched_total": 56,
               "pipeline_candidates": 2643,
               "position_matched": 56,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.5,
               "recall_numeric_equiv": 0.5,
               "recall_position_matched": 0.5,
@@ -5184,7 +5166,6 @@
               "matched_total": 297,
               "pipeline_candidates": 914,
               "position_matched": 297,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.9264,
               "recall_numeric_equiv": 0.9933,
               "recall_position_matched": 0.9933,
@@ -5204,7 +5185,6 @@
               "matched_total": 130,
               "pipeline_candidates": 31563,
               "position_matched": 130,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0538,
               "recall_numeric_equiv": 1.0,
               "recall_position_matched": 1.0,
@@ -5224,7 +5204,6 @@
               "matched_total": 0,
               "pipeline_candidates": 0,
               "position_matched": 0,
-              "position_matched_partial_label": 0,
               "recall_exact": 0.0,
               "recall_numeric_equiv": 0.0,
               "recall_position_matched": 0.0,
@@ -5238,18 +5217,17 @@
               "value_found_row_lost": 0
             }
           ],
-          "position_matched": 4473,
-          "position_matched_partial_label": 0,
+          "position_matched": 4220,
           "precision_sample_count": 80,
           "promoted_sample_pool": 11252,
           "promoted_unmatched_sample_pool": 8242,
-          "recall_exact_printed": 0.5919,
-          "recall_numeric_equivalent": 0.638,
-          "recall_position_matched": 0.6281,
-          "recall_unique_value": 0.0098,
-          "same_row_value_col_differs": 4,
-          "unique_value_matched": 70,
-          "unmatched_pipeline_cells": 55988,
+          "recall_exact_printed": 0.5906,
+          "recall_numeric_equivalent": 0.6367,
+          "recall_position_matched": 0.5926,
+          "recall_unique_value": 0.0441,
+          "same_row_value_col_differs": 14,
+          "unique_value_matched": 314,
+          "unmatched_pipeline_cells": 55282,
           "unparsed_gold_locators": {
             "by_form": {
               "figure_or_panel": 15,
@@ -5299,7 +5277,7 @@
             },
             "total": 16
           },
-          "value_found_row_lost": 296,
+          "value_found_row_lost": 54,
           "without_top3_papers": {
             "ambiguous": 0,
             "excluded_papers": [
@@ -5308,22 +5286,22 @@
               "brca-20261009-source-cubuk2021-supplementary-tables"
             ],
             "gold_results_total": 3408,
-            "matched_total": 874,
-            "position_matched": 872,
-            "recall_headline": 0.2565,
-            "recall_position_matched": 0.2559,
-            "recall_unique_value": 0.0006,
-            "same_row_value_col_differs": 0,
-            "unique_value_matched": 2,
-            "value_found_row_lost": 296
+            "matched_total": 865,
+            "position_matched": 619,
+            "recall_headline": 0.2538,
+            "recall_position_matched": 0.1816,
+            "recall_unique_value": 0.0722,
+            "same_row_value_col_differs": 10,
+            "unique_value_matched": 246,
+            "value_found_row_lost": 54
           }
         },
         "stage3": {
           "by_split": {
             "dev": {
-              "dropped_in_promote": 1533,
+              "dropped_in_promote": 1524,
               "matched_and_promoted": 3010,
-              "matched_cells": 4543,
+              "matched_cells": 4534,
               "papers_with_drops": 8,
               "promoted_results": 11252,
               "promoted_unmatched": 8242,
@@ -5331,11 +5309,11 @@
                 "ambiguous_metric_heading": 176,
                 "blank_or_shifted_header_row": 180,
                 "missing_metric_heading": 154,
-                "no_metric_axis": 491,
+                "no_metric_axis": 735,
                 "non_result_column_or_metric": 13,
                 "non_result_row": 64,
                 "ranking_table": 56,
-                "row_axis_not_identified": 254,
+                "row_axis_not_identified": 1,
                 "unresolved_metric": 145
               },
               "reasons_exact": {
@@ -5343,6 +5321,8 @@
                 "ambiguous_metric_heading:Batch integration": 80,
                 "blank_or_shifted_header_row: 8 value column(s) have blank headers": 180,
                 "missing_metric_heading": 154,
+                "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
+                "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
                 "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
                 "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
                 "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
@@ -5350,7 +5330,6 @@
                 "non_result_column_or_metric:Number of samples correctly positive (mixed infections counted as single) out of 13 samples*": 13,
                 "non_result_row:Average": 64,
                 "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
-                "row_axis_not_identified: stub column 1 label(s) ['GCN', 'MLP'] match known or generic systems": 253,
                 "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
                 "unresolved_metric:Encephalitis": 13,
                 "unresolved_metric:Fever": 13,
@@ -5434,7 +5413,7 @@
                 "rate": 0.0,
                 "total": 2885
               },
-              "dropped_in_promote": 1532,
+              "dropped_in_promote": 1523,
               "fields": {
                 "dataset_or_subset": {
                   "reason": "not measured: the pipeline does not produce this field",
@@ -5486,7 +5465,7 @@
                 }
               },
               "matched_and_promoted": 2885,
-              "matched_cells": 4417,
+              "matched_cells": 4408,
               "promoted_results": 11094,
               "promoted_unmatched": 8209
             }
@@ -5502,11 +5481,11 @@
             "ambiguous_metric_heading": 176,
             "blank_or_shifted_header_row": 180,
             "missing_metric_heading": 154,
-            "no_metric_axis": 491,
+            "no_metric_axis": 735,
             "non_result_column_or_metric": 13,
             "non_result_row": 64,
             "ranking_table": 56,
-            "row_axis_not_identified": 254,
+            "row_axis_not_identified": 1,
             "unresolved_metric": 145
           },
           "drop_reasons_by_paper": [
@@ -5537,13 +5516,13 @@
               "split": "dev"
             },
             {
-              "dropped_in_promote": 253,
+              "dropped_in_promote": 244,
               "matched_and_promoted": 0,
-              "matched_cells": 253,
+              "matched_cells": 244,
               "promoted_results": 0,
               "promoted_unmatched": 0,
               "reasons": {
-                "row_axis_not_identified": 253
+                "no_metric_axis": 244
               },
               "source_id": "lit-interactions-20261011-ppiemb-source-bbag313",
               "split": "dev"
@@ -5617,6 +5596,8 @@
             "ambiguous_metric_heading:Batch integration": 80,
             "blank_or_shifted_header_row: 8 value column(s) have blank headers": 180,
             "missing_metric_heading": 154,
+            "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
+            "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
             "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
             "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
             "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
@@ -5624,7 +5605,6 @@
             "non_result_column_or_metric:Number of samples correctly positive (mixed infections counted as single) out of 13 samples*": 13,
             "non_result_row:Average": 64,
             "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
-            "row_axis_not_identified: stub column 1 label(s) ['GCN', 'MLP'] match known or generic systems": 253,
             "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
             "unresolved_metric:Encephalitis": 13,
             "unresolved_metric:Fever": 13,
@@ -5637,7 +5617,7 @@
             "unresolved_metric:Tabula Sapiens (483k)": 16,
             "unresolved_metric:Total mNGS hits with PCR data available (TP+FP)": 13
           },
-          "dropped_in_promote": 1533,
+          "dropped_in_promote": 1524,
           "fields": {
             "dataset_or_subset": {
               "reason": "not measured: the pipeline does not produce this field",
@@ -5689,7 +5669,7 @@
             }
           },
           "matched_and_promoted": 3010,
-          "matched_cells": 4543,
+          "matched_cells": 4534,
           "per_paper": [
             {
               "dropped_in_promote": 305,
@@ -5812,10 +5792,10 @@
               "stratum": "html"
             },
             {
-              "dropped_in_promote": 253,
+              "dropped_in_promote": 244,
               "gold_results": 308,
               "matched_and_promoted": 0,
-              "matched_cells": 253,
+              "matched_cells": 244,
               "promoted_results": 0,
               "promoted_sharing_locator": 0,
               "promoted_unmatched": 0,
@@ -8527,9 +8507,9 @@
         "stage6": {
           "by_step": {
             "extraction": {
-              "hashes_equal": 14,
+              "hashes_equal": 13,
               "hashes_equal_rate": 1.0,
-              "papers_with_output": 14,
+              "papers_with_output": 13,
               "status": "measured"
             },
             "grounding": {
@@ -8551,42 +8531,42 @@
           "paper_hashes": {
             "2ome-lm-2025": {
               "archive_key": "54fe4db6f35c03d0d4f3ef4da720eb26a832199372c56d0956609ff07af750ee",
-              "candidates_sha256": "de2761a561685ed80e3e2b9637250393ac805df785a6f1c6fb740f54605ed75e",
+              "candidates_sha256": "f36ea9187d884f1942443a9476cc9b65e51d537cf64e4f710c50b79a2bfc8177",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "297da6340929e7dc9c4870304d2deeb132a1aef31f1c4d76bfcf64c683ae1187",
+              "ingest_output_sha256": "df5438d5ee34569fe3782c6a16a88bb1a5915fdf9cb1664cccefc5cdb261b9eb",
               "linked_batch_sha256": "42d0fc4635505949dd098d095671cc2e68eb0464d25770e5fe9de27cdc66390b",
-              "pipeline_output_sha256": "57566d84f446ca77d86f6df3854401e5b6e3f77bd75c9e72dbb04fb854acae9f",
+              "pipeline_output_sha256": "e23f04441d60ef7759abc2f2a18f63c9228cb5309e0378f54c507874c0970084",
               "promote_batch_sha256": "42d0fc4635505949dd098d095671cc2e68eb0464d25770e5fe9de27cdc66390b",
-              "promote_output_sha256": "b1d6fc5310848b65b55dcefbb8c7fd77bbd3d2cad26f333c32434798b0ba52de",
+              "promote_output_sha256": "ca232097dea5c4ea5639b21e6e4fbad661e51614754ae6fe5d3c205faf865428",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "ce6286d5958de5d7ea12486005d8d8c5902d8df0470ff68dcdf281c277da2067"
+              "tool_agnostic_sha256": "c9d72387bc83786280ea054fc764f131eeee5736bd4f1db9fdb878ef635161ea"
             },
             "brca-20261009-source-cubuk2021-supplementary-tables": {
               "archive_key": "02df1b0dbf916d598dd8278ba45091022bf78c5722ac13a07d5b1b70d64dc179",
-              "candidates_sha256": "75034acb64f1f896fb8c07993b9d6b9834f7ec2edaa817e213e759b011db5d30",
+              "candidates_sha256": "890648b5160b09972b2d1565ae74aa797935f2268ad0b1e3fb6f58b41dfd419b",
               "grounding_changes_sha256": "7beea9990edbdbede23fbc1fb4ed5167f012ba48fb8f97d93b15d415a3f6e4a1",
-              "ingest_output_sha256": "e43e500a33bb99af2c9b233914991c8864625d2843b6e6534a5ebd22d5fa2b40",
+              "ingest_output_sha256": "6c15f17f7a753aed7d2c70e54d204377a89a5a91edfddfb13933491c5e1343d5",
               "linked_batch_sha256": "7c2a6b10b49086749d9af80fb66498705fc00517e7351aaaef25dcecee586098",
-              "pipeline_output_sha256": "01c47a9635612e8b7e55225838b0c011d1fe8e4664228238172efafd6accabc7",
+              "pipeline_output_sha256": "e2194d8d99ca13d45ee664121cce705e56e856be7e128ce9cab92f13d8d24d90",
               "promote_batch_sha256": "3eff1bffe83f39d48e557cad6afdd4f8785edf2be8257cdfa0b86b039c686c0e",
-              "promote_output_sha256": "b1eea33a39bf01c2ab64a858537690fdc2633ab9c469013ddf6aca4e6dc50509",
+              "promote_output_sha256": "240ce5d96b08720a65f20bf096cdb9c3fefc57c276613a766b6d23041c0e810a",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "e2d966e74cdaf8b662c2d9b4ffadd56610b8c7d0179d7ffae946b143e4b5a102"
+              "tool_agnostic_sha256": "07ede56e0fe475a4769b58a697c9cfa8d71997c388d3820004d1634eef5ac3e1"
             },
             "clape-smb-2024": {
               "archive_key": "5ff537854494ba9db1e1b29f69ecc14acb2ad0a334d2987f3c5e9bba1ad311c5",
-              "candidates_sha256": "ce63e72aaef9a26fb391712940b5cce1d171d4b97f160ceff8508ff127d6fa63",
+              "candidates_sha256": "75f27ccf3913987c4cef0e082a338bc77f210a32b3690ef0449f041ab08c5528",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "ef3aaa8bb16e5d658ba29a920bad89872f56e90410dd460f28a72963446b1ead",
+              "ingest_output_sha256": "2b29429762cb7ce6ba44f95d62017f352b7dd65288a919577d161ea5ac28d386",
               "linked_batch_sha256": "671c7d2c8716971e382c6b51c68aabe316739f01524d25b3c27baced9fc44273",
-              "pipeline_output_sha256": "d9d88392d4752ce2f9475f209bdf1adc54284e511fb759ff8a67881e19de860d",
+              "pipeline_output_sha256": "849ce47890f8a6d1adc71e57a6cdd10fab5a33683383953b089d46ea4ebe35af",
               "promote_batch_sha256": "671c7d2c8716971e382c6b51c68aabe316739f01524d25b3c27baced9fc44273",
-              "promote_output_sha256": "e7513c8db75b93861c7067c0b8bec9b3c76c4510ead38857927b1dd850998842",
+              "promote_output_sha256": "6cd0c46e040cdcc4a5e4634946197cb1d85f3636dcc75d5983b6ccad2083e098",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "82bcf3a43ba614eb717ce38e9af1ae484fbdffddd62e53f8538578b34a851bad"
+              "tool_agnostic_sha256": "bdead090724cd33cfd96e8ea0b8169feaa21e999813efde22ae20ad48b1cb8a4"
             },
             "ctdnalit-20261011-helzer2025-source-article": {
               "archive_key": "48e63b9225dd6b4b8f67e25c58a026e9a7183eb790c5900e752a6d2f70ead835",
@@ -8603,29 +8583,29 @@
             },
             "dna-pathogen-20261012-metagenn-source": {
               "archive_key": "ac4b137508d295d5e04e9be263bef40bdcf2c494e096407e5896611194f14e12",
-              "candidates_sha256": "0f617898e91ecda0d5697f24bcee56cdc139bb9c33ee6d019df6a6590d7d0890",
+              "candidates_sha256": "c5c8e5a392edfc51885988d72fe210d15a653553fab984e83800fb6245c1a232",
               "grounding_changes_sha256": "227cfe760ba74eaa3acf5b90743e5b5552cad97fb9f7fe31fc150eac622ee5ad",
-              "ingest_output_sha256": "fd92290524a6c678d55a8fe6310b2ce9791a194a71d3498f746acf1095ca7f52",
+              "ingest_output_sha256": "40f7b69908ad4175d9f8da2c6a7fa25227550244bbd49ccffb7a896501d70a5f",
               "linked_batch_sha256": "54292212bec6d53d36d1ea7751df7ef582ee1808cafeb2c8e6c1ae1b39a1fff3",
-              "pipeline_output_sha256": "d001562c0b0cb548a0b4e642eda2a6f942092e959b1f9513bfc084d598bb7f37",
+              "pipeline_output_sha256": "acbdf60fdbee4276775669da3c6bd958b3e580cc9bee7ca4ad50c8559b895973",
               "promote_batch_sha256": "9b4ca9b309795ecf39a41d8af859296e16dbd3f380217368ad97caa6d99264c9",
-              "promote_output_sha256": "095120d6537f6b3421a405262658d0ba55ca0fe88623a82c644ced790a2045e1",
+              "promote_output_sha256": "8713f906380ae1e6c64d1272afa21e4a1929fcd1cd444849f5f4e74b24f069c0",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "a7fe78191796f3e9d8d9bf179f18dcc5e985d39462df6b47e3487f38222af29d"
+              "tool_agnostic_sha256": "29a234c8d0d5a8bc402dd94538dcf3f9a89b7cbf3e04d388ee7ec9ee4f8d6ee4"
             },
             "gfm-guides-20261014-kedzierska2025-source-additional-file-1": {
               "archive_key": "7adee1211206c4071981a402617c293048baeeeaf415b68ecd13383678003b5e",
-              "candidates_sha256": "6eff248e1a6314fa4362e5d8e46411125779903f0ed2385a5d1a281891c04a2d",
+              "candidates_sha256": "e4da72e23540c90bbaa47c9efe8e00117b0c10c0316ceac1ce175a59d6f48f2b",
               "grounding_changes_sha256": "5dd7b5ea2416dba3f56de3fc3fd746ea103b262f63387a01d97428cf7149f21a",
-              "ingest_output_sha256": "311998f0c32ec732b0dc6feffc3097d938b00c990af1cdf0d8690f1e2b635854",
+              "ingest_output_sha256": "a8790925caeeee08cb9073cd17475f7f7583d8c15e18b55e5872a72fc82631ab",
               "linked_batch_sha256": "6e42f0a9994fcd2400c06df4abb0d0e40cedcda43d74dd473b881a723d520267",
-              "pipeline_output_sha256": "48990a7536d5544e37f2308d31a5fff08360ea1072d17cef47664d061df5678e",
+              "pipeline_output_sha256": "0222617c2b36bdcadc861ff4e8de769484299cde7520af0d4d5fdb565267b04d",
               "promote_batch_sha256": "50441a50ba5966bf175bc0a6475b9f5dcfbebc26b0c44b23525c71e2a01e5d46",
-              "promote_output_sha256": "9254a3370ffe878c3de82cffb73f965a5891ede524d62ad6a1bb800ff5465374",
+              "promote_output_sha256": "9f4e1874579cf472404ad78e1ae74d9846b5ed16a6dc6b8325d1b6f9b593a384",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "159c128c8ceda14a9772b6515bc5c5ed09d421cb8dc8c1ba79b60f89c1274f79"
+              "tool_agnostic_sha256": "912c208d32e7c13f7196892b151851d14ea60712105f5ba6da8ea356018c8421"
             },
             "gfm2-20261011-you2026-source": {
               "archive_key": "f3049688ea25b684c36a515b92191a57ff9f86034a6c9dc0c3082494b8681c22",
@@ -8642,42 +8622,42 @@
             },
             "lit-cells-networks-20261011-perturbench-v4-source-wu2025": {
               "archive_key": "3ba87841ad89394d58238e13b77998cf08023f0bd3961c9c8990b1358dd11242",
-              "candidates_sha256": "46a9a29d4b29338ae5b38ab5f72e745b64e2e5d8c7a88580e5aa7dce8d329f30",
+              "candidates_sha256": "bf418ed170b4a00437f81623ce06df026459e5f9706170d6940f2ffbfb94a38c",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "c1e97459795c465a47f10532d1c7fa6d83ffd9ace30287f2d24c8d204c7b93e3",
+              "ingest_output_sha256": "d329e5ba88c3c48e65ab9975b8f1049f65daf5eb7a68fd9225fc70ba6bf60d01",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "100c5d465da33f52c2a8de688357efb699428d9adbe652b74d146c7567e78bf7",
+              "pipeline_output_sha256": "9d51b70cd230eb140513173548f3e6c680166ff1fd2ac640c6e0195d72e0785c",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "437e6872a1623a7358886c267f2df20863e7f4b473925ec69be0f5e2b3f93ae6",
+              "promote_output_sha256": "401419a57e867e3de84277690ca45f2fca22e473a5a059f9db10b2e3bec6987e",
               "split": "dev",
               "stratum": "html",
-              "tool_agnostic_sha256": "29d44f4699d514a1ea874a3c061742781d400977fed99c9f955294cfb09ee3da"
+              "tool_agnostic_sha256": "4f822bc5c6083e1c73265f52f2e50472df4219e27adef27d7cfb4b4c73f5eeb4"
             },
             "lit-interactions-20261011-ppiemb-source-bbag313": {
               "archive_key": "360d4f17b779e07f170c3f0c3755bfbfddd064831bf5a81d2642a4cfffd4866c",
-              "candidates_sha256": "8eee7674985ff648ae0ed3e68ec0b948eb22e62384b6fad9abed6a6c692245d6",
+              "candidates_sha256": "62721aea7b88b473f61515084a34f35e5f45ef0668fbbca138ef4e677819427b",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "22b961034932b1bb1a2c2a3f8cc85af23ef49459193287cb259a9d9dd7c6e062",
+              "ingest_output_sha256": "c0450248daec423f7ffb8bf7aea549115c10c6a40b6af370e70efbb9cf0d9bb0",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "3c763a5164bb50541efa25d8ac21d373a1479fb154db2d8bc31eb992c0786547",
+              "pipeline_output_sha256": "a38abef49d03a03f8185c87c6fbfdedb919f4438cad6c7dfa1aa268fee8c01f4",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "93ef23bb4f9cf34624caa15a59b3c78f47188a7be3384204365490548e4fc640",
+              "promote_output_sha256": "0daf9124803f0f382dc2e5dbc1a748e9f70f60d45343107c03440b3647e51f13",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "93fd1e733592ce1d6837afa904cbd97510f9fa938552c57b7b44f92d88afb418"
+              "tool_agnostic_sha256": "fe7cb780e0c6e6037935f4d71a9bf7bd13e62c6f2455c1ffcde03a5d81cac483"
             },
             "model-coverage-rhofold-2024-fig2-source": {
               "archive_key": "9d87837d6e72c8dafd265b9427c1cddd0223b3073eea26bcb4c6a90085a1bb04",
-              "candidates_sha256": "06d4ddbc3621c1b2571d36adb58a63e93902b6d30143c0bf0075b86bee37bbec",
+              "candidates_sha256": "cb30734eac2729dbcda303a75dca690d96b07ea4e24423027c55f332f702e8df",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "301e63cc608d606c7342eaf5d62ad7a8eebc02805cd67cfabbaa83a24077a43c",
+              "ingest_output_sha256": "8a1be18cbb77f520d6acbd29d8792b6bb742000032a67ef9e05b415e040332c5",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "997d12d175334189fd752037227759ae40a7331b5d9ab2a808ea182511713ddb",
+              "pipeline_output_sha256": "6b9d19d14fd0692b0c25e03f105f771628a9cb2e7e72451678661c6ffc7f4ecc",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "2eb75356aeadfe7bfbdade8a76a138cc51b6b0e42765b2cff18eeb224c70faf2",
+              "promote_output_sha256": "06270692fb73be57193ceb42b2d1e1d2039656d19309b726607db0f43677d944",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "633111207ed3d7331adc5b4a0f5794eb1c1581213ed8d3177985fdfc44e1a0f4"
+              "tool_agnostic_sha256": "f79c16276b0fdcfe1edcbb3e1bdda8422c2f784f65360f726d750613b6c9d3c1"
             },
             "model-execution-20261009-source-franzoso2025": {
               "archive_key": "65ddebf128fb41ddf2c2d7d29094871bdeded0ae0c8c4c89acb29884c65f4d38",
@@ -8694,16 +8674,16 @@
             },
             "model-execution-20261009-source-oconnell2023": {
               "archive_key": "cf42653ca645ac8cc0c2db6e29b404e0261b2ecc61482499ecb4aa5687507425",
-              "candidates_sha256": "fd3a91e92ea1997381dd95793f5e9c7acd7b896c739cc354fa4e9be5d2159d9f",
+              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "b5a4563d666c38e1ea5302d864bf8a58db0f570278b4f72fc7db5ebc58725a9e",
+              "ingest_output_sha256": "c6a4e23e8fac1c21009e836668344507bacf2a2a247ac6f51aedeb160e103326",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "ad4b29e8add19aaddc365328a0575b175a1342f1346f86c9424e9e46e968d27f",
-              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "fb0e8feef80e7f6498bb02152edd4ae1a77a3548ed3718636269054a0a8bc2b7",
+              "pipeline_output_sha256": "eb8e09b2c02f043576b51a54a532b61a5e91ee4433dfacfd7e323edd8488e807",
+              "promote_batch_sha256": "",
+              "promote_output_sha256": "",
               "split": "dev",
               "stratum": "pdf_only",
-              "tool_agnostic_sha256": "9d0bc6dcc1d13fd8d42f92bb97ded61228fef9f886465016747240768b3dfbef"
+              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
             },
             "perturbation-response-20261009-source-csendes2025-supp": {
               "archive_key": "1dbcc29fb96755531a224ab0f4f7cd4bf25ac3f1dc81b119b498e9798fb33161",
@@ -8720,29 +8700,29 @@
             },
             "rna-pathogen-20261009-source-devries2021-supp": {
               "archive_key": "be0ea61fcffe8ea580077467ca19ef1ac39e88bbc82d916bc65b58a6683214f6",
-              "candidates_sha256": "a2698b7e925d6d10c97bb239b1323c62376b9549822aa08d0a8b148897e0fafb",
+              "candidates_sha256": "fee3c303cc4b3412edb98c0b502c9550ab7242001282c33df98e07d7830a32ca",
               "grounding_changes_sha256": "cc5aada0fc8e6a05e6843d8d5614e93d0e8c309352fd3e90d1f616ad8e5c9dcc",
-              "ingest_output_sha256": "245030cbdc114ef256a6cd0069896a7fee49c76c027f903a714bcfc9a0813966",
+              "ingest_output_sha256": "f8950fb9865acbac10670dffc0a25417555524f57b7bd1b15a914ac34a1de543",
               "linked_batch_sha256": "6a17d02a3447cb9f104e418f8c5e733ba9d9fcd6e74be172c286c942854f7054",
-              "pipeline_output_sha256": "fd6ddbb43284c0bc0ca83aade61074499e70e58cd4560b1757bfb2780c7cb279",
+              "pipeline_output_sha256": "56594949f6937e23b662a64bf9b6b6419387bdadd4e86e031dd18596b66b3df2",
               "promote_batch_sha256": "92708c5c04b5e8ae000237e9a30784697d413deb5894585132c4c324a4fe422d",
-              "promote_output_sha256": "d12d6638272fbac6979f841c7ba1d6aefac5c5032323c5c3ea2491c2604edf7f",
+              "promote_output_sha256": "6c5d18bd73bceb8013b529be642554879d2d7f08804dc24784884654c821093e",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "573875e4579467170f3a300414e5c91629f5acd49e8303ade26d69f135d43537"
+              "tool_agnostic_sha256": "98498361c8c81e76315dbaa376c0100a9f0d31e65f293bb38ba79d6aba4ac01c"
             },
             "somatic-20261009-source-guille2025": {
               "archive_key": "2c6fc6f329f7ebea34889de5f0cc8dff2d0d90b9a8dc3192ddac0949281c9827",
-              "candidates_sha256": "6d8cc2075a008aab233cd5dbed4b970f32723feae605a3063a8e7caa9426f823",
+              "candidates_sha256": "06f06aca98388d46d0fbab9df797032b84c99d36f40c8adc31752ec18e22356b",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "18405d183e6b5dbc8bcde1c827905679046f149575c25a3840dd1fd3455e10fc",
+              "ingest_output_sha256": "732771b5de92c0f070f623705eadb9b6ce0354a929179fe9df2d9fd36bdb3966",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "de4c99d821d524bfe627b042e4d28eb2b57a4508771107cc716d8965890f7b89",
+              "pipeline_output_sha256": "4bf89456d0edad06f9d8643f3a2dd4721a94b040454547c40147da02ea93cda1",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "d12f2d1dcc298e3f3dce6d8a8f8e9b2ceb5971711588b899cd6d51abba441343",
+              "promote_output_sha256": "65ca33c9caacb5e13a573150b193e1a325022ff73df889ad210c041f8c5c8398",
               "split": "dev",
               "stratum": "jats_xml",
-              "tool_agnostic_sha256": "271624bc1449ecc629be51c5a649b52ca5e24b17428414b107fe823682e41a62"
+              "tool_agnostic_sha256": "46adc494c79e11c1274e8f8b21528b618f35b226d62665a2a2e81a8eaaf1ea89"
             },
             "somatic-hg008-20261011-source-hasan2026-zenodo": {
               "archive_key": "629921b1198f4a5290d191857d13f98e54a1d132d722caf0ac83805f7e24a40d",
@@ -8759,42 +8739,42 @@
             },
             "somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2": {
               "archive_key": "10a109d80f6f49446ea84bd9f7f6b31c20d634516c8666376ac8a8f51f3236d0",
-              "candidates_sha256": "9ce18af0e2ffa09776ab558c37b4cc81f5566ff743492a81d36f1ebb14a994dc",
+              "candidates_sha256": "60c62d94400c835de4b7cd15b65ea0c75ef6e8f184c4710061ee7a0da5b211c3",
               "grounding_changes_sha256": "59ba82d9399cd53f9e025a7a069bd36a8d9792e2eeb7468c4086dc689631ebba",
-              "ingest_output_sha256": "f39ace3e0d1538ce70ddc97002f64eb86df04687a13588f86fc22e454da302c7",
-              "linked_batch_sha256": "81cb4adb29c957a93f00920abfa59b9e91aee63e9b6534f68ee0ecc1beb3065a",
-              "pipeline_output_sha256": "adbbcd44c4b9c6ef137e317332102c179ee5866f66b693683fa62282afc86888",
-              "promote_batch_sha256": "b2dddbd535abaec626c0d7fb65d99adcf49907d1effad16195b044b9560993c4",
-              "promote_output_sha256": "4251e1110d0d01b0364a372fbf3af150961bd8769ed155560a171b009e0683c8",
+              "ingest_output_sha256": "2471ee93177d9edc85e7ca2560d36780e1783252ac24041f70af1e8de8ef8d36",
+              "linked_batch_sha256": "fca08eb2f5a55aaa10a4ec2fe111871ed29d5649e91c196207b44bf716c5d394",
+              "pipeline_output_sha256": "ec94481342144a4a037a533a824f5535b5b16af52f65d67956c8ae84c99b6182",
+              "promote_batch_sha256": "b658b7497832846071259d5ded08fba12686afd73b73303b810bc3886005e138",
+              "promote_output_sha256": "c4ed9ce6eeb3830e688904fc600d0a4e2259d94a5d9c4b2950798f796c3e86e7",
               "split": "dev",
               "stratum": "pdf_only",
-              "tool_agnostic_sha256": "93d937efa17f4278898bfcf3da19053e4a7e679099de5f4a3d3e0a334c800d79"
+              "tool_agnostic_sha256": "110fd255636594f501ea16f12fca10535bc713ad8e5107afc3165c841fabea3b"
             },
             "source-alphagenome-nature2026-tables": {
               "archive_key": "833cb78b6ae6fe39415cfff296ac00c48d800326139f13eb307531a1cc133154",
-              "candidates_sha256": "212b8255f4a3770220df78cac21891b641e10e68cd05c5ceeb611bfa55a8e823",
+              "candidates_sha256": "7f1f27b6476069a33fa4b12a5a9ab0920f85012f3260175c9e49f188362fbe42",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "80d570345b2dd787f69d5352c36b703c7a7e1a4312e6499a5127b41a327fabae",
+              "ingest_output_sha256": "b4e37f3e51a15027d2e47bcd294f792d35e3f0d87a1a4d5ab691c48189f75d4c",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "fa9d37700f98f18214ebc815868cc9423c81314e5006f8a3d7d04e7e38bf9611",
+              "pipeline_output_sha256": "b43ba0c06a5132ee858fa5de7472dc795c37d0d81ce08f8f7aed6832dadb4d93",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "4d73fadf07785f309b7c41a81b5505fe7a413cfc3cc8a9876a50ccb57f2eb506",
+              "promote_output_sha256": "455c4597c7f5138b144ff7a0dec65a797b4dd7d08f2d8eb2655dea6c2ab769a7",
               "split": "dev",
               "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "25a11962c703f5e0989f8e0940f8b396899cbf6618ae8f05ec169f378bb040d2"
+              "tool_agnostic_sha256": "c08f2f40e8b8e587b785c3532b714663572751911dc4201f6256b2247109255b"
             },
             "uc-clinical-20260930-source-oncovi": {
               "archive_key": "66c74161e3ee18359eeb7f1e8dbb41054ee88395f9e793f3aa5f97fa577ca0f3",
-              "candidates_sha256": "30b7a031b32e219aa477caf221c60b6211627daba4ecfddefe0aa0af0d053474",
+              "candidates_sha256": "1d329358be2803617597e840e94bb180f70c57e5e710a8888a2784e1bcb7d1e6",
               "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "41835651725ec27f23eb18897b77190ec2c089ee9ff419f44f85261b593dd601",
+              "ingest_output_sha256": "deff9189740cc56d4f34f574ca96dbd657f6f5ef4bcad7d156138a4c4c915215",
               "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "ad677a6b7e7dc398109c023e96fe0327224284ad7e203759945bb657fd087617",
+              "pipeline_output_sha256": "63d03bda78fcd02c312d1d9d58e1aa6e09a0214ece2811e179324083e6e63bf0",
               "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "678899b513d46679d6bbc9d71834e747f429138223f7cfc0709552a0fc66af4e",
+              "promote_output_sha256": "2792a55115b677f50e042d214f91333b9948efcf8f86f33028b63515cdff9203",
               "split": "dev",
               "stratum": "html",
-              "tool_agnostic_sha256": "6845880172b92e6061e41b5d4137e50b2c78d2967bda6ac65a03160c02cbc0c4"
+              "tool_agnostic_sha256": "b066d1b9717f4b42c4daa423fb59c663fde9ed63255b4a14b3e4333fd7f870ec"
             },
             "ucc-docking-cluspro-bm5-2020-source": {
               "archive_key": "f4cee12746e708783d2a96c91653a8e54349f01f6f6159afc9e12ef77c9174e4",
@@ -8820,7 +8800,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "9ea1754bbbb578207247b243fb955c131b750d62c63726f067e77ebe5cd6e1d9",
+      "scorecard_sha256": "6600255ae70be805dd07083397474a3962b05b0edc9d0b1b627b2843adb9c8b0",
       "set": "dev",
       "stages": [
         "1",
@@ -8837,6 +8817,10 @@
     "count_higher_promoted": {
       "direction": "higher",
       "tolerance": 10
+    },
+    "count_lower_exact": {
+      "direction": "lower",
+      "tolerance": 0
     },
     "count_lower_flags": {
       "direction": "lower",

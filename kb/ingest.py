@@ -791,13 +791,6 @@ def py_extract_source(
         root=root,
     )
     _record_layer_entries(root, extracted["layer_entries"])
-    for mrow in extracted.get("misaligned_rows") or []:
-        refusals.append({
-            "copy_kind": copy_kind,
-            "target": source_id,
-            "reason": f"misaligned_row:{mrow['reason']}",
-            "detail": f"table={mrow['table_index']} row={mrow['row']}",
-        })
 
     return extracted["candidates"], extracted["tables"], refusals
 
@@ -923,13 +916,6 @@ def ts_extract_source(
                 "target": source_id,
                 "reason": sk.get("reason", "skipped"),
                 "detail": f"normaliser={sk.get('normaliser')}",
-            })
-        for mrow in tally.get("misaligned_rows", []):
-            refusals.append({
-                "copy_kind": str(mrow.get("copy_kind") or copy_kind),
-                "target": source_id,
-                "reason": f"misaligned_row:{mrow['reason']}",
-                "detail": f"table={mrow['table_index']} row={mrow['row']}",
             })
         if obj_sha and not tally.get("layers") and not refusals:
             unsup_path = root / "data" / "omics" / "layers" / "unsupported.jsonl"
@@ -1663,6 +1649,7 @@ def ingest(
                     source_id=sid,
                     obj_sha=item["artifact_sha256"],
                     root=root,
+                    reader_table=True,
                 )
                 tool = f"{agent_pdf_tables.LAYER_NAME}:{derived['model']}"
                 for entry in extracted["layer_entries"]:
@@ -1670,15 +1657,7 @@ def ingest(
                 for cand in extracted["candidates"]:
                     cand["normaliser"] = agent_pdf_tables.LAYER_NAME
                 _record_layer_entries(root, extracted["layer_entries"])
-                ext_refusals = [
-                    {
-                        "copy_kind": agent_pdf_tables.LAYER_NAME,
-                        "target": sid,
-                        "reason": f"misaligned_row:{mrow['reason']}",
-                        "detail": f"table={mrow['table_index']} row={mrow['row']}",
-                    }
-                    for mrow in (extracted.get("misaligned_rows") or [])
-                ]
+                ext_refusals = []
                 cands, tables_count = extracted["candidates"], extracted["tables"]
             elif use_ts:
                 cands, tables_count, ext_refusals = ts_extract_source(

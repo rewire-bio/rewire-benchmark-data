@@ -28,7 +28,7 @@ else:
 
 TASK = "pdf-tables"
 PROMPT_VERSION = "1"
-CONFIRM_VERSION = "4"
+CONFIRM_VERSION = "5"
 LAYER_NAME = f"agent-pdf-tables@{PROMPT_VERSION}"
 DERIVED_DIR = Path("kb/agent/cache/pdf-tables-derived")
 # A derived file is committed, so its source must be public under a licence that allows reuse
@@ -262,7 +262,8 @@ def _match_row_to_line(row: list[str], line: dict[str, Any]) -> dict[int, tuple[
             if found < 0:
                 break
             end = found + len(cell_sq)
-            if _word_span_ok(line, found, end):
+            # A numeric cell is one printed word. Two neighbouring words never make one number.
+            if line["char_word"][found] == line["char_word"][end - 1] and _word_span_ok(line, found, end):
                 matched_idx = found
                 break
             scan = found + 1
@@ -860,21 +861,23 @@ def _squashed_variants(text: str) -> tuple[str, str]:
     return raw_sq, dehyph
 
 
-def _confirm_label_and_caption(
-    label: str,
-    caption: str,
-    page_text: str,
-    prev_page_text: str = "",
-    *,
-    is_continued: bool = False,
-) -> tuple[str, str]:
-    """Verify label and caption words against the page text layer, stripping unconfirmed suffixes."""
-    search_texts = [page_text] if page_text.strip() else []
-    if is_continued and prev_page_text.strip():
-        search_texts.append(prev_page_text)
-    if not search_texts:
+def _text_above_table(lines: list[dict[str, Any]], first_data_li: int) -> str:
+    """The text from the nearest table heading line above a table's first body row down to that row."""
+    for li in range(first_data_li - 1, -1, -1):
+        if _TABLE_START_RE.match(lines[li]["text"].strip()):
+            return "\n".join(ln["text"] for ln in lines[li:first_data_li])
+    return ""
+
+
+def _confirm_label_and_caption(label: str, caption: str, nearby_text: str) -> tuple[str, str]:
+    """Check label and caption against the text printed next to the table, dropping what is not there.
+
+    `nearby_text` is the text between the table's own heading line and its first body row, so a
+    label or caption printed for another table on the page does not confirm this one.
+    """
+    if not nearby_text.strip():
         return "", ""
-    variants = [_squashed_variants(t) for t in search_texts]
+    variants = [_squashed_variants(nearby_text)]
 
     clean_lbl = label.strip()
     confirmed_lbl = ""
@@ -883,14 +886,10 @@ def _confirm_label_and_caption(
         lbl_pat = re.compile(
             r"(?<![A-Za-z0-9])" + r"\s+".join(re.escape(p) for p in lbl_parts) + r"(?![A-Za-z0-9])"
         )
-        for src_text in search_texts:
-            dehyph_text = re.sub(r"-\s*\n\s*", "", src_text)
-            for candidate_hay in (src_text, dehyph_text):
-                norm_hay = _WS.sub(" ", candidate_hay.translate(_MINUS))
-                if lbl_pat.search(norm_hay):
-                    confirmed_lbl = clean_lbl
-                    break
-            if confirmed_lbl:
+        dehyph_text = re.sub(r"-\s*\n\s*", "", nearby_text)
+        for candidate_hay in (nearby_text, dehyph_text):
+            if lbl_pat.search(_WS.sub(" ", candidate_hay.translate(_MINUS))):
+                confirmed_lbl = clean_lbl
                 break
 
     clean_cap = " ".join(caption.strip().split())
@@ -907,7 +906,7 @@ def _confirm_label_and_caption(
                 break
         if best_k > 0 and (len(cap_words) == 1 or (best_k >= 2 and best_k * 2 >= len(cap_words))):
             kept = cap_words[:best_k]
-            while kept and kept[-1] in {"-", "–", "—", ":", "|", ",", ";"}:
+            while kept and kept[-1] in {"-", "\u2013", "\u2014", ":", "|", ",", ";"}:
                 kept.pop()
             if kept and (len(cap_words) == 1 or (len(kept) >= 2 and len(kept) * 2 >= len(cap_words))):
                 confirmed_cap = " ".join(kept)
@@ -920,29 +919,36 @@ def _is_section_row(row: list[str], width: int) -> bool:
     return width > 1 and len(row) == 1
 
 
-def _printed_section_lines(
+def _classify_row_band(
     lines: list[dict[str, Any]],
-    verified_data: list[dict[str, Any]],
+    matched: list[dict[str, Any]],
     header_rows: list[list[str]],
     first_num_x0: float,
     caption_text: str,
     label_text: str,
-) -> list[dict[str, Any]] | None:
-    """Find the section lines printed inside a table, from the page words only.
+) -> tuple[list[dict[str, Any]], dict[int, list[int]]] | None:
+    """Classify every printed line between a table's header and its last body row, or refuse.
 
-    A section line is a line with no digit, made of one run of adjacent words (so it is not a
-    row of cells), that sits directly above the first body row or between two body rows, and
-    whose text is neither a header cell nor part of a cell of the rows next to it (a wrapped
-    cell). Returns one entry per section line, placed before the body row it precedes, or None
-    when two such lines precede the same row and the table cannot be read.
+    Each line that is not a matched body row must be one of: a printed row the model did not
+    return (it has a number in the data columns), the wrapped tail of the label of the row above
+    (it lies in the label columns and that row's label cells contain it), or a section line.
+    A section line has no digit, is one run of adjacent words, reaches past the label columns,
+    stays inside the table's width, sits within 2.5 row pitches of the row below, and is neither
+    a header line, caption text, nor part of a cell of the rows beside it. Any other line means
+    the table was not read in full, and None is returned so the caller refuses it. Two section
+    lines above one row are refused as well. Returns the section lines, each placed before the
+    body row it precedes, and the wrapped label lines of each matched row.
     """
-    data = sorted(verified_data, key=lambda m: m["line_idx"])
-    data_lis = [m["line_idx"] for m in data]
+    data = sorted(range(len(matched)), key=lambda k: matched[k]["line_idx"])
+    data_lis = [matched[k]["line_idx"] for k in data]
     pitches = sorted(
         lines[b]["y"] - lines[a]["y"] for a, b in zip(data_lis, data_lis[1:]) if lines[b]["y"] > lines[a]["y"]
     )
     # With one body row there is no row pitch to measure, so the line height stands in for it.
     pitch = pitches[len(pitches) // 2] if pitches else max(lines[data_lis[0]]["y1"] - lines[data_lis[0]]["y0"], 1.0) * 1.5
+    row_words = [w for li in data_lis for w in lines[li]["words"]]
+    table_x0 = min(w["x0"] for w in row_words)
+    table_x1 = max(bx[1] for k in data for bx in matched[k]["boxes"].values())
     header_sq = {_squash(c) for hr in header_rows for c in hr if c.strip()}
     header_tokens = {w for hr in header_rows for c in hr for w in re.findall(r"[A-Za-z]{2,}", c.lower())}
 
@@ -960,45 +966,64 @@ def _printed_section_lines(
         max_gap = max(heights[len(heights) // 2], 1.0)
         return all(b["x0"] - a["x1"] <= max_gap for a, b in zip(ws, ws[1:]))
 
-    def in_cells(line: dict[str, Any], rows: list[list[str]]) -> bool:
-        return any(line["squash"] in _squash(c) for row in rows for c in row if c.strip())
+    def in_cells(line: dict[str, Any], cells: list[str]) -> bool:
+        return any(line["squash"] in _squash(c) for c in cells if c.strip())
 
-    def qualifies(line: dict[str, Any], next_y: float, neighbours: list[list[str]]) -> bool:
+    def label_cells(m: dict[str, Any]) -> list[str]:
+        return m["row"][: min(m["boxes"])]
+
+    def is_section(line: dict[str, Any], next_y: float, neighbours: list[dict[str, Any]]) -> bool:
+        x0 = min(w["x0"] for w in line["words"])
+        x1 = max(w["x1"] for w in line["words"])
         return (
-            bool(line["squash"])
-            and not _DIGIT.search(line["text"])
+            not _DIGIT.search(line["text"])
             and 0 < next_y - line["y"] <= 2.5 * pitch
             and one_run(line)
+            and x1 > first_num_x0
+            and x0 >= table_x0 - 2.0
+            and x1 <= table_x1 + 2.0
             and not is_header_line(line)
             and not _line_is_caption_or_prose(line, caption_text, label_text, header_tokens)
-            and not in_cells(line, neighbours)
+            and not in_cells(line, [c for m in neighbours for c in m["row"]])
         )
 
-    found: list[dict[str, Any]] = []
-    for pos, m in enumerate(data):
+    sections: list[dict[str, Any]] = []
+    wraps: dict[int, list[int]] = {k: [] for k in range(len(matched))}
+    for pos, k in enumerate(data):
+        m = matched[k]
         li = m["line_idx"]
-        if pos == 0:
+        prev = matched[data[pos - 1]] if pos > 0 else None
+        if prev is None:
             gap: list[int] = []
             for lj in range(li - 1, -1, -1):
                 line = lines[lj]
                 if is_data_like(line) or is_header_line(line) or _TABLE_START_RE.match(line["text"].strip()):
                     break
                 gap.append(lj)
-            neighbours = [m["row"]]
+            gap.reverse()
         else:
-            prev = data[pos - 1]
             gap = list(range(prev["line_idx"] + 1, li))
-            neighbours = [prev["row"], m["row"]]
-        hits = [lj for lj in gap if qualifies(lines[lj], lines[li]["y"], neighbours)]
+        hits: list[int] = []
+        for lj in gap:
+            line = lines[lj]
+            if not line["squash"] or is_data_like(line):
+                continue
+            in_label_columns = all(w["x1"] < first_num_x0 for w in line["words"])
+            if prev is not None and in_label_columns and in_cells(line, label_cells(prev)):
+                wraps[data[pos - 1]].append(lj)
+            elif is_section(line, lines[li]["y"], [x for x in (prev, m) if x is not None]):
+                hits.append(lj)
+            else:
+                return None
         if len(hits) > 1:
             return None
         if hits:
-            found.append({
+            sections.append({
                 "raw_idx": m["raw_idx"],
                 "line_idx": hits[0],
                 "row": [" ".join(w["text"] for w in lines[hits[0]]["words"])],
             })
-    return found
+    return sections, wraps
 
 
 def _filter_col_x_outliers(
@@ -1083,11 +1108,9 @@ def confirm_table(
     page_words: list[dict[str, Any]] | None = None,
     *,
     prior_bands: dict[tuple[str, str], list[dict[str, Any]]] | None = None,
-    prev_page_text: str = "",
 ) -> dict[str, Any]:
     raw_lbl = str(table.get("label") or "")
     raw_cap = str(table.get("caption") or "")
-    is_cont = bool(table.get("continued"))
 
     if not page_words:
         lines = _synthetic_word_lines(page_text)
@@ -1095,7 +1118,7 @@ def confirm_table(
         width = max((len(r) for r in table["rows"]), default=0)
         kept = [r for r in table["rows"] if len(r) == width and row_confirmed(r, lines) and words_confirmed(r[0], words)]
         headers = [h for h in table["header_rows"] if len(h) == width and all(words_confirmed(c, words) for c in h)]
-        conf_lbl, conf_cap = _confirm_label_and_caption(raw_lbl, raw_cap, page_text, prev_page_text, is_continued=is_cont)
+        conf_lbl, conf_cap = _confirm_label_and_caption(raw_lbl, raw_cap, page_text)
         return {
             **table,
             "label": conf_lbl,
@@ -1109,10 +1132,7 @@ def confirm_table(
 
     width = max((len(r) for r in table["rows"]), default=0)
     lines = _group_word_lines(page_words)
-    verify_text = page_text if page_text.strip() else " ".join(ln["text"] for ln in lines)
-    conf_lbl, conf_cap = _confirm_label_and_caption(
-        raw_lbl, raw_cap, verify_text, prev_page_text, is_continued=is_cont
-    )
+    conf_lbl, conf_cap = "", ""
 
     # Match each row sequentially to one line by its digit-bearing cells.
     matched: list[dict[str, Any]] = []
@@ -1147,62 +1167,36 @@ def confirm_table(
             "headers_dropped": len(table["header_rows"]),
         }
 
-    # Build wrap-aware vertical bands bounded by the next printed numeric row or table start.
+    conf_lbl, conf_cap = _confirm_label_and_caption(
+        raw_lbl, raw_cap, _text_above_table(lines, min(m["line_idx"] for m in matched))
+    )
+    refused = {
+        **table,
+        "label": conf_lbl,
+        "caption": conf_cap,
+        "rows": [],
+        "header_rows": [],
+        "rows_returned": len(table["rows"]),
+        "rows_confirmed": 0,
+        "headers_dropped": len(table["header_rows"]),
+    }
+    header_rows_padded = [list(h) + [""] * max(0, width - len(h)) for h in table["header_rows"]]
     all_num_x0 = [bx[0] for m in matched for bx in m["boxes"].values()]
     first_num_x0 = min(all_num_x0) if all_num_x0 else float("inf")
-    order_by_line = sorted(range(len(matched)), key=lambda idx: matched[idx]["line_idx"])
-    for pos_i, k in enumerate(order_by_line):
-        li = matched[k]["line_idx"]
-        y_min = lines[li]["y"] - 2.0
-        y_cap = lines[li]["y"] + 25.0
-        if pos_i + 1 < len(order_by_line):
-            nxt_li = matched[order_by_line[pos_i + 1]]["line_idx"]
-            y_cap = min(y_cap, lines[nxt_li]["y"] - 2.0)
-        for lj in range(li + 1, len(lines)):
-            if lines[lj]["y"] - 2.0 >= y_cap:
-                break
-            ln_txt = lines[lj]["text"].strip()
-            has_num_in_data = any(
-                _DIGIT.search(w["text"]) and w["x0"] >= first_num_x0 - 2.0
-                for w in lines[lj]["words"]
-            )
-            if _TABLE_START_RE.match(ln_txt) or has_num_in_data:
-                y_cap = min(y_cap, lines[lj]["y"] - 2.0)
-                break
-        matched[k]["band"] = [w for line in lines if y_min <= line["y"] < y_cap for w in line["words"]]
-
-    # Verify col 0 row labels in their row band left of numeric columns, relocating off-by-one labels when clear.
-    stub_bands = [[w for w in m["band"] if w["x0"] < first_num_x0 - 1.0] for m in matched]
-    drop_indices: set[int] = set()
-    claimed_targets: set[int] = set()
-    last_confirmed_lbl: str | None = None
+    classified = _classify_row_band(lines, matched, header_rows_padded, first_num_x0, conf_cap or raw_cap, conf_lbl or raw_lbl)
+    if classified is None:
+        return refused
+    section_lines, wraps = classified
     for k, m in enumerate(matched):
-        lbl = m["row"][0].strip()
-        if not lbl:
-            continue
-        if _band_confirms_cell(lbl, stub_bands[k]):
-            last_confirmed_lbl = lbl
-            continue
-        # If col 0 on this PDF line is blank and the model repeated the immediately preceding confirmed block label, keep continuation.
-        if not stub_bands[k] and last_confirmed_lbl is not None and lbl == last_confirmed_lbl:
-            continue
-        relocated: int | None = None
-        best_dist = float("inf")
-        for cand_j, m_cand in enumerate(matched):
-            if cand_j == k or cand_j in claimed_targets:
-                continue
-            if m_cand["row"][0].strip():
-                continue
-            if _band_confirms_cell(lbl, stub_bands[cand_j]):
-                dist = abs(cand_j - k)
-                if dist < best_dist:
-                    best_dist = dist
-                    relocated = cand_j
-        if relocated is not None:
-            matched[relocated]["row"][0] = m["row"][0]
-            m["row"][0] = ""
-            claimed_targets.add(relocated)
-        else:
+        m["band"] = [w for lj in (m["line_idx"], *wraps[k]) for w in lines[lj]["words"]]
+
+    # The label cells of a row and the words printed in its label columns must be the same text:
+    # a shortened label, an added one, or a label on a row that prints none drops the row.
+    drop_indices: set[int] = set()
+    for k, m in enumerate(matched):
+        printed = [w["squash"] for w in m["band"] if w["x1"] < first_num_x0 and w["squash"]]
+        wanted = _squash("".join(m["row"][: min(m["boxes"])]))
+        if len(wanted) != sum(len(p) for p in printed) or any(p not in wanted for p in printed):
             drop_indices.add(k)
 
     kept_data = [m for k, m in enumerate(matched) if k not in drop_indices]
@@ -1220,27 +1214,14 @@ def confirm_table(
             "headers_dropped": len(table["header_rows"]),
         }
 
-    header_rows_padded = [list(h) + [""] * max(0, width - len(h)) for h in table["header_rows"]]
-    section_lines = _printed_section_lines(
-        lines, verified_data, header_rows_padded, first_num_x0, conf_cap or raw_cap, conf_lbl or raw_lbl
-    )
-    if section_lines is None:
-        return {
-            **table,
-            "label": conf_lbl,
-            "caption": conf_cap,
-            "rows": [],
-            "header_rows": [],
-            "rows_returned": len(table["rows"]),
-            "rows_confirmed": 0,
-            "headers_dropped": len(table["header_rows"]),
-        }
-    section_lis = {sl["line_idx"] for sl in section_lines}
-    # A section line sorts just before the body row it precedes.
-    verified_items = sorted(
-        [*verified_data, *section_lines],
-        key=lambda m: (m["raw_idx"], 0 if "boxes" not in m else 1),
-    )
+    # Rows and section lines in printed order. A section line with no kept row under it is dropped.
+    in_print_order = sorted([*verified_data, *section_lines], key=lambda m: m["line_idx"])
+    verified_items = [
+        m
+        for i, m in enumerate(in_print_order)
+        if "boxes" in m or (i + 1 < len(in_print_order) and "boxes" in in_print_order[i + 1])
+    ]
+    section_lis = {m["line_idx"] for m in verified_items if "boxes" not in m}
 
     # Build column data x-bounds strictly from verified inlier rows.
     col_boxes: dict[int, list[tuple[float, float]]] = {c: [] for c in range(width)}
@@ -1403,7 +1384,6 @@ def reconfirm_derived(pdf_bytes: bytes, derived_doc: dict[str, Any]) -> dict[str
                 texts[p_idx],
                 words_per_page[p_idx],
                 prior_bands=pb,
-                prev_page_text=texts[p_idx - 1] if p_idx > 0 else "",
             )
             if checked["rows"]:
                 kept_slices.append({**checked, "page": p_idx + 1})
@@ -1421,6 +1401,7 @@ def reconfirm_derived(pdf_bytes: bytes, derived_doc: dict[str, Any]) -> dict[str
         "pdftotext_version": _pdftotext_version(),
         "stats": new_stats,
         "jats": to_jats(merged),
+        "content_sha256": _content_sha256(to_jats(merged)),
     }
 
 
@@ -1463,7 +1444,14 @@ def merge_continued(tables: list[dict[str, Any]]) -> list[dict[str, Any]]:
         prev = merged[-1] if merged else None
         same = prev is not None and prev["rows"] and t["rows"] and _table_width(prev) == _table_width(t)
         same_label = bool(same and t["label"] and t["label"] == prev["label"])
-        if same and (t["continued"] or same_label) and t["page"] == prev["last_page"] + 1:
+        # A table continues on the next page only when that page prints the same header again,
+        # under the same label or none. The model saying so is not enough.
+        if (
+            same
+            and t["page"] == prev["last_page"] + 1
+            and t["header_rows"] == prev["header_rows"]
+            and (same_label or not t["label"])
+        ):
             prev["rows"] = prev["rows"] + t["rows"]
             prev["last_page"] = t["page"]
             continue
@@ -1492,9 +1480,17 @@ def derived_path(pdf_sha: str, model: str, root: Path = client.REPO_ROOT) -> Pat
     return root / DERIVED_DIR / f"{pdf_sha}.v{PROMPT_VERSION}.{model}.json"
 
 
+def _content_sha256(jats: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(jats.encode("utf-8")).hexdigest()
+
+
 def _is_valid_derived_doc(doc: Any, pdf_sha: str) -> bool:
     return (
         isinstance(doc, dict)
+        and isinstance(doc.get("jats"), str)
+        and doc.get("content_sha256") == _content_sha256(doc["jats"])
         and doc.get("pdf_sha256") == pdf_sha
         and str(doc.get("prompt_version") or "") == PROMPT_VERSION
         and str(doc.get("confirm_version") or "") == CONFIRM_VERSION
@@ -1564,10 +1560,14 @@ def build_derived(
         stats["pages_sent"] += 1
         stats["estimated_usd"] += float((entry.get("usage") or {}).get("estimated_usd") or 0.0)
         p_words = words_per_page[number - 1] if number - 1 < len(words_per_page) else None
-        prev_txt = pages[number - 2] if number >= 2 else ""
         prior_bands: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for table in entry["output"]["tables"]:
-            checked = confirm_table(table, text, p_words, prior_bands=prior_bands, prev_page_text=prev_txt)
+            if pdf_bytes and not p_words:
+                # No word boxes for the page: positions cannot be checked, so its tables are not read.
+                stats["tables_returned"] += 1
+                stats["rows_returned"] += len(table["rows"])
+                continue
+            checked = confirm_table(table, text, p_words, prior_bands=prior_bands)
             stats["tables_returned"] += 1
             stats["rows_returned"] += checked["rows_returned"]
             stats["rows_confirmed"] += checked["rows_confirmed"]
@@ -1583,6 +1583,7 @@ def build_derived(
         "pdftotext_version": _pdftotext_version() if pdf_bytes else "",
         "stats": {**stats, "tables_kept": len(tables)},
         "jats": to_jats(tables),
+        "content_sha256": _content_sha256(to_jats(tables)),
     }
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(doc, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")

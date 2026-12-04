@@ -51,7 +51,6 @@ export function extractSource(sourceId: string, decider: Decider, root = "."): S
   const candidates: Candidate[] = [];
   const layers: Tally["layers"] = [];
   const skipped: Tally["skipped"] = [];
-  const misalignedRows: NonNullable<Tally["misaligned_rows"]> = [];
   const grids = gridsForSource(sourceId, root);
 
   for (const record of layersForSource(sourceId, root)) {
@@ -72,12 +71,6 @@ export function extractSource(sourceId: string, decider: Decider, root = "."): S
       });
       candidates.push(...read.candidates);
       layers.push(read.tally);
-      for (const mrow of read.misaligned_rows) {
-        misalignedRows.push({
-          ...mrow,
-          copy_kind: record.normaliser === "europepmc-fulltext-xml@1" ? "jats_xml" : "html",
-        });
-      }
       continue;
     }
     if (record.normaliser === SHEET) {
@@ -114,7 +107,6 @@ export function extractSource(sourceId: string, decider: Decider, root = "."): S
       source_id: sourceId,
       layers,
       skipped,
-      misaligned_rows: misalignedRows,
       candidates: candidates.length,
       complete,
       needs_completion: candidates.length - complete,

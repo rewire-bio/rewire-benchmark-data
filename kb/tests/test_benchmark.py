@@ -298,6 +298,17 @@ class TestStageScoringAndFaults(unittest.TestCase):
         self.assertFalse(v_abs["passed"])
         self.assertEqual(v_abs["regressions"][0]["key"], "stage4.decide_configuration.pre554_configurations.abstention_rate")
 
+        # One promoted result sharing a locator with another, where the baseline has none, fails (tol=0)
+        with_loc = json.loads(json.dumps(base_sc))
+        with_loc["metrics"].setdefault("stage3", {})["promoted_sharing_locator"] = 0
+        baseline_loc = bench_check.build_baseline_document(with_loc)
+        self.assertTrue(bench_check.compare_against_baseline(with_loc, baseline_loc)["passed"])
+        risen = json.loads(json.dumps(with_loc))
+        risen["metrics"]["stage3"]["promoted_sharing_locator"] = 2
+        v_loc = bench_check.compare_against_baseline(risen, baseline_loc)
+        self.assertFalse(v_loc["passed"])
+        self.assertIn("stage3.promoted_sharing_locator", [r["key"] for r in v_loc["regressions"]])
+
     def test_run_benchmark_smoke_on_mock_repo(self) -> None:
         import gzip
         import run as bench_run
@@ -2268,246 +2279,6 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("| dev-p1 | dev |", md)
         self.assertNotIn("| test-p | test |", md)
 
-    def test_row_label_parts_ordered_subset_and_table_group_key(self) -> None:
-        gold = [
-            {
-                "id": "g-vs",
-                "attributes": {
-                    "source_locator": "Table 1, row 'A vs B', column 'F1'",
-                    "printed_value": "81.1",
-                    "numeric_value": "81.1",
-                },
-            },
-            {
-                "id": "g-br",
-                "attributes": {
-                    "source_locator": "Table 2, row 3 (AWS, DeepVariant), column 'Time'",
-                    "printed_value": "12.4",
-                    "numeric_value": "12.4",
-                },
-            },
-            {
-                "id": "g-br-rev",
-                "attributes": {
-                    "source_locator": "Table 2, row 4 (DeepVariant, AWS), column 'Time'",
-                    "printed_value": "99.9",
-                    "numeric_value": "99.9",
-                },
-            },
-            {
-                "id": "g-blk-slash",
-                "attributes": {
-                    "source_locator": "Table 3, block 'HuRI', row 'Node2Vec / Tuned', column 'Hits'",
-                    "printed_value": "0.412",
-                    "numeric_value": "0.412",
-                },
-            },
-            {
-                "id": "g-ambig-row",
-                "attributes": {
-                    "source_locator": "Table 3, row 'Tuned', column 'Hits'",
-                    "printed_value": "0.515",
-                    "numeric_value": "0.515",
-                },
-            },
-            {
-                "id": "g-dup-fallback",
-                "attributes": {
-                    "source_locator": "Table 4, row 'Alpha vs Beta', column 'Score'",
-                    "printed_value": "0.909",
-                    "numeric_value": "0.909",
-                },
-            },
-        ]
-        cands = [
-            {
-                "source_locator": "Table 1, row 'A | B', column 'F1'",
-                "layer_sha256": "l" * 64,
-                "anchor": {"kind": "table", "index": 0, "label": "Table 1"},
-                "position": {"row": 1, "column": 2, "basis": "grid"},
-                "row_label": "A",
-                "row_label_parts": ["A", "B"],
-                "row_label_unresolved": None,
-                "column_header": ["F1"],
-                "printed_value": "81.1",
-                "numeric_value": "81.1",
-            },
-            {
-                "source_locator": "Table 2, row 'AWS | Germline | C6i | DeepVariant', column 'Time'",
-                "layer_sha256": "l" * 64,
-                "anchor": {"kind": "table", "index": 1, "label": "Table 2"},
-                "position": {"row": 1, "column": 4, "basis": "grid"},
-                "row_label": "AWS",
-                "row_label_parts": ["AWS", "Germline", "C6i", "DeepVariant"],
-                "row_label_unresolved": None,
-                "column_header": ["Time"],
-                "printed_value": "12.4",
-                "numeric_value": "12.4",
-            },
-            {
-                "source_locator": "Table 2, row 'AWS | Somatic | GPU | DeepVariant', column 'Time'",
-                "layer_sha256": "l" * 64,
-                "anchor": {"kind": "table", "index": 1, "label": "Table 2"},
-                "position": {"row": 2, "column": 4, "basis": "grid"},
-                "row_label": "",
-                "row_label_parts": ["GCP", "Germline", "GPU", "DeepVariant"],
-                "row_label_unresolved": None,
-                "column_header": ["Time"],
-                "printed_value": "99.9",
-                "numeric_value": "99.9",
-            },
-            {
-                "source_locator": "Table 3, row 'HuRI | Graph | Node2Vec | Tuned', column 'Hits'",
-                "layer_sha256": "l" * 64,
-                "anchor": {"kind": "table", "index": 2, "label": "Table 3"},
-                "position": {"row": 1, "column": 4, "basis": "grid"},
-                "row_label": "HuRI",
-                "row_label_parts": ["HuRI", "Graph", "Node2Vec", "Tuned"],
-                "row_label_unresolved": None,
-                "column_header": ["Hits"],
-                "printed_value": "0.412",
-                "numeric_value": "0.412",
-            },
-            {
-                "source_locator": "Table 3, row 'HuRI | Graph | GS | Tuned', column 'Hits'",
-                "layer_sha256": "l" * 64,
-                "anchor": {"kind": "table", "index": 2, "label": "Table 3"},
-                "position": {"row": 2, "column": 4, "basis": "grid"},
-                "row_label": "",
-                "row_label_parts": ["HuRI", "Graph", "GS", "Tuned"],
-                "row_label_unresolved": None,
-                "column_header": ["Hits"],
-                "printed_value": "0.515",
-                "numeric_value": "0.515",
-            },
-            {
-                "source_locator": "Table 4, row 'Alpha | Beta', column 'Score'",
-                "layer_sha256": "l" * 64,
-                "anchor": {"kind": "table", "index": 3, "label": "Table 4"},
-                "position": {"row": 1, "column": 2, "basis": "grid"},
-                "row_label": "Alpha",
-                "row_label_parts": ["Alpha", "Beta"],
-                "row_label_unresolved": "duplicate_row_label",
-                "column_header": ["Score"],
-                "printed_value": "0.909",
-                "numeric_value": "0.909",
-            },
-        ]
-        # Second physical table with index=4 sharing identical label list ["A", "B"] must not collide with index=0.
-        same_parts_other_table = {
-            "source_locator": "Table 5, row 'A | B', column 'F1'",
-            "layer_sha256": "l" * 64,
-            "anchor": {"kind": "table", "index": 4, "label": "Table 5"},
-            "position": {"row": 1, "column": 2, "basis": "grid"},
-            "row_label": "A",
-            "row_label_parts": ["A", "B"],
-            "row_label_unresolved": None,
-            "column_header": ["F1"],
-            "printed_value": "70.0",
-            "numeric_value": "70.0",
-        }
-        all_cands = [*cands, same_parts_other_table]
-        # A store label naming fewer parts than the row needs the full row inventory of each table.
-        rows_by_table: dict[tuple[int, str], list[list[str]]] = {}
-        for c in all_cands:
-            rows = rows_by_table.setdefault((c["anchor"]["index"], c["anchor"]["label"]), [])
-            if c["row_label_parts"] not in rows:
-                rows.append(c["row_label_parts"])
-        table_grids = [
-            {"index": idx, "tabs": [label.split()[-1].lower()], "sheets": [], "rows": rows}
-            for (idx, label), rows in rows_by_table.items()
-        ]
-        res = bench_stages._pair_paper_cells(gold, all_cands, table_grids=table_grids)
-        basis_by_gid = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
-        self.assertEqual(basis_by_gid.get("g-vs"), "position_matched")
-        self.assertEqual(basis_by_gid.get("g-br"), "position_matched")
-        no_inventory = bench_stages._pair_paper_cells(gold, all_cands)
-        self.assertNotIn("g-br", {s["id"] for s, _c, _k, _b in no_inventory["matches"]})
-        self.assertEqual(basis_by_gid.get("g-blk-slash"), "position_matched")
-        self.assertNotIn("g-br-rev", basis_by_gid)
-        self.assertNotIn("g-ambig-row", basis_by_gid)
-        # Unresolved/duplicate row label returns unknown, letting unique_value fallback succeed.
-        self.assertEqual(basis_by_gid.get("g-dup-fallback"), "unique_value")
-        self.assertEqual(res["position_matched"], 3)
-        self.assertEqual(res["unique_value_matched"], 1)
-        self.assertEqual(res["value_found_row_lost"], 2)
-        self.assertEqual(bench_stages._cand_table_group_key(cands[0])[:2], ("l" * 64, 0))
-        self.assertEqual(bench_stages._cand_table_group_key(same_parts_other_table)[:2], ("l" * 64, 4))
-
-    def test_pairing_partial_row_label_needs_the_printed_row_inventory(self) -> None:
-        def gold(row: str) -> dict:
-            return {
-                "id": "g",
-                "attributes": {
-                    "source_locator": f"Table 2, row {row}, column 'Time'",
-                    "printed_value": "99.9",
-                    "numeric_value": "99.9",
-                },
-            }
-
-        somatic = {
-            "source_locator": "Table 2, row 'AWS | Somatic | GPU | DeepVariant', column 'Time'",
-            "layer_sha256": "l" * 64,
-            "anchor": {"kind": "table", "index": 0, "label": "Table 2"},
-            "position": {"row": 2, "column": 4, "basis": "grid"},
-            "row_label": "AWS",
-            "row_label_parts": ["AWS", "Somatic", "GPU", "DeepVariant"],
-            "row_label_unresolved": None,
-            "column_header": ["Time"],
-            "printed_value": "99.9",
-            "numeric_value": "99.9",
-        }
-        # The paper's AWS, Germline, C6i, DeepVariant row produced no candidate. With no row
-        # inventory the Somatic row is the only row seen, which does not make it the row named.
-        for row in ("3 (AWS, DeepVariant)", "'DeepVariant'"):
-            res = bench_stages._pair_paper_cells([gold(row)], [somatic])
-            self.assertEqual(res["matches"], [], row)
-            self.assertEqual(res["value_found_row_lost"], 1, row)
-        # With the inventory, the Germline row counts and the label is ambiguous.
-        both_rows = [{
-            "index": 0,
-            "tabs": ["2"],
-            "sheets": [],
-            "rows": [["AWS", "Germline", "C6i", "DeepVariant"], ["AWS", "Somatic", "GPU", "DeepVariant"]],
-        }]
-        res = bench_stages._pair_paper_cells([gold("3 (AWS, DeepVariant)")], [somatic], table_grids=both_rows)
-        self.assertEqual(res["matches"], [])
-        only_row = [{**both_rows[0], "rows": [["AWS", "Somatic", "GPU", "DeepVariant"]]}]
-        res = bench_stages._pair_paper_cells([gold("3 (AWS, DeepVariant)")], [somatic], table_grids=only_row)
-        self.assertEqual([m[3] for m in res["matches"]], ["position_matched"])
-        self.assertEqual(res["position_matched_partial_label"], 1)
-        # A grid read from a PDF lists only the rows the reader returned, so it is no inventory.
-        from_pdf = [{**only_row[0], "complete": False}]
-        res = bench_stages._pair_paper_cells([gold("3 (AWS, DeepVariant)")], [somatic], table_grids=from_pdf)
-        self.assertEqual(res["matches"], [])
-        self.assertEqual(res["value_found_row_lost"], 1)
-        # The same grid still supports a label that names the whole row.
-        res = bench_stages._pair_paper_cells(
-            [gold("'AWS | Somatic | GPU | DeepVariant'")], [somatic], table_grids=from_pdf
-        )
-        self.assertEqual([m[3] for m in res["matches"]], ["position_matched"])
-        self.assertEqual(res["position_matched_partial_label"], 0)
-
-    def test_grid_row_inventory_lists_refused_rows_with_labels_filled_down(self) -> None:
-        html = (
-            "<html><body><table><thead><tr><th>Platform</th><th>Caller</th><th>Time</th><th>Cost</th></tr></thead>"
-            "<tbody>"
-            "<tr><td>AWS</td><td>GATK</td><td>10.5</td><td>1.5</td></tr>"
-            "<tr><td></td><td>DeepVariant</td><td>12.5</td></tr>"
-            "<tr><td>GCP</td><td>GATK</td><td>11.5</td><td>2.5</td></tr>"
-            "<tr><td></td><td>DeepVariant</td><td>13.5</td><td>3.5</td></tr>"
-            "</tbody></table></body></html>"
-        )
-        kb_extract = bench_stages.kb_extract
-        doc, _ = kb_extract.grid_of(html, "html", "0" * 64)
-        rows = kb_extract.grid_row_label_tuples(doc["tables"][0])
-        # Row 2 is short and refused. It is listed as printed and with AWS filled down, so the
-        # label (AWS, DeepVariant) cannot be read as naming some other row alone.
-        self.assertEqual(
-            rows,
-            [("AWS", "GATK"), ("DeepVariant",), ("AWS", "DeepVariant"), ("GCP", "GATK"), ("GCP", "DeepVariant")],
-        )
-
     def test_pairing_leaf_suffix_column_counts_headings_across_same_label_tables(self) -> None:
         def cand(index: int, header: list[str], value: str) -> dict:
             return {
@@ -2537,98 +2308,6 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual(res["matches"], [])
         self.assertEqual(res["same_row_value_col_differs"], 1)
 
-    def test_pairing_store_section_is_a_required_part_of_the_row(self) -> None:
-        def gold(gid: str, where: str, value: str) -> dict:
-            return {
-                "id": gid,
-                "attributes": {
-                    "source_locator": f"Additional file 2 Table S2, {where}row 'T1 vs N1', column 'ToolA'",
-                    "printed_value": value,
-                    "numeric_value": value,
-                },
-            }
-
-        def cand(row: int, value: str, section: str | None) -> dict:
-            return {
-                **({"row_section": section} if section else {}),
-                "source_id": "src-a",
-                "source_locator": "Table S2, row 'T1 | N1', column 'ToolA'",
-                "layer_sha256": "l" * 64,
-                "anchor": {"kind": "table", "index": 0, "label": "Table S2"},
-                "position": {"row": row, "column": 2, "basis": "grid"},
-                "row_label": "T1",
-                "row_label_parts": ["T1", "N1"],
-                "row_label_unresolved": None,
-                "column_header": ["ToolA"],
-                "printed_value": value,
-                "numeric_value": value,
-            }
-
-        def grid(row_sections: dict[str, str]) -> list[dict]:
-            rows = [[*([row_sections[r]] if r in row_sections else []), "T1", "N1"] for r in ("2", "4")]
-            return [{
-                "source_id": "src-a", "kind": "table", "index": 0, "tabs": ["2", "s2"], "sheets": [],
-                "rows": rows, "row_sections": row_sections, "complete": False,
-            }]
-
-        snv, indel = cand(2, "91.5", "SNVs"), cand(4, "70.5", "INDELs")
-        sectioned = grid({"2": "SNVs", "4": "INDELs"})
-        pair = bench_stages._pair_paper_cells
-
-        # Each store result pairs with the row under the section it names, by position.
-        res = pair([gold("g-snv", "SNVs section, ", "91.5"), gold("g-indel", "INDELs section, ", "70.5")], [snv, indel], table_grids=sectioned)
-        self.assertEqual(
-            sorted((s["id"], c["position"]["row"], basis) for s, c, _k, basis in res["matches"]),
-            [("g-indel", 4, "position_matched"), ("g-snv", 2, "position_matched")],
-        )
-        self.assertEqual(res["position_matched_partial_label"], 0)
-        # The quoted locator form names a section the same way.
-        res = pair([gold("g-q", "section 'INDELs', ", "70.5")], [snv, indel], table_grids=sectioned)
-        self.assertEqual([(s["id"], c["position"]["row"]) for s, c, _k, _b in res["matches"]], [("g-q", 4)])
-
-        # Equal value, row and column under the other section is not the store's cell.
-        res = pair([gold("g-wrong", "INDELs section, ", "91.5")], [snv, indel], table_grids=sectioned)
-        self.assertEqual(res["matches"], [])
-        # A candidate with no section does not satisfy a store locator that names one, by position
-        # or by unique value, although without the section requirement it would pair on value.
-        lone = cand(2, "91.5", None)
-        one_row = [{**grid({})[0], "rows": [["T1", "N1"]]}]
-        res = pair([gold("g-none", "SNVs section, ", "91.5")], [lone], table_grids=one_row)
-        self.assertEqual(res["matches"], [])
-        res = pair([gold("g-none", "", "91.5")], [lone], table_grids=one_row)
-        self.assertEqual([m[3] for m in res["matches"]], ["position_matched"])
-
-        # A store locator with no section, against rows that differ only by section: the label
-        # names two rows, so there is no position match.
-        res = pair([gold("g-plain", "", "91.5")], [snv, indel], table_grids=sectioned)
-        self.assertEqual([m[3] for m in res["matches"] if m[3] == "position_matched"], [])
-
-    def test_pairing_is_unchanged_for_tables_without_sections(self) -> None:
-        gold = [{
-            "id": "g1",
-            "attributes": {"source_locator": "Table 1, row 'Alpha', column 'AUROC'", "printed_value": "0.88", "numeric_value": "0.88"},
-        }]
-        cand = {
-            "source_id": "src-a",
-            "source_locator": "Table 1, row 'Alpha', column 'AUROC'",
-            "layer_sha256": "l" * 64,
-            "anchor": {"kind": "table", "index": 0, "label": "Table 1"},
-            "position": {"row": 1, "column": 1, "basis": "grid"},
-            "row_label": "Alpha",
-            "row_label_parts": ["Alpha"],
-            "row_label_unresolved": None,
-            "column_header": ["AUROC"],
-            "printed_value": "0.88",
-            "numeric_value": "0.88",
-        }
-        base = {"source_id": "src-a", "kind": "table", "index": 0, "tabs": ["1"], "sheets": [], "rows": [["Alpha"]]}
-        counts = ("position_matched", "position_matched_partial_label", "unique_value_matched", "ambiguous", "value_found_row_lost")
-        without_key = bench_stages._pair_paper_cells(gold, [cand], table_grids=[base])
-        with_empty = bench_stages._pair_paper_cells(gold, [cand], table_grids=[{**base, "row_sections": {}}])
-        no_grids = bench_stages._pair_paper_cells(gold, [cand])
-        for res in (without_key, with_empty, no_grids):
-            self.assertEqual({k: res[k] for k in counts}, {**{k: 0 for k in counts}, "position_matched": 1})
-
     def test_results_sharing_a_locator_are_counted_per_source(self) -> None:
         rows = [
             {"result_id": "r1", "source_locator": "Table 1, row 'A', column 'F1'"},
@@ -2640,297 +2319,48 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual(bench_stages._results_sharing_a_locator(rows), 2)
         self.assertEqual(bench_stages._results_sharing_a_locator(rows[2:3]), 0)
 
-    def test_stage3_dropped_candidate_does_not_claim_shared_locator_result(self) -> None:
-        shared_loc = "Table S2, row 'S1 | N1', column 'DREAM3'"
-        snv_res = {
-            "id": "result-snv-1",
-            "kind": "result",
-            "attributes": {"source_locator": shared_loc, "printed_value": "90.1"},
-        }
-        cand_indel = {
-            "candidate_id": "cand-indel",
-            "anchor": {"kind": "table", "index": 2},
-            "source_locator": shared_loc,
-            "printed_value": "90.1",
-        }
-        cand_snv = {
-            "candidate_id": "cand-snv",
-            "anchor": {"kind": "table", "index": 1},
-            "source_locator": shared_loc,
-            "printed_value": "90.1",
-        }
-        cand_unindexed = {
-            "candidate_id": "cand-unindexed",
-            "anchor": {"kind": "table", "index": 3},
-            "source_locator": "Table S9, row 'Sample', column 'SEQC'",
-            "printed_value": "55.0",
-        }
-        drop_reason_by_cid = {"cand-indel": "no_metric_axis: 0/15 column metric hits"}
-        shape_reason_by_tidx = {3: "no_metric_axis: 0/6 column metric hits"}
-        prom_results_by_cid = {"cand-snv": snv_res}
-        prom_results_by_key = {(shared_loc, "90.1"): [snv_res]}
-        used: set[str] = set()
-
-        m_indel, r_indel = bench_stages._match_promoted_result_for_candidate(
-            cand_indel,
-            c_loc=shared_loc,
-            c_pv="90.1",
-            prom_results_by_cid=prom_results_by_cid,
-            prom_results_by_key=prom_results_by_key,
-            scored_records=[snv_res],
-            used_prom_ids=used,
-            drop_reason_by_cid=drop_reason_by_cid,
-            shape_reason_by_tidx=shape_reason_by_tidx,
-        )
-        self.assertIsNone(m_indel)
-        self.assertEqual(r_indel, "no_metric_axis: 0/15 column metric hits")
-
-        m_snv, r_snv = bench_stages._match_promoted_result_for_candidate(
-            cand_snv,
-            c_loc=shared_loc,
-            c_pv="90.1",
-            prom_results_by_cid=prom_results_by_cid,
-            prom_results_by_key=prom_results_by_key,
-            scored_records=[snv_res],
-            used_prom_ids=used,
-            drop_reason_by_cid=drop_reason_by_cid,
-            shape_reason_by_tidx=shape_reason_by_tidx,
-        )
-        self.assertEqual(m_snv, snv_res)
-        self.assertIsNone(r_snv)
-
-        m_unidx, r_unidx = bench_stages._match_promoted_result_for_candidate(
-            cand_unindexed,
-            c_loc="Table S9, row 'Sample', column 'SEQC'",
-            c_pv="55.0",
-            prom_results_by_cid=prom_results_by_cid,
-            prom_results_by_key=prom_results_by_key,
-            scored_records=[snv_res],
-            used_prom_ids=used,
-            drop_reason_by_cid=drop_reason_by_cid,
-            shape_reason_by_tidx=shape_reason_by_tidx,
-        )
-        self.assertIsNone(m_unidx)
-        self.assertEqual(r_unidx, "no_metric_axis: 0/6 column metric hits")
-
-    def test_pairing_unresolved_row_label_still_checks_column_and_subset_parts(self) -> None:
-        gold = [
-            {
-                "id": "g-col-bad",
+    def test_pairing_requires_the_section_a_store_locator_names(self) -> None:
+        def gold(gid: str, where: str, value: str, row: str = "T1 vs N1") -> dict:
+            return {
+                "id": gid,
                 "attributes": {
-                    "source_locator": "Table 1, row 'Alpha', column 'AUROC'",
-                    "printed_value": "0.81",
-                    "numeric_value": 0.81,
-                },
-            },
-            {
-                "id": "g-row-bad",
-                "attributes": {
-                    "source_locator": "Table 1, row 'Gamma', column 'Recall'",
-                    "printed_value": "0.72",
-                    "numeric_value": 0.72,
-                },
-            },
-            {
-                "id": "g-agree",
-                "attributes": {
-                    "source_locator": "Table 1, row 'Delta', column 'F1'",
-                    "printed_value": "0.65",
-                    "numeric_value": 0.65,
-                },
-            },
-        ]
-        cands = [
-            {
-                "candidate_id": "c-1",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 1, "column": 1},
-                "row_label": "Alpha | 0.50",
-                "row_label_parts": ["Alpha", "0.50"],
-                "row_label_unresolved": True,
-                "column_header": ["Precision"],
-                "printed_value": "0.81",
-                "numeric_value": 0.81,
-            },
-            {
-                "candidate_id": "c-2",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 2, "column": 2},
-                "row_label": "Beta | 0.50",
-                "row_label_parts": ["Beta", "0.50"],
-                "row_label_unresolved": True,
-                "column_header": ["Recall"],
-                "printed_value": "0.72",
-                "numeric_value": 0.72,
-            },
-            {
-                "candidate_id": "c-3",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 3, "column": 3},
-                "row_label": "Delta | 0.50",
-                "row_label_parts": ["Delta", "0.50"],
-                "row_label_unresolved": True,
-                "column_header": ["F1"],
-                "printed_value": "0.65",
-                "numeric_value": 0.65,
-            },
-        ]
-        res = bench_stages._pair_paper_cells(gold, cands)
-        matched = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
-        self.assertNotIn("g-col-bad", matched)
-        self.assertNotIn("g-row-bad", matched)
-        self.assertEqual(matched.get("g-agree"), "unique_value")
-        self.assertEqual(res["same_row_value_col_differs"], 1)
-        self.assertEqual(res["value_found_row_lost"], 1)
-
-    def test_pairing_subset_counts_grid_rows_across_compatible_tables_and_tracks_partial(self) -> None:
-        gold = [
-            {
-                "id": "g-dash-sibling",
-                "attributes": {
-                    "source_locator": "Table 1, row 'Alpha', column 'AUROC'",
-                    "printed_value": "0.91",
-                    "numeric_value": 0.91,
-                },
-            },
-            {
-                "id": "g-other-t1",
-                "attributes": {
-                    "source_locator": "Table 1, row 'Beta', column 'AUROC'",
-                    "printed_value": "0.84",
-                    "numeric_value": 0.84,
-                },
-            },
-            {
-                "id": "g-unique-partial",
-                "attributes": {
-                    "source_locator": "Table 1, row 'Gamma', column 'AUROC'",
-                    "printed_value": "0.77",
-                    "numeric_value": 0.77,
-                },
-            },
-        ]
-        cands = [
-            {
-                "candidate_id": "c-a",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 1, "column": 2},
-                "row_label": "Alpha | Split 1",
-                "row_label_parts": ["Alpha", "Split 1"],
-                "column_header": ["AUROC"],
-                "printed_value": "0.91",
-                "numeric_value": 0.91,
-            },
-            {
-                "candidate_id": "c-b",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 3, "column": 2},
-                "row_label": "Beta | Train",
-                "row_label_parts": ["Beta", "Train"],
-                "column_header": ["AUROC"],
-                "printed_value": "0.84",
-                "numeric_value": 0.84,
-            },
-            {
-                "candidate_id": "c-b2",
-                "anchor": {"label": "Table 1", "index": 1},
-                "position": {"row": 1, "column": 2},
-                "row_label": "Beta | Test",
-                "row_label_parts": ["Beta", "Test"],
-                "column_header": ["AUROC"],
-                "printed_value": "0.71",
-                "numeric_value": 0.71,
-            },
-            {
-                "candidate_id": "c-g",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 4, "column": 2},
-                "row_label": "Gamma | Train",
-                "row_label_parts": ["Gamma", "Train"],
-                "column_header": ["AUROC"],
-                "printed_value": "0.77",
-                "numeric_value": 0.77,
-            },
-        ]
-        # Grid row inventory includes non-numeric ("Alpha", "Split 2") in index=0
-        # and compatible second table index=1 holding ("Beta", "Test").
-        table_grids = [
-            {
-                "index": 0,
-                "tabs": ["1"],
-                "sheets": [],
-                "rows": [
-                    ["Alpha", "Split 1"],
-                    ["Alpha", "Split 2"],
-                    ["Beta", "Train"],
-                    ["Gamma", "Train"],
-                ],
-            },
-            {
-                "index": 1,
-                "tabs": ["1"],
-                "sheets": [],
-                "rows": [["Beta", "Test"]],
-            },
-        ]
-        res = bench_stages._pair_paper_cells(gold, cands, table_grids=table_grids)
-        matched = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
-        self.assertNotIn("g-dash-sibling", matched)
-        self.assertNotIn("g-other-t1", matched)
-        self.assertEqual(matched.get("g-unique-partial"), "position_matched")
-        self.assertEqual(res["position_matched"], 1)
-        self.assertEqual(res["position_matched_partial_label"], 1)
-        self.assertEqual(res["value_found_row_lost"], 2)
-
-    def test_pairing_multi_part_direct_row_equality_requires_uniqueness(self) -> None:
-        gold = [
-            {
-                "id": "g-dup-prefix",
-                "attributes": {
-                    "source_locator": "Table 1, row 'Alpha Train', column 'AUROC'",
-                    "printed_value": "0.88",
-                    "numeric_value": 0.88,
+                    "source_locator": f"Additional file 2 Table S2, {where}row '{row}', column 'ToolA'",
+                    "printed_value": value,
+                    "numeric_value": value,
                 },
             }
-        ]
-        cands = [
-            {
-                "candidate_id": "c-1",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 1, "column": 2},
-                "row_label": "Alpha Train",
-                "row_label_parts": ["Alpha", "Train"],
-                "column_header": ["AUROC"],
-                "printed_value": "0.88",
-                "numeric_value": 0.88,
-            },
-            {
-                "candidate_id": "c-2",
-                "anchor": {"label": "Table 1", "index": 0},
-                "position": {"row": 2, "column": 2},
-                "row_label": "Alpha Train Extra",
-                "row_label_parts": ["Alpha", "Train", "Extra"],
-                "column_header": ["AUROC"],
-                "printed_value": "0.88",
-                "numeric_value": 0.88,
-            },
-        ]
-        res = bench_stages._pair_paper_cells(gold, cands)
-        self.assertEqual(res["position_matched"], 0)
-        self.assertEqual(res["matches"], [])
 
-    def test_cand_table_group_key_uses_anchor_index_over_table_index(self) -> None:
-        c0 = {"layer_sha256": "l1", "anchor": {"index": 0, "label": "Table S2"}}
-        c1 = {"layer_sha256": "l1", "anchor": {"index": 1, "label": "Table S2"}}
-        c2 = {"layer_sha256": "l1", "anchor": {"table_index": 3, "label": "Table 2"}}
-        k0 = bench_stages._cand_table_group_key(c0)
-        k1 = bench_stages._cand_table_group_key(c1)
-        k2 = bench_stages._cand_table_group_key(c2)
-        self.assertEqual(k0, ("l1", 0, "Table S2"))
-        self.assertEqual(k1, ("l1", 1, "Table S2"))
-        self.assertNotEqual(k0, k1)
-        self.assertEqual(k2, ("l1", 3, "Table 2"))
+        def cand(row: int, value: str, section: str | None, parts: list[str]) -> dict:
+            return {
+                **({"row_section": section} if section else {}),
+                "source_id": "src-a",
+                "source_locator": "Table S2, column 'ToolA'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 0, "label": "Table S2"},
+                "position": {"row": row, "column": 2, "basis": "grid"},
+                "row_label": parts[0],
+                "row_label_parts": parts,
+                "row_label_unresolved": None,
+                "column_header": ["ToolA"],
+                "printed_value": value,
+                "numeric_value": value,
+            }
 
+        pair = bench_stages._pair_paper_cells
+        snv, indel = cand(2, "91.5", "SNVs", ["T1", "N1"]), cand(4, "70.5", "INDELs", ["T1", "N1"])
+        res = pair([gold("g-snv", "SNVs section, ", "91.5"), gold("g-indel", "section 'INDELs', ", "70.5")], [snv, indel])
+        self.assertEqual(
+            sorted((s["id"], c["position"]["row"], basis) for s, c, _k, basis in res["matches"]),
+            [("g-indel", 4, "position_matched"), ("g-snv", 2, "position_matched")],
+        )
+        # Equal value, labels and column under the other section, or under none, is not the store's cell,
+        # by position or by unique value.
+        self.assertEqual(pair([gold("g", "INDELs section, ", "91.5")], [snv, indel])["matches"], [])
+        self.assertEqual(pair([gold("g", "SNVs section, ", "91.5")], [cand(2, "91.5", None, ["T1", "N1"])])["matches"], [])
+        # Beyond main's rule (the store label equals the row's first label), a store label pairs
+        # only when it names every label cell of the row, in order.
+        self.assertEqual(pair([gold("g", "SNVs section, ", "91.5", row="N1")], [snv])["matches"], [])
+        self.assertEqual(pair([gold("g", "SNVs section, ", "91.5", row="T1 vs N2")], [snv])["matches"], [])
 
 if __name__ == "__main__":
     unittest.main()

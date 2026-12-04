@@ -33,6 +33,7 @@ TOLERANCES: dict[str, dict[str, Any]] = {
     "count_lower_strict": {"direction": "lower", "tolerance": 1},
     "count_lower_flags": {"direction": "lower", "tolerance": 2},
     "count_higher_promoted": {"direction": "higher", "tolerance": 10},
+    "count_lower_exact": {"direction": "lower", "tolerance": 0},
 }
 
 
@@ -139,6 +140,9 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
         s3 = m["stage3"]
         if "matched_and_promoted" in s3:
             add("stage3.matched_and_promoted", s3.get("matched_and_promoted"), "count_higher_promoted")
+        if "promoted_sharing_locator" in s3:
+            # Two promoted results of one source with the same locator: any rise fails.
+            add("stage3.promoted_sharing_locator", s3.get("promoted_sharing_locator"), "count_lower_exact")
         dl = s3.get("dataset_linked_to_existing") or {}
         if dl:
             dl_tot = dl.get("total")
