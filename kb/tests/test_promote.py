@@ -1244,6 +1244,15 @@ class PromoteUnitTests(unittest.TestCase):
   </tbody>
 </table>
 <table>
+  <caption>Table 3b. Cohort evaluated under AUROC across tools.</caption>
+  <thead><tr><th>Tool</th><th>Samples</th><th>Positives</th><th>Negatives</th></tr></thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>100</td><td>40</td><td>60</td></tr>
+    <tr><td>DIAMOND</td><td>100</td><td>35</td><td>65</td></tr>
+    <tr><td>DAMIAN</td><td>100</td><td>45</td><td>55</td></tr>
+  </tbody>
+</table>
+<table>
   <caption>Table 4. Comparison of AUROC and AUPRC across datasets.</caption>
   <thead><tr><th>Model</th><th>DatasetA</th><th>DatasetB</th></tr></thead>
   <tbody>
@@ -1258,7 +1267,7 @@ class PromoteUnitTests(unittest.TestCase):
             kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
             receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
             self.assertEqual(receipt["totals"]["kept_cells"], 0)
-            t0, t0b, t1, t2, t3 = receipt["tables"]
+            t0, t0b, t1, t2, t2b, t3 = receipt["tables"]
             self.assertEqual(t0["shape"], "refused")
             self.assertTrue(t0["shape_reason"].startswith("no_metric_axis"))
             self.assertEqual(t0b["shape"], "refused")
@@ -1267,6 +1276,8 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertTrue(t1["shape_reason"].startswith("non_result_table"))
             self.assertEqual(t2["shape"], "refused")
             self.assertTrue(t2["shape_reason"].startswith("non_result_table"))
+            self.assertEqual(t2b["shape"], "refused")
+            self.assertTrue(t2b["shape_reason"].startswith("non_result_table"))
             self.assertEqual(t3["shape"], "refused")
             self.assertTrue(t3["shape_reason"].startswith("ambiguous_caption_metrics"))
 

@@ -9,8 +9,11 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
+import { officeLayer } from "../shared/archive/layers/office/index";
 import { blockMarker } from "../shared/archive/layers/office/sheet";
 import { indexLayer } from "../shared/omics/spans/offsets";
 import { sliceSpan } from "../shared/omics/layers/index";
@@ -75,7 +78,15 @@ describe("the deterministic sheet pass", () => {
       "",
     ].join("\n");
     const index = indexLayer(layer, createHash("sha256").update(layer).digest("hex"), "ooxml-sheet-tsv@1");
-    const { candidates } = sheetCandidates({ decider: buildDecider([]), sourceId: "fixture-source", index, sanity: "pass" });
+    const { candidates } = sheetCandidates({
+      decider: buildDecider([
+        { id: "model-a", kind: "model", name: "ModelA" },
+        { id: "model-b", kind: "model", name: "ModelB" },
+      ]),
+      sourceId: "fixture-source",
+      index,
+      sanity: "pass",
+    });
 
     const grouped = candidates.filter((c) => c.anchor.label === "Grouped");
     expect(grouped[0].header_source).toBe("inferred");
@@ -202,4 +213,109 @@ describe("the deterministic sheet pass", () => {
     });
     expect(batchParent.fields.metric.decided).toBe("scib-asw-batch");
   });
+
+  // Allowed differences between shared/archive/layers/office/sheet.ts and kb/extract.py (ooxml_sheet_tsv):
+  // 1) sheet.ts enforces sheetLimits (250,000 rows, 4,096 columns, 64,000,000 characters) and returns an
+  //    unsupported diagnostic, whereas ooxml_sheet_tsv renders without cap errors.
+  // 2) sheet.ts records problems on missing xl/workbook.xml, missing worksheet XML, out-of-range shared
+  //    string indices, or invalid A1 references, whereas ooxml_sheet_tsv skips invalid/missing entries
+  //    (or returns empty text when xl/workbook.xml is absent).
+  // 3) ooxml_sheet_tsv skips phonetic guide runs (rPh) in both sharedStrings and inlineStr (<is>), whereas
+  //    sheet.ts skips rPh in sharedStrings only.
+  it("renders identical ooxml-sheet-tsv@1 output in TypeScript sheet.ts and Python kb/extract.py on all committed spreadsheets", () => {
+    const walkSheets = (dir: string): string[] => {
+      if (!fs.existsSync(dir)) return [];
+      const found: string[] = [];
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) found.push(...walkSheets(full));
+        else if (
+          entry.name.endsWith(".xlsx.gz") ||
+          entry.name.endsWith(".xlsm.gz") ||
+          entry.name.endsWith(".xlsx") ||
+          entry.name.endsWith(".xlsm")
+        ) {
+          found.push(full);
+        }
+      }
+      return found;
+    };
+    const fixtures = walkSheets("data/omics").sort();
+    expect(fixtures.length).toBeGreaterThan(0);
+
+    const syntheticParts: [string, string][] = [
+      [
+        "[Content_Types].xml",
+        '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+          '<Default Extension="xml" ContentType="application/xml"/>' +
+          '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>',
+      ],
+      [
+        "xl/workbook.xml",
+        '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
+          '<sheet name="Edge\\One" sheetId="1" r:id="rId1"/><sheet name="EmptySheet" sheetId="2" r:id="rId2"/>' +
+          "</sheets></workbook>",
+      ],
+      [
+        "xl/_rels/workbook.xml.rels",
+        '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+          '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
+          '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+      ],
+      [
+        "xl/sharedStrings.xml",
+        '<?xml version="1.0"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
+          "<si><t>one\ttwo</t><rPh><t>skip</t></rPh></si>" +
+          "<si><r><t>three\n</t></r><r><t>four\\five</t></r></si></sst>",
+      ],
+      [
+        "xl/worksheets/sheet1.xml",
+        '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' +
+          '<row r="1"><c r="$A$1" t="s"><v>0</v></c><c t="s"><v>1</v></c>' +
+          '<c r="C1" t="inlineStr"><is><t xml:space="preserve">a&#13;b</t></is></c></row></sheetData></worksheet>',
+      ],
+      [
+        "xl/worksheets/sheet2.xml",
+        '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>',
+      ],
+    ];
+
+    const pyScript = [
+      "import base64, gzip, hashlib, io, json, pathlib, sys, zipfile",
+      "sys.path.insert(0, 'kb')",
+      "import extract",
+      "req = json.loads(sys.stdin.read())",
+      "out = {}",
+      "for p in req['paths']:",
+      "    raw = pathlib.Path(p).read_bytes()",
+      "    if p.endswith('.gz'): raw = gzip.decompress(raw)",
+      "    out[p] = hashlib.sha256(extract.ooxml_sheet_tsv(raw).encode('utf-8')).hexdigest()",
+      "buf = io.BytesIO()",
+      "with zipfile.ZipFile(buf, 'w') as zf:",
+      "    for name, body in req['synthetic']:",
+      "        zf.writestr(name, body.encode('utf-8'))",
+      "syn_bytes = buf.getvalue()",
+      "syn_py = extract.ooxml_sheet_tsv(syn_bytes)",
+      "print(json.dumps({'hashes': out, 'syn_b64': base64.b64encode(syn_bytes).decode('ascii'), 'syn_py': syn_py}))",
+    ].join("\n");
+    const pyOut = JSON.parse(
+      execFileSync("python3", ["-c", pyScript], {
+        input: JSON.stringify({ paths: fixtures, synthetic: syntheticParts }),
+        encoding: "utf8",
+      }),
+    ) as { hashes: Record<string, string>; syn_b64: string; syn_py: string };
+
+    for (const file of fixtures) {
+      const raw = fs.readFileSync(file);
+      const bytes = file.endsWith(".gz") ? zlib.gunzipSync(raw) : raw;
+      const tsText = officeLayer(bytes)?.layer?.bytes.toString("utf8") ?? "";
+      const tsSha = createHash("sha256").update(tsText, "utf8").digest("hex");
+      expect(tsSha, file).toBe(pyOut.hashes[file]);
+    }
+
+    const synBuf = Buffer.from(pyOut.syn_b64, "base64");
+    const synTs = officeLayer(synBuf)?.layer?.bytes.toString("utf8") ?? "";
+    expect(synTs).toBe(pyOut.syn_py);
+  }, 60_000);
 });

@@ -57,7 +57,6 @@ if str(REPO_ROOT) not in sys.path:
 import audit as kb_audit  # noqa: E402
 import duplicates as kb_duplicates  # noqa: E402
 import extract as kb_extract  # noqa: E402
-import ground as _unused_ground_check  # noqa: F401
 import grounding_rules as kb_grounding_rules  # noqa: E402
 import identity as kb_identity  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
@@ -206,6 +205,9 @@ NON_RESULT_COL_EXACT = frozenset(
         "records",
         "entries",
         "datasets",
+        "samples",
+        "positives",
+        "negatives",
         "# variants",
         "# genes",
         "# proteins",
@@ -215,6 +217,11 @@ NON_RESULT_COL_EXACT = frozenset(
         "# methods",
         "# datasets",
         "# records",
+        "# samples",
+        "# positives",
+        "# negatives",
+        "# cells",
+        "# sequences",
         "n",
         "year",
         "ref",

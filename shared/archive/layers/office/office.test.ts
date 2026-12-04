@@ -12,9 +12,7 @@
  * store, so the whole file runs on a fresh clone.
  */
 import fs from "node:fs";
-import path from "node:path";
 import zlib from "node:zlib";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { classify } from "../classify";
@@ -251,44 +249,6 @@ describe("the sheet layer", () => {
     expect(result.layer).toBeNull();
     expect(result.unsupported).toContain("over the 250000 row limit");
   });
-
-  // Allowed differences between shared/archive/layers/office/sheet.ts and kb/extract.py (ooxml_sheet_tsv):
-  // 1) sheet.ts enforces sheetLimits (250,000 rows, 4,096 columns, 64,000,000 characters) and returns an
-  //    unsupported diagnostic, whereas ooxml_sheet_tsv renders without cap errors.
-  // 2) sheet.ts records problems on missing worksheet XML, out-of-range shared string indices, or invalid A1 refs;
-  //    ooxml_sheet_tsv skips those entries silently while emitting identical cell values.
-  it("matches Python kb/extract.py ooxml_sheet_tsv byte-for-byte on all committed spreadsheet fixtures", () => {
-    const walkSheets = (dir: string): string[] => {
-      if (!fs.existsSync(dir)) return [];
-      const found: string[] = [];
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) found.push(...walkSheets(full));
-        else if (entry.name.endsWith(".xlsx.gz") || entry.name.endsWith(".xlsm.gz")) found.push(full);
-      }
-      return found;
-    };
-    const fixtures = walkSheets("data/omics").sort();
-    expect(fixtures.length).toBeGreaterThan(0);
-
-    const pyScript = [
-      "import gzip, hashlib, json, pathlib, sys",
-      "sys.path.insert(0, 'kb')",
-      "import extract",
-      "paths = json.loads(sys.stdin.read())",
-      "out = {p: hashlib.sha256(extract.ooxml_sheet_tsv(gzip.decompress(pathlib.Path(p).read_bytes())).encode('utf-8')).hexdigest() for p in paths}",
-      "print(json.dumps(out))",
-    ].join("\n");
-    const pyHashes = JSON.parse(
-      execFileSync("python3", ["-c", pyScript], { input: JSON.stringify(fixtures), encoding: "utf8" }),
-    ) as Record<string, string>;
-
-    for (const file of fixtures) {
-      const tsText = officeLayer(fixture(file))?.layer?.bytes.toString("utf8") ?? "";
-      const tsSha = createHash("sha256").update(tsText, "utf8").digest("hex");
-      expect(tsSha, file).toBe(pyHashes[file]);
-    }
-  }, 60_000);
 });
 
 describe("addressing", () => {
