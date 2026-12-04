@@ -2859,6 +2859,48 @@ class PromoteReviewFixesTests(unittest.TestCase):
             quals = {r["attributes"].get("metric_qualifier") for r in recs if r["kind"] == "result"}
             self.assertEqual(quals, {"Sample: S1", "Sample: S2"})
 
+    def test_promoted_locators_name_one_cell_under_sections_and_column_groups(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-locator-") as tmp:
+            t = Path(tmp)
+            root, ing_dir = _setup_store_and_ingest_html(
+                t,
+                model_names=["VarDict", "NeuNet-S Spike", "NeuNet Spike"],
+                html_text="""<!doctype html><html><body>
+<table>
+  <caption>Table 1. F1-score (%) of callers by variant type.</caption>
+  <thead>
+    <tr><th></th><th></th><th></th><th>NeuNet-S</th><th>NeuNet</th></tr>
+    <tr><th>Tumor</th><th>Normal</th><th>VarDict</th><th>Spike</th><th>Spike</th></tr>
+  </thead>
+  <tbody>
+    <tr><td colspan="5">SNVs</td></tr>
+    <tr><td>T1</td><td>N1</td><td>81.0</td><td>91.0</td><td>92.0</td></tr>
+    <tr><td colspan="5">INDELs</td></tr>
+    <tr><td>T1</td><td>N1</td><td>61.0</td><td>71.0</td><td>72.0</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+            )
+            cands = [json.loads(l) for l in (ing_dir / "candidates.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            self.assertEqual({c.get("row_section") for c in cands}, {"SNVs", "INDELs"})
+            self.assertEqual({c["row_label_unresolved"] for c in cands}, {None})
+            prom = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(prom["tables"][0]["totals"]["kept"], 6)
+            recs = [json.loads(l) for l in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if l.strip()]
+            results = [r["attributes"] for r in recs if r["kind"] == "result"]
+            locators = sorted(a["source_locator"].split(" (layer ")[0] for a in results)
+            self.assertEqual(
+                locators,
+                sorted(
+                    f"Table 1, row '{sec} | T1 | N1', column '{col}'"
+                    for sec in ("SNVs", "INDELs")
+                    for col in ("VarDict", "NeuNet-S | Spike", "NeuNet | Spike")
+                ),
+            )
+            # The section in the locator is the section promotion puts in the condition.
+            for a in results:
+                self.assertTrue(a["source_locator"].startswith(f"Table 1, row '{a['metric_qualifier'].split(';')[0]} | "))
+
 
 if __name__ == "__main__":
     unittest.main()

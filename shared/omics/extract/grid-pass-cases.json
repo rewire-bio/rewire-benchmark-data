@@ -6,11 +6,11 @@
       { "row": 3, "reason": "cell_count_mismatch" }
     ],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["Model A", "Train"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.82", "row_label_parts": ["Model A", "Test"], "row_label_unresolved": null },
-      { "row": 4, "value": "0.79", "row_label_parts": ["", "Holdout"], "row_label_unresolved": "group_label_row_refused" },
-      { "row": 6, "value": "0.75", "row_label_parts": ["", "AfterBanner"], "row_label_unresolved": null },
-      { "row": 7, "value": "0.88", "row_label_parts": ["Model B", ""], "row_label_unresolved": null }
+      { "row": 1, "value": "0.81", "row_label_parts": ["Model A", "Train"], "row_label_unresolved": null, "row_section": null, "locator": "row 'Model A | Train', column 'AUROC'" },
+      { "row": 2, "value": "0.82", "row_label_parts": ["Model A", "Test"], "row_label_unresolved": null, "row_section": null, "locator": "row 'Model A | Test', column 'AUROC'" },
+      { "row": 4, "value": "0.79", "row_label_parts": ["", "Holdout"], "row_label_unresolved": "group_label_row_refused", "row_section": null, "locator": "row 'Holdout', column 'AUROC'" },
+      { "row": 6, "value": "0.75", "row_label_parts": ["", "AfterBanner"], "row_label_unresolved": null, "row_section": null, "locator": "row 'AfterBanner', column 'AUROC'" },
+      { "row": 7, "value": "0.88", "row_label_parts": ["Model B", ""], "row_label_unresolved": null, "row_section": null, "locator": "row 'Model B', column 'AUROC'" }
     ]
   },
   {
@@ -20,14 +20,14 @@
       { "row": 5, "reason": "cell_count_mismatch" }
     ],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
-      { "row": 1, "value": "0.82", "row_label_parts": ["M1"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.79", "row_label_parts": ["M2"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.80", "row_label_parts": ["M2"], "row_label_unresolved": null },
-      { "row": 3, "value": "0.83", "row_label_parts": ["M3"], "row_label_unresolved": null },
-      { "row": 3, "value": "0.84", "row_label_parts": ["M3"], "row_label_unresolved": null },
-      { "row": 4, "value": "0.85", "row_label_parts": ["M4"], "row_label_unresolved": null },
-      { "row": 4, "value": "0.86", "row_label_parts": ["M4"], "row_label_unresolved": null }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1', column 'A'" },
+      { "row": 1, "value": "0.82", "row_label_parts": ["M1"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1', column 'B'" },
+      { "row": 2, "value": "0.79", "row_label_parts": ["M2"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M2', column 'A'" },
+      { "row": 2, "value": "0.80", "row_label_parts": ["M2"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M2', column 'B'" },
+      { "row": 3, "value": "0.83", "row_label_parts": ["M3"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M3', column 'A'" },
+      { "row": 3, "value": "0.84", "row_label_parts": ["M3"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M3', column 'B'" },
+      { "row": 4, "value": "0.85", "row_label_parts": ["M4"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M4', column 'A'" },
+      { "row": 4, "value": "0.86", "row_label_parts": ["M4"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M4', column 'B'" }
     ]
   },
   {
@@ -35,13 +35,13 @@
     "html": "<html><body><table><thead><tr><th>Model</th><th>AUROC</th><th>F1</th><th>Extra</th></tr></thead><tbody><tr><td>M1</td><td>0.81</td><td>0.72</td><td></td></tr><tr><td>M2</td><td>0.84</td><td>0.75</td><td></td></tr><tr><td>M3</td><td>0.86</td><td>0.78</td><td></td></tr><tr><td>M4</td><td></td><td></td><td>4.2</td></tr></tbody></table></body></html>",
     "expected_misaligned": [],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
-      { "row": 1, "value": "0.72", "row_label_parts": ["M1"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.75", "row_label_parts": ["M2"], "row_label_unresolved": null },
-      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null },
-      { "row": 3, "value": "0.78", "row_label_parts": ["M3"], "row_label_unresolved": null },
-      { "row": 4, "value": "4.2", "row_label_parts": ["M4"], "row_label_unresolved": null }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1', column 'AUROC'" },
+      { "row": 1, "value": "0.72", "row_label_parts": ["M1"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1', column 'F1'" },
+      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M2', column 'AUROC'" },
+      { "row": 2, "value": "0.75", "row_label_parts": ["M2"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M2', column 'F1'" },
+      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M3', column 'AUROC'" },
+      { "row": 3, "value": "0.78", "row_label_parts": ["M3"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M3', column 'F1'" },
+      { "row": 4, "value": "4.2", "row_label_parts": ["M4"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M4', column 'Extra'" }
     ]
   },
   {
@@ -51,12 +51,12 @@
       { "row": 4, "reason": "value_position_shifted_right" }
     ],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
-      { "row": 1, "value": "0.72", "row_label_parts": ["M1"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.75", "row_label_parts": ["M2"], "row_label_unresolved": null },
-      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null },
-      { "row": 3, "value": "0.78", "row_label_parts": ["M3"], "row_label_unresolved": null }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1', column 'AUROC'" },
+      { "row": 1, "value": "0.72", "row_label_parts": ["M1"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1', column 'F1'" },
+      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M2', column 'AUROC'" },
+      { "row": 2, "value": "0.75", "row_label_parts": ["M2"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M2', column 'F1'" },
+      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M3', column 'AUROC'" },
+      { "row": 3, "value": "0.78", "row_label_parts": ["M3"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M3', column 'F1'" }
     ]
   },
   {
@@ -64,10 +64,10 @@
     "html": "<html><body><table><thead><tr><th>Model</th><th>Condition</th><th>AUROC</th></tr></thead><tbody><tr><td>M1</td><td>Zero-shot</td><td>0.81</td></tr><tr><td>M2</td><td>Fine-tuned</td><td>0.84</td></tr><tr><td>M3</td><td>Linear</td><td>0.86</td></tr><tr><td>M4</td><td>5</td><td>timeout</td></tr></tbody></table></body></html>",
     "expected_misaligned": [],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null },
-      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null },
-      { "row": 4, "value": "5", "row_label_parts": ["M4"], "row_label_unresolved": null }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1', column 'AUROC'" },
+      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M2', column 'AUROC'" },
+      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M3', column 'AUROC'" },
+      { "row": 4, "value": "5", "row_label_parts": ["M4"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M4', column 'Condition'" }
     ]
   },
   {
@@ -75,8 +75,8 @@
     "html": "<html><body><table><thead><tr><th>Model</th><th>Split</th><th>AUROC</th></tr></thead><tbody><tr><td>M1</td><td>Train</td><td>0.81</td></tr><tr><td></td><td>Test</td><td>0.78</td></tr></tbody></table></body></html>",
     "expected_misaligned": [],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1", "Train"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.78", "row_label_parts": ["M1", "Test"], "row_label_unresolved": null }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1", "Train"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1 | Train', column 'AUROC'" },
+      { "row": 2, "value": "0.78", "row_label_parts": ["M1", "Test"], "row_label_unresolved": null, "row_section": null, "locator": "row 'M1 | Test', column 'AUROC'" }
     ]
   },
   {
@@ -86,18 +86,93 @@
       { "row": 3, "reason": "value_position_shifted_left" }
     ],
     "expected_cells": [
-      { "row": 1, "value": "0.93", "row_label_parts": ["DNABERT", "base"], "row_label_unresolved": null },
-      { "row": 1, "value": "0.85", "row_label_parts": ["DNABERT", "base"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.94", "row_label_parts": ["DNABERT", "large"], "row_label_unresolved": null },
-      { "row": 2, "value": "0.86", "row_label_parts": ["DNABERT", "large"], "row_label_unresolved": null },
-      { "row": 4, "value": "0.91", "row_label_parts": ["", "human-ref"], "row_label_unresolved": "group_label_row_refused" },
-      { "row": 4, "value": "0.82", "row_label_parts": ["", "human-ref"], "row_label_unresolved": "group_label_row_refused" },
-      { "row": 5, "value": "0.90", "row_label_parts": ["", "multi-species"], "row_label_unresolved": "group_label_row_refused" },
-      { "row": 5, "value": "0.80", "row_label_parts": ["", "multi-species"], "row_label_unresolved": "group_label_row_refused" },
-      { "row": 6, "value": "0.70", "row_label_parts": ["ESM", "small"], "row_label_unresolved": null },
-      { "row": 6, "value": "0.71", "row_label_parts": ["ESM", "small"], "row_label_unresolved": null },
-      { "row": 7, "value": "0.72", "row_label_parts": ["ESM", "big"], "row_label_unresolved": null },
-      { "row": 7, "value": "0.73", "row_label_parts": ["ESM", "big"], "row_label_unresolved": null }
+      { "row": 1, "value": "0.93", "row_label_parts": ["DNABERT", "base"], "row_label_unresolved": null, "row_section": null, "locator": "row 'DNABERT | base', column 'Acc'" },
+      { "row": 1, "value": "0.85", "row_label_parts": ["DNABERT", "base"], "row_label_unresolved": null, "row_section": null, "locator": "row 'DNABERT | base', column 'F1'" },
+      { "row": 2, "value": "0.94", "row_label_parts": ["DNABERT", "large"], "row_label_unresolved": null, "row_section": null, "locator": "row 'DNABERT | large', column 'Acc'" },
+      { "row": 2, "value": "0.86", "row_label_parts": ["DNABERT", "large"], "row_label_unresolved": null, "row_section": null, "locator": "row 'DNABERT | large', column 'F1'" },
+      { "row": 4, "value": "0.91", "row_label_parts": ["", "human-ref"], "row_label_unresolved": "group_label_row_refused", "row_section": null, "locator": "row 'human-ref', column 'Acc'" },
+      { "row": 4, "value": "0.82", "row_label_parts": ["", "human-ref"], "row_label_unresolved": "group_label_row_refused", "row_section": null, "locator": "row 'human-ref', column 'F1'" },
+      { "row": 5, "value": "0.90", "row_label_parts": ["", "multi-species"], "row_label_unresolved": "group_label_row_refused", "row_section": null, "locator": "row 'multi-species', column 'Acc'" },
+      { "row": 5, "value": "0.80", "row_label_parts": ["", "multi-species"], "row_label_unresolved": "group_label_row_refused", "row_section": null, "locator": "row 'multi-species', column 'F1'" },
+      { "row": 6, "value": "0.70", "row_label_parts": ["ESM", "small"], "row_label_unresolved": null, "row_section": null, "locator": "row 'ESM | small', column 'Acc'" },
+      { "row": 6, "value": "0.71", "row_label_parts": ["ESM", "small"], "row_label_unresolved": null, "row_section": null, "locator": "row 'ESM | small', column 'F1'" },
+      { "row": 7, "value": "0.72", "row_label_parts": ["ESM", "big"], "row_label_unresolved": null, "row_section": null, "locator": "row 'ESM | big', column 'Acc'" },
+      { "row": 7, "value": "0.73", "row_label_parts": ["ESM", "big"], "row_label_unresolved": null, "row_section": null, "locator": "row 'ESM | big', column 'F1'" }
+    ]
+  },
+  {
+    "name": "sections_and_column_groups_name_one_cell_each",
+    "html": "<html><body><table><caption>Table 1. Scores.</caption><thead><tr><th></th><th></th><th colspan=\"2\">Fam A</th><th colspan=\"2\">Fam B</th></tr><tr><th>Tumor</th><th>Normal</th><th>Spike</th><th>Solo</th><th>Spike</th><th>Other</th></tr></thead><tbody><tr><td colspan=\"6\">Cohort one</td></tr><tr><td>T1</td><td>N1</td><td>0.91</td><td>0.92</td><td>0.93</td><td>0.94</td></tr><tr><td></td><td>N2</td><td>0.81</td><td>0.82</td><td>0.83</td><td>0.84</td></tr><tr><td colspan=\"6\">Cohort two</td></tr><tr><td>T1</td><td>N1</td><td>0.71</td><td>0.72</td><td>0.73</td><td>0.74</td></tr><tr><td></td><td>N2</td><td>0.61</td><td>0.62</td><td>0.63</td><td>0.64</td></tr></tbody></table></body></html>",
+    "expected_misaligned": [],
+    "expected_cells": [
+      { "row": 3, "value": "0.91", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N1', column 'Fam A | Spike'" },
+      { "row": 3, "value": "0.92", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N1', column 'Solo'" },
+      { "row": 3, "value": "0.93", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N1', column 'Fam B | Spike'" },
+      { "row": 3, "value": "0.94", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N1', column 'Other'" },
+      { "row": 4, "value": "0.81", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N2', column 'Fam A | Spike'" },
+      { "row": 4, "value": "0.82", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N2', column 'Solo'" },
+      { "row": 4, "value": "0.83", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N2', column 'Fam B | Spike'" },
+      { "row": 4, "value": "0.84", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N2', column 'Other'" },
+      { "row": 6, "value": "0.71", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N1', column 'Fam A | Spike'" },
+      { "row": 6, "value": "0.72", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N1', column 'Solo'" },
+      { "row": 6, "value": "0.73", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N1', column 'Fam B | Spike'" },
+      { "row": 6, "value": "0.74", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N1', column 'Other'" },
+      { "row": 7, "value": "0.61", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N2', column 'Fam A | Spike'" },
+      { "row": 7, "value": "0.62", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N2', column 'Solo'" },
+      { "row": 7, "value": "0.63", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N2', column 'Fam B | Spike'" },
+      { "row": 7, "value": "0.64", "row_label_parts": ["T1", "N2"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N2', column 'Other'" }
+    ]
+  },
+  {
+    "name": "single_label_column_rows_repeated_under_sections",
+    "html": "<html><body><table><caption>Table 1. Scores.</caption><thead><tr><th>Sample</th><th>ToolA</th><th>ToolB</th></tr></thead><tbody><tr><td colspan=\"3\">Cohort one</td></tr><tr><td>S1</td><td>0.91</td><td>0.92</td></tr><tr><td>S2</td><td>0.81</td><td>0.82</td></tr><tr><td colspan=\"3\">Cohort two</td></tr><tr><td>S1</td><td>0.71</td><td>0.72</td></tr><tr><td>S3</td><td>0.61</td><td>0.62</td></tr></tbody></table></body></html>",
+    "expected_misaligned": [],
+    "expected_cells": [
+      { "row": 2, "value": "0.91", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | S1', column 'ToolA'" },
+      { "row": 2, "value": "0.92", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | S1', column 'ToolB'" },
+      { "row": 3, "value": "0.81", "row_label_parts": ["S2"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'S2', column 'ToolA'" },
+      { "row": 3, "value": "0.82", "row_label_parts": ["S2"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'S2', column 'ToolB'" },
+      { "row": 5, "value": "0.71", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | S1', column 'ToolA'" },
+      { "row": 5, "value": "0.72", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | S1', column 'ToolB'" },
+      { "row": 6, "value": "0.61", "row_label_parts": ["S3"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'S3', column 'ToolA'" },
+      { "row": 6, "value": "0.62", "row_label_parts": ["S3"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'S3', column 'ToolB'" }
+    ]
+  },
+  {
+    "name": "sections_with_distinct_rows_keep_short_locators",
+    "html": "<html><body><table><caption>Table 1. Scores.</caption><thead><tr><th>Sample</th><th>ToolA</th></tr></thead><tbody><tr><td colspan=\"2\">Cohort one</td></tr><tr><td>S1</td><td>0.91</td></tr><tr><td colspan=\"2\">Cohort two</td></tr><tr><td>S2</td><td>0.71</td></tr></tbody></table></body></html>",
+    "expected_misaligned": [],
+    "expected_cells": [
+      { "row": 2, "value": "0.91", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": "Cohort one", "locator": "Table 1, row 'S1', column 'ToolA'" },
+      { "row": 4, "value": "0.71", "row_label_parts": ["S2"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'S2', column 'ToolA'" }
+    ]
+  },
+  {
+    "name": "one_spanning_row_is_not_a_section",
+    "html": "<html><body><table><caption>Table 1. Scores.</caption><thead><tr><th>Sample</th><th>ToolA</th></tr></thead><tbody><tr><td colspan=\"2\">Cohort one</td></tr><tr><td>S1</td><td>0.91</td></tr><tr><td>S1</td><td>0.71</td></tr></tbody></table></body></html>",
+    "expected_misaligned": [],
+    "expected_cells": [
+      { "row": 2, "value": "0.91", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": null, "locator": "Table 1, row 'S1', column 'ToolA'" },
+      { "row": 3, "value": "0.71", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": null, "locator": "Table 1, row 'S1', column 'ToolA'" }
+    ]
+  },
+  {
+    "name": "label_repeated_inside_one_section_stays_unresolved",
+    "html": "<html><body><table><caption>Table 1. Scores.</caption><thead><tr><th>Tumor</th><th>Normal</th><th>ToolA</th></tr></thead><tbody><tr><td colspan=\"3\">Cohort one</td></tr><tr><td>T1</td><td>N1</td><td>0.91</td></tr><tr><td>T1</td><td>N1</td><td>0.92</td></tr><tr><td colspan=\"3\">Cohort two</td></tr><tr><td>T1</td><td>N1</td><td>0.71</td></tr></tbody></table></body></html>",
+    "expected_misaligned": [],
+    "expected_cells": [
+      { "row": 2, "value": "0.91", "row_label_parts": ["T1", "N1"], "row_label_unresolved": "duplicate_row_label", "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N1', column 'ToolA'" },
+      { "row": 3, "value": "0.92", "row_label_parts": ["T1", "N1"], "row_label_unresolved": "duplicate_row_label", "row_section": "Cohort one", "locator": "Table 1, row 'Cohort one | T1 | N1', column 'ToolA'" },
+      { "row": 5, "value": "0.71", "row_label_parts": ["T1", "N1"], "row_label_unresolved": null, "row_section": "Cohort two", "locator": "Table 1, row 'Cohort two | T1 | N1', column 'ToolA'" }
+    ]
+  },
+  {
+    "name": "sentence_row_is_not_a_section",
+    "html": "<html><body><table><caption>Table 1. Scores.</caption><thead><tr><th>Sample</th><th>ToolA</th></tr></thead><tbody><tr><td colspan=\"2\">Cohort one</td></tr><tr><td>S1</td><td>0.91</td></tr><tr><td colspan=\"2\">Values below were recomputed after filtering</td></tr><tr><td>S1</td><td>0.71</td></tr></tbody></table></body></html>",
+    "expected_misaligned": [],
+    "expected_cells": [
+      { "row": 2, "value": "0.91", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": null, "locator": "Table 1, row 'S1', column 'ToolA'" },
+      { "row": 4, "value": "0.71", "row_label_parts": ["S1"], "row_label_unresolved": null, "row_section": null, "locator": "Table 1, row 'S1', column 'ToolA'" }
     ]
   }
 ]

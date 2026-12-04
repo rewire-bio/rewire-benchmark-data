@@ -211,6 +211,10 @@ function hasScibContext(contextMetrics?: ReadonlySet<string>): boolean {
 interface StubRulesData {
   non_result_col_exact: string[];
   non_result_col_patterns: string[];
+  non_result_row_exact: string[];
+  non_result_row_pattern: string;
+  non_result_row_squashed: string[];
+  section_banner: { max_chars: number; max_words: number; footnote_marks: string; note_prefix_pattern: string };
 }
 
 const STUB_RULES: StubRulesData = JSON.parse(
@@ -219,6 +223,25 @@ const STUB_RULES: StubRulesData = JSON.parse(
 
 const NON_RESULT_COL_EXACT = new Set(STUB_RULES.non_result_col_exact);
 const NON_RESULT_COL_PATTERNS = STUB_RULES.non_result_col_patterns.map((pat) => new RegExp(pat));
+
+const NON_RESULT_ROW_EXACT = new Set(STUB_RULES.non_result_row_exact);
+const NON_RESULT_ROW_PATTERN = new RegExp(STUB_RULES.non_result_row_pattern);
+const NON_RESULT_ROW_SQUASHED = new Set(STUB_RULES.non_result_row_squashed);
+export const SECTION_BANNER_RULES = STUB_RULES.section_banner;
+export const SECTION_NOTE_PREFIX = new RegExp(STUB_RULES.section_banner.note_prefix_pattern, "i");
+
+/** Return true if a row label names an aggregate, a difference or a statistic rather than a result row. */
+export function isNonResultRow(label: string): boolean {
+  const norm = label
+    .replace(/[*\u2020\u2021\u00a7\u00b6]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+  if (norm === "") return false;
+  if (NON_RESULT_ROW_EXACT.has(norm)) return true;
+  if (NON_RESULT_ROW_PATTERN.test(norm)) return true;
+  return NON_RESULT_ROW_SQUASHED.has((label.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(""));
+}
 
 /** Return true if a column heading names a count or hyperparameter column rather than a result metric. */
 export function isNonResultCol(label: string): boolean {

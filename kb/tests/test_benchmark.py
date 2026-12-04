@@ -2548,8 +2548,9 @@ class TestRound4Corrections(unittest.TestCase):
                 },
             }
 
-        def cand(row: int, value: str, unresolved: str | None = "duplicate_row_label") -> dict:
+        def cand(row: int, value: str, section: str | None) -> dict:
             return {
+                **({"row_section": section} if section else {}),
                 "source_id": "src-a",
                 "source_locator": "Table S2, row 'T1 | N1', column 'ToolA'",
                 "layer_sha256": "l" * 64,
@@ -2557,7 +2558,7 @@ class TestRound4Corrections(unittest.TestCase):
                 "position": {"row": row, "column": 2, "basis": "grid"},
                 "row_label": "T1",
                 "row_label_parts": ["T1", "N1"],
-                "row_label_unresolved": unresolved,
+                "row_label_unresolved": None,
                 "column_header": ["ToolA"],
                 "printed_value": value,
                 "numeric_value": value,
@@ -2570,7 +2571,7 @@ class TestRound4Corrections(unittest.TestCase):
                 "rows": rows, "row_sections": row_sections, "complete": False,
             }]
 
-        snv, indel = cand(2, "91.5"), cand(4, "70.5")
+        snv, indel = cand(2, "91.5", "SNVs"), cand(4, "70.5", "INDELs")
         sectioned = grid({"2": "SNVs", "4": "INDELs"})
         pair = bench_stages._pair_paper_cells
 
@@ -2590,7 +2591,7 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual(res["matches"], [])
         # A candidate with no section does not satisfy a store locator that names one, by position
         # or by unique value, although without the section requirement it would pair on value.
-        lone = cand(2, "91.5", unresolved=None)
+        lone = cand(2, "91.5", None)
         one_row = [{**grid({})[0], "rows": [["T1", "N1"]]}]
         res = pair([gold("g-none", "SNVs section, ", "91.5")], [lone], table_grids=one_row)
         self.assertEqual(res["matches"], [])
@@ -2627,6 +2628,17 @@ class TestRound4Corrections(unittest.TestCase):
         no_grids = bench_stages._pair_paper_cells(gold, [cand])
         for res in (without_key, with_empty, no_grids):
             self.assertEqual({k: res[k] for k in counts}, {**{k: 0 for k in counts}, "position_matched": 1})
+
+    def test_results_sharing_a_locator_are_counted_per_source(self) -> None:
+        rows = [
+            {"result_id": "r1", "source_locator": "Table 1, row 'A', column 'F1'"},
+            {"result_id": "r2", "source_locator": "Table 1, row 'A', column 'F1'"},
+            {"result_id": "r3", "source_locator": "Table 1, row 'B', column 'F1'"},
+            {"result_id": "r4", "source_locator": ""},
+            {"result_id": "r5", "source_locator": ""},
+        ]
+        self.assertEqual(bench_stages._results_sharing_a_locator(rows), 2)
+        self.assertEqual(bench_stages._results_sharing_a_locator(rows[2:3]), 0)
 
     def test_stage3_dropped_candidate_does_not_claim_shared_locator_result(self) -> None:
         shared_loc = "Table S2, row 'S1 | N1', column 'DREAM3'"

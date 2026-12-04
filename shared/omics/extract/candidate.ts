@@ -134,6 +134,8 @@ export const candidateSchema = z
     row_label_parts: z.array(z.string()),
     /** Reason when the row's label tuple could not be resolved uniquely within its table. */
     row_label_unresolved: z.string().nullable(),
+    /** The section row this row sits under. Present only in a table that has section rows. */
+    row_section: z.string().optional(),
     /** One entry per header level over this column, top level first. */
     column_header: z.array(z.string()),
     header_source: z.enum(headerSources),

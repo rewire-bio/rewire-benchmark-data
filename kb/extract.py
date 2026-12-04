@@ -1444,6 +1444,26 @@ NON_RESULT_COL_EXACT = frozenset(_STUB_RULES["non_result_col_exact"])
 _NON_RESULT_COL_PATTERNS = tuple(re.compile(pat) for pat in _STUB_RULES["non_result_col_patterns"])
 
 
+NON_RESULT_ROW_EXACT = frozenset(_STUB_RULES["non_result_row_exact"])
+_NON_RESULT_ROW_PATTERN = re.compile(_STUB_RULES["non_result_row_pattern"])
+_NON_RESULT_ROW_SQUASHED = frozenset(_STUB_RULES["non_result_row_squashed"])
+_SECTION_BANNER_RULES = _STUB_RULES["section_banner"]
+_SECTION_NOTE_PREFIX = re.compile(_SECTION_BANNER_RULES["note_prefix_pattern"], re.I)
+_WORD_RUN = re.compile(r"[^\W_]+")
+
+
+def is_non_result_row(label: str) -> bool:
+    """Return True if a row label names an aggregate, a difference or a statistic rather than a result row."""
+    norm = re.sub(r"\s+", " ", re.sub(r"[*\u2020\u2021\u00a7\u00b6]+", "", label).strip()).strip().casefold()
+    if not norm:
+        return False
+    if norm in NON_RESULT_ROW_EXACT:
+        return True
+    if _NON_RESULT_ROW_PATTERN.match(norm):
+        return True
+    return "".join(_WORD_RUN.findall(label.casefold())) in _NON_RESULT_ROW_SQUASHED
+
+
 def is_non_result_col(label: str) -> bool:
     """Return True if a column heading names a count or hyperparameter column rather than a result metric."""
     cleaned = re.sub(r"[*\u2020\u2021\u00a7\u00b6]+", "", label)
@@ -1806,6 +1826,9 @@ def build_candidate(
     row_label: str,
     row_label_parts: list[str] | None = None,
     row_label_unresolved: str | None = None,
+    row_section: str | None = None,
+    section_in_row_selector: bool = False,
+    column_selector: str | None = None,
     column_header: list[str],
     header_source: str,
     header_rule: str | None,
@@ -1827,12 +1850,14 @@ def build_candidate(
     parts = list(row_label_parts) if row_label_parts is not None else ([row_label] if row_label.strip() else [])
     non_empty_parts = [p.strip() for p in parts if p.strip()]
     row_selector_text = " | ".join(non_empty_parts) if len(parts) > 1 and non_empty_parts else row_label
+    if row_section and section_in_row_selector and row_selector_text.strip():
+        row_selector_text = f"{row_section} | {row_selector_text}"
     anc = anchor_of(anchor)
     anchors = [anc] if anc else []
     selectors: list[dict[str, Any]] = []
     if row_selector_text.strip():
         selectors.append({"key": "row", "value": row_selector_text, "form": "quoted", "raw": f"row '{row_selector_text}'"})
-    col_leaf = next((lvl for lvl in reversed(column_header) if lvl.strip()), "")
+    col_leaf = column_selector or next((lvl for lvl in reversed(column_header) if lvl.strip()), "")
     if col_leaf:
         selectors.append({"key": "column", "value": col_leaf, "form": "quoted", "raw": f"column '{col_leaf}'"})
     qualifiers = [{"kind": "layer", "text": f"layer {layer_sha256[:12]}"}]
@@ -1859,6 +1884,8 @@ def build_candidate(
         "row_label": row_label,
         "row_label_parts": parts,
         "row_label_unresolved": row_label_unresolved,
+        # Present only for a row under a section row, so tables without sections are unchanged.
+        **({"row_section": row_section} if row_section else {}),
         "column_header": column_header,
         "header_source": header_source,
         "header_rule": header_rule,
@@ -2143,6 +2170,101 @@ def _misaligned_body_rows(
     return misaligned
 
 
+def table_section_banners(
+    table: dict[str, Any],
+    h_rows: int,
+    cell_map: Mapping[tuple[int, int], dict[str, Any]],
+    misaligned: Mapping[int, str],
+    cand_rows: set[int],
+) -> dict[int, str]:
+    """Return the section rows of a table: grid row to section text.
+
+    A section row is a body row with no value and no candidate whose only text spans the table
+    (one cell across every column, or text in the first cell and nothing else), short enough to
+    be a label. A table has sections only when at least two such rows each have result rows
+    under them; one spanning row alone is not read as a section.
+    """
+    ncols = int(table["columns"])
+    nrows = int(table["rows"])
+    body_start = int(table.get("body_start", h_rows))
+    origin_by_row: dict[int, list[dict[str, Any]]] = {}
+    for c in table["cells"]:
+        origin_by_row.setdefault(int(c["row"]), []).append(c)
+    candidate_banners: dict[int, str] = {}
+    for r in range(body_start, nrows):
+        orig = origin_by_row.get(r, [])
+        if not orig or r in cand_rows or r in misaligned:
+            continue
+        if any(read_cell_value(c.get("text") or "") is not None for c in orig):
+            continue
+        max_cs = max((int(c.get("column_span", 1)) for c in orig), default=0)
+        banner_txt = ""
+        if len(orig) == 1 and max_cs >= ncols:
+            banner_txt = re.sub(r"\s+", " ", (orig[0].get("text") or "")).strip()
+        elif ncols >= 2 and len(orig) == ncols:
+            c0_txt = re.sub(r"\s+", " ", ((cell_map.get((r, 0)) or {}).get("text") or "")).strip()
+            if (
+                c0_txt
+                and not re.search(r"\d", c0_txt)
+                and all(not ((cell_map.get((r, c)) or {}).get("text") or "").strip() for c in range(1, ncols))
+            ):
+                banner_txt = c0_txt
+        if (
+            banner_txt
+            and len(banner_txt) <= _SECTION_BANNER_RULES["max_chars"]
+            and len(banner_txt.split()) <= _SECTION_BANNER_RULES["max_words"]
+            and not banner_txt.endswith(".")
+            and banner_txt[0] not in _SECTION_BANNER_RULES["footnote_marks"]
+            and not is_non_result_row(banner_txt)
+            and not _SECTION_NOTE_PREFIX.match(banner_txt)
+        ):
+            candidate_banners[r] = banner_txt
+
+    banner_data_counts: dict[int, int] = {br: 0 for br in candidate_banners}
+    cur_br: int | None = None
+    for r in range(body_start, nrows):
+        if r in candidate_banners:
+            cur_br = r
+        elif cur_br is not None and r in cand_rows:
+            banner_data_counts[cur_br] += 1
+    valid = {br: txt for br, txt in candidate_banners.items() if banner_data_counts.get(br, 0) > 0}
+    return valid if len(valid) >= 2 else {}
+
+
+def table_row_sections(
+    table: dict[str, Any],
+    h_rows: int,
+    cell_map: Mapping[tuple[int, int], dict[str, Any]],
+    misaligned: Mapping[int, str],
+    cand_rows: set[int],
+) -> dict[int, str]:
+    """Return the section each body row sits under, for tables that have section rows.
+
+    A refused row or a lone cell that is not a section row ends the current section, because
+    the rows below it may belong to a group whose section line could not be read.
+    """
+    banners = table_section_banners(table, h_rows, cell_map, misaligned, cand_rows)
+    if not banners:
+        return {}
+    ncols = int(table["columns"])
+    body_start = int(table.get("body_start", h_rows))
+    origin_count: dict[int, int] = {}
+    for c in table["cells"]:
+        origin_count[int(c["row"])] = origin_count.get(int(c["row"]), 0) + 1
+    sections: dict[int, str] = {}
+    cur = ""
+    for r in range(body_start, int(table["rows"])):
+        if r in banners:
+            cur = banners[r]
+            continue
+        if r in misaligned or (origin_count.get(r, 0) == 1 and r not in cand_rows):
+            cur = ""
+            continue
+        if cur:
+            sections[r] = cur
+    return sections
+
+
 def _extract_stub_row_parts(
     table: dict[str, Any],
     h_rows: int,
@@ -2231,6 +2353,72 @@ def _extract_stub_row_parts(
             if any(nk) and norm_counts.get(nk, 0) >= 2:
                 row_unresolved_by_row.setdefault(r, "duplicate_row_label")
     return row_parts_by_row, row_unresolved_by_row, all_rows_tuples
+
+
+def _table_selectors(
+    table: dict[str, Any],
+    h_rows: int,
+    cell_map: Mapping[tuple[int, int], dict[str, Any]],
+    misaligned: Mapping[int, str],
+    *,
+    result_cells: list[tuple[int, int, list[str], str]],
+    row_parts_by_row: dict[int, list[str]] | None,
+    row_unresolved_by_row: dict[int, str | None],
+) -> dict[str, Any]:
+    """Decide what the locators of one table's result cells need to name one cell each.
+
+    `result_cells` is (row, column, header path, row label) per cell that yields a candidate.
+    The section goes into the row selector of a row whose label is also printed under another
+    section, and the group headers into the column selector of a column whose leaf heading
+    another result column shares. Elsewhere the selectors keep their short form. A row marked
+    as a repeated label is resolved when its section makes it the only such row; the marker is
+    cleared in `row_unresolved_by_row`.
+    """
+    cand_rows = {r for r, _, _, _ in result_cells}
+    row_sections = table_row_sections(table, h_rows, cell_map, misaligned, cand_rows)
+
+    def norm(text: str) -> str:
+        return re.sub(r"\s+", " ", text).strip().lower()
+
+    row_keys: dict[int, tuple[str, ...]] = {}
+    for r, _, _, row_label in result_cells:
+        if r in row_keys:
+            continue
+        parts = row_parts_by_row.get(r) if row_parts_by_row is not None else None
+        row_keys[r] = tuple(norm(p) for p in parts) if parts is not None else (norm(row_label),)
+    rows_by_key: dict[tuple[str, ...], list[int]] = {}
+    for r, key in row_keys.items():
+        if any(key):
+            rows_by_key.setdefault(key, []).append(r)
+    rows_needing_section: set[int] = set()
+    for rows in rows_by_key.values():
+        if len(rows) < 2:
+            continue
+        sections_here = [norm(row_sections.get(r, "")) for r in rows]
+        for r, sec in zip(rows, sections_here):
+            if not sec:
+                continue
+            rows_needing_section.add(r)
+            if sections_here.count(sec) == 1 and row_unresolved_by_row.get(r) == "duplicate_row_label":
+                row_unresolved_by_row[r] = None
+
+    col_paths: dict[int, list[str]] = {}
+    for _, col, path, _ in result_cells:
+        col_paths.setdefault(col, [lvl.strip() for lvl in path if lvl.strip()])
+    leaf_counts: dict[str, int] = {}
+    for levels in col_paths.values():
+        if levels:
+            leaf_counts[norm(levels[-1])] = leaf_counts.get(norm(levels[-1]), 0) + 1
+    column_selectors = {
+        col: " | ".join(levels)
+        for col, levels in col_paths.items()
+        if len(levels) > 1 and leaf_counts[norm(levels[-1])] > 1
+    }
+    return {
+        "row_sections": row_sections,
+        "rows_needing_section": rows_needing_section,
+        "column_selectors": column_selectors,
+    }
 
 
 def grid_row_label_tuples_by_row(
@@ -2354,15 +2542,15 @@ def extract_markup_candidates(
         orientation = orientation_of(decider, row_labels, head_leaves)
         metric_context = table_metric_context(decider.metrics, [*head_leaves, *row_labels])
 
-        for cell in sorted(table["cells"], key=lambda c: (c["row"], c["column"])):
+        def read_result_cell(cell: dict[str, Any]) -> tuple[Any, list[str], list[str], dict[str, Any] | None, str] | None:
             if cell["header"] or cell["row"] < h_rows:
-                continue
+                return None
             if cell["column"] == label_col:
-                continue
+                return None
             if cell["start"] is None or cell["end"] is None:
-                continue
+                return None
             if cell["row"] in misaligned:
-                continue
+                return None
             path = headers[cell["column"]] if cell["column"] < len(headers) else []
             levels = heading_levels(path)
             label_cell = cell_map.get((cell["row"], label_col)) if label_col >= 0 else None
@@ -2371,7 +2559,23 @@ def extract_markup_candidates(
             if parsed is None and names_resource_metric(decider.metrics, [*levels, row_label], metric_context):
                 parsed = read_cell_value(cell["text"], resource_units=True)
             if parsed is None:
-                continue
+                return None
+            return parsed, path, levels, label_cell, row_label
+
+        ordered_cells = sorted(table["cells"], key=lambda c: (c["row"], c["column"]))
+        result_cells = [(cell, read) for cell in ordered_cells if (read := read_result_cell(cell)) is not None]
+        selectors = _table_selectors(
+            table,
+            h_rows,
+            cell_map,
+            misaligned,
+            result_cells=[(int(cell["row"]), int(cell["column"]), read[1], read[4]) for cell, read in result_cells],
+            row_parts_by_row=row_parts_by_row if len(stub_cols) >= 2 else None,
+            row_unresolved_by_row=row_unresolved_by_row,
+        )
+
+        for cell, read in result_cells:
+            parsed, path, levels, label_cell, row_label = read
             num_val, spread = parsed
 
             h_row = _header_row_for(table, h_rows, cell["column"], cell_map) if h_rows > 0 else None
@@ -2415,6 +2619,9 @@ def extract_markup_candidates(
                     row_label=row_label,
                     row_label_parts=row_parts_by_row.get(cell["row"]) if len(stub_cols) >= 2 else ([row_label] if row_label.strip() else []),
                     row_label_unresolved=row_unresolved_by_row.get(cell["row"]) if len(stub_cols) >= 2 else None,
+                    row_section=selectors["row_sections"].get(cell["row"]),
+                    section_in_row_selector=cell["row"] in selectors["rows_needing_section"],
+                    column_selector=selectors["column_selectors"].get(cell["column"]),
                     column_header=path,
                     header_source=h_source,
                     header_rule=h_rule,

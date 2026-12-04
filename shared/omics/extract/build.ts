@@ -21,6 +21,12 @@ export interface CandidateInput {
   row_label: string;
   row_label_parts?: string[];
   row_label_unresolved?: string | null;
+  /** The section row this row sits under, where the table has section rows. */
+  row_section?: string | null;
+  /** Whether the row selector needs the section to name one row. */
+  section_in_row_selector?: boolean;
+  /** The column selector where the leaf heading alone does not name one column. */
+  column_selector?: string | null;
   column_header: string[];
   header_source: HeaderSource;
   header_rule: string | null;
@@ -82,12 +88,15 @@ export function buildCandidate(input: CandidateInput): Candidate {
   const parts = input.row_label_parts ?? (input.row_label.trim() !== "" ? [input.row_label] : []);
   const unresolved = input.row_label_unresolved ?? null;
   const nonEmptyParts = parts.map((p) => p.trim()).filter((p) => p !== "");
-  const rowSelectorText = parts.length > 1 && nonEmptyParts.length > 0 ? nonEmptyParts.join(" | ") : input.row_label;
+  const section = input.row_section ?? null;
+  const baseRowSelector = parts.length > 1 && nonEmptyParts.length > 0 ? nonEmptyParts.join(" | ") : input.row_label;
+  const rowSelectorText =
+    section && input.section_in_row_selector && baseRowSelector.trim() !== "" ? `${section} | ${baseRowSelector}` : baseRowSelector;
   const anchor = anchorOf(input.anchor);
   const anchors = anchor ? [anchor] : [];
   const selectors: LocatorSelector[] = [];
   if (rowSelectorText.trim() !== "") selectors.push(quoted("row", rowSelectorText));
-  const heading = input.column_header.filter((level) => level.trim() !== "").slice(-1)[0] ?? "";
+  const heading = input.column_selector || (input.column_header.filter((level) => level.trim() !== "").slice(-1)[0] ?? "");
   if (heading !== "") selectors.push(quoted("column", heading));
   const qualifiers = [{ kind: "layer" as const, text: `layer ${input.layer_sha256.slice(0, 12)}` }];
   const locator = {
@@ -110,6 +119,7 @@ export function buildCandidate(input: CandidateInput): Candidate {
     row_label: input.row_label,
     row_label_parts: parts,
     row_label_unresolved: unresolved,
+    ...(section ? { row_section: section } : {}),
     column_header: input.column_header,
     header_source: input.header_source,
     header_rule: input.header_rule,
