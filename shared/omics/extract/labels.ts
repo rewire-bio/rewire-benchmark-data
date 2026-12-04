@@ -158,21 +158,41 @@ const VARIANT_MODIFIER_WORDS = new Set([
   "top",
 ]);
 
+interface MetricHeadingRulesData {
+  scib_context_metrics: string[];
+  ambiguous_headings: string[];
+}
+
+const METRIC_HEADING_RULES: MetricHeadingRulesData = JSON.parse(
+  fs.readFileSync(new URL("./metric-heading-rules.json", import.meta.url), "utf8"),
+);
+
 /** Metrics that disambiguate bare "PCR" in a table as scIB batch PCR rather than diagnostic PCR. */
-export const SCIB_CONTEXT_METRICS = new Set([
-  "scib-asw-label",
-  "scib-asw-batch",
-  "scib-clisi",
-  "scib-ilisi",
-  "scib-kbet",
-  "scib-hvg-overlap",
-  "scib-graph-connectivity",
-  "scib-cell-cycle",
-  "scib-isolated-label-f1",
-  "scib-isolated-label-silhouette",
-  "avg-bio",
-  "average-batch-score",
-]);
+export const SCIB_CONTEXT_METRICS = new Set(METRIC_HEADING_RULES.scib_context_metrics);
+
+/** Bare headings that are ambiguous unless disambiguated by parent headers, sibling columns, or caption. */
+export const AMBIGUOUS_METRIC_HEADINGS = new Set(METRIC_HEADING_RULES.ambiguous_headings);
+
+const BATCH_QUALIFIER_RE = /\b(?:batch|batch[- ]correction|batch[- ]mixing|batch[- ]effect)\b/i;
+const LABEL_QUALIFIER_RE = /\b(?:cell[- ]type|label|labels|bio[- ]conservation|biological[- ]conservation|biological[- ]preservation|bio)\b/i;
+
+/** Disambiguate a multi-level heading whose leaf or parent is bare "ASW" or "Batch integration". */
+export function disambiguateHeadingLevels(levels: readonly string[]): { printed: string; decided: string } | null {
+  const norms = levels.map((lvl) => normaliseLabel(lvl));
+  const aswIdx = norms.indexOf("asw");
+  if (aswIdx >= 0) {
+    const other = levels.filter((_, i) => i !== aswIdx).join(" ");
+    const hasBatch = BATCH_QUALIFIER_RE.test(other);
+    const hasLabel = LABEL_QUALIFIER_RE.test(other);
+    if (hasBatch && !hasLabel) return { printed: levels[aswIdx], decided: "scib-asw-batch" };
+    if (hasLabel && !hasBatch) return { printed: levels[aswIdx], decided: "scib-asw-label" };
+  }
+  const biIdx = norms.indexOf("batch integration");
+  if (biIdx >= 0 && aswIdx >= 0) {
+    return { printed: levels[biIdx], decided: "scib-asw-batch" };
+  }
+  return null;
+}
 
 function hasScibContext(contextMetrics?: ReadonlySet<string>): boolean {
   if (!contextMetrics || contextMetrics.size === 0) return false;
@@ -201,6 +221,9 @@ export function resolveMetricHeading(
 ): { decided: string | null; matches: number; condition: string | null } {
   const exact = lookupMetricKey(index, printed);
   if (exact.decided !== null || exact.matches > 1) return { ...exact, condition: null };
+  if (AMBIGUOUS_METRIC_HEADINGS.has(normaliseLabel(printed))) {
+    return { decided: null, matches: 2, condition: null };
+  }
   if (normaliseLabel(printed) === "pcr" && hasScibContext(contextMetrics)) {
     return { decided: "scib-pcr-batch", matches: 1, condition: null };
   }

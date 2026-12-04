@@ -1374,23 +1374,36 @@ _VARIANT_MODIFIER_WORDS = frozenset(
         "top",
     }
 )
+_METRIC_HEADING_RULES_PATH = REPO_ROOT / "shared" / "omics" / "extract" / "metric-heading-rules.json"
+_METRIC_HEADING_RULES = json.loads(_METRIC_HEADING_RULES_PATH.read_text("utf-8"))
 # Metrics that disambiguate bare "PCR" in a table as scIB batch PCR rather than diagnostic PCR.
-SCIB_CONTEXT_METRICS = frozenset(
-    {
-        "scib-asw-label",
-        "scib-asw-batch",
-        "scib-clisi",
-        "scib-ilisi",
-        "scib-kbet",
-        "scib-hvg-overlap",
-        "scib-graph-connectivity",
-        "scib-cell-cycle",
-        "scib-isolated-label-f1",
-        "scib-isolated-label-silhouette",
-        "avg-bio",
-        "average-batch-score",
-    }
+SCIB_CONTEXT_METRICS = frozenset(_METRIC_HEADING_RULES["scib_context_metrics"])
+# Bare headings that are ambiguous unless disambiguated by parent headers, sibling columns, or caption.
+AMBIGUOUS_METRIC_HEADINGS = frozenset(_METRIC_HEADING_RULES["ambiguous_headings"])
+
+_BATCH_QUALIFIER_RE = re.compile(r"\b(?:batch|batch[- ]correction|batch[- ]mixing|batch[- ]effect)\b", re.IGNORECASE)
+_LABEL_QUALIFIER_RE = re.compile(
+    r"\b(?:cell[- ]type|label|labels|bio[- ]conservation|biological[- ]conservation|biological[- ]preservation|bio)\b",
+    re.IGNORECASE,
 )
+
+
+def disambiguate_heading_levels(levels: list[str] | tuple[str, ...]) -> tuple[str, str] | None:
+    """Disambiguate a multi-level heading whose leaf or parent is bare 'ASW' or 'Batch integration'."""
+    norms = [normalise_label(lvl) for lvl in levels]
+    if "asw" in norms:
+        asw_idx = norms.index("asw")
+        other = " ".join(lvl for i, lvl in enumerate(levels) if i != asw_idx)
+        has_batch = bool(_BATCH_QUALIFIER_RE.search(other))
+        has_label = bool(_LABEL_QUALIFIER_RE.search(other))
+        if has_batch and not has_label:
+            return levels[asw_idx], "scib-asw-batch"
+        if has_label and not has_batch:
+            return levels[asw_idx], "scib-asw-label"
+    if "batch integration" in norms and "asw" in norms:
+        bi_idx = norms.index("batch integration")
+        return levels[bi_idx], "scib-asw-batch"
+    return None
 
 
 def _has_scib_context(context_metrics: set[str] | frozenset[str] | None) -> bool:
@@ -1418,6 +1431,8 @@ def resolve_metric_heading(
     dec, cnt = lookup_metric_key(index, printed)
     if dec is not None or cnt > 1:
         return dec, cnt, None
+    if normalise_label(printed) in AMBIGUOUS_METRIC_HEADINGS:
+        return None, 2, None
     if normalise_label(printed) == "pcr" and _has_scib_context(context_metrics):
         return "scib-pcr-batch", 1, None
     trimmed = printed.strip()
@@ -1519,6 +1534,11 @@ def decide_cell(
                 break
             if cnt > 1:
                 ambig = True
+        if not m_decided:
+            parent_dis = disambiguate_heading_levels(metric_levels)
+            if parent_dis:
+                m_printed, m_decided = parent_dis
+                ambig = False
         if m_decided:
             metric_f = {"printed": m_printed, "decided": m_decided, "read_from": metric_read_from}
         else:
@@ -1976,7 +1996,7 @@ def extract_markup_candidates(
     }
 
 
-_A1_REF_RE = re.compile(r"^([A-Za-z]+)([1-9][0-9]*)$")
+_A1_REF_RE = re.compile(r"^\$?([A-Za-z]{1,7})\$?([0-9]{1,7})$")
 _SHEET_BLOCK_RE = re.compile(r"^\f# sheet\t([0-9]+)\t([^\t\n]*)\t([^\n]*)$")
 _MAX_LEADING_HEADER_SCAN = 20
 
@@ -2002,7 +2022,10 @@ def parse_a1_reference(reference: str) -> tuple[int, int] | None:
     col = 0
     for ch in m.group(1).upper():
         col = col * 26 + (ord(ch) - 64)
-    return int(m.group(2)), col
+    row = int(m.group(2))
+    if row <= 0 or col <= 0:
+        return None
+    return row, col
 
 
 def escape_sheet_cell(value: str) -> str:

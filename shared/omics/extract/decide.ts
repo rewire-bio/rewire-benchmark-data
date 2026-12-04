@@ -12,7 +12,16 @@
  * column headings as systems than it recognises row labels. Deciding per cell would let one
  * table answer in both directions, which is a table nobody could check.
  */
-import { conceptLabels, lookup, printedUnit, recordNames, resolveMetricHeading, type LabelIndex, type NamedRecord } from "./labels";
+import {
+  conceptLabels,
+  disambiguateHeadingLevels,
+  lookup,
+  printedUnit,
+  recordNames,
+  resolveMetricHeading,
+  type LabelIndex,
+  type NamedRecord,
+} from "./labels";
 import type { CandidateField, Undecided } from "./candidate";
 import fs from "node:fs";
 import path from "node:path";
@@ -94,6 +103,8 @@ function conceptFromHeading(
     if (decided) return { printed: level, decided, ambiguous: false };
     if (matches > 1) ambiguous = true;
   }
+  const parentResolved = disambiguateHeadingLevels(levels);
+  if (parentResolved) return { ...parentResolved, ambiguous: false };
   return { printed: levels[0] ?? "", decided: null, ambiguous };
 }
 

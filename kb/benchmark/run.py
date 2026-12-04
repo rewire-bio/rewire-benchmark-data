@@ -193,7 +193,7 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             f"- Same row and value, column label differs (excluded from recall): {s2.get('same_row_value_col_differs', 0)}",
             f"- Value found in the table, row label lost (excluded from recall): {s2.get('value_found_row_lost', 0)}",
             f"- Exact printed value among paired cells: {s2['matched_exact_printed']} ({_pct(s2.get('recall_exact_printed'))})",
-            f"- Unmatched pipeline cells: {s2['unmatched_pipeline_cells']} | Promoted sample pool: {s2.get('promoted_sample_pool', 0)} (precision sample: {s2['precision_sample_count']})",
+            f"- Unmatched pipeline cells: {s2['unmatched_pipeline_cells']} | Promoted sample pool: {s2.get('promoted_sample_pool', 0)} (unmatched: {s2.get('promoted_unmatched_sample_pool', 0)}; precision sample: {s2['precision_sample_count']})",
         ])
         if wt3:
             wt3_g = wt3.get("gold_results_total", 0)
@@ -259,6 +259,7 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             "## Stage 3: Attachment",
             "",
             f"- Scored on: `{s3.get('scored_on', 'linked_batch.jsonl')}`",
+            f"- Promoted results: {s3.get('promoted_results', 0)} (matched and promoted: {s3['matched_and_promoted']}, promoted with no store counterpart: {s3.get('promoted_unmatched', 0)})",
             f"- Matched cells: {s3['matched_cells']}, matched and promoted: {s3['matched_and_promoted']}, dropped in promote: {s3['dropped_in_promote']}",
             f"- dataset linked to an existing store dataset or subset record: {dl.get('linked', 0)} of {dl.get('total', s3['matched_and_promoted'])}"
             + (f" ({dl['rate']:.1%})" if dl.get("rate") is not None else " (not measured: 0 matched promoted cells)"),
@@ -285,14 +286,46 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
                 co = cohorts.get(cname) or {}
                 cdl = co.get("dataset_linked_to_existing") or {}
                 lines.append(
-                    f"- **{clabel}**: matched={co.get('matched_cells', 0)}, promoted={co.get('matched_and_promoted', 0)}, "
-                    f"dropped={co.get('dropped_in_promote', 0)}, dataset_linked={cdl.get('linked', 0)}/{cdl.get('total', 0)}"
+                    f"- **{clabel}**: promoted_results={co.get('promoted_results', 0)}, "
+                    f"matched={co.get('matched_cells', 0)}, matched_and_promoted={co.get('matched_and_promoted', 0)}, "
+                    f"promoted_unmatched={co.get('promoted_unmatched', 0)}, dropped={co.get('dropped_in_promote', 0)}, "
+                    f"dataset_linked={cdl.get('linked', 0)}/{cdl.get('total', 0)}"
                 )
                 for fn in ("reported_name", "metric", "direction", "unit"):
                     fst = (co.get("fields") or {}).get(fn) or {}
                     lines.append(
                         f"  - `{fn}`: agree={fst.get('agree', 0)}/{fst.get('compared', 0)} "
                         f"(all={_pct(fst.get('agreement_all'))}, pop={_pct(fst.get('agreement_populated'))})"
+                    )
+        per_p3 = s3.get("per_paper") or []
+        s3_by_sp = s3.get("by_split") or {}
+        if per_p3 or "test" in s3_by_sp:
+            lines.extend([
+                "",
+                "### Stage 3 Promoted Outputs by Paper",
+                "",
+                "| Paper | Split | Matched | Promoted | Promoted & matched | Promoted unmatched | Dropped |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            ])
+            shown_p3 = [
+                p for p in per_p3
+                if scorecard.get("set") != "all" or p.get("split") != "test"
+            ]
+            for p3 in shown_p3:
+                lines.append(
+                    f"| {p3['source_id']} | {p3.get('split', '')} | {p3.get('matched_cells', 0)} | "
+                    f"{p3.get('promoted_results', 0)} | {p3.get('matched_and_promoted', 0)} | "
+                    f"{p3.get('promoted_unmatched', 0)} | {p3.get('dropped_in_promote', 0)} |"
+                )
+            if scorecard.get("set") == "all":
+                ts3 = s3_by_sp.get("test") or {}
+                if ts3:
+                    test_p3_rows = [p for p in per_p3 if p.get("split") == "test"]
+                    lines.append(
+                        f"| test (aggregate totals, {scorecard.get('paper_counts', {}).get('test', len(test_p3_rows))} papers) | test | "
+                        f"{ts3.get('matched_cells', 0)} | {ts3.get('promoted_results', 0)} | "
+                        f"{ts3.get('matched_and_promoted', 0)} | {ts3.get('promoted_unmatched', 0)} | "
+                        f"{ts3.get('dropped_in_promote', 0)} |"
                     )
         drop_reasons = s3.get("drop_reasons") or {}
         if drop_reasons or s3["dropped_in_promote"]:

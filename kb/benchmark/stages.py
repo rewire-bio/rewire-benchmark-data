@@ -1975,10 +1975,13 @@ def _evaluate_single_paper(
                 disagreements_rows.append(row_d)
 
     cand_by_loc_pv: dict[tuple[str, str], dict[str, Any]] = {}
+    cand_by_cid: dict[str, dict[str, Any]] = {}
     for cand in cands:
         cl = str(cand.get("source_locator") or (cand.get("locator") or {}).get("printed") or "")
         pv = _norm_printed(str(cand.get("printed_value") or ""))
         cand_by_loc_pv.setdefault((cl, pv), cand)
+        if cand.get("candidate_id"):
+            cand_by_cid[str(cand["candidate_id"])] = cand
 
     promoted_pool_rows: list[dict[str, Any]] = []
     for r in scored_records:
@@ -1988,7 +1991,13 @@ def _evaluate_single_paper(
         p_att = _extract_promoted_attachment(r, prom_by_id)
         rloc = str(attrs.get("source_locator") or "")
         rpv = _norm_printed(str(attrs.get("printed_value") or ""))
-        src_cand = cand_by_loc_pv.get((rloc, rpv))
+        cid_match = promoted_cid_by_resid.get(r["id"])
+        src_cand = (cand_by_cid.get(cid_match) if cid_match else None) or cand_by_loc_pv.get((rloc, rpv))
+        if src_cand is not None:
+            anc = src_cand.get("anchor") or {}
+            table_name = str(anc.get("label") or "").strip() or f"{anc.get('kind', 'table')}#{anc.get('index', anc.get('table_index', 0))}"
+        else:
+            table_name = rloc.split(",", 1)[0].strip() or "unknown"
         row_p: dict[str, Any] = {
             "pool": "promoted_output",
             "source_id": sid,
@@ -1997,7 +2006,8 @@ def _evaluate_single_paper(
             "stratum": stratum,
             "open_access": is_open_access,
             "result_id": r["id"],
-            "candidate_id": promoted_cid_by_resid.get(r["id"]) or (src_cand.get("candidate_id") if src_cand else None),
+            "candidate_id": cid_match or (src_cand.get("candidate_id") if src_cand else None),
+            "table": table_name,
             "matched_to_gold": r["id"] in used_prom_ids,
             "source_locator": rloc,
             "printed_value": attrs.get("printed_value"),
@@ -2010,6 +2020,9 @@ def _evaluate_single_paper(
         if is_open_access and src_cand is not None:
             row_p["table_text"] = _table_context_snippet(src_cand)
         promoted_pool_rows.append(row_p)
+
+    promoted_results_count = len(promoted_pool_rows)
+    promoted_unmatched_count = max(0, promoted_results_count - matched_and_promoted)
 
     return {
         "source_id": sid,
@@ -2034,6 +2047,8 @@ def _evaluate_single_paper(
         "per_paper_cell_row": per_paper_cell_row,
         "unmatched_pool_rows": unmatched_pool_rows,
         "promoted_pool_rows": promoted_pool_rows,
+        "promoted_results": promoted_results_count,
+        "promoted_unmatched": promoted_unmatched_count,
         "matched_cells_count": matched_cells_count,
         "matched_and_promoted": matched_and_promoted,
         "dropped_in_promote": dropped_in_promote,
@@ -2206,17 +2221,22 @@ def run_papers_stages_1_2_3_6_7(
     per_paper_cells: list[dict[str, Any]] = []
 
     matched_cells_count = 0
+    promoted_results_total = 0
     matched_and_promoted = 0
+    promoted_unmatched_total = 0
     dropped_in_promote = 0
     dataset_linked_total = 0
     drop_reasons_total: collections.Counter[str] = collections.Counter()
     drop_reasons_exact_total: collections.Counter[str] = collections.Counter()
     drop_reasons_by_paper: list[dict[str, Any]] = []
+    stage3_per_paper: list[dict[str, Any]] = []
     stage3_by_split: dict[str, dict[str, Any]] = collections.defaultdict(
         lambda: {
             "papers_with_drops": 0,
             "matched_cells": 0,
+            "promoted_results": 0,
             "matched_and_promoted": 0,
+            "promoted_unmatched": 0,
             "dropped_in_promote": 0,
             "reasons": collections.Counter(),
             "reasons_exact": collections.Counter(),
@@ -2231,7 +2251,9 @@ def run_papers_stages_1_2_3_6_7(
     cohort_accum: dict[str, dict[str, Any]] = {
         c_name: {
             "matched_cells": 0,
+            "promoted_results": 0,
             "matched_and_promoted": 0,
+            "promoted_unmatched": 0,
             "dropped_in_promote": 0,
             "dataset_linked": 0,
             "fields": {
@@ -2309,14 +2331,31 @@ def run_papers_stages_1_2_3_6_7(
         for ul in pr.get("unparsed_locators") or []:
             unparsed_locators_all.append({**ul, "source_id": sid, "split": split})
 
+        p_prom_res = int(pr.get("promoted_results", len(pr.get("promoted_pool_rows") or [])))
+        p_prom_unm = int(pr.get("promoted_unmatched", max(0, p_prom_res - pr["matched_and_promoted"])))
         matched_cells_count += pr["matched_cells_count"]
+        promoted_results_total += p_prom_res
         matched_and_promoted += pr["matched_and_promoted"]
+        promoted_unmatched_total += p_prom_unm
         dropped_in_promote += pr["dropped_in_promote"]
         dataset_linked_total += pr.get("dataset_linked_count", 0)
         s3_sp = stage3_by_split[split]
         s3_sp["matched_cells"] += pr["matched_cells_count"]
+        s3_sp["promoted_results"] += p_prom_res
         s3_sp["matched_and_promoted"] += pr["matched_and_promoted"]
+        s3_sp["promoted_unmatched"] += p_prom_unm
         s3_sp["dropped_in_promote"] += pr["dropped_in_promote"]
+        stage3_per_paper.append({
+            "source_id": sid,
+            "split": split,
+            "stratum": stratum,
+            "gold_results": pr["gold_results_total"],
+            "matched_cells": pr["matched_cells_count"],
+            "promoted_results": p_prom_res,
+            "matched_and_promoted": pr["matched_and_promoted"],
+            "promoted_unmatched": p_prom_unm,
+            "dropped_in_promote": pr["dropped_in_promote"],
+        })
         p_drops = pr.get("drop_reasons") or {}
         if pr["dropped_in_promote"] > 0:
             drop_reasons_total.update(p_drops)
@@ -2328,14 +2367,18 @@ def run_papers_stages_1_2_3_6_7(
                 "source_id": sid,
                 "split": split,
                 "matched_cells": pr["matched_cells_count"],
+                "promoted_results": p_prom_res,
                 "matched_and_promoted": pr["matched_and_promoted"],
+                "promoted_unmatched": p_prom_unm,
                 "dropped_in_promote": pr["dropped_in_promote"],
                 "reasons": dict(sorted(p_drops.items(), key=lambda kv: (-kv[1], kv[0]))),
             })
         cohort_key = "development_papers" if sid in dev_papers_set else "other_papers"
         co = cohort_accum[cohort_key]
         co["matched_cells"] += pr["matched_cells_count"]
+        co["promoted_results"] += p_prom_res
         co["matched_and_promoted"] += pr["matched_and_promoted"]
+        co["promoted_unmatched"] += p_prom_unm
         co["dropped_in_promote"] += pr["dropped_in_promote"]
         co["dataset_linked"] += pr.get("dataset_linked_count", 0)
         for field in attach_fields:
@@ -2390,28 +2433,70 @@ def run_papers_stages_1_2_3_6_7(
                 break
         return picked
 
-    # Draw stratified precision sample from BOTH promoted output and unmatched raw candidates.
-    rng = random.Random(SEED)
-    def _sample_split_precision(sp_name: str, quota: int) -> list[dict[str, Any]]:
-        sp_prom = [u for u in promoted_pool if u["split"] == sp_name]
-        sp_unm = [u for u in unmatched_pool if u["split"] == sp_name]
-        take_prom = min(len(sp_prom), max(0, quota // 2) if sp_unm else quota)
-        if sp_prom and take_prom == 0 and quota > 0:
-            take_prom = min(len(sp_prom), quota)
-        chosen_prom = _stratified_sample(
-            sp_prom,
-            take_prom,
-            key_fn=lambda x: (x["source_id"], str(x.get("result_id") or x.get("candidate_id"))),
+    def _stratified_by_paper_and_table(
+        rows: list[dict[str, Any]],
+        n_target: int,
+        key_fn: Any,
+    ) -> list[dict[str, Any]]:
+        if n_target <= 0 or not rows:
+            return []
+        by_paper: dict[str, dict[str, list[dict[str, Any]]]] = collections.defaultdict(
+            lambda: collections.defaultdict(list)
         )
-        rem_q = max(0, quota - len(chosen_prom))
+        for r in sorted(rows, key=key_fn):
+            tbl_k = str(r.get("table") or str(r.get("source_locator") or "").split(",", 1)[0].strip() or "unknown")
+            by_paper[str(r["source_id"])][tbl_k].append(r)
+        paper_order = sorted(by_paper)
+        rng.shuffle(paper_order)
+        table_queues: dict[str, list[str]] = {}
+        table_cursor: dict[str, int] = {}
+        for sid_k in paper_order:
+            tbls = sorted(by_paper[sid_k])
+            rng.shuffle(tbls)
+            for tk in tbls:
+                rng.shuffle(by_paper[sid_k][tk])
+            table_queues[sid_k] = tbls
+            table_cursor[sid_k] = 0
+        picked: list[dict[str, Any]] = []
+        while len(picked) < n_target:
+            added_round = False
+            for sid_k in paper_order:
+                if len(picked) >= n_target:
+                    break
+                tbls = table_queues[sid_k]
+                if not tbls:
+                    continue
+                n_tbls = len(tbls)
+                for off in range(n_tbls):
+                    t_idx = (table_cursor[sid_k] + off) % n_tbls
+                    lst = by_paper[sid_k][tbls[t_idx]]
+                    if lst:
+                        picked.append(lst.pop(0))
+                        table_cursor[sid_k] = (t_idx + 1) % n_tbls
+                        added_round = True
+                        break
+            if not added_round:
+                break
+        return picked
+
+    # Draw stratified precision sample from unmatched promoted cells (by paper and table) and unmatched raw candidates.
+    rng = random.Random(SEED)
+    def _sample_split_precision(sp_name: str, prom_quota: int, unm_quota: int) -> list[dict[str, Any]]:
+        sp_prom_unm = [u for u in promoted_pool if u["split"] == sp_name and not u.get("matched_to_gold")]
+        sp_unm = [u for u in unmatched_pool if u["split"] == sp_name]
+        chosen_prom = _stratified_by_paper_and_table(
+            sp_prom_unm,
+            min(len(sp_prom_unm), prom_quota),
+            key_fn=lambda x: (x["source_id"], str(x.get("table") or ""), str(x.get("result_id") or x.get("candidate_id"))),
+        )
         chosen_unm = _stratified_sample(
             sp_unm,
-            rem_q,
+            min(len(sp_unm), unm_quota),
             key_fn=lambda x: (x["source_id"], str(x.get("candidate_id"))),
         )
         return chosen_prom + chosen_unm
 
-    precision_sample = _sample_split_precision("dev", 20) + _sample_split_precision("test", 40)
+    precision_sample = _sample_split_precision("dev", 60, 20) + _sample_split_precision("test", 60, 20)
 
     dis_dev = sorted([d for d in disagreements_all if d["split"] == "dev"], key=lambda x: (x["source_id"], x["store_result_id"], x["field"]))
     dis_test = sorted([d for d in disagreements_all if d["split"] == "test"], key=lambda x: (x["source_id"], x["store_result_id"], x["field"]))
@@ -2544,6 +2629,7 @@ def run_papers_stages_1_2_3_6_7(
         },
         "unmatched_pipeline_cells": len(unmatched_pool),
         "promoted_sample_pool": len(promoted_pool),
+        "promoted_unmatched_sample_pool": sum(1 for u in promoted_pool if not u.get("matched_to_gold")),
         "precision_sample_count": len(precision_sample),
         "by_split": {sp: dict(cnt) for sp, cnt in sorted(cells_by_split.items())},
         "per_paper": per_paper_cells,
@@ -2573,7 +2659,9 @@ def run_papers_stages_1_2_3_6_7(
     stage3 = {
         "scored_on": "linked_batch.jsonl",
         "matched_cells": matched_cells_count,
+        "promoted_results": promoted_results_total,
         "matched_and_promoted": matched_and_promoted,
+        "promoted_unmatched": promoted_unmatched_total,
         "dropped_in_promote": dropped_in_promote,
         "dataset_linked_to_existing": {
             "linked": dataset_linked_total,
@@ -2584,7 +2672,9 @@ def run_papers_stages_1_2_3_6_7(
         "cohorts": {
             c_name: {
                 "matched_cells": co["matched_cells"],
+                "promoted_results": co["promoted_results"],
                 "matched_and_promoted": co["matched_and_promoted"],
+                "promoted_unmatched": co["promoted_unmatched"],
                 "dropped_in_promote": co["dropped_in_promote"],
                 "dataset_linked_to_existing": {
                     "linked": co["dataset_linked"],
@@ -2601,13 +2691,16 @@ def run_papers_stages_1_2_3_6_7(
             sp_name: {
                 "papers_with_drops": d["papers_with_drops"],
                 "matched_cells": d["matched_cells"],
+                "promoted_results": d["promoted_results"],
                 "matched_and_promoted": d["matched_and_promoted"],
+                "promoted_unmatched": d["promoted_unmatched"],
                 "dropped_in_promote": d["dropped_in_promote"],
                 "reasons": dict(sorted(d["reasons"].items(), key=lambda kv: (-kv[1], kv[0]))),
                 "reasons_exact": dict(sorted(d["reasons_exact"].items(), key=lambda kv: (-kv[1], kv[0]))),
             }
             for sp_name, d in sorted(stage3_by_split.items())
         },
+        "per_paper": sorted(stage3_per_paper, key=lambda r: (r["split"], -r["promoted_results"], r["source_id"])),
         "drop_reasons_by_paper": sorted(drop_reasons_by_paper, key=lambda r: (-r["dropped_in_promote"], r["source_id"])),
         "twome_lm_table1_swapped_disagreements": twome_t1_swaps,
         "disagreements_total": len(disagreements_all),

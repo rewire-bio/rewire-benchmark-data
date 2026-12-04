@@ -57,6 +57,8 @@ if str(REPO_ROOT) not in sys.path:
 import audit as kb_audit  # noqa: E402
 import duplicates as kb_duplicates  # noqa: E402
 import extract as kb_extract  # noqa: E402
+import ground as _unused_ground_check  # noqa: F401
+import grounding_rules as kb_grounding_rules  # noqa: E402
 import identity as kb_identity  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
 import queries as kb_queries  # noqa: E402
@@ -192,6 +194,27 @@ NON_RESULT_COL_EXACT = frozenset(
         "sequence length (bp)",
         "split",
         "size",
+        "total",
+        "count",
+        "counts",
+        "total count",
+        "total counts",
+        "variants",
+        "genes",
+        "proteins",
+        "reads",
+        "records",
+        "entries",
+        "datasets",
+        "# variants",
+        "# genes",
+        "# proteins",
+        "# reads",
+        "# tools",
+        "# models",
+        "# methods",
+        "# datasets",
+        "# records",
         "n",
         "year",
         "ref",
@@ -202,7 +225,12 @@ NON_RESULT_COL_EXACT = frozenset(
 )
 
 NON_RESULT_TABLE_CAPTION_RE = re.compile(
-    r"\b(?:dataset\s+(?:composition|statistics|summary|sizes?|splits?)"
+    r"\b(?:(?:dataset|cohort|sample|data|benchmark|tool|model|method|variant|gene|cell)\s+"
+    r"(?:composition|statistics|summary|sizes?|splits?|counts?|breakdown)"
+    r"|(?:composition|breakdown)\s+of\b"
+    r"|(?:counts?|number)\s+(?:of|per|by)\s+"
+    r"(?:samples|variants|genes|proteins|reads|sequences|records|datasets|tools|models|methods|positives|negatives)"
+    r"|counts?\s+(?:per|by)\s+(?:tool|model|method|dataset|sample)"
     r"|hyperparameter(?:s|\s+settings?)?"
     r"|training\s+(?:details|hyperparameters|configuration|settings)"
     r"|model\s+(?:architecture|hyperparameters|parameters)"
@@ -364,13 +392,86 @@ def _is_non_result_row(label: str) -> bool:
     return sq in {"change", "pctchange", "relativechange", "pvalue", "samplesize", "datasetsize"}
 
 
+def _generic_system_keys() -> frozenset[str]:
+    """Normalised names in kb/curation/generic_architecture_names.txt excluded from system-hit counts."""
+    keys: set[str] = set()
+    path = kb_grounding_rules.GENERIC_ARCHITECTURES_PATH
+    if path.is_file():
+        for line in path.read_text("utf-8").splitlines():
+            stripped = line.split("#", 1)[0].strip()
+            if not stripped:
+                continue
+            keys.add(_normalise_key(stripped))
+            n_tok = kb_grounding_rules._norm_model_tokens(stripped)
+            if n_tok:
+                keys.add(n_tok)
+                keys.add("".join(n_tok.split()).replace(".", ""))
+    keys.update(kb_grounding_rules.load_generic_architecture_names())
+    return frozenset(k for k in keys if k)
+
+
+def _caption_disambiguates_heading(caption: str, heading: str) -> str | None:
+    """Resolve bare 'ASW' or 'Batch integration' when the table caption defines it explicitly."""
+    if not caption or not heading:
+        return None
+    norm = kb_extract.normalise_label(heading)
+    if norm == "asw":
+        is_label = bool(
+            re.search(
+                r"\bASW\s*(?:\([^)]*(?:cell[- ]type|label)[^)]*\)|(?:denotes|means|refers\s+to|stands\s+for|is)\s+(?:the\s+)?(?:cell[- ]type|label)\s+(?:average\s+)?silhouette)"
+                r"|\b(?:cell[- ]type|label)\s+(?:average\s+)?silhouette\s+(?:width\s+)?\(\s*ASW\s*\)",
+                caption,
+                re.IGNORECASE,
+            )
+        )
+        is_batch = bool(
+            re.search(
+                r"\bASW\s*(?:\([^)]*\bbatch\b[^)]*\)|(?:denotes|means|refers\s+to|stands\s+for|is)\s+(?:the\s+)?batch\s+(?:average\s+)?silhouette)"
+                r"|\bbatch\s+(?:average\s+)?silhouette\s+(?:width\s+)?\(\s*ASW\s*\)",
+                caption,
+                re.IGNORECASE,
+            )
+        )
+        if is_label and not is_batch:
+            return "scib-asw-label"
+        if is_batch and not is_label:
+            return "scib-asw-batch"
+        return None
+    if norm == "batch integration":
+        is_asw_batch = bool(
+            re.search(
+                r"\bbatch\s+integration\s*(?:\([^)]*(?:batch\s+ASW|ASW_?label/batch|batch\s+silhouette)[^)]*\)|(?:denotes|means|refers\s+to|is)\s+(?:the\s+)?(?:batch\s+ASW|ASW_?label/batch|batch\s+silhouette))",
+                caption,
+                re.IGNORECASE,
+            )
+        )
+        is_agg_batch = bool(
+            re.search(
+                r"\bbatch\s+integration\s*(?:\([^)]*(?:batch[- ]correction\s+score|mean\s+of|average\s+of)[^)]*\)|(?:denotes|means|refers\s+to|is)\s+(?:the\s+)?(?:scIB\s+batch[- ]correction\s+score|aggregate\s+batch\s+score|mean\s+of\s+[^.;]*batch))",
+                caption,
+                re.IGNORECASE,
+            )
+        )
+        if is_asw_batch and not is_agg_batch:
+            return "scib-asw-batch"
+        if is_agg_batch and not is_asw_batch:
+            return "scib-batch-correction-score"
+        return None
+    return None
+
+
 def _is_non_result_col(label: str) -> bool:
     norm = _normalise_key(label)
     if not norm:
         return False
     if norm in NON_RESULT_COL_EXACT:
         return True
-    if re.match(r"^(?:no\.|#|number of)\s+(?:params|parameters|samples|datasets|classes|layers|sequences|epochs)\b", norm):
+    if re.match(
+        r"^(?:no\.|#|num\.|number\s+of|total\s+number\s+of|count\s+of)\s+"
+        r"(?:params|parameters|samples|datasets|classes|layers|sequences|epochs|"
+        r"variants|genes|proteins|reads|tools|models|methods|records|entries|items|cases|cells|clusters|batches|positives|negatives)\b",
+        norm,
+    ):
         return True
     if re.match(r"^(?:learning rate|batch size|sequence length|dataset size|sample size)\b", norm):
         return True
@@ -378,20 +479,26 @@ def _is_non_result_col(label: str) -> bool:
 
 
 def _metric_hits_in_text(text: str, metric_labels: dict[str, list[str]]) -> list[tuple[str, str]]:
-    """Find unambiguous exact multi-word or token metric mentions inside a caption."""
+    """Find unambiguous exact multi-word or token metric mentions inside a caption without double-counting sub-spans."""
     if not text.strip():
         return []
     tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9_@+.-]*", text)
     hits: dict[str, str] = {}
+    consumed: set[int] = set()
     for width in range(min(6, len(tokens)), 0, -1):
         for start in range(0, len(tokens) - width + 1):
+            span = range(start, start + width)
+            if any(idx in consumed for idx in span):
+                continue
             phrase = " ".join(tokens[start : start + width])
             norm = kb_extract.normalise_label(phrase)
             if len(norm) < 2 or norm in ("in", "on", "of", "at", "by", "to", "or", "a"):
                 continue
             dec = _lookup_metric(metric_labels, phrase)
-            if dec and dec not in hits:
-                hits[dec] = phrase
+            if dec:
+                if dec not in hits:
+                    hits[dec] = phrase
+                consumed.update(span)
     return sorted(hits.items())
 
 
@@ -404,6 +511,39 @@ def _lookup_metric(
     """Resolve a metric label unambiguously using the shared extractor vocabulary rule."""
     dec, _, _ = kb_extract.resolve_metric_heading(metric_labels, label, context_metrics=context_metrics)
     return dec
+
+
+def _resolve_metric_levels(
+    metric_labels: dict[str, list[str]],
+    levels: list[str] | tuple[str, ...],
+    *,
+    context_metrics: set[str] | frozenset[str] | None = None,
+    caption: str = "",
+    valid_metrics: set[str] | frozenset[str] | None = None,
+) -> tuple[str | None, str, int, str | None, bool]:
+    """Resolve metric across heading levels with parent and caption disambiguation."""
+    leaf = levels[0] if levels else ""
+    ambig = False
+    for idx_lvl, mlvl in enumerate(levels):
+        dec, cnt, sub_cond = kb_extract.resolve_metric_heading(
+            metric_labels, mlvl, context_metrics=context_metrics
+        )
+        if dec and (valid_metrics is None or dec in valid_metrics):
+            return dec, mlvl, idx_lvl, sub_cond, False
+        if cnt > 1:
+            ambig = True
+    parent_dis = kb_extract.disambiguate_heading_levels(levels)
+    if parent_dis:
+        p_printed, p_dec = parent_dis
+        if valid_metrics is None or p_dec in valid_metrics:
+            p_idx = list(levels).index(p_printed)
+            return p_dec, p_printed, p_idx, None, False
+    if caption:
+        for idx_lvl, mlvl in enumerate(levels):
+            cap_dec = _caption_disambiguates_heading(caption, mlvl)
+            if cap_dec and (valid_metrics is None or cap_dec in valid_metrics):
+                return cap_dec, mlvl, idx_lvl, None, False
+    return None, leaf, 0, None, ambig
 
 
 def _is_valid_span(span: Any) -> bool:
@@ -1261,12 +1401,14 @@ def _classify_table_shape(
     known_systems_norm: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Deterministically classify table shape using metric lookups, axis headers, and caption systems."""
+    generic_keys = _generic_system_keys()
     if known_systems_norm is None:
         known_systems_norm = frozenset(
             _normalise_key(_strip_footnote_marks(lbl))
             for lbl in (set(paper_system_labels) | set(store_system_labels))
             if lbl and lbl.strip()
         )
+    known_systems_norm = frozenset(k for k in known_systems_norm if k not in generic_keys)
     caption = rows[0]["anchor"].get("caption", "") if rows else ""
     if stub_info is None:
         stub_info = _table_stub_info(rows, grid_table=grid_table, metric_labels=metric_labels)
@@ -1285,20 +1427,42 @@ def _classify_table_shape(
 
     col_leafs: list[str] = list(stub_info["col_leafs"])
     col_paths: list[list[str]] = list(stub_info["col_paths"])
-    context_metrics = kb_extract.table_metric_context(metric_labels, [*row_labels, *col_leafs])
+    ctx_seed = set(kb_extract.table_metric_context(metric_labels, [*row_labels, *col_leafs]))
+    for path in col_paths:
+        dec, _, _, _, _ = _resolve_metric_levels(metric_labels, path, caption=caption)
+        if dec:
+            ctx_seed.add(dec)
+    for rl in row_labels:
+        dec, _, _, _, _ = _resolve_metric_levels(metric_labels, [rl], caption=caption)
+        if dec:
+            ctx_seed.add(dec)
+    context_metrics = frozenset(ctx_seed)
 
-    row_metric_hits = sum(
-        1
-        for lbl in row_labels
-        if not _is_non_result_row(lbl)
-        and _lookup_metric(metric_labels, lbl, context_metrics=context_metrics) is not None
-    )
-    col_metric_hits = sum(
-        1
-        for lbl in col_leafs
-        if not _is_non_result_col(lbl)
-        and _lookup_metric(metric_labels, lbl, context_metrics=context_metrics) is not None
-    )
+    row_metric_hits = 0
+    ambig_rows: list[str] = []
+    for lbl in row_labels:
+        if _is_non_result_row(lbl):
+            continue
+        dec, _, _, _, ambig = _resolve_metric_levels(
+            metric_labels, [lbl], context_metrics=context_metrics, caption=caption
+        )
+        if dec is not None:
+            row_metric_hits += 1
+        elif ambig and lbl not in ambig_rows:
+            ambig_rows.append(lbl)
+
+    col_metric_hits = 0
+    ambig_cols: list[str] = []
+    for path in col_paths:
+        if not path or _is_non_result_col(path[0]):
+            continue
+        dec, _, _, _, ambig = _resolve_metric_levels(
+            metric_labels, path, context_metrics=context_metrics, caption=caption
+        )
+        if dec is not None:
+            col_metric_hits += 1
+        elif ambig and path[0].strip() and path[0].strip() not in ambig_cols:
+            ambig_cols.append(path[0].strip())
     col_non_result = sum(1 for lbl in col_leafs if _is_non_result_col(lbl))
     row_non_result = sum(1 for lbl in row_labels if _is_non_result_row(lbl))
 
@@ -1347,12 +1511,55 @@ def _classify_table_shape(
     elif row_metric_hits > col_metric_hits:
         metric_axis = "rows"
     else:
-        cap_metrics = _metric_hits_in_text(caption, metric_labels)
         if (
-            len(cap_metrics) == 1
-            and not NON_RESULT_TABLE_CAPTION_RE.search(caption)
-            and not CAPTION_DIFF_OR_RANK_RE.search(caption)
+            NON_RESULT_TABLE_CAPTION_RE.search(caption)
+            or (col_non_result > 0 and col_non_result == len(col_leafs))
+            or (row_non_result > 0 and row_non_result == len(row_labels))
         ):
+            return {
+                "shape": "refused",
+                "reason": "non_result_table: dataset composition, counts, or hyperparameters with no metric axis",
+                "caption_metric": None,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": [],
+            }
+        if ambig_cols or ambig_rows:
+            ambig_list = list(dict.fromkeys([*ambig_cols, *ambig_rows]))
+            return {
+                "shape": "refused",
+                "reason": (
+                    f"ambiguous_metric_heading: ambiguous header(s) {ambig_list!r} "
+                    "are not disambiguated by parent headers, sibling columns, or caption"
+                ),
+                "caption_metric": None,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": [],
+            }
+        cap_metrics = _metric_hits_in_text(caption, metric_labels)
+        if len(cap_metrics) >= 2:
+            return {
+                "shape": "refused",
+                "reason": (
+                    "ambiguous_caption_metrics: caption names multiple metrics "
+                    f"({[f'{k} ({p!r})' for k, p in cap_metrics]}) without a metric axis"
+                ),
+                "caption_metric": None,
+                "fixed_system": None,
+                "stub_headers": stub_headers,
+                "stub_cols": stub_cols,
+                "sys_stub_pos": None,
+                "row_stubs": stub_info["row_stubs"],
+                "matched_caption_systems": [],
+            }
+        if len(cap_metrics) == 1 and not CAPTION_DIFF_OR_RANK_RE.search(caption):
             cap_metric_key, cap_metric_phrase = cap_metrics[0]
             if sys_stub_pos is not None and not col_axis_has_word:
                 metric_axis = "columns"
@@ -2079,8 +2286,11 @@ def promote(
             table_groups.setdefault(key, []).append(c)
 
         # Pass 1: classify tables with declared axis header words or known store systems.
+        generic_keys = _generic_system_keys()
         known_store_systems = frozenset(
-            lbl for lbl in store.canonical_system_labels if _lookup_metric(metric_labels, lbl) is None
+            lbl
+            for lbl in store.canonical_system_labels
+            if _lookup_metric(metric_labels, lbl) is None and lbl not in generic_keys
         )
         pass1_stubs: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
         pass1_shapes: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
@@ -2301,22 +2511,25 @@ def promote(
                         if any(_is_non_result_col(m) for m in levels):
                             exclude(f"non_result_column_or_metric:{levels[0]}")
                             continue
-                        matched_metric: str | None = None
-                        matched_metric_heading = levels[0]
-                        matched_idx = 0
-                        metric_sub_cond: str | None = None
-                        for idx_lvl, mlvl in enumerate(levels):
-                            dec, _, sub_cond = kb_extract.resolve_metric_heading(
-                                metric_labels, mlvl, context_metrics=context_metrics
-                            )
-                            if dec and dec in valid_metrics:
-                                matched_metric = dec
-                                matched_metric_heading = mlvl
-                                matched_idx = idx_lvl
-                                metric_sub_cond = sub_cond
-                                break
+                        (
+                            matched_metric,
+                            matched_metric_heading,
+                            matched_idx,
+                            metric_sub_cond,
+                            metric_ambig,
+                        ) = _resolve_metric_levels(
+                            metric_labels,
+                            levels,
+                            context_metrics=context_metrics,
+                            caption=caption,
+                            valid_metrics=valid_metrics,
+                        )
                         if not matched_metric:
-                            exclude(f"unresolved_metric:{levels[0]}")
+                            exclude(
+                                f"ambiguous_metric_heading:{levels[0]}"
+                                if metric_ambig
+                                else f"unresolved_metric:{levels[0]}"
+                            )
                             continue
                         cond_parts = [p.strip() for i_lvl, p in enumerate(levels) if i_lvl != matched_idx and p.strip()]
                         if metric_sub_cond:
@@ -2351,22 +2564,25 @@ def promote(
                     if any(_is_non_result_col(m) for m in levels):
                         exclude(f"non_result_column_or_metric:{levels[0]}")
                         continue
-                    matched_metric = None
-                    matched_metric_heading = levels[0]
-                    matched_idx = 0
-                    metric_sub_cond = None
-                    for idx_lvl, mlvl in enumerate(levels):
-                        dec, _, sub_cond = kb_extract.resolve_metric_heading(
-                            metric_labels, mlvl, context_metrics=context_metrics
-                        )
-                        if dec and dec in valid_metrics:
-                            matched_metric = dec
-                            matched_metric_heading = mlvl
-                            matched_idx = idx_lvl
-                            metric_sub_cond = sub_cond
-                            break
+                    (
+                        matched_metric,
+                        matched_metric_heading,
+                        matched_idx,
+                        metric_sub_cond,
+                        metric_ambig,
+                    ) = _resolve_metric_levels(
+                        metric_labels,
+                        levels,
+                        context_metrics=context_metrics,
+                        caption=caption,
+                        valid_metrics=valid_metrics,
+                    )
                     if not matched_metric:
-                        exclude(f"unresolved_metric:{levels[0]}")
+                        exclude(
+                            f"ambiguous_metric_heading:{levels[0]}"
+                            if metric_ambig
+                            else f"unresolved_metric:{levels[0]}"
+                        )
                         continue
                     cond_parts = [p.strip() for i_lvl, p in enumerate(levels) if i_lvl != matched_idx and p.strip()]
                     if metric_sub_cond:
@@ -2436,7 +2652,12 @@ def promote(
                         metric_stub_pos = 0
                         if len(stub_vals) > 1:
                             for i_sv, sv in enumerate(stub_vals):
-                                if sv.strip() and _lookup_metric(metric_labels, sv, context_metrics=context_metrics) is not None:
+                                if sv.strip() and (
+                                    _resolve_metric_levels(
+                                        metric_labels, [sv], context_metrics=context_metrics, caption=caption
+                                    )[0]
+                                    is not None
+                                ):
                                     metric_stub_pos = i_sv
                                     break
                         metric_stub = stub_vals[metric_stub_pos].strip() if metric_stub_pos < len(stub_vals) else rl
@@ -2446,13 +2667,26 @@ def promote(
                         if _is_non_result_row(metric_stub) or _is_non_result_col(metric_stub):
                             exclude(f"non_result_column_or_metric:{metric_stub}")
                             continue
-                        matched_metric, _, metric_sub_cond = kb_extract.resolve_metric_heading(
-                            metric_labels, metric_stub, context_metrics=context_metrics
+                        (
+                            matched_metric,
+                            matched_metric_heading,
+                            _,
+                            metric_sub_cond,
+                            metric_ambig,
+                        ) = _resolve_metric_levels(
+                            metric_labels,
+                            [metric_stub],
+                            context_metrics=context_metrics,
+                            caption=caption,
+                            valid_metrics=valid_metrics,
                         )
-                        if not matched_metric or matched_metric not in valid_metrics:
-                            exclude(f"unresolved_metric:{metric_stub}")
+                        if not matched_metric:
+                            exclude(
+                                f"ambiguous_metric_heading:{metric_stub}"
+                                if metric_ambig
+                                else f"unresolved_metric:{metric_stub}"
+                            )
                             continue
-                        matched_metric_heading = metric_stub
                         sec_parts = []
                         for i_sv, sv in enumerate(stub_vals):
                             if i_sv == metric_stub_pos:
@@ -2489,11 +2723,20 @@ def promote(
                     if _is_non_result_row(rl) or _is_non_result_col(rl):
                         exclude(f"non_result_column_or_metric:{rl}")
                         continue
-                    matched_metric = _lookup_metric(metric_labels, rl, context_metrics=context_metrics)
-                    if not matched_metric or matched_metric not in valid_metrics:
-                        exclude(f"unresolved_metric:{rl}")
+                    matched_metric, matched_metric_heading, _, _, metric_ambig = _resolve_metric_levels(
+                        metric_labels,
+                        [rl],
+                        context_metrics=context_metrics,
+                        caption=caption,
+                        valid_metrics=valid_metrics,
+                    )
+                    if not matched_metric:
+                        exclude(
+                            f"ambiguous_metric_heading:{rl}"
+                            if metric_ambig
+                            else f"unresolved_metric:{rl}"
+                        )
                         continue
-                    matched_metric_heading = rl
                     cond_key = col_cond
 
                 dir_key = metric_directions.get(matched_metric) or (c.get("direction") or {}).get("decided") or "unknown"

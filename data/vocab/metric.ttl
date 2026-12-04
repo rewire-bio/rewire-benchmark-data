@@ -1050,8 +1050,6 @@
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Likelihood ratio"@en ;
     skos:altLabel "LR"@en ;
-    skos:altLabel "positive LR"@en ;
-    skos:altLabel "positive_LR"@en ;
     skos:definition "Ratio of the proportion of pathogenic variants to the proportion of benign variants falling in a score interval (evidence strength of that interval)."@en ;
     skos:closeMatch <http://purl.obolibrary.org/obo/STATO_0000409> ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/unknown> .
@@ -1819,8 +1817,8 @@
 :scib-asw-batch a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Batch ASW"@en ;
+    skos:altLabel "ASW batch"@en ;
     skos:altLabel "ASW_label/batch"@en ;
-    skos:altLabel "Batch integration"@en ;
     skos:definition "One minus the absolute batch silhouette width per cell-type label, averaged; higher means better batch mixing."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> ;
     skos:scopeNote "Defined by scIB"@en .
@@ -1828,7 +1826,7 @@
 :scib-asw-label a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Cell-type ASW"@en ;
-    skos:altLabel "ASW"@en ;
+    skos:altLabel "ASW label"@en ;
     skos:altLabel "ASW_label"@en ;
     skos:definition "Average silhouette width of cell-type labels in the integrated embedding, rescaled to [0, 1]."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> ;
