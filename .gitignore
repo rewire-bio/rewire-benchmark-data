@@ -23,3 +23,7 @@ __pycache__/
 # data/archive/objects/<0-f>.jsonl, is text only.
 /data/archive/cache/
 kb/build/
+
+# Raw model answers per call. Only the confirmed tables derived from them are committed, and only
+# for sources that are public in the archive under a licence that allows reuse.
+/kb/agent/cache/pdf-tables/
