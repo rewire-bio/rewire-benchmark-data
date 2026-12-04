@@ -4556,7 +4556,7 @@
     },
     "dev": {
       "input_hashes": {
-        "code_sha256": "bd633e5c61f6b5441862cf3919b66c64821527ba8762ca56a1f657afbf558f9b",
+        "code_sha256": "f2b5a7d8fb75f7500557b1f250360160d2c00ee255dfda5064ace5c421cd9ed1",
         "store_sha256": "bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93"
       },
       "metrics": {
@@ -4821,21 +4821,21 @@
               "ambiguous": 43,
               "gold_results": 7121,
               "matched_equiv": 328,
-              "matched_exact": 1961,
+              "matched_exact": 1943,
               "pipeline_candidates": 60531,
-              "position_matched": 2219,
-              "position_matched_partial_label": 18,
+              "position_matched": 2201,
+              "position_matched_partial_label": 0,
               "same_row_value_col_differs": 1,
               "unique_value_matched": 70,
               "unparsed_gold_locators": 16,
-              "value_found_row_lost": 2550
+              "value_found_row_lost": 2568
             }
           },
           "excluded_promoted_by_results": 0,
           "gold_results_total": 7121,
-          "matched_exact_printed": 1961,
+          "matched_exact_printed": 1943,
           "matched_numeric_equivalent": 328,
-          "matched_total": 2289,
+          "matched_total": 2271,
           "per_paper": [
             {
               "ambiguous": 0,
@@ -5060,14 +5060,14 @@
             {
               "ambiguous": 0,
               "gold_results": 252,
-              "matched_exact_printed": 18,
-              "matched_total": 18,
+              "matched_exact_printed": 0,
+              "matched_total": 0,
               "pipeline_candidates": 252,
-              "position_matched": 18,
-              "position_matched_partial_label": 18,
-              "recall_exact": 0.0714,
-              "recall_numeric_equiv": 0.0714,
-              "recall_position_matched": 0.0714,
+              "position_matched": 0,
+              "position_matched_partial_label": 0,
+              "recall_exact": 0.0,
+              "recall_numeric_equiv": 0.0,
+              "recall_position_matched": 0.0,
               "recall_unique_value": 0.0,
               "same_row_value_col_differs": 0,
               "source_id": "model-execution-20261009-source-oconnell2023",
@@ -5075,7 +5075,7 @@
               "stratum": "pdf_only",
               "unique_value_matched": 0,
               "unparsed_gold_locators": 0,
-              "value_found_row_lost": 234
+              "value_found_row_lost": 252
             },
             {
               "ambiguous": 0,
@@ -5238,18 +5238,18 @@
               "value_found_row_lost": 0
             }
           ],
-          "position_matched": 2219,
-          "position_matched_partial_label": 18,
+          "position_matched": 2201,
+          "position_matched_partial_label": 0,
           "precision_sample_count": 80,
           "promoted_sample_pool": 9076,
           "promoted_unmatched_sample_pool": 8242,
-          "recall_exact_printed": 0.2754,
-          "recall_numeric_equivalent": 0.3214,
-          "recall_position_matched": 0.3116,
+          "recall_exact_printed": 0.2729,
+          "recall_numeric_equivalent": 0.3189,
+          "recall_position_matched": 0.3091,
           "recall_unique_value": 0.0098,
           "same_row_value_col_differs": 1,
           "unique_value_matched": 70,
-          "unmatched_pipeline_cells": 58242,
+          "unmatched_pipeline_cells": 58260,
           "unparsed_gold_locators": {
             "by_form": {
               "figure_or_panel": 15,
@@ -5299,7 +5299,7 @@
             },
             "total": 16
           },
-          "value_found_row_lost": 2550,
+          "value_found_row_lost": 2568,
           "without_top3_papers": {
             "ambiguous": 43,
             "excluded_papers": [
@@ -5308,23 +5308,23 @@
               "rna-pathogen-20261009-source-devries2021-supp"
             ],
             "gold_results_total": 5573,
-            "matched_total": 743,
-            "position_matched": 673,
-            "recall_headline": 0.1333,
-            "recall_position_matched": 0.1208,
+            "matched_total": 725,
+            "position_matched": 655,
+            "recall_headline": 0.1301,
+            "recall_position_matched": 0.1175,
             "recall_unique_value": 0.0126,
             "same_row_value_col_differs": 1,
             "unique_value_matched": 70,
-            "value_found_row_lost": 2550
+            "value_found_row_lost": 2568
           }
         },
         "stage3": {
           "by_split": {
             "dev": {
-              "dropped_in_promote": 1455,
+              "dropped_in_promote": 1437,
               "matched_and_promoted": 834,
-              "matched_cells": 2289,
-              "papers_with_drops": 9,
+              "matched_cells": 2271,
+              "papers_with_drops": 8,
               "promoted_results": 9076,
               "promoted_unmatched": 8242,
               "reasons": {
@@ -5335,7 +5335,7 @@
                 "no_metric_axis": 521,
                 "non_result_column_or_metric": 13,
                 "ranking_table": 56,
-                "row_axis_not_identified": 272,
+                "row_axis_not_identified": 254,
                 "unresolved_metric": 145
               },
               "reasons_exact": {
@@ -5355,7 +5355,6 @@
                 "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
                 "row_axis_not_identified: stub column 1 label(s) ['GCN', 'MLP'] match known or generic systems": 253,
                 "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
-                "row_axis_not_identified: stub header ['Platform', 'Pipeline', 'VM-type', 'Variant-caller'] has no system-axis word and caption matched 0 system(s) ([])": 18,
                 "unresolved_metric:Encephalitis": 13,
                 "unresolved_metric:Fever": 13,
                 "unresolved_metric:Immune (330k)": 16,
@@ -5438,7 +5437,7 @@
                 "rate": 0.0,
                 "total": 709
               },
-              "dropped_in_promote": 1454,
+              "dropped_in_promote": 1436,
               "fields": {
                 "dataset_or_subset": {
                   "reason": "not measured: the pipeline does not produce this field",
@@ -5490,7 +5489,7 @@
                 }
               },
               "matched_and_promoted": 709,
-              "matched_cells": 2163,
+              "matched_cells": 2145,
               "promoted_results": 8918,
               "promoted_unmatched": 8209
             }
@@ -5510,7 +5509,7 @@
             "no_metric_axis": 521,
             "non_result_column_or_metric": 13,
             "ranking_table": 56,
-            "row_axis_not_identified": 272,
+            "row_axis_not_identified": 254,
             "unresolved_metric": 145
           },
           "drop_reasons_by_paper": [
@@ -5605,18 +5604,6 @@
               "split": "dev"
             },
             {
-              "dropped_in_promote": 18,
-              "matched_and_promoted": 0,
-              "matched_cells": 18,
-              "promoted_results": 0,
-              "promoted_unmatched": 0,
-              "reasons": {
-                "row_axis_not_identified": 18
-              },
-              "source_id": "model-execution-20261009-source-oconnell2023",
-              "split": "dev"
-            },
-            {
               "dropped_in_promote": 1,
               "matched_and_promoted": 41,
               "matched_cells": 42,
@@ -5646,7 +5633,6 @@
             "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
             "row_axis_not_identified: stub column 1 label(s) ['GCN', 'MLP'] match known or generic systems": 253,
             "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
-            "row_axis_not_identified: stub header ['Platform', 'Pipeline', 'VM-type', 'Variant-caller'] has no system-axis word and caption matched 0 system(s) ([])": 18,
             "unresolved_metric:Encephalitis": 13,
             "unresolved_metric:Fever": 13,
             "unresolved_metric:Immune (330k)": 16,
@@ -5658,7 +5644,7 @@
             "unresolved_metric:Tabula Sapiens (483k)": 16,
             "unresolved_metric:Total mNGS hits with PCR data available (TP+FP)": 13
           },
-          "dropped_in_promote": 1455,
+          "dropped_in_promote": 1437,
           "fields": {
             "dataset_or_subset": {
               "reason": "not measured: the pipeline does not produce this field",
@@ -5710,7 +5696,7 @@
             }
           },
           "matched_and_promoted": 834,
-          "matched_cells": 2289,
+          "matched_cells": 2271,
           "per_paper": [
             {
               "dropped_in_promote": 305,
@@ -5856,10 +5842,10 @@
               "stratum": "jats_xml"
             },
             {
-              "dropped_in_promote": 18,
+              "dropped_in_promote": 0,
               "gold_results": 252,
               "matched_and_promoted": 0,
-              "matched_cells": 18,
+              "matched_cells": 0,
               "promoted_results": 0,
               "promoted_unmatched": 0,
               "source_id": "model-execution-20261009-source-oconnell2023",
@@ -8820,7 +8806,7 @@
         "total": 20
       },
       "schema_version": "intake-benchmark-scorecard@1",
-      "scorecard_sha256": "15daa94e473dd8153fd4d7e199dad47991b8ca579248693eae235a5dff560aa7",
+      "scorecard_sha256": "e5f0595afb46134921c37e2e1a126a8677467350552ade62db53a1db2dd8aea9",
       "set": "dev",
       "stages": [
         "1",

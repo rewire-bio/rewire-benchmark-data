@@ -2476,6 +2476,17 @@ class TestRound4Corrections(unittest.TestCase):
         res = bench_stages._pair_paper_cells([gold("3 (AWS, DeepVariant)")], [somatic], table_grids=only_row)
         self.assertEqual([m[3] for m in res["matches"]], ["position_matched"])
         self.assertEqual(res["position_matched_partial_label"], 1)
+        # A grid read from a PDF lists only the rows the reader returned, so it is no inventory.
+        from_pdf = [{**only_row[0], "complete": False}]
+        res = bench_stages._pair_paper_cells([gold("3 (AWS, DeepVariant)")], [somatic], table_grids=from_pdf)
+        self.assertEqual(res["matches"], [])
+        self.assertEqual(res["value_found_row_lost"], 1)
+        # The same grid still supports a label that names the whole row.
+        res = bench_stages._pair_paper_cells(
+            [gold("'AWS | Somatic | GPU | DeepVariant'")], [somatic], table_grids=from_pdf
+        )
+        self.assertEqual([m[3] for m in res["matches"]], ["position_matched"])
+        self.assertEqual(res["position_matched_partial_label"], 0)
 
     def test_grid_row_inventory_lists_refused_rows_with_labels_filled_down(self) -> None:
         html = (

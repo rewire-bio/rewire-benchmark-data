@@ -751,18 +751,25 @@ def _pair_paper_cells(
     compat_row_tables: list[tuple[set[str], set[str], list[tuple[str, ...]]]] = []
     if table_grids is not None:
         covered_sigs: set[tuple[int, frozenset[str], frozenset[str]]] = set()
+        complete_sigs: set[tuple[int, frozenset[str], frozenset[str]]] = set()
         for gt in table_grids:
             gt_tabs = set(gt.get("tabs") or ())
             gt_sheets = set(gt.get("sheets") or ())
             gt_rows = [tuple(_norm_pos_text(p) for p in r if _norm_pos_text(p)) for r in (gt.get("rows") or ())]
             compat_row_tables.append((gt_tabs, gt_sheets, gt_rows))
             if gt.get("index") is not None:
-                covered_sigs.add((int(gt["index"]), frozenset(gt_tabs), frozenset(gt_sheets)))
+                sig = (int(gt["index"]), frozenset(gt_tabs), frozenset(gt_sheets))
+                covered_sigs.add(sig)
+                # A grid marked incomplete lists only the rows its reader returned, so it still
+                # counts towards ambiguity but cannot show that a partial label names one row.
+                if gt.get("complete", True):
+                    complete_sigs.add(sig)
         for tkey, rows in table_all_rows.items():
             c_tabs, c_sheets = table_tokens_by_key[tkey]
-            if (tkey[1], frozenset(c_tabs), frozenset(c_sheets)) in covered_sigs:
+            sig = (tkey[1], frozenset(c_tabs), frozenset(c_sheets))
+            if sig in complete_sigs:
                 inventoried_tkeys.add(tkey)
-            else:
+            if sig not in covered_sigs:
                 compat_row_tables.append((c_tabs, c_sheets, rows))
     else:
         for tkey, rows in table_all_rows.items():
@@ -1802,6 +1809,15 @@ def _collect_paper_table_grids(
         if isinstance(s, dict) and s.get("source_id") and s.get("artifact_sha256")
     }
     grids = kb_promote._load_table_grids(ingest_json, work_dir)
+    # Tables read from a PDF hold the rows a model returned and the text layer confirmed. A
+    # printed row the model left out is in neither the candidates nor this grid.
+    pdf_sids = {
+        str(s["source_id"])
+        for s in (ingest_json.get("sources") or [])
+        if isinstance(s, dict)
+        and s.get("source_id")
+        and (str(s.get("obtained_via") or "").lower() == "pdf" or "pdf" in str(s.get("media_type") or "").lower())
+    }
     out: list[dict[str, Any]] = []
     for (sid, kind, tidx), tbl in sorted(grids.items()):
         container = obj_containers.get(sid_to_sha.get(sid, ""), "")
@@ -1821,6 +1837,7 @@ def _collect_paper_table_grids(
             "tabs": sorted(tabs),
             "sheets": sorted(sheets),
             "rows": [list(r) for r in rows],
+            "complete": sid not in pdf_sids,
         })
     return out
 
