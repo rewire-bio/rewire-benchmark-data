@@ -1,4 +1,4 @@
-/** jats-table-grid@1 and html-table-grid@1: the table grid as a second layer.
+/** jats-table-grid@1 and html-table-grid@2: the table grid as a second layer.
  *
  * A grid layer is built from the same stored bytes as the text layer, by the
  * same scan, and is registered beside it. It never replaces it. A quote is

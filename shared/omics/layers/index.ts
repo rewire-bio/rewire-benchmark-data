@@ -73,7 +73,7 @@ function manifest(root: string): Map<string, ManifestRow> {
  * the text layer flattens. It is not an extraction substrate and it is not
  * text, so every reader that means "the text of this source" leaves it out
  * and asks for it by name instead. */
-export const isGrid = (record: LayerRecord): boolean => record.normaliser.endsWith("-table-grid@1");
+export const isGrid = (record: LayerRecord): boolean => /-table-grid@\d+$/.test(record.normaliser);
 
 /** Every text layer the registry holds for a source record, best verdict
  * first, then longest. A source with no held bytes has none. Grids are not

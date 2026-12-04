@@ -13,6 +13,7 @@ KB_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KB_DIR))
 sys.path.insert(0, str(KB_DIR / "tools"))
 
+import extract as kb_extract  # noqa: E402
 import identity  # noqa: E402
 import ingest as kb_ingest  # noqa: E402
 import ingest_issue  # noqa: E402
@@ -67,6 +68,35 @@ class IngestTests(unittest.TestCase):
             r = kb_ingest.ingest(str(PAPER_FIXTURE / "paper.html"), out_dir=out, root=root, date_str="2026-12-02")
             self.assertEqual(r["totals"], {"sources": 1, "tables": 3, "candidate_cells": 27})
             self.assertEqual(r["used_for_tables"][0]["copy_kind"], "html")
+
+    def test_html_captions_match_grid_rules(self) -> None:
+        doc = (
+            "<!doctype html><html><body>"
+            '<figure class="ltx_table"><figcaption>Table 1: Benchmark scores</figcaption>'
+            "<table><thead><tr><th>Model</th><th>AUROC</th></tr></thead><tbody><tr><td>A</td><td>0.91</td></tr></tbody></table></figure>"
+            '<section class="tw"><h4 class="obj_head">Table 2.</h4><div class="caption p"><p>Validation summary</p></div>'
+            '<div class="tbl-box"><table><thead><tr><th>Model</th><th>F1</th></tr></thead><tbody><tr><td>B</td><td>0.82</td></tr></tbody></table></div></section>'
+            "<h3>Table 3. Preceding heading caption</h3>"
+            "<table><thead><tr><th>Model</th><th>MCC</th></tr></thead><tbody><tr><td>C</td><td>0.73</td></tr></tbody></table>"
+            "<p>Table 4: unrelated paragraph stays for caption window.</p>"
+            "<table><thead><tr><th>Model</th><th>MCC</th></tr></thead><tbody><tr><td>D</td><td>0.64</td></tr></tbody></table>"
+            "<h4>Table 5 shows that unrelated prose heading does not become a caption.</h4>"
+            "<table><thead><tr><th>Model</th><th>MCC</th></tr></thead><tbody><tr><td>E</td><td>0.55</td></tr></tbody></table>"
+            "</body></html>"
+        )
+        grid, _ = kb_extract.grid_of(doc, "html", "0" * 64)
+        self.assertEqual(grid["normaliser"], "html-table-grid@2")
+        tables = grid["tables"]
+        self.assertEqual(len(tables), 5)
+        self.assertIsNone(tables[0]["label"])
+        self.assertEqual(tables[0]["caption"]["text"], "Table 1: Benchmark scores")
+        self.assertEqual(tables[1]["label"]["text"], "Table 2.")
+        self.assertEqual(tables[1]["caption"]["text"], "Validation summary")
+        self.assertEqual(tables[2]["caption"]["text"], "Table 3. Preceding heading caption")
+        self.assertIsNone(tables[3]["label"])
+        self.assertIsNone(tables[3]["caption"])
+        self.assertIsNone(tables[4]["label"])
+        self.assertIsNone(tables[4]["caption"])
 
     def test_pdf_yields_zero_candidates_with_no_grid_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
