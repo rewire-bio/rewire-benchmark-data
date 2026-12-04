@@ -45,19 +45,65 @@ interface Parsed {
   sd: string | null;
 }
 
+const DURATION_CELL_UNITS: [RegExp, string][] = [
+  [/^\d+\s*h\s+\d+\s*m$/i, "minute"],
+  [/^\d+:\d{2}:\d{2}$/, "second"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?ms$/i, "millisecond"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:sec(?:onds?)?|s)$/i, "second"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:minutes?|min)$/i, "minute"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:hours?|hrs?|h)$/i, "hour"],
+];
+
+const RESOURCE_SUFFIX_STRIP =
+  /^(?:([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:MB|MiB|GB|GiB)|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s+days?|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:USD|\$)|\$\s*([+-]?\d[\d,\s.]*(?:\.\d+)?)|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:W|watts?))$/;
+const THROUGHPUT_SUFFIX_STRIP =
+  /^([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:reads?|samples?|items?|seqs?|sequences?|cells?|tokens?|queries?|designs?|clusters?)\s*\/\s*(?:s(?:ec(?:onds?)?)?|h(?:ours?|r)?|GPU-?hours?)$/i;
+
+/** Try explicit duration or resource unit spellings only after plain `parseCell` refuses, keeping
+ * case sensitivity where bare letters (`M`, `S`, `H`, `d`, `Mb`) collide with sequence/parameter tokens. */
+function tryResourceUnit(text: string): Parsed | null {
+  const s = text.replace(/\s+/g, " ").trim();
+  for (const [pat, unit] of DURATION_CELL_UNITS) {
+    if (!pat.test(s)) continue;
+    // Reject bare uppercase `S`/`H` (`16S`, `2H`) while allowing case-insensitive full unit names.
+    if (unit === "second" && /S$/.test(s) && !/(?:secs?|seconds?)$/i.test(s)) return null;
+    if (unit === "hour" && /H$/.test(s) && !/(?:hrs?|hours?)$/i.test(s)) return null;
+    try {
+      return parseCell(s, { unit });
+    } catch {
+      return null;
+    }
+  }
+  const match = RESOURCE_SUFFIX_STRIP.exec(s);
+  const throughputMatch = match ? null : THROUGHPUT_SUFFIX_STRIP.exec(s);
+  const bare = (
+    match
+      ? (match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? "")
+      : (throughputMatch?.[1] ?? "")
+  ).trim();
+  if (!bare) return null;
+  try {
+    return parseCell(bare);
+  } catch {
+    return null;
+  }
+}
+
 /** `parseCell`, with its refusal returned rather than thrown, and a second attempt that tells
- * it the cell prints a percent sign. The second attempt only removes a trailing sign from the
- * spelling. It never multiplies or divides. */
+ * it the cell prints a percent sign or an explicit resource unit. It never multiplies or divides
+ * percentages, and only normalises compound clock/hour-minute durations via `parseCell`. */
 function read(text: string): Parsed | null {
   try {
     return parseCell(text);
   } catch {
-    if (!/%\s*$/.test(text.trim())) return null;
-    try {
-      return parseCell(text, { unit: "percent" });
-    } catch {
-      return null;
+    if (/%\s*$/.test(text.trim())) {
+      try {
+        return parseCell(text, { unit: "percent" });
+      } catch {
+        return null;
+      }
     }
+    return tryResourceUnit(text);
   }
 }
 

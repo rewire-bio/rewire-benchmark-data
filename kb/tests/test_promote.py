@@ -363,13 +363,13 @@ class PromoteUnitTests(unittest.TestCase):
   </tbody>
 </table>
 <table>
-  <caption>Table 2. Feature extractor comparison for AlphaNet across datasets.</caption>
-  <thead><tr><th>Feature extractor</th><th>Dataset</th><th>MCC</th><th>AUROC</th></tr></thead>
+  <caption>Table 2. Evaluation condition comparison for AlphaNet across datasets.</caption>
+  <thead><tr><th>Condition</th><th>Dataset</th><th>MCC</th><th>AUROC</th></tr></thead>
   <tbody>
-    <tr><td>ProtBert</td><td>DS1</td><td>0.51</td><td>0.82</td></tr>
-    <tr><td>ESM-2</td><td>DS1</td><td>0.63</td><td>0.88</td></tr>
-    <tr><td>ProtBert</td><td>DS2</td><td>0.49</td><td>0.79</td></tr>
-    <tr><td>ESM-2</td><td>DS2</td><td>0.67</td><td>0.91</td></tr>
+    <tr><td>Zero-shot</td><td>DS1</td><td>0.51</td><td>0.82</td></tr>
+    <tr><td>Fine-tuned</td><td>DS1</td><td>0.63</td><td>0.88</td></tr>
+    <tr><td>Zero-shot</td><td>DS2</td><td>0.49</td><td>0.79</td></tr>
+    <tr><td>Fine-tuned</td><td>DS2</td><td>0.67</td><td>0.91</td></tr>
   </tbody>
 </table>
 <table>
@@ -1280,6 +1280,244 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertTrue(t2b["shape_reason"].startswith("non_result_table"))
             self.assertEqual(t3["shape"], "refused")
             self.assertTrue(t3["shape_reason"].startswith("ambiguous_caption_metrics"))
+
+    def test_resource_metric_unit_rules_and_store_wide_check(self) -> None:
+        # Store-wide check: no result on a resource metric has unit "unitless".
+        violations: list[str] = []
+        for pattern in ("data/evidence/results/*.jsonl", "data/omics/reviewed/*.jsonl"):
+            for fp in sorted(REPO_ROOT.glob(pattern)):
+                for line in fp.read_text("utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    if rec.get("kind") != "result":
+                        continue
+                    attrs = rec.get("attributes") or {}
+                    if attrs.get("metric") in kb_promote.RESOURCE_METRICS and attrs.get("unit") == "unitless":
+                        violations.append(f"{fp.name}:{rec['id']}:{attrs.get('metric')}")
+        self.assertEqual(violations, [])
+
+        with tempfile.TemporaryDirectory(prefix="promote-resource-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "resources.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Header-stated resource units across tools.</caption>
+  <thead><tr><th>Method</th><th>Runtime [min]</th><th>Memory (GB)*</th><th>Inference throughput (reads/s)*</th></tr></thead>
+  <tbody>
+    <tr><td>ToolA</td><td>12.5</td><td>4.2</td><td>1500</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. Inference runtime reported in seconds on an 80 GB A100 GPU.</caption>
+  <thead><tr><th>Method</th><th>Runtime</th><th>Peak memory</th></tr></thead>
+  <tbody>
+    <tr><td>ToolA</td><td>18.4</td><td>6.4</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3. Mixed inline cell resource units under generic runtime header.</caption>
+  <thead><tr><th>Method</th><th>Runtime</th><th>Peak memory</th></tr></thead>
+  <tbody>
+    <tr><td>ToolA</td><td>171.97</td><td>16 GB</td></tr>
+    <tr><td>ToolB</td><td>45 min</td><td>512 MB</td></tr>
+    <tr><td>ToolC</td><td>12.3 s</td><td>8.0 GB</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 4. Unreported runtime units must be refused rather than emitted as unitless.</caption>
+  <thead><tr><th>Method</th><th>Runtime</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>ToolA</td><td>171.97</td><td>0.91</td></tr>
+    <tr><td>ToolB</td><td>210.40</td><td>0.88</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            by_id = {r["id"]: r for r in recs}
+            res_recs = [r for r in recs if r["kind"] == "result"]
+
+            def _cfg_name(result_rec: dict[str, Any]) -> str:
+                ev_id = next(l["target_id"] for l in result_rec["links"] if l["relation"] == "evaluation")
+                sys_id = next(l["target_id"] for l in by_id[ev_id]["links"] if l["relation"] == "system")
+                sys_rec = by_id[sys_id]
+                return str((sys_rec.get("attributes") or {}).get("reported_name") or sys_rec["name"])
+
+            self.assertFalse(
+                any(
+                    r["attributes"]["metric"] in kb_promote.RESOURCE_METRICS and r["attributes"]["unit"] == "unitless"
+                    for r in res_recs
+                )
+            )
+            t0, t1, t2, t3 = receipt["tables"]
+
+            # Table 1 reads [min], (GB)*, and (reads/s)*.
+            t0_units = {
+                r["attributes"]["metric"]: r["attributes"]["unit"]
+                for r in res_recs
+                if "Table 1" in r["attributes"]["source_locator"]
+            }
+            self.assertEqual(
+                t0_units,
+                {"runtime": "minute", "peak-memory": "gigabyte", "inference-throughput": "sample-per-second"},
+            )
+
+            # Table 2 reads "in seconds" from caption for Runtime, while Peak memory refuses "(80 GB A100)" hardware text.
+            t1_kept = [r for r in res_recs if "Table 2" in r["attributes"]["source_locator"]]
+            self.assertEqual([(r["attributes"]["metric"], r["attributes"]["unit"]) for r in t1_kept], [("runtime", "second")])
+            t1_excl = {e["column_header"][-1]: e["reason"] for e in t1["excluded_cells"]}
+            self.assertEqual(t1_excl["Peak memory"], "missing_resource_unit:peak-memory")
+
+            # Table 3 reads cell text suffixes ("16 GB", "45 min", "512 MB", "12.3 s", "8.0 GB") and refuses "171.97".
+            t2_kept = {
+                (_cfg_name(r), r["attributes"]["metric"]): r["attributes"]["unit"]
+                for r in res_recs
+                if "Table 3" in r["attributes"]["source_locator"]
+            }
+            self.assertEqual(
+                t2_kept,
+                {
+                    ("ToolA", "peak-memory"): "gigabyte",
+                    ("ToolB", "runtime"): "minute",
+                    ("ToolB", "peak-memory"): "megabyte",
+                    ("ToolC", "runtime"): "second",
+                    ("ToolC", "peak-memory"): "gigabyte",
+                },
+            )
+            self.assertIn(
+                "missing_resource_unit:runtime",
+                [e["reason"] for e in t2["excluded_cells"]],
+            )
+
+            # Table 4 refuses the missing-unit Runtime column while keeping AUROC.
+            t3_kept = [r for r in res_recs if "Table 4" in r["attributes"]["source_locator"]]
+            self.assertEqual(len(t3_kept), 2)
+            self.assertTrue(all(r["attributes"]["metric"] == "auroc" for r in t3_kept))
+            t3_reasons = [e["reason"] for e in t3["excluded_cells"]]
+            self.assertEqual(t3_reasons, ["missing_resource_unit:runtime", "missing_resource_unit:runtime"])
+
+            # Validator rejects any resource-metric result carrying unit "unitless".
+            bad_res = json.loads(json.dumps(t1_kept[0]))
+            bad_res["attributes"]["unit"] = "unitless"
+            valid_units = kb_promote._load_valid_concepts("unit")
+            valid_metrics = kb_promote._load_valid_concepts("metric")
+            valid_dirs = kb_promote._load_valid_concepts("direction")
+            valid_origins = kb_promote._load_valid_concepts("origin")
+            valid_missing = kb_promote._load_valid_concepts("missingness")
+            _, dirs_map = kb_promote._load_metric_vocab()
+            problems = kb_promote._validate_records_python(
+                [bad_res],
+                existing_ids=set(kb_promote.StoreIndex(root, None, "t").statuses),
+                valid_metrics=valid_metrics,
+                metric_directions=dirs_map,
+                valid_units=valid_units,
+                valid_directions=valid_dirs,
+                valid_origins=valid_origins,
+                valid_missingness=valid_missing,
+            )
+            self.assertTrue(any("must not be promoted as 'unitless'" in p for p in problems))
+
+    def test_variant_backbone_ablation_row_rules(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-ablation-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            models = [
+                json.loads(line)
+                for line in (root / "data/entities/models.jsonl").read_text("utf-8").splitlines()
+                if line.strip()
+            ] if (root / "data/entities/models.jsonl").is_file() else []
+            for mid, mname in (("model-alphanet", "AlphaNet"), ("model-backbone-x", "BackboneX"), ("model-backbone-y", "BackboneY")):
+                models.append({
+                    "id": mid,
+                    "kind": "model",
+                    "name": mname,
+                    "status": "reviewed",
+                    "facets": {},
+                    "links": [],
+                    "attributes": {},
+                })
+            _write_jsonl(root / "data/entities/models.jsonl", models)
+            _git_commit_all(root, "Add fixture models and backbones")
+
+            html_file = t / "ablation.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Comparison of AlphaNet with baselines.</caption>
+  <thead><tr><th>Model</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>AlphaNet</td><td>0.91</td></tr>
+    <tr><td>BaselineNet</td><td>0.84</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. Backbone comparison for AlphaNet across datasets.</caption>
+  <thead><tr><th>Feature extractor</th><th>Dataset</th><th>AUROC</th><th>MCC</th></tr></thead>
+  <tbody>
+    <tr><td>BackboneX</td><td>DS1</td><td>0.85</td><td>0.52</td></tr>
+    <tr><td>BackboneY</td><td>DS1</td><td>0.89</td><td>0.60</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3. Ablation of AlphaNet components.</caption>
+  <thead><tr><th>Component</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>AlphaNet w/o attention</td><td>0.83</td></tr>
+    <tr><td>AlphaNet-base</td><td>0.86</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 4. AlphaNet and its ablation variants under a model axis.</caption>
+  <thead><tr><th>Model</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>AlphaNet</td><td>0.91</td></tr>
+    <tr><td>AlphaNet w/o attention</td><td>0.83</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 5. Performance of AlphaNet on original and adversarial splits.</caption>
+  <thead><tr><th>Split</th><th>AUROC</th></tr></thead>
+  <tbody>
+    <tr><td>Original samples</td><td>0.91</td></tr>
+    <tr><td>Adversarial samples</td><td>0.79</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            shapes = [tb["shape"] for tb in receipt["tables"]]
+            self.assertEqual(shapes, ["systems_in_rows", "refused", "refused", "systems_in_rows", "conditions_in_rows"])
+            self.assertTrue(receipt["tables"][1]["shape_reason"].startswith("row_axis_not_identified"))
+            self.assertTrue(receipt["tables"][2]["shape_reason"].startswith("row_axis_not_identified"))
+
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            by_id = {r["id"]: r for r in recs}
+            res = [r for r in recs if r["kind"] == "result"]
+
+            def _sys_name(result_rec: dict[str, Any]) -> str:
+                ev_id = next(l["target_id"] for l in result_rec["links"] if l["relation"] == "evaluation")
+                sys_id = next(l["target_id"] for l in by_id[ev_id]["links"] if l["relation"] == "system")
+                sys_rec = by_id[sys_id]
+                return str((sys_rec.get("attributes") or {}).get("reported_name") or sys_rec["name"])
+
+            t4_names = sorted(_sys_name(r) for r in res if "Table 4" in r["attributes"]["source_locator"])
+            self.assertEqual(t4_names, ["AlphaNet", "AlphaNet w/o attention"])
+            t5_names = {_sys_name(r) for r in res if "Table 5" in r["attributes"]["source_locator"]}
+            self.assertEqual(t5_names, {"AlphaNet"})
 
 
 if __name__ == "__main__":

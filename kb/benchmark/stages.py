@@ -48,6 +48,7 @@ if str(KB_DIR) not in sys.path:
 
 import audit as kb_audit  # noqa: E402
 import discrepancies as kb_disc  # noqa: E402
+import extract as kb_extract  # noqa: E402
 import ground as kb_ground  # noqa: E402
 import grounding_rules as kb_gr  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
@@ -428,6 +429,38 @@ def _index_promote_report(
     return drop_reason_by_cid, shape_reason_by_tidx, promoted_cid_by_resid
 
 
+_METRIC_LABELS_CACHE: dict[str, list[str]] | None = None
+
+
+def _metric_labels_vocab() -> dict[str, list[str]]:
+    global _METRIC_LABELS_CACHE
+    if _METRIC_LABELS_CACHE is None:
+        _METRIC_LABELS_CACHE = kb_extract.load_scheme_labels("metric", REPO_ROOT)
+    return _METRIC_LABELS_CACHE
+
+
+def _col_metric_and_prefix(col_text: str, metric_labels: dict[str, list[str]]) -> tuple[str | None, str]:
+    """Resolve an unambiguous metric concept and any leading condition prefix from a column label."""
+    norm = re.sub(r"\s+", " ", (col_text or "").strip())
+    if not norm:
+        return None, ""
+    if " | " in norm:
+        prefix, tail = norm.rsplit(" | ", 1)
+        dec, _, _ = kb_extract.resolve_metric_heading(metric_labels, tail.strip())
+        if dec is not None:
+            return dec, prefix.strip()
+    dec, _, _ = kb_extract.resolve_metric_heading(metric_labels, norm)
+    if dec is not None:
+        return dec, ""
+    words = norm.split()
+    for width in range(min(5, len(words)), 0, -1):
+        suffix = " ".join(words[-width:])
+        dec, _, _ = kb_extract.resolve_metric_heading(metric_labels, suffix)
+        if dec is not None:
+            return dec, " ".join(words[:-width]).strip()
+    return None, ""
+
+
 def _cand_table_group_key(cand: dict[str, Any], container_by_layer_sha: dict[str, str] | None = None) -> tuple[str, int, str]:
     anchor = cand.get("anchor") or {}
     lsha = str(cand.get("layer_sha256") or "")
@@ -454,6 +487,8 @@ def _pair_paper_cells(
     layer_sheets: dict[str, set[str]] = collections.defaultdict(set)
     cand_infos: list[dict[str, Any]] = []
     cand_col_sigs_by_table: dict[tuple[str, int, str], collections.Counter[str]] = collections.defaultdict(collections.Counter)
+    cand_col_paths_by_table: dict[tuple[str, int, str], set[tuple[str, ...]]] = collections.defaultdict(set)
+    metric_labels = _metric_labels_vocab()
 
     cands_by_tok: dict[str, set[int]] = collections.defaultdict(set)
     for idx_c, cand in enumerate(cands):
@@ -473,6 +508,7 @@ def _pair_paper_cells(
         tkey = _cand_table_group_key(cand, container_by_layer_sha)
         if c_cols:
             cand_col_sigs_by_table[tkey][c_cols[0]] += 1
+            cand_col_paths_by_table[tkey].add(tuple(c_cols))
         cand_infos.append({
             "idx": idx_c,
             "cand": cand,
@@ -533,14 +569,24 @@ def _pair_paper_cells(
             "val_key": vkey,
         })
 
-    # Precompute unique column suffixes within each candidate table for safe verbose-header matching.
+    # Precompute unique column suffixes and canonical metric counts per table.
     cand_leaf_unique: dict[tuple[tuple[str, int, str], str], bool] = {}
+    cand_metric_col_counts: dict[tuple[tuple[str, int, str], str], int] = collections.Counter()
+    cand_col_metric_cache: dict[str, tuple[str | None, str]] = {}
+    for tkey, path_set in cand_col_paths_by_table.items():
+        for c_tuple in path_set:
+            # Resolve the column leaf metric (full path or `parent | leaf`, never an ancestor alone).
+            col_sig = next((x for x in c_tuple if " | " in x), c_tuple[0])
+            cm, _ = cand_col_metric_cache.setdefault(
+                col_sig, _col_metric_and_prefix(col_sig, metric_labels)
+            )
+            if cm is not None:
+                cand_metric_col_counts[(tkey, cm)] += 1
     for ci in cand_infos:
         tkey = ci["table_key"]
         for c_col in ci["cols"]:
             if (tkey, c_col) in cand_leaf_unique:
                 continue
-            # Count distinct full column headers sharing this leaf suffix within the table.
             matches_for_leaf = sum(
                 1 for sig in cand_col_sigs_by_table[tkey]
                 if sig == c_col or sig.endswith(f" {c_col}") or sig.endswith(f"| {c_col}")
@@ -583,6 +629,19 @@ def _pair_paper_cells(
                 if len(c_col) >= 2 and s_col.endswith(" " + c_col) and cand_leaf_unique.get((ci["table_key"], c_col)):
                     col_ok = True
                     break
+            if not col_ok and s_col not in cand_col_sigs_by_table[ci["table_key"]]:
+                s_metric, s_prefix = cand_col_metric_cache.setdefault(
+                    s_col, _col_metric_and_prefix(s_col, metric_labels)
+                )
+                if s_metric is not None:
+                    c_target = next((x for x in ci["cols"] if " | " in x), ci["cols"][0])
+                    c_metric, c_prefix = cand_col_metric_cache.setdefault(
+                        c_target, _col_metric_and_prefix(c_target, metric_labels)
+                    )
+                    if c_metric == s_metric:
+                        metric_cols_n = cand_metric_col_counts.get((ci["table_key"], s_metric), 0)
+                        if metric_cols_n == 1 or (c_prefix and c_prefix in s_prefix):
+                            col_ok = True
             if row_ok and col_ok:
                 return "match"
             if row_ok and not col_ok:

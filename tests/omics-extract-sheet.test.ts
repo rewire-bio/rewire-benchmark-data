@@ -287,35 +287,43 @@ describe("the deterministic sheet pass", () => {
       "import extract",
       "req = json.loads(sys.stdin.read())",
       "out = {}",
+      "lengths = {}",
       "for p in req['paths']:",
       "    raw = pathlib.Path(p).read_bytes()",
       "    if p.endswith('.gz'): raw = gzip.decompress(raw)",
-      "    out[p] = hashlib.sha256(extract.ooxml_sheet_tsv(raw).encode('utf-8')).hexdigest()",
+      "    tsv = extract.ooxml_sheet_tsv(raw)",
+      "    out[p] = hashlib.sha256(tsv.encode('utf-8')).hexdigest()",
+      "    lengths[p] = len(tsv.strip())",
       "buf = io.BytesIO()",
       "with zipfile.ZipFile(buf, 'w') as zf:",
       "    for name, body in req['synthetic']:",
       "        zf.writestr(name, body.encode('utf-8'))",
       "syn_bytes = buf.getvalue()",
       "syn_py = extract.ooxml_sheet_tsv(syn_bytes)",
-      "print(json.dumps({'hashes': out, 'syn_b64': base64.b64encode(syn_bytes).decode('ascii'), 'syn_py': syn_py}))",
+      "print(json.dumps({'hashes': out, 'lengths': lengths, 'syn_b64': base64.b64encode(syn_bytes).decode('ascii'), 'syn_py': syn_py}))",
     ].join("\n");
     const pyOut = JSON.parse(
       execFileSync("python3", ["-c", pyScript], {
         input: JSON.stringify({ paths: fixtures, synthetic: syntheticParts }),
         encoding: "utf8",
       }),
-    ) as { hashes: Record<string, string>; syn_b64: string; syn_py: string };
+    ) as { hashes: Record<string, string>; lengths: Record<string, number>; syn_b64: string; syn_py: string };
 
     for (const file of fixtures) {
       const raw = fs.readFileSync(file);
       const bytes = file.endsWith(".gz") ? zlib.gunzipSync(raw) : raw;
       const tsText = officeLayer(bytes)?.layer?.bytes.toString("utf8") ?? "";
+      expect(tsText.trim().length, `${file} produced empty TypeScript sheet text`).toBeGreaterThan(0);
+      expect(pyOut.lengths[file], `${file} produced empty Python sheet text`).toBeGreaterThan(0);
       const tsSha = createHash("sha256").update(tsText, "utf8").digest("hex");
       expect(tsSha, file).toBe(pyOut.hashes[file]);
     }
 
     const synBuf = Buffer.from(pyOut.syn_b64, "base64");
     const synTs = officeLayer(synBuf)?.layer?.bytes.toString("utf8") ?? "";
+    expect(synTs.trim().length).toBeGreaterThan(0);
     expect(synTs).toBe(pyOut.syn_py);
+    // Reject corrupted bytes rather than returning empty text that would match another empty result.
+    expect(officeLayer(Buffer.from("not-an-ooxml-zip", "utf8"))).toBeNull();
   }, 60_000);
 });

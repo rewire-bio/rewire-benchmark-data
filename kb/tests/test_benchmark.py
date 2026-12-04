@@ -1611,7 +1611,7 @@ class TestRound4Corrections(unittest.TestCase):
 
     def test_stage2_col_differs_row_lost_and_leading_decimal(self) -> None:
         gold = [
-            # Same table, row, and value ("0.565 ± 0.020"), column label differs ("UniProtSMB test split Recall" vs "Rec").
+            # Abbreviated header ("Rec") matching store metric ("UniProtSMB test split Recall") pairs via canonical metric equivalence.
             {
                 "id": "g-col-diff",
                 "attributes": {
@@ -1619,6 +1619,16 @@ class TestRound4Corrections(unittest.TestCase):
                     "source_locator": "Table 4 (Tab4), row 3 GraphBind, column 2: UniProtSMB test split Recall",
                     "printed_value": "0.565 ± 0.020",
                     "numeric_value": 0.565,
+                },
+            },
+            # Genuine column mismatch (shifted column): "ESM-2" vs printed column "Random".
+            {
+                "id": "g-col-shifted",
+                "attributes": {
+                    "source_table": "Table 7",
+                    "source_locator": "Table 7, row 'N-GCN', column 'ESM-2'",
+                    "printed_value": "0.4418",
+                    "numeric_value": 0.4418,
                 },
             },
             # Value found in table, row label displaced by block header ("HuRI" vs "GCN").
@@ -1689,6 +1699,14 @@ class TestRound4Corrections(unittest.TestCase):
                 "numeric_value": 0.565,
             },
             {
+                "source_locator": "Table 7, row 'N-GCN', column 'Random'",
+                "anchor": {"label": "Table 7", "table_index": 3},
+                "row_label": "N-GCN",
+                "column_header": ["Random"],
+                "printed_value": "0.4418",
+                "numeric_value": 0.4418,
+            },
+            {
                 "source_locator": "Table 5, row 'HuRI', column 'ESM-IF1'",
                 "anchor": {"label": "Table 5", "table_index": 1},
                 "row_label": "HuRI",
@@ -1739,10 +1757,12 @@ class TestRound4Corrections(unittest.TestCase):
         ]
         res = bench_stages._pair_paper_cells(gold, cands)
         matched_map = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
+        self.assertEqual(matched_map["g-col-diff"], "position_matched")
+        self.assertNotIn("g-col-shifted", matched_map)
         self.assertEqual(matched_map["g-lead-dot-cand"], "position_matched")
         self.assertEqual(matched_map["g-lead-dot-both"], "position_matched")
         self.assertEqual(matched_map["g-zero"], "position_matched")
-        self.assertEqual(res["position_matched"], 3)
+        self.assertEqual(res["position_matched"], 4)
         self.assertEqual(res["same_row_value_col_differs"], 1)
         self.assertEqual(res["value_found_row_lost"], 3)
         self.assertEqual(res["ambiguous"], 0)
