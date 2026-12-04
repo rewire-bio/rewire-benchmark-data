@@ -2249,7 +2249,23 @@ def _match_rows(rows: list[list[str]], row_selector: str, table: ParsedTable | N
         return exact_marker_hits
     if full_path_hits:
         return full_path_hits
-    return stripped_hits
+    if stripped_hits or " | " not in row_selector:
+        return stripped_hits
+    # A selector of several parts names the row's section rows, then its leading label cells.
+    # It is tried only when nothing above matched, so no selector that resolved before changes.
+    parts = [_norm_key(p) for p in row_selector.split(" | ")]
+    path_hits: list[int] = []
+    for r_idx, row in enumerate(rows):
+        section = [
+            _norm_key(sec)
+            for sec in (table.row_sections[r_idx] if table is not None and r_idx < len(table.row_sections) else [])
+        ]
+        n_labels = len(parts) - len(section)
+        if n_labels < 1 or n_labels > len(row) or parts[: len(section)] != section:
+            continue
+        if [_norm_key(cell) for cell in row[:n_labels]] == parts[len(section) :]:
+            path_hits.append(r_idx)
+    return path_hits
 
 
 def _verify_span_against_layer(

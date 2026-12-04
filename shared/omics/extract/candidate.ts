@@ -130,12 +130,6 @@ export const candidateSchema = z
       .object({ row: z.number().int(), column: z.number().int(), basis: z.enum(["grid", "a1"]) })
       .strict(),
     row_label: z.string(),
-    /** Ordered label cells for this row, each stub column filled down over blank continuation cells. */
-    row_label_parts: z.array(z.string()),
-    /** Reason when the row's label tuple could not be resolved uniquely within its table. */
-    row_label_unresolved: z.string().nullable(),
-    /** The section row this row sits under. Present only in a table that has section rows. */
-    row_section: z.string().optional(),
     /** One entry per header level over this column, top level first. */
     column_header: z.array(z.string()),
     header_source: z.enum(headerSources),
@@ -189,7 +183,7 @@ export type Candidate = z.infer<typeof candidateSchema>;
 
 /** What the pass saw, so the candidates can be read against the document rather than on their
  * own. Every count is an integer over one source, and the identity the report checks is
- * `cells_seen = cells_header + cells_label + cells_empty + cells_not_numeric + (cells_misaligned ?? 0) + candidates`. */
+ * `cells_seen = cells_header + cells_label + cells_empty + cells_not_numeric + candidates`. */
 export const tallySchema = z
   .object({
     source_id: z.string().min(1),
@@ -211,8 +205,6 @@ export const tallySchema = z
           cells_empty: z.number().int(),
           /** Cells that print something the numeric parser will not read as a number. */
           cells_not_numeric: z.number().int(),
-          /** Non-empty value cells refused because their row failed alignment checks. */
-          cells_misaligned: z.number().int().optional(),
           candidates: z.number().int(),
         })
         .strict(),
@@ -222,19 +214,6 @@ export const tallySchema = z
     skipped: z.array(
       z.object({ layer_sha256: z.string(), normaliser: z.string(), reason: z.string() }).strict(),
     ),
-    /** Body rows skipped by alignment checks across grid tables. */
-    misaligned_rows: z
-      .array(
-        z
-          .object({
-            table_index: z.number().int(),
-            row: z.number().int(),
-            reason: z.string(),
-            copy_kind: z.string().optional(),
-          })
-          .strict(),
-      )
-      .optional(),
     candidates: z.number().int(),
     complete: z.number().int(),
     /** Candidates carrying at least one undecided field. */
