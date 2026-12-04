@@ -1000,6 +1000,60 @@ class PromoteUnitTests(unittest.TestCase):
                     self.assertEqual(r["attributes"]["metric"], "accuracy")
                     self.assertEqual(r["attributes"]["unit"], "fraction")
 
+    def test_refuses_difference_caption_and_handles_large_grid_linearly(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-diff-perf-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "diff.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 9. Compositional generalization gap: difference between Pearson R on default and compositional splits.</caption>
+  <thead><tr><th>Model</th><th>Drop in R</th></tr></thead>
+  <tbody>
+    <tr><td>AIDO.RNA</td><td>-0.30</td></tr>
+    <tr><td>HyenaDNA</td><td>-0.28</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 0)
+            self.assertEqual(receipt["tables"][0]["shape"], "refused")
+
+            # Verify _table_stub_info builds cell map once rather than scanning grid cells quadratically.
+            n_rows = 2500
+            cells = []
+            for c_idx, hdr in enumerate(["Assay", "CellLine", "Source", "Score"]):
+                cells.append({"row": 0, "column": c_idx, "row_span": 1, "column_span": 1, "header": True, "text": hdr, "start": 0, "end": 1})
+            for r_idx in range(1, n_rows + 1):
+                cells.append({"row": r_idx, "column": 0, "row_span": 1, "column_span": 1, "header": False, "text": "RNA-seq", "start": 0, "end": 1})
+                cells.append({"row": r_idx, "column": 1, "row_span": 1, "column_span": 1, "header": False, "text": f"K562-{r_idx}", "start": 0, "end": 1})
+                cells.append({"row": r_idx, "column": 2, "row_span": 1, "column_span": 1, "header": False, "text": "ENCODE", "start": 0, "end": 1})
+                cells.append({"row": r_idx, "column": 3, "row_span": 1, "column_span": 1, "header": False, "text": "0", "start": 0, "end": 1})
+            grid_table = {
+                "index": 1,
+                "header_rows": 1,
+                "body_start": 1,
+                "rows": n_rows + 1,
+                "columns": 4,
+                "headers": [["Assay"], ["CellLine"], ["Source"], ["Score"]],
+                "cells": cells,
+            }
+            fake_rows = [
+                {"candidate_id": f"c-{r}", "position": {"row": r + 1, "column": 4, "basis": "a1"}, "column_header": ["Score"], "row_label": "RNA-seq"}
+                for r in range(1, n_rows + 1)
+            ]
+            ml, _ = kb_promote._load_metric_vocab()
+            stub_info = kb_promote._table_stub_info(fake_rows, grid_table=grid_table, metric_labels=ml)
+            self.assertEqual(stub_info["stub_cols"], [0, 1, 2])
+            self.assertEqual(len(stub_info["row_stubs"]), n_rows)
+
 
 if __name__ == "__main__":
     unittest.main()

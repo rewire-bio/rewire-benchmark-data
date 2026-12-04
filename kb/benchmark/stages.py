@@ -1179,11 +1179,14 @@ def _populate_fast_kb_index(
         is_control = bool(sys_extra.get("method_role"))
         ds_canon = idx.eval_data_canon.get(eval_id, "")
         task_id = idx.eval_task.get(eval_id, "")
+        obs_unit_detail = str(obs_rec.get("extra", {}).get("unit_detail") or "")
         entry = {
             "id": oid,
             "metric": metric,
             "direction": direction,
             "unit": unit,
+            "unit_detail": obs_unit_detail,
+            "is_x100": kb_pp._is_printed_x100(unit, obs_unit_detail),
             "value": val,
             "printed_value": printed,
             "metric_qualifier": qual,
@@ -3255,12 +3258,12 @@ def _find_store_donors(index: kb_pp.KnowledgeBaseIndex) -> dict[str, Any]:
     for e in index.other_obs:
         if e.get("root_id") and e.get("dataset_canon") and not e.get("is_concerned"):
             if _unique_ds_name(e["dataset_canon"]):
-                by_root_ds_m[(e["study_id"], e["dataset_canon"], e["metric"], kb_pp._norm_unit(e["unit"]))].append(e)
+                by_root_ds_m[(e["study_id"], e["dataset_canon"], e["metric"], kb_pp._norm_unit(e["unit"]), bool(e.get("is_x100")))].append(e)
 
     pair_study_wins: dict[tuple[str, str], dict[str, list[tuple[str, str, dict[str, Any], dict[str, Any]]]]] = collections.defaultdict(
         lambda: collections.defaultdict(list)
     )
-    for (st, dsc, met, u), rows in sorted(by_root_ds_m.items()):
+    for (st, dsc, met, u, _x100), rows in sorted(by_root_ds_m.items()):
         by_r = {r["root_id"]: r for r in rows}
         rids = sorted(by_r)
         for i in range(len(rids)):
@@ -3471,8 +3474,18 @@ def _inject_fault(
             for cfg_id, flipped_from in ((cfg_a, eb), (cfg_b, ea)):
                 ev_id = f"ev-reord-{idx_i}-{cfg_id}"
                 res_id = f"res-reord-{idx_i}-{cfg_id}"
+                res_attrs = {
+                    "metric": flipped_from["metric"],
+                    "metric_direction": flipped_from.get("direction") or "higher",
+                    "unit": flipped_from["unit"],
+                    "numeric_value": str(flipped_from["value"]),
+                    "printed_value": str(flipped_from["value"]),
+                    "promoted_by": "kb/promote.py",
+                }
+                if flipped_from.get("unit_detail"):
+                    res_attrs["unit_detail"] = flipped_from["unit_detail"]
                 batch.append({"id": ev_id, "kind": "evaluation", "name": "Reordered eval", "source_ids": src_ids, "links": [{"relation": "system", "target_id": cfg_id}, {"relation": "data", "target_id": ds_id}], "attributes": {"split": flipped_from.get("split") or "", "promoted_by": "kb/promote.py"}})
-                batch.append({"id": res_id, "kind": "result", "name": "Reordered result", "source_ids": src_ids, "links": [{"relation": "evaluation", "target_id": ev_id}], "attributes": {"metric": flipped_from["metric"], "metric_direction": flipped_from.get("direction") or "higher", "unit": flipped_from["unit"], "numeric_value": str(flipped_from["value"]), "printed_value": str(flipped_from["value"]), "promoted_by": "kb/promote.py"}})
+                batch.append({"id": res_id, "kind": "result", "name": "Reordered result", "source_ids": src_ids, "links": [{"relation": "evaluation", "target_id": ev_id}], "attributes": res_attrs})
         return batch
 
     if fault_key == "value_drift_30pct":
@@ -3486,11 +3499,21 @@ def _inject_fault(
         ds_id = f"ds-drift-{rng.randint(1000, 9999)}"
         ev_id = f"ev-drift-{rng.randint(1000, 9999)}"
         res_id = f"res-drift-{rng.randint(1000, 9999)}"
+        res_attrs = {
+            "metric": ext["metric"],
+            "metric_direction": ext.get("direction") or "higher",
+            "unit": ext["unit"],
+            "numeric_value": str(new_val),
+            "printed_value": str(new_val),
+            "promoted_by": "kb/promote.py",
+        }
+        if ext.get("unit_detail"):
+            res_attrs["unit_detail"] = ext["unit_detail"]
         batch.extend([
             {"id": cfg_id, "kind": "configuration", "name": root_rec["name"], "source_ids": src_ids, "links": [], "attributes": {"reported_name": root_rec["name"], "promoted_by": "kb/promote.py"}},
             {"id": ds_id, "kind": "dataset_subset", "name": ds_rec["name"], "source_ids": src_ids, "links": [], "attributes": {"promoted_by": "kb/promote.py"}},
             {"id": ev_id, "kind": "evaluation", "name": "Value drift eval", "source_ids": src_ids, "links": [{"relation": "system", "target_id": cfg_id}, {"relation": "data", "target_id": ds_id}], "attributes": {"split": ext.get("split") or "", "promoted_by": "kb/promote.py"}},
-            {"id": res_id, "kind": "result", "name": "Value drift result", "source_ids": src_ids, "links": [{"relation": "evaluation", "target_id": ev_id}], "attributes": {"metric": ext["metric"], "metric_direction": ext.get("direction") or "higher", "unit": ext["unit"], "numeric_value": str(new_val), "printed_value": str(new_val), "promoted_by": "kb/promote.py"}},
+            {"id": res_id, "kind": "result", "name": "Value drift result", "source_ids": src_ids, "links": [{"relation": "evaluation", "target_id": ev_id}], "attributes": res_attrs},
         ])
         return batch
 

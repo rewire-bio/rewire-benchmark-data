@@ -210,6 +210,17 @@ NON_RESULT_TABLE_CAPTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+CAPTION_DIFF_OR_RANK_RE = re.compile(
+    r"\b(?:difference\s+between|generalization\s+gap|performance\s+gap|drop\s+in|change\s+in|"
+    r"relative\s+(?:change|difference|gain|drop)|rankings?\s+of)\b",
+    re.IGNORECASE,
+)
+
+_DIFF_OR_DELTA_LABEL_RE = re.compile(
+    r"^(?:drop(?:\s+in)?|delta|diff(?:erence)?|change|gain|gap|improvement)\b",
+    re.IGNORECASE,
+)
+
 # Unit rules aligned with data/vocab/unit.ttl and scripts/omics/checks/unit_for_metric.ts (C1).
 PROPORTION_METRICS = frozenset(
     {
@@ -547,14 +558,27 @@ def _header_has_system_axis_word(text: str) -> bool:
     return any(tok in SYSTEM_AXIS_WORDS for tok in tokens)
 
 
-def _labels_that_are_systems(labels: list[str], paper_system_labels) -> list[str]:
+def _is_diff_or_delta_label(label: str) -> bool:
+    norm = _normalise_key(label)
+    return bool(norm and _DIFF_OR_DELTA_LABEL_RE.match(norm))
+
+
+def _labels_that_are_systems(
+    labels: list[str],
+    paper_system_labels,
+    *,
+    prenormalised: bool = False,
+) -> list[str]:
     """Labels on an axis that are themselves systems of this paper (rows of another table's system axis).
 
     When the caption names one system and the rows are to be read as its conditions, a row that is
     itself a system means the table compares systems: its numbers belong to the rows, not to the
     system in the caption. Such a table is refused rather than read as conditions.
     """
-    known = {_normalise_key(_strip_footnote_marks(lbl)) for lbl in paper_system_labels if lbl and lbl.strip()}
+    if prenormalised and isinstance(paper_system_labels, (set, frozenset)):
+        known = paper_system_labels
+    else:
+        known = {_normalise_key(_strip_footnote_marks(lbl)) for lbl in paper_system_labels if lbl and lbl.strip()}
     seen: set[str] = set()
     hits: list[str] = []
     for lbl in labels:
@@ -1118,6 +1142,8 @@ def _table_stub_info(
     """Extract column headers, stub columns, and row stub texts for one table."""
     cand_cols = {col for c in rows if (col := _cand_col_0(c)) is not None}
     if grid_table is not None:
+        cell_by_rc = kb_extract._grid_cell_map(grid_table)
+        col_cand_counts = collections.Counter(_cand_col_0(c) for c in rows)
         h_rows, raw_headers, _, _ = kb_extract._headers_of(grid_table)
         body_start = int(grid_table.get("body_start", h_rows))
         headers_levels = [kb_extract.heading_levels(path) for path in raw_headers]
@@ -1130,13 +1156,13 @@ def _table_stub_info(
                 leaf and _is_non_result_col(leaf)
             ):
                 break
-            col_cand_rows = sum(
-                1 for c in rows if _cand_col_0(c) == col
-            )
+            if col in cand_cols and leaf:
+                break
+            col_cand_rows = col_cand_counts.get(col, 0)
             body_non_empty = 0
             body_text_non_num = 0
             for r in range(body_start, int(grid_table["rows"])):
-                val = ((kb_extract._cell_at(grid_table, r, col) or {}).get("text") or "").strip()
+                val = ((cell_by_rc.get((r, col)) or {}).get("text") or "").strip()
                 if val:
                     body_non_empty += 1
                     if kb_extract.read_cell_value(val) is None:
@@ -1166,7 +1192,7 @@ def _table_stub_info(
         last_stub0 = ""
         for r in range(body_start, int(grid_table["rows"])):
             vals = [
-                re.sub(r"\s+", " ", ((kb_extract._cell_at(grid_table, r, c) or {}).get("text") or "")).strip()
+                re.sub(r"\s+", " ", ((cell_by_rc.get((r, c)) or {}).get("text") or "")).strip()
                 for c in stub_cols
             ]
             if len(stub_cols) >= 2 and r in cand_rows_set:
@@ -1222,11 +1248,19 @@ def _classify_table_shape(
     stub_header: str | None = None,
     paper_system_labels: list[str] | set[str] | frozenset[str] = frozenset(),
     store_system_labels: frozenset[str] = frozenset(),
+    stub_info: dict[str, Any] | None = None,
+    known_systems_norm: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Deterministically classify table shape using metric lookups, axis headers, and caption systems."""
-    known_systems = set(paper_system_labels) | set(store_system_labels)
+    if known_systems_norm is None:
+        known_systems_norm = frozenset(
+            _normalise_key(_strip_footnote_marks(lbl))
+            for lbl in (set(paper_system_labels) | set(store_system_labels))
+            if lbl and lbl.strip()
+        )
     caption = rows[0]["anchor"].get("caption", "") if rows else ""
-    stub_info = _table_stub_info(rows, grid_table=grid_table, metric_labels=metric_labels)
+    if stub_info is None:
+        stub_info = _table_stub_info(rows, grid_table=grid_table, metric_labels=metric_labels)
     stub_headers: list[str] = list(stub_info["stub_headers"])
     if stub_header is not None and not stub_headers:
         stub_headers = [stub_header]
@@ -1298,7 +1332,11 @@ def _classify_table_shape(
         metric_axis = "rows"
     else:
         cap_metrics = _metric_hits_in_text(caption, metric_labels)
-        if len(cap_metrics) == 1 and not NON_RESULT_TABLE_CAPTION_RE.search(caption):
+        if (
+            len(cap_metrics) == 1
+            and not NON_RESULT_TABLE_CAPTION_RE.search(caption)
+            and not CAPTION_DIFF_OR_RANK_RE.search(caption)
+        ):
             cap_metric_key, cap_metric_phrase = cap_metrics[0]
             if sys_stub_pos is not None and not col_axis_has_word:
                 metric_axis = "columns"
@@ -1376,7 +1414,7 @@ def _classify_table_shape(
             }
         col0_raw = [vals[0] for vals in stub_info["row_stubs"].values() if vals] or row_labels
         col0_vals = _non_numeric_stub_labels(col0_raw)
-        col0_sys_hits = _labels_that_are_systems(col0_vals, known_systems)
+        col0_sys_hits = _labels_that_are_systems(col0_vals, known_systems_norm, prenormalised=True)
         if len(col0_vals) >= 3 and len(col0_sys_hits) >= max(3, (len(col0_vals) + 1) // 2):
             metric_desc = (
                 f"caption metric {cap_metric_key} ({cap_metric_phrase!r})"
@@ -1495,7 +1533,7 @@ def _classify_table_shape(
     if sys_stub_pos is None and col_metric_hits == 0 and row_metric_hits == 0 and not col_axis_has_word:
         if len(cap_metrics) == 1 and cap_metric_key is not None:
             clean_cols = [c for c in col_leafs if c and not _is_non_result_col(c)]
-            col_sys_hits = _labels_that_are_systems(clean_cols, known_systems)
+            col_sys_hits = _labels_that_are_systems(clean_cols, known_systems_norm, prenormalised=True)
             if len(clean_cols) >= 2 and len(col_sys_hits) >= max(2, (len(clean_cols) + 1) // 2):
                 row_stubs_dict = stub_info["row_stubs"]
                 if len(stub_cols) >= 2:
@@ -1506,7 +1544,7 @@ def _classify_table_shape(
                             sc_vals = _non_numeric_stub_labels(
                                 [vals[sc] for vals in row_stubs_dict.values() if sc < len(vals)]
                             )
-                            sc_hits = _labels_that_are_systems(sc_vals, known_systems)
+                            sc_hits = _labels_that_are_systems(sc_vals, known_systems_norm, prenormalised=True)
                             if len(sc_vals) >= 2 and len(sc_hits) >= 2 and len(set(sc_vals)) >= len(set(c0_list)):
                                 return {
                                     "shape": "systems_in_rows_and_columns",
@@ -1526,7 +1564,7 @@ def _classify_table_shape(
                     c0_vals = _non_numeric_stub_labels(
                         [vals[0] for vals in row_stubs_dict.values() if vals]
                     )
-                    if not _labels_that_are_systems(c0_vals, known_systems):
+                    if not _labels_that_are_systems(c0_vals, known_systems_norm, prenormalised=True):
                         return {
                             "shape": "systems_in_columns",
                             "reason": (
@@ -2022,17 +2060,22 @@ def promote(
         known_store_systems = frozenset(
             lbl for lbl in store.canonical_system_labels if _lookup_metric(metric_labels, lbl) is None
         )
+        pass1_stubs: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
         pass1_shapes: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
         paper_system_labels: list[str] = []
         seen_sys_norm: set[str] = set()
         for tkey, rows in table_groups.items():
             source_id, anchor_kind, table_index, _, _ = tkey
             gtable = table_grids.get((source_id, anchor_kind, table_index))
+            s_stub = _table_stub_info(rows, grid_table=gtable, metric_labels=metric_labels)
+            pass1_stubs[tkey] = s_stub
             s_info = _classify_table_shape(
                 rows,
                 metric_labels=metric_labels,
                 grid_table=gtable,
                 store_system_labels=known_store_systems,
+                stub_info=s_stub,
+                known_systems_norm=known_store_systems,
             )
             pass1_shapes[tkey] = s_info
             shape1 = s_info["shape"]
@@ -2058,6 +2101,7 @@ def promote(
                         paper_system_labels.append(leaf)
 
         # Pass 2: resolve condition tables whose caption names one system from Pass 1 or new system matrices.
+        all_known_systems_norm = known_store_systems | frozenset(seen_sys_norm)
         table_shapes: dict[tuple[str, str, int, str, str], dict[str, Any]] = {}
         for tkey, rows in table_groups.items():
             s_info = pass1_shapes[tkey]
@@ -2073,6 +2117,8 @@ def promote(
                     grid_table=table_grids.get((source_id, anchor_kind, table_index)),
                     paper_system_labels=paper_system_labels,
                     store_system_labels=known_store_systems,
+                    stub_info=pass1_stubs[tkey],
+                    known_systems_norm=all_known_systems_norm,
                 )
             table_shapes[tkey] = s_info
 
@@ -2252,7 +2298,7 @@ def promote(
                             cond_parts.append(metric_sub_cond)
                         hdr_cond = " / ".join(reversed(cond_parts))
                     else:
-                        if leaf and (_is_non_result_col(leaf) or _is_non_result_row(leaf)):
+                        if leaf and (_is_non_result_col(leaf) or _is_non_result_row(leaf) or _is_diff_or_delta_label(leaf)):
                             exclude(f"non_result_condition:{leaf}")
                             continue
                         matched_metric = caption_metric
@@ -2344,6 +2390,10 @@ def promote(
                         continue
                     if caption_metric is not None:
                         sec_parts = []
+                        non_raw_stub = next((sv for sv in stub_vals if sv.strip() and _is_diff_or_delta_label(sv)), None)
+                        if non_raw_stub is not None:
+                            exclude(f"non_result_condition:{non_raw_stub}")
+                            continue
                         for i_sv, sv in enumerate(stub_vals):
                             clean_val = sv.strip()
                             if not clean_val:

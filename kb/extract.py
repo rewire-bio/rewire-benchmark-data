@@ -1720,6 +1720,19 @@ def build_candidate(
     }
 
 
+def _grid_cell_map(table: dict[str, Any]) -> dict[tuple[int, int], dict[str, Any]]:
+    cell_map: dict[tuple[int, int], dict[str, Any]] = {}
+    for c in table["cells"]:
+        r0 = int(c["row"])
+        c0 = int(c["column"])
+        rs = int(c.get("row_span", 1))
+        cs = int(c.get("column_span", 1))
+        for rr in range(r0, r0 + rs):
+            for cc in range(c0, c0 + cs):
+                cell_map.setdefault((rr, cc), c)
+    return cell_map
+
+
 def _cell_at(table: dict[str, Any], row: int, col: int) -> dict[str, Any] | None:
     for c in table["cells"]:
         if c["row"] <= row < c["row"] + c["row_span"] and c["column"] <= col < c["column"] + c["column_span"]:
@@ -1736,9 +1749,14 @@ def _headers_of(table: dict[str, Any]) -> tuple[int, list[list[str]], str, str |
     return 0, [], "none", None
 
 
-def _header_row_for(table: dict[str, Any], header_rows: int, col: int) -> int | None:
+def _header_row_for(
+    table: dict[str, Any],
+    header_rows: int,
+    col: int,
+    cell_map: dict[tuple[int, int], dict[str, Any]] | None = None,
+) -> int | None:
     for r in range(header_rows - 1, -1, -1):
-        c = _cell_at(table, r, col)
+        c = cell_map.get((r, col)) if cell_map is not None else _cell_at(table, r, col)
         if c and c["start"] is not None and c["text"].strip():
             return r
     return None
@@ -1781,11 +1799,12 @@ def extract_markup_candidates(
         t_label = table["label"]["text"] if table.get("label") else ""
         caption = table["caption"]["text"] if table.get("caption") else ""
         label_col = 0 if table["columns"] > 1 else -1
+        cell_map = _grid_cell_map(table)
 
-        row_labels = [
-            (_cell_at(table, r, label_col)["text"].strip() if label_col >= 0 and _cell_at(table, r, label_col) else "")
-            for r in range(h_rows, table["rows"])
-        ]
+        row_labels = []
+        for r in range(h_rows, table["rows"]):
+            lbl_cell = cell_map.get((r, label_col)) if label_col >= 0 else None
+            row_labels.append(lbl_cell["text"].strip() if lbl_cell else "")
         head_leaves = [(heading_levels(lvls)[0] if heading_levels(lvls) else "") for lvls in headers]
         orientation = orientation_of(decider, row_labels, head_leaves)
 
@@ -1803,10 +1822,10 @@ def extract_markup_candidates(
 
             path = headers[cell["column"]] if cell["column"] < len(headers) else []
             levels = heading_levels(path)
-            label_cell = _cell_at(table, cell["row"], label_col) if label_col >= 0 else None
+            label_cell = cell_map.get((cell["row"], label_col)) if label_col >= 0 else None
             row_label = label_cell["text"].strip() if label_cell else ""
-            h_row = _header_row_for(table, h_rows, cell["column"]) if h_rows > 0 else None
-            header_cell = _cell_at(table, h_row, cell["column"]) if h_row is not None else None
+            h_row = _header_row_for(table, h_rows, cell["column"], cell_map) if h_rows > 0 else None
+            header_cell = cell_map.get((h_row, cell["column"])) if h_row is not None else None
             assess_text = caption if caption else t_label
 
             in_rows = orientation == "systems_in_rows"

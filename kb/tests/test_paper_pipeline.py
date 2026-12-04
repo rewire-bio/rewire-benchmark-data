@@ -625,6 +625,60 @@ class PaperPipelineTests(unittest.TestCase):
             self.assertNotIn("c-ri", grounded["control_roles"])
             self.assertNotIn("c-rf", grounded["control_roles"])
 
+    def test_printed_x100_domain_bounds_and_drift(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-x100-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+            res_path = root / "data" / "evidence" / "results" / "0.jsonl"
+            prior_rows = [json.loads(l) for l in res_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            prior_rows.append(
+                {
+                    "id": "res-prior-synthdna-auprc",
+                    "kind": "result",
+                    "name": "SynthDNA AUPRC 0.423",
+                    "description": "Prior unit-interval AUPRC.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": ["source-11111111111111111111"],
+                    "links": [{"relation": "evaluation", "target_id": "eval-prior-synthdna"}],
+                    "attributes": {"metric": "auprc", "metric_direction": "higher", "numeric_value": "0.423", "printed_value": "0.423", "unit": "unitless"},
+                }
+            )
+            _write_jsonl(res_path, prior_rows)
+
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+
+            batch = [
+                {"id": "cfg-s", "kind": "configuration", "name": "SynthDNA", "description": "s", "links": [], "attributes": {"reported_name": "SynthDNA"}},
+                {"id": "ds-new", "kind": "dataset_subset", "name": "PromoterHoldout", "description": "Subset", "links": [], "attributes": {"condition": "PromoterHoldout"}},
+                {"id": "pr-new", "kind": "protocol", "name": "Table 1 PromoterHoldout", "description": "Table 1", "links": [], "attributes": {"task_link_exemption": "unlinked"}},
+                {"id": "ev-s", "kind": "evaluation", "name": "SynthDNA eval", "description": "e", "links": [{"relation": "system", "target_id": "cfg-s"}, {"relation": "assessment", "target_id": "pr-new"}, {"relation": "data", "target_id": "ds-new"}], "attributes": {"origin": "author_reported", "split": "test", "source_locator": "Table 1, row SynthDNA"}},
+                {"id": "r-x100-ok", "kind": "result", "name": "Synth AUPRC x100", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-s"}], "attributes": {"metric": "auprc", "metric_direction": "higher", "numeric_value": "42.3", "printed_value": "42.3", "unit": "unitless", "unit_detail": "printed x100"}},
+                {"id": "r-x100-drift", "kind": "result", "name": "Synth AUPRC x100 drift", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-s"}], "attributes": {"metric": "auprc", "metric_direction": "higher", "numeric_value": "75.0", "printed_value": "75.0", "unit": "unitless", "unit_detail": "printed x100"}},
+                {"id": "r-x100-oob", "kind": "result", "name": "Synth AUPRC x100 oob", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-s"}], "attributes": {"metric": "auprc", "metric_direction": "higher", "numeric_value": "104.5", "printed_value": "104.5", "unit": "unitless", "unit_detail": "printed x100"}},
+                {"id": "r-plain-oob", "kind": "result", "name": "Synth AUROC plain oob", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-s"}], "attributes": {"metric": "auroc", "metric_direction": "higher", "numeric_value": "42.3", "printed_value": "42.3", "unit": "unitless"}},
+            ]
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/newpaper")
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            findings = kb_paper_pipeline.run_paper_qc(grounded, index)
+            conn.close()
+
+            oob_ids = {f["record_ids"][0] for f in findings if f["rule"] == "domain-bounds"}
+            self.assertEqual(oob_ids, {"r-x100-oob", "r-plain-oob"})
+            drift_ids = {f["record_ids"][0] for f in findings if f["rule"] == "cross-study-value-drift"}
+            self.assertEqual(drift_ids, {"r-x100-drift"})
+
 
 if __name__ == "__main__":
     unittest.main()
