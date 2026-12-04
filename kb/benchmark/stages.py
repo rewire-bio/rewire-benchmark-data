@@ -320,6 +320,35 @@ def _extract_cell_refs(locator: str, *, is_gold: bool, cand: dict[str, Any] | No
     return refs
 
 
+_STORE_ROW_SPLIT_RE = re.compile(r"\s+vs\s+| \| | / ", re.IGNORECASE)
+_BRACKET_COMMA_RE = re.compile(r"^\(([^()]*,[^()]*)\)$")
+
+
+def _split_store_row_parts(raw_row: str, block_norm: str | None) -> tuple[str, ...]:
+    """Split a store row label on closed separators with optional leading block part."""
+    cleaned = re.sub(r"^\s*\d+\s+", "", str(raw_row or "").strip())
+    norm_ws = re.sub(r"\s+", " ", cleaned).strip()
+    parts: list[str] = []
+    if norm_ws:
+        m_br = _BRACKET_COMMA_RE.match(norm_ws)
+        raw_parts = m_br.group(1).split(",") if m_br else _STORE_ROW_SPLIT_RE.split(norm_ws)
+        for p in raw_parts:
+            np = _norm_pos_text(p)
+            if np:
+                parts.append(np)
+    if block_norm:
+        parts = [block_norm, *parts]
+    return tuple(parts)
+
+
+def _is_ordered_subset(needle: tuple[str, ...], haystack: tuple[str, ...]) -> bool:
+    """Return True if all items in needle appear in haystack in order."""
+    if not needle or len(needle) > len(haystack):
+        return False
+    it = iter(haystack)
+    return all(part in it for part in needle)
+
+
 def _extract_row_col(
     locator: str,
     *,
@@ -363,10 +392,10 @@ def _extract_row_col(
     if mb:
         block_norm = _norm_pos_text(mb.group(2)) or None
 
-    row_norm = None
+    row_raw_str = ""
     mr = re.search(r"\b(?:row|tool)\s+(['\"])(.+?)\1", loc, re.I)
     if mr:
-        row_norm = _norm_pos_text(mr.group(2)) or None
+        row_raw_str = mr.group(2)
     else:
         mr2 = re.search(
             r"\b(?:row|tool)\s+(?:\d+\s+)?(.+?)(?=(?:\s*,\s*(?:column|col\b)|\s*;|\s*$))",
@@ -374,7 +403,8 @@ def _extract_row_col(
             re.I,
         )
         if mr2:
-            row_norm = _norm_pos_text(mr2.group(1)) or None
+            row_raw_str = mr2.group(1)
+    row_norm = _norm_pos_text(row_raw_str) or None
 
     col_norm = None
     mc = re.search(r"\bcolumn\s+(['\"])(.+?)\1", loc, re.I)
@@ -481,7 +511,8 @@ def _prefix_names_group(col_prefix: str, store_prefix: str) -> bool:
 def _cand_table_group_key(cand: dict[str, Any], container_by_layer_sha: dict[str, str] | None = None) -> tuple[str, int, str]:
     anchor = cand.get("anchor") or {}
     lsha = str(cand.get("layer_sha256") or "")
-    tidx = int(anchor.get("table_index")) if anchor.get("table_index") is not None else -1
+    raw_idx = anchor.get("index") if anchor.get("index") is not None else anchor.get("table_index")
+    tidx = int(raw_idx) if raw_idx is not None else -1
     tlabel = str(anchor.get("label") or _cand_container_path(cand, container_by_layer_sha) or "")
     return (lsha, tidx, tlabel)
 
@@ -522,6 +553,14 @@ def _pair_paper_cells(
             cands_by_tok[f"s:{sh}"].add(idx_c)
         c_refs = _extract_cell_refs(c_loc, is_gold=False, cand=cand)
         c_row, c_cols, _blk, c_ctx = _extract_row_col(c_loc, is_gold=False, cand=cand)
+        raw_parts = cand.get("row_label_parts")
+        if raw_parts is not None:
+            c_parts = tuple(_norm_pos_text(str(p)) for p in raw_parts if _norm_pos_text(str(p)))
+        else:
+            c_parts = (c_row,) if c_row else ()
+        c_row_unresolved = cand.get("row_label_unresolved")
+        pos = cand.get("position") or {}
+        row_id = ("row", int(pos["row"])) if pos.get("row") is not None else ("cand", idx_c)
         tkey = _cand_table_group_key(cand, container_by_layer_sha)
         if c_cols:
             cand_col_sigs_by_table[tkey][c_cols[0]] += 1
@@ -533,6 +572,9 @@ def _pair_paper_cells(
             "sheets": c_sheets,
             "refs": c_refs,
             "row": c_row,
+            "row_parts": c_parts,
+            "row_unresolved": c_row_unresolved,
+            "row_id": row_id,
             "cols": c_cols,
             "ctx": c_ctx,
             "layer": lsha,
@@ -564,6 +606,17 @@ def _pair_paper_cells(
             })
         s_refs = _extract_cell_refs(s_loc, is_gold=True)
         s_row, s_cols, s_block, _ = _extract_row_col(s_loc, is_gold=True)
+        s_mr = re.search(r"\b(?:row|tool)\s+(['\"])(.+?)\1", s_loc, re.I)
+        if s_mr:
+            s_raw_row = s_mr.group(2)
+        else:
+            s_mr2 = re.search(
+                r"\b(?:row|tool)\s+(?:\d+\s+)?(.+?)(?=(?:\s*,\s*(?:column|col\b)|\s*;|\s*$))",
+                s_loc,
+                re.I,
+            )
+            s_raw_row = s_mr2.group(1) if s_mr2 else ""
+        s_parts = _split_store_row_parts(s_raw_row, s_block)
         vkey = _value_bucket_key(
             str(s_attrs.get("printed_value") or ""),
             s_attrs.get("numeric_value"),
@@ -580,6 +633,7 @@ def _pair_paper_cells(
             "sheets": s_sheets,
             "refs": s_refs,
             "row": s_row,
+            "parts": s_parts,
             "cols": s_cols,
             "block": s_block,
             "tgroup": tgroup,
@@ -630,15 +684,43 @@ def _pair_paper_cells(
             return True
         return False
 
+    # Index distinct physical rows per candidate table (counting every grid row once).
+    seen_grid_rows: set[tuple[tuple[str, int, str], Any]] = set()
+    table_all_rows: dict[tuple[str, int, str], list[tuple[str, ...]]] = collections.defaultdict(list)
+    for ci in cand_infos:
+        rk = (ci["table_key"], ci["row_id"])
+        if rk in seen_grid_rows:
+            continue
+        seen_grid_rows.add(rk)
+        table_all_rows[ci["table_key"]].append(ci["row_parts"])
+
+    subset_match_count_cache: dict[tuple[tuple[str, int, str], tuple[str, ...]], int] = {}
+
+    def _subset_match_count(tkey: tuple[str, int, str], s_parts: tuple[str, ...]) -> int:
+        ck = (tkey, s_parts)
+        cached = subset_match_count_cache.get(ck)
+        if cached is not None:
+            return cached
+        cnt = sum(1 for r_parts in table_all_rows.get(tkey, ()) if _is_ordered_subset(s_parts, r_parts))
+        subset_match_count_cache[ck] = cnt
+        return cnt
+
     def _positions_rel(si: dict[str, Any], ci: dict[str, Any]) -> str:
         if si["refs"] and ci["refs"]:
             return "match" if (set(si["refs"]) & set(ci["refs"])) else "cell_ref_mismatch"
-        if si["row"] and si["cols"] and ci["row"] and ci["cols"]:
+        if ci["row_unresolved"]:
+            return "unknown"
+        if si["row"] and si["cols"] and (ci["row"] or ci["row_parts"]) and ci["cols"]:
             s_row = si["row"]
             c_row = ci["row"]
-            row_ok = (c_row == s_row)
-            if not row_ok and si["block"]:
-                row_ok = (c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}")
+            row_ok = False
+            if c_row:
+                row_ok = (c_row == s_row)
+                if not row_ok and si["block"]:
+                    row_ok = (c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}")
+            if not row_ok and si["parts"] and ci["row_parts"]:
+                if _is_ordered_subset(si["parts"], ci["row_parts"]) and _subset_match_count(ci["table_key"], si["parts"]) == 1:
+                    row_ok = True
             s_col = si["cols"][0]
             col_ok = False
             for c_col in ci["cols"]:
