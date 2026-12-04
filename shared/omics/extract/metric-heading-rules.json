@@ -1,0 +1,22 @@
+{
+  "scib_context_metrics": [
+    "scib-asw-label",
+    "scib-asw-batch",
+    "scib-clisi",
+    "scib-ilisi",
+    "scib-kbet",
+    "scib-hvg-overlap",
+    "scib-graph-connectivity",
+    "scib-cell-cycle-conservation",
+    "scib-batch-correction-score",
+    "scib-bio-conservation-score",
+    "scib-isolated-label-f1",
+    "scib-isolated-label-silhouette",
+    "avg-bio",
+    "average-batch-score"
+  ],
+  "ambiguous_headings": [
+    "asw",
+    "batch integration"
+  ]
+}

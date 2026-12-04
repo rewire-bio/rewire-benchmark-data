@@ -87,6 +87,184 @@ export function lookup(index: LabelIndex, printed: string): { decided: string | 
   return { decided: held.length === 1 ? held[0] : null, matches: held.length };
 }
 
+const COMPOUND_METRIC_PREFIX_STOPWORDS = new Set([
+  "rank",
+  "delta",
+  "diff",
+  "difference",
+  "change",
+  "rel",
+  "relative",
+  "pct",
+  "percent",
+  "std",
+  "sd",
+  "se",
+  "sem",
+  "var",
+  "variance",
+  "iqr",
+  "min",
+  "max",
+  "ci",
+  "p",
+  "pval",
+  "q",
+  "qval",
+  "fdr",
+  "log",
+  "abs",
+  "adj",
+  "adjusted",
+  "weighted",
+  "macro",
+  "micro",
+  "norm",
+  "normalised",
+  "normalized",
+  "raw",
+  "scaled",
+  "unweighted",
+]);
+
+/** Look up a metric heading, resolving an exact concept key when labels collide. */
+export function lookupMetricKey(index: LabelIndex, printed: string): { decided: string | null; matches: number } {
+  const norm = normaliseLabel(printed);
+  if (norm === "") return { decided: null, matches: 0 };
+  const held = index.get(norm) ?? [];
+  if (held.length === 1) return { decided: held[0], matches: 1 };
+  if (held.length > 1) {
+    const exactId = held.filter((cid) => cid === norm || cid.replace(/-/g, " ") === norm);
+    if (exactId.length === 1) return { decided: exactId[0], matches: 1 };
+    return { decided: null, matches: held.length };
+  }
+  return { decided: null, matches: 0 };
+}
+
+const METRIC_UNIT_BRACKET_RE = /\[\s*%\s*\]/g;
+const METRIC_GRANULARITY_SUFFIX_RE =
+  /,\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$/i;
+const ABBR_PROSE_NOTE_RE = /^([A-Z][A-Z0-9+-]{1,7})\s*\(([^()]+)\)\s*$/;
+const VARIANT_MODIFIER_WORDS = new Set([
+  "macro",
+  "micro",
+  "weighted",
+  "balanced",
+  "adjusted",
+  "normalized",
+  "normalised",
+  "mean",
+  "median",
+  "top",
+]);
+
+interface MetricHeadingRulesData {
+  scib_context_metrics: string[];
+  ambiguous_headings: string[];
+}
+
+const METRIC_HEADING_RULES: MetricHeadingRulesData = JSON.parse(
+  fs.readFileSync(new URL("./metric-heading-rules.json", import.meta.url), "utf8"),
+);
+
+/** Metrics that disambiguate bare "PCR" in a table as scIB batch PCR rather than diagnostic PCR. */
+export const SCIB_CONTEXT_METRICS = new Set(METRIC_HEADING_RULES.scib_context_metrics);
+
+/** Bare headings that are ambiguous unless disambiguated by parent headers, sibling columns, or caption. */
+export const AMBIGUOUS_METRIC_HEADINGS = new Set(METRIC_HEADING_RULES.ambiguous_headings);
+
+const BATCH_QUALIFIER_RE = /\b(?:batch|batch[- ]correction|batch[- ]mixing|batch[- ]effect)\b/i;
+const LABEL_QUALIFIER_RE = /\b(?:cell[- ]type|label|labels|bio[- ]conservation|biological[- ]conservation|biological[- ]preservation|bio)\b/i;
+
+/** Disambiguate a multi-level heading whose leaf or parent is bare "ASW" or "Batch integration". */
+export function disambiguateHeadingLevels(levels: readonly string[]): { printed: string; decided: string } | null {
+  const norms = levels.map((lvl) => normaliseLabel(lvl));
+  const aswIdx = norms.indexOf("asw");
+  if (aswIdx >= 0) {
+    const other = levels.filter((_, i) => i !== aswIdx).join(" ");
+    const hasBatch = BATCH_QUALIFIER_RE.test(other);
+    const hasLabel = LABEL_QUALIFIER_RE.test(other);
+    if (hasBatch && !hasLabel) return { printed: levels[aswIdx], decided: "scib-asw-batch" };
+    if (hasLabel && !hasBatch) return { printed: levels[aswIdx], decided: "scib-asw-label" };
+  }
+  const biIdx = norms.indexOf("batch integration");
+  if (biIdx >= 0 && aswIdx >= 0) {
+    return { printed: levels[biIdx], decided: "scib-asw-batch" };
+  }
+  return null;
+}
+
+function hasScibContext(contextMetrics?: ReadonlySet<string>): boolean {
+  if (!contextMetrics || contextMetrics.size === 0) return false;
+  for (const m of contextMetrics) {
+    if (SCIB_CONTEXT_METRICS.has(m)) return true;
+  }
+  return false;
+}
+
+/** Collect unambiguous metric concepts present across a table's axis labels. */
+export function tableMetricContext(index: LabelIndex, labels: readonly string[]): Set<string> {
+  const found = new Set<string>();
+  for (const label of labels) {
+    if (label.trim() === "") continue;
+    const { decided } = resolveMetricHeading(index, label);
+    if (decided !== null) found.add(decided);
+  }
+  return found;
+}
+
+/** Resolve a metric heading, `<DATASET>_<metric>`, unit-bracketed, or `<ABBR> (<note>)` heading. */
+export function resolveMetricHeading(
+  index: LabelIndex,
+  printed: string,
+  contextMetrics?: ReadonlySet<string>,
+): { decided: string | null; matches: number; condition: string | null } {
+  const exact = lookupMetricKey(index, printed);
+  if (exact.decided !== null || exact.matches > 1) return { ...exact, condition: null };
+  if (AMBIGUOUS_METRIC_HEADINGS.has(normaliseLabel(printed))) {
+    return { decided: null, matches: 2, condition: null };
+  }
+  if (normaliseLabel(printed) === "pcr" && hasScibContext(contextMetrics)) {
+    return { decided: "scib-pcr-batch", matches: 1, condition: null };
+  }
+  const trimmed = printed.trim();
+  const sep = trimmed.indexOf("_");
+  if (sep > 0) {
+    const prefix = trimmed.slice(0, sep).trim();
+    const rest = trimmed.slice(sep + 1).trim();
+    if (
+      prefix !== "" &&
+      !/\s/.test(prefix) &&
+      !COMPOUND_METRIC_PREFIX_STOPWORDS.has(prefix.toLowerCase()) &&
+      /[A-Z0-9]/.test(prefix) &&
+      rest.length >= 2 &&
+      !/^\d+$/.test(rest)
+    ) {
+      const sub = lookupMetricKey(index, rest);
+      if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: prefix };
+    }
+  }
+  const strippedUnit = trimmed
+    .replace(METRIC_UNIT_BRACKET_RE, " ")
+    .replace(METRIC_GRANULARITY_SUFFIX_RE, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (strippedUnit !== "" && strippedUnit !== trimmed) {
+    const sub = lookupMetricKey(index, strippedUnit);
+    if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: null };
+  }
+  const abbrMatch = ABBR_PROSE_NOTE_RE.exec(trimmed);
+  if (abbrMatch) {
+    const abbr = abbrMatch[1];
+    const words = (abbrMatch[2].toLowerCase().match(/[a-z]+/g) ?? []);
+    if (words.length >= 4 && !words.some((w) => VARIANT_MODIFIER_WORDS.has(w))) {
+      const sub = lookupMetricKey(index, abbr);
+      if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: null };
+    }
+  }
+  return { decided: null, matches: 0, condition: null };
+}
+
 /**
  * The unit the cell itself prints, where it prints one.
  *
@@ -98,6 +276,6 @@ export function lookup(index: LabelIndex, printed: string): { decided: string | 
  */
 export function printedUnit(value: string, heading: string): string | null {
   if (/%/.test(value)) return "percent";
-  if (/\(\s*%\s*\)|\bin\s*%|%\s*\)/.test(heading)) return "percent";
+  if (/[\(\[]\s*%\s*[\)\]]|\bin\s*%|%\s*[\)\]]/.test(heading)) return "percent";
   return null;
 }

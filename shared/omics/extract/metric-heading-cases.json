@@ -1,0 +1,134 @@
+[
+  {
+    "name": "exact_auroc",
+    "printed": "AUROC",
+    "context_metrics": [],
+    "expected": { "decided": "auroc", "matches": 1, "condition": null }
+  },
+  {
+    "name": "exact_ppv",
+    "printed": "Positive predictive value",
+    "context_metrics": [],
+    "expected": { "decided": "precision", "matches": 1, "condition": null }
+  },
+  {
+    "name": "exact_speed_reads_per_sec",
+    "printed": "Speed (reads/sec)",
+    "context_metrics": [],
+    "expected": { "decided": "inference-throughput", "matches": 1, "condition": null }
+  },
+  {
+    "name": "bare_asw_ambiguous",
+    "printed": "ASW",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 2, "condition": null }
+  },
+  {
+    "name": "bare_batch_integration_ambiguous",
+    "printed": "Batch integration",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 2, "condition": null }
+  },
+  {
+    "name": "qualified_asw_label",
+    "printed": "ASW label",
+    "context_metrics": [],
+    "expected": { "decided": "scib-asw-label", "matches": 1, "condition": null }
+  },
+  {
+    "name": "qualified_asw_batch",
+    "printed": "ASW batch",
+    "context_metrics": [],
+    "expected": { "decided": "scib-asw-batch", "matches": 1, "condition": null }
+  },
+  {
+    "name": "removed_positive_lr",
+    "printed": "positive LR",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "removed_positive_lr_underscore",
+    "printed": "positive_LR",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "removed_compound_positive_lr",
+    "printed": "BRCA1_positive_LR",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "pcr_without_context",
+    "printed": "PCR",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "pcr_with_non_scib_context",
+    "printed": "PCR",
+    "context_metrics": ["auroc", "nmi"],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "pcr_with_scib_context",
+    "printed": "PCR",
+    "context_metrics": ["scib-clisi"],
+    "expected": { "decided": "scib-pcr-batch", "matches": 1, "condition": null }
+  },
+  {
+    "name": "pcr_with_cell_cycle_context",
+    "printed": "PCR",
+    "context_metrics": ["scib-cell-cycle-conservation"],
+    "expected": { "decided": "scib-pcr-batch", "matches": 1, "condition": null }
+  },
+  {
+    "name": "compound_dataset_metric",
+    "printed": "BRCA1_FN",
+    "context_metrics": [],
+    "expected": { "decided": "false-negative-count", "matches": 1, "condition": "BRCA1" }
+  },
+  {
+    "name": "compound_stopword_prefix_refused",
+    "printed": "rank_AUROC",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "compound_lowercase_prefix_refused",
+    "printed": "mean_AUROC",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "unit_bracket_and_granularity_stripped",
+    "printed": "Sensitivity [%], hit level",
+    "context_metrics": [],
+    "expected": { "decided": "recall", "matches": 1, "condition": null }
+  },
+  {
+    "name": "abbr_prose_note_resolved",
+    "printed": "AUROC (area under receiver operating characteristic curve)",
+    "context_metrics": [],
+    "expected": { "decided": "auroc", "matches": 1, "condition": null }
+  },
+  {
+    "name": "abbr_variant_modifier_refused",
+    "printed": "F1 (macro average across classes)",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "abbr_short_note_refused",
+    "printed": "AUROC (test set)",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "unmatched_performance",
+    "printed": "Performance",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  }
+]

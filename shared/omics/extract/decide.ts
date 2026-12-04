@@ -12,7 +12,16 @@
  * column headings as systems than it recognises row labels. Deciding per cell would let one
  * table answer in both directions, which is a table nobody could check.
  */
-import { conceptLabels, lookup, printedUnit, recordNames, type LabelIndex, type NamedRecord } from "./labels";
+import {
+  conceptLabels,
+  disambiguateHeadingLevels,
+  lookup,
+  printedUnit,
+  recordNames,
+  resolveMetricHeading,
+  type LabelIndex,
+  type NamedRecord,
+} from "./labels";
 import type { CandidateField, Undecided } from "./candidate";
 import fs from "node:fs";
 import path from "node:path";
@@ -83,13 +92,19 @@ export function trailingParenthetical(heading: string): string | null {
 }
 
 /** The first heading level that names exactly one concept, with what was tried. */
-function conceptFromHeading(index: LabelIndex, levels: string[]): { printed: string; decided: string | null; ambiguous: boolean } {
+function conceptFromHeading(
+  index: LabelIndex,
+  levels: string[],
+  metricContext?: ReadonlySet<string>,
+): { printed: string; decided: string | null; ambiguous: boolean } {
   let ambiguous = false;
   for (const level of levels) {
-    const { decided, matches } = lookup(index, level);
+    const { decided, matches } = resolveMetricHeading(index, level, metricContext);
     if (decided) return { printed: level, decided, ambiguous: false };
     if (matches > 1) ambiguous = true;
   }
+  const parentResolved = disambiguateHeadingLevels(levels);
+  if (parentResolved) return { ...parentResolved, ambiguous: false };
   return { printed: levels[0] ?? "", decided: null, ambiguous };
 }
 
@@ -104,6 +119,7 @@ export function decideCell(
   input: {
     metricLevels: string[];
     metricReadFrom: string;
+    metricContext?: ReadonlySet<string>;
     systemText: string;
     systemReadFrom: string;
     assessmentText: string;
@@ -127,7 +143,7 @@ export function decideCell(
       decide: "which quantity this column reports, from the table's caption and the surrounding text, since the markup marks no heading over it",
     });
   } else {
-    const found = conceptFromHeading(decider.metrics, input.metricLevels);
+    const found = conceptFromHeading(decider.metrics, input.metricLevels, input.metricContext);
     if (found.decided) metric = { printed: found.printed, decided: found.decided, read_from: input.metricReadFrom };
     else {
       metric = empty(found.printed, input.metricReadFrom);

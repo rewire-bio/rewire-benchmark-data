@@ -2005,6 +2005,169 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("test (aggregate totals, 1 papers)", md)
         self.assertIn("88.9%", md)
 
+    def test_stage3_promoted_counts_tracked_redaction_and_unmatched_stratified_sample(self) -> None:
+        from unittest import mock
+        import check as bench_check
+        import run as bench_run
+
+        paper_results = []
+        # Build two dev papers with multiple tables and one test paper, including unmatched promoted cells.
+        for sid, sp, matched_n, unm_n in (
+            ("dev-p1", "dev", 2, 70),
+            ("dev-p2", "dev", 1, 20),
+            ("test-p", "test", 3, 25),
+        ):
+            prom_rows = []
+            for idx in range(matched_n):
+                prom_rows.append({
+                    "pool": "promoted_output",
+                    "source_id": sid,
+                    "doi": f"10.1000/{sid}",
+                    "split": sp,
+                    "stratum": "spreadsheet_or_csv",
+                    "open_access": True,
+                    "result_id": f"{sid}-m-{idx}",
+                    "candidate_id": f"{sid}-cm-{idx}",
+                    "table": "Table1",
+                    "matched_to_gold": True,
+                    "source_locator": f"Table1, cell B{idx + 2}",
+                    "printed_value": "0.80",
+                    "numeric_value": "0.80",
+                    "metric_decided": "auroc",
+                    "model_printed": "M1",
+                    "unit": "unitless",
+                    "direction": "higher",
+                })
+            for idx in range(unm_n):
+                tbl = f"Table{(idx % 4) + 1}"
+                prom_rows.append({
+                    "pool": "promoted_output",
+                    "source_id": sid,
+                    "doi": f"10.1000/{sid}",
+                    "split": sp,
+                    "stratum": "spreadsheet_or_csv",
+                    "open_access": True,
+                    "result_id": f"{sid}-u-{idx}",
+                    "candidate_id": f"{sid}-cu-{idx}",
+                    "table": tbl,
+                    "matched_to_gold": False,
+                    "source_locator": f"{tbl}, cell C{idx + 2}",
+                    "printed_value": "0.75",
+                    "numeric_value": "0.75",
+                    "metric_decided": "auprc",
+                    "model_printed": "M2",
+                    "unit": "unitless",
+                    "direction": "higher",
+                })
+            paper_results.append({
+                "source_id": sid,
+                "split": sp,
+                "stratum": "spreadsheet_or_csv",
+                "input_hash": f"h-{sid}",
+                "cache_missing": False,
+                "stage1_paper": {"source_id": sid, "split": sp, "stratum": "spreadsheet_or_csv", "tables": 4, "candidates": matched_n + unm_n, "zero_yield_reason": None},
+                "tables_n": 4,
+                "cands_n": matched_n + unm_n,
+                "z_reason": None,
+                "gold_results_total": matched_n,
+                "excluded_promoted": 0,
+                "matched_exact": matched_n,
+                "matched_equiv": 0,
+                "position_matched": matched_n,
+                "unique_value_matched": 0,
+                "ambiguous": 0,
+                "same_row_value_col_differs": 0,
+                "value_found_row_lost": 0,
+                "unparsed_locators": [],
+                "per_paper_cell_row": {"source_id": sid, "split": sp, "stratum": "spreadsheet_or_csv", "gold_results": matched_n, "pipeline_candidates": matched_n + unm_n, "matched_exact": matched_n, "matched_equiv": 0, "matched_total": matched_n, "position_matched": matched_n, "unique_value_matched": 0, "ambiguous": 0, "same_row_value_col_differs": 0, "value_found_row_lost": 0, "unparsed_gold_locators": 0},
+                "unmatched_pool_rows": [],
+                "promoted_pool_rows": prom_rows,
+                "promoted_results": matched_n + unm_n,
+                "promoted_unmatched": unm_n,
+                "matched_cells_count": matched_n,
+                "matched_and_promoted": matched_n,
+                "dropped_in_promote": 0,
+                "dataset_linked_count": 0,
+                "drop_reasons": {},
+                "drop_reasons_exact": {},
+                "attach_counts": {f: {"compared": matched_n, "agree": matched_n, "disagree": 0, "both_missing": 0, "store_only": 0, "pipeline_only": 0} for f in ("reported_name", "metric", "direction", "unit")},
+                "disagreements_rows": [],
+                "repeat_checked": 0,
+                "repeat_equal": 0,
+                "repeat_mismatch": None,
+                "repeat_by_step": {},
+                "paper_hash_entry": {"source_id": sid, "tool_agnostic_sha256": f"t-{sid}", "pipeline_output_sha256": f"p-{sid}"},
+                "cost_row": {"source_id": sid, "elapsed_s": 0.1, "peak_py_mb": 10.0, "breakdown_s": {}, "repeat_elapsed_s": 0.0},
+                "promoted_cache_entry": None,
+            })
+
+        with tempfile.TemporaryDirectory() as td:
+            papers = [
+                {
+                    "source_id": pr["source_id"],
+                    "split": pr["split"],
+                    "stratum": pr["stratum"],
+                    "doi": f"10.1000/{pr['source_id']}",
+                    "archive_key": f"ak-{pr['source_id']}",
+                }
+                for pr in paper_results
+            ]
+            snap = mock.Mock()
+            snap.store_commit = "0" * 40
+            snap.sources_by_id = {}
+            snap.gold_results_by_source = {p["source_id"]: [] for p in papers}
+            with mock.patch.object(bench_stages, "load_archive_index", return_value=({}, {})), mock.patch.object(
+                bench_stages, "read_archive_bytes", return_value=None
+            ), mock.patch.object(
+                bench_stages, "_build_paper_gold_bundle", return_value={}
+            ), mock.patch.object(bench_stages, "_evaluate_single_paper", side_effect=paper_results):
+                out = bench_stages.run_papers_stages_1_2_3_6_7(
+                    root=REPO_ROOT,
+                    papers=papers,
+                    snapshot=snap,
+                    base_db_path=Path(td) / "base.sqlite",
+                    scratch_dir=Path(td) / "scratch",
+                    workers=1,
+                )
+
+        s3 = out["stage3"]
+        self.assertEqual(s3["promoted_results"], 121)
+        self.assertEqual(s3["matched_and_promoted"], 6)
+        self.assertEqual(s3["promoted_unmatched"], 115)
+        self.assertEqual(len(s3["per_paper"]), 3)
+        by_p = {r["source_id"]: r for r in s3["per_paper"]}
+        self.assertEqual(by_p["dev-p1"]["promoted_results"], 72)
+        self.assertEqual(by_p["dev-p1"]["matched_and_promoted"], 2)
+        self.assertEqual(by_p["dev-p1"]["promoted_unmatched"], 70)
+
+        dev_prom_sample = [r for r in out["samples"]["precision_cells"] if r["split"] == "dev" and r["pool"] == "promoted_output"]
+        self.assertEqual(len(dev_prom_sample), 60)
+        self.assertTrue(all(not r["matched_to_gold"] for r in dev_prom_sample))
+        # Stratified across both dev papers and all 4 tables in each paper.
+        self.assertEqual({r["source_id"] for r in dev_prom_sample}, {"dev-p1", "dev-p2"})
+        self.assertEqual({r["table"] for r in dev_prom_sample if r["source_id"] == "dev-p2"}, {"Table1", "Table2", "Table3", "Table4"})
+        self.assertEqual({r["table"] for r in dev_prom_sample if r["source_id"] == "dev-p1"}, {"Table1", "Table2", "Table3", "Table4"})
+
+        sc = {
+            "schema_version": "intake-benchmark-scorecard@1",
+            "set": "all",
+            "stages": ["1", "2", "3", "6"],
+            "paper_counts": {"total": 3, "dev": 2, "test": 1},
+            "scorecard_sha256": "s3",
+            "metrics": {"stage1": out["stage1"], "stage2": out["stage2"], "stage3": s3, "stage6": out["stage6"]},
+        }
+        tracked = {t["key"]: t for t in bench_check.extract_tracked_metrics(sc)}
+        self.assertEqual(tracked["stage3.matched_and_promoted"]["value"], 6.0)
+        # A promoted result with no store counterpart is not known to be wrong, so the totals are reported and not gated.
+        self.assertNotIn("stage3.promoted_results", tracked)
+        self.assertNotIn("stage3.promoted_unmatched", tracked)
+        redacted = bench_check._redact_test_per_paper_rows(sc["metrics"])
+        self.assertEqual({r["source_id"] for r in redacted["stage3"]["per_paper"]}, {"dev-p1", "dev-p2"})
+        md = bench_run.format_scorecard_markdown(sc)
+        self.assertIn("Promoted results: 121 (matched and promoted: 6, promoted with no store counterpart: 115)", md)
+        self.assertIn("| dev-p1 | dev |", md)
+        self.assertNotIn("| test-p | test |", md)
+
 
 if __name__ == "__main__":
     unittest.main()

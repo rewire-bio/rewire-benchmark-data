@@ -1,15 +1,19 @@
 """Unit tests for kb/promote.py (shape, system resolution, label cache, validation, determinism)."""
 from __future__ import annotations
 
+import collections
+import io
 import json
 import os
 import sqlite3
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
+import kb.extract as kb_extract
 import kb.ingest as kb_ingest
 import kb.promote as kb_promote
 from kb.tools.ingest_twice import _init_temp_git_store
@@ -664,6 +668,618 @@ class PromoteUnitTests(unittest.TestCase):
             self.assertEqual(p2["label_stage"]["calls"], 0)
             self.assertEqual(p2["label_stage"]["cache_hits"], 1)
             self.assertEqual(p2["totals"]["protocols_reused"], 1)
+
+    def test_sheet_title_rows_merged_stubs_and_compound_metric_headers(self) -> None:
+        buf = io.BytesIO()
+        shared = [
+            "Table S4 Average ranking for the evaluated models.",
+            "Model",
+            "Average ranking",
+            "DatasetA",
+            "ModelOne",
+            "ModelTwo",
+            "Table S6 Scores for evaluated models.",
+            "Metric",
+            "Dataset",
+            "ASW",
+            "Batch integration",
+            "PCR",
+            "Table S3 Rankings of median scores across datasets",
+            "NMI",
+            "tool",
+            "BRCA1_FN",
+            "BRCA2_FN",
+            "BRCA1_positive_LR",
+            "rank_MEAN_BA",
+            "ALL_total",
+            "ToolAlpha",
+            "2.10 (1.80-2.50)",
+            "0.81 (0.78 - 0.84)",
+        ]
+        s_idx = {val: i for i, val in enumerate(shared)}
+
+        def c_str(ref: str, val: str) -> str:
+            return f'<c r="{ref}" t="s"><v>{s_idx[val]}</v></c>'
+
+        def c_num(ref: str, val: str) -> str:
+            return f'<c r="{ref}"><v>{val}</v></c>'
+
+        sheet1 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("B1", "Table S4 Average ranking for the evaluated models.")}</row>'
+            f'<row r="2">{c_str("A2", "Model")}{c_str("B2", "Average ranking")}{c_str("C2", "DatasetA")}</row>'
+            f'<row r="3">{c_str("A3", "ModelOne")}{c_num("B3", "1")}{c_num("C3", "0.91")}</row>'
+            f'<row r="4">{c_str("A4", "ModelTwo")}{c_num("B4", "2")}{c_num("C4", "0.84")}</row>'
+            "</sheetData></worksheet>"
+        )
+        sheet2 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("A1", "Table S6 Scores for evaluated models.")}</row>'
+            f'<row r="2">{c_str("A2", "Metric")}{c_str("B2", "Dataset")}{c_str("C2", "ModelOne")}{c_str("E2", "ModelTwo")}</row>'
+            f'<row r="3">{c_str("A3", "ASW")}{c_str("B3", "DatasetA")}{c_num("C3", "0.81")}{c_str("D3", "0.81 (0.78 - 0.84)")}{c_num("E3", "0.75")}</row>'
+            f'<row r="4">{c_str("B4", "Dataset")}{c_num("C4", "0.79")}{c_num("E4", "0.72")}</row>'
+            f'<row r="5">{c_str("A5", "Batch integration")}{c_str("B5", "DatasetA")}{c_num("C5", "0.68")}{c_num("E5", "0.64")}</row>'
+            f'<row r="6">{c_str("A6", "PCR")}{c_str("B6", "DatasetA")}{c_num("C6", "0.55")}{c_num("E6", "0.50")}</row>'
+            "</sheetData></worksheet>"
+        )
+        sheet3 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("B1", "Table S3 Rankings of median scores across datasets")}</row>'
+            f'<row r="2">{c_str("A2", "Model")}{c_str("B2", "NMI")}{c_str("C2", "ASW")}{c_str("D2", "PCR")}</row>'
+            f'<row r="3">{c_str("A3", "ModelOne")}{c_num("B3", "1")}{c_num("C3", "2")}{c_num("D3", "3")}</row>'
+            "</sheetData></worksheet>"
+        )
+        sheet4 = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+            f'<row r="1">{c_str("A1", "tool")}{c_str("B1", "BRCA1_FN")}{c_str("C1", "BRCA2_FN")}'
+            f'{c_str("D1", "BRCA1_positive_LR")}{c_str("E1", "rank_MEAN_BA")}{c_str("F1", "ALL_total")}</row>'
+            f'<row r="2">{c_str("A2", "ToolAlpha")}{c_num("B2", "12")}{c_num("C2", "5")}'
+            f'{c_str("D2", "2.10 (1.80-2.50)")}{c_num("E2", "1")}{c_num("F2", "100")}</row>'
+            "</sheetData></worksheet>"
+        )
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "xl/workbook.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+                ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                "<sheets>"
+                '<sheet name="TableS4" sheetId="1" r:id="rId1"/>'
+                '<sheet name="TableS6" sheetId="2" r:id="rId2"/>'
+                '<sheet name="TableS3" sheetId="3" r:id="rId3"/>'
+                '<sheet name="Counts" sheetId="4" r:id="rId4"/>'
+                "</sheets></workbook>",
+            )
+            zf.writestr(
+                "xl/_rels/workbook.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+                '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/>'
+                '<Relationship Id="rId3" Target="worksheets/sheet3.xml"/>'
+                '<Relationship Id="rId4" Target="worksheets/sheet4.xml"/>'
+                "</Relationships>",
+            )
+            zf.writestr(
+                "xl/sharedStrings.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                + "".join(f"<si><t>{s}</t></si>" for s in shared)
+                + "</sst>",
+            )
+            zf.writestr("xl/worksheets/sheet1.xml", sheet1)
+            zf.writestr("xl/worksheets/sheet2.xml", sheet2)
+            zf.writestr("xl/worksheets/sheet3.xml", sheet3)
+            zf.writestr("xl/worksheets/sheet4.xml", sheet4)
+
+        with tempfile.TemporaryDirectory(prefix="promote-xlsx-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            xlsx_path = t / "supp.xlsx"
+            xlsx_path.write_bytes(buf.getvalue())
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(xlsx_path), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(
+                ing_dir,
+                out_dir=t / "prom",
+                root=root,
+                store_commit="commit-1",
+                use_label_stage=False,
+                run_audit=True,
+            )
+            by_label = {tb["label"]: tb for tb in receipt["tables"]}
+            self.assertEqual(by_label["TableS4"]["shape"], "systems_in_rows")
+            self.assertEqual(by_label["TableS4"]["totals"]["kept"], 2)
+            # Without unambiguous scIB metrics alongside them, bare ASW and Batch integration are ambiguous and PCR does not resolve.
+            self.assertEqual(by_label["TableS6"]["shape"], "refused")
+            self.assertTrue(by_label["TableS6"]["shape_reason"].startswith("ambiguous_metric_heading:"))
+            self.assertIn("ASW", by_label["TableS6"]["shape_reason"])
+            self.assertIn("Batch integration", by_label["TableS6"]["shape_reason"])
+            self.assertEqual(by_label["TableS3"]["shape"], "refused")
+            self.assertTrue(by_label["TableS3"]["shape_reason"].startswith("ranking_table"))
+            self.assertEqual(by_label["Counts"]["shape"], "systems_in_rows")
+            self.assertEqual(by_label["Counts"]["totals"]["kept"], 2)
+            cnt_excl = {tuple(e["column_header"]): e["reason"] for e in by_label["Counts"]["excluded_cells"]}
+            self.assertTrue(cnt_excl[("BRCA1_positive_LR",)].startswith("unclassified_interval:"))
+            self.assertEqual(cnt_excl[("rank_MEAN_BA",)], "unresolved_metric:rank_MEAN_BA")
+
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            s4_ranks = [r for r in recs if r["kind"] == "result" and "sheet 'TableS4'" in r["attributes"]["source_locator"]]
+            self.assertEqual(len(s4_ranks), 2)
+            self.assertTrue(all(r["attributes"]["metric"] == "rank" for r in s4_ranks))
+            fn_results = [r for r in recs if r["kind"] == "result" and r["attributes"]["metric"] == "false-negative-count"]
+            self.assertEqual(len(fn_results), 2)
+            self.assertTrue(all(r["attributes"]["unit"] == "count" for r in fn_results))
+
+    def test_throughput_and_ppv_header_labels(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-labels-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "labels.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Throughput and precision comparison.</caption>
+  <thead><tr><th>Method</th><th>Speed (reads/sec)</th><th>Positive predictive value</th></tr></thead>
+  <tbody>
+    <tr><td>MetageNN</td><td>1424</td><td>0.91</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 2)
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            metrics = {r["attributes"]["metric"] for r in recs if r["kind"] == "result"}
+            self.assertEqual(metrics, {"inference-throughput", "precision"})
+            units_by_metric = {r["attributes"]["metric"]: r["attributes"]["unit"] for r in recs if r["kind"] == "result"}
+            self.assertEqual(units_by_metric["inference-throughput"], "sample-per-second")
+
+    def test_bracket_unit_granularity_and_abbr_prose_headers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-headers-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "headers.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Pipeline hit-level summary metrics.</caption>
+  <thead>
+    <tr>
+      <th>Method</th>
+      <th>Positive predictive value (PPV) [%]</th>
+      <th>Sensitivity [%], hit level</th>
+      <th>TP (viral mNGS hits with positive PCR result, mixed infections counted as double, out of 15 positive PCRs)</th>
+      <th>FN (number of PCR-positive hits not reported by mNGS)</th>
+      <th>F1 (macro)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>100</td><td>93.3</td><td>14</td><td>1</td><td>0.85</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. Pipeline sample-level sensitivity.</caption>
+  <thead>
+    <tr><th>Method</th><th>Overall sensitivity [%], sample level</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>92.3</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 5)
+            tbl0, tbl1 = receipt["tables"][0], receipt["tables"][1]
+            self.assertEqual(tbl0["totals"]["kept"], 4)
+            excl = {tuple(e["column_header"]): e["reason"] for e in tbl0["excluded_cells"]}
+            self.assertEqual(excl[("F1 (macro)",)], "unresolved_metric:F1 (macro)")
+            self.assertEqual(tbl1["totals"]["kept"], 1)
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            results = [r["attributes"] for r in recs if r["kind"] == "result"]
+            self.assertEqual(
+                {r["metric"] for r in results},
+                {"precision", "recall", "true-positive-count", "false-negative-count"},
+            )
+            recall_units = {r["unit"] for r in results if r["metric"] == "recall"}
+            self.assertEqual(recall_units, {"percent"})
+            prec_units = {r["unit"] for r in results if r["metric"] == "precision"}
+            self.assertEqual(prec_units, {"percent"})
+
+    def test_canonical_system_rows_and_caption_metric_2d_and_columns(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-2d-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            existing_models = [
+                json.loads(line)
+                for line in (root / "data/entities/models.jsonl").read_text("utf-8").splitlines()
+                if line.strip()
+            ] if (root / "data/entities/models.jsonl").is_file() else []
+            for name in ("Centrifuge", "DAMIAN", "DIAMOND", "Random", "ESM-2", "ProtTrans", "Node2Vec", "DeepWalk"):
+                existing_models.append({
+                    "id": f"model-{name.lower()}",
+                    "kind": "model",
+                    "name": name,
+                    "status": "reviewed",
+                    "facets": {},
+                    "links": [],
+                    "attributes": {},
+                })
+            _write_jsonl(root / "data/entities/models.jsonl", existing_models)
+            _git_commit_all(root, "Add canonical models for shape test")
+
+            html_file = t / "matrices.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Pipeline sensitivity comparison without a stub header.</caption>
+  <thead><tr><th></th><th>Sensitivity [%], hit level</th></tr></thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>93.3</td></tr>
+    <tr><td>DAMIAN</td><td>80.0</td></tr>
+    <tr><td>DIAMOND</td><td>86.7</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. PPI prediction performance (Hits@100) across backbones and embeddings.</caption>
+  <thead>
+    <tr><th></th><th></th><th></th><th>Sequence</th><th>Sequence</th></tr>
+    <tr><th></th><th></th><th>Random</th><th>ESM-2</th><th>ProtTrans</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>OGBl-ppa</td><td>Node2Vec</td><td>0.0588</td><td>0.1604</td><td>0.1677</td></tr>
+    <tr><td></td><td>GS</td><td>0.0104</td><td>0.2421</td><td>0.1383</td></tr>
+    <tr><td>HuRI</td><td>Node2Vec</td><td>0.4350</td><td>0.4438</td><td>0.4501</td></tr>
+    <tr><td>GS</td><td>0.2082</td><td>0.3000</td><td>0.3100</td><td></td></tr>
+    <tr><td></td><td>DeepWalk</td><td>0.1049</td><td>0.2100</td><td>0.2200</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3. Benchmark performance (Accuracy) by dataset.</caption>
+  <thead><tr><th>Dataset</th><th>ESM-2</th><th>ProtTrans</th></tr></thead>
+  <tbody>
+    <tr><td>HuRI</td><td>0.71</td><td>0.68</td></tr>
+    <tr><td>OGBl-ppa</td><td>0.65</td><td>0.61</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            tbl0, tbl1, tbl2 = receipt["tables"][0], receipt["tables"][1], receipt["tables"][2]
+            self.assertEqual(tbl0["shape"], "systems_in_rows")
+            self.assertEqual(tbl0["totals"]["kept"], 3)
+
+            self.assertEqual(tbl1["shape"], "systems_in_rows_and_columns")
+            self.assertEqual(tbl1["totals"]["kept"], 12)
+            excl1 = {e["printed_value"]: e["reason"] for e in tbl1["excluded_cells"]}
+            self.assertEqual(excl1.get("0.3000"), "numeric_system_stub:0.2082")
+
+            self.assertEqual(tbl2["shape"], "systems_in_columns")
+            self.assertEqual(tbl2["totals"]["kept"], 4)
+
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            by_id = {r["id"]: r for r in recs}
+            cfgs = {r["attributes"].get("reported_name") for r in recs if r["kind"] == "configuration"}
+            self.assertIn("Node2Vec / ESM-2", cfgs)
+            self.assertIn("GS / ESM-2", cfgs)
+            self.assertIn("DeepWalk / ProtTrans", cfgs)
+            for r in recs:
+                if r["kind"] != "result":
+                    continue
+                if r["attributes"]["printed_value"] in ("0.2421", "0.2200"):
+                    self.assertEqual(r["attributes"]["metric"], "hits-at-100")
+                    self.assertEqual(r["attributes"]["unit"], "fraction")
+                    ev = by_id[r["links"][0]["target_id"]]
+                    ds = by_id[[l["target_id"] for l in ev["links"] if l["relation"] == "data"][0]]
+                    if r["attributes"]["printed_value"] == "0.2421":
+                        self.assertIn("OGBl-ppa", ds["name"])
+                    if r["attributes"]["printed_value"] == "0.2200":
+                        self.assertIn("HuRI", ds["name"])
+                elif r["attributes"]["printed_value"] in ("0.71", "0.68", "0.65", "0.61"):
+                    self.assertEqual(r["attributes"]["metric"], "accuracy")
+                    self.assertEqual(r["attributes"]["unit"], "fraction")
+
+    def test_refuses_difference_caption_and_handles_large_grid_linearly(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-diff-perf-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "diff.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 9. Compositional generalization gap: difference between Pearson R on default and compositional splits.</caption>
+  <thead><tr><th>Model</th><th>Drop in R</th></tr></thead>
+  <tbody>
+    <tr><td>AIDO.RNA</td><td>-0.30</td></tr>
+    <tr><td>HyenaDNA</td><td>-0.28</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 0)
+            self.assertEqual(receipt["tables"][0]["shape"], "refused")
+
+            # Verify _table_stub_info builds cell map once rather than scanning grid cells quadratically.
+            n_rows = 2500
+            cells = []
+            for c_idx, hdr in enumerate(["Assay", "CellLine", "Source", "Score"]):
+                cells.append({"row": 0, "column": c_idx, "row_span": 1, "column_span": 1, "header": True, "text": hdr, "start": 0, "end": 1})
+            for r_idx in range(1, n_rows + 1):
+                cells.append({"row": r_idx, "column": 0, "row_span": 1, "column_span": 1, "header": False, "text": "RNA-seq", "start": 0, "end": 1})
+                cells.append({"row": r_idx, "column": 1, "row_span": 1, "column_span": 1, "header": False, "text": f"K562-{r_idx}", "start": 0, "end": 1})
+                cells.append({"row": r_idx, "column": 2, "row_span": 1, "column_span": 1, "header": False, "text": "ENCODE", "start": 0, "end": 1})
+                cells.append({"row": r_idx, "column": 3, "row_span": 1, "column_span": 1, "header": False, "text": "0", "start": 0, "end": 1})
+            grid_table = {
+                "index": 1,
+                "header_rows": 1,
+                "body_start": 1,
+                "rows": n_rows + 1,
+                "columns": 4,
+                "headers": [["Assay"], ["CellLine"], ["Source"], ["Score"]],
+                "cells": cells,
+            }
+            fake_rows = [
+                {"candidate_id": f"c-{r}", "position": {"row": r + 1, "column": 4, "basis": "a1"}, "column_header": ["Score"], "row_label": "RNA-seq"}
+                for r in range(1, n_rows + 1)
+            ]
+            ml, _ = kb_promote._load_metric_vocab()
+            stub_info = kb_promote._table_stub_info(fake_rows, grid_table=grid_table, metric_labels=ml)
+            self.assertEqual(stub_info["stub_cols"], [0, 1, 2])
+            self.assertEqual(len(stub_info["row_stubs"]), n_rows)
+
+    def test_refuses_diagnostic_pcr_without_scib_context(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-pcr-context-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "diag.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Supplementary table 3. Taxonomic classification level for PCR positive target viruses.</caption>
+  <thead><tr><th>Level</th><th>Centrifuge</th><th>Fevir</th></tr></thead>
+  <tbody>
+    <tr><td>species</td><td>13</td><td>12</td></tr>
+    <tr><td>serotype</td><td>0</td><td>0</td></tr>
+    <tr><td>PCR</td><td>14</td><td>15</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 0)
+            self.assertEqual(receipt["tables"][0]["shape"], "refused")
+            self.assertTrue(receipt["tables"][0]["shape_reason"].startswith("no_metric_axis"))
+
+    def test_shared_metric_heading_fixture_and_scib_context(self) -> None:
+        rules_path = REPO_ROOT / "shared" / "omics" / "extract" / "metric-heading-rules.json"
+        cases_path = REPO_ROOT / "shared" / "omics" / "extract" / "metric-heading-cases.json"
+        rules = json.loads(rules_path.read_text("utf-8"))
+        cases = json.loads(cases_path.read_text("utf-8"))
+        self.assertEqual(kb_extract.SCIB_CONTEXT_METRICS, frozenset(rules["scib_context_metrics"]))
+        self.assertEqual(kb_extract.AMBIGUOUS_METRIC_HEADINGS, frozenset(rules["ambiguous_headings"]))
+        ml, _ = kb_promote._load_metric_vocab()
+        for case in cases:
+            with self.subTest(case=case["name"], printed=case["printed"]):
+                dec, matches, cond = kb_extract.resolve_metric_heading(
+                    ml, case["printed"], context_metrics=set(case["context_metrics"])
+                )
+                self.assertEqual({"decided": dec, "matches": matches, "condition": cond}, case["expected"])
+
+    def test_asw_and_batch_integration_refusal_and_table_disambiguation(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-asw-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            html_file = t / "asw.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. Bare ASW and PCR without disambiguation.</caption>
+  <thead><tr><th>Model</th><th>ASW</th><th>PCR</th></tr></thead>
+  <tbody><tr><td>scVI</td><td>0.81</td><td>0.55</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 2. Bare Batch integration without disambiguation.</caption>
+  <thead><tr><th>Model</th><th>Batch integration</th></tr></thead>
+  <tbody><tr><td>scVI</td><td>0.68</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 3. Parent headers disambiguate ASW and activate scIB PCR context.</caption>
+  <thead>
+    <tr><th>Model</th><th>Biological conservation</th><th>Batch correction</th><th>Batch correction</th></tr>
+    <tr><th>Model</th><th>ASW</th><th>ASW</th><th>PCR</th></tr>
+  </thead>
+  <tbody><tr><td>scVI</td><td>0.81</td><td>0.68</td><td>0.55</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 4. Sibling qualified columns for label and batch ASW.</caption>
+  <thead><tr><th>Model</th><th>ASW label</th><th>ASW batch</th></tr></thead>
+  <tbody><tr><td>scVI</td><td>0.81</td><td>0.68</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 5. Comparison across models where ASW denotes cell-type average silhouette width and Batch integration (batch ASW).</caption>
+  <thead><tr><th>Model</th><th>ASW</th><th>Batch integration</th></tr></thead>
+  <tbody><tr><td>scVI</td><td>0.81</td><td>0.68</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 6. Mixed scIB table keeps unambiguous metrics and drops bare ASW and Batch integration.</caption>
+  <thead><tr><th>Model</th><th>AvgBIO</th><th>ASW</th><th>Batch integration</th><th>PCR</th></tr></thead>
+  <tbody><tr><td>scVI</td><td>0.75</td><td>0.81</td><td>0.68</td><td>0.55</td></tr></tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            t0, t1, t2, t3, t4, t5 = receipt["tables"]
+
+            self.assertEqual(t0["shape"], "refused")
+            self.assertTrue(t0["shape_reason"].startswith("ambiguous_metric_heading:"))
+            self.assertIn("ASW", t0["shape_reason"])
+
+            self.assertEqual(t1["shape"], "refused")
+            self.assertTrue(t1["shape_reason"].startswith("ambiguous_metric_heading:"))
+            self.assertIn("Batch integration", t1["shape_reason"])
+
+            self.assertEqual(t2["shape"], "systems_in_rows")
+            self.assertEqual(t2["totals"]["kept"], 3)
+            self.assertEqual(t3["shape"], "systems_in_rows")
+            self.assertEqual(t3["totals"]["kept"], 2)
+            self.assertEqual(t4["shape"], "systems_in_rows")
+            self.assertEqual(t4["totals"]["kept"], 2)
+
+            self.assertEqual(t5["shape"], "systems_in_rows")
+            self.assertEqual(t5["totals"]["kept"], 2)
+            t5_excl = {tuple(e["column_header"]): e["reason"] for e in t5["excluded_cells"]}
+            self.assertEqual(t5_excl[("ASW",)], "ambiguous_metric_heading:ASW")
+            self.assertEqual(t5_excl[("Batch integration",)], "ambiguous_metric_heading:Batch integration")
+
+            recs = [json.loads(line) for line in (t / "prom" / "batch.jsonl").read_text("utf-8").splitlines() if line.strip()]
+            metrics_by_tab = collections.defaultdict(list)
+            for r in recs:
+                if r["kind"] != "result":
+                    continue
+                loc = r["attributes"]["source_locator"]
+                tname = loc.split(",", 1)[0]
+                metrics_by_tab[tname].append(r["attributes"]["metric"])
+            self.assertEqual(sorted(metrics_by_tab["Table 3"]), ["scib-asw-batch", "scib-asw-label", "scib-pcr-batch"])
+            self.assertEqual(sorted(metrics_by_tab["Table 4"]), ["scib-asw-batch", "scib-asw-label"])
+            self.assertEqual(sorted(metrics_by_tab["Table 5"]), ["scib-asw-batch", "scib-asw-label"])
+            self.assertEqual(sorted(metrics_by_tab["Table 6"]), ["avg-bio", "scib-pcr-batch"])
+
+    def test_composition_count_tables_generic_names_and_two_metric_captions_refused(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-comp-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            models = [
+                json.loads(line)
+                for line in (root / "data/entities/models.jsonl").read_text("utf-8").splitlines()
+                if line.strip()
+            ] if (root / "data/entities/models.jsonl").is_file() else []
+            for name in ("Centrifuge", "DIAMOND", "DAMIAN", "GCN", "MLP", "CNN", "Transformer"):
+                models.append({
+                    "id": f"model-{name.lower()}",
+                    "kind": "model",
+                    "name": name,
+                    "status": "reviewed",
+                    "facets": {},
+                    "links": [],
+                    "attributes": {},
+                })
+            _write_jsonl(root / "data/entities/models.jsonl", models)
+            _git_commit_all(root, "Add tool and generic models")
+
+            html_file = t / "comp.html"
+            html_file.write_text(
+                """<!doctype html>
+<html><body>
+<table>
+  <caption>Table 1. AUROC evaluation performance across models.</caption>
+  <thead><tr><th></th><th>GCN</th><th>MLP</th></tr></thead>
+  <tbody>
+    <tr><td>DatasetA</td><td>0.81</td><td>0.79</td></tr>
+    <tr><td>DatasetB</td><td>0.77</td><td>0.83</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 1b. Generic architecture rows without stub header under metric column.</caption>
+  <thead><tr><th></th><th>Sensitivity [%]</th></tr></thead>
+  <tbody>
+    <tr><td>GCN</td><td>81.0</td></tr>
+    <tr><td>MLP</td><td>79.0</td></tr>
+    <tr><td>CNN</td><td>77.0</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 2. Dataset composition for Sensitivity benchmark across tools.</caption>
+  <thead><tr><th>Tool</th><th>Samples</th><th>Positives</th><th>Negatives</th></tr></thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>100</td><td>40</td><td>60</td></tr>
+    <tr><td>DIAMOND</td><td>100</td><td>35</td><td>65</td></tr>
+    <tr><td>DAMIAN</td><td>100</td><td>45</td><td>55</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3. Read counts by tool evaluated under AUROC.</caption>
+  <thead><tr><th></th><th>Count</th><th>Positives</th><th>Reads</th></tr></thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>50</td><td>20</td><td>1000</td></tr>
+    <tr><td>DIAMOND</td><td>48</td><td>19</td><td>980</td></tr>
+    <tr><td>DAMIAN</td><td>52</td><td>22</td><td>1020</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 3b. Cohort evaluated under AUROC across tools.</caption>
+  <thead><tr><th>Tool</th><th>Samples</th><th>Positives</th><th>Negatives</th></tr></thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>100</td><td>40</td><td>60</td></tr>
+    <tr><td>DIAMOND</td><td>100</td><td>35</td><td>65</td></tr>
+    <tr><td>DAMIAN</td><td>100</td><td>45</td><td>55</td></tr>
+  </tbody>
+</table>
+<table>
+  <caption>Table 4. Comparison of AUROC and AUPRC across datasets.</caption>
+  <thead><tr><th>Model</th><th>DatasetA</th><th>DatasetB</th></tr></thead>
+  <tbody>
+    <tr><td>Centrifuge</td><td>0.88</td><td>0.91</td></tr>
+    <tr><td>DIAMOND</td><td>0.84</td><td>0.87</td></tr>
+  </tbody>
+</table>
+</body></html>""",
+                encoding="utf-8",
+            )
+            ing_dir = t / "ing"
+            kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+            receipt = kb_promote.promote(ing_dir, out_dir=t / "prom", root=root, use_label_stage=False, run_audit=False)
+            self.assertEqual(receipt["totals"]["kept_cells"], 0)
+            t0, t0b, t1, t2, t2b, t3 = receipt["tables"]
+            self.assertEqual(t0["shape"], "refused")
+            self.assertTrue(t0["shape_reason"].startswith("no_metric_axis"))
+            self.assertEqual(t0b["shape"], "refused")
+            self.assertTrue(t0b["shape_reason"].startswith("row_axis_not_identified"))
+            self.assertEqual(t1["shape"], "refused")
+            self.assertTrue(t1["shape_reason"].startswith("non_result_table"))
+            self.assertEqual(t2["shape"], "refused")
+            self.assertTrue(t2["shape_reason"].startswith("non_result_table"))
+            self.assertEqual(t2b["shape"], "refused")
+            self.assertTrue(t2b["shape_reason"].startswith("non_result_table"))
+            self.assertEqual(t3["shape"], "refused")
+            self.assertTrue(t3["shape_reason"].startswith("ambiguous_caption_metrics"))
 
 
 if __name__ == "__main__":

@@ -909,6 +909,7 @@
 :inference-throughput a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Inference throughput"@en ;
+    skos:altLabel "Speed (reads/sec)"@en ;
     skos:altLabel "inference-throughput"@en ;
     skos:definition "Number of samples processed per second at inference."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> .
@@ -1507,6 +1508,8 @@
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Precision (positive predictive value)"@en ;
     skos:altLabel "PPV"@en ;
+    skos:altLabel "Positive predictive value"@en ;
+    skos:altLabel "Positive predictive value (PPV)"@en ;
     skos:altLabel "PRE"@en ;
     skos:altLabel "PRE (%)"@en ;
     skos:altLabel "Prec."@en ;
@@ -1717,6 +1720,7 @@
 :rank a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Rank"@en ;
+    skos:altLabel "Average ranking"@en ;
     skos:definition "Ordinal position a source assigns to a method within a stated comparison. What the ranking is over, and the quantity it sorts on, go in metric_qualifier."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
@@ -1737,6 +1741,7 @@
     skos:altLabel "Recall"@en ;
     skos:altLabel "SN"@en ;
     skos:altLabel "Sensitivity"@en ;
+    skos:altLabel "Overall sensitivity"@en ;
     skos:altLabel "TPR"@en ;
     skos:altLabel "known_diagnosis_recovery"@en ;
     skos:altLabel "sensitivity"@en ;
@@ -1812,6 +1817,7 @@
 :scib-asw-batch a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Batch ASW"@en ;
+    skos:altLabel "ASW batch"@en ;
     skos:altLabel "ASW_label/batch"@en ;
     skos:definition "One minus the absolute batch silhouette width per cell-type label, averaged; higher means better batch mixing."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> ;
@@ -1820,6 +1826,7 @@
 :scib-asw-label a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Cell-type ASW"@en ;
+    skos:altLabel "ASW label"@en ;
     skos:altLabel "ASW_label"@en ;
     skos:definition "Average silhouette width of cell-type labels in the integrated embedding, rescaled to [0, 1]."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> ;

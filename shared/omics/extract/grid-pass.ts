@@ -25,6 +25,7 @@ import type { LayerIndex } from "../spans/offsets";
 import type { Candidate, Tally } from "./candidate";
 import { buildCandidate } from "./build";
 import { decideCell, headingLevels, orientationOf, type Decider } from "./decide";
+import { tableMetricContext } from "./labels";
 import { spanOfPoints } from "./points";
 
 /** One layer's worth of counts, which is a row of the tally. */
@@ -79,6 +80,7 @@ export function gridCandidates(args: {
     }
     const headingLeaves = headers.map((levels) => headingLevels(levels)[0] ?? "");
     const orientation = orientationOf(decider, rowLabels, headingLeaves);
+    const metricContext = tableMetricContext(decider.metrics, [...headingLeaves, ...rowLabels]);
 
     for (const cell of [...table.cells].sort((a, b) => a.row - b.row || a.column - b.column)) {
       seen += 1;
@@ -117,6 +119,7 @@ export function gridCandidates(args: {
       const { fields, undecided } = decideCell(decider, {
         metricLevels: inRows ? levels : rowLabel === "" ? [] : [rowLabel],
         metricReadFrom: inRows ? "column_header" : "row_label",
+        metricContext,
         systemText: inRows ? rowLabel : levels[0] ?? "",
         systemReadFrom: inRows ? "row_label" : "column_header",
         assessmentText,
