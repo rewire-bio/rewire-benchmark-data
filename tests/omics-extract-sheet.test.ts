@@ -18,7 +18,8 @@ import { blockMarker } from "../shared/archive/layers/office/sheet";
 import { indexLayer } from "../shared/omics/spans/offsets";
 import { sliceSpan } from "../shared/omics/layers/index";
 import { buildDecider, decideCell } from "../shared/omics/extract/decide";
-import { resolveMetricHeading, SCIB_CONTEXT_METRICS } from "../shared/omics/extract/labels";
+import { RESOURCE_METRICS, resolveMetricHeading, SCIB_CONTEXT_METRICS } from "../shared/omics/extract/labels";
+import { readCellValue } from "../shared/omics/extract/value";
 import { sheetCandidates } from "../shared/omics/extract/sheet-pass";
 
 const layer =
@@ -166,6 +167,35 @@ describe("the deterministic sheet pass", () => {
     expect(ambigAswPcr?.metric.decided).toBeNull();
     const diagPcr = candidates.find((c) => c.anchor.label === "Diagnostic" && c.row_label === "PCR");
     expect(diagPcr?.metric.decided).toBeNull();
+  });
+
+  it("reads a unit suffix only under a resource metric, and a unit bracket only on a resource heading", () => {
+    expect(readCellValue("45 min")).toBeNull();
+    expect(readCellValue("45 min", true)).toEqual({ value: "45", spread: null });
+    expect(readCellValue("$ 120")).toBeNull();
+    expect(readCellValue("850 MB")).toBeNull();
+    expect(readCellValue("16S", true)).toBeNull();
+    expect(readCellValue("2H", true)).toBeNull();
+
+    const decider = buildDecider([]);
+    expect(resolveMetricHeading(decider.metrics, "Runtime (s)").decided).toBe("runtime");
+    expect(resolveMetricHeading(decider.metrics, "F1 (W)").decided).toBeNull();
+    expect(resolveMetricHeading(decider.metrics, "RMSD (min)").decided).toBeNull();
+    expect(RESOURCE_METRICS.has("runtime")).toBe(true);
+
+    const unitLayer =
+      `${blockMarker}1\tTimes\tA1:C3\n` +
+      "Model\tRuntime (s)\tAUROC\n" +
+      "Alpha-1\t45 min\t850 MB\n" +
+      "Beta-2\t12.3 s\t0.79\n";
+    const index = indexLayer(unitLayer, createHash("sha256").update(unitLayer).digest("hex"), "ooxml-sheet-tsv@1");
+    const { candidates } = sheetCandidates({ decider, sourceId: "fixture-source", index, sanity: "pass" });
+    expect(candidates.map((c) => [c.column_header[0], c.printed_value, c.numeric_value])).toEqual([
+      ["Runtime (s)", "45 min", "45"],
+      ["Runtime (s)", "12.3 s", "12.3"],
+      ["AUROC", "0.79", "0.79"],
+    ]);
+    expect(candidates[0].metric.decided).toBe("runtime");
   });
 
   it("matches shared metric-heading fixture cases and scIB context definition from disk", () => {

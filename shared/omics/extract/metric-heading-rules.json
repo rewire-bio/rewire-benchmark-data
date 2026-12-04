@@ -18,5 +18,20 @@
   "ambiguous_headings": [
     "asw",
     "batch integration"
+  ],
+  "resource_metrics": [
+    "runtime",
+    "accelerator-time",
+    "cpu-time",
+    "review-time-per-case",
+    "peak-memory",
+    "mean-memory",
+    "reference-storage-size",
+    "data-io-volume",
+    "inference-throughput",
+    "passing-design-clusters-per-accelerator-hour",
+    "energy-efficiency",
+    "power-draw",
+    "compute-cost"
   ]
 }

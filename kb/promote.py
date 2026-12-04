@@ -343,24 +343,43 @@ RESOURCE_METRIC_ALLOWED_UNITS: dict[str, frozenset[str]] = {
 }
 RESOURCE_METRICS = frozenset(RESOURCE_METRIC_ALLOWED_UNITS)
 
+# "Variant", "backbone", "component", "module" and "loss" are ordinary words in genomics and protein
+# structure (variant type, backbone RMSD, principal component, gene module, loss of function). The
+# patterns below fire only where the text names a part of a model that is swapped or removed.
+_MODEL_PART = (
+    r"(?:attention|encoders?|decoders?|embeddings?|pre-?training|fine-?tuning|"
+    r"loss(?:es)?(?!\s+of\b)|augmentations?|backbones?|dropout|regulari[sz]ation|"
+    r"tokeni[sz]er|skip\s+connections?|residual\s+connections?|positional\s+encodings?|"
+    r"distillation|initiali[sz]ation|recycling|ensembl(?:e|ing)|transformer|convolutions?)"
+)
+_SWAPPED_PART = r"(?:backbones?|feature\s+extractors?|encoders?|decoders?)"
+# The whole header names the swapped or removed part.
 VARIANT_AXIS_HEADER_RE = re.compile(
-    r"\b(?:backbones?|feature\s+extractors?|encoders?|decoders?|embeddings?|"
-    r"variants?|ablations?|architectures?|components?|modules?|"
-    r"loss(?:\s+functions?|es)?|pre-?trained\s+models?|pretrained\s+models?|"
-    r"base\s+models?|language\s+models?|foundation\s+models?)\b",
+    r"^(?:"
+    r"(?:(?:model|network|pre-?trained|sequence|structure|text|image|language)\s+)?"
+    r"(?:backbones?|feature\s+extractors?|encoders?|decoders?|embeddings?|architectures?)"
+    r"|ablations?|ablat(?:ion|ed)\s+\w+|removed\s+(?:components?|modules?)"
+    r"|(?:model|network|architectur(?:e|al)|method)\s+(?:variants?|components?|modules?)"
+    r"|loss\s+(?:functions?|terms?)|training\s+(?:loss(?:es)?|objectives?)"
+    r"|(?:pre-?trained|base|language|foundation)\s+models?"
+    r")$",
     re.IGNORECASE,
 )
 VARIANT_OR_ABLATION_LABEL_RE = re.compile(
-    r"(?:\b(?:w/o|without|ablation|variant|backbone)\b"
-    r"|^[+-]\s+[A-Za-z0-9]"
-    r"|^(?:no|exclude)[-\s]+[A-Za-z0-9]"
-    r"|[A-Za-z0-9][-\s]+only$"
-    r"|\s+(?:backbone|encoder|decoder|variant|ablation)$)",
+    r"(?:(?<![A-Za-z0-9])w/o(?![A-Za-z0-9])|\bablat(?:ion|ed|ing)\b"
+    r"|\b(?:model|architectur(?:e|al))\s+variants?\b"
+    rf"|(?:^[+-]|\b(?:without|no|minus|excluding|removing))\s+(?:\S+\s+){{0,3}}?{_MODEL_PART}\b"
+    rf"|\b{_MODEL_PART}[-\s]+only$"
+    r"|(?<!protein)(?<!peptide)(?<!chain)(?<!phosphate)(?<!dna)(?<!rna)"
+    rf"\s+{_SWAPPED_PART}$)",
     re.IGNORECASE,
 )
 ABLATION_CAPTION_RE = re.compile(
-    r"\b(?:ablation(?:\s+stud(?:y|ies))?|feature\s+extractors?|backbones?|"
-    r"model\s+variants?|architectural\s+variants?)\b",
+    r"\b(?:ablat(?:ions?|ed|ing)|feature\s+extractors?|"
+    r"(?:model|architectural)\s+variants?|"
+    r"backbone\s+(?:models?|networks?|architectures?|encoders?|choices?|comparisons?|ablations?|variants?)|"
+    r"(?:different|various|alternative|pre-?trained|model|network|encoder)\s+backbones?|"
+    r"(?:choice|comparison)\s+of\s+(?:the\s+)?backbones?)\b",
     re.IGNORECASE,
 )
 DISALLOWED_DESC_PATTERNS = [
@@ -612,46 +631,35 @@ def _is_valid_span(span: Any) -> bool:
     return True
 
 
-_RESOURCE_UNIT_ALIASES: dict[str, str] = {
-    "ms": "millisecond",
+# Spelled-out unit words, read in any case.
+_RESOURCE_UNIT_WORDS: dict[str, str] = {
     "msec": "millisecond",
     "msecs": "millisecond",
     "millisecond": "millisecond",
     "milliseconds": "millisecond",
-    "s": "second",
     "sec": "second",
     "secs": "second",
     "second": "second",
     "seconds": "second",
-    "m": "minute",
-    "min": "minute",
     "mins": "minute",
     "minute": "minute",
     "minutes": "minute",
-    "h": "hour",
     "hr": "hour",
     "hrs": "hour",
     "hour": "hour",
     "hours": "hour",
-    "d": "day",
     "day": "day",
     "days": "day",
-    "mb": "megabyte",
-    "mib": "megabyte",
     "megabyte": "megabyte",
     "megabytes": "megabyte",
     "mebibyte": "megabyte",
     "mebibytes": "megabyte",
-    "gb": "gigabyte",
-    "gib": "gigabyte",
     "gigabyte": "gigabyte",
     "gigabytes": "gigabyte",
     "gibibyte": "gigabyte",
     "gibibytes": "gigabyte",
-    "w": "watt",
     "watt": "watt",
     "watts": "watt",
-    "$": "us-dollar",
     "usd": "us-dollar",
     "us$": "us-dollar",
     "dollar": "us-dollar",
@@ -659,6 +667,26 @@ _RESOURCE_UNIT_ALIASES: dict[str, str] = {
     "us dollar": "us-dollar",
     "us dollars": "us-dollar",
 }
+# Unit symbols, read only in the case printed here: `S`, `H`, `D`, `MS`, `Mb` and `Gb` are other things
+# (a subunit, a species initial, mass spectrometry, megabases). Bare `m` is left out: metres or minutes.
+_RESOURCE_UNIT_SYMBOLS: dict[str, str] = {
+    "ms": "millisecond",
+    "s": "second",
+    "min": "minute",
+    "h": "hour",
+    "d": "day",
+    "MB": "megabyte",
+    "MiB": "megabyte",
+    "mb": "megabyte",
+    "GB": "gigabyte",
+    "GiB": "gigabyte",
+    "gb": "gigabyte",
+    "W": "watt",
+    "$": "us-dollar",
+}
+# Symbols that are not also an English word or abbreviation (`min` is also minimum), so they can stand
+# outside a bracket: after "in" in a caption, after a comma, bar or slash, or as a whole heading level.
+_RESOURCE_UNIT_PROSE_SYMBOLS = frozenset({"ms", "MB", "MiB", "GB", "GiB"})
 _UNSUPPORTED_RESOURCE_UNIT_TOKENS = frozenset(
     {
         "b",
@@ -704,7 +732,12 @@ def _map_resource_unit_token(
     raw_token: str,
     *,
     unit_labels: dict[str, list[str]],
+    symbols: frozenset[str] | set[str] | None = None,
 ) -> tuple[str | None, str | None]:
+    """Map printed unit text to a unit concept, or name it as a unit this store does not hold.
+
+    `symbols` is the set of unit symbols the position allows; None allows all of them.
+    """
     clean = _strip_footnote_marks(raw_token or "").strip("()[]{}.,:; \t\n")
     clean = re.sub(r"^\bin\s+", "", clean, flags=re.IGNORECASE).strip()
     clean = re.sub(r"^units?\s+(?:of|is|are)\s+", "", clean, flags=re.IGNORECASE).strip()
@@ -713,20 +746,29 @@ def _map_resource_unit_token(
     stripped_dev = _RESOURCE_DEVICE_PREFIX_RE.sub("", clean).strip()
     candidates = [clean] if stripped_dev == clean or not stripped_dev else [clean, stripped_dev]
     for cand in candidates:
-        low = re.sub(r"\s+", " ", cand.lower()).strip()
+        cand = re.sub(r"\s+", " ", cand).strip()
+        low = cand.lower()
+        if low in _RESOURCE_UNIT_WORDS:
+            return _RESOURCE_UNIT_WORDS[low], None
+        if cand in _RESOURCE_UNIT_SYMBOLS:
+            if symbols is None or cand in symbols:
+                return _RESOURCE_UNIT_SYMBOLS[cand], None
+            continue
+        if len(cand) == 1:
+            continue
         if low in _UNSUPPORTED_RESOURCE_UNIT_TOKENS:
             return None, clean
-        if low in _RESOURCE_UNIT_ALIASES:
-            return _RESOURCE_UNIT_ALIASES[low], None
         if _RESOURCE_PER_SEC_RE.match(cand):
             return "sample-per-second", None
         if _RESOURCE_PER_HOUR_RE.match(cand):
             return "count-per-hour", None
         if _RESOURCE_ENERGY_RE.match(cand):
             return "sample-per-joule", None
-        dec, _ = kb_extract.lookup(unit_labels, cand)
-        if dec:
-            return dec, None
+        # The vocabulary lookup ignores case, so it is kept to spelled-out labels.
+        if len(re.findall(r"[a-z]", low)) >= 4:
+            dec, _ = kb_extract.lookup(unit_labels, cand)
+            if dec:
+                return dec, None
     return None, None
 
 
@@ -738,13 +780,13 @@ def _extract_resource_unit_from_cell(
     text = re.sub(r"\s+", " ", printed_value or "").strip()
     if not text:
         return None, None
-    head = text.split("\u00b1")[0].strip()
+    head = text.split("±")[0].strip()
     if "(" in head and not re.search(r"\)\s*$", head):
         head = head.split("(")[0].strip()
     for probe in (text, head):
         if not probe:
             continue
-        if re.match(r"^\d+\s*h\s+\d+\s*m$", probe, re.IGNORECASE) and "minute" in allowed_units:
+        if re.match(r"^\d+\s*h\s+\d+\s*m$", probe) and "minute" in allowed_units:
             return "minute", None
         if re.match(r"^\d+:\d{2}:\d{2}$", probe) and "second" in allowed_units:
             return "second", None
@@ -754,8 +796,10 @@ def _extract_resource_unit_from_cell(
         if not m_sfx:
             continue
         sfx = _strip_footnote_marks(m_sfx.group(1)).strip("()[]{}.,:; ")
-        if not sfx or sfx in ("S", "M", "H", "Mb", "Gb", "Kb", "Tb"):
+        if not sfx:
             continue
+        if sfx == "%":
+            return None, sfx
         mapped, unsupported = _map_resource_unit_token(sfx, unit_labels=unit_labels)
         if mapped:
             return (mapped, None) if mapped in allowed_units else (None, sfx)
@@ -764,57 +808,149 @@ def _extract_resource_unit_from_cell(
     return None, None
 
 
-def _scan_unit_mentions_in_text(
+_UNIT_BRACKET_RE = re.compile(r"(?:\(([^()]{1,32})\)|\[([^\[\]]{1,32})\])")
+_UNIT_AFTER_IN_RE = re.compile(r"\bin\s+(?:units?\s+of\s+)?((?:[A-Za-z$][A-Za-z$/-]*\s*){1,4})", re.IGNORECASE)
+_UNIT_PHRASE_LINK = (
+    r"\s+(?:(?:is|are|was|were)\s+)?(?:(?:reported|measured|expressed|given|shown|stated)\s+)?"
+)
+
+
+def _unit_from_bracket(
+    match: re.Match[str],
     text: str,
     *,
-    allowed_units: frozenset[str],
     unit_labels: dict[str, list[str]],
-    is_caption: bool = False,
-) -> tuple[list[tuple[int, str]], str | None]:
-    clean = _strip_footnote_marks(text or "").strip()
-    if not clean:
-        return [], None
-    hits: list[tuple[int, str]] = []
-    unsupported: str | None = None
+) -> tuple[str | None, str | None]:
+    """Read a unit from a bracket. A one-letter bracket glued to a word, as in `model(s)`, is a plural."""
+    inside = (match.group(1) if match.group(1) is not None else match.group(2) or "").strip()
+    glued = match.start() > 0 and not text[match.start() - 1].isspace()
+    if glued and len(inside) == 1:
+        return None, None
+    return _map_resource_unit_token(inside, unit_labels=unit_labels)
 
-    def _record(pos: int, raw_tok: str) -> None:
-        nonlocal unsupported
-        mapped, bad = _map_resource_unit_token(raw_tok, unit_labels=unit_labels)
-        if mapped:
-            if mapped in allowed_units:
-                hits.append((pos, mapped))
-            elif not is_caption and unsupported is None:
-                unsupported = raw_tok.strip()
-        elif bad and unsupported is None and not is_caption:
-            unsupported = bad
 
-    for m in re.finditer(r"(?:\(([^()]{1,32})\)|\[([^\[\]]{1,32})\])", clean):
-        inside = (m.group(1) if m.group(1) is not None else m.group(2) or "").strip()
-        # Skip hardware specs in captions such as "(80 GB A100)" or "(24 hours)".
-        if is_caption and re.match(r"^\d", inside):
-            continue
-        _record(m.start(), inside)
+def _unit_after_in(
+    words: str,
+    *,
+    unit_labels: dict[str, list[str]],
+    symbols: frozenset[str] | set[str],
+    whole: bool,
+) -> tuple[str | None, str | None]:
+    """Read a unit from the words after "in": all of them when `whole`, otherwise the longest leading run."""
+    parts = words.split()
+    widths = [len(parts)] if whole else range(len(parts), 0, -1)
+    for width in widths:
+        mapped, bad = _map_resource_unit_token(" ".join(parts[:width]), unit_labels=unit_labels, symbols=symbols)
+        if mapped or bad:
+            return mapped, bad
+    return None, None
 
-    for m in re.finditer(
-        r"(?:reported|measured|expressed|given|shown)?\s*\bin\s+(?:units?\s+of\s+)?"
-        r"([A-Za-z$%]+(?:\s*(?:/|per)\s*[A-Za-z-]+(?:\s+[A-Za-z-]+)?)?)\b",
-        clean,
-        re.IGNORECASE,
-    ):
-        _record(m.start(), m.group(1))
 
-    if not is_caption:
-        for m in re.finditer(r"(?:,|/|\|)\s*([A-Za-z$%/-]{1,24})\s*$", clean):
-            _record(m.start(), m.group(1))
+_MULTI_LETTER_UNIT_SYMBOLS = frozenset(s for s in _RESOURCE_UNIT_SYMBOLS if len(s) > 1)
+# As a whole heading level these read as an ordinal or a time point, not as a unit.
+_SINGULAR_UNIT_WORDS = frozenset({"second", "minute", "hour", "day", "watt", "dollar"})
+
+
+def _heading_unit_mentions(
+    heading: str,
+    *,
+    unit_labels: dict[str, list[str]],
+) -> list[tuple[str | None, str]]:
+    """Units a column heading states about itself: in a bracket, or at its end after "in", a comma, a slash or a bar.
+
+    `min` is read in a bracket or after a closing "in" only.
+
+    Each mention is the unit concept (None where the text is a unit this store does not hold) and the text printed.
+    """
+    clean = _strip_footnote_marks(heading or "").strip()
+    found: list[tuple[str | None, str | None, str]] = []
+    for m in _UNIT_BRACKET_RE.finditer(clean):
+        found.append((*_unit_from_bracket(m, clean, unit_labels=unit_labels), m.group(0).strip("()[] ")))
+    tail = _UNIT_BRACKET_RE.sub(" ", clean).strip()
+    for m in _UNIT_AFTER_IN_RE.finditer(tail):
+        if m.end() == len(tail):
+            found.append(
+                (
+                    *_unit_after_in(
+                        m.group(1), unit_labels=unit_labels, symbols=_MULTI_LETTER_UNIT_SYMBOLS, whole=True
+                    ),
+                    m.group(1).strip(),
+                )
+            )
+    m_sep = re.search(r"(?:,|\||\s/)\s*([A-Za-z$%][A-Za-z$%/ -]{0,23})$", tail)
+    m_rate = None if m_sep else re.search(r"\b([A-Za-z]+\s*/\s*[A-Za-z-]+)$", tail)
+    if m_sep:
+        found.append(
+            (
+                *_map_resource_unit_token(
+                    m_sep.group(1), unit_labels=unit_labels, symbols=_RESOURCE_UNIT_PROSE_SYMBOLS
+                ),
+                m_sep.group(1).strip(),
+            )
+        )
+    elif m_rate:
+        found.append(
+            (
+                *_map_resource_unit_token(m_rate.group(1), unit_labels=unit_labels, symbols=frozenset()),
+                m_rate.group(1).strip(),
+            )
+        )
+    return [(unit, raw) for unit, bad, raw in found if unit or bad]
+
+
+def _level_is_unit(level: str, *, unit_labels: dict[str, list[str]]) -> tuple[str | None, str] | None:
+    """A heading level that is nothing but a unit, such as `seconds`, `(s)` or `in GB`."""
+    clean = _strip_footnote_marks(level or "").strip()
+    m = _UNIT_BRACKET_RE.fullmatch(clean)
+    if m:
+        unit, bad = _unit_from_bracket(m, clean, unit_labels=unit_labels)
+    elif clean.lower() in _SINGULAR_UNIT_WORDS:
+        return None
     else:
-        for m in re.finditer(
-            r"[,;]\s*(milliseconds?|msecs?|ms|seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|"
-            r"MB|MiB|GB|GiB|USD|watts?|reads/s(?:ec)?|samples/s(?:ec|econd)?)\b",
-            clean,
-        ):
-            _record(m.start(), m.group(1))
+        unit, bad = _map_resource_unit_token(
+            clean, unit_labels=unit_labels, symbols=_RESOURCE_UNIT_PROSE_SYMBOLS
+        )
+    return (unit, clean.strip("()[] ")) if unit or bad else None
 
-    return hits, unsupported
+
+def _heading_phrase(heading: str) -> str:
+    """The words of a metric heading without its own unit bracket, for finding the metric in a caption."""
+    core = _UNIT_BRACKET_RE.sub(" ", _strip_footnote_marks(heading or ""))
+    return re.sub(r"\s+", " ", core).strip(" ,;:/|").lower()
+
+
+def _caption_unit_mentions(
+    caption: str,
+    metric_heading: str,
+    *,
+    unit_labels: dict[str, list[str]],
+) -> list[str]:
+    """Units a caption states directly after the metric phrase: `Runtime (s)`, `runtime reported in seconds`.
+
+    A unit anywhere else in a caption is about something else (a species, a card's memory, a
+    plural), so it is not read.
+    """
+    phrase = _heading_phrase(metric_heading)
+    clean = re.sub(r"\s+", " ", _strip_footnote_marks(caption or "")).strip()
+    if len(phrase) < 3 or not clean:
+        return []
+    found: list[str] = []
+    for hm in re.finditer(rf"(?<![A-Za-z0-9]){re.escape(phrase)}(?:e?s)?(?![A-Za-z0-9])", clean, re.IGNORECASE):
+        rest = clean[hm.end():]
+        m_br = _UNIT_BRACKET_RE.match(clean, hm.end() + len(rest) - len(rest.lstrip()))
+        if m_br:
+            mapped, _ = _unit_from_bracket(m_br, clean, unit_labels=unit_labels)
+            if mapped:
+                found.append(mapped)
+            continue
+        m_in = re.match(_UNIT_PHRASE_LINK + _UNIT_AFTER_IN_RE.pattern, rest, re.IGNORECASE)
+        if m_in:
+            mapped, _ = _unit_after_in(
+                m_in.group(1), unit_labels=unit_labels, symbols=_RESOURCE_UNIT_PROSE_SYMBOLS, whole=False
+            )
+            if mapped:
+                found.append(mapped)
+    return found
 
 
 def _extract_resource_unit_from_context(
@@ -825,51 +961,38 @@ def _extract_resource_unit_from_context(
     allowed_units: frozenset[str],
     unit_labels: dict[str, list[str]],
 ) -> tuple[str | None, str | None, bool]:
-    seen_hdrs: list[str] = []
-    for h in [metric_heading, *header_levels]:
-        hs = (h or "").strip()
-        if hs and hs not in seen_hdrs:
-            seen_hdrs.append(hs)
+    """The unit stated by the metric's heading or the column's own leaf heading, else by a heading
+    level that is only a unit, else by the caption.
 
-    hdr_units: list[str] = []
-    hdr_unsupported: str | None = None
-    for h in seen_hdrs:
-        hits, bad = _scan_unit_mentions_in_text(
-            h, allowed_units=allowed_units, unit_labels=unit_labels, is_caption=False
-        )
-        for _, u in hits:
-            if u not in hdr_units:
-                hdr_units.append(u)
-        if bad and hdr_unsupported is None:
-            hdr_unsupported = bad
+    Returns the unit, a printed unit this metric cannot take, and whether two units compete.
+    """
+    head = (metric_heading or "").strip()
+    leaf = (header_levels[0] or "").strip() if header_levels else ""
+    mentions = _heading_unit_mentions(head, unit_labels=unit_labels)
+    if leaf and leaf != head:
+        mentions.extend(_heading_unit_mentions(leaf, unit_labels=unit_labels))
+    for h in header_levels:
+        hs = (h or "").strip()
+        level_unit = _level_is_unit(hs, unit_labels=unit_labels) if hs and hs != head else None
+        if level_unit and level_unit not in mentions:
+            mentions.append(level_unit)
+    hdr_units = list(dict.fromkeys(u for u, _ in mentions if u in allowed_units))
     if len(hdr_units) == 1:
         return hdr_units[0], None, False
     if len(hdr_units) > 1:
         return None, None, True
-    if hdr_unsupported:
-        return None, hdr_unsupported, False
+    if mentions:
+        return None, mentions[0][1], False
 
-    cap_hits, cap_unsupported = _scan_unit_mentions_in_text(
-        caption, allowed_units=allowed_units, unit_labels=unit_labels, is_caption=True
+    cap_units = list(
+        dict.fromkeys(
+            u for u in _caption_unit_mentions(caption, head, unit_labels=unit_labels) if u in allowed_units
+        )
     )
-    distinct_cap = list(dict.fromkeys(u for _, u in cap_hits))
-    if len(distinct_cap) == 1:
-        return distinct_cap[0], None, False
-    if len(distinct_cap) > 1:
-        clean_cap = _strip_footnote_marks(caption or "").lower()
-        clean_head = re.sub(r"\s+", " ", _strip_footnote_marks(metric_heading or "").lower()).strip()
-        if clean_head:
-            near_units: list[str] = []
-            for hm in re.finditer(re.escape(clean_head), clean_cap):
-                window_end = hm.end() + 40
-                for pos, u in cap_hits:
-                    if hm.end() <= pos <= window_end and u not in near_units:
-                        near_units.append(u)
-            if len(near_units) == 1:
-                return near_units[0], None, False
+    if len(cap_units) == 1:
+        return cap_units[0], None, False
+    if len(cap_units) > 1:
         return None, None, True
-    if cap_unsupported:
-        return None, cap_unsupported, False
     return None, None, False
 
 
@@ -898,8 +1021,8 @@ def _unit_for_cell(
             allowed_units=allowed_units,
             unit_labels=unit_labels,
         )
-        if decided_unit and decided_unit in allowed_units and decided_unit in valid_units and not ctx_ambig:
-            return decided_unit, None
+        # The extractor's own unit decision looks a heading bracket up without regard to case, so
+        # it is used only to name a unit the metric cannot take, never to supply one.
         if ctx_unit and ctx_unit in valid_units:
             return ctx_unit, None
         if decided_unit and decided_unit not in allowed_units:
@@ -910,6 +1033,12 @@ def _unit_for_cell(
         if bad_tok:
             return None, f"unsupported_resource_unit:{metric_key}:{bad_tok}"
         return None, f"missing_resource_unit:{metric_key}"
+
+    if (
+        kb_extract.read_cell_value(printed_value) is None
+        and kb_extract.read_cell_value(printed_value, resource_units=True) is not None
+    ):
+        return None, f"unit_suffix_under_non_resource_metric:{metric_key}"
 
     # Infer unit if explicit marker is valid, enforcing unit.ttl scope notes (C1).
     cand_unit = decided_unit
@@ -1060,10 +1189,20 @@ def _condition_axis_conflict_detail(
     system_hits = _labels_that_are_systems(axis_labels, known_norm, prenormalised=True)
     if system_hits:
         return f"and {axis_name} label(s) {system_hits[:5]!r} are known systems"
-    variant_hdrs = [h for h in axis_headers if h and VARIANT_AXIS_HEADER_RE.search(h)]
+    cap_sys_re = re.escape(cap_system.strip())
+    cap_variant_hdr = re.compile(rf"^(?:{cap_sys_re}\s+variants?|variants?\s+of\s+{cap_sys_re})$", re.IGNORECASE)
+    variant_hdrs = [
+        h
+        for h in axis_headers
+        if h
+        and (
+            VARIANT_AXIS_HEADER_RE.match(_collapse_ws(_strip_footnote_marks(h)))
+            or cap_variant_hdr.match(_collapse_ws(_strip_footnote_marks(h)))
+        )
+    ]
     if variant_hdrs:
         return f"and {axis_name} header {variant_hdrs!r} names a variant, backbone, or ablation axis"
-    cap_sys_pat = re.compile(rf"^{re.escape(cap_system.strip())}(?:\s*[-+/(]|\s+\S)", re.IGNORECASE)
+    cap_sys_pat = re.compile(rf"^{cap_sys_re}(?:\s*[-+/(]|\s+\S)", re.IGNORECASE)
     variant_lbls = [
         lbl
         for lbl in _non_numeric_stub_labels(axis_labels)
@@ -2076,8 +2215,18 @@ def _classify_table_shape(
         known_norm = known_systems_norm or frozenset(
             _normalise_key(_strip_footnote_marks(l)) for l in paper_system_labels if l and l.strip()
         )
-        system_cols = _labels_that_are_systems(col_leafs, known_norm, prenormalised=True)
-        col_group_headers = [p for path in col_paths for p in path[:-1] if p and p.strip()]
+        paper_system_cols = _labels_that_are_systems(col_leafs, paper_system_labels)
+        store_system_cols = _labels_that_are_systems(col_leafs, known_norm, prenormalised=True)
+        col_leaf_labels = _non_numeric_stub_labels(col_leafs)
+        # Two columns that are systems of this paper are enough. Names matched against the whole store
+        # need the same majority the row path asks for, since a store name can also be a dataset or condition.
+        if len(paper_system_cols) >= 2:
+            system_cols, system_cols_source = paper_system_cols, "paper systems"
+        elif len(col_leaf_labels) >= 3 and len(store_system_cols) >= max(3, (len(col_leaf_labels) + 1) // 2):
+            system_cols, system_cols_source = store_system_cols, "known systems"
+        else:
+            system_cols, system_cols_source = [], ""
+        col_group_headers = list(dict.fromkeys(h for h in col_parent_headers if h and h.strip()))
         if len(cap_sys) == 1:
             conflict = _condition_axis_conflict_detail(
                 axis_name="column",
@@ -2108,7 +2257,7 @@ def _classify_table_shape(
                 "shape": "systems_in_columns",
                 "reason": (
                     f"transposed table: {row_metric_hits}/{len(row_labels)} row labels resolve to metrics; "
-                    f"{len(system_cols)}/{len(col_leafs)} column headers match paper systems"
+                    f"{len(system_cols)}/{len(col_leafs)} column headers match {system_cols_source}"
                 ),
                 "caption_metric": cap_metric_key,
                 "fixed_system": None,

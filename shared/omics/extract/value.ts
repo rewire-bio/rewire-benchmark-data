@@ -90,9 +90,9 @@ function tryResourceUnit(text: string): Parsed | null {
 }
 
 /** `parseCell`, with its refusal returned rather than thrown, and a second attempt that tells
- * it the cell prints a percent sign or an explicit resource unit. It never multiplies or divides
+ * it the cell prints a percent sign or, under a resource metric, an explicit unit. It never multiplies or divides
  * percentages, and only normalises compound clock/hour-minute durations via `parseCell`. */
-function read(text: string): Parsed | null {
+function read(text: string, resourceUnits: boolean): Parsed | null {
   try {
     return parseCell(text);
   } catch {
@@ -103,7 +103,7 @@ function read(text: string): Parsed | null {
         return null;
       }
     }
-    return tryResourceUnit(text);
+    return resourceUnits ? tryResourceUnit(text) : null;
   }
 }
 
@@ -112,13 +112,17 @@ function read(text: string): Parsed | null {
  * Null covers four different facts and the caller counts them as one, `cells_not_numeric`: a
  * dash or an `N/A`, which `parseCell` reads as not reported; a cell printing an interval or a
  * bound and no point value; a cell printing a number with a unit this pass has no rule for;
- * and a cell printing words. */
-export function readCellValue(printed: string): CellValue | null {
-  const whole = read(printed);
+ * and a cell printing words.
+ *
+ * A unit suffix such as `45 min`, `16 GB` or `$ 120` is read only with `resourceUnits`, which the
+ * caller sets where the cell sits under a resource metric. Under any other metric the suffix is
+ * not a unit this reader can stand behind, and the cell is refused. */
+export function readCellValue(printed: string, resourceUnits = false): CellValue | null {
+  const whole = read(printed, resourceUnits);
   if (whole) return whole.value === null ? null : { value: whole.value, spread: whole.sd };
   const match = HEAD_AND_TAIL.exec(printed.replace(/\s+/g, " ").trim());
   if (!match) return null;
-  const head = read(match[1].trim());
+  const head = read(match[1].trim(), resourceUnits);
   if (!head || head.value === null) return null;
   const tail = (match[2] ?? match[3] ?? "").trim();
   return { value: head.value, spread: tail === "" ? null : tail };

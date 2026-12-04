@@ -1768,6 +1768,86 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual(res["ambiguous"], 0)
         self.assertEqual(bench_stages._leading_number_str(".615 (.294-1.28)"), ".615")
 
+    def test_stage2_metric_column_pairing_guards(self) -> None:
+        def gold(gid: str, table: str, column: str, value: str) -> dict:
+            return {
+                "id": gid,
+                "attributes": {
+                    "source_table": table,
+                    "source_locator": f"{table}, row 'ModelX', column '{column}'",
+                    "printed_value": value,
+                    "numeric_value": float(value),
+                },
+            }
+
+        def cand(table: str, index: int, header: list[str], value: str) -> dict:
+            return {
+                "source_locator": f"{table}, row 'ModelX', column '{' | '.join(header)}'",
+                "anchor": {"label": table, "table_index": index},
+                "row_label": "ModelX",
+                "column_header": header,
+                "printed_value": value,
+                "numeric_value": float(value),
+            }
+
+        golds = [
+            # The metric repeats under two groups with one value; the store column names the Test group.
+            gold("g-group-named", "Table 1", "Test Recall", "0.90"),
+            # The store column names no group, so neither of the two recall columns can be chosen.
+            gold("g-group-unnamed", "Table 2", "Recall", "0.90"),
+            # A group that is only a substring of the store's group: seen in unseen, test in test-hard.
+            gold("g-substring-seen", "Table 3", "Unseen Recall", "0.80"),
+            gold("g-substring-test", "Table 4", "Test-hard Recall", "0.80"),
+            # The table prints the store's exact column text, with another value in that column.
+            gold("g-exact-text-present", "Table 5", "Test Recall", "0.70"),
+            # The store's metric has one column in the table, and the value sits under another metric.
+            gold("g-other-metric", "Table 6", "Positive predictive value", "0.60"),
+            # The store column names two of the table's groups.
+            gold("g-two-groups-named", "Table 8", "Hard test Recall", "0.45"),
+            # One recall column and the store names it in full.
+            gold("g-unique-metric", "Table 7", "Benchmark test split Recall", "0.50"),
+        ]
+        cands = [
+            cand("Table 1", 0, ["Val", "Rec"], "0.90"),
+            cand("Table 1", 0, ["Test", "Rec"], "0.90"),
+            cand("Table 2", 1, ["Val", "Rec"], "0.90"),
+            cand("Table 2", 1, ["Test", "Rec"], "0.90"),
+            cand("Table 3", 2, ["Seen", "Rec"], "0.80"),
+            cand("Table 3", 2, ["Unseen", "Rec"], "0.55"),
+            cand("Table 4", 3, ["Test", "Rec"], "0.80"),
+            cand("Table 4", 3, ["Test-hard", "Rec"], "0.55"),
+            cand("Table 5", 4, ["Test Recall"], "0.30"),
+            cand("Table 5", 4, ["Test", "Rec"], "0.70"),
+            cand("Table 6", 5, ["Rec"], "0.60"),
+            cand("Table 6", 5, ["Precision"], "0.40"),
+            cand("Table 8", 7, ["Test", "Rec"], "0.45"),
+            cand("Table 8", 7, ["Hard", "Rec"], "0.45"),
+            cand("Table 7", 6, ["Rec"], "0.50"),
+        ]
+        res = bench_stages._pair_paper_cells(golds, cands)
+        matched = {s["id"]: (c["column_header"], basis) for s, c, _k, basis in res["matches"]}
+        self.assertEqual(matched.get("g-group-named"), (["Test", "Rec"], "position_matched"))
+        self.assertEqual(matched.get("g-unique-metric"), (["Rec"], "position_matched"))
+        for refused in (
+            "g-group-unnamed",
+            "g-substring-seen",
+            "g-substring-test",
+            "g-exact-text-present",
+            "g-other-metric",
+            "g-two-groups-named",
+        ):
+            self.assertNotIn(refused, matched)
+        self.assertEqual(res["position_matched"], 2)
+
+        self.assertTrue(bench_stages._prefix_names_group("test", "benchmark test split"))
+        self.assertTrue(bench_stages._prefix_names_group("test split", "benchmark test split"))
+        self.assertFalse(bench_stages._prefix_names_group("seen", "unseen"))
+        self.assertFalse(bench_stages._prefix_names_group("test", "test-hard"))
+        self.assertFalse(bench_stages._prefix_names_group("ds1", "ds10"))
+        self.assertFalse(bench_stages._prefix_names_group("human", "non-human"))
+        self.assertFalse(bench_stages._prefix_names_group("a", "dataset b"))
+        self.assertFalse(bench_stages._prefix_names_group("", "test"))
+
     def test_evidence_concern_refilings_and_stage4_adjusted_accuracy_provenance(self) -> None:
         import gold as bench_gold
 

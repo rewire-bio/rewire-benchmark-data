@@ -141,7 +141,8 @@ export function lookupMetricKey(index: LabelIndex, printed: string): { decided: 
   return { decided: null, matches: 0 };
 }
 
-const METRIC_UNIT_BRACKET_RE =
+const PERCENT_BRACKET_RE = /[\(\[]\s*%\s*[\)\]]\s*[*\u2020\u2021]*/g;
+const RESOURCE_UNIT_BRACKET_RE =
   /(?:\[\s*%\s*\]|[\(\[]\s*(?:(?:gpu|cpu|tpu|wall[-\s]?clock|core)[-\s]+)?(?:ms|msecs?|milliseconds?|s|secs?|seconds?|min|mins?|minutes?|h|hrs?|hours?|d|days?|mb|mib|megabytes?|gb|gib|gigabytes?|watts?|w|usd|\$|(?:reads?|samples?|items?|seqs?|sequences?|designs?|clusters?)\s*(?:\/|per)\s*(?:s(?:ec(?:onds?)?)?|(?:gpu|tpu)?[-\s]*hours?|h|hr|j|joule)|per\s+(?:s|sec|second|hour|(?:gpu|tpu)[-\s]*hour)|%)\s*[\)\]]\s*[*\u2020\u2021]*)/gi;
 const METRIC_GRANULARITY_SUFFIX_RE =
   /,\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$/i;
@@ -162,6 +163,7 @@ const VARIANT_MODIFIER_WORDS = new Set([
 interface MetricHeadingRulesData {
   scib_context_metrics: string[];
   ambiguous_headings: string[];
+  resource_metrics: string[];
 }
 
 const METRIC_HEADING_RULES: MetricHeadingRulesData = JSON.parse(
@@ -173,6 +175,9 @@ export const SCIB_CONTEXT_METRICS = new Set(METRIC_HEADING_RULES.scib_context_me
 
 /** Bare headings that are ambiguous unless disambiguated by parent headers, sibling columns, or caption. */
 export const AMBIGUOUS_METRIC_HEADINGS = new Set(METRIC_HEADING_RULES.ambiguous_headings);
+
+/** Metrics whose value is a quantity of time, memory, throughput, energy, power or money. */
+export const RESOURCE_METRICS = new Set(METRIC_HEADING_RULES.resource_metrics);
 
 const BATCH_QUALIFIER_RE = /\b(?:batch|batch[- ]correction|batch[- ]mixing|batch[- ]effect)\b/i;
 const LABEL_QUALIFIER_RE = /\b(?:cell[- ]type|label|labels|bio[- ]conservation|biological[- ]conservation|biological[- ]preservation|bio)\b/i;
@@ -214,6 +219,20 @@ export function tableMetricContext(index: LabelIndex, labels: readonly string[])
   return found;
 }
 
+/** Whether any of a cell's column heading levels or its row label names a resource metric. */
+export function namesResourceMetric(
+  index: LabelIndex,
+  labels: readonly string[],
+  contextMetrics?: ReadonlySet<string>,
+): boolean {
+  for (const label of labels) {
+    if (label.trim() === "") continue;
+    const { decided } = resolveMetricHeading(index, label, contextMetrics);
+    if (decided !== null && RESOURCE_METRICS.has(decided)) return true;
+  }
+  return false;
+}
+
 /** Resolve a metric heading, `<DATASET>_<metric>`, unit-bracketed, or `<ABBR> (<note>)` heading. */
 export function resolveMetricHeading(
   index: LabelIndex,
@@ -245,14 +264,24 @@ export function resolveMetricHeading(
       if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: prefix };
     }
   }
-  const strippedUnit = trimmed
-    .replace(METRIC_UNIT_BRACKET_RE, " ")
-    .replace(METRIC_GRANULARITY_SUFFIX_RE, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (strippedUnit !== "" && strippedUnit !== trimmed) {
-    const sub = lookupMetricKey(index, strippedUnit);
-    if (sub.decided !== null) return { decided: sub.decided, matches: 1, condition: null };
+  // A unit bracket is dropped from the heading only where what remains is a resource metric;
+  // under any other metric `(S)`, `(W)` or `(min)` is a subset or aggregation mark.
+  const bracketRules: [RegExp, boolean][] = [
+    [PERCENT_BRACKET_RE, false],
+    [RESOURCE_UNIT_BRACKET_RE, true],
+  ];
+  for (const [bracketRe, resourceOnly] of bracketRules) {
+    const strippedUnit = trimmed
+      .replace(bracketRe, " ")
+      .replace(METRIC_GRANULARITY_SUFFIX_RE, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (strippedUnit !== "" && strippedUnit !== trimmed) {
+      const sub = lookupMetricKey(index, strippedUnit);
+      if (sub.decided !== null && (!resourceOnly || RESOURCE_METRICS.has(sub.decided))) {
+        return { decided: sub.decided, matches: 1, condition: null };
+      }
+    }
   }
   const abbrMatch = ABBR_PROSE_NOTE_RE.exec(trimmed);
   if (abbrMatch) {

@@ -434,17 +434,25 @@ describe("problems by record", () => {
   });
 
   it("enforces store-wide that no resource-metric result carries unit 'unitless'", () => {
+    const files: string[] = [];
+    const collect = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) collect(full);
+        else if (entry.name.endsWith(".jsonl")) files.push(full);
+      }
+    };
+    collect("data/evidence/results");
+    collect("data/omics");
     const violations: string[] = [];
-    for (const dir of ["data/evidence/results", "data/omics/reviewed"]) {
-      for (const file of readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
-        const lines = readFileSync(join(dir, file), "utf8").split("\n").filter(Boolean);
-        for (const line of lines) {
-          const rec = JSON.parse(line) as Rec;
-          if (rec.kind !== "result") continue;
-          const metric = String(rec.attributes.metric ?? "");
-          const unit = String(rec.attributes.unit ?? "");
-          if (RESOURCE_METRICS.has(metric) && unit === "unitless") violations.push(`${file}:${rec.id}:${metric}`);
-        }
+    for (const file of files) {
+      for (const line of readFileSync(file, "utf8").split("\n")) {
+        if (!line.includes('"unitless"') || !line.includes('"result"')) continue;
+        const rec = JSON.parse(line) as Partial<Rec>;
+        if (rec.kind !== "result") continue;
+        const metric = String(rec.attributes?.metric ?? "");
+        const unit = String(rec.attributes?.unit ?? "");
+        if (RESOURCE_METRICS.has(metric) && unit === "unitless") violations.push(`${file}:${rec.id}:${metric}`);
       }
     }
     expect(violations).toEqual([]);

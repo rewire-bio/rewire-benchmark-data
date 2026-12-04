@@ -1284,17 +1284,17 @@ class PromoteUnitTests(unittest.TestCase):
     def test_resource_metric_unit_rules_and_store_wide_check(self) -> None:
         # Store-wide check: no result on a resource metric has unit "unitless".
         violations: list[str] = []
-        for pattern in ("data/evidence/results/*.jsonl", "data/omics/reviewed/*.jsonl"):
-            for fp in sorted(REPO_ROOT.glob(pattern)):
+        for store_dir in ("data/evidence/results", "data/omics"):
+            for fp in sorted((REPO_ROOT / store_dir).rglob("*.jsonl")):
                 for line in fp.read_text("utf-8").splitlines():
-                    if not line.strip():
+                    if '"unitless"' not in line or '"result"' not in line:
                         continue
                     rec = json.loads(line)
-                    if rec.get("kind") != "result":
+                    if not isinstance(rec, dict) or rec.get("kind") != "result":
                         continue
                     attrs = rec.get("attributes") or {}
                     if attrs.get("metric") in kb_promote.RESOURCE_METRICS and attrs.get("unit") == "unitless":
-                        violations.append(f"{fp.name}:{rec['id']}:{attrs.get('metric')}")
+                        violations.append(f"{fp.relative_to(REPO_ROOT)}:{rec['id']}:{attrs.get('metric')}")
         self.assertEqual(violations, [])
 
         with tempfile.TemporaryDirectory(prefix="promote-resource-") as tmp:
@@ -1371,7 +1371,8 @@ class PromoteUnitTests(unittest.TestCase):
                 {"runtime": "minute", "peak-memory": "gigabyte", "inference-throughput": "sample-per-second"},
             )
 
-            # Table 2 reads "in seconds" from caption for Runtime, while Peak memory refuses "(80 GB A100)" hardware text.
+            # Table 2 reads "runtime reported in seconds" from the caption. Peak memory is refused: "80 GB" there
+            # describes the card and does not follow the metric phrase.
             t1_kept = [r for r in res_recs if "Table 2" in r["attributes"]["source_locator"]]
             self.assertEqual([(r["attributes"]["metric"], r["attributes"]["unit"]) for r in t1_kept], [("runtime", "second")])
             t1_excl = {e["column_header"][-1]: e["reason"] for e in t1["excluded_cells"]}
@@ -1425,6 +1426,370 @@ class PromoteUnitTests(unittest.TestCase):
                 valid_missingness=valid_missing,
             )
             self.assertTrue(any("must not be promoted as 'unitless'" in p for p in problems))
+
+    def _promote_html(self, t: Path, root: Path, html_body: str, name: str = "fixture") -> tuple[dict, list[dict]]:
+        html_file = t / f"{name}.html"
+        html_file.write_text(f"<!doctype html>\n<html><body>\n{html_body}\n</body></html>", encoding="utf-8")
+        ing_dir = t / f"{name}-ing"
+        kb_ingest.ingest(str(html_file), out_dir=ing_dir, root=root, date_str="2026-12-03")
+        receipt = kb_promote.promote(
+            ing_dir, out_dir=t / f"{name}-prom", root=root, use_label_stage=False, run_audit=False
+        )
+        batch = t / f"{name}-prom" / "batch.jsonl"
+        recs = (
+            [json.loads(line) for line in batch.read_text("utf-8").splitlines() if line.strip()]
+            if batch.is_file()
+            else []
+        )
+        return receipt, recs
+
+    def test_resource_unit_is_read_only_where_attached_to_the_heading_or_metric_phrase(self) -> None:
+        self.assertEqual(kb_promote.RESOURCE_METRICS, kb_extract.RESOURCE_METRICS)
+        unit_labels = kb_extract.load_scheme_labels("unit", REPO_ROOT)
+
+        def context_unit(
+            heading: str,
+            caption: str = "",
+            levels: tuple[str, ...] = (),
+            allowed: frozenset[str] = kb_promote.TIME_RESOURCE_UNITS,
+        ) -> tuple[str | None, str | None, bool]:
+            return kb_promote._extract_resource_unit_from_context(
+                metric_heading=heading,
+                header_levels=list(levels) or [heading],
+                caption=caption,
+                allowed_units=allowed,
+                unit_labels=unit_labels,
+            )
+
+        memory = kb_promote.MEMORY_RESOURCE_UNITS
+        no_unit = (None, None, False)
+        for heading, caption, allowed in (
+            ("Runtime", "Table 3. Runtime of each tool in H. sapiens.", None),
+            ("Runtime", "Runtime in M. musculus.", None),
+            ("Runtime", "Runtime in S. cerevisiae.", None),
+            ("Runtime", "Runtime in D. melanogaster.", None),
+            ("Runtime", "Runtime of the model(s) on the test set", None),
+            ("Runtime", "Runtime on mass spectrometry (MS) data", None),
+            ("Runtime", "Runtime (MS) of each tool", None),
+            ("Runtime", "Runtime per sample; min and max over five runs", None),
+            ("Runtime", "Runtime in min and max settings", None),
+            ("Runtime", "Runtime of each tool, in seconds for none of them", None),
+            ("Runtime in H. sapiens", "", None),
+            ("Runtime (S)", "", None),
+            ("Runtime (H)", "", None),
+            ("Runtime(s)", "", None),
+            ("Time / s", "", None),
+            ("Runtime, min", "", None),
+            ("Peak memory", "Peak memory on glioblastoma (GB) samples", memory),
+            ("Peak memory", "Peak memory on one GPU (24 GB card)", memory),
+            ("Peak memory", "Peak memory on one GPU (80 GB)", memory),
+            ("Memory (Gb)", "", memory),
+        ):
+            with self.subTest(heading=heading, caption=caption):
+                self.assertEqual(
+                    context_unit(heading, caption, allowed=allowed or kb_promote.TIME_RESOURCE_UNITS), no_unit
+                )
+        for heading, caption, allowed, unit in (
+            ("Runtime (s)", "", None, "second"),
+            ("Runtime [min]", "", None, "minute"),
+            ("Runtime (h)", "", None, "hour"),
+            ("Runtime in min", "", None, "minute"),
+            ("Runtime, ms", "", None, "millisecond"),
+            ("Runtime in seconds", "", None, "second"),
+            ("Runtime (GPU hours)", "", None, "hour"),
+            ("Memory(GB)", "", memory, "gigabyte"),
+            ("Runtime", "Table 2. Runtime (s) of each tool.", None, "second"),
+            ("Runtime", "Runtimes (in minutes) for all tools", None, "minute"),
+            ("Runtime", "Runtime is measured in hours.", None, "hour"),
+            ("Runtime", "Inference runtime reported in seconds on an 80 GB A100 GPU.", None, "second"),
+            ("Peak memory", "Peak memory in GB for each tool", memory, "gigabyte"),
+        ):
+            with self.subTest(heading=heading, caption=caption):
+                self.assertEqual(
+                    context_unit(heading, caption, allowed=allowed or kb_promote.TIME_RESOURCE_UNITS),
+                    (unit, None, False),
+                )
+        # Only the level that names the metric, or a level that is nothing but a unit, is read.
+        self.assertEqual(context_unit("Runtime", levels=("Runtime", "seconds")), ("second", None, False))
+        self.assertEqual(context_unit("Runtime", levels=("Runtime", "(s)")), ("second", None, False))
+        self.assertEqual(context_unit("Runtime", levels=("Runtime", "H. sapiens (s)")), no_unit)
+        self.assertEqual(context_unit("Runtime", levels=("Runtime", "Second")), no_unit)
+        # Promotion passes levels leaf first: min, max and mean under a Runtime group are aggregations.
+        for leaf in ("min", "Min", "max", "mean", "d", "h", "s"):
+            with self.subTest(leaf=leaf):
+                self.assertEqual(context_unit("Runtime", levels=(leaf, "Runtime")), no_unit)
+        self.assertEqual(context_unit("Runtime", levels=("minutes", "Runtime")), ("minute", None, False))
+        self.assertEqual(context_unit("Runtime", levels=("GPU (s)", "Runtime")), ("second", None, False))
+        # Two units compete, and a unit the metric cannot take.
+        self.assertEqual(context_unit("Runtime (s) [min]"), (None, None, True))
+        self.assertEqual(context_unit("Runtime", "Runtime (s), and for long jobs runtime in minutes"), (None, None, True))
+        self.assertEqual(context_unit("Runtime (GB)"), (None, "GB", False))
+        self.assertEqual(context_unit("Memory (KB)", allowed=memory), (None, "KB", False))
+
+        # The cell reader keeps the case of a symbol: 16S and 2H are not seconds and hours.
+        every = kb_promote.TIME_RESOURCE_UNITS | memory
+        for cell, unit in (
+            ("45 min", "minute"),
+            ("12.3 s", "second"),
+            ("1h 30m", "minute"),
+            ("1:02:03", "second"),
+            ("16 S", None),
+            ("2 H", None),
+            ("12 MS", None),
+            ("5 Mb", None),
+            ("5 m", None),
+        ):
+            with self.subTest(cell=cell):
+                self.assertEqual(kb_promote._extract_resource_unit_from_cell(cell, every, unit_labels)[0], unit)
+        self.assertIsNone(kb_extract.read_cell_value("16S", resource_units=True))
+        self.assertIsNone(kb_extract.read_cell_value("2H", resource_units=True))
+        self.assertEqual(kb_extract.read_cell_value("1:02:03", resource_units=True), ("3723", None))
+        self.assertEqual(kb_extract.read_cell_value("1h 30m", resource_units=True), ("90", None))
+
+        # Outside a resource metric a unit suffix or unit bracket is not read, as before.
+        for cell in ("45 min", "24 h", "16 GB", "$ 120", "45 USD", "300 W", "100 reads/s", "2 days"):
+            with self.subTest(cell=cell):
+                self.assertIsNone(kb_extract.read_cell_value(cell))
+                self.assertIsNotNone(kb_extract.read_cell_value(cell, resource_units=True))
+        metric_labels, _ = kb_promote._load_metric_vocab()
+        for heading in ("F1 (W)", "RMSD (min)", "Accuracy (H)", "Accuracy (S)", "AUROC (d)"):
+            with self.subTest(heading=heading):
+                self.assertIsNone(kb_extract.resolve_metric_heading(metric_labels, heading)[0])
+        self.assertEqual(kb_extract.resolve_metric_heading(metric_labels, "Runtime (s)")[0], "runtime")
+        self.assertEqual(kb_extract.resolve_metric_heading(metric_labels, "Accuracy (%)")[0], "accuracy")
+        self.assertEqual(
+            kb_promote._unit_for_cell(
+                metric_key="auroc",
+                numeric_value="850",
+                printed_value="850 MB",
+                metric_heading="AUROC",
+                decided_unit=None,
+                unit_labels=unit_labels,
+                valid_units=kb_promote._load_valid_concepts("unit"),
+            ),
+            (None, "unit_suffix_under_non_resource_metric:auroc"),
+        )
+
+        with tempfile.TemporaryDirectory(prefix="promote-unit-attach-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            receipt, recs = self._promote_html(
+                t,
+                root,
+                """<table>
+  <caption>Table 1. Runtime of each tool in H. sapiens.</caption>
+  <thead><tr><th>Method</th><th>Runtime</th><th>AUROC</th></tr></thead>
+  <tbody><tr><td>ToolA</td><td>18.4</td><td>0.91</td></tr><tr><td>ToolB</td><td>20.1</td><td>0.88</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 2. Peak memory of the model(s) on one GPU (24 GB card).</caption>
+  <thead><tr><th>Method</th><th>Peak memory</th><th>AUROC</th></tr></thead>
+  <tbody><tr><td>ToolA</td><td>6.4</td><td>0.91</td></tr><tr><td>ToolB</td><td>7.2</td><td>0.88</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 3. Runtime (s) of each tool, and for long jobs runtime in minutes.</caption>
+  <thead><tr><th>Method</th><th>Runtime</th><th>AUROC</th></tr></thead>
+  <tbody><tr><td>ToolA</td><td>18.4</td><td>0.91</td></tr><tr><td>ToolB</td><td>20.1</td><td>0.88</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 4. Cost of each tool.</caption>
+  <thead><tr><th>Method</th><th>Runtime (GB)</th><th>AUROC</th></tr></thead>
+  <tbody><tr><td>ToolA</td><td>18.4</td><td>0.91</td></tr><tr><td>ToolB</td><td>20.1</td><td>0.88</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 6. Brackets that are not units.</caption>
+  <thead><tr><th>Method</th><th>Runtime (H)</th><th>Peak memory (Gb)</th><th>Runtime(s)</th><th>AUROC</th></tr></thead>
+  <tbody><tr><td>ToolA</td><td>18.4</td><td>6.4</td><td>3.1</td><td>0.91</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 7. Runtime by device.</caption>
+  <thead><tr><th rowspan="2">Method</th><th colspan="2">Runtime</th></tr><tr><th>GPU (s)</th><th>CPU (min)</th></tr></thead>
+  <tbody><tr><td>ToolA</td><td>18.4</td><td>6.4</td></tr><tr><td>ToolB</td><td>20.1</td><td>7.7</td></tr></tbody>
+</table>
+<table>
+  <caption>Table 5. Unit suffixes under a quality metric and under a resource metric.</caption>
+  <thead><tr><th>Method</th><th>AUROC</th><th>Runtime (s)</th><th>F1 (W)</th></tr></thead>
+  <tbody><tr><td>ToolA</td><td>850 MB</td><td>45 min</td><td>0.71</td></tr><tr><td>ToolB</td><td>$ 120</td><td>12.3</td><td>0.66</td></tr></tbody>
+</table>""",
+            )
+            results = [r for r in recs if r["kind"] == "result"]
+
+            def kept(table: str) -> list[tuple[str, str]]:
+                return sorted(
+                    (r["attributes"]["metric"], r["attributes"]["unit"])
+                    for r in results
+                    if table in r["attributes"]["source_locator"]
+                )
+
+            def reasons(index: int) -> set[str]:
+                return {e["reason"] for e in receipt["tables"][index]["excluded_cells"]}
+
+            self.assertEqual({m for m, _ in kept("Table 1")}, {"auroc"})
+            self.assertEqual(reasons(0), {"missing_resource_unit:runtime"})
+            self.assertEqual({m for m, _ in kept("Table 2")}, {"auroc"})
+            self.assertEqual(reasons(1), {"missing_resource_unit:peak-memory"})
+            self.assertEqual({m for m, _ in kept("Table 3")}, {"auroc"})
+            self.assertEqual(reasons(2), {"ambiguous_resource_unit:runtime"})
+            self.assertEqual({m for m, _ in kept("Table 4")}, {"auroc"})
+            self.assertEqual(reasons(3), {"unsupported_resource_unit:runtime:gigabyte"})
+            self.assertEqual({m for m, _ in kept("Table 6")}, {"auroc"})
+            self.assertEqual(reasons(4), {"missing_resource_unit:runtime", "missing_resource_unit:peak-memory"})
+            self.assertEqual(kept("Table 7"), [("runtime", "minute"), ("runtime", "minute"), ("runtime", "second"), ("runtime", "second")])
+            # "850 MB" and "$ 120" under AUROC are not read; "F1 (W)" names no metric.
+            self.assertEqual(kept("Table 5"), [("runtime", "minute"), ("runtime", "second")])
+
+    def test_each_ablation_rule_decides_alone_and_domain_words_do_not_refuse(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-ablation-rules-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+
+            def table(number: int, caption: str, stub: str, rows: list[str]) -> str:
+                body = "".join(f"<tr><td>{r}</td><td>0.{80 + i}</td></tr>" for i, r in enumerate(rows))
+                return (
+                    f"<table><caption>Table {number}. {caption}</caption>"
+                    f"<thead><tr><th>{stub}</th><th>AUROC</th></tr></thead><tbody>{body}</tbody></table>"
+                )
+
+            receipt, recs = self._promote_html(
+                t,
+                root,
+                "\n".join(
+                    [
+                        table(1, "Comparison of AlphaNet with baselines.", "Model", ["AlphaNet", "BaselineNet"]),
+                        # Refused, each by one rule only.
+                        table(2, "Results for AlphaNet.", "Encoder", ["EncA-9", "EncB-9"]),
+                        table(3, "Results for AlphaNet under several settings.", "Setting", ["w/o attention", "Complete"]),
+                        table(4, "Results for AlphaNet under several settings.", "Setting", ["No pretraining", "Complete"]),
+                        table(5, "Results for AlphaNet by size.", "Size", ["AlphaNet-small", "AlphaNet-large"]),
+                        table(6, "Ablation study of AlphaNet.", "Setting", ["Depth four", "Depth eight"]),
+                        table(7, "AlphaNet with different backbones.", "Setting", ["First", "Third"]),
+                        # Ordinary domain words: read as conditions of AlphaNet.
+                        table(8, "Performance of AlphaNet by variant type.", "Variant type", ["SNV", "Indel"]),
+                        table(9, "Performance of AlphaNet by consequence.", "Class", ["Missense variant", "Splice region variant"]),
+                        table(10, "AUROC of AlphaNet designs with backbone RMSD below two.", "Length", ["Short", "Long"]),
+                        table(
+                            11,
+                            "Performance of AlphaNet on subsets.",
+                            "Subset",
+                            ["SNVs only", "Coding only", "No family history", "+ strand", "Backbone atoms", "Loss of function"],
+                        ),
+                        table(12, "Performance of AlphaNet per gene module.", "Gene module", ["Turquoise", "Magenta"]),
+                        table(13, "Performance of AlphaNet by component.", "Principal components", ["Ten", "Fifty"]),
+                    ]
+                ),
+            )
+            tables = receipt["tables"]
+            self.assertEqual(tables[0]["shape"], "systems_in_rows")
+            for index, detail in (
+                (1, "header ['Encoder'] names a variant, backbone, or ablation axis"),
+                (2, "label(s) ['w/o attention'] name variants, backbones, or ablations"),
+                (3, "label(s) ['No pretraining'] name variants, backbones, or ablations"),
+                (4, "label(s) ['AlphaNet-small', 'AlphaNet-large'] name variants, backbones, or ablations"),
+                (5, "the caption describes an ablation, backbone, or variant comparison"),
+                (6, "the caption describes an ablation, backbone, or variant comparison"),
+            ):
+                with self.subTest(table=index + 1):
+                    self.assertEqual(tables[index]["shape"], "refused")
+                    self.assertTrue(tables[index]["shape_reason"].startswith("row_axis_not_identified"))
+                    self.assertIn(detail, tables[index]["shape_reason"])
+            for index in range(7, 13):
+                with self.subTest(table=index + 1):
+                    self.assertEqual(tables[index]["shape"], "conditions_in_rows", tables[index]["shape_reason"])
+
+            by_id = {r["id"]: r for r in recs}
+
+            def system_names(table_label: str) -> set[str]:
+                names = set()
+                for r in recs:
+                    if r["kind"] != "result" or f"{table_label}," not in r["attributes"]["source_locator"] + ",":
+                        continue
+                    ev_id = next(l["target_id"] for l in r["links"] if l["relation"] == "evaluation")
+                    sys_rec = by_id[next(l["target_id"] for l in by_id[ev_id]["links"] if l["relation"] == "system")]
+                    names.add(str((sys_rec.get("attributes") or {}).get("reported_name") or sys_rec["name"]))
+                return names
+
+            for number in range(2, 8):
+                self.assertEqual(system_names(f"Table {number}"), set())
+            self.assertEqual(system_names("Table 8"), {"AlphaNet"})
+            self.assertEqual(system_names("Table 11"), {"AlphaNet"})
+
+    def test_column_axis_refusals_and_store_names_as_column_headers(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="promote-column-axis-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            models_path = root / "data/entities/models.jsonl"
+            models = (
+                [json.loads(line) for line in models_path.read_text("utf-8").splitlines() if line.strip()]
+                if models_path.is_file()
+                else []
+            )
+            for mid, mname in (("model-storesys-a", "StoreSysA"), ("model-storesys-b", "StoreSysB"), ("model-storesys-c", "StoreSysC")):
+                models.append(
+                    {"id": mid, "kind": "model", "name": mname, "status": "reviewed", "facets": {}, "links": [], "attributes": {}}
+                )
+            _write_jsonl(models_path, models)
+            _git_commit_all(root, "Add fixture store systems")
+
+            def transposed(number: int, caption: str, columns: list[str], group: str = "") -> str:
+                head = "".join(f"<th>{c}</th>" for c in columns)
+                if group:
+                    header = (
+                        f'<tr><th rowspan="2">Metric</th><th colspan="{len(columns)}">{group}</th></tr><tr>{head}</tr>'
+                    )
+                else:
+                    header = f"<tr><th>Metric</th>{head}</tr>"
+                rows = "".join(
+                    f"<tr><td>{metric}</td>" + "".join(f"<td>0.{60 + 7 * j + i}</td>" for j in range(len(columns))) + "</tr>"
+                    for i, metric in enumerate(["AUROC", "MCC"])
+                )
+                return f"<table><caption>Table {number}. {caption}</caption><thead>{header}</thead><tbody>{rows}</tbody></table>"
+
+            receipt, _ = self._promote_html(
+                t,
+                root,
+                "\n".join(
+                    [
+                        "<table><caption>Table 1. Comparison of AlphaNet with baselines.</caption>"
+                        "<thead><tr><th>Model</th><th>AUROC</th></tr></thead>"
+                        "<tbody><tr><td>AlphaNet</td><td>0.91</td></tr><tr><td>BaselineNet</td><td>0.84</td></tr></tbody></table>",
+                        transposed(2, "Results for AlphaNet.", ["EncA-9", "EncB-9"], group="Encoder"),
+                        transposed(3, "Results for AlphaNet.", ["w/o attention", "No pretraining"]),
+                        transposed(4, "Ablation study of AlphaNet.", ["Depth four", "Depth eight"]),
+                        transposed(5, "Performance of AlphaNet by variant type.", ["SNV", "Indel"]),
+                        transposed(6, "Scores on two cohorts.", ["StoreSysA", "StoreSysB"]),
+                        transposed(7, "Scores on five cohorts.", ["StoreSysA", "StoreSysB", "CohortX", "CohortY", "CohortZ"]),
+                    ]
+                ),
+            )
+            tables = receipt["tables"]
+            for index, detail in (
+                (1, "header ['Encoder'] names a variant, backbone, or ablation axis"),
+                (2, "name variants, backbones, or ablations"),
+                (3, "the caption describes an ablation, backbone, or variant comparison"),
+            ):
+                with self.subTest(table=index + 1):
+                    self.assertEqual(tables[index]["shape"], "refused")
+                    self.assertTrue(tables[index]["shape_reason"].startswith("column_axis_not_identified"))
+                    self.assertIn(detail, tables[index]["shape_reason"])
+            self.assertEqual(tables[4]["shape"], "conditions_in_columns", tables[4]["shape_reason"])
+            # Two store names, or a minority of the columns, do not make the columns systems.
+            for index in (5, 6):
+                with self.subTest(table=index + 1):
+                    self.assertEqual(tables[index]["shape"], "refused")
+                    self.assertTrue(tables[index]["shape_reason"].startswith("column_axis_not_identified"))
+
+            # A majority of at least three store names does, in a paper that names no other system.
+            majority, _ = self._promote_html(
+                t,
+                root,
+                transposed(1, "Scores of three tools.", ["StoreSysA", "StoreSysB", "StoreSysC"]),
+                name="majority",
+            )
+            self.assertEqual(majority["tables"][0]["shape"], "systems_in_columns")
+            self.assertIn("3/3 column headers match known systems", majority["tables"][0]["shape_reason"])
 
     def test_variant_backbone_ablation_row_rules(self) -> None:
         with tempfile.TemporaryDirectory(prefix="promote-ablation-") as tmp:

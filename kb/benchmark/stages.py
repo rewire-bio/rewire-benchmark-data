@@ -461,6 +461,23 @@ def _col_metric_and_prefix(col_text: str, metric_labels: dict[str, list[str]]) -
     return None, ""
 
 
+def _prefix_tokens(prefix: str) -> list[str]:
+    return [tok for tok in re.split(r"[\s|]+", prefix or "") if tok]
+
+
+def _prefix_names_group(col_prefix: str, store_prefix: str) -> bool:
+    """Whether a column's parent prefix appears in the store column as a run of whole tokens.
+
+    Tokens split on spaces and bars only, so `seen` is not found in `unseen`, `test` not in
+    `test-hard`, and `ds1` not in `ds10`.
+    """
+    needle = _prefix_tokens(col_prefix)
+    hay = _prefix_tokens(store_prefix)
+    if not needle or len(needle) > len(hay):
+        return False
+    return any(hay[i : i + len(needle)] == needle for i in range(len(hay) - len(needle) + 1))
+
+
 def _cand_table_group_key(cand: dict[str, Any], container_by_layer_sha: dict[str, str] | None = None) -> tuple[str, int, str]:
     anchor = cand.get("anchor") or {}
     lsha = str(cand.get("layer_sha256") or "")
@@ -572,16 +589,18 @@ def _pair_paper_cells(
     # Precompute unique column suffixes and canonical metric counts per table.
     cand_leaf_unique: dict[tuple[tuple[str, int, str], str], bool] = {}
     cand_metric_col_counts: dict[tuple[tuple[str, int, str], str], int] = collections.Counter()
+    cand_metric_col_prefixes: dict[tuple[tuple[str, int, str], str], set[str]] = collections.defaultdict(set)
     cand_col_metric_cache: dict[str, tuple[str | None, str]] = {}
     for tkey, path_set in cand_col_paths_by_table.items():
         for c_tuple in path_set:
             # Resolve the column leaf metric (full path or `parent | leaf`, never an ancestor alone).
             col_sig = next((x for x in c_tuple if " | " in x), c_tuple[0])
-            cm, _ = cand_col_metric_cache.setdefault(
+            cm, c_pref = cand_col_metric_cache.setdefault(
                 col_sig, _col_metric_and_prefix(col_sig, metric_labels)
             )
             if cm is not None:
                 cand_metric_col_counts[(tkey, cm)] += 1
+                cand_metric_col_prefixes[(tkey, cm)].add(c_pref)
     for ci in cand_infos:
         tkey = ci["table_key"]
         for c_col in ci["cols"]:
@@ -640,7 +659,14 @@ def _pair_paper_cells(
                     )
                     if c_metric == s_metric:
                         metric_cols_n = cand_metric_col_counts.get((ci["table_key"], s_metric), 0)
-                        if metric_cols_n == 1 or (c_prefix and c_prefix in s_prefix):
+                        # Where the metric repeats under several column groups, the store column must
+                        # name this column's group and no other group of the same metric.
+                        named_groups = [
+                            pref
+                            for pref in cand_metric_col_prefixes.get((ci["table_key"], s_metric), ())
+                            if _prefix_names_group(pref, s_prefix)
+                        ]
+                        if metric_cols_n == 1 or named_groups == [c_prefix]:
                             col_ok = True
             if row_ok and col_ok:
                 return "match"

@@ -31,6 +31,7 @@ import { readRegistry } from "../../shared/omics/layers/registry";
 import type { LayerRecord } from "../../shared/omics/layers/types";
 import { layerOf, walk } from "../../shared/archive/layers/index";
 import type { ManifestRow } from "../../shared/archive/schema";
+import { RESOURCE_METRICS } from "../../shared/omics/extract/labels";
 import { relationAllows } from "../../shared/omics/relations";
 import { validateSnapshot } from "../../shared/omics/validation";
 import { readManifest } from "../archive/manifest";
@@ -309,21 +310,7 @@ export function verifyResultSpan(
 const INTAKE_ENTITY_KINDS = new Set(["model", "method", "benchmark", "dataset", "source"]);
 const PROMOTED_AUX_KINDS = new Set(["configuration", "protocol", "dataset_subset"]);
 const TASK_LINK_RELATIONS = new Set(["evaluates_task", "part_of", "parent"]);
-export const RESOURCE_METRICS = new Set([
-  "runtime",
-  "accelerator-time",
-  "cpu-time",
-  "review-time-per-case",
-  "peak-memory",
-  "mean-memory",
-  "reference-storage-size",
-  "data-io-volume",
-  "inference-throughput",
-  "passing-design-clusters-per-accelerator-hour",
-  "energy-efficiency",
-  "power-draw",
-  "compute-cost",
-]);
+export { RESOURCE_METRICS };
 
 function promotedContext(records: Rec[]) {
   const validResults = new Set<string>();
