@@ -2268,6 +2268,159 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("| dev-p1 | dev |", md)
         self.assertNotIn("| test-p | test |", md)
 
+    def test_row_label_parts_ordered_subset_and_table_group_key(self) -> None:
+        gold = [
+            {
+                "id": "g-vs",
+                "attributes": {
+                    "source_locator": "Table 1, row 'A vs B', column 'F1'",
+                    "printed_value": "81.1",
+                    "numeric_value": "81.1",
+                },
+            },
+            {
+                "id": "g-br",
+                "attributes": {
+                    "source_locator": "Table 2, row 3 (AWS, DeepVariant), column 'Time'",
+                    "printed_value": "12.4",
+                    "numeric_value": "12.4",
+                },
+            },
+            {
+                "id": "g-br-rev",
+                "attributes": {
+                    "source_locator": "Table 2, row 4 (DeepVariant, AWS), column 'Time'",
+                    "printed_value": "99.9",
+                    "numeric_value": "99.9",
+                },
+            },
+            {
+                "id": "g-blk-slash",
+                "attributes": {
+                    "source_locator": "Table 3, block 'HuRI', row 'Node2Vec / Tuned', column 'Hits'",
+                    "printed_value": "0.412",
+                    "numeric_value": "0.412",
+                },
+            },
+            {
+                "id": "g-ambig-row",
+                "attributes": {
+                    "source_locator": "Table 3, row 'Tuned', column 'Hits'",
+                    "printed_value": "0.515",
+                    "numeric_value": "0.515",
+                },
+            },
+            {
+                "id": "g-dup-fallback",
+                "attributes": {
+                    "source_locator": "Table 4, row 'Alpha vs Beta', column 'Score'",
+                    "printed_value": "0.909",
+                    "numeric_value": "0.909",
+                },
+            },
+        ]
+        cands = [
+            {
+                "source_locator": "Table 1, row 'A | B', column 'F1'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 0, "label": "Table 1"},
+                "position": {"row": 1, "column": 2, "basis": "grid"},
+                "row_label": "A",
+                "row_label_parts": ["A", "B"],
+                "row_label_unresolved": None,
+                "column_header": ["F1"],
+                "printed_value": "81.1",
+                "numeric_value": "81.1",
+            },
+            {
+                "source_locator": "Table 2, row 'AWS | Germline | C6i | DeepVariant', column 'Time'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 1, "label": "Table 2"},
+                "position": {"row": 1, "column": 4, "basis": "grid"},
+                "row_label": "AWS",
+                "row_label_parts": ["AWS", "Germline", "C6i", "DeepVariant"],
+                "row_label_unresolved": None,
+                "column_header": ["Time"],
+                "printed_value": "12.4",
+                "numeric_value": "12.4",
+            },
+            {
+                "source_locator": "Table 2, row 'AWS | Somatic | GPU | DeepVariant', column 'Time'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 1, "label": "Table 2"},
+                "position": {"row": 2, "column": 4, "basis": "grid"},
+                "row_label": "",
+                "row_label_parts": ["GCP", "Germline", "GPU", "DeepVariant"],
+                "row_label_unresolved": None,
+                "column_header": ["Time"],
+                "printed_value": "99.9",
+                "numeric_value": "99.9",
+            },
+            {
+                "source_locator": "Table 3, row 'HuRI | Graph | Node2Vec | Tuned', column 'Hits'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 2, "label": "Table 3"},
+                "position": {"row": 1, "column": 4, "basis": "grid"},
+                "row_label": "HuRI",
+                "row_label_parts": ["HuRI", "Graph", "Node2Vec", "Tuned"],
+                "row_label_unresolved": None,
+                "column_header": ["Hits"],
+                "printed_value": "0.412",
+                "numeric_value": "0.412",
+            },
+            {
+                "source_locator": "Table 3, row 'HuRI | Graph | GS | Tuned', column 'Hits'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 2, "label": "Table 3"},
+                "position": {"row": 2, "column": 4, "basis": "grid"},
+                "row_label": "",
+                "row_label_parts": ["HuRI", "Graph", "GS", "Tuned"],
+                "row_label_unresolved": None,
+                "column_header": ["Hits"],
+                "printed_value": "0.515",
+                "numeric_value": "0.515",
+            },
+            {
+                "source_locator": "Table 4, row 'Alpha | Beta', column 'Score'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 3, "label": "Table 4"},
+                "position": {"row": 1, "column": 2, "basis": "grid"},
+                "row_label": "Alpha",
+                "row_label_parts": ["Alpha", "Beta"],
+                "row_label_unresolved": "duplicate_row_label",
+                "column_header": ["Score"],
+                "printed_value": "0.909",
+                "numeric_value": "0.909",
+            },
+        ]
+        # Second physical table with index=4 sharing identical label list ["A", "B"] must not collide with index=0.
+        same_parts_other_table = {
+            "source_locator": "Table 5, row 'A | B', column 'F1'",
+            "layer_sha256": "l" * 64,
+            "anchor": {"kind": "table", "index": 4, "label": "Table 5"},
+            "position": {"row": 1, "column": 2, "basis": "grid"},
+            "row_label": "A",
+            "row_label_parts": ["A", "B"],
+            "row_label_unresolved": None,
+            "column_header": ["F1"],
+            "printed_value": "70.0",
+            "numeric_value": "70.0",
+        }
+        res = bench_stages._pair_paper_cells(gold, [*cands, same_parts_other_table])
+        basis_by_gid = {s["id"]: basis for s, _c, _k, basis in res["matches"]}
+        self.assertEqual(basis_by_gid.get("g-vs"), "position_matched")
+        self.assertEqual(basis_by_gid.get("g-br"), "position_matched")
+        self.assertEqual(basis_by_gid.get("g-blk-slash"), "position_matched")
+        self.assertNotIn("g-br-rev", basis_by_gid)
+        self.assertNotIn("g-ambig-row", basis_by_gid)
+        # Unresolved/duplicate row label returns unknown, letting unique_value fallback succeed.
+        self.assertEqual(basis_by_gid.get("g-dup-fallback"), "unique_value")
+        self.assertEqual(res["position_matched"], 3)
+        self.assertEqual(res["unique_value_matched"], 1)
+        self.assertEqual(res["value_found_row_lost"], 2)
+        self.assertEqual(bench_stages._cand_table_group_key(cands[0])[:2], ("l" * 64, 0))
+        self.assertEqual(bench_stages._cand_table_group_key(same_parts_other_table)[:2], ("l" * 64, 4))
+
 
 if __name__ == "__main__":
     unittest.main()
