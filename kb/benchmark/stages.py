@@ -619,9 +619,12 @@ def _pair_paper_cells(
         pos = cand.get("position") or {}
         row_id = ("row", int(pos["row"])) if pos.get("row") is not None else ("cand", idx_c)
         tkey = _cand_table_group_key(cand, container_by_layer_sha)
+        # Column rules that depend on a heading being the only one of its kind count headings
+        # over every candidate table that shares the layer and label, not one physical table.
+        col_key = (tkey[0], -1, tkey[2])
         if c_cols:
-            cand_col_sigs_by_table[tkey][c_cols[0]] += 1
-            cand_col_paths_by_table[tkey].add(tuple(c_cols))
+            cand_col_sigs_by_table[col_key][c_cols[0]] += 1
+            cand_col_paths_by_table[col_key].add(tuple(c_cols))
         cand_infos.append({
             "idx": idx_c,
             "cand": cand,
@@ -636,6 +639,7 @@ def _pair_paper_cells(
             "ctx": c_ctx,
             "layer": lsha,
             "table_key": tkey,
+            "col_key": col_key,
             "val_key": _value_bucket_key(
                 (cand.get("printed_value") or ""),
                 cand.get("numeric_value"),
@@ -713,7 +717,7 @@ def _pair_paper_cells(
                 cand_metric_col_counts[(tkey, cm)] += 1
                 cand_metric_col_prefixes[(tkey, cm)].add(c_pref)
     for ci in cand_infos:
-        tkey = ci["table_key"]
+        tkey = ci["col_key"]
         for c_col in ci["cols"]:
             if (tkey, c_col) in cand_leaf_unique:
                 continue
@@ -742,6 +746,8 @@ def _pair_paper_cells(
         seen_grid_rows.add(rk)
         table_all_rows[tkey].append(ci["row_parts"])
 
+    # Candidate tables whose full row inventory (every printed row, refused rows included) is known.
+    inventoried_tkeys: set[tuple[str, int, str]] = set()
     compat_row_tables: list[tuple[set[str], set[str], list[tuple[str, ...]]]] = []
     if table_grids is not None:
         covered_sigs: set[tuple[int, frozenset[str], frozenset[str]]] = set()
@@ -754,7 +760,9 @@ def _pair_paper_cells(
                 covered_sigs.add((int(gt["index"]), frozenset(gt_tabs), frozenset(gt_sheets)))
         for tkey, rows in table_all_rows.items():
             c_tabs, c_sheets = table_tokens_by_key[tkey]
-            if (tkey[1], frozenset(c_tabs), frozenset(c_sheets)) not in covered_sigs:
+            if (tkey[1], frozenset(c_tabs), frozenset(c_sheets)) in covered_sigs:
+                inventoried_tkeys.add(tkey)
+            else:
                 compat_row_tables.append((c_tabs, c_sheets, rows))
     else:
         for tkey, rows in table_all_rows.items():
@@ -791,9 +799,9 @@ def _pair_paper_cells(
         for c_col in ci["cols"]:
             if c_col == s_col:
                 return True
-            if len(c_col) >= 2 and s_col.endswith(" " + c_col) and cand_leaf_unique.get((ci["table_key"], c_col)):
+            if len(c_col) >= 2 and s_col.endswith(" " + c_col) and cand_leaf_unique.get((ci["col_key"], c_col)):
                 return True
-        if s_col not in cand_col_sigs_by_table[ci["table_key"]]:
+        if s_col not in cand_col_sigs_by_table[ci["col_key"]]:
             s_metric, s_prefix = cand_col_metric_cache.setdefault(
                 s_col, _col_metric_and_prefix(s_col, metric_labels)
             )
@@ -803,12 +811,12 @@ def _pair_paper_cells(
                     c_target, _col_metric_and_prefix(c_target, metric_labels)
                 )
                 if c_metric == s_metric:
-                    metric_cols_n = cand_metric_col_counts.get((ci["table_key"], s_metric), 0)
+                    metric_cols_n = cand_metric_col_counts.get((ci["col_key"], s_metric), 0)
                     # Where the metric repeats under several column groups, the store column must
                     # name this column's group and no other group of the same metric.
                     named_groups = [
                         pref
-                        for pref in cand_metric_col_prefixes.get((ci["table_key"], s_metric), ())
+                        for pref in cand_metric_col_prefixes.get((ci["col_key"], s_metric), ())
                         if _prefix_names_group(pref, s_prefix)
                     ]
                     if metric_cols_n == 1 or named_groups == [c_prefix]:
@@ -848,12 +856,17 @@ def _pair_paper_cells(
                 if not row_ok and si["block"]:
                     row_ok = (c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}")
             if not row_ok and si["parts"] and ci["row_parts"]:
+                # A store label naming fewer parts than the row is unique only against every
+                # printed row of the table. Rows that produced no candidate are known only from
+                # the grid inventory, so without one a partial label is not a row match.
+                names_whole_row = ci["row_parts"] == si["parts"]
                 if (
                     _is_ordered_subset(si["parts"], ci["row_parts"])
+                    and (names_whole_row or ci["table_key"] in inventoried_tkeys)
                     and _compat_subset_match_count(si["tabs"], si["sheets"], si["parts"]) == 1
                 ):
                     row_ok = True
-                    row_partial = (ci["row_parts"] != si["parts"])
+                    row_partial = not names_whole_row
             if not row_ok and c_row and len(ci["row_parts"]) >= 2:
                 direct_match = (c_row == s_row) or (
                     bool(si["block"]) and ((c_row == f"{si['block']} {s_row}") or (c_row == f"{si['block']} | {s_row}"))
@@ -2148,7 +2161,7 @@ def _evaluate_single_paper(
         gold_results,
         cands,
         container_map,
-        table_grids=(table_grids if table_grids else None),
+        table_grids=table_grids,
     )
     matches_for_paper = pairing["matches"]
     used_cand_indices = pairing["used_cand_indices"]

@@ -1839,33 +1839,16 @@ def _cand_col_0(c: dict[str, Any]) -> int | None:
     return col
 
 
-def _repeated_leaf_keys(paths: list[list[str]] | list[tuple[str, ...]]) -> frozenset[str]:
-    """Return normalised leaf names appearing under at least two distinct non-axis parent groups."""
-    groups_by_leaf: dict[str, set[tuple[str, ...]]] = collections.defaultdict(set)
-    for levels in paths:
-        leaf = _strip_footnote_marks(levels[0].strip()) if levels and levels[0] else ""
-        if not leaf:
-            continue
-        groups = tuple(
-            _normalise_key(_strip_footnote_marks(p.strip()))
-            for p in reversed(levels[1:])
-            if p and p.strip() and not _header_has_system_axis_word(p.strip())
-        )
-        if groups:
-            groups_by_leaf[_normalise_key(leaf)].add(groups)
-    return frozenset(k for k, grp_set in groups_by_leaf.items() if len(grp_set) >= 2)
-
-
 def _column_system_and_cond(
     levels: list[str] | tuple[str, ...],
     known_systems_norm: frozenset[str] = frozenset(),
-    repeated_leaf_keys: frozenset[str] = frozenset(),
-) -> tuple[str, str]:
+) -> tuple[str | None, str]:
     """Resolve (system_label, header_condition) for a column header path.
 
-    Keeps condition group headers out of the system name whenever the leaf names a known
-    system or repeats across distinct non-system parent groups in the same table (unless
-    the joined label or parent group itself names a known system variant).
+    A group header over a leaf is part of the system name only when the joined label, or the
+    group itself, names a known system. Over a known leaf it is a condition. When neither the
+    leaf, the group nor the joined label is known, the header does not say which of the two it
+    is, and the label is None so the caller refuses the column.
     """
     leaf = _strip_footnote_marks(levels[0].strip()) if levels and levels[0] else ""
     if not leaf:
@@ -1878,18 +1861,13 @@ def _column_system_and_cond(
     if not groups:
         return leaf, ""
     joined = " ".join([*groups, leaf])
-    leaf_key = _normalise_key(leaf)
-    leaf_known = leaf_key in known_systems_norm
-    joined_known = _normalise_key(joined) in known_systems_norm
-    group_known = any(_normalise_key(g) in known_systems_norm for g in groups)
-    if joined_known or (not leaf_known and (group_known or leaf_key not in repeated_leaf_keys)):
+    if _normalise_key(joined) in known_systems_norm:
         return joined, ""
-    return leaf, " / ".join(groups)
-
-
-def _column_system_label(levels: list[str] | tuple[str, ...]) -> str:
-    """Return the system name for a column header path, joining non-axis groups before the leaf."""
-    return _column_system_and_cond(levels)[0]
+    if _normalise_key(leaf) in known_systems_norm:
+        return leaf, " / ".join(groups)
+    if any(_normalise_key(g) in known_systems_norm for g in groups):
+        return joined, ""
+    return None, ""
 
 
 def _caption_metric_header_problem(
@@ -2079,7 +2057,7 @@ def _table_stub_info(
             if (
                 banner_txt
                 and len(banner_txt) <= 60
-                and len(banner_txt.split()) <= 6
+                and len(banner_txt.split()) <= 4
                 and not banner_txt.endswith(".")
                 and banner_txt[0] not in "*\u2020\u2021\u00a7\u00b6#"
                 and not _is_non_result_row(banner_txt)
@@ -2638,8 +2616,7 @@ def _classify_table_shape(
             candidate_data_paths = [
                 p for p in data_col_paths if not (p and p[0].strip() and _is_non_result_col(p[0]))
             ]
-            rep_leaf_keys = _repeated_leaf_keys(candidate_data_paths)
-            col_sys_labels = [_column_system_and_cond(p, known_systems_norm, rep_leaf_keys)[0] for p in candidate_data_paths]
+            col_sys_labels = [_column_system_and_cond(p, known_systems_norm)[0] for p in candidate_data_paths]
             non_blank_sys_labels = [lbl for lbl in col_sys_labels if lbl and not _is_non_result_row(lbl)]
             col_sys_hits = _labels_that_are_systems(non_blank_sys_labels, known_systems_norm, prenormalised=True)
             header_bad_reason = _caption_metric_header_problem(
@@ -2701,7 +2678,6 @@ def _classify_table_shape(
                     "sys_stub_pos": None,
                     "row_stubs": filled_stubs,
                     "row_sections": stub_info.get("row_sections") or {},
-                    "repeated_leaf_keys": rep_leaf_keys,
                     "matched_caption_systems": [],
                 }
 
@@ -3224,11 +3200,10 @@ def promote(
                         paper_system_labels.append(lbl)
             elif shape1 == "systems_in_columns":
                 cap_met1 = s_info.get("caption_metric")
-                rep1 = s_info.get("repeated_leaf_keys") or frozenset()
                 for r in rows:
                     levels = kb_extract.heading_levels(r.get("column_header") or [])
                     lbl = (
-                        _column_system_and_cond(levels, known_store_systems, rep1)[0]
+                        _column_system_and_cond(levels, known_store_systems)[0]
                         if cap_met1 is not None
                         else (_strip_footnote_marks(levels[0].strip()) if levels else "")
                     )
@@ -3378,7 +3353,6 @@ def promote(
             sys_stub_pos = shape_info.get("sys_stub_pos")
             row_stubs = shape_info.get("row_stubs") or {}
             row_sections = shape_info.get("row_sections") or {}
-            repeated_leaf_keys = shape_info.get("repeated_leaf_keys") or frozenset()
 
             if shape == "refused":
                 totals["tables_refused"] += 1
@@ -3604,9 +3578,10 @@ def promote(
 
                 elif shape == "systems_in_columns":
                     if caption_metric is not None:
-                        sys_lbl, hdr_cond = _column_system_and_cond(
-                            levels, all_known_systems_norm, repeated_leaf_keys
-                        )
+                        sys_lbl, hdr_cond = _column_system_and_cond(levels, all_known_systems_norm)
+                        if sys_lbl is None:
+                            exclude("column_system_unresolved")
+                            continue
                         if not sys_lbl:
                             exclude("missing_system_label")
                             continue

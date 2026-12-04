@@ -387,6 +387,7 @@ class IngestIssueTests(unittest.TestCase):
                         "row": int(c["position"]["row"]),
                         "value": c["printed_value"],
                         "row_label_parts": c.get("row_label_parts") or [],
+                        "row_label_unresolved": c.get("row_label_unresolved"),
                     }
                     for c in out["candidates"]
                 ]
@@ -421,13 +422,16 @@ class IngestIssueTests(unittest.TestCase):
                 )
                 return FakeProc()
 
+            orig_tsx_bin = kb_ingest.tsx_bin
             kb_ingest.subprocess.run = fake_run  # type: ignore[assignment]
+            kb_ingest.tsx_bin = lambda: Path("tsx")  # type: ignore[assignment]
             try:
                 cands, tables_n, refusals = kb_ingest.ts_extract_source(
                     "src-ts-mis", root, "2026-12-04", obj_sha="a" * 64, copy_kind="html"
                 )
             finally:
                 kb_ingest.subprocess.run = orig_run
+                kb_ingest.tsx_bin = orig_tsx_bin
             self.assertEqual(cands, [])
             self.assertEqual(tables_n, 1)
             self.assertEqual(

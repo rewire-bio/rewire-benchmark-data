@@ -2167,6 +2167,8 @@ def _extract_stub_row_parts(
         origin_by_row.setdefault(int(c["row"]), []).append(c)
 
     carry = [""] * len(stub_cols)
+    # True for a label column whose group label may have been printed in a refused row.
+    carry_refused = [False] * len(stub_cols)
     row_norm_keys: dict[int, tuple[str, ...]] = {}
     for r in range(body_start, nrows):
         orig = origin_by_row.get(r, [])
@@ -2175,17 +2177,24 @@ def _extract_stub_row_parts(
         banner = len(orig) == 1 and (max_cs >= ncols or not any(read_cell_value(c["text"]) is not None for c in orig))
         if all_header or banner:
             carry = [""] * len(stub_cols)
+            carry_refused = [False] * len(stub_cols)
             continue
         if r in misaligned:
-            carry = [""] * len(stub_cols)
             if include_all_grid_rows:
+                # A refused row still occupies a place in the table. List it as printed and as it
+                # would read with the labels above filled down, so a count of rows that could
+                # carry a given label never misses it.
                 raw_parts = tuple(
                     (cell_map.get((r, sc)) or {}).get("text", "").strip()
                     for sc in stub_cols
                 )
-                clean_raw = tuple(p for p in raw_parts if p)
-                if clean_raw:
-                    all_rows_tuples.append(clean_raw)
+                filled_parts = tuple(p or carry[i] for i, p in enumerate(raw_parts))
+                for variant in dict.fromkeys((raw_parts, filled_parts)):
+                    clean = tuple(p for p in variant if p)
+                    if clean:
+                        all_rows_tuples.append(clean)
+            carry = [""] * len(stub_cols)
+            carry_refused = [True] * len(stub_cols)
             continue
         if len(stub_cols) == 1:
             c0 = cell_map.get((r, stub_cols[0]))
@@ -2199,8 +2208,12 @@ def _extract_stub_row_parts(
             raw_txt = c_sc["text"].strip() if c_sc and c_sc.get("text") else ""
             if raw_txt:
                 carry[idx_sc] = raw_txt
+                carry_refused[idx_sc] = False
                 for j in range(idx_sc + 1, len(stub_cols)):
                     carry[j] = ""
+                    carry_refused[j] = False
+            elif carry_refused[idx_sc]:
+                row_unresolved_by_row[r] = "group_label_row_refused"
             parts.append(carry[idx_sc])
         row_parts_by_row[r] = parts
         row_norm_keys[r] = tuple(re.sub(r"\s+", " ", p).strip().lower() for p in parts)
@@ -2216,7 +2229,7 @@ def _extract_stub_row_parts(
                 norm_counts[nk] = norm_counts.get(nk, 0) + 1
         for r, nk in row_norm_keys.items():
             if any(nk) and norm_counts.get(nk, 0) >= 2:
-                row_unresolved_by_row[r] = "duplicate_row_label"
+                row_unresolved_by_row.setdefault(r, "duplicate_row_label")
     return row_parts_by_row, row_unresolved_by_row, all_rows_tuples
 
 

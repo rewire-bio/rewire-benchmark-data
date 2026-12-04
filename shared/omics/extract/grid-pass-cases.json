@@ -6,11 +6,11 @@
       { "row": 3, "reason": "cell_count_mismatch" }
     ],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["Model A", "Train"] },
-      { "row": 2, "value": "0.82", "row_label_parts": ["Model A", "Test"] },
-      { "row": 4, "value": "0.79", "row_label_parts": ["", "Holdout"] },
-      { "row": 6, "value": "0.75", "row_label_parts": ["", "AfterBanner"] },
-      { "row": 7, "value": "0.88", "row_label_parts": ["Model B", ""] }
+      { "row": 1, "value": "0.81", "row_label_parts": ["Model A", "Train"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.82", "row_label_parts": ["Model A", "Test"], "row_label_unresolved": null },
+      { "row": 4, "value": "0.79", "row_label_parts": ["", "Holdout"], "row_label_unresolved": "group_label_row_refused" },
+      { "row": 6, "value": "0.75", "row_label_parts": ["", "AfterBanner"], "row_label_unresolved": null },
+      { "row": 7, "value": "0.88", "row_label_parts": ["Model B", ""], "row_label_unresolved": null }
     ]
   },
   {
@@ -20,14 +20,14 @@
       { "row": 5, "reason": "cell_count_mismatch" }
     ],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"] },
-      { "row": 1, "value": "0.82", "row_label_parts": ["M1"] },
-      { "row": 2, "value": "0.79", "row_label_parts": ["M2"] },
-      { "row": 2, "value": "0.80", "row_label_parts": ["M2"] },
-      { "row": 3, "value": "0.83", "row_label_parts": ["M3"] },
-      { "row": 3, "value": "0.84", "row_label_parts": ["M3"] },
-      { "row": 4, "value": "0.85", "row_label_parts": ["M4"] },
-      { "row": 4, "value": "0.86", "row_label_parts": ["M4"] }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
+      { "row": 1, "value": "0.82", "row_label_parts": ["M1"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.79", "row_label_parts": ["M2"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.80", "row_label_parts": ["M2"], "row_label_unresolved": null },
+      { "row": 3, "value": "0.83", "row_label_parts": ["M3"], "row_label_unresolved": null },
+      { "row": 3, "value": "0.84", "row_label_parts": ["M3"], "row_label_unresolved": null },
+      { "row": 4, "value": "0.85", "row_label_parts": ["M4"], "row_label_unresolved": null },
+      { "row": 4, "value": "0.86", "row_label_parts": ["M4"], "row_label_unresolved": null }
     ]
   },
   {
@@ -35,13 +35,13 @@
     "html": "<html><body><table><thead><tr><th>Model</th><th>AUROC</th><th>F1</th><th>Extra</th></tr></thead><tbody><tr><td>M1</td><td>0.81</td><td>0.72</td><td></td></tr><tr><td>M2</td><td>0.84</td><td>0.75</td><td></td></tr><tr><td>M3</td><td>0.86</td><td>0.78</td><td></td></tr><tr><td>M4</td><td></td><td></td><td>4.2</td></tr></tbody></table></body></html>",
     "expected_misaligned": [],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"] },
-      { "row": 1, "value": "0.72", "row_label_parts": ["M1"] },
-      { "row": 2, "value": "0.84", "row_label_parts": ["M2"] },
-      { "row": 2, "value": "0.75", "row_label_parts": ["M2"] },
-      { "row": 3, "value": "0.86", "row_label_parts": ["M3"] },
-      { "row": 3, "value": "0.78", "row_label_parts": ["M3"] },
-      { "row": 4, "value": "4.2", "row_label_parts": ["M4"] }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
+      { "row": 1, "value": "0.72", "row_label_parts": ["M1"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.75", "row_label_parts": ["M2"], "row_label_unresolved": null },
+      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null },
+      { "row": 3, "value": "0.78", "row_label_parts": ["M3"], "row_label_unresolved": null },
+      { "row": 4, "value": "4.2", "row_label_parts": ["M4"], "row_label_unresolved": null }
     ]
   },
   {
@@ -51,12 +51,12 @@
       { "row": 4, "reason": "value_position_shifted_right" }
     ],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"] },
-      { "row": 1, "value": "0.72", "row_label_parts": ["M1"] },
-      { "row": 2, "value": "0.84", "row_label_parts": ["M2"] },
-      { "row": 2, "value": "0.75", "row_label_parts": ["M2"] },
-      { "row": 3, "value": "0.86", "row_label_parts": ["M3"] },
-      { "row": 3, "value": "0.78", "row_label_parts": ["M3"] }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
+      { "row": 1, "value": "0.72", "row_label_parts": ["M1"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.75", "row_label_parts": ["M2"], "row_label_unresolved": null },
+      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null },
+      { "row": 3, "value": "0.78", "row_label_parts": ["M3"], "row_label_unresolved": null }
     ]
   },
   {
@@ -64,10 +64,10 @@
     "html": "<html><body><table><thead><tr><th>Model</th><th>Condition</th><th>AUROC</th></tr></thead><tbody><tr><td>M1</td><td>Zero-shot</td><td>0.81</td></tr><tr><td>M2</td><td>Fine-tuned</td><td>0.84</td></tr><tr><td>M3</td><td>Linear</td><td>0.86</td></tr><tr><td>M4</td><td>5</td><td>timeout</td></tr></tbody></table></body></html>",
     "expected_misaligned": [],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1"] },
-      { "row": 2, "value": "0.84", "row_label_parts": ["M2"] },
-      { "row": 3, "value": "0.86", "row_label_parts": ["M3"] },
-      { "row": 4, "value": "5", "row_label_parts": ["M4"] }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.84", "row_label_parts": ["M2"], "row_label_unresolved": null },
+      { "row": 3, "value": "0.86", "row_label_parts": ["M3"], "row_label_unresolved": null },
+      { "row": 4, "value": "5", "row_label_parts": ["M4"], "row_label_unresolved": null }
     ]
   },
   {
@@ -75,8 +75,29 @@
     "html": "<html><body><table><thead><tr><th>Model</th><th>Split</th><th>AUROC</th></tr></thead><tbody><tr><td>M1</td><td>Train</td><td>0.81</td></tr><tr><td></td><td>Test</td><td>0.78</td></tr></tbody></table></body></html>",
     "expected_misaligned": [],
     "expected_cells": [
-      { "row": 1, "value": "0.81", "row_label_parts": ["M1", "Train"] },
-      { "row": 2, "value": "0.78", "row_label_parts": ["M1", "Test"] }
+      { "row": 1, "value": "0.81", "row_label_parts": ["M1", "Train"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.78", "row_label_parts": ["M1", "Test"], "row_label_unresolved": null }
+    ]
+  },
+  {
+    "name": "blank_labels_below_refused_group_opener_unresolved",
+    "html": "<html><body><table><thead><tr><th>Model</th><th>Variant</th><th>Acc</th><th>F1</th></tr></thead><tbody><tr><td>DNABERT</td><td>base</td><td>0.93</td><td>0.85</td></tr><tr><td></td><td>large</td><td>0.94</td><td>0.86</td></tr><tr><td>NT</td><td>0.92</td><td>0.81</td><td></td></tr><tr><td></td><td>human-ref</td><td>0.91</td><td>0.82</td></tr><tr><td></td><td>multi-species</td><td>0.90</td><td>0.80</td></tr><tr><td>ESM</td><td>small</td><td>0.70</td><td>0.71</td></tr><tr><td></td><td>big</td><td>0.72</td><td>0.73</td></tr></tbody></table></body></html>",
+    "expected_misaligned": [
+      { "row": 3, "reason": "value_position_shifted_left" }
+    ],
+    "expected_cells": [
+      { "row": 1, "value": "0.93", "row_label_parts": ["DNABERT", "base"], "row_label_unresolved": null },
+      { "row": 1, "value": "0.85", "row_label_parts": ["DNABERT", "base"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.94", "row_label_parts": ["DNABERT", "large"], "row_label_unresolved": null },
+      { "row": 2, "value": "0.86", "row_label_parts": ["DNABERT", "large"], "row_label_unresolved": null },
+      { "row": 4, "value": "0.91", "row_label_parts": ["", "human-ref"], "row_label_unresolved": "group_label_row_refused" },
+      { "row": 4, "value": "0.82", "row_label_parts": ["", "human-ref"], "row_label_unresolved": "group_label_row_refused" },
+      { "row": 5, "value": "0.90", "row_label_parts": ["", "multi-species"], "row_label_unresolved": "group_label_row_refused" },
+      { "row": 5, "value": "0.80", "row_label_parts": ["", "multi-species"], "row_label_unresolved": "group_label_row_refused" },
+      { "row": 6, "value": "0.70", "row_label_parts": ["ESM", "small"], "row_label_unresolved": null },
+      { "row": 6, "value": "0.71", "row_label_parts": ["ESM", "small"], "row_label_unresolved": null },
+      { "row": 7, "value": "0.72", "row_label_parts": ["ESM", "big"], "row_label_unresolved": null },
+      { "row": 7, "value": "0.73", "row_label_parts": ["ESM", "big"], "row_label_unresolved": null }
     ]
   }
 ]
