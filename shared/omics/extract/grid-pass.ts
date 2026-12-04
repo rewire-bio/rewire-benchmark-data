@@ -25,7 +25,7 @@ import type { LayerIndex } from "../spans/offsets";
 import type { Candidate, Tally } from "./candidate";
 import { buildCandidate } from "./build";
 import { decideCell, headingLevels, orientationOf, type Decider } from "./decide";
-import { namesResourceMetric, tableMetricContext } from "./labels";
+import { isNonResultCol, namesResourceMetric, resolveMetricHeading, tableMetricContext } from "./labels";
 import { spanOfPoints } from "./points";
 
 /** One layer's worth of counts, which is a row of the tally. */
@@ -207,6 +207,57 @@ function misalignedBodyRows(
   return misaligned;
 }
 
+function tableStubColumns(
+  table: GridTable,
+  headerRows: number,
+  rawHeaders: string[][],
+  decider: Decider,
+  colCandCounts: Map<number, number>,
+  cellMap: Map<string, GridTable["cells"][number]>,
+): number[] {
+  const ncols = table.columns;
+  if (ncols <= 0) return [];
+  const nrows = table.rows;
+  const headersLevels = rawHeaders.map((path) => headingLevels(path));
+  const colContext = tableMetricContext(
+    decider.metrics,
+    headersLevels.slice(0, ncols).map((lvls) => lvls[0] ?? ""),
+  );
+  const stubCols: number[] = [0];
+  for (let col = 1; col < ncols; col += 1) {
+    const lvls = col < headersLevels.length ? headersLevels[col] : [];
+    const leaf = lvls[0] ?? "";
+    if (
+      (leaf !== "" && resolveMetricHeading(decider.metrics, leaf, colContext).decided !== null) ||
+      (leaf !== "" && isNonResultCol(leaf))
+    ) {
+      break;
+    }
+    const colCandRows = colCandCounts.get(col) ?? 0;
+    const inCandCols = colCandRows > 0;
+    if (inCandCols && leaf !== "") break;
+    let bodyNonEmpty = 0;
+    let bodyTextNonNum = 0;
+    for (let r = headerRows; r < nrows; r += 1) {
+      const val = (cellMap.get(`${r}\u0000${col}`)?.text ?? "").trim();
+      if (val !== "") {
+        bodyNonEmpty += 1;
+        if (readCellValue(val) === null) bodyTextNonNum += 1;
+      }
+    }
+    if (inCandCols) {
+      if (leaf === "" && bodyTextNonNum > colCandRows && bodyTextNonNum >= 2) {
+        stubCols.push(col);
+        continue;
+      }
+      break;
+    }
+    if (bodyNonEmpty > 0 || leaf !== "") stubCols.push(col);
+    else break;
+  }
+  return stubCols;
+}
+
 /** Candidates from one grid layer, in table then row then column order. */
 export function gridCandidates(args: {
   decider: Decider;
@@ -236,6 +287,58 @@ export function gridCandidates(args: {
     const misaligned = misalignedBodyRows(table, headerRows, cellMap);
     for (const row of [...misaligned.keys()].sort((a, b) => a - b)) {
       misaligned_rows.push({ table_index: table.index, row, reason: misaligned.get(row)! });
+    }
+
+    const colCandCounts = new Map<number, number>();
+    for (const c of table.cells) {
+      if (c.header || c.row < headerRows || misaligned.has(c.row)) continue;
+      if (c.column === labelColumn) continue;
+      if (c.start === null || c.end === null) continue;
+      if (readCellValue(c.text) === null) continue;
+      colCandCounts.set(c.column, (colCandCounts.get(c.column) ?? 0) + 1);
+    }
+
+    const stubCols = tableStubColumns(table, headerRows, headers, decider, colCandCounts, cellMap);
+    const rowPartsByRow = new Map<number, string[]>();
+    const rowUnresolvedByRow = new Map<number, string>();
+    if (labelColumn >= 0 && stubCols.length >= 2) {
+      const ncols = table.columns;
+      const originByRow = new Map<number, GridTable["cells"]>();
+      for (const c of table.cells) {
+        const held = originByRow.get(c.row);
+        if (held) held.push(c);
+        else originByRow.set(c.row, [c]);
+      }
+      const carry = new Array<string>(stubCols.length).fill("");
+      const rowNormKeys = new Map<number, { hasAny: boolean; key: string }>();
+      for (let r = headerRows; r < table.rows; r += 1) {
+        if (misaligned.has(r)) continue;
+        const orig = originByRow.get(r) ?? [];
+        const allHeader = orig.length > 0 && orig.every((c) => c.header);
+        const maxCs = orig.reduce((mx, c) => Math.max(mx, c.column_span ?? 1), 0);
+        const banner = orig.length === 1 && (maxCs >= ncols || !orig.some((c) => readCellValue(c.text) !== null));
+        if (allHeader || banner) continue;
+        const parts: string[] = [];
+        for (let idxSc = 0; idxSc < stubCols.length; idxSc += 1) {
+          const cSc = cellMap.get(`${r}\u0000${stubCols[idxSc]}`);
+          const rawTxt = cSc?.text ? cSc.text.trim() : "";
+          if (rawTxt !== "") carry[idxSc] = rawTxt;
+          parts.push(carry[idxSc]);
+        }
+        rowPartsByRow.set(r, parts);
+        const normParts = parts.map((p) => p.replace(/\s+/g, " ").trim().toLowerCase());
+        const hasAny = normParts.some((p) => p !== "");
+        rowNormKeys.set(r, { hasAny, key: normParts.join("\u0000") });
+      }
+      const normCounts = new Map<string, number>();
+      for (const entry of rowNormKeys.values()) {
+        if (entry.hasAny) normCounts.set(entry.key, (normCounts.get(entry.key) ?? 0) + 1);
+      }
+      for (const [r, entry] of rowNormKeys.entries()) {
+        if (entry.hasAny && (normCounts.get(entry.key) ?? 0) >= 2) {
+          rowUnresolvedByRow.set(r, "duplicate_row_label");
+        }
+      }
     }
 
     const rowLabels: string[] = [];
@@ -313,6 +416,8 @@ export function gridCandidates(args: {
           anchor: { kind: "table", index: table.index, label: tableLabel, caption },
           position: { row: cell.row, column: cell.column, basis: "grid" },
           row_label: rowLabel,
+          row_label_parts: stubCols.length >= 2 ? (rowPartsByRow.get(cell.row) ?? []) : rowLabel.trim() !== "" ? [rowLabel] : [],
+          row_label_unresolved: stubCols.length >= 2 ? (rowUnresolvedByRow.get(cell.row) ?? null) : null,
           column_header: path,
           header_source: headerSource,
           header_rule: rule,

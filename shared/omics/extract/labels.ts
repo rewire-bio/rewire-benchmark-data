@@ -208,6 +208,27 @@ function hasScibContext(contextMetrics?: ReadonlySet<string>): boolean {
   return false;
 }
 
+interface StubRulesData {
+  non_result_col_exact: string[];
+  non_result_col_patterns: string[];
+}
+
+const STUB_RULES: StubRulesData = JSON.parse(
+  fs.readFileSync(new URL("./stub-rules.json", import.meta.url), "utf8"),
+);
+
+const NON_RESULT_COL_EXACT = new Set(STUB_RULES.non_result_col_exact);
+const NON_RESULT_COL_PATTERNS = STUB_RULES.non_result_col_patterns.map((pat) => new RegExp(pat));
+
+/** Return true if a column heading names a count or hyperparameter column rather than a result metric. */
+export function isNonResultCol(label: string): boolean {
+  const cleaned = label.replace(/[*\u2020\u2021\u00a7\u00b6]+/g, "");
+  const norm = cleaned.replace(/\s+/g, " ").trim().toLowerCase();
+  if (norm === "") return false;
+  if (NON_RESULT_COL_EXACT.has(norm)) return true;
+  return NON_RESULT_COL_PATTERNS.some((pat) => pat.test(norm));
+}
+
 /** Collect unambiguous metric concepts present across a table's axis labels. */
 export function tableMetricContext(index: LabelIndex, labels: readonly string[]): Set<string> {
   const found = new Set<string>();

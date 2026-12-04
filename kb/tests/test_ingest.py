@@ -203,6 +203,88 @@ class IngestTests(unittest.TestCase):
             self.assertEqual(out["misaligned_rows"], [])
             self.assertTrue(any(c["printed_value"] == "0.855" for c in out["candidates"]))
 
+    def test_row_label_parts_fill_down_duplicates_and_single_stub_noop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            _init_store(root)
+            xml = """<?xml version="1.0" encoding="utf-8"?>
+<article><body><sec><title>Results</title>
+<table-wrap id="t1"><label>Table 1</label><caption><p>Group label printed once with fill-down and duplicates.</p></caption>
+<table>
+  <thead><tr><th>Dataset</th><th>Backbone</th><th>Model</th><th>AUROC</th><th>AUPRC</th></tr></thead>
+  <tbody>
+    <tr><td>HuRI</td><td>GCN</td><td>MLP</td><td>0.710</td><td>0.650</td></tr>
+    <tr><td></td><td></td><td>RF</td><td>0.740</td><td>0.680</td></tr>
+    <tr><td>OGBl</td><td></td><td>MLP</td><td>0.810</td><td>0.790</td></tr>
+    <tr><td>HuRI</td><td></td><td>RF</td><td>0.755</td><td>0.695</td></tr>
+    <tr><td>Average</td><td></td><td></td><td>0.754</td><td>0.704</td></tr>
+  </tbody>
+</table></table-wrap>
+<table-wrap id="t2"><label>Table 2</label><caption><p>Repeated category in second column keeps first column as row_label.</p></caption>
+<table>
+  <thead><tr><th>Model</th><th>Category</th><th>AUROC</th><th>AUPRC</th></tr></thead>
+  <tbody>
+    <tr><td>Alpha</td><td>Linear</td><td>0.812</td><td>0.750</td></tr>
+    <tr><td>Beta</td><td>Linear</td><td>0.834</td><td>0.770</td></tr>
+  </tbody>
+</table></table-wrap>
+<table-wrap id="t3"><label>Table 3</label><caption><p>Single label column stays a no-op.</p></caption>
+<table>
+  <thead><tr><th>Model</th><th>AUROC</th><th>AUPRC</th></tr></thead>
+  <tbody>
+    <tr><td>Gamma</td><td>0.901</td><td>0.880</td></tr>
+    <tr><td>Gamma</td><td>0.902</td><td>0.881</td></tr>
+    <tr><td></td><td>0.903</td><td>0.882</td></tr>
+  </tbody>
+</table></table-wrap>
+</sec></body></article>"""
+            out = kb_ingest.kb_extract.extract_markup_candidates(
+                raw_bytes=xml.encode("utf-8"),
+                copy_kind="jats_xml",
+                source_id="source-test",
+                obj_sha="c" * 64,
+                root=root,
+            )
+            cands = out["candidates"]
+            by_val = {c["printed_value"]: c for c in cands}
+
+            # Table 1: group label carries down per column independently; locator joins non-empty parts.
+            self.assertEqual(by_val["0.710"]["row_label"], "HuRI")
+            self.assertEqual(by_val["0.710"]["row_label_parts"], ["HuRI", "GCN", "MLP"])
+            self.assertEqual(by_val["0.710"]["row_label_unresolved"], None)
+            self.assertIn("row 'HuRI | GCN | MLP'", by_val["0.710"]["source_locator"])
+
+            self.assertEqual(by_val["0.740"]["row_label"], "")
+            self.assertEqual(by_val["0.740"]["row_label_parts"], ["HuRI", "GCN", "RF"])
+            # Row 4 carried down to [HuRI, GCN, RF] as well -> both rows flagged duplicate_row_label, not deleted.
+            self.assertEqual(by_val["0.740"]["row_label_unresolved"], "duplicate_row_label")
+            self.assertEqual(by_val["0.755"]["row_label_parts"], ["HuRI", "GCN", "RF"])
+            self.assertEqual(by_val["0.755"]["row_label_unresolved"], "duplicate_row_label")
+
+            # Changing col 0 to OGBl keeps carried GCN in col 1.
+            self.assertEqual(by_val["0.810"]["row_label_parts"], ["OGBl", "GCN", "MLP"])
+            self.assertIsNone(by_val["0.810"]["row_label_unresolved"])
+
+            # No summary-word exception: Average carries down previous inner columns.
+            self.assertEqual(by_val["0.754"]["row_label_parts"], ["Average", "GCN", "RF"])
+
+            # Table 2: repeated category in col 2 keeps first column as row_label.
+            self.assertEqual(by_val["0.812"]["row_label"], "Alpha")
+            self.assertEqual(by_val["0.812"]["row_label_parts"], ["Alpha", "Linear"])
+            self.assertIsNone(by_val["0.812"]["row_label_unresolved"])
+            self.assertEqual(by_val["0.834"]["row_label"], "Beta")
+            self.assertEqual(by_val["0.834"]["row_label_parts"], ["Beta", "Linear"])
+
+            # Table 3: single-label-column table does not fill down blank rows or flag duplicate labels.
+            self.assertEqual(by_val["0.901"]["row_label_parts"], ["Gamma"])
+            self.assertIsNone(by_val["0.901"]["row_label_unresolved"])
+            self.assertEqual(by_val["0.902"]["row_label_parts"], ["Gamma"])
+            self.assertIsNone(by_val["0.902"]["row_label_unresolved"])
+            self.assertEqual(by_val["0.903"]["row_label"], "")
+            self.assertEqual(by_val["0.903"]["row_label_parts"], [])
+            self.assertIsNone(by_val["0.903"]["row_label_unresolved"])
+            self.assertNotIn("row '", by_val["0.903"]["source_locator"])
+
 
 class IngestIssueTests(unittest.TestCase):
     def test_extracts_attachment_doi_url_and_pmcid(self) -> None:
