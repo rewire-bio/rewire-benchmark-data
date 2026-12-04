@@ -2151,11 +2151,11 @@ def _extract_stub_row_parts(
     misaligned: Mapping[int, str],
     *,
     include_all_grid_rows: bool = False,
-) -> tuple[dict[int, list[str]], dict[int, str | None], list[tuple[str, ...]]]:
+) -> tuple[dict[int, list[str]], dict[int, str | None], list[tuple[int, tuple[str, ...]]]]:
     """Compute per-row stub label parts with right-column/banner/misaligned carry resets."""
     row_parts_by_row: dict[int, list[str]] = {}
     row_unresolved_by_row: dict[int, str | None] = {}
-    all_rows_tuples: list[tuple[str, ...]] = []
+    all_rows_tuples: list[tuple[int, tuple[str, ...]]] = []
     ncols = int(table["columns"])
     nrows = int(table["rows"])
     body_start = int(table.get("body_start", h_rows))
@@ -2192,7 +2192,7 @@ def _extract_stub_row_parts(
                 for variant in dict.fromkeys((raw_parts, filled_parts)):
                     clean = tuple(p for p in variant if p)
                     if clean:
-                        all_rows_tuples.append(clean)
+                        all_rows_tuples.append((r, clean))
             carry = [""] * len(stub_cols)
             carry_refused = [True] * len(stub_cols)
             continue
@@ -2200,7 +2200,7 @@ def _extract_stub_row_parts(
             c0 = cell_map.get((r, stub_cols[0]))
             raw0 = c0["text"].strip() if c0 and c0.get("text") else ""
             if include_all_grid_rows and raw0:
-                all_rows_tuples.append((raw0,))
+                all_rows_tuples.append((r, (raw0,)))
             continue
         parts: list[str] = []
         for idx_sc, sc in enumerate(stub_cols):
@@ -2220,7 +2220,7 @@ def _extract_stub_row_parts(
         if include_all_grid_rows:
             clean_parts = tuple(p for p in parts if p)
             if clean_parts:
-                all_rows_tuples.append(clean_parts)
+                all_rows_tuples.append((r, clean_parts))
 
     if len(stub_cols) >= 2:
         norm_counts: dict[tuple[str, ...], int] = {}
@@ -2233,11 +2233,11 @@ def _extract_stub_row_parts(
     return row_parts_by_row, row_unresolved_by_row, all_rows_tuples
 
 
-def grid_row_label_tuples(
+def grid_row_label_tuples_by_row(
     table: dict[str, Any],
     metric_labels: dict[str, list[str]] | None = None,
-) -> list[tuple[str, ...]]:
-    """Return ordered stub-label tuples for every non-header, non-banner row in a parsed grid table."""
+) -> list[tuple[int, tuple[str, ...]]]:
+    """Return (grid row, ordered stub-label tuple) for every non-header, non-banner row of a parsed grid table."""
     ml = metric_labels if metric_labels is not None else load_scheme_labels("metric", REPO_ROOT)
     h_rows, headers, _, _ = _headers_of(table)
     cell_map = _grid_cell_map(table)
@@ -2247,6 +2247,14 @@ def grid_row_label_tuples(
         table, h_rows, stub_cols, cell_map, misaligned, include_all_grid_rows=True
     )
     return all_rows
+
+
+def grid_row_label_tuples(
+    table: dict[str, Any],
+    metric_labels: dict[str, list[str]] | None = None,
+) -> list[tuple[str, ...]]:
+    """Return ordered stub-label tuples for every non-header, non-banner row in a parsed grid table."""
+    return [parts for _, parts in grid_row_label_tuples_by_row(table, metric_labels)]
 
 
 def sheet_row_label_tuples(

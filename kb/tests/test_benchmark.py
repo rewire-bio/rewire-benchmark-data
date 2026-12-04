@@ -2537,6 +2537,97 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertEqual(res["matches"], [])
         self.assertEqual(res["same_row_value_col_differs"], 1)
 
+    def test_pairing_store_section_is_a_required_part_of_the_row(self) -> None:
+        def gold(gid: str, where: str, value: str) -> dict:
+            return {
+                "id": gid,
+                "attributes": {
+                    "source_locator": f"Additional file 2 Table S2, {where}row 'T1 vs N1', column 'ToolA'",
+                    "printed_value": value,
+                    "numeric_value": value,
+                },
+            }
+
+        def cand(row: int, value: str, unresolved: str | None = "duplicate_row_label") -> dict:
+            return {
+                "source_id": "src-a",
+                "source_locator": "Table S2, row 'T1 | N1', column 'ToolA'",
+                "layer_sha256": "l" * 64,
+                "anchor": {"kind": "table", "index": 0, "label": "Table S2"},
+                "position": {"row": row, "column": 2, "basis": "grid"},
+                "row_label": "T1",
+                "row_label_parts": ["T1", "N1"],
+                "row_label_unresolved": unresolved,
+                "column_header": ["ToolA"],
+                "printed_value": value,
+                "numeric_value": value,
+            }
+
+        def grid(row_sections: dict[str, str]) -> list[dict]:
+            rows = [[*([row_sections[r]] if r in row_sections else []), "T1", "N1"] for r in ("2", "4")]
+            return [{
+                "source_id": "src-a", "kind": "table", "index": 0, "tabs": ["2", "s2"], "sheets": [],
+                "rows": rows, "row_sections": row_sections, "complete": False,
+            }]
+
+        snv, indel = cand(2, "91.5"), cand(4, "70.5")
+        sectioned = grid({"2": "SNVs", "4": "INDELs"})
+        pair = bench_stages._pair_paper_cells
+
+        # Each store result pairs with the row under the section it names, by position.
+        res = pair([gold("g-snv", "SNVs section, ", "91.5"), gold("g-indel", "INDELs section, ", "70.5")], [snv, indel], table_grids=sectioned)
+        self.assertEqual(
+            sorted((s["id"], c["position"]["row"], basis) for s, c, _k, basis in res["matches"]),
+            [("g-indel", 4, "position_matched"), ("g-snv", 2, "position_matched")],
+        )
+        self.assertEqual(res["position_matched_partial_label"], 0)
+        # The quoted locator form names a section the same way.
+        res = pair([gold("g-q", "section 'INDELs', ", "70.5")], [snv, indel], table_grids=sectioned)
+        self.assertEqual([(s["id"], c["position"]["row"]) for s, c, _k, _b in res["matches"]], [("g-q", 4)])
+
+        # Equal value, row and column under the other section is not the store's cell.
+        res = pair([gold("g-wrong", "INDELs section, ", "91.5")], [snv, indel], table_grids=sectioned)
+        self.assertEqual(res["matches"], [])
+        # A candidate with no section does not satisfy a store locator that names one, by position
+        # or by unique value, although without the section requirement it would pair on value.
+        lone = cand(2, "91.5", unresolved=None)
+        one_row = [{**grid({})[0], "rows": [["T1", "N1"]]}]
+        res = pair([gold("g-none", "SNVs section, ", "91.5")], [lone], table_grids=one_row)
+        self.assertEqual(res["matches"], [])
+        res = pair([gold("g-none", "", "91.5")], [lone], table_grids=one_row)
+        self.assertEqual([m[3] for m in res["matches"]], ["position_matched"])
+
+        # A store locator with no section, against rows that differ only by section: the label
+        # names two rows, so there is no position match.
+        res = pair([gold("g-plain", "", "91.5")], [snv, indel], table_grids=sectioned)
+        self.assertEqual([m[3] for m in res["matches"] if m[3] == "position_matched"], [])
+
+    def test_pairing_is_unchanged_for_tables_without_sections(self) -> None:
+        gold = [{
+            "id": "g1",
+            "attributes": {"source_locator": "Table 1, row 'Alpha', column 'AUROC'", "printed_value": "0.88", "numeric_value": "0.88"},
+        }]
+        cand = {
+            "source_id": "src-a",
+            "source_locator": "Table 1, row 'Alpha', column 'AUROC'",
+            "layer_sha256": "l" * 64,
+            "anchor": {"kind": "table", "index": 0, "label": "Table 1"},
+            "position": {"row": 1, "column": 1, "basis": "grid"},
+            "row_label": "Alpha",
+            "row_label_parts": ["Alpha"],
+            "row_label_unresolved": None,
+            "column_header": ["AUROC"],
+            "printed_value": "0.88",
+            "numeric_value": "0.88",
+        }
+        base = {"source_id": "src-a", "kind": "table", "index": 0, "tabs": ["1"], "sheets": [], "rows": [["Alpha"]]}
+        counts = ("position_matched", "position_matched_partial_label", "unique_value_matched", "ambiguous", "value_found_row_lost")
+        without_key = bench_stages._pair_paper_cells(gold, [cand], table_grids=[base])
+        with_empty = bench_stages._pair_paper_cells(gold, [cand], table_grids=[{**base, "row_sections": {}}])
+        no_grids = bench_stages._pair_paper_cells(gold, [cand])
+        for res in (without_key, with_empty, no_grids):
+            self.assertEqual({k: res[k] for k in counts}, {**{k: 0 for k in counts}, "position_matched": 1})
+
     def test_stage3_dropped_candidate_does_not_claim_shared_locator_result(self) -> None:
         shared_loc = "Table S2, row 'S1 | N1', column 'DREAM3'"
         snv_res = {
