@@ -18,7 +18,8 @@ import { blockMarker } from "../shared/archive/layers/office/sheet";
 import { indexLayer } from "../shared/omics/spans/offsets";
 import { sliceSpan } from "../shared/omics/layers/index";
 import { buildDecider, decideCell } from "../shared/omics/extract/decide";
-import { resolveMetricHeading, SCIB_CONTEXT_METRICS } from "../shared/omics/extract/labels";
+import { RESOURCE_METRICS, resolveMetricHeading, SCIB_CONTEXT_METRICS } from "../shared/omics/extract/labels";
+import { readCellValue } from "../shared/omics/extract/value";
 import { sheetCandidates } from "../shared/omics/extract/sheet-pass";
 
 const layer =
@@ -168,6 +169,35 @@ describe("the deterministic sheet pass", () => {
     expect(diagPcr?.metric.decided).toBeNull();
   });
 
+  it("reads a unit suffix only under a resource metric, and a unit bracket only on a resource heading", () => {
+    expect(readCellValue("45 min")).toBeNull();
+    expect(readCellValue("45 min", true)).toEqual({ value: "45", spread: null });
+    expect(readCellValue("$ 120")).toBeNull();
+    expect(readCellValue("850 MB")).toBeNull();
+    expect(readCellValue("16S", true)).toBeNull();
+    expect(readCellValue("2H", true)).toBeNull();
+
+    const decider = buildDecider([]);
+    expect(resolveMetricHeading(decider.metrics, "Runtime (s)").decided).toBe("runtime");
+    expect(resolveMetricHeading(decider.metrics, "F1 (W)").decided).toBeNull();
+    expect(resolveMetricHeading(decider.metrics, "RMSD (min)").decided).toBeNull();
+    expect(RESOURCE_METRICS.has("runtime")).toBe(true);
+
+    const unitLayer =
+      `${blockMarker}1\tTimes\tA1:C3\n` +
+      "Model\tRuntime (s)\tAUROC\n" +
+      "Alpha-1\t45 min\t850 MB\n" +
+      "Beta-2\t12.3 s\t0.79\n";
+    const index = indexLayer(unitLayer, createHash("sha256").update(unitLayer).digest("hex"), "ooxml-sheet-tsv@1");
+    const { candidates } = sheetCandidates({ decider, sourceId: "fixture-source", index, sanity: "pass" });
+    expect(candidates.map((c) => [c.column_header[0], c.printed_value, c.numeric_value])).toEqual([
+      ["Runtime (s)", "45 min", "45"],
+      ["Runtime (s)", "12.3 s", "12.3"],
+      ["AUROC", "0.79", "0.79"],
+    ]);
+    expect(candidates[0].metric.decided).toBe("runtime");
+  });
+
   it("matches shared metric-heading fixture cases and scIB context definition from disk", () => {
     const rules = JSON.parse(
       fs.readFileSync(path.resolve("shared/omics/extract/metric-heading-rules.json"), "utf8"),
@@ -287,35 +317,43 @@ describe("the deterministic sheet pass", () => {
       "import extract",
       "req = json.loads(sys.stdin.read())",
       "out = {}",
+      "lengths = {}",
       "for p in req['paths']:",
       "    raw = pathlib.Path(p).read_bytes()",
       "    if p.endswith('.gz'): raw = gzip.decompress(raw)",
-      "    out[p] = hashlib.sha256(extract.ooxml_sheet_tsv(raw).encode('utf-8')).hexdigest()",
+      "    tsv = extract.ooxml_sheet_tsv(raw)",
+      "    out[p] = hashlib.sha256(tsv.encode('utf-8')).hexdigest()",
+      "    lengths[p] = len(tsv.strip())",
       "buf = io.BytesIO()",
       "with zipfile.ZipFile(buf, 'w') as zf:",
       "    for name, body in req['synthetic']:",
       "        zf.writestr(name, body.encode('utf-8'))",
       "syn_bytes = buf.getvalue()",
       "syn_py = extract.ooxml_sheet_tsv(syn_bytes)",
-      "print(json.dumps({'hashes': out, 'syn_b64': base64.b64encode(syn_bytes).decode('ascii'), 'syn_py': syn_py}))",
+      "print(json.dumps({'hashes': out, 'lengths': lengths, 'syn_b64': base64.b64encode(syn_bytes).decode('ascii'), 'syn_py': syn_py}))",
     ].join("\n");
     const pyOut = JSON.parse(
       execFileSync("python3", ["-c", pyScript], {
         input: JSON.stringify({ paths: fixtures, synthetic: syntheticParts }),
         encoding: "utf8",
       }),
-    ) as { hashes: Record<string, string>; syn_b64: string; syn_py: string };
+    ) as { hashes: Record<string, string>; lengths: Record<string, number>; syn_b64: string; syn_py: string };
 
     for (const file of fixtures) {
       const raw = fs.readFileSync(file);
       const bytes = file.endsWith(".gz") ? zlib.gunzipSync(raw) : raw;
       const tsText = officeLayer(bytes)?.layer?.bytes.toString("utf8") ?? "";
+      expect(tsText.trim().length, `${file} produced empty TypeScript sheet text`).toBeGreaterThan(0);
+      expect(pyOut.lengths[file], `${file} produced empty Python sheet text`).toBeGreaterThan(0);
       const tsSha = createHash("sha256").update(tsText, "utf8").digest("hex");
       expect(tsSha, file).toBe(pyOut.hashes[file]);
     }
 
     const synBuf = Buffer.from(pyOut.syn_b64, "base64");
     const synTs = officeLayer(synBuf)?.layer?.bytes.toString("utf8") ?? "";
+    expect(synTs.trim().length).toBeGreaterThan(0);
     expect(synTs).toBe(pyOut.syn_py);
+    // Reject corrupted bytes rather than returning empty text that would match another empty result.
+    expect(officeLayer(Buffer.from("not-an-ooxml-zip", "utf8"))).toBeNull();
   }, 60_000);
 });

@@ -1144,19 +1144,70 @@ def parse_cell(printed: str, unit: str | None = None) -> tuple[str | None, str |
     return (val, sd)
 
 
-def read_cell_value(printed: str) -> tuple[str, str | None] | None:
-    whole = parse_cell(printed)
-    if whole is None and printed.strip().endswith("%"):
-        whole = parse_cell(printed, unit="percent")
+_DURATION_CELL_UNITS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"^\d+\s*h\s+\d+\s*m$", re.I), "minute"),
+    (re.compile(r"^\d+:\d{2}:\d{2}$"), "second"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?ms$", re.I), "millisecond"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:sec(?:onds?)?|s)$", re.I), "second"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:minutes?|min)$", re.I), "minute"),
+    (re.compile(r"^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:hours?|hrs?|h)$", re.I), "hour"),
+)
+
+_RESOURCE_SUFFIX_STRIP_RE = re.compile(
+    r"^(?:"
+    r"([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:MB|MiB|GB|GiB)"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s+days?"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:USD|\$)"
+    r"|\$\s*([+-]?\d[\d,\s.]*(?:\.\d+)?)"
+    r"|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:W|watts?)"
+    r")$"
+)
+_THROUGHPUT_SUFFIX_STRIP_RE = re.compile(
+    r"^([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:reads?|samples?|items?|seqs?|sequences?|cells?|tokens?|queries?|designs?|clusters?)\s*/\s*(?:s(?:ec(?:onds?)?)?|h(?:ours?|r)?|GPU-?hours?)$",
+    re.I,
+)
+
+
+def _read_plain_or_unit(printed: str, resource_units: bool = False) -> tuple[str | None, str | None] | None:
+    res = parse_cell(printed)
+    if res is not None:
+        return res
+    stripped = printed.strip()
+    if stripped.endswith("%"):
+        return parse_cell(printed, unit="percent")
+    if not resource_units:
+        return None
+    s = re.sub(r"\s+", " ", stripped)
+    for pat, unit in _DURATION_CELL_UNITS:
+        if not pat.match(s):
+            continue
+        if unit == "second" and s.endswith("S") and not re.search(r"(?:secs?|seconds?)$", s, re.I):
+            return None
+        if unit == "hour" and s.endswith("H") and not re.search(r"(?:hrs?|hours?)$", s, re.I):
+            return None
+        return parse_cell(s, unit=unit)
+    m = _RESOURCE_SUFFIX_STRIP_RE.match(s)
+    tm = None if m else _THROUGHPUT_SUFFIX_STRIP_RE.match(s)
+    bare = next((g for g in m.groups() if g is not None), "").strip() if m else (tm.group(1).strip() if tm else "")
+    return parse_cell(bare) if bare else None
+
+
+def read_cell_value(printed: str, resource_units: bool = False) -> tuple[str, str | None] | None:
+    """Read the number a cell prints.
+
+    A unit suffix such as `45 min`, `16 GB` or `$ 120` is read only with `resource_units`, which
+    the caller sets where the cell sits under a resource metric. Under any other metric the suffix
+    is not a unit this reader can stand behind, and the cell is refused.
+    """
+    whole = _read_plain_or_unit(printed, resource_units)
     if whole is not None:
         return None if whole[0] is None else whole
     normalized = re.sub(r"\s+", " ", printed).strip()
     m = HEAD_AND_TAIL_RE.match(normalized)
     if not m:
         return None
-    head = parse_cell(m.group(1).strip())
-    if head is None and m.group(1).strip().endswith("%"):
-        head = parse_cell(m.group(1).strip(), unit="percent")
+    head_str = m.group(1).strip()
+    head = _read_plain_or_unit(head_str, resource_units)
     if head is None or head[0] is None:
         return None
     tail = (m.group(2) if m.group(2) is not None else m.group(3) or "").strip()
@@ -1354,7 +1405,11 @@ def lookup_metric_key(index: dict[str, list[str]], printed: str) -> tuple[str | 
     return None, 0
 
 
-_METRIC_UNIT_BRACKET_RE = re.compile(r"\[\s*%\s*\]")
+_PERCENT_BRACKET_RE = re.compile(r"[\(\[]\s*%\s*[\)\]]\s*[*\u2020\u2021]*")
+_RESOURCE_UNIT_BRACKET_RE = re.compile(
+    r"(?:\[\s*%\s*\]|[\(\[]\s*(?:(?:gpu|cpu|tpu|wall[-\s]?clock|core)[-\s]+)?(?:ms|msecs?|milliseconds?|s|secs?|seconds?|min|mins?|minutes?|h|hrs?|hours?|d|days?|mb|mib|megabytes?|gb|gib|gigabytes?|watts?|w|usd|\$|(?:reads?|samples?|items?|seqs?|sequences?|designs?|clusters?)\s*(?:/|per)\s*(?:s(?:ec(?:onds?)?)?|(?:gpu|tpu)?[-\s]*hours?|h|hr|j|joule)|per\s+(?:s|sec|second|hour|(?:gpu|tpu)[-\s]*hour)|%)\s*[\)\]]\s*[*\u2020\u2021]*)",
+    re.IGNORECASE,
+)
 _METRIC_GRANULARITY_SUFFIX_RE = re.compile(
     r",\s*(?:hit|sample|patient|site|residue|variant|gene|protein|read|cell)\s+level\s*$",
     re.IGNORECASE,
@@ -1380,6 +1435,8 @@ _METRIC_HEADING_RULES = json.loads(_METRIC_HEADING_RULES_PATH.read_text("utf-8")
 SCIB_CONTEXT_METRICS = frozenset(_METRIC_HEADING_RULES["scib_context_metrics"])
 # Bare headings that are ambiguous unless disambiguated by parent headers, sibling columns, or caption.
 AMBIGUOUS_METRIC_HEADINGS = frozenset(_METRIC_HEADING_RULES["ambiguous_headings"])
+# Metrics whose value is a quantity of time, memory, throughput, energy, power or money.
+RESOURCE_METRICS = frozenset(_METRIC_HEADING_RULES["resource_metrics"])
 
 _BATCH_QUALIFIER_RE = re.compile(r"\b(?:batch|batch[- ]correction|batch[- ]mixing|batch[- ]effect)\b", re.IGNORECASE)
 _LABEL_QUALIFIER_RE = re.compile(
@@ -1422,6 +1479,21 @@ def table_metric_context(index: dict[str, list[str]], labels: list[str] | tuple[
     return frozenset(found)
 
 
+def names_resource_metric(
+    index: dict[str, list[str]],
+    labels: list[str] | tuple[str, ...],
+    context_metrics: set[str] | frozenset[str] | None = None,
+) -> bool:
+    """Whether any of a cell's column heading levels or its row label names a resource metric."""
+    for lbl in labels:
+        if not lbl or not lbl.strip():
+            continue
+        dec, _, _ = resolve_metric_heading(index, lbl, context_metrics=context_metrics)
+        if dec in RESOURCE_METRICS:
+            return True
+    return False
+
+
 def resolve_metric_heading(
     index: dict[str, list[str]],
     printed: str,
@@ -1451,15 +1523,18 @@ def resolve_metric_heading(
             sub_dec, _ = lookup_metric_key(index, rest)
             if sub_dec is not None:
                 return sub_dec, 1, prefix
-    stripped_unit = re.sub(
-        r"\s+",
-        " ",
-        _METRIC_GRANULARITY_SUFFIX_RE.sub("", _METRIC_UNIT_BRACKET_RE.sub(" ", trimmed)),
-    ).strip()
-    if stripped_unit and stripped_unit != trimmed:
-        sub_dec, _ = lookup_metric_key(index, stripped_unit)
-        if sub_dec is not None:
-            return sub_dec, 1, None
+    # A unit bracket is dropped from the heading only where what remains is a resource metric;
+    # under any other metric `(S)`, `(W)` or `(min)` is a subset or aggregation mark.
+    for bracket_re, resource_only in ((_PERCENT_BRACKET_RE, False), (_RESOURCE_UNIT_BRACKET_RE, True)):
+        stripped_unit = re.sub(
+            r"\s+",
+            " ",
+            _METRIC_GRANULARITY_SUFFIX_RE.sub("", bracket_re.sub(" ", trimmed)),
+        ).strip()
+        if stripped_unit and stripped_unit != trimmed:
+            sub_dec, _ = lookup_metric_key(index, stripped_unit)
+            if sub_dec is not None and (not resource_only or sub_dec in RESOURCE_METRICS):
+                return sub_dec, 1, None
     abbr_m = _ABBR_PROSE_NOTE_RE.match(trimmed)
     if abbr_m:
         abbr = abbr_m.group(1)
@@ -1876,15 +1951,17 @@ def extract_markup_candidates(
                 continue
             if cell["start"] is None or cell["end"] is None:
                 continue
-            parsed = read_cell_value(cell["text"])
-            if parsed is None:
-                continue
-            num_val, spread = parsed
-
             path = headers[cell["column"]] if cell["column"] < len(headers) else []
             levels = heading_levels(path)
             label_cell = cell_map.get((cell["row"], label_col)) if label_col >= 0 else None
             row_label = label_cell["text"].strip() if label_cell else ""
+            parsed = read_cell_value(cell["text"])
+            if parsed is None and names_resource_metric(decider.metrics, [*levels, row_label], metric_context):
+                parsed = read_cell_value(cell["text"], resource_units=True)
+            if parsed is None:
+                continue
+            num_val, spread = parsed
+
             h_row = _header_row_for(table, h_rows, cell["column"], cell_map) if h_rows > 0 else None
             header_cell = cell_map.get((h_row, cell["column"])) if h_row is not None else None
             assess_text = caption if caption else t_label
@@ -2501,12 +2578,14 @@ def extract_sheet_candidates(
                 printed = val_of(fld)
                 if not printed.strip():
                     continue
+                heading = heading_text[col_i - 1] if col_i - 1 < len(heading_text) else ""
                 parsed = read_cell_value(printed)
+                if parsed is None and names_resource_metric(decider.metrics, [heading, row_label], metric_context):
+                    parsed = read_cell_value(printed, resource_units=True)
                 if parsed is None:
                     continue
                 num_val, spread = parsed
 
-                heading = heading_text[col_i - 1] if col_i - 1 < len(heading_text) else ""
                 levels = heading_levels([heading]) if heading else []
                 in_rows = orientation == "systems_in_rows"
                 fields, undecided = decide_cell(

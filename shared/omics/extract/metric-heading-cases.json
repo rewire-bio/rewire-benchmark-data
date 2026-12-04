@@ -126,6 +126,42 @@
     "expected": { "decided": null, "matches": 0, "condition": null }
   },
   {
+    "name": "percent_round_bracket_stripped",
+    "printed": "Accuracy (%)",
+    "context_metrics": [],
+    "expected": { "decided": "accuracy", "matches": 1, "condition": null }
+  },
+  {
+    "name": "unit_bracket_stripped_under_resource_metric",
+    "printed": "Runtime (s)",
+    "context_metrics": [],
+    "expected": { "decided": "runtime", "matches": 1, "condition": null }
+  },
+  {
+    "name": "unit_bracket_with_footnote_mark_under_resource_metric",
+    "printed": "Memory (GB)*",
+    "context_metrics": [],
+    "expected": { "decided": "peak-memory", "matches": 1, "condition": null }
+  },
+  {
+    "name": "single_letter_bracket_kept_under_quality_metric",
+    "printed": "F1 (W)",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "min_bracket_kept_under_quality_metric",
+    "printed": "RMSD (min)",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
+    "name": "subset_letter_bracket_kept_under_quality_metric",
+    "printed": "Accuracy (H)",
+    "context_metrics": [],
+    "expected": { "decided": null, "matches": 0, "condition": null }
+  },
+  {
     "name": "unmatched_performance",
     "printed": "Performance",
     "context_metrics": [],

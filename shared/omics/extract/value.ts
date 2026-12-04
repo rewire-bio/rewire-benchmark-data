@@ -45,19 +45,65 @@ interface Parsed {
   sd: string | null;
 }
 
-/** `parseCell`, with its refusal returned rather than thrown, and a second attempt that tells
- * it the cell prints a percent sign. The second attempt only removes a trailing sign from the
- * spelling. It never multiplies or divides. */
-function read(text: string): Parsed | null {
-  try {
-    return parseCell(text);
-  } catch {
-    if (!/%\s*$/.test(text.trim())) return null;
+const DURATION_CELL_UNITS: [RegExp, string][] = [
+  [/^\d+\s*h\s+\d+\s*m$/i, "minute"],
+  [/^\d+:\d{2}:\d{2}$/, "second"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?ms$/i, "millisecond"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:sec(?:onds?)?|s)$/i, "second"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:minutes?|min)$/i, "minute"],
+  [/^[+-]?\d[\d,\s.]*\s*(?:(?:GPU|CPU)\s+)?(?:hours?|hrs?|h)$/i, "hour"],
+];
+
+const RESOURCE_SUFFIX_STRIP =
+  /^(?:([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:MB|MiB|GB|GiB)|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s+days?|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:USD|\$)|\$\s*([+-]?\d[\d,\s.]*(?:\.\d+)?)|([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:W|watts?))$/;
+const THROUGHPUT_SUFFIX_STRIP =
+  /^([+-]?\d[\d,\s.]*(?:\.\d+)?)\s*(?:reads?|samples?|items?|seqs?|sequences?|cells?|tokens?|queries?|designs?|clusters?)\s*\/\s*(?:s(?:ec(?:onds?)?)?|h(?:ours?|r)?|GPU-?hours?)$/i;
+
+/** Try explicit duration or resource unit spellings only after plain `parseCell` refuses, keeping
+ * case sensitivity where bare letters (`M`, `S`, `H`, `d`, `Mb`) collide with sequence/parameter tokens. */
+function tryResourceUnit(text: string): Parsed | null {
+  const s = text.replace(/\s+/g, " ").trim();
+  for (const [pat, unit] of DURATION_CELL_UNITS) {
+    if (!pat.test(s)) continue;
+    // Reject bare uppercase `S`/`H` (`16S`, `2H`) while allowing case-insensitive full unit names.
+    if (unit === "second" && /S$/.test(s) && !/(?:secs?|seconds?)$/i.test(s)) return null;
+    if (unit === "hour" && /H$/.test(s) && !/(?:hrs?|hours?)$/i.test(s)) return null;
     try {
-      return parseCell(text, { unit: "percent" });
+      return parseCell(s, { unit });
     } catch {
       return null;
     }
+  }
+  const match = RESOURCE_SUFFIX_STRIP.exec(s);
+  const throughputMatch = match ? null : THROUGHPUT_SUFFIX_STRIP.exec(s);
+  const bare = (
+    match
+      ? (match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5] ?? "")
+      : (throughputMatch?.[1] ?? "")
+  ).trim();
+  if (!bare) return null;
+  try {
+    return parseCell(bare);
+  } catch {
+    return null;
+  }
+}
+
+/** `parseCell`, with its refusal returned rather than thrown, and a second attempt that tells
+ * it the cell prints a percent sign or, under a resource metric, an explicit unit. It never multiplies or divides
+ * percentages, and only normalises compound clock/hour-minute durations via `parseCell`. */
+function read(text: string, resourceUnits: boolean): Parsed | null {
+  try {
+    return parseCell(text);
+  } catch {
+    if (/%\s*$/.test(text.trim())) {
+      try {
+        return parseCell(text, { unit: "percent" });
+      } catch {
+        return null;
+      }
+    }
+    return resourceUnits ? tryResourceUnit(text) : null;
   }
 }
 
@@ -66,13 +112,17 @@ function read(text: string): Parsed | null {
  * Null covers four different facts and the caller counts them as one, `cells_not_numeric`: a
  * dash or an `N/A`, which `parseCell` reads as not reported; a cell printing an interval or a
  * bound and no point value; a cell printing a number with a unit this pass has no rule for;
- * and a cell printing words. */
-export function readCellValue(printed: string): CellValue | null {
-  const whole = read(printed);
+ * and a cell printing words.
+ *
+ * A unit suffix such as `45 min`, `16 GB` or `$ 120` is read only with `resourceUnits`, which the
+ * caller sets where the cell sits under a resource metric. Under any other metric the suffix is
+ * not a unit this reader can stand behind, and the cell is refused. */
+export function readCellValue(printed: string, resourceUnits = false): CellValue | null {
+  const whole = read(printed, resourceUnits);
   if (whole) return whole.value === null ? null : { value: whole.value, spread: whole.sd };
   const match = HEAD_AND_TAIL.exec(printed.replace(/\s+/g, " ").trim());
   if (!match) return null;
-  const head = read(match[1].trim());
+  const head = read(match[1].trim(), resourceUnits);
   if (!head || head.value === null) return null;
   const tail = (match[2] ?? match[3] ?? "").trim();
   return { value: head.value, spread: tail === "" ? null : tail };

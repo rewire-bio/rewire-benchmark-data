@@ -25,7 +25,7 @@ import type { LayerIndex } from "../spans/offsets";
 import type { Candidate, Tally } from "./candidate";
 import { buildCandidate } from "./build";
 import { decideCell, headingLevels, orientationOf, type Decider } from "./decide";
-import { tableMetricContext } from "./labels";
+import { namesResourceMetric, tableMetricContext } from "./labels";
 import { spanOfPoints } from "./points";
 
 /** One layer's worth of counts, which is a row of the tally. */
@@ -100,16 +100,20 @@ export function gridCandidates(args: {
       // no point value, or words. batch.ts has the rule and it is the same one here: that is
       // not a result, and emitting it as zero or as a missing value would put a number in the
       // store the document does not hold.
-      const read = readCellValue(cell.text);
+      const path = headers[cell.column] ?? [];
+      const levels = headingLevels(path);
+      const rowLabel = labelColumn >= 0 ? cellAt(table, cell.row, labelColumn)?.text.trim() ?? "" : "";
+      const read =
+        readCellValue(cell.text) ??
+        (namesResourceMetric(decider.metrics, [...levels, rowLabel], metricContext)
+          ? readCellValue(cell.text, true)
+          : null);
       if (read === null) {
         notNumeric += 1;
         continue;
       }
       const { value, spread } = read;
 
-      const path = headers[cell.column] ?? [];
-      const levels = headingLevels(path);
-      const rowLabel = labelColumn >= 0 ? cellAt(table, cell.row, labelColumn)?.text.trim() ?? "" : "";
       const headerRow = headerRows > 0 ? headerRowFor(table, headerRows, cell.column) : null;
       const headerCell = headerRow === null ? null : cellAt(table, headerRow, cell.column);
       const labelCell = labelColumn >= 0 ? cellAt(table, cell.row, labelColumn) : null;
