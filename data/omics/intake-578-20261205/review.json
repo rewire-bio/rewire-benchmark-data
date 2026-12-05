@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-05T17:02:11Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #578: intake-578-20261205-benchmark-abground. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "dc0ecc49858ac827f23212ff21bcf5fe30b6707ccc7bb76c718d25e0e5664250",
+    "kg.json": "1ad5501f14c8827eb545b90c0921401e62867594de1246f757fab29a5a760781"
+  },
+  "source_artifacts": {
+    "intake-578-20261205-source-github-spiriteintech-abground-github": "201fa2df8bae6893c71478956b89df82ea0b7d5ef2b8a79d49c694fdd6e43759",
+    "intake-578-20261205-source-abground-independent-benchmarking-of-ai-designed-vhh-antibod": "12111373ec1fe55086cb45cf46b0ed1d4531d7472ead6a12e492468061976801",
+    "intake-578-20261205-source-abground-independent-benchmarking-of-ai-designed-vhh-antibod-2": "d179e2cb3e01d1e1fba9c5568480f11f92048d68c47bfb40e6c353a85fb093c7"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47545027408"
+}
