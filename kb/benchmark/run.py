@@ -231,10 +231,12 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             f"- Unmatched pipeline cells: {s2['unmatched_pipeline_cells']} | Promoted sample pool: {s2.get('promoted_sample_pool', 0)} (unmatched: {s2.get('promoted_unmatched_sample_pool', 0)}; precision sample: {s2['precision_sample_count']})",
         ])
         if wt3:
+            test_sids = {p["source_id"] for p in s2.get("per_paper") or [] if p.get("split") == "test"}
+            wt3_names = ["held-back paper" if sid in test_sids else sid for sid in wt3.get("excluded_papers") or []]
             wt3_g = wt3.get("gold_results_total", 0)
             wt3_m = wt3.get("matched_total", 0)
             lines.append(
-                f"- Headline without 3 largest papers ({', '.join(wt3.get('excluded_papers') or [])}): "
+                f"- Headline without 3 largest papers ({', '.join(wt3_names)}): "
                 f"{wt3_m}/{wt3_g} ({_pct(wt3.get('recall_headline'), not_measured_msg='not measured: 0 remaining gold results')}); "
                 f"ambiguous={wt3.get('ambiguous', 0)}, "
                 f"same_row_value_col_differs={wt3.get('same_row_value_col_differs', 0)}, "

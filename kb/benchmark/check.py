@@ -580,6 +580,9 @@ def compare_against_baseline(
     }
 
 
+HELD_BACK_LABEL = "held-back paper"
+
+
 def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
     """Strip per-paper test rows in committed baseline.json while retaining split totals and stage6.paper_hashes."""
     clean = copy.deepcopy(metrics)
@@ -588,6 +591,10 @@ def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
         s1["papers"] = [p for p in s1["papers"] if p.get("split") != "test"]
     s2 = clean.get("stage2")
     if isinstance(s2, dict):
+        test_sids = {p["source_id"] for p in s2.get("per_paper") or [] if p.get("split") == "test"}
+        wt3 = s2.get("without_top3_papers")
+        if isinstance(wt3, dict) and isinstance(wt3.get("excluded_papers"), list):
+            wt3["excluded_papers"] = [HELD_BACK_LABEL if sid in test_sids else sid for sid in wt3["excluded_papers"]]
         if isinstance(s2.get("per_paper"), list):
             s2["per_paper"] = [p for p in s2["per_paper"] if p.get("split") != "test"]
         ul = s2.get("unparsed_gold_locators")
