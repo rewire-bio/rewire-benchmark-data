@@ -29,7 +29,7 @@ For every table in the material:
   several columns is repeated in every column it spans. Use "" for empty header cells.
 - body: one entry per body row, top to bottom. "cells" lists the row's cells left to right,
   one entry per column, exactly as printed ("" for empty). A row that is only a section or
-  group heading inside the table (for example a row reading "SNVs" across the table) has
+  group heading inside the table (for example a row reading "Group A" across the table) has
   "section": true and its heading text as its only cell.
 - label_columns: how many leading columns hold row labels rather than values.
 - footnotes: the table's footnotes, if any.
@@ -263,6 +263,9 @@ def expand_structured(unit, tbl: dict[str, Any], t_i: int, ans: dict[str, Any], 
             drops["value_not_at_transcript_cell"] += 1
             continue
         rec = {f: (res.get(f) or None) for f in FIELDS}
+        if rec["system"]:
+            # " > " is the separator render_transcript prints between header levels, not source text.
+            rec["system"] = re.sub(r"\s+>\s+", " ", str(rec["system"])).strip()
         rec.update(
             kind="table",
             value=value,
