@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Select the stratified 40-paper benchmark set for the paper intake pipeline.
+"""Select the stratified benchmark paper set for the paper intake pipeline.
+
+Cohort v1 is the original 40 papers (20 dev, 20 test), chosen by fixed quotas.
+Cohort v2 adds papers from the remaining eligible pool, by the same split rule and
+ordering, until dev reaches DEV_TARGET and test reaches TEST_TARGET or the pool runs out.
 
 Usage:
     python3 kb/benchmark/select_papers.py [--out kb/benchmark/papers.jsonl]
@@ -76,6 +80,15 @@ QUOTAS: list[tuple[str, str, str, int]] = [
     ("pdf_only", "pdf", "dev", 4),
     ("pdf_only", "pdf", "test", 4),
 ]
+
+
+# Cohort v2 sizes. The held-back target is a ceiling: if fewer papers are eligible, all are taken.
+DEV_TARGET = 40
+TEST_TARGET = 100
+STRATUM_PRIORITY: list[str] = ["html_403", "html", "jats_xml", "pdf_only", "spreadsheet_or_csv"]
+STRATUM_FLOOR = 4
+# A paper above this share of its split's gold results is kept but reported.
+GOLD_SHARE_CAP = 0.15
 
 
 def split_from_doi(doi: str) -> str:
@@ -214,7 +227,8 @@ def classify_object(
     return None
 
 
-def select_papers(root: Path = REPO_ROOT) -> list[dict[str, Any]]:
+def build_candidate_pool(root: Path = REPO_ROOT) -> tuple[list[dict[str, Any]], dict[tuple[str, str, str], list[dict[str, Any]]]]:
+    """Return the pinned dev rows and the eligible candidate rows per (stratum, subtype, split)."""
     sources, checked_counts, objs_by_source, norms_by_sha = load_store_metadata(root)
 
     objs_by_doi: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
@@ -300,6 +314,16 @@ def select_papers(root: Path = REPO_ROOT) -> list[dict[str, Any]]:
                 "selection_rule": f"sha256_doi_mod2_{doi_split}:{stratum}:{subtype}",
             })
 
+    return selected, buckets
+
+
+def select_cohort_v1(
+    selected: list[dict[str, Any]],
+    buckets: dict[tuple[str, str, str], list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    used_dois = {r["doi"].lower() for r in selected}
+    used_sources = {r["source_id"] for r in selected}
+
     # 3. Fill quotas deterministically without repeating a DOI.
     #    Prioritize html_403 first so shared DOIs with readable HTML are assigned to html_403.
     quota_order = sorted(QUOTAS, key=lambda q: (0 if q[0] == "html_403" else 1, q[0], q[1], q[2]))
@@ -325,9 +349,133 @@ def select_papers(root: Path = REPO_ROOT) -> list[dict[str, Any]]:
                 f"Could only find {taken}/{target_n} candidates for {(stratum, subtype, split)}"
             )
 
-    all_rows = selected + chosen_by_quota
+    rows = [dict(r, cohort="v1") for r in selected + chosen_by_quota]
+    return rows
+
+
+def assign_primary_stratum(
+    buckets: dict[tuple[str, str, str], list[dict[str, Any]]],
+    exclude_dois: set[str],
+    exclude_sources: set[str],
+) -> dict[str, dict[str, Any]]:
+    """Give each eligible DOI one candidate row.
+
+    A DOI whose archived objects fall in several strata takes the first stratum in
+    STRATUM_PRIORITY, the order cohort v1 filled its quotas in. Within that stratum the
+    source and object with the lowest rank key win.
+    """
+    by_doi: dict[str, dict[str, Any]] = {}
+    for (stratum, subtype, _split), rows in buckets.items():
+        for row in rows:
+            doi_key = row["doi"].lower()
+            if doi_key in exclude_dois or row["source_id"] in exclude_sources:
+                continue
+            key = (STRATUM_PRIORITY.index(stratum), rank_key(f"{stratum}:{subtype}", row["source_id"]))
+            current = by_doi.get(doi_key)
+            if current is None or key < current[0]:
+                by_doi[doi_key] = (key, row)
+    return {doi: row for doi, (_key, row) in by_doi.items()}
+
+
+def allocate_targets(
+    pool: dict[str, int],
+    kept: dict[str, int],
+    total: int,
+    floor: int = STRATUM_FLOOR,
+) -> dict[str, int]:
+    """Per-stratum targets for one split.
+
+    Targets are proportional to the eligible pool (kept papers plus new candidates),
+    by largest remainder, with a floor of `floor` papers where the pool allows. A target
+    never falls below the papers a stratum already keeps or rises above its pool.
+    """
+    pool_total = sum(pool.values())
+    if total >= pool_total:
+        return dict(pool)
+    minimum = {s: max(kept.get(s, 0), min(floor, pool[s])) for s in pool}
+    targets = dict(minimum)
+    remaining = total - sum(targets.values())
+    if remaining <= 0:
+        return targets
+    # Share the remaining places in proportion to each stratum's pool beyond its minimum.
+    spare = {s: pool[s] - targets[s] for s in pool}
+    ideal = {s: total * pool[s] / pool_total for s in pool}
+    while remaining > 0:
+        open_strata = [s for s in pool if spare[s] > 0]
+        if not open_strata:
+            break
+        best = max(open_strata, key=lambda s: (ideal[s] - targets[s], s))
+        targets[best] += 1
+        spare[best] -= 1
+        remaining -= 1
+    return targets
+
+
+def select_cohort_v2(
+    v1_rows: list[dict[str, Any]],
+    buckets: dict[tuple[str, str, str], list[dict[str, Any]]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Add cohort v2 papers and return them with a counts-only report of the pool."""
+    used_dois = {r["doi"].lower() for r in v1_rows}
+    used_sources = {r["source_id"] for r in v1_rows}
+    candidates = assign_primary_stratum(buckets, used_dois, used_sources)
+
+    rows: list[dict[str, Any]] = []
+    report: dict[str, Any] = {}
+    for split, total in (("dev", DEV_TARGET), ("test", TEST_TARGET)):
+        kept = collections.Counter(r["stratum"] for r in v1_rows if r["split"] == split)
+        new_by_stratum: dict[str, list[dict[str, Any]]] = collections.defaultdict(list)
+        for row in candidates.values():
+            if row["split"] == split:
+                new_by_stratum[row["stratum"]].append(row)
+        pool = {s: kept.get(s, 0) + len(new_by_stratum.get(s, [])) for s in STRATUM_PRIORITY}
+        targets = allocate_targets(pool, dict(kept), total)
+        for stratum in STRATUM_PRIORITY:
+            ordered = sorted(
+                new_by_stratum.get(stratum, []),
+                key=lambda r: rank_key(f"{r['stratum']}:{r['subtype']}", r["source_id"]),
+            )
+            take = max(0, targets[stratum] - kept.get(stratum, 0))
+            for row in ordered[:take]:
+                rows.append(dict(row, cohort="v2", selection_rule=f"cohort_v2:{row['selection_rule']}"))
+        report[split] = {
+            "target": total,
+            "eligible_pool": sum(pool.values()),
+            "pool_by_stratum": pool,
+            "kept_v1_by_stratum": {s: kept.get(s, 0) for s in STRATUM_PRIORITY},
+            "targets_by_stratum": targets,
+        }
+    return rows, report
+
+
+def gold_share_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Largest single-paper share of each split's gold results, and papers over the cap."""
+    out: dict[str, Any] = {}
+    for split in ("dev", "test"):
+        split_rows = [r for r in rows if r["split"] == split]
+        gold = sum(r["number_of_gold_results"] for r in split_rows)
+        largest = max((r["number_of_gold_results"] for r in split_rows), default=0)
+        over = sorted(r["source_id"] for r in split_rows if gold and r["number_of_gold_results"] / gold > GOLD_SHARE_CAP)
+        out[split] = {
+            "gold_results": gold,
+            "largest_share": round(largest / gold, 4) if gold else 0.0,
+            "papers_over_cap": over if split == "dev" else len(over),
+        }
+    return out
+
+
+def select_papers_with_report(root: Path = REPO_ROOT) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    pinned, buckets = build_candidate_pool(root)
+    v1_rows = select_cohort_v1(pinned, buckets)
+    v2_rows, report = select_cohort_v2(v1_rows, buckets)
+    all_rows = v1_rows + v2_rows
     all_rows.sort(key=lambda r: (r["split"], r["stratum"], r["subtype"], r["source_id"]))
-    return all_rows
+    report["gold_share"] = gold_share_report(all_rows)
+    return all_rows, report
+
+
+def select_papers(root: Path = REPO_ROOT) -> list[dict[str, Any]]:
+    return select_papers_with_report(root)[0]
 
 
 def main() -> int:
@@ -336,16 +484,18 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="Output JSONL path")
     args = parser.parse_args()
 
-    rows = select_papers(args.root)
+    rows, report = select_papers_with_report(args.root)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as fh:
         for row in rows:
             fh.write(json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n")
 
     by_split = collections.Counter(r["split"] for r in rows)
-    by_stratum = collections.Counter((r["stratum"], r["subtype"], r["split"]) for r in rows)
+    by_stratum = collections.Counter((r["cohort"], r["split"], r["stratum"], r["subtype"]) for r in rows)
     by_mirror = collections.Counter("github-release" if "github-release" in r["mirrors"] else "r2-only" for r in rows)
     print(f"Wrote {len(rows)} papers to {args.out}")
+    print("Pool and targets (counts only):")
+    print(json.dumps(report, indent=2, sort_keys=True))
     print(f"Splits: {dict(by_split)}, Mirrors: {dict(by_mirror)}")
     for k, v in sorted(by_stratum.items()):
         print(f"  {k}: {v}")

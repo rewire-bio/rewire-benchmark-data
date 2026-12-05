@@ -4910,6 +4910,7 @@ def run_stage5_quality_checks(
     input_hash_base: dict[str, Any] | None = None,
     workers: int = 1,
     split: str = "all",
+    cohort: str = "all",
 ) -> dict[str, Any]:
     """Run Stage 5 quality check evaluations (known findings funnel, negative controls, seeded faults, false alarms)."""
     t_stage5_start = time.perf_counter()
@@ -4920,7 +4921,7 @@ def run_stage5_quality_checks(
     t_fault_disc = 0.0
     t_ts = 0.0
 
-    known = build_stage5_known_findings(root, snapshot, split=split)
+    known = build_stage5_known_findings(root, snapshot, split=split, cohort=cohort)
     objs_by_sha, _ = load_archive_index(root)
     directions = kb_disc.default_directions(root / "data/vocab/metric.ttl")
     disc_rules = kb_disc.load_rules(root)

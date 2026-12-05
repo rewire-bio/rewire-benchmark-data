@@ -51,6 +51,14 @@ on:
         required: false
         default: "all"
         type: string
+      cohort:
+        description: "Paper cohort (all, or v1 for the original 40 papers checked against baseline-v1.json)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - v1
 
 permissions:
   contents: read
@@ -70,16 +78,26 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_SET: ${{ inputs.set }}
           INPUT_STAGES: ${{ inputs.stages }}
+          INPUT_COHORT: ${{ inputs.cohort }}
         run: |
+          # Pull requests run the development set only; the held-back set runs on main and nightly.
           if [ "$EVENT_NAME" = "pull_request" ]; then
             echo "bench_set=dev" >> "$GITHUB_OUTPUT"
             echo "bench_stages=all" >> "$GITHUB_OUTPUT"
+            echo "bench_cohort=all" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             echo "bench_set=${INPUT_SET:-all}" >> "$GITHUB_OUTPUT"
             echo "bench_stages=${INPUT_STAGES:-all}" >> "$GITHUB_OUTPUT"
+            echo "bench_cohort=${INPUT_COHORT:-all}" >> "$GITHUB_OUTPUT"
           else
             echo "bench_set=all" >> "$GITHUB_OUTPUT"
             echo "bench_stages=all" >> "$GITHUB_OUTPUT"
+            echo "bench_cohort=all" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "${INPUT_COHORT:-all}" = "v1" ] && [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "bench_baseline=kb/benchmark/baseline-v1.json" >> "$GITHUB_OUTPUT"
+          else
+            echo "bench_baseline=kb/benchmark/baseline.json" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set up Python
@@ -111,8 +129,9 @@ jobs:
         env:
           BENCH_SET: ${{ steps.cfg.outputs.bench_set }}
           BENCH_STAGES: ${{ steps.cfg.outputs.bench_stages }}
+          BENCH_COHORT: ${{ steps.cfg.outputs.bench_cohort }}
         run: |
-          python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --list-sources "$RUNNER_TEMP/intake-bench-sources.txt"
+          python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --cohort "$BENCH_COHORT" --list-sources "$RUNNER_TEMP/intake-bench-sources.txt"
 
       - name: Pull public GitHub Release archive objects
         run: |
@@ -137,8 +156,9 @@ jobs:
         env:
           BENCH_SET: ${{ steps.cfg.outputs.bench_set }}
           BENCH_STAGES: ${{ steps.cfg.outputs.bench_stages }}
+          BENCH_COHORT: ${{ steps.cfg.outputs.bench_cohort }}
         run: |
-          python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --out "$RUNNER_TEMP/intake-benchmark-out"
+          python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --cohort "$BENCH_COHORT" --out "$RUNNER_TEMP/intake-benchmark-out"
 
       - name: Print scorecard summary
         if: always()
@@ -181,11 +201,13 @@ jobs:
           fi
 
       - name: Check against committed baseline
+        env:
+          BENCH_BASELINE: ${{ steps.cfg.outputs.bench_baseline }}
         run: |
-          if grep -q '"placeholder": true' kb/benchmark/baseline.json; then
+          if grep -q '"placeholder": true' "$BENCH_BASELINE"; then
             echo "Baseline is currently a placeholder before initial CI measurement."
           else
-            python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --baseline kb/benchmark/baseline.json
+            python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --baseline "$BENCH_BASELINE"
           fi
 
   fast-loop-equality:

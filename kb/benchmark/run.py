@@ -666,6 +666,7 @@ def run_benchmark(
     paper_ids: list[str] | None = None,
     cache_dir: Path | None = None,
     include_held_back: bool = False,
+    cohort: str = "all",
 ) -> dict[str, Any]:
     t_run_start = time.perf_counter()
     if cache_dir is not None and not fast:
@@ -691,7 +692,7 @@ def run_benchmark(
         active_stages = stages if stages is not None else list(ALL_STAGES)
 
     effective_workers = min(4, os.cpu_count() or 1) if workers <= 0 else workers
-    all_papers = load_selected_papers(papers_path, split=split)
+    all_papers = load_selected_papers(papers_path, split=split, cohort=cohort)
     papers_sha256 = sha256_canonical(all_papers)
     normalized_paper_ids = list(dict.fromkeys(paper_ids)) if paper_ids else []
     if normalized_paper_ids:
@@ -738,7 +739,7 @@ def run_benchmark(
     if fetch_release:
         keys = {p["archive_key"] for p in papers if "github-release" in (p.get("mirrors") or [])}
         if "5" in active_stages:
-            kf = build_stage5_known_findings(root, get_snapshot(), split=split)
+            kf = build_stage5_known_findings(root, get_snapshot(), split=split, cohort=cohort)
             for b in ("targets", "negative_controls", "massspecgym_design_set"):
                 for item in kf[b]:
                     if item.get("archive_key"):
@@ -780,6 +781,7 @@ def run_benchmark(
             },
             "metadata": {
                 "benchmark_date": BENCHMARK_DATE,
+                "cohort": cohort,
                 "python": platform.python_version(),
                 "platform": sys.platform,
                 "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1002,6 +1004,7 @@ def run_benchmark(
                         input_hash_base=input_hashes,
                         workers=effective_workers,
                         split=split,
+                        cohort=cohort,
                     )
                     s5_wall = time.perf_counter() - t_s5
                     metrics["stage5"] = s5_res["stage5"]
@@ -1025,13 +1028,14 @@ def list_needed_sources(
     papers_path: Path = PAPERS_PATH,
     split: str = "all",
     stages: list[str] | None = None,
+    cohort: str = "all",
 ) -> list[str]:
     active_stages = stages if stages is not None else list(ALL_STAGES)
-    papers = load_selected_papers(papers_path, split=split)
+    papers = load_selected_papers(papers_path, split=split, cohort=cohort)
     sources = {p["source_id"] for p in papers}
     if "5" in active_stages:
         snap = StoreSnapshot.load(root)
-        kf = build_stage5_known_findings(root, snap, split=split)
+        kf = build_stage5_known_findings(root, snap, split=split, cohort=cohort)
         for b in ("targets", "negative_controls", "massspecgym_design_set"):
             for item in kf[b]:
                 if item.get("source_id"):
@@ -1053,6 +1057,12 @@ def main() -> int:
     parser.add_argument("--fast", action="store_true", help="Fast local loop over the development papers: stages 1,2,3,7, one run per paper, no tracemalloc, disk caches")
     parser.add_argument("--include-held-back", action="store_true", help="Let --fast run with --set test or --set all")
     parser.add_argument("--paper", action="append", default=None, help="Filter to a specific source_id (repeatable)")
+    parser.add_argument(
+        "--cohort",
+        choices=("all", "v1", "v2"),
+        default="all",
+        help="Run one cohort only; v1 is the original 40 papers, checked against baseline-v1.json",
+    )
     parser.add_argument("--cache-dir", type=Path, default=None, help="Disk cache directory; needs --fast (default $INTAKE_BENCH_CACHE or ~/.cache/rewire-intake-bench). Without --fast no cache is used")
     args = parser.parse_args()
     if args.split is None:
@@ -1068,7 +1078,7 @@ def main() -> int:
         return 2
 
     if args.list_sources is not None:
-        sids = list_needed_sources(root=args.root, papers_path=args.papers, split=args.split, stages=stages)
+        sids = list_needed_sources(root=args.root, papers_path=args.papers, split=args.split, stages=stages, cohort=args.cohort)
         args.list_sources.parent.mkdir(parents=True, exist_ok=True)
         args.list_sources.write_text("\n".join(sids) + "\n", encoding="utf-8")
         print(f"Wrote {len(sids)} source IDs to {args.list_sources}")
@@ -1096,6 +1106,7 @@ def main() -> int:
             paper_ids=args.paper,
             cache_dir=resolved_cache_dir,
             include_held_back=args.include_held_back,
+            cohort=args.cohort,
         )
     except (ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
