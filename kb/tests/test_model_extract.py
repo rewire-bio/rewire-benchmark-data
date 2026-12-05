@@ -1,0 +1,64 @@
+"""Tests for the model-first extractor's code steps (no model calls)."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+KB = Path(__file__).resolve().parents[1]
+for p in (KB / "benchmark", KB):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from model_extract.expand import expand_and_check  # noqa: E402
+from model_extract.inputs import Unit, _grid_units, col_index, col_letter  # noqa: E402
+
+
+class AddressTest(unittest.TestCase):
+    def test_letters_round_trip(self) -> None:
+        for i in (0, 25, 26, 51, 52, 701, 702):
+            self.assertEqual(col_index(col_letter(i)), i)
+
+
+class TableAnswerTest(unittest.TestCase):
+    def _unit(self) -> Unit:
+        return Unit(kind="table", unit_id="u", file="f.pdf", text="", check_texts={"3": "Model A 0.912 (0.004)  0.71\nModel B 0.88"})
+
+    def test_value_on_named_page_is_kept(self) -> None:
+        ans = {"tables": [{"file": "f.pdf", "page": 3, "label": "Table 1", "caption": "", "metric": "AUC",
+                           "rows": [{"group": [], "label": ["Model A"], "system": "Model A"}],
+                           "columns": [{"header": ["AUC"]}], "cells": [[0, 0, "0.912 (0.004)"]]}], "text_results": []}
+        kept, drops, returned = expand_and_check(self._unit(), ans)
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]["system"], "Model A")
+        self.assertEqual(returned, 1)
+
+    def test_value_missing_from_page_is_dropped_not_repaired(self) -> None:
+        ans = {"tables": [{"file": "f.pdf", "page": 3, "label": "Table 1", "caption": "",
+                           "rows": [{"group": [], "label": ["Model B"]}], "columns": [{"header": ["AUC"]}],
+                           "cells": [[0, 0, "0.881"], [0, 5, "0.88"]]}], "text_results": []}
+        kept, drops, _ = expand_and_check(self._unit(), ans)
+        self.assertEqual(kept, [])
+        self.assertEqual(drops["value_not_in_named_text"], 1)
+        self.assertEqual(drops["index_out_of_range"], 1)
+
+    def test_page_outside_input_is_dropped(self) -> None:
+        ans = {"tables": [], "text_results": [{"value": "0.88", "file": "f.pdf", "page": 9, "context": "x", "metric": "AUC", "system": "B"}]}
+        kept, drops, _ = expand_and_check(self._unit(), ans)
+        self.assertEqual(kept, [])
+        self.assertEqual(drops["page_not_in_input"], 1)
+
+
+class GridAnswerTest(unittest.TestCase):
+    def test_layout_is_expanded_from_sheet_cells(self) -> None:
+        rows = [["Tool", "AUC", "Note"], ["A", "0.9", "x"], ["B", "0.8", ""], ["mean", "n/a", ""]]
+        unit = _grid_units("s.xlsx", "Sheet1", rows, "layer", "g")[0]
+        ans = {"blocks": [{"label": "Table S1", "header_rows": [1], "first_row": 2, "last_row": 4,
+                           "label_columns": ["A"], "system_column": "A",
+                           "value_columns": [{"column": "B", "header": ["AUC"], "metric": "AUC"}]}]}
+        kept, drops, _ = expand_and_check(unit, ans)
+        self.assertEqual([(k["cell"], k["value"], k["system"]) for k in kept], [("B2", "0.9", "A"), ("B3", "0.8", "B")])
+
+
+if __name__ == "__main__":
+    unittest.main()

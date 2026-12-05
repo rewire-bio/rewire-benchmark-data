@@ -1,0 +1,216 @@
+"""Convert kept model results into the candidate and record shapes the benchmark scores.
+
+Every kept result becomes a candidate. A candidate is promoted to a result record when its
+printed metric resolves to a metric concept, it names a system, and a unit can be decided; the
+mapping uses the pipeline's own resolvers (`resolve_metric_heading`, the metric directions and
+`promote._unit_for_cell`) so "promoted" means what it means for the rule pipeline.
+
+Row identity: the row's own label cells are joined with " / " into `row_label`; section or
+block headings the row sits under go into `span.prefix`, where the benchmark looks for a block
+name. This rule was fixed before any scoring.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from functools import lru_cache
+from typing import Any
+
+import extract as kb_extract
+import promote as kb_promote
+
+_LEAD_NUM_RE = re.compile(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?")
+
+
+def _h(*parts: Any, n: int = 16) -> str:
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:n]
+
+
+@lru_cache(maxsize=1)
+def _vocab() -> dict[str, Any]:
+    metric_labels, metric_directions = kb_promote._load_metric_vocab()
+    return {
+        "metric_labels": metric_labels,
+        "metric_directions": metric_directions,
+        "unit_labels": kb_extract.load_scheme_labels("unit", kb_extract.REPO_ROOT),
+        "valid_units": kb_promote._load_valid_concepts("unit"),
+    }
+
+
+def numeric_of(value: str) -> str | None:
+    for resource in (False, True):
+        try:
+            got = kb_extract.read_cell_value(value, resource_units=resource)
+        except Exception:
+            got = None
+        if got is not None and got[0] is not None:
+            return str(got[0])
+    m = _LEAD_NUM_RE.search(value.replace("−", "-").replace(" ", "").replace(",", ""))
+    return m.group(0).lstrip("+") if m else None
+
+
+def resolve_metric(rec: dict[str, Any]) -> tuple[str | None, str]:
+    labels = _vocab()["metric_labels"]
+    tries = [rec.get("metric") or ""]
+    if rec.get("col_header"):
+        tries += [rec["col_header"][-1], " ".join(rec["col_header"])]
+    for t in tries:
+        t = str(t).strip()
+        if not t:
+            continue
+        key, _n, _prefix = kb_extract.resolve_metric_heading(labels, t)
+        if key:
+            return key, t
+    return None, str(rec.get("metric") or "")
+
+
+def decide_unit(rec: dict[str, Any], metric_key: str, numeric: str, heading: str) -> tuple[str | None, str | None]:
+    v = _vocab()
+    printed_unit = str(rec.get("unit") or "").strip()
+    decided = None
+    if printed_unit:
+        if "%" in printed_unit or printed_unit.lower() in ("percent", "percentage"):
+            decided = "percent"
+        else:
+            decided, _ = kb_extract.lookup(v["unit_labels"], printed_unit)
+    head = f"{heading} ({printed_unit})" if printed_unit and printed_unit not in heading else heading
+    try:
+        return kb_promote._unit_for_cell(
+            metric_key=metric_key,
+            numeric_value=numeric,
+            printed_value=rec["value"],
+            metric_heading=head,
+            decided_unit=decided,
+            unit_labels=v["unit_labels"],
+            valid_units=v["valid_units"],
+            header_levels=rec.get("col_header") or [],
+            caption=rec.get("caption") or "",
+        )
+    except (ValueError, TypeError) as exc:
+        return None, f"unit_error:{exc}"
+
+
+def _locator(rec: dict[str, Any], source_id: str) -> str:
+    parts = []
+    if rec.get("file") and rec["file"] != source_id:
+        parts.append(rec["file"])
+    if rec.get("table_label"):
+        parts.append(rec["table_label"])
+    if rec["kind"] == "grid":
+        parts.append(f"sheet '{rec.get('sheet', '')}' cell {rec['cell']}")
+    if rec.get("page") is not None:
+        parts.append(f"page {rec['page']}")
+    if rec["kind"] == "text":
+        parts.append(f"text: {rec.get('context', '')[:200]}")
+    else:
+        if rec.get("row_group"):
+            parts.append(f"block '{' / '.join(rec['row_group'])}'")
+        if rec.get("row_label"):
+            parts.append(f"row '{' / '.join(rec['row_label'])}'")
+        if rec.get("col_header"):
+            parts.append(f"column '{' | '.join(rec['col_header'])}'")
+    return ", ".join(parts)
+
+
+def build_outputs(source_id: str, results: list[dict[str, Any]]) -> dict[str, Any]:
+    v = _vocab()
+    table_index: dict[str, int] = {}
+    candidates: list[dict[str, Any]] = []
+    records: dict[str, dict[str, Any]] = {}
+    tables: dict[int, dict[str, Any]] = {}
+    seen_cids: set[str] = set()
+    for rec in results:
+        tidx = table_index.setdefault(rec["table_key"], len(table_index))
+        tbl = tables.setdefault(tidx, {"table_index": tidx, "label": rec.get("table_label", ""), "kept_cells": [], "excluded_cells": []})
+        loc = _locator(rec, source_id)
+        numeric = numeric_of(rec["value"])
+        cid = "mx-" + _h(source_id, rec["unit_id"], rec["table_key"], loc, rec["value"])
+        if cid in seen_cids:
+            continue
+        seen_cids.add(cid)
+        cand = {
+            "candidate_id": cid,
+            "source_id": source_id,
+            "source_locator": loc,
+            "layer_sha256": rec.get("layer", ""),
+            "anchor": {
+                "kind": "table" if rec["kind"] != "text" else "text",
+                "index": tidx,
+                "table_index": tidx,
+                "label": rec.get("table_label", ""),
+                "caption": rec.get("caption", ""),
+            },
+            "row_label": " / ".join(rec.get("row_label") or []),
+            "row_label_parts": list(rec.get("row_group") or []) + list(rec.get("row_label") or []),
+            "column_header": list(rec.get("col_header") or []),
+            "printed_value": rec["value"],
+            "numeric_value": numeric,
+            "span": {"prefix": " ".join(rec.get("row_group") or []), "exact": rec["value"], "suffix": ""},
+            "metric": {"printed": rec.get("metric")},
+            "model": {"printed": rec.get("system")},
+            "fields": {k: rec.get(k) for k in ("dataset", "split", "conditions", "direction", "unit")},
+        }
+        if rec.get("cell"):
+            cand["position"] = {"cell": rec["cell"], "sheet": rec.get("sheet", "")}
+        if rec.get("page") is not None:
+            cand["page"] = rec["page"]
+        candidates.append(cand)
+
+        if numeric is None:
+            tbl["excluded_cells"].append({"candidate_id": cid, "reason": "no_numeric_value"})
+            continue
+        metric_key, heading = resolve_metric(rec)
+        cand["metric"]["decided"] = metric_key
+        if metric_key is None:
+            tbl["excluded_cells"].append({"candidate_id": cid, "reason": "unresolved_metric"})
+            continue
+        system = str(rec.get("system") or "").strip()
+        if not system:
+            tbl["excluded_cells"].append({"candidate_id": cid, "reason": "no_system"})
+            continue
+        unit_key, unit_detail = decide_unit(rec, metric_key, numeric, heading)
+        if unit_key is None:
+            tbl["excluded_cells"].append({"candidate_id": cid, "reason": unit_detail or "no_unit"})
+            continue
+        model_dir = str(rec.get("direction") or "")
+        direction = v["metric_directions"].get(metric_key) or (model_dir if model_dir in ("higher", "lower") else "unknown")
+
+        sys_id = "configuration-mx-" + _h(source_id, system)
+        cond = " | ".join(str(x) for x in (rec.get("dataset"), rec.get("split"), rec.get("conditions")) if x)
+        eval_id = "evaluation-mx-" + _h(source_id, system, cond, rec["table_key"])
+        res_id = "result-mx-" + _h(cid)
+        records.setdefault(sys_id, {
+            "id": sys_id, "kind": "configuration", "name": system, "source_ids": [source_id],
+            "links": [], "attributes": {"reported_name": system},
+        })
+        records.setdefault(eval_id, {
+            "id": eval_id, "kind": "evaluation", "name": f"{system}: {cond}"[:500], "source_ids": [source_id],
+            "links": [{"relation": "system", "target_id": sys_id}],
+            "attributes": {"dataset": rec.get("dataset"), "split": rec.get("split"), "protocol": cond},
+        })
+        res_attrs = {
+            "candidate_id": cid,
+            "metric": metric_key,
+            "metric_direction": direction,
+            "numeric_value": numeric,
+            "printed_value": rec["value"],
+            "source_locator": loc,
+            "unit": unit_key,
+            "promoted_by": "kb/model_extract",
+        }
+        if unit_detail:
+            res_attrs["unit_detail"] = unit_detail
+        if rec.get("split"):
+            res_attrs["split"] = rec["split"]
+        records[res_id] = {
+            "id": res_id, "kind": "result", "name": f"{system}: {heading}"[:500], "source_ids": [source_id],
+            "links": [{"relation": "evaluation", "target_id": eval_id}], "attributes": res_attrs,
+        }
+        tbl["kept_cells"].append({"candidate_id": cid, "result_id": res_id})
+    return {
+        "candidates": candidates,
+        "records": list(records.values()),
+        "promote_json": {"tables": [tables[k] for k in sorted(tables)]},
+        "tables": len(table_index),
+    }
