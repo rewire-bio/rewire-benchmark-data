@@ -7,6 +7,15 @@ on:
       - "inbox/**"
       - "docs/intake-benchmark.md"
       - ".github/workflows/intake-benchmark.yml"
+      - "shared/**"
+      - "scripts/**"
+      - "lib/**"
+      - "prompts/**"
+      - "data/ontology/**"
+      - "data/vocab/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
   push:
     branches:
       - main
@@ -15,6 +24,15 @@ on:
       - "inbox/**"
       - "docs/intake-benchmark.md"
       - ".github/workflows/intake-benchmark.yml"
+      - "shared/**"
+      - "scripts/**"
+      - "lib/**"
+      - "prompts/**"
+      - "data/ontology/**"
+      - "data/vocab/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:

@@ -206,6 +206,60 @@ def check(
         against = f"{BASELINE_REL} of {base_ref}"
     else:
         against = str(baseline)
+
+    added, removed = dev_set_change(run_dir, baseline)
+    set_lines: list[str] = []
+    if added or removed:
+        change = f"added {added or 'none'}, removed {removed or 'none'}"
+        if OUTPUT_CHANGE_LABEL not in labels:
+            msg = (
+                f"The development papers differ from those in {against} ({change}). A smaller or different set "
+                f"would be compared with itself; if the change is intended, add the label {OUTPUT_CHANGE_LABEL}."
+            )
+            print(f"::error::{msg}")
+            return 1, [f"**Normal path against main: development set changed.** {msg}"]
+        print(f"::warning::The development papers differ from {against} ({change}); accepted by the {OUTPUT_CHANGE_LABEL} label.")
+        set_lines = [
+            f"**Development set changed, accepted by the {OUTPUT_CHANGE_LABEL} label.**",
+            *[f"- added: {sid}" for sid in added],
+            *[f"- removed: {sid}" for sid in removed],
+        ]
+    code, summary = _compare_with_main(
+        root=root, run_dir=run_dir, baseline=baseline, against=against, base_ref=base_ref,
+        work_dir=work_dir, workers=workers, labels=labels, paths=paths,
+    )
+    return code, set_lines + summary
+
+
+def dev_set_change(run_dir: Path, baseline: Path) -> tuple[list[str], list[str]]:
+    """Development source_ids the run has and the baseline lacks, and the other way round."""
+    run_ids = set()
+    papers_dir = run_dir / "papers"
+    if papers_dir.is_dir():
+        for path in papers_dir.glob("*.json"):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if doc.get("split", "dev") == "dev":
+                run_ids.add(str(doc.get("source_id") or path.stem))
+    try:
+        doc = json.loads(baseline.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        doc = {}
+    base_ids = set(((((doc.get("sets") or {}).get("dev") or {}).get("metrics") or {}).get("stage6") or {}).get("paper_hashes") or {})
+    return sorted(run_ids - base_ids), sorted(base_ids - run_ids)
+
+
+def _compare_with_main(
+    *,
+    root: Path,
+    run_dir: Path,
+    baseline: Path,
+    against: str,
+    base_ref: str,
+    work_dir: Path,
+    workers: int,
+    labels: list[str],
+    paths: list[str],
+) -> tuple[int, list[str]]:
     rep = compare_dir_to_baseline(run_dir, baseline, "dev")
     forced = forces_reference(paths)
     if forced or not (rep["equal"] and rep["store_matches_baseline"] is True):

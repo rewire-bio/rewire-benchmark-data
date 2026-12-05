@@ -681,7 +681,16 @@ def cache_lock(cache_dir: Path):
     """Hold the cache directory's lock: pruning and run registration never overlap."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     with open(cache_dir / ".lock", "a+b") as fh:
-        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        except OSError as exc:
+            print(
+                f"warning: cannot lock {cache_dir / '.lock'} ({exc}); continuing without the lock, so a run "
+                "started at the same moment from another checkout may lose a cache entry it is about to use",
+                file=sys.stderr,
+            )
+            yield
+            return
         try:
             yield
         finally:

@@ -3439,6 +3439,20 @@ class TestFastLoopCaches(unittest.TestCase):
                 self.assertEqual(out.strip(), "ok")
             self.assertEqual(list((cache / "ingest").iterdir()), [])
 
+    def test_cache_lock_without_flock_warns_and_continues(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            err = io.StringIO()
+            with mock.patch.object(bench_common.fcntl, "flock", side_effect=OSError(45, "Operation not supported")), contextlib.redirect_stderr(err):
+                bench_common.register_cache_run(cache, Path(td))
+                rep = bench_common.prune_cache_dir(cache)
+            self.assertEqual(rep["removed"], [])
+            self.assertTrue((cache / "active" / f"{os.getpid()}.json").is_file())
+            self.assertIn("continuing without the lock", err.getvalue())
+            (cache / "active" / f"{os.getpid()}.json").unlink()
+
     def test_damaged_and_reused_registrations(self) -> None:
         day = 86400.0
         now = 1_000_000_000.0
@@ -3920,6 +3934,59 @@ class TestNormalPathCheck(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][:2], ["npm", "ci"])
         self.assertEqual(run.call_args.kwargs["cwd"], ref)
         self.assertFalse((ref / "node_modules").exists())
+
+    def test_development_set_change_needs_the_label(self) -> None:
+        baseline = self._baseline(store="store-pr")
+        (self.run_dir / "papers/p2.json").unlink()
+        TestFastLoopCaches._write_run_dir(self.run_dir, ("p3",), warm=False, store="store-pr")
+        (self.run_dir / "papers/p2.json").unlink(missing_ok=True)
+        self.assertEqual(self.npc.dev_set_change(self.run_dir, baseline), (["p3"], ["p2"]))
+
+        code, summary = self._check(baseline=baseline, changed=["kb/benchmark/papers.jsonl"])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.reference_runs, [])
+        self.assertIn("development set changed", summary[0])
+        self.assertIn("added ['p3'], removed ['p2']", summary[0])
+
+        code, summary = self._check(baseline=baseline, changed=["kb/benchmark/papers.jsonl"], labels=["intake-output-change"])
+        self.assertEqual(len(self.reference_runs), 1)
+        self.assertIn("Development set changed, accepted by the intake-output-change label.", summary[0])
+        self.assertIn("- added: p3", summary)
+        self.assertIn("- removed: p2", summary)
+
+    def test_workflow_starts_for_every_pipeline_input(self) -> None:
+        text = (REPO_ROOT / ".github/workflows/intake-benchmark.yml").read_text(encoding="utf-8")
+        lists: dict[str, list[str]] = {}
+        event = None
+        in_paths = False
+        for line in text.splitlines():
+            if line.startswith("  ") and not line.startswith("    ") and line.strip().endswith(":"):
+                event = line.strip()[:-1]
+                in_paths = False
+            elif line.strip() == "paths:":
+                in_paths = True
+                lists[event] = []
+            elif in_paths and line.strip().startswith("- "):
+                lists[event].append(line.strip()[2:].strip('"'))
+            elif in_paths and line.strip():
+                in_paths = False
+        self.assertEqual(sorted(lists), ["pull_request", "push"])
+        self.assertEqual(lists["pull_request"], lists["push"])
+
+        def triggers(path: str) -> bool:
+            return any(path.startswith(p[:-2]) if p.endswith("/**") else path == p for p in lists["pull_request"])
+
+        code_dirs = ["kb/", "scripts/omics/", "shared/omics/extract/"]  # compute_input_hashes' code hash
+        ingest_key_dirs = ["scripts/", "shared/", "lib/", "data/vocab/", "data/ontology/"]
+        inputs = [e for e in self.npc.FORCE_REFERENCE_INPUTS] + code_dirs + ingest_key_dirs
+        for entry in inputs:
+            probe = entry + "x.py" if entry.endswith("/") else entry
+            self.assertTrue(triggers(probe), entry)
+        for path in ("kb/ground.py", "shared/omics/extract/a.ts", "scripts/omics/b.ts", "lib/omics-profile.ts",
+                     "package-lock.json", "tsconfig.json", "prompts/p.md", "data/ontology/mapping.json",
+                     ".github/workflows/intake-benchmark.yml"):
+            self.assertTrue(triggers(path), path)
+            self.assertTrue(self.npc.touches_pipeline([path]), path)
 
     def test_label_accepts_a_difference_and_lists_it(self) -> None:
         baseline = self._baseline(store="store-main")
