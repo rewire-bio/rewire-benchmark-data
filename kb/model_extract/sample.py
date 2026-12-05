@@ -22,6 +22,7 @@ for p in (KB / "benchmark", KB):
         sys.path.insert(0, str(p))
 
 from common import read_archive_bytes  # noqa: E402
+from model_extract.convert import _locator  # noqa: E402
 from model_extract.expand import squash  # noqa: E402
 from model_extract.inputs import units_for_bytes  # noqa: E402
 
@@ -48,7 +49,7 @@ def main() -> int:
         res = next(x for x in doc["records"] if x["id"] == r["result_id"])
         cid = res["attributes"]["candidate_id"]
         cand = next(c for c in doc["candidates"] if c["candidate_id"] == cid)
-        kept = next(k for k in doc["results"] if k["value"] == cand["printed_value"] and (k.get("cell") == (cand.get("position") or {}).get("cell")))
+        kept = next(k for k in doc["results"] if k["value"] == cand["printed_value"] and _locator(k, sid) == cand["source_locator"])
         if sid not in unit_cache:
             raw = read_archive_bytes(doc["paper"]["archive_key"])
             unit_cache[sid] = {u.unit_id: u for u in units_for_bytes(raw, sid, doc["paper"]["archive_key"], sid, args.scratch)}
