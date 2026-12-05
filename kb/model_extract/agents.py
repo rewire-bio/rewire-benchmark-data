@@ -28,6 +28,7 @@ from .client import Extractor, SpendCapReached, TruncatedAnswer
 from .convert import build_outputs
 from .expand import expand_and_check
 from .inputs import Unit, units_for_bytes
+from . import twostep
 
 warnings.filterwarnings("ignore", category=DeprecationWarning, module=r".*adk.*")
 warnings.filterwarnings("ignore", message=r".*(SequentialAgent|ParallelAgent) is deprecated.*")
@@ -39,6 +40,13 @@ class PaperJob:
     scratch: Path
     out_dir: Path
     extractor: Extractor
+    # Two-step mode: the read step's extractor (the structure step uses `extractor`).
+    reader: Extractor | None = None
+    mode: str = "single"
+    paper_text: str = ""
+    two_kept: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    two_drops: collections.Counter = dataclasses.field(default_factory=collections.Counter)
+    two_returned: int = 0
     units: list[Unit] = dataclasses.field(default_factory=list)
     answers: list[tuple[Unit, dict[str, Any]]] = dataclasses.field(default_factory=list)
     kept: list[dict[str, Any]] = dataclasses.field(default_factory=list)
@@ -70,6 +78,10 @@ class PrepareStep(BaseAgent):
                 job.units = await asyncio.to_thread(
                     units_for_bytes, raw, p["source_id"], p["archive_key"], p["source_id"], job.scratch
                 )
+                job.paper_text = "\n".join(
+                    t for u in job.units if u.kind == "table" and (u.images or "/prose" in u.unit_id)
+                    for t in u.check_texts.values()
+                )
         yield _event(self, ctx, f"{p['source_id']}: {len(job.units)} units")
 
 
@@ -88,8 +100,85 @@ def _split_pages(unit: Unit) -> list[Unit]:
     return out
 
 
+def _account(job: PaperJob, res: Any, role: str) -> None:
+    st = job.stats
+    st["calls"] += 0 if res.replayed else 1
+    st["replayed"] += 1 if res.replayed else 0
+    st["input_tokens"] += res.usage["input"]
+    st["output_tokens"] += res.usage["output"]
+    st["thought_tokens"] += res.usage["thoughts"]
+    st["model_seconds"] += res.seconds
+    by = st.setdefault("by_step", {})
+    b = by.setdefault(role, {"calls": 0, "input": 0, "output": 0, "thoughts": 0, "cached": 0})
+    b["calls"] += 1
+    for k in ("input", "output", "thoughts", "cached"):
+        b[k] += res.usage.get(k, 0)
+    st.setdefault("answer_keys", []).append(res.key)
+
+
 class ExtractStep(BaseAgent):
     job: Any = None
+
+    async def _guarded(self, coro_fn, unit: Unit, what: str):
+        job: PaperJob = self.job
+        try:
+            return await coro_fn()
+        except SpendCapReached as exc:
+            job.stats["failures"].append(f"spend_cap: {exc}")
+        except TruncatedAnswer as exc:
+            job.stats["failures"].append(f"{what}: {exc}")
+        except Exception as exc:
+            job.stats["failures"].append(f"{what} {unit.unit_id}: {type(exc).__name__}: {str(exc)[:300]}")
+        return None
+
+    async def _two(self, unit: Unit) -> None:
+        """Read then structure, for PDF page groups and markup tables; one flat call for text."""
+        job: PaperJob = self.job
+        sid = job.paper["source_id"]
+        if unit.kind == "grid":
+            return await self._one(unit)
+        st = job.stats
+        if "/prose" in unit.unit_id or unit.images:
+            text_only = unit.text if "/prose" in unit.unit_id else "\n\n".join(f"=== Page {p} ===\n{t}" for p, t in unit.check_texts.items())
+            res = await self._guarded(lambda: job.extractor.call("text", f"File: {unit.file}\n\n{text_only}", [], f"{sid}:{unit.unit_id}:text",
+                                                                 system=twostep.TEXT_SYSTEM_PROMPT, schema=twostep.TEXT_SCHEMA), unit, "text")
+            if res is not None:
+                _account(job, res, "text")
+                recs = twostep.expand_text(unit, res.answer)
+                job.two_returned += len(recs)
+                job.two_kept += twostep.check_records(unit, recs, job.two_drops)
+            if "/prose" in unit.unit_id:
+                return
+        reader = job.reader or job.extractor
+        res = await self._guarded(lambda: reader.call("read", unit.text, unit.images, f"{sid}:{unit.unit_id}:read",
+                                                      system=twostep.READ_SYSTEM_PROMPT, schema=twostep.READ_SCHEMA), unit, "read")
+        if res is None:
+            return
+        _account(job, res, "read")
+        tables = [t for t in res.answer.get("tables") or [] if any(not b.get("section") for b in t.get("body") or [])]
+        st["tables_transcribed"] = st.get("tables_transcribed", 0) + len(tables)
+
+        async def structure_chunk(t_i: int, tbl: dict[str, Any], rows: list[int], k: int) -> list[dict[str, Any]]:
+            cites = twostep.citing_sentences(str(tbl.get("label") or ""), job.paper_text)
+            text = (f"File: {unit.file}\nPage: {tbl.get('page')}\n\n{twostep.render_transcript(tbl, rows)}\n\n"
+                    f"Sentences citing this table:\n" + ("\n".join(f"- {c}" for c in cites) or "(none found)"))
+            r2 = await self._guarded(lambda: job.extractor.call("structure", text, [], f"{sid}:{unit.unit_id}:t{t_i}:c{k}:structure",
+                                                                system=twostep.STRUCT_SYSTEM_PROMPT, schema=twostep.STRUCT_SCHEMA), unit, "structure")
+            if r2 is None:
+                return []
+            _account(job, r2, "structure")
+            recs = twostep.expand_structured(unit, tbl, t_i, r2.answer, job.two_drops, rows=set(rows))
+            job.two_returned += len(recs)
+            return twostep.check_records(unit, recs, job.two_drops)
+
+        async def structure(t_i: int, tbl: dict[str, Any]) -> None:
+            parts = await asyncio.gather(*(structure_chunk(t_i, tbl, rows, k) for k, rows in enumerate(twostep.row_chunks(tbl))))
+            kept = [x for p in parts for x in p]
+            job.two_kept += kept
+            if not kept:
+                st["tables_without_results"] = st.get("tables_without_results", 0) + 1
+
+        await asyncio.gather(*(structure(i, t) for i, t in enumerate(tables)))
 
     async def _one(self, unit: Unit) -> None:
         job: PaperJob = self.job
@@ -107,19 +196,13 @@ class ExtractStep(BaseAgent):
         except Exception as exc:  # recorded, the paper continues with its other units
             job.stats["failures"].append(f"{unit.unit_id}: {type(exc).__name__}: {str(exc)[:300]}")
             return
-        st = job.stats
-        st["calls"] += 0 if res.replayed else 1
-        st["replayed"] += 1 if res.replayed else 0
-        st["input_tokens"] += res.usage["input"]
-        st["output_tokens"] += res.usage["output"]
-        st["thought_tokens"] += res.usage["thoughts"]
-        st["model_seconds"] += res.seconds
-        st.setdefault("answer_keys", []).append(res.key)
+        _account(job, res, "grid" if unit.kind == "grid" else "single")
         job.answers.append((unit, res.answer))
 
     async def _run_async_impl(self, ctx: InvocationContext) -> AsyncGenerator[Event, None]:
         job: PaperJob = self.job
-        await asyncio.gather(*(self._one(u) for u in job.units))
+        step = self._two if job.mode == "two" else self._one
+        await asyncio.gather(*(step(u) for u in job.units))
         yield _event(self, ctx, f"{job.paper['source_id']}: {len(job.answers)} answers")
 
 
@@ -135,6 +218,9 @@ class CheckStep(BaseAgent):
             job.kept += kept
             drops.update(d)
             returned += n
+        job.kept += job.two_kept
+        drops.update(job.two_drops)
+        returned += job.two_returned + sum(v for k, v in job.two_drops.items() if k in ("malformed_cell", "index_out_of_range", "value_not_at_transcript_cell"))
         job.stats.update(returned=returned, kept=len(job.kept), drops=dict(drops))
         yield _event(self, ctx, f"{job.paper['source_id']}: kept {len(job.kept)} of {returned}")
 
@@ -154,8 +240,9 @@ class ConvertStep(BaseAgent):
         yield _event(self, ctx, f"{job.paper['source_id']}: {job.stats['promoted']} promoted")
 
 
-async def run_papers(papers: list[dict[str, Any]], extractor: Extractor, scratch: Path, out_dir: Path) -> list[PaperJob]:
-    jobs = [PaperJob(paper=p, scratch=scratch, out_dir=out_dir, extractor=extractor) for p in papers]
+async def run_papers(papers: list[dict[str, Any]], extractor: Extractor, scratch: Path, out_dir: Path,
+                     mode: str = "single", reader: Extractor | None = None) -> list[PaperJob]:
+    jobs = [PaperJob(paper=p, scratch=scratch, out_dir=out_dir, extractor=extractor, mode=mode, reader=reader) for p in papers]
     seqs = [
         SequentialAgent(
             name=f"paper_{i}",

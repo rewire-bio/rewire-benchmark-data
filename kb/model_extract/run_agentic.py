@@ -44,7 +44,7 @@ def _spent(store: Path) -> float:
     return sum(json.loads(l)["usd"] for l in led.read_text().splitlines() if l.strip()) if led.is_file() else 0.0
 
 
-async def _adk_session(tools: agentic.PaperTools, model: str, label: str) -> dict[str, Any]:
+async def _adk_session(tools: agentic.PaperTools, model: str, label: str, acc: dict[str, Any]) -> dict[str, Any]:
     from google.adk.agents import LlmAgent
     from google.adk.runners import InMemoryRunner
     from google.adk.agents.run_config import RunConfig
@@ -70,8 +70,7 @@ async def _adk_session(tools: agentic.PaperTools, model: str, label: str) -> dic
     )
     runner = InMemoryRunner(agent=agent, app_name="mx_agent")
     sess = await runner.session_service.create_session(app_name="mx_agent", user_id="bench")
-    usage = collections.Counter()
-    llm_calls = 0
+    usage = acc["usage"]
     final = ""
     async for ev in runner.run_async(
         user_id="bench", session_id=sess.id,
@@ -80,17 +79,17 @@ async def _adk_session(tools: agentic.PaperTools, model: str, label: str) -> dic
     ):
         um = ev.usage_metadata
         if um is not None:
-            llm_calls += 1
+            acc["llm_calls"] += 1
             usage["input"] += um.prompt_token_count or 0
             usage["output"] += um.candidates_token_count or 0
             usage["thoughts"] += um.thoughts_token_count or 0
             usage["cached"] += um.cached_content_token_count or 0
         if ev.content and ev.content.parts and ev.is_final_response():
             final = "".join(p.text or "" for p in ev.content.parts)
-    return {"usage": dict(usage), "llm_calls": llm_calls, "final": final[:500]}
+    return {"usage": dict(usage), "llm_calls": acc["llm_calls"], "final": final[:500]}
 
 
-async def _langgraph_session(tools: agentic.PaperTools, model: str, label: str) -> dict[str, Any]:
+async def _langgraph_session(tools: agentic.PaperTools, model: str, label: str, acc: dict[str, Any]) -> dict[str, Any]:
     import base64
 
     from langchain_core.messages import HumanMessage, SystemMessage
@@ -110,25 +109,32 @@ async def _langgraph_session(tools: agentic.PaperTools, model: str, label: str) 
             return {"messages": [msgs[-1]], "llm_input_messages": msgs}
         return {"llm_input_messages": msgs}
 
+    from langchain_core.callbacks import BaseCallbackHandler
+
+    usage = acc["usage"]
+
+    class Usage(BaseCallbackHandler):
+        def on_llm_end(self, response, **kwargs):
+            for gens in response.generations:
+                for g in gens:
+                    um = getattr(getattr(g, "message", None), "usage_metadata", None)
+                    if um:
+                        acc["llm_calls"] += 1
+                        reasoning = (um.get("output_token_details") or {}).get("reasoning", 0)
+                        usage["input"] += um.get("input_tokens", 0)
+                        usage["output"] += um.get("output_tokens", 0) - reasoning
+                        usage["thoughts"] += reasoning
+                        usage["cached"] += (um.get("input_token_details") or {}).get("cache_read", 0)
+
     graph = create_react_agent(llm, lc_tools, prompt=SystemMessage(content=agentic.AGENT_INSTRUCTION), pre_model_hook=pre_model)
-    usage = collections.Counter()
-    llm_calls = 0
     final = ""
     result = await graph.ainvoke(
         {"messages": [HumanMessage(content="Extract the results from this paper.")]},
-        config={"recursion_limit": 2 * MAX_LLM_CALLS + 1},
+        config={"recursion_limit": 2 * MAX_LLM_CALLS + 1, "callbacks": [Usage()]},
     )
-    for m in result["messages"]:
-        um = getattr(m, "usage_metadata", None)
-        if um:
-            llm_calls += 1
-            usage["input"] += um.get("input_tokens", 0)
-            usage["output"] += um.get("output_tokens", 0) - (um.get("output_token_details") or {}).get("reasoning", 0)
-            usage["thoughts"] += (um.get("output_token_details") or {}).get("reasoning", 0)
-            usage["cached"] += (um.get("input_token_details") or {}).get("cache_read", 0)
     if result["messages"]:
         final = str(result["messages"][-1].content)[:500]
-    return {"usage": dict(usage), "llm_calls": llm_calls, "final": final}
+    return {"usage": dict(usage), "llm_calls": acc["llm_calls"], "final": final}
 
 
 async def run_paper(paper: dict, args: argparse.Namespace, sem: asyncio.Semaphore) -> dict[str, Any]:
@@ -153,29 +159,31 @@ async def run_paper(paper: dict, args: argparse.Namespace, sem: asyncio.Semaphor
             tools.submissions = stored["submissions"]
             session = stored["session"]
             stats["replayed"] = True
+            stats["failures"] = list(session.get("failures") or [])
         else:
             async with sem:
                 if _spent(args.store) >= args.cap:
                     stats["failures"].append("spend_cap")
                 else:
                     t0 = time.perf_counter()
+                    acc: dict[str, Any] = {"usage": collections.Counter(), "llm_calls": 0}
                     try:
                         fn = _adk_session if args.harness == "adk" else _langgraph_session
-                        session = await asyncio.wait_for(fn(tools, args.model, sid), timeout=PAPER_TIMEOUT_S)
+                        session = await asyncio.wait_for(fn(tools, args.model, sid, acc), timeout=PAPER_TIMEOUT_S)
                     except asyncio.TimeoutError:
                         stats["failures"].append("timeout")
-                        session = {"usage": {}, "llm_calls": 0, "final": ""}
+                        session = {"usage": dict(acc["usage"]), "llm_calls": acc["llm_calls"], "final": ""}
                     except Exception as exc:
                         stats["failures"].append(f"{type(exc).__name__}: {str(exc)[:300]}")
-                        session = {"usage": {}, "llm_calls": 0, "final": ""}
+                        session = {"usage": dict(acc["usage"]), "llm_calls": acc["llm_calls"], "final": ""}
                     session["seconds"] = round(time.perf_counter() - t0, 1)
                     session["tool_calls"] = tools.tool_calls
                     session["tool_errors"] = tools.errors
                     usd = cost_usd(args.model, session["usage"])
                     with open(args.store / "spend.jsonl", "a") as fh:
                         fh.write(json.dumps({"model": args.model, "label": f"{args.harness}:{sid}", "key": key, "usd": usd, **session["usage"]}) + "\n")
-                    if not stats["failures"]:
-                        agentic.save_replay(args.store, key, {"submissions": tools.submissions, "session": session})
+                    session["failures"] = list(stats["failures"])
+                    agentic.save_replay(args.store, key, {"submissions": tools.submissions, "session": session})
     kept_all: list[dict] = []
     drops: collections.Counter[str] = collections.Counter()
     returned = 0

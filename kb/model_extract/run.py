@@ -35,6 +35,9 @@ def main() -> int:
     ap.add_argument("--papers", type=Path, default=PAPERS_PATH, help="Paper list (papers.jsonl)")
     ap.add_argument("--paper", action="append", help="Limit to these source ids")
     ap.add_argument("--concurrency", type=int, default=8)
+    ap.add_argument("--mode", choices=("single", "two"), default="single",
+                    help="single: one structured call per unit; two: read (transcribe) then structure")
+    ap.add_argument("--read-model", choices=sorted(PRICES), help="Two-step only: model for the read step (default --model)")
     args = ap.parse_args()
     if args.split != "dev":
         print("Only the development half may be run.", file=sys.stderr)
@@ -46,22 +49,30 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     args.scratch.mkdir(parents=True, exist_ok=True)
     ex = Extractor(args.model, args.store, concurrency=args.concurrency)
+    reader = Extractor(args.read_model, args.store, concurrency=args.concurrency) if args.read_model else None
     t0 = time.perf_counter()
-    jobs = asyncio.run(run_papers(papers, ex, args.scratch, args.out))
+    jobs = asyncio.run(run_papers(papers, ex, args.scratch, args.out, mode=args.mode, reader=reader))
     wall = time.perf_counter() - t0
 
     rows = []
     for j in jobs:
         st = j.stats
-        usage = {"input": st["input_tokens"], "output": st["output_tokens"], "thoughts": st["thought_tokens"]}
+        usd = 0.0
+        for step, b in (st.get("by_step") or {}).items():
+            m = args.read_model if (step == "read" and args.read_model) else args.model
+            usd += cost_usd(m, b)
         rows.append({"source_id": j.paper["source_id"], **{k: v for k, v in st.items() if k != "answer_keys"},
-                     "usd": round(cost_usd(args.model, usage), 4)})
+                     "usd": round(usd, 4)})
     summary = {
         "model": args.model,
+        "read_model": args.read_model or (args.model if args.mode == "two" else None),
+        "mode": args.mode,
+        "thinking_level": "LOW",
+        "structured_output": "native constrained JSON (response_json_schema), no retry; invalid or cut answers are counted as failures",
         "set": args.split,
         "wall_seconds": round(wall, 1),
-        "live_calls": ex.calls,
-        "replayed_calls": ex.replays,
+        "live_calls": ex.calls + (reader.calls if reader else 0),
+        "replayed_calls": ex.replays + (reader.replays if reader else 0),
         "ledger_spend_usd_all_runs": round(ex.spent(), 4),
         "usd": round(sum(r["usd"] for r in rows), 4),
         "input_tokens": sum(r["input_tokens"] for r in rows),

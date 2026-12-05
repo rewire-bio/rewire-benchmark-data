@@ -56,7 +56,10 @@ def main() -> int:
         context = ""
         if unit is not None and unit.kind == "grid":
             rown = re.sub(r"[A-Z]+", "", kept["cell"])
-            context = " | ".join(f"{a}={v}" for a, v in unit.cells.items() if re.sub(r"[A-Z]+", "", a) in (rown, "1", "2"))[:1500]
+            coln = re.sub(r"\d+", "", kept["cell"])
+            head = [f"{coln}{i}={unit.cells.get(f'{coln}{i}', '')}" for i in range(1, 5)]
+            lab = [f"{c}{rown}={unit.cells.get(f'{c}{rown}', '')}" for c in ("A", "B", "C")]
+            context = f"column cells: {' | '.join(head)}; row label cells: {' | '.join(lab)}; value {kept['cell']}={unit.cells.get(kept['cell'])}"
         elif unit is not None:
             text = unit.check_texts.get(str(kept.get("page")), "") if "" not in unit.check_texts else unit.check_texts[""]
             flat = re.sub(r"\s+", " ", text)

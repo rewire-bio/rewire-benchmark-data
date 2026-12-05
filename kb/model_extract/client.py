@@ -86,14 +86,14 @@ class Extractor:
             return 0.0
         return sum(json.loads(l)["usd"] for l in self.ledger.read_text().splitlines() if l.strip())
 
-    def request_key(self, kind: str, text: str, images: list[bytes]) -> str:
+    def request_key(self, kind: str, text: str, images: list[bytes], system: str, schema: dict) -> str:
         h = hashlib.sha256()
         cfg = {
             "model": self.model,
             "prompt_version": prompts.PROMPT_VERSION,
             "kind": kind,
-            "system": prompts.GRID_SYSTEM_PROMPT if kind == "grid" else prompts.TABLE_SYSTEM_PROMPT,
-            "schema": prompts.GRID_SCHEMA if kind == "grid" else prompts.TABLE_SCHEMA,
+            "system": system,
+            "schema": schema,
             "thinking": THINKING_LEVEL,
             "max_out": MAX_OUTPUT_TOKENS,
         }
@@ -103,8 +103,13 @@ class Extractor:
             h.update(hashlib.sha256(img).digest())
         return h.hexdigest()
 
-    async def call(self, kind: str, text: str, images: list[bytes], label: str) -> CallResult:
-        key = self.request_key(kind, text, images)
+    async def call(self, kind: str, text: str, images: list[bytes], label: str,
+                   system: str | None = None, schema: dict | None = None) -> CallResult:
+        """kind "grid" and "table" use the single-call prompts unless system and schema are given."""
+        if system is None:
+            system = prompts.GRID_SYSTEM_PROMPT if kind == "grid" else prompts.TABLE_SYSTEM_PROMPT
+            schema = prompts.GRID_SCHEMA if kind == "grid" else prompts.TABLE_SCHEMA
+        key = self.request_key(kind, text, images, system, schema)
         path = self.store_dir / f"{key}.json"
         if path.is_file():
             doc = json.loads(path.read_text())
@@ -118,9 +123,9 @@ class Extractor:
             parts = [types.Part.from_bytes(data=img, mime_type="image/jpeg") for img in images]
             parts.append(types.Part.from_text(text=text))
             config = types.GenerateContentConfig(
-                system_instruction=prompts.GRID_SYSTEM_PROMPT if kind == "grid" else prompts.TABLE_SYSTEM_PROMPT,
+                system_instruction=system,
                 response_mime_type="application/json",
-                response_json_schema=prompts.GRID_SCHEMA if kind == "grid" else prompts.TABLE_SCHEMA,
+                response_json_schema=schema,
                 thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL),
                 max_output_tokens=MAX_OUTPUT_TOKENS,
             )
