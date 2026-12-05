@@ -6,10 +6,10 @@ Usage:
     python kb/model_extract/harness.py run --arm claude-opus|claude-sonnet|agy-flash|review-<arm> --sealed-root <dir> --store <dir> --out <dir> [--paper sid ...] [--parallel 3]
     python kb/model_extract/harness.py convert --arm <arm> --sealed-root <dir> --store <dir> --out <dir>
 
-prepare builds one directory per development paper holding the paper's archived files and its
-companions' files (resolved by source record and DOI, read from the archive cache), the
-instructions, the output schema and the metric and unit vocabularies. Nothing from the store's
-records, the gold or the repository goes in.
+prepare builds one sealed directory per development paper from the paper's source folder (made by
+build_source_folders.py, the boundary with the collection stage), plus the instructions, the
+output schema and the metric and unit vocabularies. Nothing from the store's records, the gold
+or the repository goes in.
 
 run starts one session per paper with the working directory set to that paper's directory,
 network blocked and reads outside the directory denied (Claude Code: sandbox plus permission
@@ -122,56 +122,21 @@ def _vocab_tsv(scheme: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def prepare(sealed_root: Path, companions_path: Path, papers: list[dict]) -> None:
-    from common import cached_object_path, read_archive_bytes
-
-    comp = json.loads(companions_path.read_text())
+def prepare(sealed_root: Path, sources_root: Path, papers: list[dict]) -> None:
+    """Sealed directory = the paper's source folder (built by build_source_folders.py) plus instructions."""
     metrics, units = _vocab_tsv("metric"), _vocab_tsv("unit")
     for p in papers:
         sid = p["source_id"]
         d = sealed_root / sid
         shutil.rmtree(d, ignore_errors=True)
-        (d / "paper").mkdir(parents=True)
+        shutil.copytree(sources_root / sid, d / "paper")
         (d / "work").mkdir()
         (d / "vocab").mkdir()
-        manifest = []
-        names: set[str] = set()
-        for o in comp[sid]["objects"]:
-            if not cached_object_path(o["sha256"]).exists():
-                manifest.append({"sha256": o["sha256"], "status": "not in local archive cache", "origin": o["origin"]})
-                continue
-            raw = read_archive_bytes(o["sha256"])
-            from common import extension_for_object
-
-            ext = extension_for_object({"media_type": o["media_type"] or "", "origin": o["origin"] or ""}, raw)
-            base = _slug(Path((o["origin"] or "").split("?")[0]).name or o["sha256"][:12])
-            base = re.sub(r"\.(pdf|xml|html|htm|xlsx|xls|zip|csv|tsv)$", "", base, flags=re.I)
-            name = f"{base}{ext}"
-            while name in names:
-                name = f"{base}-{o['sha256'][:6]}{ext}"
-            names.add(name)
-            if raw[:2] == b"PK" and ext not in (".xlsx",):
-                target = d / "paper" / re.sub(r"\.[^.]+$", "", name)
-                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                    for m in zf.infolist():
-                        if m.is_dir() or m.filename.startswith("__MACOSX"):
-                            continue
-                        dest = target / m.filename
-                        if not str(dest.resolve()).startswith(str(target.resolve())):
-                            continue
-                        dest.parent.mkdir(parents=True, exist_ok=True)
-                        dest.write_bytes(zf.read(m))
-                manifest.append({"sha256": o["sha256"], "status": "unpacked", "path": str(target.relative_to(d))})
-            else:
-                (d / "paper" / name).write_bytes(raw)
-                manifest.append({"sha256": o["sha256"], "status": "copied", "path": f"paper/{name}"})
         (d / "INSTRUCTIONS.md").write_text(INSTRUCTIONS)
         (d / "candidates.schema.json").write_text(json.dumps(CANDIDATE_SCHEMA, indent=1))
         (d / "vocab" / "metrics.tsv").write_text(metrics)
         (d / "vocab" / "units.tsv").write_text(units)
-        # Kept beside the sealed directory, not in it: the agent sees only the files themselves.
-        (sealed_root / f"{sid}.manifest.json").write_text(json.dumps(manifest, indent=1))
-        print(sid, sum(1 for m in manifest if m["status"] != "not in local archive cache"), "objects in,", sum(1 for m in manifest if m["status"] == "not in local archive cache"), "not cached")
+        print(sid, sum(1 for f in (d / "paper").rglob("*") if f.is_file()), "files")
 
 
 def input_hash(d: Path) -> str:
@@ -403,6 +368,8 @@ def _check_texts_for(d: Path, scratch: Path) -> dict[str, Any]:
             continue
         rel = str(f.relative_to(d / "paper"))
         low = rel.lower()
+        if rel == "manifest.json":
+            continue
         entry: dict[str, Any] = {"pages": {}, "text": "", "sheets": {}}
         raw = f.read_bytes()
         if low.endswith(".xls"):
@@ -582,7 +549,7 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     pp = sub.add_parser("prepare")
     pp.add_argument("--sealed-root", type=Path, required=True)
-    pp.add_argument("--companions", type=Path, required=True)
+    pp.add_argument("--sources", type=Path, required=True, help="Root of the source folders from build_source_folders.py")
     pp.add_argument("--papers", type=Path)
     pp.add_argument("--paper", action="append")
     pr = sub.add_parser("run")
@@ -604,7 +571,7 @@ def main() -> int:
         if args.paper:
             papers = [p for p in papers if p["source_id"] in set(args.paper)]
         args.sealed_root.mkdir(parents=True, exist_ok=True)
-        prepare(args.sealed_root, args.companions, papers)
+        prepare(args.sealed_root, args.sources, papers)
         return 0
     if args.cmd == "run":
         return cmd_run(args)

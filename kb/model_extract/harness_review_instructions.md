@@ -4,7 +4,7 @@ Another agent has extracted the evaluation results from one scientific paper. It
 
 Everything you may use is in this directory:
 
-- `paper/`: the paper's archived files. Zip archives are already unpacked.
+- `paper/`: the paper's source folder, with `manifest.json` listing each file's role. Zip archives are already unpacked.
 - `candidates.jsonl`: the extraction to review.
 - `candidates.schema.json`: the shape of each line.
 - `vocab/metrics.tsv` and `vocab/units.tsv`: the metric and unit concepts.

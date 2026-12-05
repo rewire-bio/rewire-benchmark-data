@@ -2,7 +2,7 @@
 
 You are extracting evaluation results from one scientific paper for a benchmark database. Everything you may use is in this directory:
 
-- `paper/`: the paper's archived files. These are the article and, where they were archived, its supplements, source data and repository files. Zip archives are already unpacked into folders.
+- `paper/`: the paper's source folder. These are the article and, where they were collected, its supplements, source data and repository files. Zip archives are already unpacked into folders. `paper/manifest.json` lists each file's role, SHA-256 and source, any GitHub repository the article names (for reference only), and files that were collected but are not available here.
 - `candidates.schema.json`: the shape of each output line.
 - `vocab/metrics.tsv` and `vocab/units.tsv`: the metric and unit concepts the database uses. The columns are key, preferred label, alternative labels and definition.
 - `work/`: put your scripts here.
