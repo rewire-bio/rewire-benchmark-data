@@ -32,6 +32,7 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--store", type=Path, required=True, help="Directory for stored answers and the spend ledger")
     ap.add_argument("--scratch", type=Path, required=True, help="Directory for temporary page images")
+    ap.add_argument("--papers", type=Path, default=PAPERS_PATH, help="Paper list (papers.jsonl)")
     ap.add_argument("--paper", action="append", help="Limit to these source ids")
     ap.add_argument("--concurrency", type=int, default=8)
     args = ap.parse_args()
@@ -39,7 +40,7 @@ def main() -> int:
         print("Only the development half may be run.", file=sys.stderr)
         return 2
 
-    papers = load_selected_papers(PAPERS_PATH, split=args.split)
+    papers = load_selected_papers(args.papers, split=args.split)
     if args.paper:
         papers = [p for p in papers if p["source_id"] in set(args.paper)]
     args.out.mkdir(parents=True, exist_ok=True)

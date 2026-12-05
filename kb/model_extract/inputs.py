@@ -42,6 +42,8 @@ class Unit:
     sheet: str = ""
     cells: dict[str, str] = field(default_factory=dict)
     layer: str = ""
+    # PDF units: the whole PDF, so a page can be rendered again at another resolution.
+    pdf: bytes = field(default=b"", repr=False)
 
 
 def col_letter(idx: int) -> str:
@@ -258,6 +260,7 @@ def _pdf_units(raw: bytes, file: str, layer: str, base_id: str, scratch: Path) -
                     images=images,
                     check_texts=texts,
                     layer=layer,
+                    pdf=raw,
                 )
             )
         return units

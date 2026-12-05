@@ -5,9 +5,9 @@ printed metric resolves to a metric concept, it names a system, and a unit can b
 mapping uses the pipeline's own resolvers (`resolve_metric_heading`, the metric directions and
 `promote._unit_for_cell`) so "promoted" means what it means for the rule pipeline.
 
-Row identity: the row's own label cells are joined with " / " into `row_label`; section or
-block headings the row sits under go into `span.prefix`, where the benchmark looks for a block
-name. This rule was fixed before any scoring.
+Row identity: the row's own label cells are joined with " / " into `row_label` and kept as a
+list in `row_label_parts`; section or block headings the row sits under go into `row_section`
+and `span.prefix`, where the benchmark looks for a block name.
 """
 from __future__ import annotations
 
@@ -142,7 +142,8 @@ def build_outputs(source_id: str, results: list[dict[str, Any]]) -> dict[str, An
                 "caption": rec.get("caption", ""),
             },
             "row_label": " / ".join(rec.get("row_label") or []),
-            "row_label_parts": list(rec.get("row_group") or []) + list(rec.get("row_label") or []),
+            "row_label_parts": list(rec.get("row_label") or []),
+            "row_section": " / ".join(rec.get("row_group") or []),
             "column_header": list(rec.get("col_header") or []),
             "printed_value": rec["value"],
             "numeric_value": numeric,

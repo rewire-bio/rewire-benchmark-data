@@ -22,7 +22,8 @@ for p in (KB / "benchmark", KB):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
-import stages  # noqa: E402
+import importlib.util  # noqa: E402
+
 from common import PAPERS_PATH, REPO_ROOT, StoreSnapshot, build_base_sqlite, load_selected_papers  # noqa: E402
 
 
@@ -77,9 +78,17 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--db", type=Path, required=True)
     ap.add_argument("--set", dest="split", default="dev", choices=("dev",))
+    ap.add_argument("--papers", type=Path, default=PAPERS_PATH, help="Paper list (papers.jsonl)")
+    ap.add_argument("--scorer", type=Path, default=KB / "benchmark" / "stages.py",
+                    help="stages.py to score with, loaded unchanged (default: this checkout's)")
     args = ap.parse_args()
 
-    papers = load_selected_papers(PAPERS_PATH, split=args.split)
+    spec = importlib.util.spec_from_file_location("stages", args.scorer)
+    stages = importlib.util.module_from_spec(spec)
+    sys.modules["stages"] = stages
+    spec.loader.exec_module(stages)
+
+    papers = load_selected_papers(args.papers, split=args.split)
     snapshot = StoreSnapshot.load(REPO_ROOT)
     if not args.db.is_file():
         build_base_sqlite(REPO_ROOT, args.db)
@@ -103,6 +112,7 @@ def main() -> int:
     args.out.mkdir(parents=True, exist_ok=True)
     s2, s3 = res["stage2"], res["stage3"]
     summary = {
+        "scorer": str(args.scorer),
         "found_at_right_cell": s2["matched_total"],
         "position_matched": s2.get("position_matched"),
         "unique_value_matched": s2.get("unique_value_matched"),

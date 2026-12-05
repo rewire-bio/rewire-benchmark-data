@@ -22,8 +22,8 @@ from . import prompts
 # (read 2026-12-05). Output prices include thinking tokens. Gemini 3.8 Flash prices hold through
 # 2026-12-31.
 PRICES = {
-    "gemini-4-neon": {"input": 3.00, "output": 15.00},
-    "gemini-3.8-flash": {"input": 0.75, "output": 3.75},
+    "gemini-4-neon": {"input": 3.00, "output": 15.00, "cached": 0.15},
+    "gemini-3.8-flash": {"input": 0.75, "output": 3.75, "cached": 0.075},
 }
 THINKING_LEVEL = "LOW"
 MAX_OUTPUT_TOKENS = 65536
@@ -47,9 +47,11 @@ def read_api_key() -> str:
 
 
 def cost_usd(model: str, usage: dict[str, int]) -> float:
+    """Input tokens served from the implicit cache are priced at the context caching rate."""
     p = PRICES[model]
     out = usage.get("output", 0) + usage.get("thoughts", 0)
-    return (usage.get("input", 0) * p["input"] + out * p["output"]) / 1e6
+    cached = min(usage.get("cached", 0), usage.get("input", 0))
+    return ((usage.get("input", 0) - cached) * p["input"] + cached * p["cached"] + out * p["output"]) / 1e6
 
 
 @dataclass
@@ -144,6 +146,7 @@ class Extractor:
                 "input": int(um.prompt_token_count or 0),
                 "output": int(um.candidates_token_count or 0),
                 "thoughts": int(um.thoughts_token_count or 0),
+                "cached": int(um.cached_content_token_count or 0),
             }
             usd = cost_usd(self.model, usage)
             with open(self.ledger, "a") as fh:
