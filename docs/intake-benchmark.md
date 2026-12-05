@@ -137,7 +137,7 @@ To keep held-out `test` details isolated:
 
 ## CI Workflow
 
-The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests and `main` pushes touching `kb/**`, `inbox/**`, `docs/intake-benchmark.md`, or `.github/workflows/intake-benchmark.yml`, plus nightly schedule and manual `workflow_dispatch`. Pull requests run `--set dev`; `main` pushes and nightly runs execute `--set all`. Every workflow step passes inputs through `env:`, requires R2 archive credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) before running `run.py`, verifies clean `git status --porcelain`, absent `kb/build`, and unchanged `data/archive/cache` after the benchmark, uploads the full output directory as an artifact, and checks the scorecard against `kb/benchmark/baseline.json`.
+The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests and `main` pushes touching `kb/**`, `inbox/**`, `docs/intake-benchmark.md`, `.github/workflows/intake-benchmark.yml`, or a pipeline input outside `kb/` (`shared/**`, `scripts/**`, `lib/**`, `prompts/**`, `data/ontology/**`, `data/vocab/**`, `package.json`, `package-lock.json`, `tsconfig.json`), plus nightly schedule and manual `workflow_dispatch`. Pull requests run `--set dev`; `main` pushes and nightly runs execute `--set all`. Every workflow step passes inputs through `env:`, requires R2 archive credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) before running `run.py`, verifies clean `git status --porcelain`, absent `kb/build`, and unchanged `data/archive/cache` after the benchmark, uploads the full output directory as an artifact, and checks the scorecard against `kb/benchmark/baseline.json`.
 
 ## Scorecard Results
 
