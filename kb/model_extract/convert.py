@@ -50,18 +50,38 @@ def numeric_of(value: str) -> str | None:
     return m.group(0).lstrip("+") if m else None
 
 
+_AGGREGATE_RE = re.compile(r"^(?:mean|median|average|averaged|avg\.?|overall|global|total)\s+", re.I)
+_TRAILING_STAT_RE = re.compile(r"\s+(?:mean|median|average|avg)$", re.I)
+
+
+def _metric_forms(text: str) -> list[str]:
+    """The printed metric, then the same name without an aggregation word or a bracketed note.
+
+    "mean F1 score" names the F1 score averaged over runs; the average is a condition of the
+    result, not a different measure. Every form is still resolved through the pipeline's own
+    metric vocabulary, so nothing outside it is accepted.
+    """
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not t:
+        return []
+    forms = [t]
+    no_paren = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", t).strip()
+    for f in (no_paren, _AGGREGATE_RE.sub("", t), _TRAILING_STAT_RE.sub("", t), _AGGREGATE_RE.sub("", no_paren)):
+        if f and f not in forms:
+            forms.append(f)
+    return forms
+
+
 def resolve_metric(rec: dict[str, Any]) -> tuple[str | None, str]:
     labels = _vocab()["metric_labels"]
     tries = [rec.get("metric") or ""]
     if rec.get("col_header"):
         tries += [rec["col_header"][-1], " ".join(rec["col_header"])]
     for t in tries:
-        t = str(t).strip()
-        if not t:
-            continue
-        key, _n, _prefix = kb_extract.resolve_metric_heading(labels, t)
-        if key:
-            return key, t
+        for form in _metric_forms(t):
+            key, _n, _prefix = kb_extract.resolve_metric_heading(labels, form)
+            if key:
+                return key, form
     return None, str(rec.get("metric") or "")
 
 

@@ -28,7 +28,7 @@ from .client import Extractor, SpendCapReached, TruncatedAnswer
 from .convert import build_outputs
 from .expand import expand_and_check
 from .inputs import Unit, units_for_bytes
-from . import twostep
+from . import prompts, twostep
 
 warnings.filterwarnings("ignore", category=DeprecationWarning, module=r".*adk.*")
 warnings.filterwarnings("ignore", message=r".*(SequentialAgent|ParallelAgent) is deprecated.*")
@@ -136,7 +136,12 @@ class ExtractStep(BaseAgent):
         job: PaperJob = self.job
         sid = job.paper["source_id"]
         if unit.kind == "grid":
-            return await self._one(unit)
+            res = await self._guarded(lambda: job.extractor.call("grid", unit.text, [], f"{sid}:{unit.unit_id}:grid",
+                                                                 system=prompts.GRID_SYSTEM_PROMPT_V2, schema=prompts.GRID_SCHEMA), unit, "grid")
+            if res is not None:
+                _account(job, res, "grid")
+                job.answers.append((unit, res.answer))
+            return
         st = job.stats
         if "/prose" in unit.unit_id or unit.images:
             text_only = unit.text if "/prose" in unit.unit_id else "\n\n".join(f"=== Page {p} ===\n{t}" for p, t in unit.check_texts.items())

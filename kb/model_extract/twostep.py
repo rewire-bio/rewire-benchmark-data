@@ -18,7 +18,7 @@ from typing import Any
 from . import prompts
 from .expand import FIELDS, value_check
 
-TWO_STEP_VERSION = "two-v1"
+TWO_STEP_VERSION = "two-v2"
 
 READ_SYSTEM_PROMPT = """\
 You transcribe tables from scientific papers exactly as printed. Do not interpret them.
@@ -75,7 +75,7 @@ READ_SCHEMA = {
 STRUCT_SYSTEM_PROMPT = f"""\
 You turn one transcribed table from a scientific paper into a list of results.
 
-{prompts._RESULT_RULES}
+{prompts.RULES_V2}
 You get the table's caption, its transcript with numbered columns (c0, c1, ...) and numbered
 body rows (r0, r1, ...), and the sentences of the paper that cite the table. First write a short
 "reasoning": what the rows and columns are, where the systems, metrics and conditions are named,
@@ -116,7 +116,7 @@ TEXT_SYSTEM_PROMPT = f"""\
 You extract results reported in the running text of a scientific paper (tables are handled
 separately; skip numbers that only repeat a table).
 
-{prompts._RESULT_RULES}
+{prompts.RULES_V2}
 For each result give the sentence or clause it appears in as "context", and the page number
 if the text marks pages. Write a short "reasoning" first.
 """

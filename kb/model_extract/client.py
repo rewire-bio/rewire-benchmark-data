@@ -27,7 +27,7 @@ PRICES = {
 }
 THINKING_LEVEL = "LOW"
 MAX_OUTPUT_TOKENS = 65536
-SPEND_CAP_USD = 25.0
+SPEND_CAP_USD = 40.0
 
 
 class SpendCapReached(RuntimeError):

@@ -207,3 +207,19 @@ GRID_SCHEMA = {
     },
     "required": ["blocks"],
 }
+
+
+# Iteration 2 of the read-then-structure arm: the metric rule names what a metric is not.
+_METRIC_V1 = """- A metric is the measure's name as printed (for example "F1-score", "AUC", "Recall"). If the
+  metric is stated only in the caption, title or a section heading, use that text.
+"""
+_METRIC_V2 = """- metric: the name of the measure only, as printed (for example "F1-score", "AUC", "Recall",
+  "runtime"). Leave out data set, gene, sample, group and statistic words around it ("SetA_FN"
+  gives "FN"; "mean F1 on test" gives "F1"). When a column or row header names a system, a data
+  set, a sample or a condition rather than a measure, take the measure from the caption, the
+  sheet or table title, a header above, a note or the citing sentences. Never give a system,
+  data set or sample name as the metric.
+"""
+assert _METRIC_V1 in _RESULT_RULES
+RULES_V2 = _RESULT_RULES.replace(_METRIC_V1, _METRIC_V2)
+GRID_SYSTEM_PROMPT_V2 = GRID_SYSTEM_PROMPT.replace(_RESULT_RULES, RULES_V2)
