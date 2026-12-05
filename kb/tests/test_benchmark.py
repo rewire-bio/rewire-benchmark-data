@@ -34,9 +34,9 @@ import stages as bench_stages  # noqa: E402
 class TestSelectionAndCommon(unittest.TestCase):
     def test_committed_papers_jsonl_invariants(self) -> None:
         rows = bench_common.load_selected_papers(bench_common.PAPERS_PATH, split="all")
-        self.assertEqual(len(rows), 40)
-        self.assertEqual(len({r["source_id"] for r in rows}), 40)
-        self.assertEqual(len({r["doi"].lower() for r in rows}), 40)
+        self.assertEqual(len(rows), 121)
+        self.assertEqual(len({r["source_id"] for r in rows}), 121)
+        self.assertEqual(len({r["doi"].lower() for r in rows}), 121)
 
         dev_ids = {r["source_id"] for r in rows if r["split"] == "dev"}
         test_ids = {r["source_id"] for r in rows if r["split"] == "test"}
@@ -44,13 +44,64 @@ class TestSelectionAndCommon(unittest.TestCase):
         self.assertIn("clape-smb-2024", dev_ids)
         self.assertNotIn("2ome-lm-2025", test_ids)
         self.assertNotIn("clape-smb-2024", test_ids)
-        self.assertEqual(len(dev_ids), 20)
-        self.assertEqual(len(test_ids), 20)
+        self.assertEqual(len(dev_ids), 40)
+        self.assertEqual(len(test_ids), 81)
 
         for r in rows:
+            self.assertIn(r["cohort"], ("v1", "v2"))
             self.assertGreaterEqual(r["number_of_gold_results"], 10)
             if r["source_id"] not in bench_select.DEV_PINNED_SOURCES:
                 self.assertEqual(r["split"], bench_select.split_from_doi(r["doi"]))
+
+    def test_cohort_v1_is_the_original_forty_papers(self) -> None:
+        import hashlib
+
+        v1 = bench_common.load_selected_papers(bench_common.PAPERS_PATH, cohort="v1")
+        self.assertEqual(sum(1 for r in v1 if r["split"] == "dev"), 20)
+        self.assertEqual(sum(1 for r in v1 if r["split"] == "test"), 20)
+        ids = sorted((r["source_id"], r["split"]) for r in v1)
+        self.assertEqual(
+            hashlib.sha256(json.dumps(ids).encode("utf-8")).hexdigest(),
+            "907153a683d73a3f9c6fb8f5b5d5a758896a37e6b7d833c627eac67e40e4eaa4",
+        )
+
+    def test_allocate_targets_proportional_with_floor(self) -> None:
+        pool = {"html_403": 1, "html": 2, "jats_xml": 45, "pdf_only": 23, "spreadsheet_or_csv": 11}
+        kept = {"html_403": 1, "html": 2, "jats_xml": 7, "pdf_only": 4, "spreadsheet_or_csv": 6}
+        targets = bench_select.allocate_targets(pool, kept, 40)
+        self.assertEqual(sum(targets.values()), 40)
+        self.assertEqual(targets, {"html_403": 1, "html": 2, "jats_xml": 21, "pdf_only": 10, "spreadsheet_or_csv": 6})
+        for s in pool:
+            self.assertGreaterEqual(targets[s], kept[s])
+            self.assertLessEqual(targets[s], pool[s])
+        # A small stratum reaches the floor of 4 when its pool allows.
+        floored = bench_select.allocate_targets({"a": 90, "b": 5}, {}, 20)
+        self.assertEqual(floored["b"], 4)
+        self.assertEqual(sum(floored.values()), 20)
+        # A pool smaller than the target is taken whole.
+        self.assertEqual(bench_select.allocate_targets({"a": 3, "b": 2}, {"a": 1}, 100), {"a": 3, "b": 2})
+
+    def test_cohort_v2_keeps_v1_rows_and_one_row_per_doi(self) -> None:
+        def row(sid: str, doi: str, stratum: str, subtype: str, split: str) -> dict:
+            return {
+                "source_id": sid, "doi": doi, "stratum": stratum, "subtype": subtype, "split": split,
+                "archive_key": sid, "number_of_gold_results": 10, "mirrors": [], "media_type": "",
+                "bytes": 0, "origin": "", "selection_rule": f"r:{stratum}",
+            }
+
+        v1_rows = [dict(row("kept", "10.1/kept", "jats_xml", "jats_table_grid", "dev"), cohort="v1")]
+        buckets = {
+            ("jats_xml", "jats_table_grid", "dev"): [
+                row("kept", "10.1/kept", "jats_xml", "jats_table_grid", "dev"),
+                row("both-xml", "10.1/both", "jats_xml", "jats_table_grid", "dev"),
+            ],
+            ("spreadsheet_or_csv", "xlsx", "dev"): [row("both-xlsx", "10.1/both", "spreadsheet_or_csv", "xlsx", "dev")],
+        }
+        added, report = bench_select.select_cohort_v2(v1_rows, buckets)
+        self.assertEqual([r["source_id"] for r in added], ["both-xml"])
+        self.assertEqual(added[0]["cohort"], "v2")
+        self.assertEqual(report["dev"]["pool_by_stratum"]["jats_xml"], 2)
+        self.assertEqual(report["dev"]["pool_by_stratum"]["spreadsheet_or_csv"], 0)
 
     def test_canonical_hash_order_independent(self) -> None:
         a = {"b": 1, "a": {"y": 2, "x": 3}}
@@ -1491,7 +1542,11 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("evidence_concern:gfm-guide-20261014-source-hyenadna-arxiv-v2#0", no_impl_ids)
         self.assertIn("evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0", no_impl_ids)
         self.assertEqual(sum(1 for t in kf_all["targets"] if t["has_implemented_check"]), 11)
-        self.assertEqual(sum(1 for t in kf_dev["targets"] if t["has_implemented_check"]), 9)
+        self.assertEqual(sum(1 for t in kf_dev["targets"] if t["has_implemented_check"]), 7)
+        # Run on cohort v1 alone, papers added later count as external again, as in the v1 baseline.
+        kf_dev_v1 = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="dev", cohort="v1")
+        self.assertEqual(sum(1 for t in kf_dev_v1["targets"] if t["has_implemented_check"]), 9)
+        self.assertEqual(len(kf_dev_v1["no_check_implemented_targets"]), 6)
 
         # Synthetic repo test: custom paper_pipeline rule is picked up strictly from temp root.
         with tempfile.TemporaryDirectory() as td:

@@ -356,6 +356,7 @@ def build_stage5_known_findings(
     snapshot: StoreSnapshot | None = None,
     *,
     split: str = "all",
+    cohort: str = "all",
 ) -> dict[str, Any]:
     """Catalog Stage 5 known-issue targets, negative controls, and MassSpecGym design papers.
 
@@ -378,13 +379,16 @@ def build_stage5_known_findings(
                     norms_by_sha[row["derived_from"]].append(deriv[0])
 
     # Load papers.jsonl split map if available so any new/synthetic source also knows its split.
+    # With a cohort given, papers of other cohorts count as external, as they did before
+    # they joined the benchmark, so a cohort run matches that cohort's own baseline.
     paper_split: dict[str, str] = {}
     papers_path = root / "kb/benchmark/papers.jsonl"
     if papers_path.is_file():
         for line in papers_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 p = json.loads(line)
-                paper_split[p["source_id"]] = p.get("split") or "external"
+                in_cohort = cohort == "all" or p.get("cohort") == cohort
+                paper_split[p["source_id"]] = (p.get("split") or "external") if in_cohort else "external"
 
     # Summarize all discrepancy_review claims in the snapshot
     dr_claims: list[dict[str, Any]] = []
@@ -454,7 +458,8 @@ def build_stage5_known_findings(
     if loaded_rows:
         for row in loaded_rows:
             sid = row.get("source_id")
-            item_split = row.get("split") or paper_split.get(sid or "", "external")
+            # papers.jsonl decides the split, so a source later added to test cannot run on dev.
+            item_split = paper_split.get(sid or "") or row.get("split") or "external"
             obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha, prefer_html_grid=("bergquist" in (sid or ""))) if sid else None
             hydrated = {
                 **row,

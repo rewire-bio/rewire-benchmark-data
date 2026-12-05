@@ -6,7 +6,7 @@ The full list of measures the pipeline should be held to, and which of them this
 
 ## Goal
 
-Prior automated tests verified only synthetic fixtures and seven structured-text parity sources. This benchmark measures extraction, attachment, entity grounding, automated quality checks, repeatability, and cost across 40 held-out and stratified papers already checked into the store, plus store-wide grounding and known-finding gold sets.
+Prior automated tests verified only synthetic fixtures and seven structured-text parity sources. This benchmark measures extraction, attachment, entity grounding, automated quality checks, repeatability, and cost across 121 stratified papers already checked into the store (40 `dev`, 81 held-back `test`), plus store-wide grounding and known-finding gold sets.
 
 All runs are deterministic and offline once archived source bytes are present in `data/archive/cache/`. No language model calls are made (`use_label_stage=False`). Where a metric cannot be measured (for example `0` items eligible or a field the pipeline does not produce), the scorecard reports `not measured` with the reason and never substitutes `0.0%`.
 
@@ -22,6 +22,10 @@ python3 kb/benchmark/run.py --set all --workers 4 --resume --out "$RUNNER_TEMP/i
 # Check a scorecard against the committed baseline
 python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --baseline kb/benchmark/baseline.json
 
+# Run the original 40 papers only and compare with the frozen cohort v1 baseline
+python3 kb/benchmark/run.py --set dev --cohort v1 --workers 4 --out "$RUNNER_TEMP/intake-benchmark-v1"
+python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-v1/scorecard.json" --baseline kb/benchmark/baseline-v1.json
+
 # Update baseline and dev-only adjudication samples from verified CI outputs
 python3 kb/benchmark/check.py --write-baseline --scorecard <all-scorecard.json> --dev-scorecard <dev-scorecard.json>
 python3 kb/benchmark/check.py --samples-dir <dev-samples-dir> --write-adjudication-dev kb/benchmark/adjudication
@@ -29,17 +33,17 @@ python3 kb/benchmark/check.py --samples-dir <dev-samples-dir> --write-adjudicati
 
 Each finished stage writes `stage-<n>.json` and updates `scorecard.json` and `scorecard.md` immediately, and each completed paper writes `papers/<source_id>.json` (and `stage5_kf/<source_id>_<hash12>.json` for Stage 5 known findings) so `--resume` skips completed stages and papers whose input hashes match. Both `scorecard.json` and `baseline.json` record `input_hashes` (`store_sha256` and `code_sha256`). If any stage raises, the harness records the error in `stage-<n>.json` and `scorecard.json`, continues the remaining stages, and exits non-zero at the end.
 
-Run `python3 kb/benchmark/select_papers.py` to regenerate `kb/benchmark/papers.jsonl` deterministically from store metadata.
+Run `python3 kb/benchmark/select_papers.py` to regenerate `kb/benchmark/papers.jsonl` deterministically from store metadata. It also prints the eligible pool, the per-stratum targets and the largest gold share per split (counts only for `test`).
 
 ## Fast Local Loop
 
-When iterating locally on rules in `kb/promote.py`, `kb/ground.py`, or `scripts/omics/extract`, use `--fast` to score one paper or the 20 development papers with stages `1,2,3,7`, a single pass per paper, and persistent caches under `--cache-dir` (defaulting to `$INTAKE_BENCH_CACHE` or `~/.cache/rewire-intake-bench`):
+When iterating locally on rules in `kb/promote.py`, `kb/ground.py`, or `scripts/omics/extract`, use `--fast` to score one paper or the 40 development papers with stages `1,2,3,7`, a single pass per paper, and persistent caches under `--cache-dir` (defaulting to `$INTAKE_BENCH_CACHE` or `~/.cache/rewire-intake-bench`):
 
 ```bash
 # Re-score a single development paper quickly with warm caches
 python3 kb/benchmark/run.py --fast --paper <source_id> --out <dir>
 
-# Re-score all 20 development papers across 4 workers
+# Re-score all 40 development papers across 4 workers
 python3 kb/benchmark/run.py --fast --workers 4 --out <dir>
 ```
 
@@ -74,7 +78,11 @@ The `fast-loop-equality` job checks two things with `kb/benchmark/compare_runs.p
 
 Each selected source has at least 10 results with status `source_checked` or `reproduced`, zero results written by `kb/promote.py`, a non-empty DOI, and at least one archived object. Duplicate DOIs and previously used reader-parity, fixture, or MassSpecGym design papers are excluded from sampling, except the two reader-development JATS XML papers (`2ome-lm-2025` and `clape-smb-2024`), which are pinned to `dev` and excluded from `test`.
 
-All remaining eligible candidates are assigned to `dev` or `test` by a fixed parity check on the SHA-256 hash of their lowercase DOI (`int(sha256(doi)[:8], 16) % 2`), then ordered deterministically by `sha256("bench-v1:" + stratum + ":" + source_id)` within fixed stratum and subtype quotas totaling 40 unique DOIs (20 `dev`, 20 `test`):
+All other eligible candidates are assigned to `dev` or `test` by a fixed parity check on the SHA-256 hash of their lowercase DOI (`int(sha256(doi)[:8], 16) % 2`) and ordered within a stratum by `sha256("bench-v1:" + stratum + ":" + subtype + ":" + source_id)`. Every row carries a `cohort` field.
+
+### Cohort v1 (40 papers: 20 `dev`, 20 `test`)
+
+The original set, filled by fixed stratum and subtype quotas. It is kept unchanged so earlier numbers stay comparable; `kb/benchmark/baseline-v1.json` is the baseline as it stood before cohort v2 was added, and `run.py --cohort v1` reruns only these papers.
 
 - `jats_xml` (12 papers: 7 `dev` including the 2 pinned papers, 5 `test`): mixes articles with `jats-table-grid@1` tables (8) and full-text XML articles without table grids (4).
 - `html` (6 papers: 2 `dev`, 4 `test`): mixes HTML pages carrying `html-table-grid@1` tables (4) and full-text HTML without HTML tables (2). Repository landing pages such as Zenodo file listings are excluded so the stratum measures article HTML.
@@ -82,9 +90,21 @@ All remaining eligible candidates are assigned to `dev` or `test` by a fixed par
 - `spreadsheet_or_csv` (11 papers: 6 `dev`, 5 `test`): mixes `.xlsx` workbooks (`ooxml-sheet-tsv@1`, 8), plain delimited `.csv` supplements (`text-utf8@1`, 1), and `.zip` supplementary containers (2).
 - `pdf_only` (8 papers: 4 `dev`, 4 `test`): papers where every archived object across all sources sharing the DOI is a PDF (`pdf-text-layer@1`).
 
+### Cohort v2 (81 papers: 20 `dev`, 61 `test`)
+
+Cohort v2 adds papers from the eligible pool left after cohort v1, under the same eligibility and split rules, until `dev` reaches 40 and `test` reaches 100 or the pool runs out.
+
+- Each DOI is counted once. A DOI whose objects fall in several strata takes the first of `html_403`, `html`, `jats_xml`, `pdf_only`, `spreadsheet_or_csv` (the order cohort v1 filled its quotas in), and within that stratum the source with the lowest ordering key.
+- Per-stratum targets are proportional to the eligible pool of the split (cohort v1 papers plus new candidates), by largest remainder, with a floor of 4 papers where the pool allows. A target never falls below the cohort v1 papers a stratum already holds.
+- The eligible pool on the store at `65fef009` was 82 `dev` DOIs and 81 `test` DOIs. `test` therefore holds every eligible paper, 19 short of 100; eligibility was not loosened. Lowering the gold minimum from 10 to 5 would add at most 6 `test` sources, and the 71 sources with 10 or more gold results but no DOI cannot be placed by the DOI split rule.
+- `dev` targets for 40 papers: `jats_xml` 21, `pdf_only` 10, `spreadsheet_or_csv` 6, `html` 2, `html_403` 1 (pool: 45, 23, 11, 2, 1). No new `dev` candidates exist in `html` or `html_403`, so both stay below the floor.
+- `test` (all 81 eligible): `jats_xml` 36, `pdf_only` 25, `spreadsheet_or_csv` 11, `html` 7, `html_403` 2.
+
+Gold results: `11,308` `dev` (`7,121` cohort v1, `4,187` cohort v2) and `12,213` `test`. No paper should hold more than 15% of its split's gold results. A paper over that share stays in the set and is reported, with headline figures given both with and without it: on `dev`, `somatic-neusomatic-20261010-source-sahraeian2022-additional-file-2` holds `2,464` (`21.8%`). The largest single `test` paper holds `9.7%` of `test` gold.
+
 To keep held-out `test` details isolated:
 
-- Pull-request CI runs `--set dev`. Known findings whose sources sit in the held-out `test` split (`3` findings across `3` test papers in `kb/benchmark/known_findings.jsonl`, comprising `2` known-issue targets and `1` negative control after excluding non-numeric concerns and `investigating` discrepancy claims) run only in the `all` set.
+- Pull-request CI runs `--set dev`. The held-back `test` set runs only on `main` pushes, the nightly schedule, and manual dispatch. Known findings whose sources sit in the held-out `test` split (`17` findings across `10` test papers in `kb/benchmark/known_findings.jsonl`: `8` known-issue targets and `9` negative controls) run only in the `all` set. The split in `papers.jsonl` decides a finding's split, so a source that joins `test` stops running on `dev` even if its committed known-finding row says otherwise.
 - This document reports `test` totals in aggregate only and omits all per-paper `test` scores, failure examples, and drop breakdowns. Likewise, committed `kb/benchmark/baseline.json` keeps per-paper `stage6.paper_hashes` for `--strict-hashes` verification while stripping per-paper `test` recall and coverage rows (retaining `test` aggregate totals), and the `all` `scorecard.md` prints per-paper rows only for `dev` and aggregate totals for `test`.
 - Committed adjudication samples (`kb/benchmark/adjudication/*.jsonl`) contain only `dev` and external non-test rows.
 - Every sample row checks `_is_open_access_source(obj_meta, source_rec)` (`visibility == "public"` and `archive_tier` in `{"t0-public", "t1-public-nc"}` without `"all rights reserved"`, `"no reuse"`, `"publisher copyright"`, or `"nd"` restrictions) and strips `table_text` on non-open-access sources (`t3-verbatim-nd-nc`, `t4-private`, or restricted licences).
@@ -97,7 +117,7 @@ To keep held-out `test` details isolated:
    - **Position-matched recall (`position_matched`):** both the gold result and pipeline candidate have cell positions (sheet plus cell reference, or normalised row label plus column header / leaf suffix) and they agree. Cell references inside `mean`/`value`/`est` parentheses (for example `Sheet1!A38:E38 (mean D38, SD E38)`), standalone `fig2hi!K7`, prefix forms such as `S1 Table cell B5` and `SuppS2`, zip `container_path` resolved via `layer_sha256`, leading-decimal values such as `.615 (.294-1.28)` on both sides, and single-sheet `Sheet1` fallback are parsed.
    - **Unique-value recall (`unique_value_matched`):** position is absent on at least one side, and the normalised table plus numeric/printed value appears once on the gold side and once in compatible pipeline tables.
    - **Headline recall:** `position_matched + unique_value_matched` divided by `gold_results_total`. Remaining unmatched gold cells whose table and value match a pipeline candidate are classified outside recall into `ambiguous` (position collisions or unresolved ambiguity), `same_row_value_col_differs` ("same row and value, column label differs", for example gold `"column 2: UniProtSMB test split Recall"` against printed `"Rec"`), and `value_found_row_lost` ("value found in the table, row label lost").
-   - Any gold locator still lacking a table or sheet token is reported in `unparsed_gold_locators` with counts by form and non-test examples. Headline recall is also reported excluding the three largest papers by match count (`kedzierska2025`, `cubuk2021`, `devries2021`) so large spreadsheets do not mask behaviour across the rest of the cohort.
+   - Any gold locator still lacking a table or sheet token is reported in `unparsed_gold_locators` with counts by form and non-test examples. Headline recall is also reported excluding the three largest papers by match count so large spreadsheets do not mask behaviour across the rest of the set; a held-back paper among the three is named `held-back paper` in the baseline and `scorecard.md`.
    - Promoted output cells without gold matches are sampled stratified round-robin by paper and table (`60` `dev`, `60` `test` in `all` CI artifacts), alongside unmatched raw candidates (`20` `dev`, `20` `test`), with `table_text` included only when `_is_open_access_source` is true.
 
 3. **Attachment and Promotion Drop Reasons (Stage 3).**
@@ -137,16 +157,35 @@ To keep held-out `test` details isolated:
 
 ## CI Workflow
 
-The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests and `main` pushes touching `kb/**`, `inbox/**`, `docs/intake-benchmark.md`, `.github/workflows/intake-benchmark.yml`, or a pipeline input outside `kb/` (`shared/**`, `scripts/**`, `lib/**`, `prompts/**`, `data/ontology/**`, `data/vocab/**`, `package.json`, `package-lock.json`, `tsconfig.json`), plus nightly schedule and manual `workflow_dispatch`. Pull requests run `--set dev`; `main` pushes and nightly runs execute `--set all`. Every workflow step passes inputs through `env:`, requires R2 archive credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) before running `run.py`, verifies clean `git status --porcelain`, absent `kb/build`, and unchanged `data/archive/cache` after the benchmark, uploads the full output directory as an artifact, and checks the scorecard against `kb/benchmark/baseline.json`.
+The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests and `main` pushes touching `kb/**`, `inbox/**`, `docs/intake-benchmark.md`, `.github/workflows/intake-benchmark.yml`, or a pipeline input outside `kb/` (`shared/**`, `scripts/**`, `lib/**`, `prompts/**`, `data/ontology/**`, `data/vocab/**`, `package.json`, `package-lock.json`, `tsconfig.json`), plus nightly schedule and manual `workflow_dispatch`. Pull requests run `--set dev` and never the held-back set; `main` pushes and nightly runs execute `--set all`, with a 180-minute job limit for the 121 papers. A manual dispatch with `cohort: v1` runs only the original 40 papers and checks them against `kb/benchmark/baseline-v1.json`. Every workflow step passes inputs through `env:`, requires R2 archive credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) before running `run.py`, verifies clean `git status --porcelain`, absent `kb/build`, and unchanged `data/archive/cache` after the benchmark, uploads the full output directory as an artifact, and checks the scorecard against `kb/benchmark/baseline.json`.
 
 ## Scorecard Results
 
-The `all` split entry in `kb/benchmark/baseline.json` (`40` papers) remains populated from the Round 4 CI run on commit `367ee5a2` (`4` workers, zero `cache_missing`) until post-merge `main` re-runs `--set all`:
+### Current baseline (121 papers: 40 `dev`, 81 `test`)
+
+`kb/benchmark/baseline.json` holds local normal runs (4 workers, zero `cache_missing`, no failed stages) of the pipeline code on `main` at `948b8056`, before the first CI run of the enlarged set. `main`'s first `--set all` run may differ by machine and need a baseline refresh.
+
+| Measure | `dev` (40) | `test` (81, aggregate) |
+| --- | ---: | ---: |
+| Gold results | 11,308 | 12,213 |
+| Papers with tables / numeric candidates | 24 / 24 | 40 / 38 |
+| Found (position plus unique-value matches) | 2,728 (24.1%) | 3,088 (25.3%) |
+| Found and promoted | 1,256 | 755 |
+| Promoted total | 9,614 | 4,461 |
+| Agreement: `reported_name` / `metric` / `direction` / `unit` | 92.4% / 99.5% / 100.0% / 81.5% | 93.0% / 99.3% / 99.3% / 95.0% |
+
+Without `sahraeian2022` (over the 15% cap, `0` found, `0` promoted), `dev` found is `2,728/8,844` (`30.8%`); found and promoted and promoted total are unchanged. No `test` paper is over the cap, so `test` figures are given once. Stage 6 end-to-end repeatability was `39/40` on the `dev` run and `121/121` on the `all` run; every per-step rate was `100%`. Wall time: `456s` for `dev` and `983s` for `all`.
+
+The sections below are the cohort v1 results (40 papers) as they stood before cohort v2; `kb/benchmark/baseline-v1.json` keeps that baseline.
+
+### Cohort v1 results (40 papers)
+
+The `all` split entry in the cohort v1 baseline (`40` papers) was populated from the Round 4 CI run on commit `367ee5a2` (`4` workers, zero `cache_missing`) :
 
 - Full set (`all`, 40 papers, Round 4): CI run `47225481674` (`workflow_dispatch`, scorecard hash `81fe794d327e2c313ae58e2343c5bc74985acfd07e894727e0939cf857c3c045`, store hash `c7ceb4f01f377214fdae521d3503ff029b8e269597572e7f82cad9b0d4b8a838`, code hash `7ad0110f24dfc8f99962b47cf54021ad68e72343ba0cb888a7a18a177a4b4e58`, total wall time `819.36s`).
 - Development set (`dev`, 20 papers, current): populated from `--set dev` CI run `47315217525` on commit `32b1ee6b` (`4` workers, zero `cache_missing`, scorecard hash `d9d2d4c1ed1422b5ae121daa6e09e677913270d5c5a0d34733c345ca041ff138`, store hash `bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93`, total wall time `1382.76s`). Earlier Round 4 `dev` baseline (`47225487915` on `367ee5a2`) is kept below where Round 4 `all` comparisons are shown.
 
-### Stage 1: Coverage (`all`, 40 papers)
+#### Stage 1: Coverage (`all`, 40 papers)
 
 Evaluated: `40/40` (`cache_missing: 0`), `Tables >= 1`: `21/40` (`52.5%`), `Numeric candidates >= 1`: `20/40` (`50.0%`). Zero-yield reasons: `no_machine_readable_layer` (`9`), `layer_present_but_no_grid` (`8`), `fetch_refused` (`3`).
 
@@ -160,7 +199,7 @@ Evaluated: `40/40` (`cache_missing: 0`), `Tables >= 1`: `21/40` (`52.5%`), `Nume
 
 On `dev` (`47225487915`): `12/20` (`60.0%`) yielded tables and numeric candidates (`html: 2/2`, `html_403: 0/1`, `jats_xml: 5/7`, `pdf_only: 0/4`, `spreadsheet_or_csv: 5/6`); `test` totals (`20` papers): `9/20` (`45.0%`) yielded tables and `8/20` (`40.0%`) yielded numeric candidates (`fetch_refused: 2`, `layer_present_but_no_grid: 6`, `no_machine_readable_layer: 4`).
 
-### Stage 2: Cells (`all`, 40 papers)
+#### Stage 2: Cells (`all`, 40 papers)
 
 - Gold store results (non-circular, excluded `promoted_by`: `0`): `9101` (`7121` `dev`, `1980` `test`).
 - Position-matched recall: `2128/9101` (`23.4%`; `1846/7121 = 25.9%` `dev`, `282/1980 = 14.2%` `test`).
@@ -204,7 +243,7 @@ Audit of papers that previously had candidates and zero matches:
 - `dev` (`5` papers): `rna-pathogen-20261009-source-devries2021-supp` was a harness alignment fault (fixed via `SuppS2`/`SuppS4` sheet matching, recovering `297/299`; the remaining `2` cells are non-numeric threshold strings); `model-coverage-rhofold-2024-fig2-source` was a partial harness fault (fixed via `fig2hi!CELL` sheet notation for `56/112` sheet cells, while the remaining `56` have Angstrom units refused by `value.ts` in the reader); `lit-cells-networks-20261011-perturbench-v4-source-wu2025` (the HTML reader emitted `421` candidates, including gold values, but `html-table-grid@1` left `<label>` and `<caption>` empty so tables lack numbers to align), `uc-clinical-20260930-source-oncovi` (the HTML reader left `<label>` and `<caption>` empty on `32` inline candidates, while gold results sit in Supplemental Table S6 and `4` figure/prose locators), and `somatic-20261009-source-guille2025` (benchmarked XML covers main Tables 1 and 2 while gold results sit in supplementary Excel) remain pipeline or source-scope gaps.
 - `test` (`6` papers, reported in aggregate only): `2` papers had harness container or single-sheet alignment faults that are now fixed, while `4` remain pipeline or source-scope gaps (`2` HTML papers whose `html-table-grid@1` output emitted candidates with empty `<label>` and `<caption>`, a `<graphic>` image table in JATS XML, and an aggregated-means gold sheet versus raw per-seed spreadsheet rows).
 
-### Stage 3: Attachment and Promotion Drop Reasons (`all`, 40 papers)
+#### Stage 3: Attachment and Promotion Drop Reasons (`all`, 40 papers)
 
 Scored on `linked_batch.jsonl`: `2374` matched cells, `110` matched and promoted (all on `dev`: `84` from `2ome-lm-2025`, `20` from `clape-smb-2024`, `6` from `dna-pathogen-20261012-metagenn-source`), `2264` dropped in `kb/promote.py` (`1982` `dev`, `282` `test`). `dataset linked to an existing store dataset or subset record`: `1/110` (`0.9%`). `2ome-lm-2025` Table 1 swapped-cell disagreements dropped from `4` to `0`.
 
@@ -234,7 +273,7 @@ Promotion drop reasons read directly from `promote.json` (`tables`): across `all
 | `dna-pathogen-20261012-metagenn-source` | dev | 12 | 6 | 6 | `unresolved_metric: 6` |
 | `test (aggregate totals across 4 papers with drops)` | test | 282 | 0 | 282 | `no_metric_axis: 167, row_axis_not_identified: 115` |
 
-### Stage 4: Grounding (`pre554_configurations`)
+#### Stage 4: Grounding (`pre554_configurations`)
 
 Exclusions when building non-circular gold: `pre554_configurations` started from `5686` configs at `e8832746^` and excluded `2764` without a direct parent link and `1` with no active canonical root on `main` (`2921` evaluated). `curation_grounding` was dropped (all `120` unique configurations already appear in `pre554_configurations`, and `system_key` names sub-entity variant slugs). Wrong-parent breakdown across all `39` non-matching `decide_configuration` predictions: `uses_model_target: 32`, `variant_or_family_related: 5`, `wrong: 2`.
 
@@ -244,7 +283,7 @@ Exclusions when building non-circular gold: `pre554_configurations` started from
 | `verify_name_rule` (`default`, tuned on this gold) | `pre554_configurations` | 2921 | 1785 | 1136 | 0 | 61.1% | - | 0.0% |
 | `verify_name_rule` (`strict=True`) | `pre554_configurations` | 2921 | 1608 | 1313 | 0 | 55.0% | - | 0.0% |
 
-### Stage 5: Quality Checks (`all` and `dev`)
+#### Stage 5: Quality Checks (`all` and `dev`)
 
 TypeScript store checks (`C14` to `C16`) available: `True`. Discrepancy review claim outcomes across all `26` claims (`explained: 14`, `investigating: 5`, `false-positive: 4`, `confirmed-error: 2`, `awaiting-correction: 1`), collapsing across latest outcome per unique discrepancy (`20` unique) to `confirmed-error: 1`, `investigating: 2`, `explained: 13`, `false-positive: 4`. The three `confirmed-error` / `awaiting-correction` claims belong to one discrepancy (`discrepancy-52a714eb6bb63442`, Alavi 2026 AlphaGenome), deduplicated with `alphagenome_off_by_one` and its evidence concern. All `64` store `evidence_concerns` entries are classified in `kb/benchmark/evidence_concerns_classification.jsonl` (`numeric-pattern: 15`, `prose-versus-table: 14`, `methodology: 32`, `licensing: 1`, `other: 2`).
 
@@ -260,12 +299,12 @@ In `all` (`47225481674`), known-issue target recall over targets with an impleme
 
 Seeded faults smoke test (`4` clean `dev` papers eligible, `0` `test` papers eligible): `fault injectors detected: 8 of 8 (smoke test on 4 development papers)` (`32/32` injections triggered their expected check on the injected record IDs; `4/4` on each of the 8 injectors); `test_half_status`: `not measured: 0 test papers kept promoted cells`. Unmodified clean-paper non-error info flags: `4` across `4` eligible `dev` papers (`use-case-pitfall-checklist: 4`, `0` high or medium flags).
 
-### Stage 6: Repeatability
+#### Stage 6: Repeatability
 
 - `all` (`47225481674`): end-to-end `40/40` equal (`100.0%`); per step: `extraction: 20/20` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
 - `dev` (`47225487915`): end-to-end `20/20` equal (`100.0%`); per step: `extraction: 12/12` (`100.0%`), `promotion: 4/4` (`100.0%`), `grounding: 4/4` (`100.0%`).
 
-### Stage 7: Cost and Performance Comparison
+#### Stage 7: Cost and Performance Comparison
 
 | Phase / Stage | Round 1 `dev` (`011f389`, 1w, `47153314818`) | Round 2 `dev` (`d3b616e`, 4w, `47168483107`) | Round 4 `dev` (`367ee5a`, 4w, `47225487915`) | Round 4 `all` (`367ee5a`, 4w, `47225481674`) |
 | --- | ---: | ---: | ---: | ---: |
@@ -278,7 +317,7 @@ Seeded faults smoke test (`4` clean `dev` papers eligible, `0` `test` papers eli
 
 In `all` (`47225481674`), the sum of single-pass `run1` paper wall seconds across 40 papers was `1209.99s` (mean `30.25s`, max `97.92s`), split across `promote: 499.02s`, `kb_index: 348.39s`, `ingest: 276.39s`, `ground: 78.46s`, `workspace_prep: 1.09s`, `qc: 0.14s`, plus `repeat_run2: 497.30s`.
 
-### Current Development Stage 3 Promoted Counts (`dev`, 20 papers, CI run `47315217525`)
+#### Development Stage 3 Promoted Counts (`dev`, 20 papers, CI run `47315217525`)
 
 Overall `dev` Stage 3 totals: `promoted_results = 9,062`, `matched_and_promoted = 834` (of `2,114` matched cells; `1,280` dropped), `promoted_unmatched = 8,228`; `dataset_linked_to_existing = 0/834` (`0.0%`); field agreement `reported_name = 834/834` (`100.0%`), `metric = 828/834` (`99.3%`), `direction = 834/834` (`100.0%`), `unit = 812/834` (`97.4%`). By cohort: development papers (`2ome-lm-2025`, `clape-smb-2024`) `promoted_results = 158`, `matched = 126`, `matched_and_promoted = 125`, `promoted_unmatched = 33`, `dropped = 1`; other papers `promoted_results = 8,904`, `matched = 1,988`, `matched_and_promoted = 709`, `promoted_unmatched = 8,195`, `dropped = 1,279`.
 
