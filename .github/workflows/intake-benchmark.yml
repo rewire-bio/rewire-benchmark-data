@@ -181,7 +181,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          # The merge commit and its first parent, the base commit that normal_path_check.py runs as the reference.
+          fetch-depth: 2
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -234,30 +235,13 @@ jobs:
           python3 kb/benchmark/compare_runs.py "$RUNNER_TEMP/eq-full" "$RUNNER_TEMP/eq-single-kept" --subset --assert-warm-b
           python3 kb/benchmark/compare_runs.py "$RUNNER_TEMP/eq-full" "$RUNNER_TEMP/eq-single-zero" --subset --assert-warm-b
 
-      - name: Compare the normal path with the committed baseline hashes
+      - name: Compare the normal path with main
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set +e
-          python3 kb/benchmark/compare_runs.py "$RUNNER_TEMP/eq-full" --baseline kb/benchmark/baseline.json --baseline-set dev > "$RUNNER_TEMP/eq-baseline.txt"
-          status=$?
-          set -e
-          cat "$RUNNER_TEMP/eq-baseline.txt"
-          if [ "$status" -eq 0 ]; then
-            exit 0
-          fi
-          if grep -q "store_matches_baseline=False" "$RUNNER_TEMP/eq-baseline.txt"; then
-            echo "::notice::The store differs from the one the baseline was written from, so the output hashes are not comparable. Skipped."
-            exit 0
-          fi
-          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '.[].name' || true)
-          if printf '%s\n' "$labels" | grep -qx "intake-output-change"; then
-            echo "::warning::Pipeline output differs from the committed baseline. Accepted because the pull request is labelled intake-output-change; refresh the baseline after the merge."
-            exit 0
-          fi
-          echo "::error::The normal benchmark path gives different pipeline output from kb/benchmark/baseline.json for the development papers. If this pull request is meant to change the output, add the label intake-output-change (gh label create intake-output-change, if it does not exist yet; then gh pr edit $PR_NUMBER --add-label intake-output-change) and run this job again. If main changed its output and the baseline was not refreshed yet, refresh the baseline first."
-          exit 1
+        # Against kb/benchmark/baseline.json; when that does not settle it, against the base commit's code
+        # run on this pull request's store. See kb/benchmark/normal_path_check.py.
+        run: python3 kb/benchmark/normal_path_check.py "$RUNNER_TEMP/eq-full" --work-dir "$RUNNER_TEMP/normal-path-check" --workers 4
 
       - name: Assert fast ingest never invokes kb_extract fallback
         run: |

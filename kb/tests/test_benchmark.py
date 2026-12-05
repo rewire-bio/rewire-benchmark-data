@@ -3106,6 +3106,198 @@ class TestFastLoopCaches(unittest.TestCase):
             self.assertEqual(len(list(cache_dir.rglob("*.sqlite"))), 2)
             self.assertEqual(len(list(cache_dir.rglob("*.pkl"))), 4)
 
+    def test_normal_path_audits_every_batch_twice_in_full(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        import functools
+
+        def audit_events(run) -> list[tuple[object, ...]]:
+            events: list[tuple[object, ...]] = []
+            orig_audits = bench_stages.kb_audit.run_audits
+            orig_insert = bench_stages.kb_promote.insert_records_into_db
+
+            # Plain wrappers, not mocks: the fast loop's memo key reads the insert function's source.
+            @functools.wraps(orig_audits)
+            def spy_audits(*args, **kwargs):
+                events.append(("audit", tuple(sorted(kwargs))))
+                return orig_audits(*args, **kwargs)
+
+            @functools.wraps(orig_insert)
+            def spy_insert(*args, **kwargs):
+                events.append(("insert",))
+                return orig_insert(*args, **kwargs)
+
+            with mock.patch.object(bench_stages.kb_audit, "run_audits", spy_audits), mock.patch.object(
+                bench_stages.kb_promote, "insert_records_into_db", spy_insert
+            ):
+                sc = run()
+            self.assertEqual(sc["failed_stages"], [])
+            return events, sc
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            normal_events, normal = audit_events(
+                lambda: bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=Path(td) / "normal", workers=1
+                )
+            )
+            batches = normal_events.count(("insert",))
+            self.assertGreaterEqual(batches, 1)
+            # As kb/promote.py does: every audit before the insert, then every audit after it, no `only`.
+            self.assertEqual(normal_events, [("audit", ()), ("insert",), ("audit", ())] * batches)
+            for row in normal["cost"]["stage7"]["per_paper"]:
+                self.assertNotIn("audit_mode", row)
+                self.assertNotIn("audit_cached", row)
+
+            fast_events, fast = audit_events(lambda: self._fast_run(root, papers_path, Path(td) / "fast", Path(td) / "cache"))
+            self.assertEqual(fast_events[0], ("insert",))
+            self.assertEqual(fast["scorecard_sha256"], normal["scorecard_sha256"])
+
+    def test_normal_path_loads_the_store_before_any_timer(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            order: list[str] = []
+            orig_load = bench_common.StoreSnapshot.load.__func__
+            orig_hashes = bench_run.compute_input_hashes
+            orig_counter = bench_run.time.perf_counter
+
+            def spy_load(cls, *args, **kwargs):
+                order.append("load")
+                return orig_load(cls, *args, **kwargs)
+
+            def spy_hashes(*args, **kwargs):
+                order.append("input_hashes")
+                return orig_hashes(*args, **kwargs)
+
+            def spy_counter():
+                if not order or order[-1] != "timer":
+                    order.append("timer")
+                return orig_counter()
+
+            with mock.patch.object(bench_common.StoreSnapshot, "load", classmethod(spy_load)), mock.patch.object(
+                bench_run, "compute_input_hashes", side_effect=spy_hashes
+            ):
+                with mock.patch.object(bench_run.time, "perf_counter", side_effect=spy_counter):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=Path(td) / "out", workers=1
+                    )
+            # The run's own start time is taken first; the store is loaded before input hashing and any stage timer.
+            self.assertEqual(order[:3], ["timer", "load", "input_hashes"])
+            self.assertEqual(order.count("load"), 1)
+
+            # As on main, a store that cannot be loaded stops the run instead of failing the paper stages.
+            with mock.patch.object(bench_common.StoreSnapshot, "load", side_effect=RuntimeError("store broken")):
+                with self.assertRaisesRegex(RuntimeError, "store broken"):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=Path(td) / "out2", workers=1
+                    )
+
+    def test_cache_pruning_by_age_and_size_spares_live_runs(self) -> None:
+        day = 86400.0
+        now = 1_000_000_000.0
+
+        def make(path: Path, size: int, age_days: float, *, directory: bool = False) -> Path:
+            if directory:
+                path.mkdir(parents=True)
+                (path / "manifest.json").write_bytes(b"x" * size)
+                os.utime(path / "manifest.json", (now - age_days * day,) * 2)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x" * size)
+            os.utime(path, (now - age_days * day,) * 2)
+            return path
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            old = {
+                "gone checkout base": make(cache / "base/aaaaaaaaaaaa/k1.sqlite", 10, 20),
+                "gone checkout bundle": make(cache / "base_cache/aaaaaaaaaaaa/b1.kb.pkl", 10, 20),
+                "layout before the split": make(cache / "base/0123abcd.sqlite", 10, 30),
+                "old ingest entry": make(cache / "ingest/oldkey", 10, 15, directory=True),
+                "old audit memo": make(cache / "audit/full_old.json", 10, 15),
+                "old stat file": make(cache / "store_hash_stat_aaaaaaaaaaaa.json", 10, 15),
+            }
+            recent = {
+                "recent base": make(cache / "base/bbbbbbbbbbbb/k2.sqlite", 10, 1),
+                "recent ingest entry": make(cache / "ingest/newkey", 10, 2, directory=True),
+                "recent audit memo": make(cache / "audit/before_new.json", 10, 3),
+            }
+            rep = bench_common.prune_cache_dir(cache, now=now)
+            for label, path in old.items():
+                self.assertFalse(path.exists(), label)
+            for label, path in recent.items():
+                self.assertTrue(path.exists(), label)
+            self.assertFalse((cache / "base/aaaaaaaaaaaa").exists())
+            self.assertEqual(rep["kept_bytes"], 30)
+
+            # Over the size cap, the least recently used entries go first.
+            bench_common.prune_cache_dir(cache, now=now, max_bytes=20)
+            self.assertFalse(recent["recent audit memo"].exists())
+            self.assertTrue(recent["recent base"].exists())
+            self.assertTrue(recent["recent ingest entry"].exists())
+
+            # A live run in another process keeps its checkout's base files and whatever it used after it started,
+            # however old or large. A registration whose process has exited protects nothing.
+            live_base = make(cache / "base/cccccccccccc/k3.sqlite", 10, 40)
+            used_by_live = make(cache / "ingest/livekey", 10, 30, directory=True)
+            os.utime(used_by_live, (now - 0.25 * day,) * 2)
+            dead_base = make(cache / "base/dddddddddddd/k4.sqlite", 10, 40)
+            (cache / "active").mkdir()
+            (cache / "active/live.json").write_text(
+                json.dumps({"pid": os.getppid(), "tag": "cccccccccccc", "started": now - 0.5 * day}), encoding="utf-8"
+            )
+            finished = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True, check=True)
+            dead_reg = cache / "active/dead.json"
+            dead_reg.write_text(
+                json.dumps({"pid": int(finished.stdout), "tag": "dddddddddddd", "started": now - 50 * day}), encoding="utf-8"
+            )
+            bench_common.prune_cache_dir(cache, now=now, max_bytes=0)
+            self.assertTrue(live_base.exists())
+            self.assertTrue(used_by_live.exists())
+            self.assertFalse(dead_base.exists())
+            self.assertFalse(recent["recent base"].exists())
+            self.assertFalse(dead_reg.exists())
+
+    def test_fast_run_registers_marks_use_and_prunes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache = Path(td) / "cache"
+            registration = cache / "active" / f"{os.getpid()}.json"
+            self._fast_run(root, papers_path, Path(td) / "out1", cache)
+            self.assertTrue(registration.is_file())
+            entries = [p for p in cache.rglob("*") if "active" not in p.relative_to(cache).parts]
+            self.assertTrue(any(p.parent.name == "audit" for p in entries))
+
+            # Every entry was last used ten days ago; an orphan from a deleted checkout a month ago.
+            ten_days_ago = bench_common.time.time() - 10 * 86400
+            for p in entries:
+                os.utime(p, (ten_days_ago, ten_days_ago))
+            orphan = cache / "base/eeeeeeeeeeee/old.sqlite"
+            orphan.parent.mkdir(parents=True)
+            orphan.write_bytes(b"x")
+            os.utime(orphan, (ten_days_ago - 20 * 86400,) * 2)
+            registration.unlink()
+
+            # The warm run prunes the orphan only, and marks every entry it uses.
+            sc2 = self._fast_run(root, papers_path, Path(td) / "out2", cache)
+            self.assertFalse(orphan.exists())
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertTrue(all(r["ingest_cached"] for r in sc2["cost"]["stage7"]["per_paper"]))
+
+            # Ten days on, entries the warm run used are ten days old and stay; unmarked ones would be twenty.
+            registration.unlink()
+            bench_common.prune_cache_dir(cache, now=bench_common.time.time() + 10 * 86400)
+            sc3 = self._fast_run(root, papers_path, Path(td) / "out3", cache)
+            self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertTrue(all(r["ingest_cached"] for r in sc3["cost"]["stage7"]["per_paper"]))
+            self.assertTrue(all(r.get("audit_cached") is not False for r in sc3["cost"]["stage7"]["per_paper"]))
+
     def test_compare_runs_equality_and_failure_modes(self) -> None:
         import compare_runs as bench_cmp
 
@@ -3322,6 +3514,130 @@ class TestFastLoopCaches(unittest.TestCase):
                 self.assertEqual(code, 1, f"{label}: {text}")
                 self.assertNotIn("EQUAL", text, label)
                 self.assertIn(expected, text, label)
+
+
+class TestNormalPathCheck(unittest.TestCase):
+    """kb/benchmark/normal_path_check.py, the CI step that compares the normal path with main."""
+
+    def setUp(self) -> None:
+        import normal_path_check
+
+        self.npc = normal_path_check
+        self.td = tempfile.TemporaryDirectory()
+        self.tp = Path(self.td.name)
+        self.run_dir = self.tp / "run"
+        TestFastLoopCaches._write_run_dir(self.run_dir, ("p1", "p2"), warm=False, store="store-pr")
+        self.reference_runs: list[str] = []
+
+    def tearDown(self) -> None:
+        self.td.cleanup()
+
+    def _baseline(self, *, store: str, changed_sid: str | None = None) -> Path:
+        hashes = {sid: {"tool_agnostic_sha256": f"ta-{sid}", "pipeline_output_sha256": f"po-{sid}"} for sid in ("p1", "p2")}
+        if changed_sid:
+            hashes[changed_sid]["tool_agnostic_sha256"] = "old"
+        path = self.tp / "baseline.json"
+        path.write_text(
+            json.dumps({"sets": {"dev": {"input_hashes": {"store_sha256": store}, "metrics": {"stage6": {"paper_hashes": hashes}}}}}),
+            encoding="utf-8",
+        )
+        return path
+
+    def _check(self, *, baseline: Path, changed: list[str], reference_agnostic: str = "ta", labels: list[str] | None = None) -> tuple[int, list[str]]:
+        from unittest import mock
+
+        def fake_prepare(root: Path, base_ref: str, ref_dir: Path) -> str:
+            return "b" * 40
+
+        def fake_run(ref_dir: Path, papers: Path, out_dir: Path, workers: int) -> float:
+            self.reference_runs.append(str(out_dir))
+            TestFastLoopCaches._write_run_dir(out_dir, ("p1", "p2"), warm=False, store="store-pr", agnostic=reference_agnostic)
+            return 1.0
+
+        with mock.patch.object(self.npc, "changed_paths", return_value=changed), mock.patch.object(
+            self.npc, "prepare_reference_checkout", side_effect=fake_prepare
+        ), mock.patch.object(self.npc, "run_reference", side_effect=fake_run), contextlib.redirect_stdout(io.StringIO()):
+            return self.npc.check(
+                root=self.tp, run_dir=self.run_dir, baseline=baseline, base_ref="HEAD^1",
+                work_dir=self.tp / "work", workers=1, labels=labels or [],
+            )
+
+    def test_same_store_and_equal_hashes_need_no_reference_run(self) -> None:
+        code, summary = self._check(baseline=self._baseline(store="store-pr"), changed=["kb/ground.py"])
+        self.assertEqual(code, 0)
+        self.assertIn("equal", summary[0])
+        self.assertEqual(self.reference_runs, [])
+
+    def test_other_store_with_code_change_runs_the_base_commit(self) -> None:
+        code, summary = self._check(baseline=self._baseline(store="store-main"), changed=["kb/promote.py", "data/entities/x.jsonl"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.reference_runs), 1)
+        self.assertIn("base commit bbbbbbbbbbbb", summary[0])
+
+        self.reference_runs.clear()
+        code, summary = self._check(
+            baseline=self._baseline(store="store-main"), changed=["kb/promote.py"], reference_agnostic="main-output"
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.reference_runs), 1)
+        self.assertTrue(any("tool_agnostic_sha256 differs from reference run" in line for line in summary))
+
+    def test_stale_baseline_on_the_same_store_is_settled_by_the_base_commit(self) -> None:
+        code, _ = self._check(baseline=self._baseline(store="store-pr", changed_sid="p2"), changed=["shared/x.ts"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.reference_runs), 1)
+
+    def test_skip_only_without_code_changes(self) -> None:
+        for changed in ([], ["data/entities/x.jsonl", "docs/intake-benchmark.md", "kb_notes.md"]):
+            self.reference_runs.clear()
+            code, summary = self._check(baseline=self._baseline(store="store-main"), changed=changed)
+            self.assertEqual(code, 0)
+            self.assertEqual(self.reference_runs, [])
+            self.assertIn("skipped", summary[0])
+        for path in ("kb/curation/x.txt", "shared/a.ts", "scripts/b.ts", "lib/c.ts"):
+            self.assertTrue(self.npc.touches_code([path]), path)
+
+    def test_label_accepts_a_difference_and_lists_it(self) -> None:
+        baseline = self._baseline(store="store-main")
+        code, summary = self._check(baseline=baseline, changed=["kb/ground.py"], reference_agnostic="main-output", labels=["intake-output-change"])
+        self.assertEqual(code, 0)
+        self.assertIn("accepted by the intake-output-change label", summary[0])
+        self.assertIn("- p1", summary)
+        self.assertIn("- p2", summary)
+        code, _ = self._check(baseline=baseline, changed=["kb/ground.py"], reference_agnostic="main-output", labels=["other"])
+        self.assertEqual(code, 1)
+
+    def test_reference_run_on_another_store_fails(self) -> None:
+        import compare_runs as bench_cmp
+
+        ref = self.tp / "ref"
+        TestFastLoopCaches._write_run_dir(ref, ("p1", "p2"), warm=False, store="store-other")
+        rep = bench_cmp.compare_dir_to_reference_run(self.run_dir, ref)
+        self.assertFalse(rep["equal"])
+        self.assertTrue(any("reference run used another store" in e for e in rep["errors"]))
+        TestFastLoopCaches._write_run_dir(ref, ("p1", "p2"), warm=False, store="store-pr")
+        self.assertTrue(bench_cmp.compare_dir_to_reference_run(self.run_dir, ref)["equal"])
+        (ref / "papers/p2.json").write_text(json.dumps({"source_id": "p2", "cache_missing": True}), encoding="utf-8")
+        rep = bench_cmp.compare_dir_to_reference_run(self.run_dir, ref)
+        self.assertFalse(rep["equal"])
+        self.assertTrue(any("no paper_hash_entry in the reference run" in e for e in rep["errors"]))
+
+    def test_copy_store_makes_the_store_identical(self) -> None:
+        src = self.tp / "src"
+        dst = self.tp / "dst"
+        for root, files in (
+            (src, {"data/entities/a.jsonl": "new a", "data/evidence/x/e.jsonl": "e", "kb/curation/c.txt": "c"}),
+            (dst, {"data/entities/a.jsonl": "old a", "data/entities/gone.jsonl": "gone", "kb/ground.py": "code"}),
+        ):
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text, encoding="utf-8")
+        self.npc.copy_store(src, dst)
+        self.assertEqual(
+            bench_common.compute_input_hashes(dst)["store_sha256"], bench_common.compute_input_hashes(src)["store_sha256"]
+        )
+        self.assertFalse((dst / "data/entities/gone.jsonl").exists())
+        self.assertEqual((dst / "kb/ground.py").read_text(encoding="utf-8"), "code")
 
 
 def _load_origin_main_ground() -> types.ModuleType | None:

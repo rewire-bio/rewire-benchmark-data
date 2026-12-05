@@ -1,6 +1,8 @@
 """Compare two intake benchmark output directories paper by paper for output parity.
 
 With --baseline, compare one output directory's per-paper output hashes with the committed baseline instead.
+With --reference-run, compare them with another run's hashes, for example a run of the merge base's code
+on the same store.
 """
 from __future__ import annotations
 
@@ -176,55 +178,48 @@ def compare_run_dirs(
 BASELINE_HASH_FIELDS: tuple[str, ...] = ("tool_agnostic_sha256", "pipeline_output_sha256")
 
 
-def compare_dir_to_baseline(run_dir: Path, baseline_path: Path, split: str) -> dict[str, Any]:
-    """Compare each paper's output hashes in run_dir with the committed baseline of one set.
-
-    tool_agnostic_sha256 covers candidates, promoted batch, grounding and QC findings.
-    pipeline_output_sha256 also covers the tool versions, so it can differ on another machine.
-    """
-    errors: list[str] = []
-    rep: dict[str, Any] = {
+def _new_hash_report(label: str) -> dict[str, Any]:
+    return {
         "equal": False,
-        "set": split,
+        "set": label,
         "papers_compared": 0,
         "tool_agnostic_equal": 0,
         "pipeline_output_equal": 0,
         "store_matches_baseline": None,
         "diffs": [],
-        "errors": errors,
+        "errors": [],
     }
+
+
+def _load_run_docs(run_dir: Path, errors: list[str]) -> dict[str, dict[str, Any]] | None:
     papers_dir = run_dir / "papers"
     if not papers_dir.is_dir():
         errors.append(f"Missing papers directory in {run_dir}")
-        return rep
-    try:
-        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        errors.append(f"Cannot read baseline {baseline_path}: {exc}")
-        return rep
-    base_set = (baseline.get("sets") or {}).get(split) or {}
-    base_hashes = ((base_set.get("metrics") or {}).get("stage6") or {}).get("paper_hashes") or {}
-    if not base_hashes:
-        errors.append(f"Baseline {baseline_path} has no stage6.paper_hashes for set {split!r}")
-        return rep
-
-    sc_path = run_dir / "scorecard.json"
-    if sc_path.is_file():
-        run_store = (json.loads(sc_path.read_text(encoding="utf-8")).get("input_hashes") or {}).get("store_sha256")
-        base_store = (base_set.get("input_hashes") or {}).get("store_sha256")
-        if run_store and base_store:
-            rep["store_matches_baseline"] = run_store == base_store
-
-    run_docs: dict[str, dict[str, Any]] = {}
+        return None
+    docs: dict[str, dict[str, Any]] = {}
     for path in sorted(papers_dir.glob("*.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
-        run_docs[str(doc.get("source_id") or path.stem)] = doc
-    if not run_docs:
+        docs[str(doc.get("source_id") or path.stem)] = doc
+    if not docs:
         errors.append(f"No saved paper JSON files found in {papers_dir}")
+    return docs
+
+
+def _run_store_sha256(run_dir: Path) -> str | None:
+    sc_path = run_dir / "scorecard.json"
+    if not sc_path.is_file():
+        return None
+    return (json.loads(sc_path.read_text(encoding="utf-8")).get("input_hashes") or {}).get("store_sha256")
+
+
+def _compare_hashes(
+    rep: dict[str, Any], run_docs: dict[str, dict[str, Any]], base_hashes: dict[str, dict[str, Any]], what: str
+) -> None:
+    errors: list[str] = rep["errors"]
     only_run = sorted(set(run_docs) - set(base_hashes))
     only_base = sorted(set(base_hashes) - set(run_docs))
     if only_run or only_base:
-        errors.append(f"Paper sets differ from baseline (only_run={only_run}, only_baseline={only_base})")
+        errors.append(f"Paper sets differ from {what} (only_run={only_run}, only_{what.replace(' ', '_')}={only_base})")
 
     for sid in sorted(set(run_docs) & set(base_hashes)):
         entry = run_docs[sid].get("paper_hash_entry")
@@ -238,22 +233,80 @@ def compare_dir_to_baseline(run_dir: Path, baseline_path: Path, split: str) -> d
         if not all(same.values()):
             rep["diffs"].append({"source_id": sid, **same})
         if not same["tool_agnostic_sha256"]:
-            errors.append(f"{sid}: tool_agnostic_sha256 differs from baseline")
+            errors.append(f"{sid}: tool_agnostic_sha256 differs from {what}")
 
     if rep["papers_compared"] == 0 and not errors:
         errors.append("No paper was compared")
     rep["equal"] = not errors
+
+
+def compare_dir_to_baseline(run_dir: Path, baseline_path: Path, split: str) -> dict[str, Any]:
+    """Compare each paper's output hashes in run_dir with the committed baseline of one set.
+
+    tool_agnostic_sha256 covers candidates, promoted batch, grounding and QC findings.
+    pipeline_output_sha256 also covers the tool versions, so it can differ on another machine.
+    """
+    rep = _new_hash_report(split)
+    errors: list[str] = rep["errors"]
+    run_docs = _load_run_docs(run_dir, errors)
+    if run_docs is None:
+        return rep
+    try:
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        errors.append(f"Cannot read baseline {baseline_path}: {exc}")
+        return rep
+    base_set = (baseline.get("sets") or {}).get(split) or {}
+    base_hashes = ((base_set.get("metrics") or {}).get("stage6") or {}).get("paper_hashes") or {}
+    if not base_hashes:
+        errors.append(f"Baseline {baseline_path} has no stage6.paper_hashes for set {split!r}")
+        return rep
+
+    run_store = _run_store_sha256(run_dir)
+    base_store = (base_set.get("input_hashes") or {}).get("store_sha256")
+    if run_store and base_store:
+        rep["store_matches_baseline"] = run_store == base_store
+    _compare_hashes(rep, run_docs, base_hashes, "baseline")
+    return rep
+
+
+def compare_dir_to_reference_run(run_dir: Path, reference_dir: Path) -> dict[str, Any]:
+    """Compare each paper's output hashes in run_dir with those of a reference run on the same store."""
+    rep = _new_hash_report("reference")
+    errors: list[str] = rep["errors"]
+    run_docs = _load_run_docs(run_dir, errors)
+    ref_docs = _load_run_docs(reference_dir, errors)
+    if run_docs is None or ref_docs is None:
+        return rep
+    run_store = _run_store_sha256(run_dir)
+    ref_store = _run_store_sha256(reference_dir)
+    rep["store_matches_baseline"] = bool(run_store) and run_store == ref_store
+    if not rep["store_matches_baseline"]:
+        errors.append(f"The reference run used another store (run={run_store!r}, reference={ref_store!r})")
+    ref_hashes: dict[str, dict[str, Any]] = {}
+    for sid, doc in ref_docs.items():
+        entry = doc.get("paper_hash_entry")
+        if isinstance(entry, dict):
+            ref_hashes[sid] = entry
+        else:
+            errors.append(f"{sid}: no paper_hash_entry in the reference run (cache_missing={doc.get('cache_missing')!r})")
+    _compare_hashes(rep, run_docs, ref_hashes, "reference run")
     return rep
 
 
 def _main_baseline(args: argparse.Namespace) -> int:
-    rep = compare_dir_to_baseline(args.dir_a, args.baseline, args.baseline_set)
+    if args.reference_run is not None:
+        rep = compare_dir_to_reference_run(args.dir_a, args.reference_run)
+        against = f"reference run {args.reference_run}"
+    else:
+        rep = compare_dir_to_baseline(args.dir_a, args.baseline, args.baseline_set)
+        against = f"baseline {args.baseline} set {rep['set']}"
     if args.json:
         print(json.dumps(rep, indent=2, sort_keys=True))
     else:
         status = "EQUAL" if rep["equal"] else "DIFF"
         print(
-            f"{status}: {args.dir_a} vs baseline {args.baseline} set {rep['set']} "
+            f"{status}: {args.dir_a} vs {against} "
             f"(papers={rep['papers_compared']}, tool_agnostic={rep['tool_agnostic_equal']}/{rep['papers_compared']}, "
             f"pipeline_output={rep['pipeline_output_equal']}/{rep['papers_compared']}, "
             f"store_matches_baseline={rep['store_matches_baseline']})"
@@ -277,6 +330,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--baseline-set", choices=("dev", "test", "all"), default="dev", help="Baseline set to compare with.")
     parser.add_argument(
+        "--reference-run",
+        type=Path,
+        help="Compare dir_a's per-paper output hashes with those of this run directory (same store required).",
+    )
+    parser.add_argument(
         "--subset",
         action="store_true",
         help="Allow dir_b to contain a subset of papers from dir_a (for single --paper checks).",
@@ -288,12 +346,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true", help="Print the comparison report as JSON.")
     args = parser.parse_args(argv)
-    if args.baseline is not None:
-        if args.dir_b is not None:
-            parser.error("give either dir_b or --baseline, not both")
+    if args.baseline is not None or args.reference_run is not None:
+        if args.dir_b is not None or (args.baseline is not None and args.reference_run is not None):
+            parser.error("give one of dir_b, --baseline or --reference-run")
         return _main_baseline(args)
     if args.dir_b is None:
-        parser.error("dir_b is required unless --baseline is given")
+        parser.error("dir_b is required unless --baseline or --reference-run is given")
 
     rep = compare_run_dirs(args.dir_a, args.dir_b, subset=args.subset, assert_warm_b=args.assert_warm_b)
     if args.json:

@@ -48,6 +48,7 @@ from common import (
     sha256_bytes,
     sha256_canonical,
     strip_study_from_sqlite,
+    touch_cache_entry,
 )
 from gold import PARENT_RELS, build_stage4_gold, build_stage5_known_findings, is_massspecgym_source
 
@@ -1525,6 +1526,41 @@ def _finding_sigs(
     return out
 
 
+def _execute_two_pass_batch_audit(
+    *,
+    mem_conn: sqlite3.Connection,
+    root_dir: Path,
+    records: list[dict[str, Any]],
+    paper_source_ids: set[str] | frozenset[str],
+) -> dict[str, Any]:
+    """Batch audit of a run without caches: every audit before the insert and again after it, as kb/promote.py does."""
+    proxy = IsolatedSqliteConnectionProxy(mem_conn)
+    before_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
+    mem_conn.execute("SAVEPOINT bench_audit")
+    try:
+        kb_promote.insert_records_into_db(proxy, root_dir, records, paper_source_ids=paper_source_ids)  # type: ignore[arg-type]
+        after_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
+    finally:
+        mem_conn.execute("ROLLBACK TO SAVEPOINT bench_audit")
+        mem_conn.execute("RELEASE SAVEPOINT bench_audit")
+
+    b_map = _finding_sigs(before_results)
+    a_map = _finding_sigs(after_results)
+    new_findings: dict[str, list[dict[str, Any]]] = {}
+    batch_ids = {r["id"] for r in records}
+    for aid in sorted(a_map):
+        _a_status, a_sigs = a_map[aid]
+        _, b_sigs = b_map.get(aid, ("not checked", {}))
+        added = [v for k, v in sorted(a_sigs.items()) if k not in b_sigs and (set(v["record_ids"]) & batch_ids)]
+        if added:
+            new_findings[aid] = added
+    return {
+        "checked": True,
+        "new_findings": new_findings,
+        "statuses": {aid: a_map[aid][0] for aid in sorted(a_map)},
+    }
+
+
 def _execute_worker_batch_audit(
     *,
     mem_conn: sqlite3.Connection,
@@ -1536,7 +1572,11 @@ def _execute_worker_batch_audit(
     store_sha256: str,
     audit_code_hashes: dict[str, str] | None,
 ) -> tuple[dict[str, Any], str]:
-    """Run batch audit using after-first reduction and optional on-disk full/before memos."""
+    """Batch audit of the cached fast loop: after-first reduction and on-disk full/before memos.
+
+    It returns the same report as _execute_two_pass_batch_audit with less work, so a run without
+    caches does not use it: there the audit cost is part of what stage 7 measures.
+    """
     full_path: Path | None = None
     before_path: Path | None = None
     if cache_dir is not None and store_sha256 and audit_code_hashes is not None:
@@ -1561,6 +1601,7 @@ def _execute_worker_batch_audit(
         full_path = audit_cache_dir / f"full_{full_key}.json"
         before_path = audit_cache_dir / f"before_{before_key}.json"
         if full_path.is_file():
+            touch_cache_entry(full_path)
             try:
                 cached_report = json.loads(full_path.read_text(encoding="utf-8"))
                 if (
@@ -1574,15 +1615,12 @@ def _execute_worker_batch_audit(
                 pass
 
     proxy = IsolatedSqliteConnectionProxy(mem_conn)
-    # The memo keys do not cover files outside the work directory, so a cached run pins
-    # these inputs. An uncached run keeps the defaults of kb/audit.py.
-    audit_kwargs: dict[str, Any] = {}
-    if cache_dir is not None:
-        audit_kwargs = {
-            "boards_path": root_dir / "_bench_absent" / "boards.json",
-            "discrepancies_path": root_dir / "_bench_absent" / "discrepancies.json",
-            "archive_cache": root_dir / "data" / "archive" / "cache",
-        }
+    # The memo keys do not cover files outside the work directory, so these inputs are pinned.
+    audit_kwargs: dict[str, Any] = {
+        "boards_path": root_dir / "_bench_absent" / "boards.json",
+        "discrepancies_path": root_dir / "_bench_absent" / "discrepancies.json",
+        "archive_cache": root_dir / "data" / "archive" / "cache",
+    }
     mem_conn.execute("SAVEPOINT bench_audit")
     try:
         kb_promote.insert_records_into_db(
@@ -1606,6 +1644,7 @@ def _execute_worker_batch_audit(
     if needed_aids:
         cached_before: dict[str, Any] = {}
         if before_path is not None and before_path.is_file():
+            touch_cache_entry(before_path)
             try:
                 doc = json.loads(before_path.read_text(encoding="utf-8"))
                 if isinstance(doc, dict):
@@ -1763,6 +1802,7 @@ def _restore_ingest_cache(
     manifest_path = entry_dir / "manifest.json"
     if not manifest_path.is_file():
         return False
+    touch_cache_entry(entry_dir)
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -2078,6 +2118,10 @@ def _patch_worker_db(
     ) -> dict[str, Any]:
         if not _matches_sentinel(db_path):
             return orig_batch_audit(db_path, root_dir, records, paper_source_ids=paper_source_ids)
+        if worker_ctx.cache_dir is None:
+            return _execute_two_pass_batch_audit(
+                mem_conn=mem_conn, root_dir=root_dir, records=records, paper_source_ids=paper_source_ids
+            )
         report, mode = _execute_worker_batch_audit(
             mem_conn=mem_conn,
             root_dir=root_dir,

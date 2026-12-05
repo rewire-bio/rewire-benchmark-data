@@ -35,8 +35,11 @@ from common import (  # noqa: E402
     ensure_cached_base_sqlite,
     fetch_public_release_object,
     load_selected_papers,
+    prune_cache_dir,
     read_archive_bytes,
+    register_cache_run,
     sha256_canonical,
+    touch_cache_entry,
 )
 from gold import build_stage5_known_findings  # noqa: E402
 from stages import (  # noqa: E402
@@ -706,6 +709,10 @@ def run_benchmark(
         if missing_cache:
             raise RuntimeError(f"Missing cached archive bytes in --fast mode for: {', '.join(missing_cache)}")
 
+    if cache_dir is not None:
+        register_cache_run(cache_dir, root)
+        prune_cache_dir(cache_dir)
+
     paper_filter_key = sorted(normalized_paper_ids) if normalized_paper_ids else None
     snapshot: StoreSnapshot | None = None
 
@@ -714,6 +721,11 @@ def run_benchmark(
         if snapshot is None:
             snapshot = StoreSnapshot.load(root)
         return snapshot
+
+    # Only the cached fast loop may skip the load (a warm base bundle replaces it). Elsewhere it
+    # happens here, before any timer starts, and a failure stops the run.
+    if cache_dir is None:
+        get_snapshot()
 
     input_hashes = compute_input_hashes(root, cache_dir=cache_dir)
     repeats = 1 if fast else (2 if "6" in active_stages else 1)
@@ -868,6 +880,8 @@ def run_benchmark(
                     meta_path, kb_path = base_bundle_paths(cache_dir, bundle_key, root)
                     loaded_meta = load_base_meta_bundle(meta_path) if kb_path.is_file() else None
                     if loaded_meta is not None:
+                        touch_cache_entry(meta_path)
+                        touch_cache_entry(kb_path)
                         base_bundle = loaded_meta
                         bundle_cached = True
                     else:

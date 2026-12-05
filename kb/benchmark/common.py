@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import atexit
 import collections
 from dataclasses import dataclass
 import glob
@@ -15,6 +16,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import time
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -645,6 +647,171 @@ def base_sqlite_cache_key(root: Path, store_sha256: str) -> str:
     return sha256_canonical({"store_sha256": store_sha256, "code_sha256": code_sha})[:32]
 
 
+CACHE_MAX_AGE_DAYS = 14
+CACHE_MAX_BYTES = 5 * 1024**3
+
+
+def touch_cache_entry(path: Path) -> None:
+    """Mark a cache entry as used now; prune_cache_dir removes entries by last use."""
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def register_cache_run(cache_dir: Path, root: Path) -> float:
+    """Record that this process uses cache_dir for checkout root, until it exits.
+
+    prune_cache_dir in another process keeps everything this run has used since it started,
+    and the base files of its checkout. Returns the start time that was recorded.
+    """
+    active_dir = cache_dir / "active"
+    active_dir.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    path = active_dir / f"{os.getpid()}.json"
+    atomic_write_json(path, {"pid": os.getpid(), "tag": cache_root_tag(root), "started": started}, indent=None)
+
+    def _unregister() -> None:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if doc.get("pid") == os.getpid():
+                path.unlink()
+        except (OSError, ValueError):
+            pass
+
+    atexit.register(_unregister)
+    return started
+
+
+def _live_cache_runs(cache_dir: Path) -> list[dict[str, Any]]:
+    runs: list[dict[str, Any]] = []
+    for path in sorted((cache_dir / "active").glob("*.json")):
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            pid = int(doc["pid"])
+            started = float(doc["started"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if _pid_alive(pid):
+            runs.append({"pid": pid, "tag": str(doc.get("tag") or ""), "started": started})
+        else:
+            path.unlink(missing_ok=True)
+    return runs
+
+
+def _cache_units(cache_dir: Path) -> list[tuple[Path, str | None]]:
+    """Every prunable entry with the checkout tag it belongs to (None when it has none)."""
+    units: list[tuple[Path, str | None]] = []
+    for kind, pattern in (("base", "*.sqlite"), ("base_cache", "*.pkl")):
+        top = cache_dir / kind
+        if not top.is_dir():
+            continue
+        for child in sorted(top.iterdir()):
+            if child.is_dir():
+                units.extend((p, child.name) for p in sorted(child.glob(pattern)))
+            elif child.is_file() and child.match(pattern):
+                # Files written before the cache was split by checkout.
+                units.append((child, None))
+    ingest_dir = cache_dir / "ingest"
+    if ingest_dir.is_dir():
+        units.extend((p, None) for p in sorted(ingest_dir.iterdir()) if p.is_dir() and not p.name.startswith("."))
+    audit_dir = cache_dir / "audit"
+    if audit_dir.is_dir():
+        units.extend((p, None) for p in sorted(audit_dir.glob("*.json")))
+    units.extend((p, None) for p in sorted(cache_dir.glob("store_hash_stat_*.json")))
+    return units
+
+
+def _unit_size(path: Path) -> int:
+    try:
+        if path.is_dir():
+            return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _remove_unit(path: Path) -> None:
+    if path.is_dir():
+        doomed = path.parent / f".pruned.{path.name}.{os.getpid()}"
+        try:
+            path.rename(doomed)
+        except OSError:
+            return
+        shutil.rmtree(doomed, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def prune_cache_dir(
+    cache_dir: Path,
+    *,
+    max_age_days: float = CACHE_MAX_AGE_DAYS,
+    max_bytes: int = CACHE_MAX_BYTES,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Remove cache entries unused for max_age_days, then the least recently used until under max_bytes.
+
+    An entry is never removed while a registered run is alive and either belongs to that run's
+    checkout (base files) or was used after that run started.
+    """
+    now = time.time() if now is None else now
+    live = _live_cache_runs(cache_dir)
+    live_tags = {r["tag"] for r in live}
+    protect_after = min((r["started"] for r in live), default=None)
+
+    entries: list[dict[str, Any]] = []
+    for path, tag in _cache_units(cache_dir):
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        protected = (tag is not None and tag in live_tags) or (protect_after is not None and mtime >= protect_after)
+        entries.append({"path": path, "mtime": mtime, "size": _unit_size(path), "protected": protected})
+
+    removed: list[Path] = []
+    cutoff = now - max_age_days * 86400
+    kept: list[dict[str, Any]] = []
+    for e in entries:
+        if e["mtime"] < cutoff and not e["protected"]:
+            _remove_unit(e["path"])
+            removed.append(e["path"])
+        else:
+            kept.append(e)
+    total = sum(e["size"] for e in kept)
+    for e in sorted(kept, key=lambda x: x["mtime"]):
+        if total <= max_bytes:
+            break
+        if e["protected"]:
+            continue
+        _remove_unit(e["path"])
+        removed.append(e["path"])
+        total -= e["size"]
+
+    for kind in ("base", "base_cache"):
+        top = cache_dir / kind
+        if top.is_dir():
+            for child in top.iterdir():
+                if child.is_dir() and child.name not in live_tags:
+                    try:
+                        child.rmdir()
+                    except OSError:
+                        pass
+    return {"removed": [str(p) for p in removed], "kept_bytes": total}
+
+
 def ensure_cached_base_sqlite(root: Path, cache_dir: Path, store_sha256: str) -> tuple[Path, bool, str]:
     """Return `(base_db_path, hit, base_key)`, building atomically on a miss.
 
@@ -656,6 +823,7 @@ def ensure_cached_base_sqlite(root: Path, cache_dir: Path, store_sha256: str) ->
     base_dir.mkdir(parents=True, exist_ok=True)
     target = base_dir / f"{key}.sqlite"
     if target.is_file():
+        touch_cache_entry(target)
         return target, True, key
     tmp = base_dir / f".{key}.{os.getpid()}.tmp"
     try:
