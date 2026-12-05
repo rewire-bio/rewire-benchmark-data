@@ -31,6 +31,45 @@ Each finished stage writes `stage-<n>.json` and updates `scorecard.json` and `sc
 
 Run `python3 kb/benchmark/select_papers.py` to regenerate `kb/benchmark/papers.jsonl` deterministically from store metadata.
 
+## Fast Local Loop
+
+When iterating locally on rules in `kb/promote.py`, `kb/ground.py`, or `scripts/omics/extract`, use `--fast` to score one paper or the 20 development papers with stages `1,2,3,7`, a single pass per paper, and persistent caches under `--cache-dir` (defaulting to `$INTAKE_BENCH_CACHE` or `~/.cache/rewire-intake-bench`):
+
+```bash
+# Re-score a single development paper quickly with warm caches
+python3 kb/benchmark/run.py --fast --paper <source_id> --out <dir>
+
+# Re-score all 20 development papers across 4 workers
+python3 kb/benchmark/run.py --fast --workers 4 --out <dir>
+```
+
+Which papers `--fast` accepts: with `--fast`, `--set` defaults to `dev`, and `--paper` must name a development paper. `--fast --set test` and `--fast --set all` are refused unless `--include-held-back` is also given, so that rules are not tuned against the held-back half by accident. Without `--fast`, `--set` still defaults to `all`.
+
+Prerequisites for `--fast`: `node_modules/.bin/tsx` installed via `npm ci`, `pdftotext` on `PATH`, `ARCHIVE_CACHE` unset, and archived objects for the selected papers present under `data/archive/cache/`. Unlike the full CI path, `--fast` aborts immediately instead of silently skipping papers if any dependency or cached object is missing.
+
+Caches belong to `--fast` only. `--cache-dir` without `--fast` is an error, and `INTAKE_BENCH_CACHE` is read only with `--fast`. A run without `--fast` never reads or writes a cache, so its repeat run (Stage 6) and its timings (Stage 7) always execute the pipeline.
+
+What `--fast` caches (`<checkout>` is a tag derived from the repository path, so several working copies can share one cache directory without removing each other's files):
+
+- Stat-checked store hash (`store_hash_stat_<checkout>.json`), falling back to a full SHA-256 read if any store file size or timestamp changes.
+- Persistent base SQLite database (`base/<checkout>/<key>.sqlite`), keyed on `store_sha256` and the Python import closure of `kb/migrate.py`. A miss removes older files of the same checkout only.
+- Pickled base snapshot and parsed store index bundle (`base_cache/<checkout>/<key>.meta.pkl` and `.kb.pkl`), skipping `StoreSnapshot.load` and initial DB scans on warm runs.
+- Manifest-verified per-paper ingest outputs (`ingest/<key>/`), keyed on source ID, target path, object metadata, raw bytes, `BENCHMARK_DATE`, tool versions, the TypeScript and JSON files under `scripts/`, `shared/` and `lib/`, the ontology and vocabulary trees, lockfiles, and `kb/ingest.py` / `kb/identity.py` imports (excluding `kb/extract.py` when `tsx` is active). An entry that fails verification is not served; the paper is ingested again and the entry replaced.
+- Per-paper split batch audit memos (`audit/before_<key>.json` and `audit/full_<key>.json`) with after-first before-pass reduction. The reduction gives the same findings as the two full audit passes (before and after the insert) that `kb/promote.py` runs, with less work. A run without `--fast` runs the two full passes, so its Stage 7 timings and memory measure the same work as production.
+
+Pruning: each `--fast` run first removes cache entries not used for 14 days, then the least recently used ones until the cache holds at most 5 GB. Using an entry marks it as used. A run records itself under `active/` while it runs; while that process is alive, pruning by another run keeps the base files of its checkout and every entry it has used since it started. Pruning and registration share a lock file (`.lock`) in the cache directory, and each entry's last use is read again just before it is removed. Pruning never follows a symlink and never removes anything outside the cache directory, so a cache subdirectory linked to another disk is left alone.
+
+Timeouts: an ingest in which any step timed out (a refusal in `ingest.json` or a row in the run's `data/omics/layers/unsupported.jsonl` naming a timeout) is never saved to the cache. `--fast` runs such a paper once more and records `ingest_timeout_retried` in its cost row. A run without `--fast` does not retry: the first attempt is the one that is scored, repeated and timed.
+
+Every `scorecard.json` carries `run_mode` (`fast`, `paper_filter`, `cache`), outside the hashed part, and `scorecard.md` names the mode when it is not a normal run. `kb/benchmark/check.py --write-baseline` refuses a scorecard produced with `--fast`, with `--paper`, or with caches.
+
+What stays CI-only: Stage 4 (grounding benchmark), Stage 5 (known findings, TypeScript checks, and seeded faults), Stage 6 (repeat-run determinism verification), `tracemalloc` memory measurement, the held-back half (`--set test` and `--set all`, unless `--include-held-back` is given), the `kb/benchmark/check.py` regression gate, and the pull request `fast-loop-equality` job.
+
+The `fast-loop-equality` job checks two things with `kb/benchmark/compare_runs.py`:
+
+- Fast equals normal: the cold and warm `--fast` runs of the development papers give the same per-paper outputs, Stage 1 to 3 metrics and samples as a normal run of the development papers on the same commit. The two single-paper `--fast` runs are compared with `--subset`: their per-paper outputs must equal that paper's output in the normal run and their caches must have been warm; their metrics and samples cover one paper and are not compared. A comparison that compared no paper fails.
+- Normal equals main (`kb/benchmark/normal_path_check.py`): each development paper's `tool_agnostic_sha256` from that normal run is compared with the base commit's `kb/benchmark/baseline.json` (never the pull request's copy). Equal hashes on the store the baseline was written from settle it. Otherwise the job checks out the base commit, gives it the pull request's store, runs its normal path over the development papers and compares with that run. It does so when the store has changed, when main changed its output and the baseline was not refreshed yet, and always when the pull request changes `baseline.json` or a pipeline input the store hash does not cover (`package.json`, `package-lock.json`, `tsconfig.json`, `data/ontology/`, `data/vocab/` outside the store, `prompts/`, `kb/benchmark/papers.jsonl`). The base commit runs with its own npm dependencies: this checkout's `node_modules` when the package files are unchanged, otherwise a fresh `npm ci` from the base's lock file. The comparison is skipped, with a warning, only when every changed path (a rename counts by its old and new path) is a store file or a path the benchmark never reads (`docs/`, `website/`, `tests/`, `inbox/`, `maintenance/`, agent folders, `.github/` other than this workflow, and the top-level read-me and licence files). The development papers of the run must be those in the base commit's baseline; a pull request that adds or removes development papers needs the label `intake-output-change`, and the job summary lists the added and removed papers. A pull request that is meant to change the output carries the same label, which turns the failure into a warning and lists the papers whose output changed in the job summary; the baseline is then refreshed after the merge. `pipeline_output_sha256` also covers tool versions, so a difference in it alone is reported and does not fail.
+
 ## Paper Set and Dev/Test Separation (`kb/benchmark/papers.jsonl`)
 
 Each selected source has at least 10 results with status `source_checked` or `reproduced`, zero results written by `kb/promote.py`, a non-empty DOI, and at least one archived object. Duplicate DOIs and previously used reader-parity, fixture, or MassSpecGym design papers are excluded from sampling, except the two reader-development JATS XML papers (`2ome-lm-2025` and `clape-smb-2024`), which are pinned to `dev` and excluded from `test`.
@@ -98,7 +137,7 @@ To keep held-out `test` details isolated:
 
 ## CI Workflow
 
-The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests and `main` pushes touching `kb/**`, `inbox/**`, `docs/intake-benchmark.md`, or `.github/workflows/intake-benchmark.yml`, plus nightly schedule and manual `workflow_dispatch`. Pull requests run `--set dev`; `main` pushes and nightly runs execute `--set all`. Every workflow step passes inputs through `env:`, requires R2 archive credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) before running `run.py`, verifies clean `git status --porcelain`, absent `kb/build`, and unchanged `data/archive/cache` after the benchmark, uploads the full output directory as an artifact, and checks the scorecard against `kb/benchmark/baseline.json`.
+The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests and `main` pushes touching `kb/**`, `inbox/**`, `docs/intake-benchmark.md`, `.github/workflows/intake-benchmark.yml`, or a pipeline input outside `kb/` (`shared/**`, `scripts/**`, `lib/**`, `prompts/**`, `data/ontology/**`, `data/vocab/**`, `package.json`, `package-lock.json`, `tsconfig.json`), plus nightly schedule and manual `workflow_dispatch`. Pull requests run `--set dev`; `main` pushes and nightly runs execute `--set all`. Every workflow step passes inputs through `env:`, requires R2 archive credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`) before running `run.py`, verifies clean `git status --porcelain`, absent `kb/build`, and unchanged `data/archive/cache` after the benchmark, uploads the full output directory as an artifact, and checks the scorecard against `kb/benchmark/baseline.json`.
 
 ## Scorecard Results
 

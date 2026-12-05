@@ -509,6 +509,7 @@ def ground_promoted_batch(
         )
 
     # 1. Ground configurations and classify control roles using kb/ground.py's shared decision function.
+    doc_sentence_cache: dict[str, list[tuple[str, str, bool]]] = {}
     for rid in sorted(by_id):
         rec = by_id[rid]
         if rec["kind"] != "configuration":
@@ -519,6 +520,7 @@ def ground_promoted_batch(
             row_locations=row_locs.get(rid),
             source_docs=source_docs,
             raw_xml_roots=raw_xml_roots,
+            doc_sentence_cache=doc_sentence_cache,
         )
         decision_kind = dec["decision"]
         if decision_kind == "grounded" and dec.get("parent_id"):
@@ -918,18 +920,21 @@ def run_paper_qc(
             })
 
     # Stale or concerned compilation check: check copied evals and unreported cells matching concerned store rows.
+    concerned_by_rm: dict[tuple[str, str], list[dict[str, Any]]] = collections.defaultdict(list)
+    for ext in index.other_obs:
+        if ext["is_concerned"]:
+            concerned_by_rm[(ext["root_id"], ext["metric"])].append(ext)
+
     concerned_hits: set[tuple[str, str]] = set()
     for cell in paper_non_control_cells:
         if not cell["is_copied"] and cell["eval_id"] not in copied_eval_links and cell["origin"] not in ("paper_compilation", "unreported"):
             continue
-        for ext in index.other_obs:
-            if not ext["is_concerned"]:
-                continue
+        for ext in concerned_by_rm.get((cell["root_id"], cell["metric"]), ()):
             if not _units_compatible(cell["unit"], ext["unit"]):
                 continue
             if cell["ds_canon"] and ext["dataset_canon"] and cell["ds_canon"] != ext["dataset_canon"]:
                 continue
-            if ext["root_id"] == cell["root_id"] and ext["metric"] == cell["metric"] and abs(ext["value"] - cell["value"]) <= 1e-4:
+            if abs(ext["value"] - cell["value"]) <= 1e-4:
                 key = (cell["result_id"], ext["id"])
                 if key not in concerned_hits:
                     concerned_hits.add(key)

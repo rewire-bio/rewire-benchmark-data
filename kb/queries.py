@@ -947,6 +947,21 @@ class Records:
             self._index = s.build(self.db, self.public, self.report["discrepancies"], lambda v: literals(v, "text"))
         return self._index
 
+    def public_labels(self) -> dict[str, str]:
+        """Record IRI to non-empty name for public records, matching search.build without building the index."""
+        if hasattr(self, "_index"):
+            return self._index.labels
+        public = self.public
+        labels: dict[str, str] = {}
+        for record_id, name in self.db.execute("SELECT id, name FROM record"):
+            if record_id in public and isinstance(name, str) and name != "":
+                labels[node(record_id)] = name
+        if self.discrepancies_path != "none":
+            for finding in self.report["discrepancies"]:
+                if finding.get("label"):
+                    labels[node(finding["id"])] = finding["label"]
+        return labels
+
     def search(self, text: str, types: list[str] | str | None = None, limit: int = 20, offset: int = 0) -> dict:
         """Records and discrepancies ranked by how well text matches their names, descriptions and
         search text. types limits the results to these classes (prefixed names or IRIs, such as

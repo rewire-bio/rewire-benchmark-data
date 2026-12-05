@@ -1884,6 +1884,66 @@ class PromoteUnitTests(unittest.TestCase):
             t5_names = {_sys_name(r) for r in res if "Table 5" in r["attributes"]["source_locator"]}
             self.assertEqual(t5_names, {"AlphaNet"})
 
+    def test_store_index_names_bypass_full_search_index(self) -> None:
+        import kb.duplicates as kb_duplicates
+        import kb.queries as kb_queries
+
+        with tempfile.TemporaryDirectory(prefix="promote-names-") as tmp:
+            t = Path(tmp)
+            root = t / "store"
+            _init_temp_git_store(root)
+            _write_jsonl(
+                root / "data" / "entities" / "sources.jsonl",
+                [
+                    {"id": "src-ok", "kind": "source", "name": "Source OK", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/ok"}},
+                    {"id": "src-bad", "kind": "source", "name": "Source Bad", "status": "disputed", "facets": {}, "source_ids": [], "links": [], "attributes": {"url": "https://example.org/bad"}},
+                ],
+            )
+            _write_jsonl(
+                root / "data" / "entities" / "models.jsonl",
+                [
+                    {"id": "model-pub", "kind": "model", "name": "PubModel-1", "status": "source_checked", "facets": {}, "source_ids": ["src-ok"], "links": [], "attributes": {}},
+                    {"id": "model-excl", "kind": "model", "name": "ExclModel", "status": "excluded", "facets": {}, "source_ids": ["src-ok"], "links": [], "attributes": {}},
+                    {"id": "model-disp-src", "kind": "model", "name": "DispSrcModel", "status": "source_checked", "facets": {}, "source_ids": ["src-bad"], "links": [], "attributes": {}},
+                    {"id": "model-empty", "kind": "model", "name": "", "status": "source_checked", "facets": {}, "source_ids": ["src-ok"], "links": [], "attributes": {}},
+                ],
+            )
+            _write_jsonl(
+                root / "data" / "entities" / "configurations.jsonl",
+                [
+                    {"id": "cfg-nr-orphan", "kind": "configuration", "name": "OrphanCfg", "status": "needs_review", "facets": {}, "source_ids": ["src-ok"], "links": [], "attributes": {}},
+                    {"id": "cfg-nr-live", "kind": "configuration", "name": "LiveCfg", "status": "needs_review", "facets": {}, "source_ids": ["src-ok"], "links": [], "attributes": {}},
+                ],
+            )
+            _write_jsonl(
+                root / "data" / "evidence" / "evaluations" / "0.jsonl",
+                [
+                    {"id": "ev-nr-live", "kind": "evaluation", "name": "EvLive", "status": "needs_review", "facets": {}, "source_ids": ["src-ok"], "links": [{"relation": "system", "target_id": "cfg-nr-live"}], "attributes": {}},
+                ],
+            )
+            _write_jsonl(
+                root / "data" / "evidence" / "results" / "0.jsonl",
+                [
+                    {"id": "res-checked", "kind": "result", "name": "ResChecked", "status": "source_checked", "facets": {}, "source_ids": ["src-ok"], "links": [{"relation": "evaluation", "target_id": "ev-nr-live"}], "attributes": {}},
+                ],
+            )
+            store = kb_promote.StoreIndex(root, None, "study-test")
+            try:
+                _ = store.dupes.names
+                self.assertFalse(hasattr(store.recs, "_index"))
+                direct_names = dict(store.dupes.names)
+                ref_recs = kb_queries.Records(str(store.db_path), discrepancies="none")
+                _ = ref_recs.index
+                ref_names = dict(kb_duplicates.Duplicates(ref_recs).names)
+                self.assertEqual(direct_names, ref_names)
+                self.assertIn("pubmodel1", direct_names)
+                self.assertIn("livecfg", direct_names)
+                self.assertNotIn("orphancfg", direct_names)
+                self.assertNotIn("exclmodel", direct_names)
+                self.assertNotIn("dispsrcmodel", direct_names)
+            finally:
+                store.close()
+
 
 if __name__ == "__main__":
     unittest.main()

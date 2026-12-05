@@ -1,11 +1,16 @@
 """Shared utilities for the paper intake benchmark."""
 from __future__ import annotations
 
+import ast
+import atexit
 import collections
+import contextlib
 from dataclasses import dataclass
+import fcntl
 import glob
 import gzip
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -13,6 +18,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import time
 import urllib.parse
 import urllib.request
 from typing import Any
@@ -105,7 +111,187 @@ def atomic_write_json(path: Path, payload: Any, *, indent: int | None = 2) -> No
     atomic_write_text(path, text)
 
 
-def compute_input_hashes(root: Path) -> dict[str, str]:
+WRITABLE_DATA_SUBDIRS: tuple[str, ...] = (
+    "data/archive/objects",
+    "data/archive/cache",
+    "data/entities",
+    "data/evidence",
+    "data/omics/layers",
+    "data/provenance/records",
+)
+
+
+def _normalize_archive_object_manifest(raw_bytes: bytes) -> bytes:
+    """Strip wall-clock first_seen_at from archive object JSONL rows; audits do not read it."""
+    lines_out: list[str] = []
+    for line in raw_bytes.decode("utf-8", errors="replace").splitlines():
+        if not line.strip():
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            lines_out.append(line)
+            continue
+        if isinstance(obj, dict) and "first_seen_at" in obj:
+            obj = dict(obj)
+            obj.pop("first_seen_at", None)
+        lines_out.append(canonical_json_dumps(obj))
+    return ("\n".join(lines_out) + ("\n" if lines_out else "")).encode("utf-8")
+
+
+def hash_writable_data_tree(work_dir: Path) -> str:
+    """Hash all regular files under writable paper work_dir/data subdirectories."""
+    h = hashlib.sha256()
+    root_res = work_dir.resolve()
+    unique: dict[str, Path] = {}
+    for rel in WRITABLE_DATA_SUBDIRS:
+        base = work_dir / rel
+        if not base.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames.sort()
+            for fname in sorted(filenames):
+                p = Path(dirpath) / fname
+                if p.is_file() and not p.is_symlink():
+                    pr = p.resolve()
+                    try:
+                        rel_p = pr.relative_to(root_res).as_posix()
+                    except ValueError:
+                        rel_p = pr.as_posix()
+                    unique[rel_p] = pr
+    for rel_p in sorted(unique):
+        raw = unique[rel_p].read_bytes()
+        if rel_p.startswith("data/archive/objects/") and rel_p.endswith(".jsonl"):
+            raw = _normalize_archive_object_manifest(raw)
+        h.update(rel_p.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(raw)
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def hash_files(paths: list[Path], root: Path) -> str:
+    """Hash a set of files deterministically by relative path and contents."""
+    h = hashlib.sha256()
+    root_res = root.resolve()
+    unique: dict[str, Path] = {}
+    for p in paths:
+        if not p.is_file():
+            continue
+        pr = p.resolve()
+        try:
+            rel = pr.relative_to(root_res).as_posix()
+        except ValueError:
+            rel = pr.as_posix()
+        unique[rel] = pr
+    for rel in sorted(unique):
+        h.update(rel.encode("utf-8"))
+        h.update(b"\x00")
+        h.update(unique[rel].read_bytes())
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def python_import_closure(
+    entry_files: list[Path],
+    root: Path,
+    *,
+    exclude: set[Path] | None = None,
+) -> list[Path]:
+    """Return sorted repository Python files transitively imported by `entry_files`."""
+    root_res = root.resolve()
+    kb_res = root_res / "kb"
+    bench_res = kb_res / "benchmark"
+    excluded = {p.resolve() for p in exclude} if exclude else set()
+
+    def _resolve_mod(mod_name: str, anchor_dir: Path, level: int) -> list[Path]:
+        parts = [p for p in mod_name.split(".") if p] if mod_name else []
+        if level > 0:
+            base = anchor_dir
+            for _ in range(level - 1):
+                base = base.parent
+            bases = [base]
+        else:
+            bases = [anchor_dir, root_res, kb_res, bench_res]
+        found: list[Path] = []
+        for base in bases:
+            if parts:
+                py_cand = base.joinpath(*parts).with_suffix(".py")
+                init_cand = base.joinpath(*parts, "__init__.py")
+            else:
+                py_cand = None
+                init_cand = base / "__init__.py"
+            for cand in (py_cand, init_cand):
+                if cand is not None and cand.is_file():
+                    cr = cand.resolve()
+                    if cr in excluded:
+                        continue
+                    try:
+                        cr.relative_to(root_res)
+                    except ValueError:
+                        continue
+                    found.append(cr)
+        return found
+
+    visited: set[Path] = set()
+    queue: list[Path] = []
+    for ef in entry_files:
+        if ef.is_file():
+            er = ef.resolve()
+            if er not in excluded and er not in visited:
+                visited.add(er)
+                queue.append(er)
+
+    while queue:
+        cur = queue.pop()
+        try:
+            tree = ast.parse(cur.read_text(encoding="utf-8"), filename=str(cur))
+        except (OSError, SyntaxError):
+            continue
+        anchor = cur.parent
+        for node in ast.walk(tree):
+            targets: list[Path] = []
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    targets.extend(_resolve_mod(alias.name, anchor, 0))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                targets.extend(_resolve_mod(mod, anchor, node.level))
+                for alias in node.names:
+                    if alias.name != "*":
+                        sub = f"{mod}.{alias.name}" if mod else alias.name
+                        targets.extend(_resolve_mod(sub, anchor, node.level))
+            for tgt in targets:
+                if tgt not in excluded and tgt not in visited:
+                    visited.add(tgt)
+                    queue.append(tgt)
+    return sorted(visited)
+
+
+def cache_root_tag(root: Path) -> str:
+    """Name of this checkout's part of a cache directory shared between checkouts."""
+    return sha256_bytes(str(root.resolve()).encode("utf-8"))[:12]
+
+
+STORE_PATTERNS: tuple[str, ...] = (
+    "data/entities/*.jsonl",
+    "data/evidence/*/*.jsonl",
+    "data/vocab/*.ttl",
+    "data/archive/objects/*.jsonl",
+    "data/omics/layers/registry.jsonl",
+    "kb/curation/*.jsonl",
+    "kb/curation/*.txt",
+)
+
+
+def _store_files(root: Path) -> list[Path]:
+    store_files: list[Path] = []
+    for pat in STORE_PATTERNS:
+        store_files.extend(Path(p) for p in glob.glob(str(root / pat)))
+    return sorted({p for p in store_files if p.is_file()})
+
+
+def compute_input_hashes(root: Path, *, cache_dir: Path | None = None) -> dict[str, str]:
     """Compute hashes of pipeline/benchmark code and canonical store files for --resume."""
     code_h = hashlib.sha256()
     code_files: list[Path] = []
@@ -123,30 +309,58 @@ def compute_input_hashes(root: Path) -> dict[str, str]:
         code_h.update(p.read_bytes())
         code_h.update(b"\x00")
 
-    store_h = hashlib.sha256()
-    store_patterns = (
-        "data/entities/*.jsonl",
-        "data/evidence/*/*.jsonl",
-        "data/vocab/*.ttl",
-        "data/archive/objects/*.jsonl",
-        "data/omics/layers/registry.jsonl",
-        "kb/curation/*.jsonl",
-        "kb/curation/*.txt",
-    )
-    store_files: list[Path] = []
-    for pat in store_patterns:
-        store_files.extend(Path(p) for p in glob.glob(str(root / pat)))
-    for p in sorted(set(store_files)):
-        if p.is_file():
+    store_files = _store_files(root)
+    store_sha256: str | None = None
+    stat_path: Path | None = None
+    store_stat: list[list[Any]] | None = None
+    if cache_dir is not None:
+        stat_path = cache_dir / f"store_hash_stat_{cache_root_tag(root)}.json"
+        store_stat = []
+        for p in store_files:
+            st = p.stat()
+            store_stat.append([
+                p.relative_to(root).as_posix(),
+                st.st_size,
+                st.st_mtime_ns,
+                st.st_ctime_ns,
+                st.st_ino,
+            ])
+        if stat_path.is_file():
+            try:
+                saved = json.loads(stat_path.read_text(encoding="utf-8"))
+                if (
+                    saved.get("root") == str(root.resolve())
+                    and saved.get("files") == store_stat
+                    and isinstance(saved.get("store_sha256"), str)
+                ):
+                    store_sha256 = saved["store_sha256"]
+                    touch_cache_entry(stat_path)
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    if store_sha256 is None:
+        store_h = hashlib.sha256()
+        for p in store_files:
             rel = p.relative_to(root).as_posix()
             store_h.update(rel.encode("utf-8"))
             store_h.update(b"\x00")
             store_h.update(p.read_bytes())
             store_h.update(b"\x00")
+        store_sha256 = store_h.hexdigest()
+        if stat_path is not None and store_stat is not None:
+            atomic_write_json(
+                stat_path,
+                {
+                    "root": str(root.resolve()),
+                    "files": store_stat,
+                    "store_sha256": store_sha256,
+                },
+                indent=None,
+            )
 
     return {
         "code_sha256": code_h.hexdigest(),
-        "store_sha256": store_h.hexdigest(),
+        "store_sha256": store_sha256,
     }
 
 
@@ -428,6 +642,292 @@ def build_base_sqlite(root: Path, db_path: Path) -> Path:
     return db_path
 
 
+def base_sqlite_cache_key(root: Path, store_sha256: str) -> str:
+    """Compute cache key for the persisted base SQLite from store and migrate closure."""
+    migrate_files = python_import_closure([root / "kb" / "migrate.py"], root)
+    code_sha = sha256_canonical({
+        "migrate_closure_sha256": hash_files(migrate_files, root),
+        "build_base_sqlite": inspect.getsource(build_base_sqlite),
+    })
+    return sha256_canonical({"store_sha256": store_sha256, "code_sha256": code_sha})[:32]
+
+
+CACHE_MAX_AGE_DAYS = 14
+CACHE_MAX_BYTES = 5 * 1024**3
+
+
+def touch_cache_entry(path: Path) -> None:
+    """Mark a cache entry as used now; prune_cache_dir removes entries by last use."""
+    try:
+        os.utime(path)
+    except OSError:
+        pass
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+@contextlib.contextmanager
+def cache_lock(cache_dir: Path):
+    """Hold the cache directory's lock: pruning and run registration never overlap."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with open(cache_dir / ".lock", "a+b") as fh:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        except OSError as exc:
+            print(
+                f"warning: cannot lock {cache_dir / '.lock'} ({exc}); continuing without the lock, so a run "
+                "started at the same moment from another checkout may lose a cache entry it is about to use",
+                file=sys.stderr,
+            )
+            yield
+            return
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def register_cache_run(cache_dir: Path, root: Path) -> float:
+    """Record that this process uses cache_dir for checkout root, until it exits.
+
+    prune_cache_dir in another process keeps everything this run has used since it started,
+    and the base files of its checkout. Registration waits while another process prunes, so a
+    prune never works from a list of live runs that misses this one. Returns the recorded start time.
+    """
+    active_dir = cache_dir / "active"
+    path = active_dir / f"{os.getpid()}.json"
+    with cache_lock(cache_dir):
+        active_dir.mkdir(parents=True, exist_ok=True)
+        started = time.time()
+        atomic_write_json(path, {"pid": os.getpid(), "tag": cache_root_tag(root), "started": started}, indent=None)
+
+    def _unregister() -> None:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            if doc.get("pid") == os.getpid():
+                path.unlink()
+        except (OSError, ValueError):
+            pass
+
+    atexit.register(_unregister)
+    return started
+
+
+def _live_cache_runs(cache_dir: Path) -> list[dict[str, Any]]:
+    """Registrations whose process is alive. Others, and unreadable ones, are removed.
+
+    Registrations are written atomically, so an unreadable one is damaged, not half written. A pid
+    reused by an unrelated process counts as alive; that only keeps more entries.
+    """
+    runs: list[dict[str, Any]] = []
+    for path in _scan(cache_dir / "active", files=True):
+        if path.suffix != ".json":
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            pid = int(doc["pid"])
+            started = float(doc["started"])
+        except (OSError, ValueError, KeyError, TypeError):
+            path.unlink(missing_ok=True)
+            continue
+        if _pid_alive(pid):
+            runs.append({"pid": pid, "tag": str(doc.get("tag") or ""), "started": started})
+        else:
+            path.unlink(missing_ok=True)
+    return runs
+
+
+def _scan(directory: Path, *, files: bool) -> list[Path]:
+    """Real files (files=True) or real directories in directory, never following or returning symlinks."""
+    try:
+        if directory.is_symlink() or not directory.is_dir():
+            return []
+        entries = list(os.scandir(directory))
+    except OSError:
+        return []
+    out: list[Path] = []
+    for entry in entries:
+        if entry.is_symlink():
+            continue
+        if files and entry.is_file(follow_symlinks=False):
+            out.append(Path(entry.path))
+        elif not files and entry.is_dir(follow_symlinks=False):
+            out.append(Path(entry.path))
+    return sorted(out)
+
+
+def _cache_units(cache_dir: Path) -> list[tuple[Path, str | None]]:
+    """Every prunable entry with the checkout tag it belongs to (None when it has none). No symlink is listed or entered."""
+    units: list[tuple[Path, str | None]] = []
+    for kind, suffix in (("base", ".sqlite"), ("base_cache", ".pkl")):
+        top = cache_dir / kind
+        for child in _scan(top, files=False):
+            units.extend((p, child.name) for p in _scan(child, files=True) if p.name.endswith(suffix) and not p.name.startswith("."))
+        # Files written before the cache was split by checkout.
+        units.extend((p, None) for p in _scan(top, files=True) if p.name.endswith(suffix) and not p.name.startswith("."))
+    units.extend((p, None) for p in _scan(cache_dir / "ingest", files=False) if not p.name.startswith("."))
+    units.extend((p, None) for p in _scan(cache_dir / "audit", files=True) if p.suffix == ".json")
+    units.extend((p, None) for p in _scan(cache_dir, files=True) if p.name.startswith("store_hash_stat_") and p.suffix == ".json")
+    return units
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        resolved = path.parent.resolve(strict=True) / path.name
+    except OSError:
+        return False
+    return resolved.is_relative_to(root) and not path.is_symlink()
+
+
+def _unit_size(path: Path) -> int:
+    if not path.is_dir() or path.is_symlink():
+        try:
+            return path.lstat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(path):
+        for name in filenames:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _remove_unit(path: Path, root: Path) -> bool:
+    """Remove one entry. Refuses anything that is a symlink or does not sit inside the cache root."""
+    if not _inside(path, root):
+        return False
+    if path.is_dir():
+        doomed = path.parent / f".pruned.{path.name}.{os.getpid()}"
+        try:
+            path.rename(doomed)
+        except OSError:
+            return False
+        shutil.rmtree(doomed, ignore_errors=True)
+    else:
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return False
+    return True
+
+
+def prune_cache_dir(
+    cache_dir: Path,
+    *,
+    max_age_days: float = CACHE_MAX_AGE_DAYS,
+    max_bytes: int = CACHE_MAX_BYTES,
+    now: float | None = None,
+) -> dict[str, Any]:
+    """Remove cache entries unused for max_age_days, then the least recently used until under max_bytes.
+
+    An entry is never removed while a registered run is alive and either belongs to that run's
+    checkout (base files) or was used after that run started. The prune holds the cache lock, so no
+    run registers in the meantime, and it reads each entry's last use again just before removing it,
+    so a live run that uses an entry during the prune keeps it. Symlinks are never followed or removed,
+    and nothing outside the cache directory is touched.
+    """
+    with cache_lock(cache_dir):
+        return _prune_locked(cache_dir, max_age_days=max_age_days, max_bytes=max_bytes, now=now)
+
+
+def _prune_locked(cache_dir: Path, *, max_age_days: float, max_bytes: int, now: float | None) -> dict[str, Any]:
+    root = cache_dir.resolve()
+    now = time.time() if now is None else now
+    live = _live_cache_runs(cache_dir)
+    live_tags = {r["tag"] for r in live}
+    protect_after = min((r["started"] for r in live), default=None)
+
+    def last_use(path: Path) -> float | None:
+        try:
+            return path.lstat().st_mtime
+        except OSError:
+            return None
+
+    def is_protected(tag: str | None, mtime: float) -> bool:
+        return (tag is not None and tag in live_tags) or (protect_after is not None and mtime >= protect_after)
+
+    entries: list[dict[str, Any]] = []
+    for path, tag in _cache_units(cache_dir):
+        mtime = last_use(path)
+        if mtime is None:
+            continue
+        entries.append({"path": path, "tag": tag, "mtime": mtime, "size": _unit_size(path)})
+
+    removed: list[Path] = []
+
+    def try_remove(e: dict[str, Any], *, older_than: float | None) -> bool:
+        # Read the last use again: a live run may have used the entry since it was listed.
+        mtime = last_use(e["path"])
+        if mtime is None or is_protected(e["tag"], mtime):
+            return False
+        if older_than is not None and mtime >= older_than:
+            return False
+        if _remove_unit(e["path"], root):
+            removed.append(e["path"])
+            return True
+        return False
+
+    cutoff = now - max_age_days * 86400
+    kept: list[dict[str, Any]] = []
+    for e in entries:
+        if not (e["mtime"] < cutoff and try_remove(e, older_than=cutoff)):
+            kept.append(e)
+    total = sum(e["size"] for e in kept)
+    for e in sorted(kept, key=lambda x: x["mtime"]):
+        if total <= max_bytes:
+            break
+        if try_remove(e, older_than=None):
+            total -= e["size"]
+
+    for kind in ("base", "base_cache"):
+        for child in _scan(cache_dir / kind, files=False):
+            if child.name not in live_tags:
+                try:
+                    child.rmdir()
+                except OSError:
+                    pass
+    return {"removed": [str(p) for p in removed], "kept_bytes": total}
+
+
+def ensure_cached_base_sqlite(root: Path, cache_dir: Path, store_sha256: str) -> tuple[Path, bool, str]:
+    """Return `(base_db_path, hit, base_key)`, building atomically on a miss.
+
+    A miss prunes older keys of this checkout only. Other checkouts share the cache
+    directory and may be reading their own file.
+    """
+    key = base_sqlite_cache_key(root, store_sha256)
+    base_dir = cache_dir / "base" / cache_root_tag(root)
+    base_dir.mkdir(parents=True, exist_ok=True)
+    target = base_dir / f"{key}.sqlite"
+    if target.is_file():
+        touch_cache_entry(target)
+        return target, True, key
+    tmp = base_dir / f".{key}.{os.getpid()}.tmp"
+    try:
+        build_base_sqlite(root, tmp)
+        tmp.replace(target)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+    for old in base_dir.glob("*.sqlite"):
+        if old.name != target.name:
+            old.unlink(missing_ok=True)
+    return target, False, key
+
+
 def _expand_study_sources_in_db(conn: sqlite3.Connection, seed_sources: set[str]) -> set[str]:
     if not seed_sources:
         return set()
@@ -589,14 +1089,7 @@ def prepare_paper_workspace(
     (work_dir / "data").mkdir(parents=True, exist_ok=True)
     for rel in ("data/vocab", "data/ontology"):
         _symlink_if_exists(root / rel, work_dir / rel)
-    for rel in (
-        "data/archive/objects",
-        "data/archive/cache",
-        "data/entities",
-        "data/evidence",
-        "data/omics/layers",
-        "data/provenance/records",
-    ):
+    for rel in WRITABLE_DATA_SUBDIRS:
         (work_dir / rel).mkdir(parents=True, exist_ok=True)
 
     if study_sources_override is not None:

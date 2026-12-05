@@ -1,14 +1,18 @@
 """Unit tests for the paper intake benchmark harness."""
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import os
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -2267,6 +2271,1868 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("Promoted results: 121 (matched and promoted: 6, promoted with no store counterpart: 115)", md)
         self.assertIn("| dev-p1 | dev |", md)
         self.assertNotIn("| test-p | test |", md)
+
+
+class TestFastLoopCaches(unittest.TestCase):
+    def _make_mock_repo(self, td: str) -> tuple[Path, Path]:
+        import gzip
+
+        xml_bytes = (REPO_ROOT / "kb/tests/fixtures/ingest_paper/paper.xml").read_bytes()
+        xml_sha = bench_common.sha256_bytes(xml_bytes)
+
+        root = Path(td) / "repo"
+        root.mkdir()
+        for rel in ("prompts", "shared", "scripts", "lib", "data/vocab", "data/ontology", "node_modules", "package.json", "tsconfig.json"):
+            if (REPO_ROOT / rel).exists():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(REPO_ROOT / rel, root / rel)
+        shutil.copytree(REPO_ROOT / "kb", root / "kb", ignore=shutil.ignore_patterns("__pycache__", "build"))
+
+        for rel in ("data/entities", "data/evidence/evaluations", "data/evidence/results", "data/evidence/claims", "data/archive/objects", "data/omics/layers"):
+            (root / rel).mkdir(parents=True, exist_ok=True)
+
+        gz_path = root / "data/archive/cache" / xml_sha[:2] / f"{xml_sha}.gz"
+        gz_path.parent.mkdir(parents=True, exist_ok=True)
+        gz_path.write_bytes(gzip.compress(xml_bytes))
+        (root / "data/archive/objects/0.jsonl").write_text(
+            json.dumps({"sha256": xml_sha, "media_type": "application/xml", "bytes": len(xml_bytes), "source_ids": ["mock-xml"], "mirrors": [], "origin": "https://example.org/p.xml"}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/sources.jsonl").write_text(
+            json.dumps({"id": "mock-xml", "kind": "source", "name": "Mock XML", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"doi": "10.1000/xml"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/models.jsonl").write_text(
+            json.dumps({"id": "model-synthdna", "kind": "model", "name": "SynthDNA", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {"reported_name": "SynthDNA"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/configurations.jsonl").write_text(
+            json.dumps({"id": "cfg-mock", "kind": "configuration", "name": "SynthDNA-Base", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "configuration_of", "target_id": "model-synthdna"}], "attributes": {"reported_name": "SynthDNA-Base"}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/entities/datasets.jsonl").write_text("", encoding="utf-8")
+        (root / "data/evidence/evaluations/0.jsonl").write_text(
+            json.dumps({"id": "ev-mock", "kind": "evaluation", "name": "E1", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "system", "target_id": "cfg-mock"}], "attributes": {"comparison": {"split": "test"}}}) + "\n",
+            encoding="utf-8",
+        )
+        (root / "data/evidence/results/0.jsonl").write_text(
+            json.dumps({"id": "res-mock", "kind": "result", "name": "R1", "status": "source_checked", "facets": {}, "source_ids": ["mock-xml"], "links": [{"relation": "evaluation", "target_id": "ev-mock"}], "attributes": {"metric": "auroc", "metric_direction": "higher", "unit": "fraction", "printed_value": "0.912", "numeric_value": "0.912", "source_locator": "Table 1, row 1"}}) + "\n",
+            encoding="utf-8",
+        )
+        papers_path = Path(td) / "papers.jsonl"
+        papers_path.write_text(
+            json.dumps({"source_id": "mock-xml", "doi": "10.1000/xml", "archive_key": xml_sha, "stratum": "jats_xml", "subtype": "jats_table_grid", "split": "dev", "number_of_gold_results": 1, "mirrors": [], "media_type": "application/xml"}) + "\n",
+            encoding="utf-8",
+        )
+        return root, papers_path
+
+    @staticmethod
+    def _copy_linked_inputs(root: Path, rels: tuple[str, ...]) -> None:
+        """Replace links into the real repository with copies, so a test can edit them."""
+        for rel in rels:
+            dst = root / rel
+            if dst.is_symlink():
+                dst.unlink()
+                if (REPO_ROOT / rel).is_dir():
+                    shutil.copytree(REPO_ROOT / rel, dst)
+                else:
+                    shutil.copyfile(REPO_ROOT / rel, dst)
+
+    @contextlib.contextmanager
+    def _fast_tools(self):
+        """Let fast mode start where tsx or pdftotext is not installed; ingest then uses the Python readers."""
+        from unittest import mock
+        import run as bench_run
+
+        if bench_stages.kb_ingest.tsx_bin() is not None and shutil.which("pdftotext") is not None:
+            yield
+        else:
+            with mock.patch.object(bench_run, "_check_fast_tools", return_value=None):
+                yield
+
+    def _fast_run(self, root: Path, papers_path: Path, out_dir: Path, cache_dir: Path, **kwargs: object) -> dict[str, object]:
+        import run as bench_run
+
+        with self._fast_tools():
+            return bench_run.run_benchmark(
+                root=root, papers_path=papers_path, split="dev", out_dir=out_dir, workers=1, fast=True, cache_dir=cache_dir, **kwargs
+            )
+
+    def test_store_stat_cache_and_base_sqlite_staleness(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, _ = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            h1 = bench_common.compute_input_hashes(root, cache_dir=cache_dir)
+            h1_again = bench_common.compute_input_hashes(root, cache_dir=cache_dir)
+            self.assertEqual(h1["store_sha256"], h1_again["store_sha256"])
+
+            db1, hit1, key1 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h1["store_sha256"])
+            self.assertFalse(hit1)
+            self.assertTrue(db1.is_file())
+
+            _, hit2, key2 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h1["store_sha256"])
+            self.assertTrue(hit2)
+            self.assertEqual(key1, key2)
+
+            # Mutating migrate.py invalidates base sqlite key without touching store.
+            migrate_path = root / "kb/migrate.py"
+            migrate_path.write_text(migrate_path.read_text(encoding="utf-8") + "\n# stale\n", encoding="utf-8")
+            _, hit3, key3 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h1["store_sha256"])
+            self.assertFalse(hit3)
+            self.assertNotEqual(key1, key3)
+            self.assertEqual(len(list((cache_dir / "base").rglob("*.sqlite"))), 1)
+
+            # Mutating a store file invalidates the stat-cached store hash and sqlite cache.
+            datasets_path = root / "data/entities/datasets.jsonl"
+            datasets_path.write_text(
+                json.dumps({"id": "ds-1", "kind": "dataset", "name": "D1", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {}}) + "\n",
+                encoding="utf-8",
+            )
+            h2 = bench_common.compute_input_hashes(root, cache_dir=cache_dir)
+            self.assertNotEqual(h1["store_sha256"], h2["store_sha256"])
+            _, hit4, key4 = bench_common.ensure_cached_base_sqlite(root, cache_dir, h2["store_sha256"])
+            self.assertFalse(hit4)
+            self.assertNotEqual(key3, key4)
+            self.assertEqual(len(list((cache_dir / "base").rglob("*.sqlite"))), 1)
+
+    def test_base_bundle_warm_hit_skips_snapshot_load_and_invalidates(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            out1 = Path(td) / "out1"
+            out2 = Path(td) / "out2"
+            out3 = Path(td) / "out3"
+
+            sc1 = self._fast_run(root, papers_path, out1, cache_dir)
+            self.assertFalse(sc1["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertFalse(sc1["cost"]["stages"]["base_db_build"]["bundle_cached"])
+
+            with mock.patch.object(bench_common.StoreSnapshot, "load", side_effect=AssertionError("unexpected StoreSnapshot.load")):
+                sc2 = self._fast_run(root, papers_path, out2, cache_dir)
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertEqual(sc1["scorecard_sha256"], sc2["scorecard_sha256"])
+
+            # Mutating gold.py in the mock root invalidates base_bundle_cache_key and prunes old pkl files.
+            gold_path = root / "kb/benchmark/gold.py"
+            gold_path.write_text(gold_path.read_text(encoding="utf-8") + "\n# stale\n", encoding="utf-8")
+            sc3 = self._fast_run(root, papers_path, out3, cache_dir)
+            self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertFalse(sc3["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertEqual(len(list((cache_dir / "base_cache").rglob("*.pkl"))), 2)
+
+    def test_audit_reduced_before_matches_two_pass_and_memo_staleness(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root, _ = self._make_mock_repo(td)
+            base_db = Path(td) / "base.sqlite"
+            bench_common.build_base_sqlite(root, base_db)
+            cache_dir = Path(td) / "cache"
+            store_sha = bench_common.compute_input_hashes(root, cache_dir=cache_dir)["store_sha256"]
+            audit_hashes = bench_stages._audit_code_hashes(root)
+
+            def two_pass(conn: sqlite3.Connection, work_dir: Path, recs: list[dict[str, object]], psids: set[str]) -> dict[str, object]:
+                proxy = bench_common.IsolatedSqliteConnectionProxy(conn)
+                akw = {
+                    "boards_path": work_dir / "_bench_absent/boards.json",
+                    "discrepancies_path": work_dir / "_bench_absent/discrepancies.json",
+                    "archive_cache": work_dir / "data/archive/cache",
+                }
+                before_res = bench_stages.kb_audit.run_audits(proxy, work_dir, **akw)
+                conn.execute("SAVEPOINT twopass")
+                try:
+                    bench_stages.kb_promote.insert_records_into_db(proxy, work_dir, recs, paper_source_ids=psids)
+                    after_res = bench_stages.kb_audit.run_audits(proxy, work_dir, **akw)
+                finally:
+                    conn.execute("ROLLBACK TO SAVEPOINT twopass")
+                    conn.execute("RELEASE SAVEPOINT twopass")
+                b_map = bench_stages._finding_sigs(before_res)
+                a_map = bench_stages._finding_sigs(after_res)
+                batch_ids = {r["id"] for r in recs}
+                nf = {}
+                for aid in sorted(a_map):
+                    _, a_sigs = a_map[aid]
+                    _, b_sigs = b_map.get(aid, ("not checked", {}))
+                    added = [v for k, v in sorted(a_sigs.items()) if k not in b_sigs and (set(v["record_ids"]) & batch_ids)]
+                    if added:
+                        nf[aid] = added
+                return {"checked": True, "new_findings": nf, "statuses": {aid: a_map[aid][0] for aid in sorted(a_map)}}
+
+            work_dir = Path(td) / "work"
+            for rel in bench_common.WRITABLE_DATA_SUBDIRS:
+                (work_dir / rel).mkdir(parents=True, exist_ok=True)
+
+            mem_conn = bench_common.clone_sqlite_to_memory(base_db)
+            try:
+                # 1. Clean batch: no finding touches batch so only 1 run_audits pass runs (never only=set()).
+                clean_recs = [
+                    {
+                        "id": "res-clean-1",
+                        "kind": "result",
+                        "name": "Clean result",
+                        "status": "source_checked",
+                        "facets": {},
+                        "source_ids": ["mock-xml"],
+                        "links": [{"relation": "evaluation", "target_id": "ev-mock"}],
+                        "attributes": {
+                            "metric": "auprc",
+                            "metric_direction": "higher",
+                            "unit": "fraction",
+                            "printed_value": "0.85",
+                            "numeric_value": "0.85",
+                            "source_locator": "Table 1, row 2",
+                        },
+                    }
+                ]
+                exp_clean = two_pass(mem_conn, work_dir, clean_recs, {"mock-xml"})
+                orig_run_audits = bench_stages.kb_audit.run_audits
+                call_onlys: list[object] = []
+
+                def spy_audits(*args, **kwargs):
+                    call_onlys.append(kwargs.get("only"))
+                    return orig_run_audits(*args, **kwargs)
+
+                with mock.patch.object(bench_stages.kb_audit, "run_audits", side_effect=spy_audits):
+                    got_clean, mode_clean = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn,
+                        root_dir=work_dir,
+                        records=clean_recs,
+                        paper_source_ids={"mock-xml"},
+                        removed_ids=set(),
+                        cache_dir=None,
+                        store_sha256="",
+                        audit_code_hashes=None,
+                    )
+                self.assertEqual(got_clean, exp_clean)
+                self.assertEqual(call_onlys, [None])
+                self.assertEqual(mode_clean, "reduced")
+
+                # 2. Seeded finding batch (unparented config): reduced before-pass matches 2-pass AND populates split before-memo.
+                def make_unparented_batch(suffix: str, label: str) -> list[dict[str, object]]:
+                    cfg_id = f"cfg-unparented-{suffix}"
+                    ev_id = f"ev-unparented-{suffix}"
+                    res_id = f"res-unparented-{suffix}"
+                    return [
+                        {
+                            "id": cfg_id,
+                            "kind": "configuration",
+                            "name": label,
+                            "status": "source_checked",
+                            "facets": {},
+                            "source_ids": ["mock-xml"],
+                            "links": [],
+                            "attributes": {"reported_name": label},
+                        },
+                        {
+                            "id": ev_id,
+                            "kind": "evaluation",
+                            "name": f"Eval {suffix}",
+                            "status": "source_checked",
+                            "facets": {},
+                            "source_ids": ["mock-xml"],
+                            "links": [{"relation": "system", "target_id": cfg_id}],
+                            "attributes": {"comparison": {"split": "test"}},
+                        },
+                        {
+                            "id": res_id,
+                            "kind": "result",
+                            "name": f"Res {suffix}",
+                            "status": "source_checked",
+                            "facets": {},
+                            "source_ids": ["mock-xml"],
+                            "links": [{"relation": "evaluation", "target_id": ev_id}],
+                            "attributes": {
+                                "metric": "auroc",
+                                "metric_direction": "higher",
+                                "unit": "fraction",
+                                "printed_value": "0.88",
+                                "numeric_value": "0.88",
+                                "source_locator": f"Table 1, row {suffix}",
+                            },
+                        },
+                    ]
+
+                bad_recs = make_unparented_batch("seed1", "OrphanModel-Base")
+                exp_bad = two_pass(mem_conn, work_dir, bad_recs, {"mock-xml"})
+                self.assertIn("unparented-configurations", exp_bad["new_findings"])
+
+                got_bad_1, mode_1 = bench_stages._execute_worker_batch_audit(
+                    mem_conn=mem_conn,
+                    root_dir=work_dir,
+                    records=bad_recs,
+                    paper_source_ids={"mock-xml"},
+                    removed_ids=set(),
+                    cache_dir=cache_dir,
+                    store_sha256=store_sha,
+                    audit_code_hashes=audit_hashes,
+                )
+                self.assertEqual(got_bad_1, exp_bad)
+                self.assertEqual(mode_1, "reduced")
+
+                # Full memo hit: neither run_audits nor insert_records_into_db is called.
+                with mock.patch.object(bench_stages.kb_audit, "run_audits", side_effect=AssertionError("audit should be memoized")), mock.patch.object(
+                    bench_stages.kb_promote, "insert_records_into_db", side_effect=AssertionError("insert should be memoized")
+                ):
+                    got_bad_2, mode_2 = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn,
+                        root_dir=work_dir,
+                        records=bad_recs,
+                        paper_source_ids={"mock-xml"},
+                        removed_ids=set(),
+                        cache_dir=cache_dir,
+                        store_sha256=store_sha,
+                        audit_code_hashes=audit_hashes,
+                    )
+                self.assertEqual(got_bad_2, exp_bad)
+                self.assertEqual(mode_2, "full_memo")
+
+                # Changing a batch field hits before-memo (runs after pass once, zero before pass).
+                bad_recs_2 = make_unparented_batch("seed2", "OrphanModel-Large")
+                before_calls: list[object] = []
+
+                def spy_before(*args, **kwargs):
+                    before_calls.append(kwargs.get("only"))
+                    return orig_run_audits(*args, **kwargs)
+
+                with mock.patch.object(bench_stages.kb_audit, "run_audits", side_effect=spy_before):
+                    got_bad_3, mode_3 = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn,
+                        root_dir=work_dir,
+                        records=bad_recs_2,
+                        paper_source_ids={"mock-xml"},
+                        removed_ids=set(),
+                        cache_dir=cache_dir,
+                        store_sha256=store_sha,
+                        audit_code_hashes=audit_hashes,
+                    )
+                self.assertEqual(mode_3, "before_memo")
+                self.assertEqual(before_calls, [None])
+                self.assertEqual(got_bad_3, two_pass(mem_conn, work_dir, bad_recs_2, {"mock-xml"}))
+
+                # Reordering attribute dict keys must miss full_memo (insert_records_into_db persists attribute_order).
+                reordered = [
+                    {
+                        "id": "res-attr-order",
+                        "kind": "result",
+                        "name": "Order test",
+                        "status": "source_checked",
+                        "facets": {},
+                        "source_ids": ["mock-xml"],
+                        "links": [{"relation": "evaluation", "target_id": "ev-mock"}],
+                        "attributes": {"reported_name": "A", "metric": "auroc"},
+                    }
+                ]
+                _, m_ord1 = bench_stages._execute_worker_batch_audit(
+                    mem_conn=mem_conn, root_dir=work_dir, records=reordered,
+                    paper_source_ids={"mock-xml"}, removed_ids=set(),
+                    cache_dir=cache_dir, store_sha256=store_sha, audit_code_hashes=audit_hashes,
+                )
+                self.assertNotEqual(m_ord1, "full_memo")
+                reordered_swapped = [{**reordered[0], "attributes": {"metric": "auroc", "reported_name": "A"}}]
+                _, m_ord2 = bench_stages._execute_worker_batch_audit(
+                    mem_conn=mem_conn, root_dir=work_dir, records=reordered_swapped,
+                    paper_source_ids={"mock-xml"}, removed_ids=set(),
+                    cache_dir=cache_dir, store_sha256=store_sha, audit_code_hashes=audit_hashes,
+                )
+                self.assertNotEqual(m_ord2, "full_memo")
+
+                # Staleness on removed_ids, paper_source_ids, sources.jsonl, store_sha256, and kb/discrepancies.py.
+                for label in ("removed_ids", "paper_source_ids", "sources", "store_sha", "discrepancies"):
+                    r_ids = {"extra-removed"} if label == "removed_ids" else set()
+                    p_ids = {"mock-xml", "extra-src"} if label == "paper_source_ids" else {"mock-xml"}
+                    s_sha = "deadbeef" * 8 if label == "store_sha" else store_sha
+                    if label == "sources":
+                        (work_dir / "data/entities/sources.jsonl").write_text('{"id":"src-x","kind":"source"}\n', encoding="utf-8")
+                    if label == "discrepancies":
+                        dp = root / "kb/discrepancies.py"
+                        dp.write_text(dp.read_text(encoding="utf-8") + "\n# audit stale\n", encoding="utf-8")
+                        ah = bench_stages._audit_code_hashes(root)
+                    else:
+                        ah = audit_hashes
+                    _, m_stale = bench_stages._execute_worker_batch_audit(
+                        mem_conn=mem_conn, root_dir=work_dir, records=bad_recs,
+                        paper_source_ids=p_ids, removed_ids=r_ids,
+                        cache_dir=cache_dir, store_sha256=s_sha, audit_code_hashes=ah,
+                    )
+                    self.assertNotEqual(m_stale, "full_memo", f"Expected full memo miss when mutating {label}")
+            finally:
+                mem_conn.close()
+
+    def test_cache_keys_change_with_each_input_alone(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            root, _ = self._make_mock_repo(td)
+            self._copy_linked_inputs(
+                root, ("scripts", "shared", "lib", "data/vocab", "data/ontology", "package.json", "tsconfig.json")
+            )
+
+            def check(key_fn, rel: str, *, in_key: bool = True) -> None:
+                path = root / rel
+                original = path.read_bytes()
+                before = key_fn()
+                path.write_bytes(original + b"\n")
+                try:
+                    changed = key_fn()
+                finally:
+                    path.write_bytes(original)
+                self.assertEqual(key_fn(), before, f"{rel}: key did not return after the file was restored")
+                if in_key:
+                    self.assertNotEqual(before, changed, f"{rel} is not in the cache key")
+                else:
+                    self.assertEqual(before, changed, f"{rel} should not be in the cache key")
+
+            def rel_of(path: Path) -> str:
+                return path.relative_to(root).as_posix()
+
+            with mock.patch.object(
+                bench_stages.kb_ingest,
+                "tool_versions",
+                return_value={"kb_ingest": "1", "python": "3.14", "pipeline": "ts-archive-layers-extract", "node": "v22.0.0", "pdftotext": "24.02.0"},
+            ):
+                def ts_key() -> str:
+                    return bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=True)
+
+                def py_key() -> str:
+                    return bench_stages.ingest_code_cache_key(root, bench_date=bench_stages.BENCHMARK_DATE, use_ts=False)
+
+                for rel in (
+                    "kb/ingest.py",
+                    "kb/identity.py",
+                    "scripts/archive/cli.ts",
+                    "scripts/omics/records.ts",
+                    rel_of(sorted((root / "shared").rglob("*.ts"))[0]),
+                    "lib/omics-profile.ts",
+                    rel_of(sorted((root / "data/vocab").glob("*.ttl"))[0]),
+                    rel_of(sorted(p for p in (root / "data/ontology").rglob("*") if p.is_file())[0]),
+                    "package.json",
+                    "tsconfig.json",
+                ):
+                    check(ts_key, rel)
+                # With tsx present kb/ingest.py never calls kb/extract.py; without it the Python readers are used.
+                check(ts_key, "kb/extract.py", in_key=False)
+                check(py_key, "kb/extract.py")
+                check(py_key, "shared/omics/extract/metric-heading-rules.json")
+                self.assertNotEqual(ts_key(), bench_stages.ingest_code_cache_key(root, bench_date="2026-12-04", use_ts=True))
+                self.assertNotEqual(ts_key(), py_key())
+
+            check(lambda: bench_common.base_sqlite_cache_key(root, "store"), "kb/migrate.py")
+            self.assertNotEqual(
+                bench_common.base_sqlite_cache_key(root, "store"), bench_common.base_sqlite_cache_key(root, "other store")
+            )
+
+            def bundle_key() -> str:
+                return bench_stages.base_bundle_cache_key(root, "base", "papers")
+
+            for rel in (
+                "kb/paper_pipeline.py",
+                "kb/ground.py",
+                "kb/grounding_rules.py",
+                "kb/benchmark/stages.py",
+                "kb/benchmark/common.py",
+                "kb/benchmark/gold.py",
+                "shared/omics/extract/metric-heading-rules.json",
+            ):
+                check(bundle_key, rel)
+            self.assertNotEqual(bundle_key(), bench_stages.base_bundle_cache_key(root, "other base", "papers"))
+            self.assertNotEqual(bundle_key(), bench_stages.base_bundle_cache_key(root, "base", "other papers"))
+
+            for rel in ("kb/audit.py", "kb/audits/split_studies.py", "kb/discrepancies.py", "kb/queries.py"):
+                check(lambda: bench_stages._audit_code_hashes(root)["audit_closure_sha256"], rel)
+
+    def test_ingest_cache_staleness_corruption_and_fast_preflight(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+
+            def run(name: str) -> dict[str, object]:
+                return self._fast_run(root, papers_path, Path(td) / name, cache_dir)
+
+            sc1 = run("out1")
+            p1 = sc1["cost"]["stage7"]["per_paper"][0]
+            self.assertFalse(p1["ingest_cached"])
+
+            with mock.patch.object(bench_stages.kb_ingest, "ingest", side_effect=AssertionError("ingest should hit cache")):
+                sc2 = run("out2")
+            p2 = sc2["cost"]["stage7"]["per_paper"][0]
+            self.assertTrue(p2["ingest_cached"])
+            self.assertEqual(p2["breakdown_s"]["ingest"], 0.0)
+            self.assertEqual(sc1["scorecard_sha256"], sc2["scorecard_sha256"])
+
+            # The cache is warm and kb/ingest.py is the only file edited, so a miss here is caused by that edit.
+            ingest_py = root / "kb/ingest.py"
+            ingest_py.write_text(ingest_py.read_text(encoding="utf-8") + "\n# ingest stale\n", encoding="utf-8")
+            sc3 = run("out3")
+            self.assertFalse(sc3["cost"]["stage7"]["per_paper"][0]["ingest_cached"])
+            self.assertTrue(run("out3b")["cost"]["stage7"]["per_paper"][0]["ingest_cached"])
+
+            # A corrupt entry is not served: the run falls back to a cold ingest and replaces the entry.
+            entry_dirs = [d for d in (cache_dir / "ingest").iterdir() if d.is_dir()]
+            self.assertGreaterEqual(len(entry_dirs), 1)
+            latest_entry = max(entry_dirs, key=lambda d: d.stat().st_mtime)
+            cand_cached = latest_entry / "out/candidates.jsonl"
+            cand_cached.write_bytes(cand_cached.read_bytes() + b"\n")
+            sc4 = run("out4")
+            self.assertFalse(sc4["cost"]["stage7"]["per_paper"][0]["ingest_cached"])
+            self.assertEqual(sc1["scorecard_sha256"], sc4["scorecard_sha256"])
+            sc5 = run("out5")
+            self.assertTrue(sc5["cost"]["stage7"]["per_paper"][0]["ingest_cached"])
+            self.assertEqual(sc1["scorecard_sha256"], sc5["scorecard_sha256"])
+            self.assertEqual([d.name for d in (cache_dir / "ingest").iterdir() if d.name.startswith(".")], [])
+
+            # --fast scores the development papers unless the held-back half is asked for by name.
+            for held_back in ("all", "test"):
+                with self.assertRaisesRegex(ValueError, "include-held-back"):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split=held_back, out_dir=Path(td) / "out-held", workers=1, fast=True, cache_dir=cache_dir
+                    )
+            with self._fast_tools(), self.assertRaisesRegex(ValueError, "Unknown --paper"):
+                bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="all", out_dir=Path(td) / "out-held", workers=1, fast=True,
+                    cache_dir=cache_dir, include_held_back=True, paper_ids=["missing-id"],
+                )
+            self.assertFalse((Path(td) / "out-held").exists())
+
+            # Fast-mode preflight checks must abort cleanly on ARCHIVE_CACHE, missing tsx, missing pdftotext, bad stage, or missing cache bytes.
+            with mock.patch.dict(os.environ, {"ARCHIVE_CACHE": str(Path(td) / "ext_cache")}):
+                with self.assertRaises(RuntimeError):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out5", workers=1, fast=True, cache_dir=cache_dir
+                    )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ARCHIVE_CACHE", None)
+                with mock.patch.object(bench_run.kb_ingest, "tsx_bin", return_value=None):
+                    with self.assertRaises(RuntimeError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out6", workers=1, fast=True, cache_dir=cache_dir
+                        )
+                with mock.patch.object(bench_run.kb_ingest, "tsx_bin", return_value=Path("/tmp/fake-tsx")), mock.patch.object(
+                    bench_run.shutil, "which", return_value=None
+                ):
+                    with self.assertRaises(RuntimeError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out7", workers=1, fast=True, cache_dir=cache_dir
+                        )
+                with mock.patch.object(bench_run.kb_ingest, "tsx_bin", return_value=Path("/tmp/fake-tsx")), mock.patch.object(
+                    bench_run.shutil, "which", return_value="/usr/bin/pdftotext"
+                ):
+                    with self.assertRaises(ValueError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", stages=["1", "4"], out_dir=Path(td) / "out8", workers=1, fast=True, cache_dir=cache_dir
+                        )
+                    with self.assertRaises(ValueError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out9", workers=1, fast=True, paper_ids=["missing-id"], cache_dir=cache_dir
+                        )
+                    for gz in (root / "data/archive/cache").rglob("*.gz"):
+                        gz.unlink()
+                    with self.assertRaises(RuntimeError):
+                        bench_run.run_benchmark(
+                            root=root, papers_path=papers_path, split="dev", out_dir=Path(td) / "out10", workers=1, fast=True, cache_dir=cache_dir
+                        )
+
+    @unittest.skipUnless(
+        bench_stages.kb_ingest.tsx_bin() is not None and shutil.which("pdftotext") is not None,
+        "requires node_modules/.bin/tsx and pdftotext",
+    )
+    def test_fast_mode_with_tsx_excludes_extract_and_hits_caches(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        if bench_stages.kb_ingest.tsx_bin() is None or shutil.which("pdftotext") is None:
+            self.skipTest("requires node_modules/.bin/tsx and pdftotext")
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            out1 = Path(td) / "out1"
+            out2 = Path(td) / "out2"
+
+            with mock.patch.object(bench_stages.kb_extract, "extract_sheet_candidates", side_effect=AssertionError("kb_extract must not run with tsx")), mock.patch.object(
+                bench_stages.kb_extract, "extract_markup_candidates", side_effect=AssertionError("kb_extract must not run with tsx")
+            ):
+                sc1 = bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", out_dir=out1, workers=1, fast=True, cache_dir=cache_dir
+                )
+            p1 = sc1["cost"]["stage7"]["per_paper"][0]
+            self.assertFalse(p1["ingest_cached"])
+            self.assertEqual(p1["peak_py_mb"], 0.0)
+
+            # Mutating kb/extract.py must NOT invalidate ingest cache when tsx is active.
+            extract_py = root / "kb/extract.py"
+            extract_py.write_text(extract_py.read_text(encoding="utf-8") + "\n# extract rule edit\n", encoding="utf-8")
+
+            with mock.patch.object(bench_common.StoreSnapshot, "load", side_effect=AssertionError("unexpected StoreSnapshot.load")), mock.patch.object(
+                bench_stages.kb_ingest, "ingest", side_effect=AssertionError("ingest should hit cache")
+            ):
+                sc2 = bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", out_dir=out2, workers=1, fast=True, cache_dir=cache_dir
+                )
+            p2 = sc2["cost"]["stage7"]["per_paper"][0]
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertTrue(p2["ingest_cached"])
+            self.assertEqual(p2["breakdown_s"]["ingest"], 0.0)
+            self.assertEqual(sc1["scorecard_sha256"], sc2["scorecard_sha256"])
+
+    def test_ingest_cache_refuses_transient_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            out_dir = tp / "out"
+            work_dir = tp / "work"
+            entry_dir = tp / "cache/ingest/timeoutkey"
+            out_dir.mkdir(parents=True)
+            work_dir.mkdir(parents=True)
+            cand_path = out_dir / "candidates.jsonl"
+            cand_path.write_bytes(b"")
+            cand_sha = bench_common.sha256_bytes(b"")
+            (out_dir / "ingest.json").write_text(
+                json.dumps({
+                    "candidates_sha256": cand_sha,
+                    "refusals": [{"copy_kind": "pdf", "reason": "pdf normaliser failed: spawnSync pdftotext ETIMEDOUT"}],
+                }),
+                encoding="utf-8",
+            )
+            bench_stages._save_ingest_cache(entry_dir, out_dir=out_dir, work_dir=work_dir, ingest_key="timeoutkey")
+            self.assertFalse(entry_dir.exists())
+
+            # A member that timed out while other members gave layers is listed only in unsupported.jsonl.
+            partial = {
+                "candidates_sha256": cand_sha,
+                "refusals": [{"copy_kind": "text-utf8@1", "reason": "no_grid", "detail": "normaliser=text-utf8@1"}],
+            }
+            (out_dir / "ingest.json").write_text(json.dumps(partial), encoding="utf-8")
+            self.assertFalse(bench_stages._ingest_run_saw_timeout(partial, work_dir))
+            layers_dir = work_dir / "data/omics/layers"
+            layers_dir.mkdir(parents=True)
+            unsupported = layers_dir / "unsupported.jsonl"
+            unsupported.write_text(
+                json.dumps({"object_sha256": "a" * 64, "reason": "raster image"}) + "\n"
+                + json.dumps({"object_sha256": "b" * 64, "reason": "pdf normaliser failed: spawnSync pdftotext ETIMEDOUT"}) + "\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(bench_stages._ingest_run_saw_timeout(partial, work_dir))
+            bench_stages._save_ingest_cache(entry_dir, out_dir=out_dir, work_dir=work_dir, ingest_key="timeoutkey")
+            self.assertFalse(entry_dir.exists())
+
+            unsupported.write_text(json.dumps({"object_sha256": "a" * 64, "reason": "raster image"}) + "\n", encoding="utf-8")
+            self.assertFalse(bench_stages._ingest_run_saw_timeout(partial, work_dir))
+            bench_stages._save_ingest_cache(entry_dir, out_dir=out_dir, work_dir=work_dir, ingest_key="timeoutkey")
+            self.assertTrue((entry_dir / "manifest.json").is_file())
+
+    def test_timeout_retry_only_in_cached_fast_loop(self) -> None:
+        from unittest import mock
+
+        class FirstAttemptUsed(Exception):
+            pass
+
+        class TimedOutResult(dict):
+            def __getitem__(self, key: str) -> object:
+                if key == "ingest_timeout":
+                    return True
+                raise FirstAttemptUsed(key)
+
+            def get(self, key: str, default: object = None) -> object:
+                raise FirstAttemptUsed(key)
+
+        def run_dirs(*, cache_dir: Path | None, repeats: int, td: str) -> list[str]:
+            calls: list[str] = []
+
+            def fake_run(**kwargs: object) -> dict[str, object]:
+                calls.append(Path(str(kwargs["run_dir"])).name)
+                return TimedOutResult()
+
+            ctx = types.SimpleNamespace(cache_dir=cache_dir, objs_by_sha={})
+            with mock.patch.object(bench_stages, "_run_paper_pipeline_isolated", side_effect=fake_run), mock.patch.object(
+                bench_stages, "read_archive_bytes", return_value=b"bytes"
+            ), self.assertRaises(FirstAttemptUsed):
+                bench_stages._evaluate_single_paper(
+                    paper={"source_id": "p1", "stratum": "pdf_only", "split": "dev", "archive_key": "k" * 64},
+                    root=Path(td),
+                    base_db_path=Path(td) / "base.sqlite",
+                    scratch_dir=Path(td) / "scratch",
+                    repeats=repeats,
+                    input_hash="h",
+                    worker_ctx=ctx,  # type: ignore[arg-type]
+                    gold_bundle={"study_sources": []},
+                )
+            return calls
+
+        with tempfile.TemporaryDirectory() as td:
+            # Normal path, as on main: the first attempt is kept, and the repeat run is a second directory.
+            self.assertEqual(run_dirs(cache_dir=None, repeats=1, td=td), ["run1"])
+            self.assertEqual(run_dirs(cache_dir=None, repeats=2, td=td), ["run1", "run2"])
+            # Cached fast loop: one retry of the first run.
+            self.assertEqual(run_dirs(cache_dir=Path(td) / "cache", repeats=1, td=td), ["run1", "run1"])
+
+    def test_cache_dir_needs_fast_and_never_meets_a_repeat_run(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            out_dir = Path(td) / "out"
+            for stages in (None, ["1", "2", "3", "7"]):
+                with self.assertRaisesRegex(ValueError, "requires --fast"):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="dev", stages=stages, out_dir=out_dir, workers=1, cache_dir=cache_dir
+                    )
+            self.assertFalse(cache_dir.exists())
+            self.assertFalse(out_dir.exists())
+
+            with self.assertRaisesRegex(ValueError, "repeat"):
+                bench_stages.run_papers_stages_1_2_3_6_7(
+                    root=root, base_db_path=Path(td) / "base.sqlite", snapshot=None, papers=[], scratch_dir=Path(td) / "scratch",
+                    repeats=2, cache_dir=cache_dir,
+                )
+
+            env_cache = Path(td) / "env-cache"
+            argv = ["run.py", "--root", str(root), "--papers", str(papers_path), "--out", str(out_dir)]
+            with mock.patch.dict(os.environ, {"INTAKE_BENCH_CACHE": str(env_cache)}):
+                err = io.StringIO()
+                with mock.patch.object(sys, "argv", argv + ["--cache-dir", str(cache_dir)]), contextlib.redirect_stderr(err):
+                    self.assertEqual(bench_run.main(), 2)
+                self.assertIn("--cache-dir requires --fast", err.getvalue())
+
+                # Without --fast the environment variable is not read, and the set defaults to all.
+                seen: list[dict[str, object]] = []
+
+                def fake_benchmark(**kwargs: object) -> dict[str, object]:
+                    seen.append(kwargs)
+                    return {"scorecard_sha256": "x", "failed_stages": []}
+
+                with mock.patch.object(bench_run, "run_benchmark", side_effect=fake_benchmark), contextlib.redirect_stdout(io.StringIO()):
+                    with mock.patch.object(sys, "argv", argv):
+                        self.assertEqual(bench_run.main(), 0)
+                    with mock.patch.object(sys, "argv", argv + ["--fast", "--paper", "mock-xml"]):
+                        self.assertEqual(bench_run.main(), 0)
+                self.assertIsNone(seen[0]["cache_dir"])
+                self.assertFalse(seen[0]["fast"])
+                self.assertEqual(seen[0]["split"], "all")
+                self.assertEqual(seen[1]["cache_dir"], env_cache)
+                self.assertEqual(seen[1]["split"], "dev")
+                self.assertFalse(seen[1]["include_held_back"])
+            self.assertFalse(env_cache.exists())
+            self.assertFalse(cache_dir.exists())
+
+    def test_scorecard_run_mode_and_baseline_refusal(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache_dir = Path(td) / "cache"
+            stages = ["1", "2", "3", "7"]
+            normal = bench_run.run_benchmark(root=root, papers_path=papers_path, split="dev", stages=stages, out_dir=Path(td) / "normal", workers=1)
+            subset = bench_run.run_benchmark(
+                root=root, papers_path=papers_path, split="dev", stages=stages, out_dir=Path(td) / "subset", workers=1, paper_ids=["mock-xml"]
+            )
+            fast = self._fast_run(root, papers_path, Path(td) / "fast", cache_dir)
+
+            self.assertEqual(normal["run_mode"], {"fast": False, "paper_filter": None, "cache": False})
+            self.assertEqual(subset["run_mode"], {"fast": False, "paper_filter": ["mock-xml"], "cache": False})
+            self.assertEqual(fast["run_mode"], {"fast": True, "paper_filter": None, "cache": True})
+            # The marker is outside the hashed part, so equal results keep equal hashes.
+            self.assertEqual(normal["scorecard_sha256"], fast["scorecard_sha256"])
+            self.assertEqual(normal["scorecard_sha256"], subset["scorecard_sha256"])
+
+            normal_md = (Path(td) / "normal/scorecard.md").read_text(encoding="utf-8")
+            fast_md = (Path(td) / "fast/scorecard.md").read_text(encoding="utf-8")
+            self.assertNotIn("Run mode", normal_md)
+            self.assertRegex(normal_md, r"Max Python traced allocation: \d")
+            self.assertIn("Run mode:** fast", fast_md)
+            self.assertIn("Max Python traced allocation: not measured in fast mode", fast_md)
+
+            self.assertIsNone(bench_check.baseline_refusal_reason(normal))
+            self.assertIsNone(bench_check.baseline_refusal_reason({k: v for k, v in normal.items() if k != "run_mode"}))
+            self.assertIn("--fast", bench_check.baseline_refusal_reason(fast) or "")
+            self.assertIn("--paper", bench_check.baseline_refusal_reason(subset) or "")
+            self.assertIn("caches", bench_check.baseline_refusal_reason({"run_mode": {"cache": True}}) or "")
+
+            baseline = Path(td) / "baseline.json"
+
+            def write_baseline(primary: str, dev: str | None = None) -> tuple[int, str]:
+                argv = ["check.py", "--write-baseline", "--baseline", str(baseline), "--scorecard", str(Path(td) / primary / "scorecard.json")]
+                if dev is not None:
+                    argv += ["--dev-scorecard", str(Path(td) / dev / "scorecard.json")]
+                err = io.StringIO()
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                    return bench_check.main(), err.getvalue()
+
+            for primary, dev in (("fast", None), ("subset", None), ("normal", "fast"), ("normal", "subset")):
+                code, err_text = write_baseline(primary, dev)
+                self.assertEqual(code, 2, (primary, dev))
+                self.assertIn("Refusing --write-baseline", err_text)
+                self.assertFalse(baseline.exists(), (primary, dev))
+            code, _ = write_baseline("normal", "normal")
+            self.assertEqual(code, 0)
+            self.assertTrue(baseline.is_file())
+
+    def test_two_checkouts_share_a_cache_dir_without_pruning_each_other(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "a").mkdir()
+            (Path(td) / "b").mkdir()
+            root_a, papers_a = self._make_mock_repo(str(Path(td) / "a"))
+            root_b, papers_b = self._make_mock_repo(str(Path(td) / "b"))
+            (root_b / "data/entities/datasets.jsonl").write_text(
+                json.dumps({"id": "ds-b", "kind": "dataset", "name": "DB", "status": "source_checked", "facets": {}, "source_ids": [], "links": [], "attributes": {}}) + "\n",
+                encoding="utf-8",
+            )
+            cache_dir = Path(td) / "cache"
+
+            sc_a = self._fast_run(root_a, papers_a, Path(td) / "out-a1", cache_dir)
+            self.assertFalse(sc_a["cost"]["stages"]["base_db_build"]["cached"])
+            files_a = sorted(p for p in cache_dir.rglob("*") if p.is_file() and p.suffix in (".sqlite", ".pkl"))
+            self.assertEqual(len(files_a), 3)
+
+            sc_b = self._fast_run(root_b, papers_b, Path(td) / "out-b1", cache_dir)
+            self.assertFalse(sc_b["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertNotEqual(sc_a["input_hashes"]["store_sha256"], sc_b["input_hashes"]["store_sha256"])
+            for path in files_a:
+                self.assertTrue(path.is_file(), f"the other checkout's run removed {path.name}")
+
+            sc_a2 = self._fast_run(root_a, papers_a, Path(td) / "out-a2", cache_dir)
+            self.assertTrue(sc_a2["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc_a2["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertEqual(sc_a["scorecard_sha256"], sc_a2["scorecard_sha256"])
+            self.assertEqual(len(list(cache_dir.rglob("*.sqlite"))), 2)
+            self.assertEqual(len(list(cache_dir.rglob("*.pkl"))), 4)
+
+    def test_normal_path_audits_every_batch_twice_in_full(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        import functools
+
+        def audit_events(run) -> list[tuple[object, ...]]:
+            events: list[tuple[object, ...]] = []
+            orig_audits = bench_stages.kb_audit.run_audits
+            orig_insert = bench_stages.kb_promote.insert_records_into_db
+
+            # Plain wrappers, not mocks: the fast loop's memo key reads the insert function's source.
+            @functools.wraps(orig_audits)
+            def spy_audits(*args, **kwargs):
+                events.append(("audit", tuple(sorted(kwargs))))
+                return orig_audits(*args, **kwargs)
+
+            @functools.wraps(orig_insert)
+            def spy_insert(*args, **kwargs):
+                events.append(("insert",))
+                return orig_insert(*args, **kwargs)
+
+            with mock.patch.object(bench_stages.kb_audit, "run_audits", spy_audits), mock.patch.object(
+                bench_stages.kb_promote, "insert_records_into_db", spy_insert
+            ):
+                sc = run()
+            self.assertEqual(sc["failed_stages"], [])
+            return events, sc
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            normal_events, normal = audit_events(
+                lambda: bench_run.run_benchmark(
+                    root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=Path(td) / "normal", workers=1
+                )
+            )
+            batches = normal_events.count(("insert",))
+            self.assertGreaterEqual(batches, 1)
+            # As kb/promote.py does: every audit before the insert, then every audit after it, no `only`.
+            self.assertEqual(normal_events, [("audit", ()), ("insert",), ("audit", ())] * batches)
+            for row in normal["cost"]["stage7"]["per_paper"]:
+                self.assertNotIn("audit_mode", row)
+                self.assertNotIn("audit_cached", row)
+
+            fast_events, fast = audit_events(lambda: self._fast_run(root, papers_path, Path(td) / "fast", Path(td) / "cache"))
+            self.assertEqual(fast_events[0], ("insert",))
+            self.assertEqual(fast["scorecard_sha256"], normal["scorecard_sha256"])
+
+    def test_normal_path_loads_the_store_before_any_timer(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            order: list[str] = []
+            orig_load = bench_common.StoreSnapshot.load.__func__
+            orig_hashes = bench_run.compute_input_hashes
+            orig_counter = bench_run.time.perf_counter
+
+            def spy_load(cls, *args, **kwargs):
+                order.append("load")
+                return orig_load(cls, *args, **kwargs)
+
+            def spy_hashes(*args, **kwargs):
+                order.append("input_hashes")
+                return orig_hashes(*args, **kwargs)
+
+            def spy_counter():
+                if not order or order[-1] != "timer":
+                    order.append("timer")
+                return orig_counter()
+
+            with mock.patch.object(bench_common.StoreSnapshot, "load", classmethod(spy_load)), mock.patch.object(
+                bench_run, "compute_input_hashes", side_effect=spy_hashes
+            ):
+                with mock.patch.object(bench_run.time, "perf_counter", side_effect=spy_counter):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=Path(td) / "out", workers=1
+                    )
+            # The run's own start time is taken first; the store is loaded before input hashing and any stage timer.
+            self.assertEqual(order[:3], ["timer", "load", "input_hashes"])
+            self.assertEqual(order.count("load"), 1)
+
+            # As on main, a store that cannot be loaded stops the run instead of failing the paper stages.
+            with mock.patch.object(bench_common.StoreSnapshot, "load", side_effect=RuntimeError("store broken")):
+                with self.assertRaisesRegex(RuntimeError, "store broken"):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="dev", stages=["1", "2", "3", "7"], out_dir=Path(td) / "out2", workers=1
+                    )
+
+    def test_cache_pruning_by_age_and_size_spares_live_runs(self) -> None:
+        day = 86400.0
+        now = 1_000_000_000.0
+
+        def make(path: Path, size: int, age_days: float, *, directory: bool = False) -> Path:
+            if directory:
+                path.mkdir(parents=True)
+                (path / "manifest.json").write_bytes(b"x" * size)
+                os.utime(path / "manifest.json", (now - age_days * day,) * 2)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x" * size)
+            os.utime(path, (now - age_days * day,) * 2)
+            return path
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            old = {
+                "gone checkout base": make(cache / "base/aaaaaaaaaaaa/k1.sqlite", 10, 20),
+                "gone checkout bundle": make(cache / "base_cache/aaaaaaaaaaaa/b1.kb.pkl", 10, 20),
+                "layout before the split": make(cache / "base/0123abcd.sqlite", 10, 30),
+                "old ingest entry": make(cache / "ingest/oldkey", 10, 15, directory=True),
+                "old audit memo": make(cache / "audit/full_old.json", 10, 15),
+                "old stat file": make(cache / "store_hash_stat_aaaaaaaaaaaa.json", 10, 15),
+            }
+            recent = {
+                "recent base": make(cache / "base/bbbbbbbbbbbb/k2.sqlite", 10, 1),
+                "recent ingest entry": make(cache / "ingest/newkey", 10, 2, directory=True),
+                "recent audit memo": make(cache / "audit/before_new.json", 10, 3),
+            }
+            rep = bench_common.prune_cache_dir(cache, now=now)
+            for label, path in old.items():
+                self.assertFalse(path.exists(), label)
+            for label, path in recent.items():
+                self.assertTrue(path.exists(), label)
+            self.assertFalse((cache / "base/aaaaaaaaaaaa").exists())
+            self.assertEqual(rep["kept_bytes"], 30)
+
+            # Over the size cap, the least recently used entries go first.
+            bench_common.prune_cache_dir(cache, now=now, max_bytes=20)
+            self.assertFalse(recent["recent audit memo"].exists())
+            self.assertTrue(recent["recent base"].exists())
+            self.assertTrue(recent["recent ingest entry"].exists())
+
+            # A live run in another process keeps its checkout's base files and whatever it used after it started,
+            # however old or large. A registration whose process has exited protects nothing.
+            live_base = make(cache / "base/cccccccccccc/k3.sqlite", 10, 40)
+            used_by_live = make(cache / "ingest/livekey", 10, 30, directory=True)
+            os.utime(used_by_live, (now - 0.25 * day,) * 2)
+            dead_base = make(cache / "base/dddddddddddd/k4.sqlite", 10, 40)
+            (cache / "active").mkdir()
+            (cache / "active/live.json").write_text(
+                json.dumps({"pid": os.getppid(), "tag": "cccccccccccc", "started": now - 0.5 * day}), encoding="utf-8"
+            )
+            finished = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True, check=True)
+            dead_reg = cache / "active/dead.json"
+            dead_reg.write_text(
+                json.dumps({"pid": int(finished.stdout), "tag": "dddddddddddd", "started": now - 50 * day}), encoding="utf-8"
+            )
+            bench_common.prune_cache_dir(cache, now=now, max_bytes=0)
+            self.assertTrue(live_base.exists())
+            self.assertTrue(used_by_live.exists())
+            self.assertFalse(dead_base.exists())
+            self.assertFalse(recent["recent base"].exists())
+            self.assertFalse(dead_reg.exists())
+
+    def test_cache_pruning_never_follows_symlinks_out_of_the_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            outside = Path(td) / "outside"
+            outside.mkdir()
+            month_ago = bench_common.time.time() - 30 * 86400
+            precious = {}
+            for name in ("precious.sqlite", "data.json", "bundle.kb.pkl", "store_hash_stat_x.json"):
+                precious[name] = outside / name
+                precious[name].write_bytes(b"keep")
+            (outside / "entry").mkdir()
+            (outside / "entry/manifest.json").write_bytes(b"keep")
+            for p in list(precious.values()) + [outside / "entry", outside / "entry/manifest.json"]:
+                os.utime(p, (month_ago, month_ago))
+            for kind in ("base", "base_cache", "ingest"):
+                (cache / kind).mkdir(parents=True)
+            (cache / "base/ffffffffffff").symlink_to(outside, target_is_directory=True)
+            (cache / "base_cache/ffffffffffff").symlink_to(outside, target_is_directory=True)
+            (cache / "base/old.sqlite").symlink_to(precious["precious.sqlite"])
+            (cache / "audit").symlink_to(outside, target_is_directory=True)
+            (cache / "ingest/key").symlink_to(outside / "entry", target_is_directory=True)
+            (cache / "store_hash_stat_aaaaaaaaaaaa.json").symlink_to(precious["store_hash_stat_x.json"])
+            real_old = cache / "base/eeeeeeeeeeee/real.sqlite"
+            real_old.parent.mkdir()
+            real_old.write_bytes(b"x")
+            os.utime(real_old, (month_ago, month_ago))
+
+            rep = bench_common.prune_cache_dir(cache, max_bytes=0)
+            for name, path in precious.items():
+                self.assertTrue(path.is_file(), name)
+            self.assertTrue((outside / "entry/manifest.json").is_file())
+            self.assertEqual(rep["removed"], [str(real_old)])
+            # Each layer holds on its own: listing skips links, and removal refuses a path through one.
+            self.assertEqual(bench_common._scan(cache / "base", files=False), [])
+            self.assertEqual(bench_common._scan(cache / "base", files=True), [])
+            self.assertEqual(bench_common._scan(cache / "audit", files=True), [])
+            for path in (cache / "base/ffffffffffff/precious.sqlite", cache / "audit/data.json", cache / "ingest/key", cache / "base/old.sqlite"):
+                self.assertFalse(bench_common._remove_unit(path, cache.resolve()), path)
+            self.assertFalse(bench_common._remove_unit(outside / "data.json", cache.resolve()))
+            for name, path in precious.items():
+                self.assertTrue(path.is_file(), name)
+            # The links themselves stay: removing them is the owner's choice.
+            self.assertTrue((cache / "base/ffffffffffff").is_symlink())
+            self.assertTrue((cache / "audit").is_symlink())
+
+            # A cache directory reached through a symlink is pruned inside its real location only.
+            link_cache = Path(td) / "link-cache"
+            link_cache.symlink_to(cache, target_is_directory=True)
+            real_old.parent.mkdir(exist_ok=True)
+            real_old.write_bytes(b"x")
+            os.utime(real_old, (month_ago, month_ago))
+            bench_common.prune_cache_dir(link_cache, max_bytes=0)
+            self.assertFalse(real_old.exists())
+            for name, path in precious.items():
+                self.assertTrue(path.is_file(), name)
+
+    def test_prune_holds_the_cache_lock_and_rechecks_before_removing(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            cache.mkdir()
+            holder = subprocess.Popen(
+                [
+                    sys.executable, "-c",
+                    "import sys, time; sys.path.insert(0, sys.argv[1]); import common\n"
+                    "with common.cache_lock(__import__('pathlib').Path(sys.argv[2])):\n"
+                    "    print('held', flush=True); time.sleep(1.5)\n",
+                    str(KB_DIR / "benchmark"), str(cache),
+                ],
+                stdout=subprocess.PIPE, text=True,
+            )
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                t0 = bench_common.time.time()
+                bench_common.register_cache_run(cache, Path(td))
+                waited = bench_common.time.time() - t0
+            finally:
+                holder.wait(timeout=30)
+                holder.stdout.close()
+            self.assertGreater(waited, 0.8, "registration did not wait for the lock")
+            (cache / "active" / f"{os.getpid()}.json").unlink()
+
+            holder = subprocess.Popen(
+                [
+                    sys.executable, "-c",
+                    "import sys, time; sys.path.insert(0, sys.argv[1]); import common\n"
+                    "with common.cache_lock(__import__('pathlib').Path(sys.argv[2])):\n"
+                    "    print('held', flush=True); time.sleep(1.5)\n",
+                    str(KB_DIR / "benchmark"), str(cache),
+                ],
+                stdout=subprocess.PIPE, text=True,
+            )
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                t0 = bench_common.time.time()
+                bench_common.prune_cache_dir(cache)
+                waited = bench_common.time.time() - t0
+            finally:
+                holder.wait(timeout=30)
+                holder.stdout.close()
+            self.assertGreater(waited, 0.8, "prune did not wait for the lock")
+
+            # A live run (started an hour ago) uses an old entry while the prune is running: it stays.
+            day = 86400.0
+            now = bench_common.time.time()
+            old_a = cache / "ingest/aaaa"
+            old_b = cache / "ingest/bbbb"
+            for p in (old_a, old_b):
+                p.mkdir(parents=True)
+                (p / "manifest.json").write_bytes(b"x")
+                os.utime(p, (now - 20 * day,) * 2)
+            (cache / "active/live.json").write_text(
+                json.dumps({"pid": os.getppid(), "tag": "cccccccccccc", "started": now - 3600}), encoding="utf-8"
+            )
+            orig_remove = bench_common._remove_unit
+            first = []
+
+            def remove_and_use_the_other(path: Path, root: Path) -> bool:
+                if not first:
+                    first.append(path)
+                    other = old_b if path == old_a else old_a
+                    bench_common.touch_cache_entry(other)
+                return orig_remove(path, root)
+
+            with mock.patch.object(bench_common, "_remove_unit", side_effect=remove_and_use_the_other):
+                bench_common.prune_cache_dir(cache)
+            self.assertEqual(len(first), 1)
+            self.assertFalse(first[0].exists())
+            self.assertTrue((old_b if first[0] == old_a else old_a).exists())
+
+    def test_two_runs_starting_together_keep_each_others_base_files(self) -> None:
+        script = (
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1]); import common\n"
+            "cache, root, go = Path(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4])\n"
+            "while time.time() < go: time.sleep(0.005)\n"
+            "common.register_cache_run(cache, root)\n"
+            "common.prune_cache_dir(cache, max_bytes=0)\n"
+            "mine = cache / 'base' / common.cache_root_tag(root) / 'k.sqlite'\n"
+            "had = mine.is_file()\n"
+            "if had: common.touch_cache_entry(mine)\n"
+            "time.sleep(0.5)\n"
+            "print('ok' if (not had or mine.is_file()) else 'lost')\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            month_ago = bench_common.time.time() - 30 * 86400
+            roots = [Path(td) / "a", Path(td) / "b"]
+            for root in roots:
+                root.mkdir()
+                base = cache / "base" / bench_common.cache_root_tag(root) / "k.sqlite"
+                base.parent.mkdir(parents=True)
+                base.write_bytes(b"x" * 1000)
+                # Newer than the ingest entries, so a size prune reaches the base files last.
+                os.utime(base, (month_ago + 20 * 86400,) * 2)
+            # Plenty of old entries so that each prune takes a while.
+            for i in range(200):
+                entry = cache / "ingest" / f"e{i:03d}"
+                entry.mkdir(parents=True)
+                (entry / "manifest.json").write_bytes(b"x" * 100)
+                os.utime(entry, (month_ago, month_ago))
+            go = bench_common.time.time() + 1.0
+            procs = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(KB_DIR / "benchmark"), str(cache), str(root), str(go)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                for root in roots
+            ]
+            outs = [p.communicate(timeout=60) for p in procs]
+            for (out, err), proc in zip(outs, procs):
+                self.assertEqual(proc.returncode, 0, err)
+                self.assertEqual(out.strip(), "ok")
+            self.assertEqual(list((cache / "ingest").iterdir()), [])
+
+    def test_cache_lock_without_flock_warns_and_continues(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            err = io.StringIO()
+            with mock.patch.object(bench_common.fcntl, "flock", side_effect=OSError(45, "Operation not supported")), contextlib.redirect_stderr(err):
+                bench_common.register_cache_run(cache, Path(td))
+                rep = bench_common.prune_cache_dir(cache)
+            self.assertEqual(rep["removed"], [])
+            self.assertTrue((cache / "active" / f"{os.getpid()}.json").is_file())
+            self.assertIn("continuing without the lock", err.getvalue())
+            (cache / "active" / f"{os.getpid()}.json").unlink()
+
+    def test_damaged_and_reused_registrations(self) -> None:
+        day = 86400.0
+        now = 1_000_000_000.0
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            entry = cache / "base/aaaaaaaaaaaa/k.sqlite"
+            entry.parent.mkdir(parents=True)
+            entry.write_bytes(b"x")
+            os.utime(entry, (now - 30 * day,) * 2)
+            (cache / "active").mkdir()
+            damaged = cache / "active/1.json"
+            damaged.write_text("{not json", encoding="utf-8")
+            partial = cache / "active/2.json"
+            partial.write_text(json.dumps({"tag": "aaaaaaaaaaaa"}), encoding="utf-8")
+            bench_common.prune_cache_dir(cache, now=now)
+            self.assertFalse(damaged.exists())
+            self.assertFalse(partial.exists())
+            self.assertFalse(entry.exists(), "a damaged registration must not protect anything")
+
+            # A pid reused by an unrelated live process is treated as live: the entry is kept, which is safe.
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_bytes(b"x")
+            os.utime(entry, (now - 30 * day,) * 2)
+            reused = cache / "active/3.json"
+            reused.write_text(json.dumps({"pid": os.getppid(), "tag": "aaaaaaaaaaaa", "started": now - 60 * day}), encoding="utf-8")
+            bench_common.prune_cache_dir(cache, now=now)
+            self.assertTrue(entry.exists())
+            self.assertTrue(reused.exists())
+
+    def test_fast_run_registers_marks_use_and_prunes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._make_mock_repo(td)
+            cache = Path(td) / "cache"
+            registration = cache / "active" / f"{os.getpid()}.json"
+            self._fast_run(root, papers_path, Path(td) / "out1", cache)
+            self.assertTrue(registration.is_file())
+            entries = [p for p in cache.rglob("*") if "active" not in p.relative_to(cache).parts]
+            self.assertTrue(any(p.parent.name == "audit" for p in entries))
+
+            # Every entry was last used ten days ago; an orphan from a deleted checkout a month ago.
+            ten_days_ago = bench_common.time.time() - 10 * 86400
+            for p in entries:
+                os.utime(p, (ten_days_ago, ten_days_ago))
+            orphan = cache / "base/eeeeeeeeeeee/old.sqlite"
+            orphan.parent.mkdir(parents=True)
+            orphan.write_bytes(b"x")
+            os.utime(orphan, (ten_days_ago - 20 * 86400,) * 2)
+            registration.unlink()
+
+            # The warm run prunes the orphan only, and marks every entry it uses.
+            sc2 = self._fast_run(root, papers_path, Path(td) / "out2", cache)
+            self.assertFalse(orphan.exists())
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc2["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertTrue(all(r["ingest_cached"] for r in sc2["cost"]["stage7"]["per_paper"]))
+
+            # Ten days on, entries the warm run used are ten days old and stay; unmarked ones would be twenty.
+            registration.unlink()
+            bench_common.prune_cache_dir(cache, now=bench_common.time.time() + 10 * 86400)
+            self.assertTrue(list(cache.glob("store_hash_stat_*.json")), "the store hash file was used but pruned")
+            sc3 = self._fast_run(root, papers_path, Path(td) / "out3", cache)
+            self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["cached"])
+            self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["bundle_cached"])
+            self.assertTrue(all(r["ingest_cached"] for r in sc3["cost"]["stage7"]["per_paper"]))
+            self.assertTrue(all(r.get("audit_cached") is not False for r in sc3["cost"]["stage7"]["per_paper"]))
+
+    def test_compare_runs_equality_and_failure_modes(self) -> None:
+        import compare_runs as bench_cmp
+
+        def make_run_dir(base: Path, *, sid: str = "p1", cost_elapsed: float = 1.2, matched_exact: int = 3, sample_bytes: bytes = b"{}\n", warm: bool = True) -> None:
+            (base / "papers").mkdir(parents=True, exist_ok=True)
+            (base / "samples").mkdir(parents=True, exist_ok=True)
+            paper = {
+                "source_id": sid,
+                "split": "dev",
+                "matched_exact": matched_exact,
+                "paper_hash_entry": {"candidates_sha256": "aaa", "promote_output_sha256": "bbb"},
+                "cost_row": {"source_id": sid, "elapsed_s": cost_elapsed, "kept_cells": 2, "ingest_cached": warm, "audit_cached": warm},
+                "worker_peak_rss_mb": 100.0 + cost_elapsed,
+                "input_hash": f"h-{cost_elapsed}",
+                "repeat_checked": 1 if cost_elapsed > 2 else 0,
+                "repeat_equal": 1 if cost_elapsed > 2 else 0,
+                "repeat_mismatch": None,
+                "repeat_by_step": {"extraction": [True, True]},
+            }
+            (base / "papers" / f"{sid}.json").write_text(json.dumps(paper), encoding="utf-8")
+            sc = {
+                "metrics": {
+                    "stage1": {"overall": {"with_table": 1}},
+                    "stage2": {"matched_exact_printed": matched_exact},
+                    "stage3": {"matched_and_promoted": 2},
+                },
+                "cost": {"stages": {"base_db_build": {"cached": warm, "bundle_cached": warm}}},
+            }
+            (base / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
+            for sname in ("precision_cells.jsonl", "attachment_disagreements.jsonl"):
+                (base / "samples" / sname).write_bytes(sample_bytes)
+
+        with tempfile.TemporaryDirectory() as td:
+            root_td = Path(td)
+            dir_full = root_td / "full"
+            dir_fast = root_td / "fast"
+            make_run_dir(dir_full, cost_elapsed=5.0, warm=False)
+            make_run_dir(dir_fast, cost_elapsed=0.4, warm=True)
+
+            ok = bench_cmp.compare_run_dirs(dir_full, dir_fast, assert_warm_b=True)
+            self.assertTrue(ok["equal"], ok)
+            self.assertEqual(ok["papers_compared"], 1)
+
+            # Mutating a non-cost paper field fails.
+            dir_bad_paper = root_td / "bad_paper"
+            make_run_dir(dir_bad_paper, matched_exact=4, warm=True)
+            bad_p = bench_cmp.compare_run_dirs(dir_full, dir_bad_paper)
+            self.assertFalse(bad_p["equal"])
+            self.assertTrue(any("papers/p1.json" in e for e in bad_p["errors"]))
+
+            # Mutating sample bytes fails even when JSON metrics match.
+            dir_bad_sample = root_td / "bad_sample"
+            make_run_dir(dir_bad_sample, sample_bytes=b'{"x":1}\n', warm=True)
+            bad_s = bench_cmp.compare_run_dirs(dir_full, dir_bad_sample)
+            self.assertFalse(bad_s["equal"])
+            self.assertTrue(any("samples/" in e for e in bad_s["errors"]))
+
+            # --subset checks only dir_b's papers against dir_a, and catches --assert-warm-b failure.
+            make_run_dir(dir_full, sid="p2", cost_elapsed=3.0, warm=False)
+            make_run_dir(dir_full, sid="p1", cost_elapsed=5.0, warm=False)
+            dir_sub = root_td / "sub"
+            make_run_dir(dir_sub, sid="p1", cost_elapsed=0.2, warm=False)
+            sub_ok = bench_cmp.compare_run_dirs(dir_full, dir_sub, subset=True)
+            self.assertTrue(sub_ok["equal"], sub_ok)
+            sub_cold_fail = bench_cmp.compare_run_dirs(dir_full, dir_sub, subset=True, assert_warm_b=True)
+            self.assertFalse(sub_cold_fail["equal"])
+            self.assertTrue(any("ingest_cached=True" in e for e in sub_cold_fail["errors"]))
+
+    @staticmethod
+    def _write_run_dir(base: Path, sids: tuple[str, ...], *, warm: bool = True, stages: tuple[str, ...] = ("stage1", "stage2", "stage3"), agnostic: str = "ta", pipeline: str = "po", store: str = "store-1") -> None:
+        (base / "papers").mkdir(parents=True, exist_ok=True)
+        (base / "samples").mkdir(parents=True, exist_ok=True)
+        for sid in sids:
+            paper = {
+                "source_id": sid,
+                "split": "dev",
+                "paper_hash_entry": {"tool_agnostic_sha256": f"{agnostic}-{sid}", "pipeline_output_sha256": f"{pipeline}-{sid}"},
+                "cost_row": {"source_id": sid, "kept_cells": 2, "ingest_cached": warm, "audit_cached": warm},
+            }
+            (base / "papers" / f"{sid}.json").write_text(json.dumps(paper), encoding="utf-8")
+        sc = {
+            "metrics": {st: {"n": len(sids)} for st in stages},
+            "cost": {"stages": {"base_db_build": {"cached": warm, "bundle_cached": warm}}},
+            "input_hashes": {"store_sha256": store},
+        }
+        (base / "scorecard.json").write_text(json.dumps(sc), encoding="utf-8")
+        for sname in ("precision_cells.jsonl", "attachment_disagreements.jsonl"):
+            (base / "samples" / sname).write_bytes(b"{}\n")
+
+    def _compare_cli(self, *argv: object) -> tuple[int, str]:
+        import compare_runs as bench_cmp
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = bench_cmp.main([str(a) for a in argv])
+        return code, out.getvalue()
+
+    def test_compare_runs_never_reports_equal_when_nothing_was_compared(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            full = tp / "full"
+            self._write_run_dir(full, ("p1", "p2"), warm=False)
+            good = tp / "good"
+            self._write_run_dir(good, ("p1", "p2"))
+            code, text = self._compare_cli(full, good, "--assert-warm-b")
+            self.assertEqual(code, 0, text)
+            self.assertTrue(text.startswith("EQUAL"), text)
+            self.assertIn("papers=2", text)
+
+            empty_a = tp / "empty-a"
+            empty_b = tp / "empty-b"
+            empty_a.mkdir()
+            empty_b.mkdir()
+            no_papers_a = tp / "no-papers-a"
+            no_papers_b = tp / "no-papers-b"
+            self._write_run_dir(no_papers_a, ())
+            self._write_run_dir(no_papers_b, ())
+            one = tp / "one"
+            self._write_run_dir(one, ("p1",))
+            other = tp / "other"
+            self._write_run_dir(other, ("p9",))
+            no_stage = tp / "no-stage"
+            self._write_run_dir(no_stage, ("p1", "p2"), stages=("stage1", "stage2"))
+            cold = tp / "cold"
+            self._write_run_dir(cold, ("p1", "p2"), warm=False)
+            no_scorecard = tp / "no-scorecard"
+            self._write_run_dir(no_scorecard, ("p1", "p2"))
+            (no_scorecard / "scorecard.json").unlink()
+
+            cases: list[tuple[str, tuple[object, ...], str]] = [
+                ("both directories empty", (empty_a, empty_b), "Missing papers directory"),
+                ("both directories empty, subset", (empty_a, empty_b, "--subset"), "Missing papers directory"),
+                ("candidate directory empty", (full, empty_b), "Missing papers directory"),
+                ("reference directory empty", (empty_a, good), "Missing papers directory"),
+                ("papers directories hold no files", (no_papers_a, no_papers_b), "No saved paper JSON files"),
+                ("papers directories hold no files, subset", (no_papers_a, no_papers_b, "--subset"), "No saved paper JSON files"),
+                ("candidate has no papers", (full, no_papers_b), "No saved paper JSON files"),
+                ("subset against a reference with no papers", (no_papers_a, one, "--subset"), "missing from baseline run"),
+                ("subset paper absent from the reference", (full, other, "--subset"), "missing from baseline run"),
+                ("paper missing from the candidate", (full, one), "Paper file sets differ"),
+                ("paper missing from the reference", (one, good), "Paper file sets differ"),
+                ("no paper in common", (one, other), "Paper file sets differ"),
+                ("scorecard stage missing", (full, no_stage), "Missing stage3"),
+                ("scorecard missing", (full, no_scorecard), "Missing scorecard.json"),
+                ("caches were cold", (full, cold, "--assert-warm-b"), "cached=True"),
+            ]
+            for label, argv, expected in cases:
+                code, text = self._compare_cli(*argv)
+                self.assertEqual(code, 1, f"{label}: {text}")
+                self.assertTrue(text.startswith("DIFF"), f"{label}: {text}")
+                self.assertNotIn("EQUAL", text, label)
+                self.assertIn(expected, text, label)
+
+            import compare_runs as bench_cmp
+
+            cold_rep = bench_cmp.compare_run_dirs(full, cold, assert_warm_b=True)
+            for expected in ("warm base sqlite hit", "warm base bundle hit", "ingest_cached=True", "audit_cached=True"):
+                self.assertTrue(any(expected in e for e in cold_rep["errors"]), expected)
+
+    def test_compare_run_with_baseline_hashes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            run_dir = tp / "run"
+            self._write_run_dir(run_dir, ("p1", "p2"), warm=False)
+            baseline = tp / "baseline.json"
+
+            def write_baseline(hashes: dict[str, dict[str, str]], *, store: str = "store-1", split: str = "dev") -> None:
+                baseline.write_text(
+                    json.dumps({"sets": {split: {"input_hashes": {"store_sha256": store}, "metrics": {"stage6": {"paper_hashes": hashes}}}}}),
+                    encoding="utf-8",
+                )
+
+            same = {sid: {"tool_agnostic_sha256": f"ta-{sid}", "pipeline_output_sha256": f"po-{sid}"} for sid in ("p1", "p2")}
+            write_baseline(same)
+            code, text = self._compare_cli(run_dir, "--baseline", baseline)
+            self.assertEqual(code, 0, text)
+            self.assertTrue(text.startswith("EQUAL"), text)
+            self.assertIn("tool_agnostic=2/2, pipeline_output=2/2, store_matches_baseline=True", text)
+
+            # Another machine's tool versions change only the pipeline output hash, which is reported and not failed.
+            tools = {sid: {**h, "pipeline_output_sha256": "other"} for sid, h in same.items()}
+            write_baseline(tools, store="store-2")
+            code, text = self._compare_cli(run_dir, "--baseline", baseline)
+            self.assertEqual(code, 0, text)
+            self.assertIn("pipeline_output=0/2, store_matches_baseline=False", text)
+            self.assertIn("only pipeline_output_sha256 differs", text)
+
+            failing: list[tuple[str, dict[str, dict[str, str]], str, str]] = [
+                ("output differs", {**same, "p2": {**same["p2"], "tool_agnostic_sha256": "changed"}}, "dev", "p2: tool_agnostic_sha256 differs"),
+                ("paper missing from the run", {**same, "p3": same["p1"]}, "dev", "Paper sets differ from baseline"),
+                ("paper missing from the baseline", {"p1": same["p1"]}, "dev", "Paper sets differ from baseline"),
+                ("baseline has no hashes", {}, "dev", "no stage6.paper_hashes"),
+                ("baseline has no such set", same, "all", "no stage6.paper_hashes"),
+            ]
+            for label, hashes, split, expected in failing:
+                write_baseline(hashes, split=split)
+                code, text = self._compare_cli(run_dir, "--baseline", baseline)
+                self.assertEqual(code, 1, f"{label}: {text}")
+                self.assertTrue(text.startswith("DIFF"), f"{label}: {text}")
+                self.assertIn(expected, text, label)
+
+            write_baseline(same)
+            empty = tp / "empty"
+            self._write_run_dir(empty, ())
+            missing_cache = tp / "missing-cache"
+            self._write_run_dir(missing_cache, ("p1", "p2"))
+            (missing_cache / "papers/p2.json").write_text(json.dumps({"source_id": "p2", "cache_missing": True}), encoding="utf-8")
+            for label, directory, expected in (
+                ("run has no papers", empty, "No saved paper JSON files"),
+                ("run has no papers directory", tp / "absent", "Missing papers directory"),
+                ("a paper was not run", missing_cache, "p2: no paper_hash_entry"),
+            ):
+                code, text = self._compare_cli(directory, "--baseline", baseline)
+                self.assertEqual(code, 1, f"{label}: {text}")
+                self.assertNotIn("EQUAL", text, label)
+                self.assertIn(expected, text, label)
+
+
+class TestNormalPathCheck(unittest.TestCase):
+    """kb/benchmark/normal_path_check.py, the CI step that compares the normal path with main."""
+
+    def setUp(self) -> None:
+        import normal_path_check
+
+        self.npc = normal_path_check
+        self.td = tempfile.TemporaryDirectory()
+        self.tp = Path(self.td.name)
+        self.run_dir = self.tp / "run"
+        TestFastLoopCaches._write_run_dir(self.run_dir, ("p1", "p2"), warm=False, store="store-pr")
+        self.reference_runs: list[dict[str, object]] = []
+
+    def tearDown(self) -> None:
+        self.td.cleanup()
+
+    @staticmethod
+    def _baseline_doc(*, store: str, changed_sid: str | None = None) -> str:
+        hashes = {sid: {"tool_agnostic_sha256": f"ta-{sid}", "pipeline_output_sha256": f"po-{sid}"} for sid in ("p1", "p2")}
+        if changed_sid:
+            hashes[changed_sid]["tool_agnostic_sha256"] = "old"
+        return json.dumps({"sets": {"dev": {"input_hashes": {"store_sha256": store}, "metrics": {"stage6": {"paper_hashes": hashes}}}}})
+
+    def _baseline(self, *, store: str, changed_sid: str | None = None) -> Path:
+        path = self.tp / "baseline.json"
+        path.write_text(self._baseline_doc(store=store, changed_sid=changed_sid), encoding="utf-8")
+        return path
+
+    def _check(
+        self,
+        *,
+        baseline: Path | None,
+        changed: list[str] | None,
+        reference_agnostic: str = "ta",
+        labels: list[str] | None = None,
+        root: Path | None = None,
+    ) -> tuple[int, list[str]]:
+        from unittest import mock
+
+        def fake_prepare(root: Path, base_ref: str, ref_dir: Path, *, same_npm_inputs: bool) -> tuple[str, str]:
+            self.reference_runs.append({"same_npm_inputs": same_npm_inputs})
+            return "b" * 40, "linked" if same_npm_inputs else "installed"
+
+        def fake_run(ref_dir: Path, papers: Path, out_dir: Path, workers: int) -> float:
+            TestFastLoopCaches._write_run_dir(out_dir, ("p1", "p2"), warm=False, store="store-pr", agnostic=reference_agnostic)
+            return 1.0
+
+        patches = [
+            mock.patch.object(self.npc, "prepare_reference_checkout", side_effect=fake_prepare),
+            mock.patch.object(self.npc, "run_reference", side_effect=fake_run),
+        ]
+        if changed is not None:
+            patches.append(mock.patch.object(self.npc, "changed_paths", return_value=changed))
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            for p in patches:
+                stack.enter_context(p)
+            return self.npc.check(
+                root=root or self.tp, run_dir=self.run_dir, baseline=baseline, base_ref="HEAD^1",
+                work_dir=self.tp / "work", workers=1, labels=labels or [],
+            )
+
+    def _git_repo(self) -> Path:
+        repo = self.tp / "repo"
+        repo.mkdir()
+        for args in (("init", "-q"), ("config", "user.email", "t@example.org"), ("config", "user.name", "T")):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        return repo
+
+    @staticmethod
+    def _commit(repo: Path, files: dict[str, str | None], message: str) -> None:
+        for rel, text in files.items():
+            path = repo / rel
+            if text is None:
+                subprocess.run(["git", "rm", "-q", rel], cwd=repo, check=True)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            subprocess.run(["git", "add", rel], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", message], cwd=repo, check=True)
+
+    def test_same_store_and_equal_hashes_need_no_reference_run(self) -> None:
+        code, summary = self._check(baseline=self._baseline(store="store-pr"), changed=["kb/ground.py"])
+        self.assertEqual(code, 0)
+        self.assertIn("equal", summary[0])
+        self.assertEqual(self.reference_runs, [])
+
+    def test_other_store_with_code_change_runs_the_base_commit(self) -> None:
+        code, summary = self._check(baseline=self._baseline(store="store-main"), changed=["kb/promote.py", "data/entities/x.jsonl"])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.reference_runs, [{"same_npm_inputs": True}])
+        self.assertIn("base commit bbbbbbbbbbbb", summary[0])
+
+        self.reference_runs.clear()
+        code, summary = self._check(
+            baseline=self._baseline(store="store-main"), changed=["kb/promote.py"], reference_agnostic="main-output"
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.reference_runs), 1)
+        self.assertTrue(any("tool_agnostic_sha256 differs from reference run" in line for line in summary))
+
+    def test_stale_baseline_on_the_same_store_is_settled_by_the_base_commit(self) -> None:
+        code, _ = self._check(baseline=self._baseline(store="store-pr", changed_sid="p2"), changed=["shared/x.ts"])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.reference_runs), 1)
+
+    def test_inputs_outside_the_store_hash_always_run_the_base_commit(self) -> None:
+        # The baseline matches on the same store, but these inputs are not in the store hash.
+        for changed in (
+            ["kb/promote.py", "kb/benchmark/baseline.json"],
+            ["package-lock.json"],
+            ["package.json"],
+            ["tsconfig.json"],
+            ["data/ontology/mapping.json"],
+            ["data/vocab/readme.md"],
+            ["prompts/grounding.md"],
+            ["kb/benchmark/papers.jsonl"],
+        ):
+            self.reference_runs.clear()
+            code, _ = self._check(baseline=self._baseline(store="store-pr"), changed=changed)
+            self.assertEqual(code, 0, changed)
+            self.assertEqual(len(self.reference_runs), 1, changed)
+            npm_changed = any(p in ("package.json", "package-lock.json") for p in changed)
+            self.assertEqual(self.reference_runs[0]["same_npm_inputs"], not npm_changed, changed)
+
+    def test_skip_only_when_every_path_is_store_or_never_read(self) -> None:
+        for changed in (
+            [],
+            ["data/entities/x.jsonl", "data/vocab/v.ttl", "kb/curation/c.txt", "docs/intake-benchmark.md", "inbox/p.md"],
+            ["website/index.html", ".github/workflows/data.yml", "README.md", "tests/a.test.ts"],
+        ):
+            self.reference_runs.clear()
+            code, summary = self._check(baseline=self._baseline(store="store-main"), changed=changed)
+            self.assertEqual(code, 0)
+            self.assertEqual(self.reference_runs, [])
+            self.assertIn("skipped", summary[0])
+        for path in (
+            "kb/ground.py", "shared/a.ts", "scripts/b.ts", "lib/c.ts", "prompts/p.md", "package-lock.json",
+            "tsconfig.json", "data/ontology/mapping.json", "data/vocab/notes.json", "kb/benchmark/papers.jsonl",
+            ".github/workflows/intake-benchmark.yml", "newdir/x.py", "data/research/r.json", "kb_notes.md",
+        ):
+            self.assertTrue(self.npc.touches_pipeline([path]), path)
+            self.assertTrue(self.npc.touches_pipeline(["docs/x.md", path]), path)
+
+    def test_rename_out_of_the_pipeline_counts_both_paths(self) -> None:
+        repo = self._git_repo()
+        # Rename detection on, as in git's default porcelain configuration.
+        subprocess.run(["git", "config", "diff.renames", "true"], cwd=repo, check=True)
+        self._commit(repo, {"kb/rules.py": "RULES = 1\n" * 20, "docs/a.md": "a\n"}, "base")
+        subprocess.run(["git", "mv", "kb/rules.py", "docs/rules.py"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "move"], cwd=repo, check=True)
+        paths = self.npc.changed_paths(repo, "HEAD^1")
+        self.assertIn("kb/rules.py", paths)
+        self.assertIn("docs/rules.py", paths)
+        self.assertTrue(self.npc.touches_pipeline(paths))
+
+    def test_baseline_comes_from_the_base_commit(self) -> None:
+        repo = self._git_repo()
+        rel = "kb/benchmark/baseline.json"
+        # Main's baseline records other output; the pull request rewrites it to match its own run.
+        self._commit(repo, {rel: self._baseline_doc(store="store-pr", changed_sid="p2"), "kb/promote.py": "a\n"}, "base")
+        self._commit(repo, {rel: self._baseline_doc(store="store-pr"), "kb/promote.py": "b\n"}, "pull request")
+        self.assertEqual(
+            json.loads(self.npc.base_baseline(repo, "HEAD^1", self.tp / "b.json").read_text(encoding="utf-8")),
+            json.loads(self._baseline_doc(store="store-pr", changed_sid="p2")),
+        )
+        code, summary = self._check(baseline=None, changed=None, root=repo, reference_agnostic="main-output")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.reference_runs), 1)
+        self.assertIn("differs", summary[0])
+
+        # Code change only, base baseline equal on the same store: settled without a reference run.
+        repo2 = self.tp / "repo2"
+        shutil.move(str(repo), str(repo2))
+        self._commit(repo2, {"kb/promote.py": "c\n", rel: self._baseline_doc(store="store-pr", changed_sid="p2")}, "restore")
+        self._commit(repo2, {rel: self._baseline_doc(store="store-pr")}, "main refreshes")
+        self._commit(repo2, {"kb/promote.py": "d\n"}, "code only")
+        self.reference_runs.clear()
+        code, summary = self._check(baseline=None, changed=None, root=repo2)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.reference_runs, [])
+        self.assertIn("kb/benchmark/baseline.json of HEAD^1", summary[0])
+
+    def test_reference_gets_the_base_commit_dependencies(self) -> None:
+        from unittest import mock
+
+        root = self.tp / "pr"
+        ref = self.tp / "ref"
+        (root / "node_modules/.bin").mkdir(parents=True)
+        ref.mkdir()
+        self.assertEqual(self.npc.install_reference_dependencies(root, ref, same_npm_inputs=True), "linked")
+        self.assertTrue((ref / "node_modules").is_symlink())
+        (ref / "node_modules").unlink()
+        with mock.patch.object(self.npc.subprocess, "run") as run:
+            self.assertEqual(self.npc.install_reference_dependencies(root, ref, same_npm_inputs=False), "installed")
+        self.assertEqual(run.call_args.args[0][:2], ["npm", "ci"])
+        self.assertEqual(run.call_args.kwargs["cwd"], ref)
+        self.assertFalse((ref / "node_modules").exists())
+
+    def test_development_set_change_needs_the_label(self) -> None:
+        baseline = self._baseline(store="store-pr")
+        (self.run_dir / "papers/p2.json").unlink()
+        TestFastLoopCaches._write_run_dir(self.run_dir, ("p3",), warm=False, store="store-pr")
+        (self.run_dir / "papers/p2.json").unlink(missing_ok=True)
+        self.assertEqual(self.npc.dev_set_change(self.run_dir, baseline), (["p3"], ["p2"]))
+
+        code, summary = self._check(baseline=baseline, changed=["kb/benchmark/papers.jsonl"])
+        self.assertEqual(code, 1)
+        self.assertEqual(self.reference_runs, [])
+        self.assertIn("development set changed", summary[0])
+        self.assertIn("added ['p3'], removed ['p2']", summary[0])
+
+        code, summary = self._check(baseline=baseline, changed=["kb/benchmark/papers.jsonl"], labels=["intake-output-change"])
+        self.assertEqual(len(self.reference_runs), 1)
+        self.assertIn("Development set changed, accepted by the intake-output-change label.", summary[0])
+        self.assertIn("- added: p3", summary)
+        self.assertIn("- removed: p2", summary)
+
+    def test_workflow_starts_for_every_pipeline_input(self) -> None:
+        text = (REPO_ROOT / ".github/workflows/intake-benchmark.yml").read_text(encoding="utf-8")
+        lists: dict[str, list[str]] = {}
+        event = None
+        in_paths = False
+        for line in text.splitlines():
+            if line.startswith("  ") and not line.startswith("    ") and line.strip().endswith(":"):
+                event = line.strip()[:-1]
+                in_paths = False
+            elif line.strip() == "paths:":
+                in_paths = True
+                lists[event] = []
+            elif in_paths and line.strip().startswith("- "):
+                lists[event].append(line.strip()[2:].strip('"'))
+            elif in_paths and line.strip():
+                in_paths = False
+        self.assertEqual(sorted(lists), ["pull_request", "push"])
+        self.assertEqual(lists["pull_request"], lists["push"])
+
+        def triggers(path: str) -> bool:
+            return any(path.startswith(p[:-2]) if p.endswith("/**") else path == p for p in lists["pull_request"])
+
+        code_dirs = ["kb/", "scripts/omics/", "shared/omics/extract/"]  # compute_input_hashes' code hash
+        ingest_key_dirs = ["scripts/", "shared/", "lib/", "data/vocab/", "data/ontology/"]
+        inputs = [e for e in self.npc.FORCE_REFERENCE_INPUTS] + code_dirs + ingest_key_dirs
+        for entry in inputs:
+            probe = entry + "x.py" if entry.endswith("/") else entry
+            self.assertTrue(triggers(probe), entry)
+        for path in ("kb/ground.py", "shared/omics/extract/a.ts", "scripts/omics/b.ts", "lib/omics-profile.ts",
+                     "package-lock.json", "tsconfig.json", "prompts/p.md", "data/ontology/mapping.json",
+                     ".github/workflows/intake-benchmark.yml"):
+            self.assertTrue(triggers(path), path)
+            self.assertTrue(self.npc.touches_pipeline([path]), path)
+
+    def test_label_accepts_a_difference_and_lists_it(self) -> None:
+        baseline = self._baseline(store="store-main")
+        code, summary = self._check(baseline=baseline, changed=["kb/ground.py"], reference_agnostic="main-output", labels=["intake-output-change"])
+        self.assertEqual(code, 0)
+        self.assertIn("accepted by the intake-output-change label", summary[0])
+        self.assertIn("- p1", summary)
+        self.assertIn("- p2", summary)
+        code, _ = self._check(baseline=baseline, changed=["kb/ground.py"], reference_agnostic="main-output", labels=["other"])
+        self.assertEqual(code, 1)
+
+    def test_reference_run_on_another_store_fails(self) -> None:
+        import compare_runs as bench_cmp
+
+        ref = self.tp / "ref"
+        TestFastLoopCaches._write_run_dir(ref, ("p1", "p2"), warm=False, store="store-other")
+        rep = bench_cmp.compare_dir_to_reference_run(self.run_dir, ref)
+        self.assertFalse(rep["equal"])
+        self.assertTrue(any("reference run used another store" in e for e in rep["errors"]))
+        TestFastLoopCaches._write_run_dir(ref, ("p1", "p2"), warm=False, store="store-pr")
+        self.assertTrue(bench_cmp.compare_dir_to_reference_run(self.run_dir, ref)["equal"])
+        (ref / "papers/p2.json").write_text(json.dumps({"source_id": "p2", "cache_missing": True}), encoding="utf-8")
+        rep = bench_cmp.compare_dir_to_reference_run(self.run_dir, ref)
+        self.assertFalse(rep["equal"])
+        self.assertTrue(any("no paper_hash_entry in the reference run" in e for e in rep["errors"]))
+
+    def test_copy_store_makes_the_store_identical(self) -> None:
+        src = self.tp / "src"
+        dst = self.tp / "dst"
+        for root, files in (
+            (src, {"data/entities/a.jsonl": "new a", "data/evidence/x/e.jsonl": "e", "kb/curation/c.txt": "c"}),
+            (dst, {"data/entities/a.jsonl": "old a", "data/entities/gone.jsonl": "gone", "kb/ground.py": "code"}),
+        ):
+            for rel, text in files.items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text, encoding="utf-8")
+        self.npc.copy_store(src, dst)
+        self.assertEqual(
+            bench_common.compute_input_hashes(dst)["store_sha256"], bench_common.compute_input_hashes(src)["store_sha256"]
+        )
+        self.assertFalse((dst / "data/entities/gone.jsonl").exists())
+        self.assertEqual((dst / "kb/ground.py").read_text(encoding="utf-8"), "code")
+
+
+def _load_origin_main_ground() -> types.ModuleType | None:
+    """kb/ground.py as committed on origin/main, executed in memory; None when the ref is not fetched."""
+    name = "ground_origin_main"
+    if name in sys.modules:
+        return sys.modules[name]
+    try:
+        src = subprocess.run(
+            ["git", "show", "origin/main:kb/ground.py"],
+            cwd=REPO_ROOT, capture_output=True, text=True, check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    mod = types.ModuleType(name)
+    mod.__file__ = str(KB_DIR / "ground.py")
+    sys.modules[name] = mod
+    try:
+        exec(compile(src, "origin/main:kb/ground.py", "exec"), mod.__dict__)
+    except BaseException:
+        del sys.modules[name]
+        raise
+    return mod
+
+
+class TestGroundEvidenceMatchesMain(unittest.TestCase):
+    """The grounder must give main's citations, notes and decision_id while GROUNDER_VERSION is unchanged."""
+
+    def setUp(self) -> None:
+        self.head = bench_stages.kb_ground
+        self.main = _load_origin_main_ground()
+        if self.main is None:
+            if os.environ.get("REQUIRE_MAIN_GROUND_PARITY"):
+                self.fail("origin/main:kb/ground.py is not available; fetch origin/main")
+            self.skipTest("origin/main is not fetched in this checkout")
+        if self.main.GROUNDER_VERSION != self.head.GROUNDER_VERSION:
+            self.skipTest("GROUNDER_VERSION differs from origin/main, so decision ids are expected to change")
+
+    def _doc(self, source_id: str, *, paragraphs: list[str], row_xrefs: dict[tuple[int, str], list[str]]):
+        refs = {
+            "r12": {"text": "Zhou et al. DNABERT-2 2023", "dois": ["10.1000/dnabert2"]},
+            "r15": {"text": "Other ref 2022", "dois": ["10.1000/other"]},
+        }
+        return self.head._SourceDocInfo(
+            source_id=source_id,
+            artifact_sha256="0" * 64,
+            media_type="application/xml",
+            paper_doi="10.1000/paper",
+            paper_title="Paper",
+            abstract_text="",
+            refs_by_id=refs,
+            footnotes_by_id={},
+            paragraphs=[(p, [], []) for p in paragraphs],
+            table_row_xrefs=row_xrefs,
+            table_row_footnotes={},
+            availability_urls=[],
+            availability_sentences=[],
+            plain_text=" ".join(paragraphs),
+        )
+
+    def _assert_same(self, name: str, locations: list[tuple[str, int, str]], docs: dict[str, object]) -> dict[str, object]:
+        ev_main = self.main._extract_source_evidence_for_row(name, locations, docs, {})
+        ev_head = self.head._extract_source_evidence_for_row(name, locations, docs, {}, doc_sentence_cache={})
+        self.assertEqual(ev_head, ev_main)
+        cfg = {
+            "id": "cfg-parity",
+            "kind": "configuration",
+            "name": name,
+            "status": "candidate",
+            "facets": {},
+            "source_ids": sorted({loc[0] for loc in locations}),
+            "links": [],
+            "attributes": {"reported_name": name},
+        }
+        dec_main = self.main.decide_configuration(
+            cfg, self.main.build_store_index({}), row_locations=locations, source_docs=docs, raw_xml_roots={}
+        )
+        dec_head = self.head.decide_configuration(
+            cfg, self.head.build_store_index({}), row_locations=locations, source_docs=docs, raw_xml_roots={},
+            doc_sentence_cache={},
+        )
+        self.assertEqual(dec_head["decision_id"], dec_main["decision_id"])
+        self.assertEqual(dec_head, dec_main)
+        return ev_main
+
+    def test_system_in_two_tables_of_one_source(self) -> None:
+        norm = self.head._gr._norm_model_tokens("DNABERT-2")
+        text = "We compare DNABERT-2 [[XREF:r12]] on tasks."
+        locations = [("A", 0, "Table 1"), ("A", 1, "Table 2")]
+
+        both = self._doc("A", paragraphs=[text], row_xrefs={(1, norm): ["r15", "r12"]})
+        ev = self._assert_same("DNABERT-2", locations, {"A": both})
+        self.assertEqual(ev["citations"], ["Zhou et al. DNABERT-2 2023", "Other ref 2022"])
+        self.assertEqual(ev["notes"], ["table 2 row xref r15", "text citation r12 next to 'DNABERT-2'"])
+
+        later_table_only = self._doc("A", paragraphs=[text], row_xrefs={(1, norm): ["r12"]})
+        ev = self._assert_same("DNABERT-2", locations, {"A": later_table_only})
+        self.assertEqual(ev["notes"], ["text citation r12 next to 'DNABERT-2'"])
+
+    def test_system_in_two_sources(self) -> None:
+        norm = self.head._gr._norm_model_tokens("DNABERT-2")
+        doc_a = self._doc("A", paragraphs=["We compare DNABERT-2 [[XREF:r12]] on tasks."], row_xrefs={})
+        doc_b = self._doc("B", paragraphs=["DNABERT-2 [[XREF:r15]] is a baseline."], row_xrefs={(0, norm): ["r12", "r15"]})
+        self._assert_same("DNABERT-2", [("A", 0, "Table 1"), ("B", 0, "Table 1")], {"A": doc_a, "B": doc_b})
 
 
 if __name__ == "__main__":

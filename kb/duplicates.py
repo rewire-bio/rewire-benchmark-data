@@ -75,7 +75,11 @@ class Duplicates:
         """Squashed name to the IDs of the indexed records and discrepancies carrying it."""
         if self._names is None:
             names: dict[str, list[str]] = {}
-            for key, label in self.records.index.labels.items():
+            if hasattr(self.records, "_index") or not hasattr(self.records, "public_labels"):
+                labels = self.records.index.labels
+            else:
+                labels = self.records.public_labels()
+            for key, label in labels.items():
                 record_id = self.record_id(key)
                 if record_id is not None and (squashed := squash(label)):
                     names.setdefault(squashed, []).append(record_id)

@@ -641,6 +641,19 @@ def _strip_transient_cost(scorecard: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def baseline_refusal_reason(scorecard: dict[str, Any]) -> str | None:
+    """Why this scorecard must not become a baseline, or None when it came from a normal full run."""
+    mode = scorecard.get("run_mode") or {}
+    reasons = []
+    if mode.get("fast"):
+        reasons.append("it was produced with --fast")
+    if mode.get("paper_filter"):
+        reasons.append(f"it covers only the papers named with --paper ({len(mode['paper_filter'])})")
+    if mode.get("cache"):
+        reasons.append("it used disk caches")
+    return "; ".join(reasons) if reasons else None
+
+
 def build_baseline_document(
     all_scorecard: dict[str, Any],
     dev_scorecard: dict[str, Any] | None = None,
@@ -690,6 +703,10 @@ def main() -> int:
             scorecard = run_benchmark(root=REPO_ROOT, papers_path=PAPERS_PATH, split=args.split, out_dir=Path(td))
 
     if args.write_baseline:
+        refusal = baseline_refusal_reason(scorecard)
+        if refusal:
+            print(f"Refusing --write-baseline: primary scorecard is not from a normal run: {refusal}", file=sys.stderr)
+            return 2
         all_miss, all_miss_det = _infer_stage_denominator_cache_missing(scorecard)
         if all_miss > 0:
             print(
@@ -703,6 +720,10 @@ def main() -> int:
                 print(f"Dev scorecard file not found: {args.dev_scorecard}", file=sys.stderr)
                 return 2
             dev_sc = json.loads(args.dev_scorecard.read_text(encoding="utf-8"))
+            dev_refusal = baseline_refusal_reason(dev_sc)
+            if dev_refusal:
+                print(f"Refusing --write-baseline: dev scorecard is not from a normal run: {dev_refusal}", file=sys.stderr)
+                return 2
             dev_miss, dev_miss_det = _infer_stage_denominator_cache_missing(dev_sc)
             if dev_miss > 0:
                 print(
