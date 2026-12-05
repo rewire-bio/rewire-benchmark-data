@@ -1,8 +1,13 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-04T00:02:55.000Z",
-  "source_revision": "6cbf1ca524412745a5be5812cded6caf97ef2f6c",
+  "released_at": "2026-12-05T11:24:16.000Z",
+  "source_revision": "948b8056ec124fbc46be755cbbe86880be8e347c",
   "changelog": [
-    "Add benchmark harness and baseline workflow for the paper intake pipeline (#558)"
+    "Promote sheet tables with title rows, merged stubs, and compound metric headers (#560)",
+    "Refresh the all-papers intake benchmark baseline (#561)",
+    "Document the intake benchmark's measures and the capabilities they support (#564)",
+    "Refuse resource metrics with no stated unit and ablation rows credited to a parent system (#562)",
+    "Refresh the all-papers intake benchmark baseline (#566)",
+    "Add fast local loop for the intake benchmark (#567)"
   ]
 }
