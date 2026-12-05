@@ -35,6 +35,7 @@ def _vocab() -> dict[str, Any]:
         "metric_directions": metric_directions,
         "unit_labels": kb_extract.load_scheme_labels("unit", kb_extract.REPO_ROOT),
         "valid_units": kb_promote._load_valid_concepts("unit"),
+        "valid_metrics": kb_promote._load_valid_concepts("metric"),
     }
 
 
@@ -74,6 +75,8 @@ def _metric_forms(text: str) -> list[str]:
 
 def resolve_metric(rec: dict[str, Any]) -> tuple[str | None, str]:
     labels = _vocab()["metric_labels"]
+    if rec.get("metric_key") and rec["metric_key"] in _vocab()["metric_directions"].keys() | _vocab()["valid_metrics"]:
+        return rec["metric_key"], str(rec.get("metric") or rec["metric_key"])
     tries = [rec.get("metric") or ""]
     if rec.get("col_header"):
         tries += [rec["col_header"][-1], " ".join(rec["col_header"])]
@@ -88,8 +91,8 @@ def resolve_metric(rec: dict[str, Any]) -> tuple[str | None, str]:
 def decide_unit(rec: dict[str, Any], metric_key: str, numeric: str, heading: str) -> tuple[str | None, str | None]:
     v = _vocab()
     printed_unit = str(rec.get("unit") or "").strip()
-    decided = None
-    if printed_unit:
+    decided = rec.get("unit_key") if rec.get("unit_key") in v["valid_units"] else None
+    if printed_unit and decided is None:
         if "%" in printed_unit or printed_unit.lower() in ("percent", "percentage"):
             decided = "percent"
         else:
