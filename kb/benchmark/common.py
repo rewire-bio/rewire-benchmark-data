@@ -264,6 +264,11 @@ def python_import_closure(
     return sorted(visited)
 
 
+def cache_root_tag(root: Path) -> str:
+    """Name of this checkout's part of a cache directory shared between checkouts."""
+    return sha256_bytes(str(root.resolve()).encode("utf-8"))[:12]
+
+
 def _store_files(root: Path) -> list[Path]:
     store_patterns = (
         "data/entities/*.jsonl",
@@ -303,8 +308,7 @@ def compute_input_hashes(root: Path, *, cache_dir: Path | None = None) -> dict[s
     stat_path: Path | None = None
     store_stat: list[list[Any]] | None = None
     if cache_dir is not None:
-        root_tag = sha256_bytes(str(root.resolve()).encode("utf-8"))[:12]
-        stat_path = cache_dir / f"store_hash_stat_{root_tag}.json"
+        stat_path = cache_dir / f"store_hash_stat_{cache_root_tag(root)}.json"
         store_stat = []
         for p in store_files:
             st = p.stat()
@@ -642,9 +646,13 @@ def base_sqlite_cache_key(root: Path, store_sha256: str) -> str:
 
 
 def ensure_cached_base_sqlite(root: Path, cache_dir: Path, store_sha256: str) -> tuple[Path, bool, str]:
-    """Return `(base_db_path, hit, base_key)`, building atomically and pruning older keys on miss."""
+    """Return `(base_db_path, hit, base_key)`, building atomically on a miss.
+
+    A miss prunes older keys of this checkout only. Other checkouts share the cache
+    directory and may be reading their own file.
+    """
     key = base_sqlite_cache_key(root, store_sha256)
-    base_dir = cache_dir / "base"
+    base_dir = cache_dir / "base" / cache_root_tag(root)
     base_dir.mkdir(parents=True, exist_ok=True)
     target = base_dir / f"{key}.sqlite"
     if target.is_file():

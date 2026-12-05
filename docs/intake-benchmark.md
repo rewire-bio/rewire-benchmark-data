@@ -36,24 +36,37 @@ Run `python3 kb/benchmark/select_papers.py` to regenerate `kb/benchmark/papers.j
 When iterating locally on rules in `kb/promote.py`, `kb/ground.py`, or `scripts/omics/extract`, use `--fast` to score one paper or the 20 development papers with stages `1,2,3,7`, a single pass per paper, and persistent caches under `--cache-dir` (defaulting to `$INTAKE_BENCH_CACHE` or `~/.cache/rewire-intake-bench`):
 
 ```bash
-# Re-score a single paper quickly with warm caches
+# Re-score a single development paper quickly with warm caches
 python3 kb/benchmark/run.py --fast --paper <source_id> --out <dir>
 
 # Re-score all 20 development papers across 4 workers
-python3 kb/benchmark/run.py --fast --set dev --workers 4 --out <dir>
+python3 kb/benchmark/run.py --fast --workers 4 --out <dir>
 ```
+
+Which papers `--fast` accepts: with `--fast`, `--set` defaults to `dev`, and `--paper` must name a development paper. `--fast --set test` and `--fast --set all` are refused unless `--include-held-back` is also given, so that rules are not tuned against the held-back half by accident. Without `--fast`, `--set` still defaults to `all`.
 
 Prerequisites for `--fast`: `node_modules/.bin/tsx` installed via `npm ci`, `pdftotext` on `PATH`, `ARCHIVE_CACHE` unset, and archived objects for the selected papers present under `data/archive/cache/`. Unlike the full CI path, `--fast` aborts immediately instead of silently skipping papers if any dependency or cached object is missing.
 
-What `--fast` caches:
+Caches belong to `--fast` only. `--cache-dir` without `--fast` is an error, and `INTAKE_BENCH_CACHE` is read only with `--fast`. A run without `--fast` never reads or writes a cache, so its repeat run (Stage 6) and its timings (Stage 7) always execute the pipeline.
 
-- Stat-checked store hash (`store_hash_stat_<tag>.json`), falling back to a full SHA-256 read if any store file size or timestamp changes.
-- Persistent base SQLite database (`base/<key>.sqlite`), keyed on `store_sha256` and the Python import closure of `kb/migrate.py`.
-- Pickled base snapshot and parsed store index bundle (`base_cache/<key>.meta.pkl` and `.kb.pkl`), skipping `StoreSnapshot.load` and initial DB scans on warm runs.
-- Manifest-verified per-paper ingest outputs (`ingest/<key>/`), keyed on source ID, target path, object metadata, raw bytes, `BENCHMARK_DATE`, tool versions, TypeScript/JSON/ontology/vocabulary trees, lockfiles, and `kb/ingest.py` / `kb/identity.py` imports (excluding `kb/extract.py` when `tsx` is active).
+What `--fast` caches (`<checkout>` is a tag derived from the repository path, so several working copies can share one cache directory without removing each other's files):
+
+- Stat-checked store hash (`store_hash_stat_<checkout>.json`), falling back to a full SHA-256 read if any store file size or timestamp changes.
+- Persistent base SQLite database (`base/<checkout>/<key>.sqlite`), keyed on `store_sha256` and the Python import closure of `kb/migrate.py`. A miss removes older files of the same checkout only.
+- Pickled base snapshot and parsed store index bundle (`base_cache/<checkout>/<key>.meta.pkl` and `.kb.pkl`), skipping `StoreSnapshot.load` and initial DB scans on warm runs.
+- Manifest-verified per-paper ingest outputs (`ingest/<key>/`), keyed on source ID, target path, object metadata, raw bytes, `BENCHMARK_DATE`, tool versions, the TypeScript and JSON files under `scripts/`, `shared/` and `lib/`, the ontology and vocabulary trees, lockfiles, and `kb/ingest.py` / `kb/identity.py` imports (excluding `kb/extract.py` when `tsx` is active). An entry that fails verification is not served; the paper is ingested again and the entry replaced.
 - Per-paper split batch audit memos (`audit/before_<key>.json` and `audit/full_<key>.json`) with after-first before-pass reduction.
 
-What stays CI-only: Stage 4 (grounding benchmark), Stage 5 (known findings, TypeScript checks, and seeded faults), Stage 6 (repeat-run determinism verification), `tracemalloc` memory measurement, `--set all` and the `test` split, the `kb/benchmark/check.py` regression gate, and the pull request `fast-loop-equality` job (`kb/benchmark/compare_runs.py`).
+Timeouts: an ingest in which any step timed out (a refusal in `ingest.json` or a row in the run's `data/omics/layers/unsupported.jsonl` naming a timeout) is never saved to the cache. `--fast` runs such a paper once more and records `ingest_timeout_retried` in its cost row. A run without `--fast` does not retry: the first attempt is the one that is scored, repeated and timed.
+
+Every `scorecard.json` carries `run_mode` (`fast`, `paper_filter`, `cache`), outside the hashed part, and `scorecard.md` names the mode when it is not a normal run. `kb/benchmark/check.py --write-baseline` refuses a scorecard produced with `--fast`, with `--paper`, or with caches.
+
+What stays CI-only: Stage 4 (grounding benchmark), Stage 5 (known findings, TypeScript checks, and seeded faults), Stage 6 (repeat-run determinism verification), `tracemalloc` memory measurement, the held-back half (`--set test` and `--set all`, unless `--include-held-back` is given), the `kb/benchmark/check.py` regression gate, and the pull request `fast-loop-equality` job.
+
+The `fast-loop-equality` job checks two things with `kb/benchmark/compare_runs.py`:
+
+- Fast equals normal: a cold, a warm and two single-paper `--fast` runs give the same per-paper outputs, Stage 1 to 3 metrics and samples as a normal run of the development papers on the same commit. A comparison that compared no paper fails.
+- Normal equals the committed baseline: each development paper's `tool_agnostic_sha256` from that normal run must equal the one in `kb/benchmark/baseline.json` (`compare_runs.py <dir> --baseline kb/benchmark/baseline.json`). This is what shows that a pull request left the pipeline's output as it is on `main`. A pull request that is meant to change the output carries the label `intake-output-change`, which turns the failure into a warning; the baseline is then refreshed after the merge. The step is skipped when the store differs from the one the baseline was written from, because the outputs depend on the store. `pipeline_output_sha256` also covers tool versions, so a difference in it alone is reported and does not fail.
 
 ## Paper Set and Dev/Test Separation (`kb/benchmark/papers.jsonl`)
 

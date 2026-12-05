@@ -1329,15 +1329,13 @@ def _extract_source_evidence_for_row(
         if added:
             ev_notes.append(why)
 
-    seen_text_sids: list[str] = []
-    seen_text_sid_set: set[str] = set()
+    clean_lower = clean.lower()
+    clean_ascii = clean.isascii()
+    text_pass_done: set[str] = set()
     for sid, tidx, _loc in row_locations:
         doc = source_docs.get(sid)
         if not doc:
             continue
-        if sid not in seen_text_sid_set:
-            seen_text_sid_set.add(sid)
-            seen_text_sids.append(sid)
         row_key = (tidx, norm_tok)
         # 1. Table cell <xref> and footnote references
         for rid in doc.table_row_xrefs.get(row_key, ()):
@@ -1369,12 +1367,11 @@ def _extract_source_evidence_for_row(
                     if sub_rid in doc.refs_by_id:
                         add_ids(doc.refs_by_id[sub_rid], f"footnote {fid} xref {sub_rid}")
 
-    # 2. Local window ties inside XML paragraphs / text layer around `clean` (once per unique source doc).
-    if name_pat:
-        clean_lower = clean.lower()
-        clean_ascii = clean.isascii()
-        for sid in seen_text_sids:
-            doc = source_docs[sid]
+        # 2. Local window ties inside XML paragraphs / text layer around `clean`.
+        # A second pass over the same source can add nothing, so each source is read once,
+        # at its first location, which keeps the order of notes and citations.
+        if name_pat and sid not in text_pass_done:
+            text_pass_done.add(sid)
             for sent, sent_lower, sent_ascii in _doc_sentences_for_source(sid, doc, raw_xml_roots, doc_sentence_cache):
                 if clean_ascii and sent_ascii and clean_lower not in sent_lower:
                     continue

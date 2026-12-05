@@ -32,6 +32,7 @@ from common import (
     StoreSnapshot,
     WRITABLE_DATA_SUBDIRS,
     atomic_write_json,
+    cache_root_tag,
     canonical_json_dumps,
     clone_sqlite_to_memory,
     compute_input_hashes,
@@ -1446,8 +1447,8 @@ def base_bundle_cache_key(root: Path, base_db_key: str, papers_sha256: str) -> s
     })[:32]
 
 
-def base_bundle_paths(cache_dir: Path, bundle_key: str) -> tuple[Path, Path]:
-    base_cache_dir = cache_dir / "base_cache"
+def base_bundle_paths(cache_dir: Path, bundle_key: str, root: Path) -> tuple[Path, Path]:
+    base_cache_dir = cache_dir / "base_cache" / cache_root_tag(root)
     return base_cache_dir / f"{bundle_key}.meta.pkl", base_cache_dir / f"{bundle_key}.kb.pkl"
 
 
@@ -1573,11 +1574,15 @@ def _execute_worker_batch_audit(
                 pass
 
     proxy = IsolatedSqliteConnectionProxy(mem_conn)
-    audit_kwargs = {
-        "boards_path": root_dir / "_bench_absent" / "boards.json",
-        "discrepancies_path": root_dir / "_bench_absent" / "discrepancies.json",
-        "archive_cache": root_dir / "data" / "archive" / "cache",
-    }
+    # The memo keys do not cover files outside the work directory, so a cached run pins
+    # these inputs. An uncached run keeps the defaults of kb/audit.py.
+    audit_kwargs: dict[str, Any] = {}
+    if cache_dir is not None:
+        audit_kwargs = {
+            "boards_path": root_dir / "_bench_absent" / "boards.json",
+            "discrepancies_path": root_dir / "_bench_absent" / "discrepancies.json",
+            "archive_cache": root_dir / "data" / "archive" / "cache",
+        }
     mem_conn.execute("SAVEPOINT bench_audit")
     try:
         kb_promote.insert_records_into_db(
@@ -1675,7 +1680,10 @@ def _audit_code_hashes(root: Path) -> dict[str, str]:
 
 
 def ingest_code_cache_key(root: Path, *, bench_date: str = BENCHMARK_DATE, use_ts: bool | None = None) -> str:
-    """Compute once-per-run ingest key covering ingest code, TS/JSON trees, vocab, node lock, and tools."""
+    """Compute once-per-run ingest key covering ingest code, TS/JSON trees, vocab, node lock, and tools.
+
+    The TypeScript command line tools under scripts/ import from shared/ and lib/, so all three trees are hashed.
+    """
     resolved_ts = (kb_ingest.tsx_bin() is not None) if use_ts is None else use_ts
     # When tsx is present, kb/ingest.py calls ts_extract_source and never kb_extract.
     exclude = {root / "kb" / "extract.py"} if resolved_ts else None
@@ -1687,7 +1695,7 @@ def ingest_code_cache_key(root: Path, *, bench_date: str = BENCHMARK_DATE, use_t
     key_files: list[Path] = list(py_files)
     if not resolved_ts:
         key_files.append(root / "shared" / "omics" / "extract" / "metric-heading-rules.json")
-    for base in (root / "scripts", root / "shared"):
+    for base in (root / "scripts", root / "shared", root / "lib"):
         if base.is_dir():
             for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
                 dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
@@ -1800,14 +1808,57 @@ def _restore_ingest_cache(
     return True
 
 
-def _has_transient_ingest_timeout(ingest_doc: dict[str, Any]) -> bool:
-    for ref in ingest_doc.get("refusals") or []:
-        if not isinstance(ref, dict):
+def _mentions_timeout(row: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    for val in row.values():
+        if isinstance(val, str):
+            low = val.lower()
+            if "etimedout" in low or "timed out" in low:
+                return True
+    return False
+
+
+def _ingest_run_saw_timeout(ingest_doc: dict[str, Any], work_dir: Path) -> bool:
+    """True when any step of this ingest run timed out.
+
+    ingest.json lists a failed member as a refusal only when the object produced no layer
+    and no other refusal, so the per-member rows in unsupported.jsonl are read as well.
+    The work directory starts empty, so every row there comes from this run.
+    """
+    if any(_mentions_timeout(ref) for ref in ingest_doc.get("refusals") or []):
+        return True
+    unsupported = work_dir / "data" / "omics" / "layers" / "unsupported.jsonl"
+    try:
+        lines = unsupported.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        if not line.strip():
             continue
-        reason = str(ref.get("reason") or "")
-        if "ETIMEDOUT" in reason or "timed out" in reason.lower():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            low = line.lower()
+            if "etimedout" in low or "timed out" in low:
+                return True
+            continue
+        if _mentions_timeout(row):
             return True
     return False
+
+
+def _discard_ingest_cache_entry(entry_dir: Path) -> None:
+    """Remove an entry that failed verification so the next save can replace it."""
+    if not entry_dir.exists():
+        return
+    doomed = entry_dir.parent / f".bad.{entry_dir.name}.{os.getpid()}"
+    shutil.rmtree(doomed, ignore_errors=True)
+    try:
+        entry_dir.rename(doomed)
+    except OSError:
+        return
+    shutil.rmtree(doomed, ignore_errors=True)
 
 
 def _save_ingest_cache(
@@ -1831,7 +1882,7 @@ def _save_ingest_cache(
     cand_sha = sha256_bytes(cand_bytes)
     if not isinstance(ingest_doc, dict) or ingest_doc.get("candidates_sha256") != cand_sha:
         return
-    if _has_transient_ingest_timeout(ingest_doc):
+    if _ingest_run_saw_timeout(ingest_doc, work_dir):
         return
 
     entry_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -2130,6 +2181,8 @@ def _run_paper_pipeline_isolated(
                 expected_key=ingest_key,
             )
             ingest_cached = ingest_hit
+            if not ingest_hit:
+                _discard_ingest_cache_entry(ingest_entry_dir)
 
         peak_bytes = 0
         if measure_memory:
@@ -2174,6 +2227,7 @@ def _run_paper_pipeline_isolated(
             rollback_s = time.perf_counter() - t_rb0
 
     ingest_json = json.loads((out_dir / "ingest.json").read_text(encoding="utf-8"))
+    ingest_timeout = _ingest_run_saw_timeout(ingest_json, work_dir)
     candidates = [
         json.loads(l) for l in (out_dir / "candidates.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
@@ -2244,6 +2298,7 @@ def _run_paper_pipeline_isolated(
         "breakdown_s": breakdown_s,
         "peak_py_mb": round(peak_bytes / (1024.0 * 1024.0), 3),
         "ingest_cached": ingest_cached,
+        "ingest_timeout": ingest_timeout,
         "audit_cached": audit_cached,
         "audit_mode": audit_mode,
         "hashes": {
@@ -2325,8 +2380,8 @@ def _evaluate_single_paper(
         gold_bundle = _build_paper_gold_bundle(sid, snapshot)
     study_sources_override = set(gold_bundle["study_sources"])
 
-    def _run_with_timeout_retry(run_dir: Path, *, measure_mem: bool) -> dict[str, Any]:
-        res = _run_paper_pipeline_isolated(
+    def _run_once(run_dir: Path, *, measure_mem: bool) -> dict[str, Any]:
+        return _run_paper_pipeline_isolated(
             root=root,
             base_db_path=base_db_path,
             snapshot=snapshot,
@@ -2339,25 +2394,16 @@ def _evaluate_single_paper(
             worker_ctx=worker_ctx,
             measure_memory=measure_mem,
         )
-        if _has_transient_ingest_timeout(res["ingest_json"]):
-            shutil.rmtree(run_dir, ignore_errors=True)
-            res = _run_paper_pipeline_isolated(
-                root=root,
-                base_db_path=base_db_path,
-                snapshot=snapshot,
-                source_id=sid,
-                archive_key=key,
-                raw_bytes=raw_bytes,
-                obj_meta=obj_meta,
-                run_dir=run_dir,
-                study_sources_override=study_sources_override,
-                worker_ctx=worker_ctx,
-                measure_memory=measure_mem,
-            )
-        return res
 
     run_dir_1 = scratch_dir / "papers" / sid / "run1"
-    res1 = _run_with_timeout_retry(run_dir_1, measure_mem=measure_memory)
+    res1 = _run_once(run_dir_1, measure_mem=measure_memory)
+    # Only the cached fast loop retries a timed-out ingest, once, so that a slow machine does
+    # not leave a paper uncached. The normal path keeps the first attempt, which stages 6 and 7 measure.
+    ingest_timeout_retried = False
+    if worker_ctx is not None and worker_ctx.cache_dir is not None and res1["ingest_timeout"]:
+        shutil.rmtree(run_dir_1, ignore_errors=True)
+        res1 = _run_once(run_dir_1, measure_mem=measure_memory)
+        ingest_timeout_retried = True
 
     repeat_checked = 0
     repeat_equal = 0
@@ -2370,7 +2416,7 @@ def _evaluate_single_paper(
     repeat_elapsed_s = 0.0
     if repeats >= 2:
         run_dir_2 = scratch_dir / "papers" / sid / "run2"
-        res2 = _run_with_timeout_retry(run_dir_2, measure_mem=False)
+        res2 = _run_once(run_dir_2, measure_mem=False)
         repeat_elapsed_s = res2["total_with_prep_s"]
         repeat_checked = 1
         h1, h2 = res1["hashes"], res2["hashes"]
@@ -2433,6 +2479,8 @@ def _evaluate_single_paper(
     }
     if res1.get("ingest_cached") is not None:
         cost_row["ingest_cached"] = res1["ingest_cached"]
+    if ingest_timeout_retried:
+        cost_row["ingest_timeout_retried"] = True
     if res1.get("audit_cached") is not None:
         cost_row["audit_cached"] = res1["audit_cached"]
         cost_row["audit_mode"] = res1["audit_mode"]
@@ -2757,6 +2805,8 @@ def run_papers_stages_1_2_3_6_7(
     base_kb_cache_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run Stages 1, 2, 3, 6, and 7 on the selected papers."""
+    if cache_dir is not None and repeats >= 2:
+        raise ValueError("a cache directory cannot be combined with repeat runs: the repeat would be a cache restore")
     t_stage_start = time.perf_counter()
     if base_bundle is not None:
         objs_by_sha = base_bundle["objs_by_sha"]

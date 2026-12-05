@@ -60,6 +60,15 @@ def default_cache_dir() -> Path:
     return Path(env_cache) if env_cache else (Path.home() / ".cache" / "rewire-intake-bench")
 
 
+def _check_fast_tools() -> None:
+    if os.environ.get("ARCHIVE_CACHE"):
+        raise RuntimeError("ARCHIVE_CACHE must not be set in --fast mode; archive cache is pinned to <root>/data/archive/cache")
+    if kb_ingest.tsx_bin() is None:
+        raise RuntimeError("node_modules/.bin/tsx is required in --fast mode; run npm ci first")
+    if shutil.which("pdftotext") is None:
+        raise RuntimeError("pdftotext is required in --fast mode; install poppler")
+
+
 def _parse_stages(raw: list[str] | None) -> list[str]:
     if not raw:
         return list(ALL_STAGES)
@@ -144,6 +153,16 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         f"- **Selected papers:** {scorecard['paper_counts']['total']} ({scorecard['paper_counts']['dev']} dev, {scorecard['paper_counts']['test']} test)",
         f"- **Scorecard hash:** `{scorecard['scorecard_sha256']}`",
     ]
+    mode = scorecard.get("run_mode") or {}
+    mode_notes = []
+    if mode.get("fast"):
+        mode_notes.append("fast (one run per paper, memory not measured)")
+    if mode.get("paper_filter"):
+        mode_notes.append(f"limited to {len(mode['paper_filter'])} paper(s) with --paper")
+    if mode.get("cache"):
+        mode_notes.append("disk caches used")
+    if mode_notes:
+        lines.append(f"- **Run mode:** {'; '.join(mode_notes)}. Not a baseline run.")
     if ih:
         lines.append(f"- **Store SHA-256:** `{ih.get('store_sha256', '')}` | **Code SHA-256:** `{ih.get('code_sha256', '')}`")
     if failed:
@@ -535,7 +554,11 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             lines.extend([
                 f"- Papers timed: {s7['papers_timed']}",
                 f"- Sum of paper run1 wall seconds: {s7['total_wall_seconds']:.2f}s (mean {s7['mean_wall_seconds']:.2f}s, max {s7['max_wall_seconds']:.2f}s)",
-                f"- Max Python traced allocation: {s7['max_python_alloc_mb']:.2f} MiB, process peak RSS: {s7['process_peak_rss_mb']:.2f} MiB",
+                (
+                    f"- Max Python traced allocation: not measured in fast mode, process peak RSS: {s7['process_peak_rss_mb']:.2f} MiB"
+                    if mode.get("fast")
+                    else f"- Max Python traced allocation: {s7['max_python_alloc_mb']:.2f} MiB, process peak RSS: {s7['process_peak_rss_mb']:.2f} MiB"
+                ),
             ])
             if s7.get("breakdown_seconds"):
                 lines.append(f"- Papers substep totals (seconds): {s7['breakdown_seconds']}")
@@ -639,15 +662,21 @@ def run_benchmark(
     fast: bool = False,
     paper_ids: list[str] | None = None,
     cache_dir: Path | None = None,
+    include_held_back: bool = False,
 ) -> dict[str, Any]:
     t_run_start = time.perf_counter()
+    if cache_dir is not None and not fast:
+        raise ValueError(
+            "--cache-dir requires --fast: a run without --fast never reads or writes a cache, "
+            "so that its repeat run and its timings measure the pipeline"
+        )
     if fast:
-        if os.environ.get("ARCHIVE_CACHE"):
-            raise RuntimeError("ARCHIVE_CACHE must not be set in --fast mode; archive cache is pinned to <root>/data/archive/cache")
-        if kb_ingest.tsx_bin() is None:
-            raise RuntimeError("node_modules/.bin/tsx is required in --fast mode; run npm ci first")
-        if shutil.which("pdftotext") is None:
-            raise RuntimeError("pdftotext is required in --fast mode; install poppler")
+        if split != "dev" and not include_held_back:
+            raise ValueError(
+                f"--fast scores the development papers only (got --set {split}); "
+                "pass --include-held-back to run it over the held-back half"
+            )
+        _check_fast_tools()
         if stages is None:
             active_stages = list(FAST_STAGES)
         else:
@@ -677,6 +706,7 @@ def run_benchmark(
         if missing_cache:
             raise RuntimeError(f"Missing cached archive bytes in --fast mode for: {', '.join(missing_cache)}")
 
+    paper_filter_key = sorted(normalized_paper_ids) if normalized_paper_ids else None
     snapshot: StoreSnapshot | None = None
 
     def get_snapshot() -> StoreSnapshot:
@@ -731,6 +761,11 @@ def run_benchmark(
             "stage_status": stage_status,
             "failed_stages": failed,
             "scorecard_sha256": scorecard_sha256,
+            "run_mode": {
+                "fast": fast,
+                "paper_filter": paper_filter_key,
+                "cache": cache_dir is not None,
+            },
             "metadata": {
                 "benchmark_date": BENCHMARK_DATE,
                 "python": platform.python_version(),
@@ -743,7 +778,6 @@ def run_benchmark(
         return scorecard
 
     paper_stages = [s for s in ("1", "2", "3", "6", "7") if s in active_stages]
-    paper_filter_key = sorted(normalized_paper_ids) if normalized_paper_ids else None
     paper_input_hash_base = {
         **input_hashes,
         "papers_sha256": papers_sha256,
@@ -831,7 +865,7 @@ def run_benchmark(
                     t_bc0 = time.perf_counter()
                     bundle_papers = all_papers if split == "all" else load_selected_papers(papers_path, split="all")
                     bundle_key = base_bundle_cache_key(root, base_db_key, sha256_canonical(bundle_papers))
-                    meta_path, kb_path = base_bundle_paths(cache_dir, bundle_key)
+                    meta_path, kb_path = base_bundle_paths(cache_dir, bundle_key, root)
                     loaded_meta = load_base_meta_bundle(meta_path) if kb_path.is_file() else None
                     if loaded_meta is not None:
                         base_bundle = loaded_meta
@@ -993,7 +1027,7 @@ def list_needed_sources(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--set", dest="split", choices=("dev", "test", "all"), default="all")
+    parser.add_argument("--set", dest="split", choices=("dev", "test", "all"), default=None, help="Papers to run (default all; dev with --fast)")
     parser.add_argument("--stage", action="append", help="Stages to run (1..7, comma-separated or repeated, or 'all')")
     parser.add_argument("--out", type=Path, help="Output directory for scorecard and samples")
     parser.add_argument("--list-sources", type=Path, help="Write needed archive source IDs to a file and exit")
@@ -1002,10 +1036,16 @@ def main() -> int:
     parser.add_argument("--fetch-release", action="store_true", help="Fetch public GitHub Release objects if missing locally")
     parser.add_argument("--resume", action="store_true", help="Skip papers and stages whose saved outputs match input hashes")
     parser.add_argument("--workers", type=int, default=0, help="Worker processes (0 selects min(4, cpu_count))")
-    parser.add_argument("--fast", action="store_true", help="Fast local loop: stages 1,2,3,7, one run per paper, no tracemalloc, disk caches")
+    parser.add_argument("--fast", action="store_true", help="Fast local loop over the development papers: stages 1,2,3,7, one run per paper, no tracemalloc, disk caches")
+    parser.add_argument("--include-held-back", action="store_true", help="Let --fast run with --set test or --set all")
     parser.add_argument("--paper", action="append", default=None, help="Filter to a specific source_id (repeatable)")
-    parser.add_argument("--cache-dir", type=Path, default=None, help="Disk cache directory (with --fast, defaults to $INTAKE_BENCH_CACHE or ~/.cache/rewire-intake-bench)")
+    parser.add_argument("--cache-dir", type=Path, default=None, help="Disk cache directory; needs --fast (default $INTAKE_BENCH_CACHE or ~/.cache/rewire-intake-bench). Without --fast no cache is used")
     args = parser.parse_args()
+    if args.split is None:
+        args.split = "dev" if args.fast else "all"
+    if args.cache_dir is not None and not args.fast:
+        print("--cache-dir requires --fast; a run without --fast never reads or writes a cache", file=sys.stderr)
+        return 2
 
     try:
         stages = _parse_stages(args.stage) if args.stage is not None else (list(FAST_STAGES) if args.fast else list(ALL_STAGES))
@@ -1041,6 +1081,7 @@ def main() -> int:
             fast=args.fast,
             paper_ids=args.paper,
             cache_dir=resolved_cache_dir,
+            include_held_back=args.include_held_back,
         )
     except (ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)

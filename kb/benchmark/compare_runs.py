@@ -1,4 +1,7 @@
-"""Compare two intake benchmark output directories paper by paper for output parity."""
+"""Compare two intake benchmark output directories paper by paper for output parity.
+
+With --baseline, compare one output directory's per-paper output hashes with the committed baseline instead.
+"""
 from __future__ import annotations
 
 import argparse
@@ -158,6 +161,9 @@ def compare_run_dirs(
     if assert_warm_b and names_b:
         _check_warm_caches_on_dir(dir_b, names_b, errors)
 
+    if not target_names and not errors:
+        errors.append("No paper was compared")
+
     return {
         "equal": len(errors) == 0,
         "papers_compared": len(target_names),
@@ -167,10 +173,109 @@ def compare_run_dirs(
     }
 
 
+BASELINE_HASH_FIELDS: tuple[str, ...] = ("tool_agnostic_sha256", "pipeline_output_sha256")
+
+
+def compare_dir_to_baseline(run_dir: Path, baseline_path: Path, split: str) -> dict[str, Any]:
+    """Compare each paper's output hashes in run_dir with the committed baseline of one set.
+
+    tool_agnostic_sha256 covers candidates, promoted batch, grounding and QC findings.
+    pipeline_output_sha256 also covers the tool versions, so it can differ on another machine.
+    """
+    errors: list[str] = []
+    rep: dict[str, Any] = {
+        "equal": False,
+        "set": split,
+        "papers_compared": 0,
+        "tool_agnostic_equal": 0,
+        "pipeline_output_equal": 0,
+        "store_matches_baseline": None,
+        "diffs": [],
+        "errors": errors,
+    }
+    papers_dir = run_dir / "papers"
+    if not papers_dir.is_dir():
+        errors.append(f"Missing papers directory in {run_dir}")
+        return rep
+    try:
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        errors.append(f"Cannot read baseline {baseline_path}: {exc}")
+        return rep
+    base_set = (baseline.get("sets") or {}).get(split) or {}
+    base_hashes = ((base_set.get("metrics") or {}).get("stage6") or {}).get("paper_hashes") or {}
+    if not base_hashes:
+        errors.append(f"Baseline {baseline_path} has no stage6.paper_hashes for set {split!r}")
+        return rep
+
+    sc_path = run_dir / "scorecard.json"
+    if sc_path.is_file():
+        run_store = (json.loads(sc_path.read_text(encoding="utf-8")).get("input_hashes") or {}).get("store_sha256")
+        base_store = (base_set.get("input_hashes") or {}).get("store_sha256")
+        if run_store and base_store:
+            rep["store_matches_baseline"] = run_store == base_store
+
+    run_docs: dict[str, dict[str, Any]] = {}
+    for path in sorted(papers_dir.glob("*.json")):
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        run_docs[str(doc.get("source_id") or path.stem)] = doc
+    if not run_docs:
+        errors.append(f"No saved paper JSON files found in {papers_dir}")
+    only_run = sorted(set(run_docs) - set(base_hashes))
+    only_base = sorted(set(base_hashes) - set(run_docs))
+    if only_run or only_base:
+        errors.append(f"Paper sets differ from baseline (only_run={only_run}, only_baseline={only_base})")
+
+    for sid in sorted(set(run_docs) & set(base_hashes)):
+        entry = run_docs[sid].get("paper_hash_entry")
+        if not isinstance(entry, dict):
+            errors.append(f"{sid}: no paper_hash_entry in the run (cache_missing={run_docs[sid].get('cache_missing')!r})")
+            continue
+        rep["papers_compared"] += 1
+        same = {f: bool(entry.get(f)) and entry.get(f) == base_hashes[sid].get(f) for f in BASELINE_HASH_FIELDS}
+        rep["tool_agnostic_equal"] += int(same["tool_agnostic_sha256"])
+        rep["pipeline_output_equal"] += int(same["pipeline_output_sha256"])
+        if not all(same.values()):
+            rep["diffs"].append({"source_id": sid, **same})
+        if not same["tool_agnostic_sha256"]:
+            errors.append(f"{sid}: tool_agnostic_sha256 differs from baseline")
+
+    if rep["papers_compared"] == 0 and not errors:
+        errors.append("No paper was compared")
+    rep["equal"] = not errors
+    return rep
+
+
+def _main_baseline(args: argparse.Namespace) -> int:
+    rep = compare_dir_to_baseline(args.dir_a, args.baseline, args.baseline_set)
+    if args.json:
+        print(json.dumps(rep, indent=2, sort_keys=True))
+    else:
+        status = "EQUAL" if rep["equal"] else "DIFF"
+        print(
+            f"{status}: {args.dir_a} vs baseline {args.baseline} set {rep['set']} "
+            f"(papers={rep['papers_compared']}, tool_agnostic={rep['tool_agnostic_equal']}/{rep['papers_compared']}, "
+            f"pipeline_output={rep['pipeline_output_equal']}/{rep['papers_compared']}, "
+            f"store_matches_baseline={rep['store_matches_baseline']})"
+        )
+        for err in rep["errors"][:40]:
+            print(f"  - {err}")
+        for diff in rep["diffs"][:40]:
+            if diff["tool_agnostic_sha256"]:
+                print(f"  - note: {diff['source_id']}: only pipeline_output_sha256 differs (tool versions)")
+    return 0 if rep["equal"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compare two intake benchmark output directories for parity.")
     parser.add_argument("dir_a", type=Path, help="Reference benchmark output directory.")
-    parser.add_argument("dir_b", type=Path, help="Candidate benchmark output directory.")
+    parser.add_argument("dir_b", type=Path, nargs="?", help="Candidate benchmark output directory.")
+    parser.add_argument(
+        "--baseline",
+        type=Path,
+        help="Compare dir_a's per-paper output hashes with this baseline.json instead of with dir_b.",
+    )
+    parser.add_argument("--baseline-set", choices=("dev", "test", "all"), default="dev", help="Baseline set to compare with.")
     parser.add_argument(
         "--subset",
         action="store_true",
@@ -183,6 +288,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json", action="store_true", help="Print the comparison report as JSON.")
     args = parser.parse_args(argv)
+    if args.baseline is not None:
+        if args.dir_b is not None:
+            parser.error("give either dir_b or --baseline, not both")
+        return _main_baseline(args)
+    if args.dir_b is None:
+        parser.error("dir_b is required unless --baseline is given")
 
     rep = compare_run_dirs(args.dir_a, args.dir_b, subset=args.subset, assert_warm_b=args.assert_warm_b)
     if args.json:
