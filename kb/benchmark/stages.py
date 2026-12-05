@@ -5,9 +5,11 @@ from contextlib import contextmanager, nullcontext
 import collections
 import concurrent.futures
 import copy
+import inspect
 import json
 import os
 from pathlib import Path
+import pickle
 import random
 import re
 import resource
@@ -28,17 +30,25 @@ from common import (
     IsolatedSqliteConnectionProxy,
     REPO_ROOT,
     StoreSnapshot,
+    WRITABLE_DATA_SUBDIRS,
     atomic_write_json,
+    cache_root_tag,
     canonical_json_dumps,
     clone_sqlite_to_memory,
+    compute_input_hashes,
     detect_fetch_refused,
+    hash_files,
+    hash_writable_data_tree,
     load_archive_index,
     load_work_dir_source_records,
     materialize_filtered_jsonl_store,
     prepare_paper_workspace,
+    python_import_closure,
     read_archive_bytes,
+    sha256_bytes,
     sha256_canonical,
     strip_study_from_sqlite,
+    touch_cache_entry,
 )
 from gold import PARENT_RELS, build_stage4_gold, build_stage5_known_findings, is_massspecgym_source
 
@@ -51,6 +61,7 @@ import discrepancies as kb_disc  # noqa: E402
 import extract as kb_extract  # noqa: E402
 import ground as kb_ground  # noqa: E402
 import grounding_rules as kb_gr  # noqa: E402
+import ingest as kb_ingest  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
 import paper_pipeline as kb_pp  # noqa: E402
 import promote as kb_promote  # noqa: E402
@@ -537,6 +548,7 @@ def _pair_paper_cells(
             "ctx": c_ctx,
             "layer": lsha,
             "table_key": tkey,
+            "val_sig": _cell_value_sig(cand.get("printed_value"), cand.get("numeric_value")),
             "val_key": _value_bucket_key(
                 (cand.get("printed_value") or ""),
                 cand.get("numeric_value"),
@@ -583,6 +595,7 @@ def _pair_paper_cells(
             "cols": s_cols,
             "block": s_block,
             "tgroup": tgroup,
+            "val_sig": _cell_value_sig(s_attrs.get("printed_value"), s_attrs.get("numeric_value")),
             "val_key": vkey,
         })
 
@@ -691,11 +704,14 @@ def _pair_paper_cells(
             compat_idxs.update(cands_by_tok.get("s:sheet1", ()))
         if not compat_idxs:
             continue
+        s_val_sig = si["val_sig"]
+        if not s_val_sig[0]:
+            continue
         for c_idx in sorted(compat_idxs):
             ci = cand_infos[c_idx]
             if not _sets_tables_match(si, ci):
                 continue
-            vkind = _cell_match_kind_values_only(si["rec"], ci["cand"])
+            vkind = _sig_match_kind(s_val_sig, ci["val_sig"])
             if vkind is None:
                 continue
             pos_rel = _positions_rel(si, ci)
@@ -783,16 +799,20 @@ def _pair_paper_cells(
     }
 
 
+_NORM_WS_RE = re.compile(r"\s+")
+_LEADING_NUM_RE = re.compile(r"^(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)")
+
+
 def _norm_printed(val: str) -> str:
     s = str(val or "").strip().replace("\u2212", "-").replace(",", "")
     if s.startswith("+"):
         s = s[1:]
-    return re.sub(r"\s+", " ", s)
+    return _NORM_WS_RE.sub(" ", s)
 
 
 def _leading_number_str(val: str) -> str | None:
     norm = _norm_printed(val)
-    m = re.match(r"^(-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)", norm)
+    m = _LEADING_NUM_RE.match(norm)
     return m.group(1) if m else None
 
 
@@ -810,6 +830,36 @@ def _float_or_none(val: Any) -> float | None:
         return None
 
 
+def _cell_value_sig(pv_raw: Any, nv_raw: Any) -> tuple[str, str, str | None, float | None]:
+    printed = _norm_printed(str(pv_raw if pv_raw not in (None, "") else ("" if nv_raw is None else nv_raw)))
+    if not printed:
+        return ("", "", None, None)
+    core = _norm_printed(printed.rstrip("%").strip())
+    lead = _leading_number_str(core)
+    num = _float_or_none(nv_raw)
+    if num is None:
+        num = _float_or_none(lead)
+    return (printed, core, lead, num)
+
+
+def _sig_match_kind(
+    s_sig: tuple[str, str, str | None, float | None],
+    c_sig: tuple[str, str, str | None, float | None],
+) -> str | None:
+    s_printed, s_core, s_lead, s_num = s_sig
+    c_printed, c_core, c_lead, c_num = c_sig
+    if not s_printed or not c_printed:
+        return None
+    if s_printed == c_printed or s_core == c_core:
+        return "exact_printed"
+    if s_lead and c_lead and s_lead == c_lead:
+        return "exact_printed"
+    if s_num is not None and c_num is not None:
+        if abs(s_num - c_num) <= 1e-9 * max(1.0, abs(s_num), abs(c_num)):
+            return "numeric_equivalent"
+    return None
+
+
 def _value_bucket_key(printed: Any, numeric: Any) -> str:
     lead = _leading_number_str(str(printed or ""))
     num = _float_or_none(numeric)
@@ -823,35 +873,10 @@ def _value_bucket_key(printed: Any, numeric: Any) -> str:
 
 def _cell_match_kind_values_only(store_res: dict[str, Any], cand: dict[str, Any]) -> str | None:
     s_attrs = store_res.get("attributes") or {}
-    s_pv_raw = s_attrs.get("printed_value")
-    s_nv_raw = s_attrs.get("numeric_value")
-    c_pv_raw = cand.get("printed_value")
-    c_nv_raw = cand.get("numeric_value")
-    s_printed = _norm_printed(str(s_pv_raw if s_pv_raw not in (None, "") else ("" if s_nv_raw is None else s_nv_raw)))
-    c_printed = _norm_printed(str(c_pv_raw if c_pv_raw not in (None, "") else ("" if c_nv_raw is None else c_nv_raw)))
-    if not s_printed or not c_printed:
-        return None
-
-    s_core = _norm_printed(s_printed.rstrip("%").strip())
-    c_core = _norm_printed(c_printed.rstrip("%").strip())
-    if s_printed == c_printed or s_core == c_core:
-        return "exact_printed"
-
-    s_lead = _leading_number_str(s_core)
-    c_lead = _leading_number_str(c_core)
-    if s_lead and c_lead and s_lead == c_lead:
-        return "exact_printed"
-
-    s_num = _float_or_none(s_nv_raw)
-    if s_num is None:
-        s_num = _float_or_none(s_lead)
-    c_num = _float_or_none(c_nv_raw)
-    if c_num is None:
-        c_num = _float_or_none(c_lead)
-    if s_num is not None and c_num is not None:
-        if abs(s_num - c_num) <= 1e-9 * max(1.0, abs(s_num), abs(c_num)):
-            return "numeric_equivalent"
-    return None
+    return _sig_match_kind(
+        _cell_value_sig(s_attrs.get("printed_value"), s_attrs.get("numeric_value")),
+        _cell_value_sig(cand.get("printed_value"), cand.get("numeric_value")),
+    )
 
 
 def _cell_match_kind(
@@ -1403,6 +1428,550 @@ def _build_fast_disc_graph(
     return g
 
 
+def base_bundle_cache_key(root: Path, base_db_key: str, papers_sha256: str) -> str:
+    """Compute cache key for the persisted _BaseKnowledgeBaseCache and gold bundle metadata."""
+    key_paths = [
+        root / "kb" / "paper_pipeline.py",
+        root / "kb" / "ground.py",
+        root / "kb" / "grounding_rules.py",
+        root / "kb" / "benchmark" / "stages.py",
+        root / "kb" / "benchmark" / "common.py",
+        root / "kb" / "benchmark" / "gold.py",
+        root / "shared" / "omics" / "extract" / "metric-heading-rules.json",
+    ]
+    return sha256_canonical({
+        "base_db_key": base_db_key,
+        "papers_sha256": papers_sha256,
+        "code_sha256": hash_files(key_paths, root),
+        "py": f"{sys.version_info[0]}.{sys.version_info[1]}",
+        "proto": pickle.HIGHEST_PROTOCOL,
+    })[:32]
+
+
+def base_bundle_paths(cache_dir: Path, bundle_key: str, root: Path) -> tuple[Path, Path]:
+    base_cache_dir = cache_dir / "base_cache" / cache_root_tag(root)
+    return base_cache_dir / f"{bundle_key}.meta.pkl", base_cache_dir / f"{bundle_key}.kb.pkl"
+
+
+def _atomic_write_pickle(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            pickle.dump(payload, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def load_base_meta_bundle(meta_path: Path) -> dict[str, Any] | None:
+    if not meta_path.is_file():
+        return None
+    try:
+        with open(meta_path, "rb") as fh:
+            doc = pickle.load(fh)
+        if isinstance(doc, dict) and "gold_bundles" in doc and "sources_by_id" in doc:
+            return doc
+    except (OSError, EOFError, pickle.UnpicklingError):
+        return None
+    return None
+
+
+def build_and_save_base_bundle(
+    *,
+    root: Path,
+    base_db_path: Path,
+    snapshot: StoreSnapshot,
+    all_papers: list[dict[str, Any]],
+    meta_path: Path,
+    kb_path: Path,
+) -> tuple[dict[str, Any], _BaseKnowledgeBaseCache]:
+    objs_by_sha, _ = load_archive_index(root)
+    layer_containers = _load_layer_container_map(root)
+    gold_bundles = {
+        p["source_id"]: _build_paper_gold_bundle(p["source_id"], snapshot)
+        for p in all_papers
+    }
+    meta_bundle: dict[str, Any] = {
+        "sources_by_id": snapshot.sources_by_id,
+        "objs_by_sha": objs_by_sha,
+        "layer_containers": layer_containers,
+        "gold_bundles": gold_bundles,
+    }
+    ro_conn = sqlite3.connect(f"file:{base_db_path}?mode=ro", uri=True)
+    try:
+        base_kb_cache = _BaseKnowledgeBaseCache(ro_conn)
+    finally:
+        ro_conn.close()
+    _atomic_write_pickle(kb_path, base_kb_cache)
+    _atomic_write_pickle(meta_path, meta_bundle)
+    keep_names = {meta_path.name, kb_path.name}
+    for old in meta_path.parent.glob("*.pkl"):
+        if old.name not in keep_names:
+            old.unlink(missing_ok=True)
+    return meta_bundle, base_kb_cache
+
+
+def _finding_sigs(
+    results: list[kb_audit.AuditResult],
+) -> dict[str, tuple[str, dict[tuple[str, tuple[str, ...]], dict[str, Any]]]]:
+    out: dict[str, tuple[str, dict[tuple[str, tuple[str, ...]], dict[str, Any]]]] = {}
+    for res in results:
+        sigs = {
+            (f.rule, tuple(f.record_ids)): {"rule": f.rule, "record_ids": f.record_ids, "action": f.action}
+            for f in res.findings
+        }
+        out[res.audit_id] = (res.status, sigs)
+    return out
+
+
+def _execute_two_pass_batch_audit(
+    *,
+    mem_conn: sqlite3.Connection,
+    root_dir: Path,
+    records: list[dict[str, Any]],
+    paper_source_ids: set[str] | frozenset[str],
+) -> dict[str, Any]:
+    """Batch audit of a run without caches: every audit before the insert and again after it, as kb/promote.py does."""
+    proxy = IsolatedSqliteConnectionProxy(mem_conn)
+    before_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
+    mem_conn.execute("SAVEPOINT bench_audit")
+    try:
+        kb_promote.insert_records_into_db(proxy, root_dir, records, paper_source_ids=paper_source_ids)  # type: ignore[arg-type]
+        after_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
+    finally:
+        mem_conn.execute("ROLLBACK TO SAVEPOINT bench_audit")
+        mem_conn.execute("RELEASE SAVEPOINT bench_audit")
+
+    b_map = _finding_sigs(before_results)
+    a_map = _finding_sigs(after_results)
+    new_findings: dict[str, list[dict[str, Any]]] = {}
+    batch_ids = {r["id"] for r in records}
+    for aid in sorted(a_map):
+        _a_status, a_sigs = a_map[aid]
+        _, b_sigs = b_map.get(aid, ("not checked", {}))
+        added = [v for k, v in sorted(a_sigs.items()) if k not in b_sigs and (set(v["record_ids"]) & batch_ids)]
+        if added:
+            new_findings[aid] = added
+    return {
+        "checked": True,
+        "new_findings": new_findings,
+        "statuses": {aid: a_map[aid][0] for aid in sorted(a_map)},
+    }
+
+
+def _execute_worker_batch_audit(
+    *,
+    mem_conn: sqlite3.Connection,
+    root_dir: Path,
+    records: list[dict[str, Any]],
+    paper_source_ids: set[str] | frozenset[str],
+    removed_ids: set[str],
+    cache_dir: Path | None,
+    store_sha256: str,
+    audit_code_hashes: dict[str, str] | None,
+) -> tuple[dict[str, Any], str]:
+    """Batch audit of the cached fast loop: after-first reduction and on-disk full/before memos.
+
+    It returns the same report as _execute_two_pass_batch_audit with less work, so a run without
+    caches does not use it: there the audit cost is part of what stage 7 measures.
+    """
+    full_path: Path | None = None
+    before_path: Path | None = None
+    if cache_dir is not None and store_sha256 and audit_code_hashes is not None:
+        records_bytes = "".join(kb_promote.js_dumps(r) + "\n" for r in records).encode("utf-8")
+        records_sha256 = sha256_bytes(records_bytes)
+        work_data_sha256 = hash_writable_data_tree(root_dir)
+        before_key = sha256_canonical({
+            "v": 1,
+            "store_sha256": store_sha256,
+            "removed_ids": sorted(removed_ids),
+            "work_data_sha256": work_data_sha256,
+            "audit_closure_sha256": audit_code_hashes["audit_closure_sha256"],
+            "report_shape_sha256": audit_code_hashes["report_shape_sha256"],
+        })[:32]
+        full_key = sha256_canonical({
+            "before_key": before_key,
+            "paper_source_ids": sorted(paper_source_ids),
+            "records_sha256": records_sha256,
+            "insert_src_sha256": audit_code_hashes["insert_src_sha256"],
+        })[:32]
+        audit_cache_dir = cache_dir / "audit"
+        full_path = audit_cache_dir / f"full_{full_key}.json"
+        before_path = audit_cache_dir / f"before_{before_key}.json"
+        if full_path.is_file():
+            touch_cache_entry(full_path)
+            try:
+                cached_report = json.loads(full_path.read_text(encoding="utf-8"))
+                if (
+                    isinstance(cached_report, dict)
+                    and "checked" in cached_report
+                    and "new_findings" in cached_report
+                    and "statuses" in cached_report
+                ):
+                    return cached_report, "full_memo"
+            except (OSError, json.JSONDecodeError):
+                pass
+
+    proxy = IsolatedSqliteConnectionProxy(mem_conn)
+    # The memo keys do not cover files outside the work directory, so these inputs are pinned.
+    audit_kwargs: dict[str, Any] = {
+        "boards_path": root_dir / "_bench_absent" / "boards.json",
+        "discrepancies_path": root_dir / "_bench_absent" / "discrepancies.json",
+        "archive_cache": root_dir / "data" / "archive" / "cache",
+    }
+    mem_conn.execute("SAVEPOINT bench_audit")
+    try:
+        kb_promote.insert_records_into_db(
+            proxy, root_dir, records, paper_source_ids=set(paper_source_ids)  # type: ignore[arg-type]
+        )
+        after_results = kb_audit.run_audits(proxy, root_dir, **audit_kwargs)  # type: ignore[arg-type]
+    finally:
+        mem_conn.execute("ROLLBACK TO SAVEPOINT bench_audit")
+        mem_conn.execute("RELEASE SAVEPOINT bench_audit")
+
+    a_map = _finding_sigs(after_results)
+    batch_ids = {r["id"] for r in records}
+    needed_aids = {
+        aid
+        for aid, (_status, sigs) in a_map.items()
+        if any(set(v["record_ids"]) & batch_ids for v in sigs.values())
+    }
+
+    b_map: dict[str, tuple[str, dict[tuple[str, tuple[str, ...]], dict[str, Any]]]] = {}
+    mode = "reduced"
+    if needed_aids:
+        cached_before: dict[str, Any] = {}
+        if before_path is not None and before_path.is_file():
+            touch_cache_entry(before_path)
+            try:
+                doc = json.loads(before_path.read_text(encoding="utf-8"))
+                if isinstance(doc, dict):
+                    cached_before = doc
+            except (OSError, json.JSONDecodeError):
+                cached_before = {}
+        for aid in needed_aids:
+            entry = cached_before.get(aid)
+            if isinstance(entry, dict) and isinstance(entry.get("status"), str) and isinstance(entry.get("findings"), list):
+                sigs = {
+                    (item["rule"], tuple(item["record_ids"])): {
+                        "rule": item["rule"],
+                        "record_ids": item["record_ids"],
+                        "action": item["action"],
+                    }
+                    for item in entry["findings"]
+                }
+                b_map[aid] = (entry["status"], sigs)
+
+        missing_aids = needed_aids - set(b_map)
+        if missing_aids:
+            # Never call run_audits with an empty set: audit.py treats falsy only as all audits.
+            before_partial = kb_audit.run_audits(proxy, root_dir, only=missing_aids, **audit_kwargs)  # type: ignore[arg-type]
+            partial_map = _finding_sigs(before_partial)
+            b_map.update(partial_map)
+            if before_path is not None:
+                merged_before = dict(cached_before)
+                if before_path.is_file():
+                    try:
+                        disk_doc = json.loads(before_path.read_text(encoding="utf-8"))
+                        if isinstance(disk_doc, dict):
+                            merged_before.update(disk_doc)
+                    except (OSError, json.JSONDecodeError):
+                        pass
+                for aid, (st, sigs) in partial_map.items():
+                    merged_before[aid] = {
+                        "status": st,
+                        "findings": [sigs[k] for k in sorted(sigs)],
+                    }
+                atomic_write_json(before_path, merged_before, indent=None)
+        elif before_path is not None:
+            mode = "before_memo"
+
+    new_findings: dict[str, list[dict[str, Any]]] = {}
+    for aid in sorted(a_map):
+        _a_status, a_sigs = a_map[aid]
+        _, b_sigs = b_map.get(aid, ("not checked", {}))
+        added = [v for k, v in sorted(a_sigs.items()) if k not in b_sigs and (set(v["record_ids"]) & batch_ids)]
+        if added:
+            new_findings[aid] = added
+    report = {
+        "checked": True,
+        "new_findings": new_findings,
+        "statuses": {aid: a_map[aid][0] for aid in sorted(a_map)},
+    }
+    if full_path is not None:
+        atomic_write_json(full_path, report, indent=None)
+    return report, mode
+
+
+def _audit_code_hashes(root: Path) -> dict[str, str]:
+    audit_files = python_import_closure([root / "kb" / "audit.py"], root)
+    report_shape_src = "".join([
+        inspect.getsource(_finding_sigs),
+        inspect.getsource(_execute_worker_batch_audit),
+    ])
+    return {
+        "audit_closure_sha256": hash_files(audit_files, root),
+        "insert_src_sha256": sha256_bytes(inspect.getsource(kb_promote.insert_records_into_db).encode("utf-8")),
+        "report_shape_sha256": sha256_bytes(report_shape_src.encode("utf-8")),
+    }
+
+
+def ingest_code_cache_key(root: Path, *, bench_date: str = BENCHMARK_DATE, use_ts: bool | None = None) -> str:
+    """Compute once-per-run ingest key covering ingest code, TS/JSON trees, vocab, node lock, and tools.
+
+    The TypeScript command line tools under scripts/ import from shared/ and lib/, so all three trees are hashed.
+    """
+    resolved_ts = (kb_ingest.tsx_bin() is not None) if use_ts is None else use_ts
+    # When tsx is present, kb/ingest.py calls ts_extract_source and never kb_extract.
+    exclude = {root / "kb" / "extract.py"} if resolved_ts else None
+    py_files = python_import_closure(
+        [root / "kb" / "ingest.py", root / "kb" / "identity.py"],
+        root,
+        exclude=exclude,
+    )
+    key_files: list[Path] = list(py_files)
+    if not resolved_ts:
+        key_files.append(root / "shared" / "omics" / "extract" / "metric-heading-rules.json")
+    for base in (root / "scripts", root / "shared", root / "lib"):
+        if base.is_dir():
+            for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
+                dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+                for fname in sorted(filenames):
+                    if fname.endswith((".ts", ".mts", ".mjs", ".json")):
+                        key_files.append(Path(dirpath) / fname)
+    for base in (root / "data" / "vocab", root / "data" / "ontology"):
+        if base.is_dir():
+            for dirpath, dirnames, filenames in os.walk(base, followlinks=True):
+                dirnames.sort()
+                for fname in sorted(filenames):
+                    key_files.append(Path(dirpath) / fname)
+    for rel in ("package.json", "package-lock.json", "tsconfig.json", "node_modules/.package-lock.json"):
+        p = root / rel
+        if p.is_file():
+            key_files.append(p)
+    return sha256_canonical({
+        "v": 1,
+        "use_ts": resolved_ts,
+        "bench_date": bench_date,
+        "tool_versions": kb_ingest.tool_versions(resolved_ts, True),
+        "files_sha256": hash_files(key_files, root),
+    })[:32]
+
+
+def _ingest_paper_cache_key(
+    *,
+    ingest_code_key: str,
+    source_id: str,
+    archive_key: str,
+    rel_target: str,
+    obj_meta: dict[str, Any],
+    raw_sha256: str,
+) -> str:
+    return sha256_canonical({
+        "v": 1,
+        "ingest_code_key": ingest_code_key,
+        "source_id": source_id,
+        "archive_key": archive_key,
+        "rel_target": rel_target,
+        "obj_meta": obj_meta,
+        "raw_sha256": raw_sha256,
+    })[:32]
+
+
+def _is_allowed_ingest_rel(rel_p: str) -> bool:
+    if not rel_p or rel_p.startswith("/") or "\\" in rel_p:
+        return False
+    parts = rel_p.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return False
+    if rel_p in ("out/ingest.json", "out/candidates.jsonl"):
+        return True
+    return any(rel_p.startswith(f"{sub}/") for sub in WRITABLE_DATA_SUBDIRS)
+
+
+def _restore_ingest_cache(
+    entry_dir: Path,
+    *,
+    out_dir: Path,
+    work_dir: Path,
+    expected_key: str,
+) -> bool:
+    """Restore verified ingest outputs from cache entry; return False on any missing/corrupt data."""
+    manifest_path = entry_dir / "manifest.json"
+    if not manifest_path.is_file():
+        return False
+    touch_cache_entry(entry_dir)
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(manifest, dict) or manifest.get("ingest_key") != expected_key:
+        return False
+    files = manifest.get("files")
+    if not isinstance(files, dict):
+        return False
+    if "out/ingest.json" not in files or "out/candidates.jsonl" not in files:
+        return False
+
+    loaded: dict[str, bytes] = {}
+    for rel_p, exp_sha in files.items():
+        if not isinstance(rel_p, str) or not isinstance(exp_sha, str) or not _is_allowed_ingest_rel(rel_p):
+            return False
+        src = entry_dir / rel_p
+        if not src.is_file() or src.is_symlink():
+            return False
+        try:
+            raw = src.read_bytes()
+        except OSError:
+            return False
+        if sha256_bytes(raw) != exp_sha:
+            return False
+        loaded[rel_p] = raw
+
+    try:
+        ingest_doc = json.loads(loaded["out/ingest.json"].decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    if not isinstance(ingest_doc, dict) or ingest_doc.get("candidates_sha256") != files["out/candidates.jsonl"]:
+        return False
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for rel_p, raw in loaded.items():
+        if rel_p.startswith("out/"):
+            dst = out_dir / rel_p[len("out/"):]
+        else:
+            dst = work_dir / rel_p
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(raw)
+    return True
+
+
+def _mentions_timeout(row: Any) -> bool:
+    if not isinstance(row, dict):
+        return False
+    for val in row.values():
+        if isinstance(val, str):
+            low = val.lower()
+            if "etimedout" in low or "timed out" in low:
+                return True
+    return False
+
+
+def _ingest_run_saw_timeout(ingest_doc: dict[str, Any], work_dir: Path) -> bool:
+    """True when any step of this ingest run timed out.
+
+    ingest.json lists a failed member as a refusal only when the object produced no layer
+    and no other refusal, so the per-member rows in unsupported.jsonl are read as well.
+    The work directory starts empty, so every row there comes from this run.
+    """
+    if any(_mentions_timeout(ref) for ref in ingest_doc.get("refusals") or []):
+        return True
+    unsupported = work_dir / "data" / "omics" / "layers" / "unsupported.jsonl"
+    try:
+        lines = unsupported.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            low = line.lower()
+            if "etimedout" in low or "timed out" in low:
+                return True
+            continue
+        if _mentions_timeout(row):
+            return True
+    return False
+
+
+def _discard_ingest_cache_entry(entry_dir: Path) -> None:
+    """Remove an entry that failed verification so the next save can replace it."""
+    if not entry_dir.exists():
+        return
+    doomed = entry_dir.parent / f".bad.{entry_dir.name}.{os.getpid()}"
+    shutil.rmtree(doomed, ignore_errors=True)
+    try:
+        entry_dir.rename(doomed)
+    except OSError:
+        return
+    shutil.rmtree(doomed, ignore_errors=True)
+
+
+def _save_ingest_cache(
+    entry_dir: Path,
+    *,
+    out_dir: Path,
+    work_dir: Path,
+    ingest_key: str,
+) -> None:
+    """Atomically write ingest outputs and writable work_dir/data subtree into cache with SHA-256 manifest."""
+    ingest_path = out_dir / "ingest.json"
+    cand_path = out_dir / "candidates.jsonl"
+    if not ingest_path.is_file() or not cand_path.is_file():
+        return
+    try:
+        ingest_bytes = ingest_path.read_bytes()
+        cand_bytes = cand_path.read_bytes()
+        ingest_doc = json.loads(ingest_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return
+    cand_sha = sha256_bytes(cand_bytes)
+    if not isinstance(ingest_doc, dict) or ingest_doc.get("candidates_sha256") != cand_sha:
+        return
+    if _ingest_run_saw_timeout(ingest_doc, work_dir):
+        return
+
+    entry_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging_dir = entry_dir.parent / f".tmp.{ingest_key}.{os.getpid()}"
+    shutil.rmtree(staging_dir, ignore_errors=True)
+    try:
+        (staging_dir / "out").mkdir(parents=True, exist_ok=True)
+        (staging_dir / "out" / "ingest.json").write_bytes(ingest_bytes)
+        (staging_dir / "out" / "candidates.jsonl").write_bytes(cand_bytes)
+        files: dict[str, str] = {
+            "out/ingest.json": sha256_bytes(ingest_bytes),
+            "out/candidates.jsonl": cand_sha,
+        }
+        for sub in WRITABLE_DATA_SUBDIRS:
+            base = work_dir / sub
+            if not base.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames.sort()
+                for fname in sorted(filenames):
+                    src = Path(dirpath) / fname
+                    if not src.is_file() or src.is_symlink():
+                        continue
+                    rel_p = src.relative_to(work_dir).as_posix()
+                    raw = src.read_bytes()
+                    dst = staging_dir / rel_p
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes(raw)
+                    files[rel_p] = sha256_bytes(raw)
+        atomic_write_json(
+            staging_dir / "manifest.json",
+            {
+                "schema_version": 1,
+                "ingest_key": ingest_key,
+                "candidates_sha256": cand_sha,
+                "files": files,
+            },
+            indent=None,
+        )
+        try:
+            staging_dir.rename(entry_dir)
+        except OSError:
+            if not entry_dir.is_dir():
+                raise
+    finally:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+
 class _WorkerContext:
     """Per-process reusable in-memory SQLite database and parsed base caches."""
 
@@ -1414,14 +1983,41 @@ class _WorkerContext:
         sources_by_id: dict[str, dict[str, Any]],
         objs_by_sha: dict[str, dict[str, Any]],
         load_disc_cache: bool = False,
+        base_kb_cache: _BaseKnowledgeBaseCache | None = None,
+        base_kb_cache_path: Path | None = None,
+        layer_containers: dict[str, str] | None = None,
+        cache_dir: Path | None = None,
+        store_sha256: str = "",
+        audit_code_hashes: dict[str, str] | None = None,
+        ingest_code_key: str = "",
     ) -> None:
         self.root = root
         self.mem_conn = clone_sqlite_to_memory(base_db_path)
-        self.base_kb_cache = _BaseKnowledgeBaseCache(self.mem_conn)
+        if base_kb_cache is not None:
+            self.base_kb_cache = base_kb_cache
+        elif base_kb_cache_path is not None and base_kb_cache_path.is_file():
+            with open(base_kb_cache_path, "rb") as fh:
+                self.base_kb_cache = pickle.load(fh)
+        else:
+            self.base_kb_cache = _BaseKnowledgeBaseCache(self.mem_conn)
         self.base_disc_cache: _BaseDiscCache | None = _BaseDiscCache(self.mem_conn) if load_disc_cache else None
         self.sources_by_id = sources_by_id
         self.objs_by_sha = objs_by_sha
-        self.layer_containers = _load_layer_container_map(root)
+        self.layer_containers = layer_containers if layer_containers is not None else _load_layer_container_map(root)
+        self.cache_dir = cache_dir
+        self.store_sha256 = store_sha256
+        if audit_code_hashes is not None:
+            self.audit_code_hashes: dict[str, str] | None = audit_code_hashes
+        elif cache_dir is not None and store_sha256:
+            self.audit_code_hashes = _audit_code_hashes(root)
+        else:
+            self.audit_code_hashes = None
+        if ingest_code_key:
+            self.ingest_code_key = ingest_code_key
+        elif cache_dir is not None:
+            self.ingest_code_key = ingest_code_cache_key(root)
+        else:
+            self.ingest_code_key = ""
 
     def ensure_disc_cache(self) -> _BaseDiscCache:
         if self.base_disc_cache is None:
@@ -1441,6 +2037,12 @@ def _init_pool_worker(
     sources_by_id: dict[str, dict[str, Any]],
     objs_by_sha: dict[str, dict[str, Any]],
     load_disc_cache: bool,
+    base_kb_cache_path: Path | None = None,
+    layer_containers: dict[str, str] | None = None,
+    cache_dir: Path | None = None,
+    store_sha256: str = "",
+    audit_code_hashes: dict[str, str] | None = None,
+    ingest_code_key: str = "",
 ) -> None:
     global _POOL_WORKER_CTX
     _POOL_WORKER_CTX = _WorkerContext(
@@ -1449,6 +2051,12 @@ def _init_pool_worker(
         sources_by_id=sources_by_id,
         objs_by_sha=objs_by_sha,
         load_disc_cache=load_disc_cache,
+        base_kb_cache_path=base_kb_cache_path,
+        layer_containers=layer_containers,
+        cache_dir=cache_dir,
+        store_sha256=store_sha256,
+        audit_code_hashes=audit_code_hashes,
+        ingest_code_key=ingest_code_key,
     )
 
 
@@ -1457,6 +2065,7 @@ def _patch_worker_db(
     worker_ctx: _WorkerContext,
     db_sentinel: Path,
     removed_ids: set[str],
+    audit_modes: list[str] | None = None,
 ):
     """Route pipeline DB reads and batch audit through worker_ctx.mem_conn inside a SAVEPOINT."""
     orig_records_cls = kb_promote.kb_queries.Records
@@ -1509,38 +2118,23 @@ def _patch_worker_db(
     ) -> dict[str, Any]:
         if not _matches_sentinel(db_path):
             return orig_batch_audit(db_path, root_dir, records, paper_source_ids=paper_source_ids)
-        proxy = IsolatedSqliteConnectionProxy(mem_conn)
-        before_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
-        mem_conn.execute("SAVEPOINT bench_audit")
-        try:
-            kb_promote.insert_records_into_db(proxy, root_dir, records, paper_source_ids=paper_source_ids)  # type: ignore[arg-type]
-            after_results = kb_audit.run_audits(proxy, root_dir)  # type: ignore[arg-type]
-        finally:
-            mem_conn.execute("ROLLBACK TO SAVEPOINT bench_audit")
-            mem_conn.execute("RELEASE SAVEPOINT bench_audit")
-
-        def finding_sigs(results: list[kb_audit.AuditResult]) -> dict[str, tuple[str, dict[tuple[str, tuple[str, ...]], dict[str, Any]]]]:
-            out = {}
-            for res in results:
-                sigs = {(f.rule, tuple(f.record_ids)): {"rule": f.rule, "record_ids": f.record_ids, "action": f.action} for f in res.findings}
-                out[res.audit_id] = (res.status, sigs)
-            return out
-
-        b_map = finding_sigs(before_results)
-        a_map = finding_sigs(after_results)
-        new_findings: dict[str, list[dict[str, Any]]] = {}
-        batch_ids = {r["id"] for r in records}
-        for aid in sorted(a_map):
-            _a_status, a_sigs = a_map[aid]
-            _, b_sigs = b_map.get(aid, ("not checked", {}))
-            added = [v for k, v in sorted(a_sigs.items()) if k not in b_sigs and (set(v["record_ids"]) & batch_ids)]
-            if added:
-                new_findings[aid] = added
-        return {
-            "checked": True,
-            "new_findings": new_findings,
-            "statuses": {aid: a_map[aid][0] for aid in sorted(a_map)},
-        }
+        if worker_ctx.cache_dir is None:
+            return _execute_two_pass_batch_audit(
+                mem_conn=mem_conn, root_dir=root_dir, records=records, paper_source_ids=paper_source_ids
+            )
+        report, mode = _execute_worker_batch_audit(
+            mem_conn=mem_conn,
+            root_dir=root_dir,
+            records=records,
+            paper_source_ids=paper_source_ids,
+            removed_ids=removed_ids,
+            cache_dir=worker_ctx.cache_dir,
+            store_sha256=worker_ctx.store_sha256,
+            audit_code_hashes=worker_ctx.audit_code_hashes,
+        )
+        if audit_modes is not None:
+            audit_modes.append(mode)
+        return report
 
     kb_promote.kb_queries.Records = _WorkerRecords  # type: ignore[misc]
     kb_pp._open_kb_connection = _worker_open_kb
@@ -1587,6 +2181,7 @@ def _run_paper_pipeline_isolated(
     mem_conn = worker_ctx.mem_conn if worker_ctx is not None else None
     if mem_conn is not None:
         mem_conn.execute("SAVEPOINT bench_paper")
+    rollback_s = 0.0
     try:
         t_prep0 = time.perf_counter()
         rel_target, db_path, removed_ids = prepare_paper_workspace(
@@ -1604,16 +2199,51 @@ def _run_paper_pipeline_isolated(
         )
         t_prep = time.perf_counter() - t_prep0
 
+        ingest_key = ""
+        ingest_entry_dir: Path | None = None
+        ingest_cached: bool | None = None
+        ingest_hit = False
+        if (
+            worker_ctx is not None
+            and worker_ctx.cache_dir is not None
+            and worker_ctx.ingest_code_key
+            and not os.environ.get("ARCHIVE_CACHE")
+        ):
+            ingest_key = _ingest_paper_cache_key(
+                ingest_code_key=worker_ctx.ingest_code_key,
+                source_id=source_id,
+                archive_key=archive_key,
+                rel_target=rel_target,
+                obj_meta=obj_meta,
+                raw_sha256=sha256_bytes(raw_bytes),
+            )
+            ingest_entry_dir = worker_ctx.cache_dir / "ingest" / ingest_key
+            ingest_hit = _restore_ingest_cache(
+                ingest_entry_dir,
+                out_dir=out_dir,
+                work_dir=work_dir,
+                expected_key=ingest_key,
+            )
+            ingest_cached = ingest_hit
+            if not ingest_hit:
+                _discard_ingest_cache_entry(ingest_entry_dir)
+
         peak_bytes = 0
         if measure_memory:
             tracemalloc.start()
         t0 = time.perf_counter()
-        patch_ctx = _patch_worker_db(worker_ctx, db_path, removed_ids) if worker_ctx is not None else nullcontext()
+        audit_modes: list[str] = []
+        patch_ctx = (
+            _patch_worker_db(worker_ctx, db_path, removed_ids, audit_modes=audit_modes)
+            if worker_ctx is not None
+            else nullcontext()
+        )
         try:
             with patch_ctx:
                 with _time_pipeline_substeps() as sub_t:
                     receipt = kb_pp.run_paper_pipeline(
-                        target=rel_target,
+                        target=None if ingest_hit else rel_target,
+                        ingest_dir=out_dir if ingest_hit else None,
                         out_dir=out_dir,
                         root=work_dir,
                         db_path=db_path,
@@ -1625,12 +2255,23 @@ def _run_paper_pipeline_isolated(
             if measure_memory:
                 _, peak_bytes = tracemalloc.get_traced_memory()
                 tracemalloc.stop()
+
+        if ingest_entry_dir is not None and not ingest_hit:
+            _save_ingest_cache(
+                ingest_entry_dir,
+                out_dir=out_dir,
+                work_dir=work_dir,
+                ingest_key=ingest_key,
+            )
     finally:
         if mem_conn is not None:
+            t_rb0 = time.perf_counter()
             mem_conn.execute("ROLLBACK TO SAVEPOINT bench_paper")
             mem_conn.execute("RELEASE SAVEPOINT bench_paper")
+            rollback_s = time.perf_counter() - t_rb0
 
     ingest_json = json.loads((out_dir / "ingest.json").read_text(encoding="utf-8"))
+    ingest_timeout = _ingest_run_saw_timeout(ingest_json, work_dir)
     candidates = [
         json.loads(l) for l in (out_dir / "candidates.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
@@ -1675,7 +2316,14 @@ def _run_paper_pipeline_isolated(
         "kb_index": round(sub_t["kb_index"], 4),
         "ground": round(sub_t["ground"], 4),
         "qc": round(sub_t["qc"], 4),
+        "rollback": round(rollback_s, 4),
     }
+
+    audit_cached: bool | None = None
+    audit_mode: str | None = None
+    if audit_modes:
+        audit_cached = all(m == "full_memo" for m in audit_modes)
+        audit_mode = audit_modes[-1]
 
     return {
         "receipt": receipt,
@@ -1693,6 +2341,10 @@ def _run_paper_pipeline_isolated(
         "total_with_prep_s": round(elapsed_s + t_prep, 4),
         "breakdown_s": breakdown_s,
         "peak_py_mb": round(peak_bytes / (1024.0 * 1024.0), 3),
+        "ingest_cached": ingest_cached,
+        "ingest_timeout": ingest_timeout,
+        "audit_cached": audit_cached,
+        "audit_mode": audit_mode,
         "hashes": {
             "ingest_output_sha256": receipt["ingest"].get("output_sha256", ""),
             "candidates_sha256": ingest_json.get("candidates_sha256", ""),
@@ -1772,20 +2424,30 @@ def _evaluate_single_paper(
         gold_bundle = _build_paper_gold_bundle(sid, snapshot)
     study_sources_override = set(gold_bundle["study_sources"])
 
+    def _run_once(run_dir: Path, *, measure_mem: bool) -> dict[str, Any]:
+        return _run_paper_pipeline_isolated(
+            root=root,
+            base_db_path=base_db_path,
+            snapshot=snapshot,
+            source_id=sid,
+            archive_key=key,
+            raw_bytes=raw_bytes,
+            obj_meta=obj_meta,
+            run_dir=run_dir,
+            study_sources_override=study_sources_override,
+            worker_ctx=worker_ctx,
+            measure_memory=measure_mem,
+        )
+
     run_dir_1 = scratch_dir / "papers" / sid / "run1"
-    res1 = _run_paper_pipeline_isolated(
-        root=root,
-        base_db_path=base_db_path,
-        snapshot=snapshot,
-        source_id=sid,
-        archive_key=key,
-        raw_bytes=raw_bytes,
-        obj_meta=obj_meta,
-        run_dir=run_dir_1,
-        study_sources_override=study_sources_override,
-        worker_ctx=worker_ctx,
-        measure_memory=measure_memory,
-    )
+    res1 = _run_once(run_dir_1, measure_mem=measure_memory)
+    # Only the cached fast loop retries a timed-out ingest, once, so that a slow machine does
+    # not leave a paper uncached. The normal path keeps the first attempt, which stages 6 and 7 measure.
+    ingest_timeout_retried = False
+    if worker_ctx is not None and worker_ctx.cache_dir is not None and res1["ingest_timeout"]:
+        shutil.rmtree(run_dir_1, ignore_errors=True)
+        res1 = _run_once(run_dir_1, measure_mem=measure_memory)
+        ingest_timeout_retried = True
 
     repeat_checked = 0
     repeat_equal = 0
@@ -1798,19 +2460,7 @@ def _evaluate_single_paper(
     repeat_elapsed_s = 0.0
     if repeats >= 2:
         run_dir_2 = scratch_dir / "papers" / sid / "run2"
-        res2 = _run_paper_pipeline_isolated(
-            root=root,
-            base_db_path=base_db_path,
-            snapshot=snapshot,
-            source_id=sid,
-            archive_key=key,
-            raw_bytes=raw_bytes,
-            obj_meta=obj_meta,
-            run_dir=run_dir_2,
-            study_sources_override=study_sources_override,
-            worker_ctx=worker_ctx,
-            measure_memory=False,
-        )
+        res2 = _run_once(run_dir_2, measure_mem=False)
         repeat_elapsed_s = res2["total_with_prep_s"]
         repeat_checked = 1
         h1, h2 = res1["hashes"], res2["hashes"]
@@ -1871,6 +2521,13 @@ def _evaluate_single_paper(
         "candidates": res1["receipt"]["ingest"]["candidate_cells"],
         "kept_cells": kept_cells,
     }
+    if res1.get("ingest_cached") is not None:
+        cost_row["ingest_cached"] = res1["ingest_cached"]
+    if ingest_timeout_retried:
+        cost_row["ingest_timeout_retried"] = True
+    if res1.get("audit_cached") is not None:
+        cost_row["audit_cached"] = res1["audit_cached"]
+        cost_row["audit_mode"] = res1["audit_mode"]
 
     tables_n = int(res1["receipt"]["ingest"]["tables"])
     cands_n = int(res1["receipt"]["ingest"]["candidate_cells"])
@@ -1896,6 +2553,7 @@ def _evaluate_single_paper(
     is_open_access = _is_open_access_source(obj_meta, src_rec)
 
     cands = res1["candidates"]
+    t_score0 = time.perf_counter()
     pairing = _pair_paper_cells(gold_results, cands, container_map)
     matches_for_paper = pairing["matches"]
     used_cand_indices = pairing["used_cand_indices"]
@@ -2108,6 +2766,7 @@ def _evaluate_single_paper(
 
     promoted_results_count = len(promoted_pool_rows)
     promoted_unmatched_count = max(0, promoted_results_count - matched_and_promoted)
+    cost_row["breakdown_s"]["scoring"] = round(time.perf_counter() - t_score0, 4)
 
     return {
         "source_id": sid,
@@ -2153,8 +2812,8 @@ def _evaluate_single_paper(
     }
 
 
-def _evaluate_paper_task(task: tuple[dict[str, Any], dict[str, Any], Path, Path, Path, int, str]) -> dict[str, Any]:
-    paper, gold_bundle, root, base_db_path, scratch_dir, repeats, input_hash = task
+def _evaluate_paper_task(task: tuple[dict[str, Any], dict[str, Any], Path, Path, Path, int, str, bool]) -> dict[str, Any]:
+    paper, gold_bundle, root, base_db_path, scratch_dir, repeats, input_hash, measure_memory = task
     assert _POOL_WORKER_CTX is not None
     return _evaluate_single_paper(
         paper=paper,
@@ -2165,6 +2824,7 @@ def _evaluate_paper_task(task: tuple[dict[str, Any], dict[str, Any], Path, Path,
         scratch_dir=scratch_dir,
         repeats=repeats,
         input_hash=input_hash,
+        measure_memory=measure_memory,
         worker_ctx=_POOL_WORKER_CTX,
         gold_bundle=gold_bundle,
     )
@@ -2174,7 +2834,7 @@ def run_papers_stages_1_2_3_6_7(
     *,
     root: Path,
     base_db_path: Path,
-    snapshot: StoreSnapshot,
+    snapshot: StoreSnapshot | None,
     papers: list[dict[str, Any]],
     scratch_dir: Path,
     repeats: int = 2,
@@ -2182,14 +2842,31 @@ def run_papers_stages_1_2_3_6_7(
     resume: bool = False,
     input_hash_base: dict[str, Any] | None = None,
     workers: int = 1,
+    measure_memory: bool = True,
+    cache_dir: Path | None = None,
+    base_bundle: dict[str, Any] | None = None,
+    base_kb_cache: _BaseKnowledgeBaseCache | None = None,
+    base_kb_cache_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run Stages 1, 2, 3, 6, and 7 on the selected papers."""
+    if cache_dir is not None and repeats >= 2:
+        raise ValueError("a cache directory cannot be combined with repeat runs: the repeat would be a cache restore")
     t_stage_start = time.perf_counter()
-    objs_by_sha, _ = load_archive_index(root)
+    if base_bundle is not None:
+        objs_by_sha = base_bundle["objs_by_sha"]
+        sources_by_id = base_bundle["sources_by_id"]
+        layer_containers = base_bundle.get("layer_containers")
+        gold_bundles_map = base_bundle.get("gold_bundles") or {}
+    else:
+        assert snapshot is not None
+        objs_by_sha, _ = load_archive_index(root)
+        sources_by_id = snapshot.sources_by_id
+        layer_containers = None
+        gold_bundles_map = {}
 
     results_by_sid: dict[str, dict[str, Any]] = {}
     ckpt_paths: dict[str, Path] = {}
-    todo_tasks: list[tuple[dict[str, Any], dict[str, Any], Path, Path, Path, int, str]] = []
+    todo_tasks: list[tuple[dict[str, Any], dict[str, Any], Path, Path, Path, int, str, bool]] = []
     todo_has_bytes = False
     for paper in papers:
         sid = paper["source_id"]
@@ -2199,6 +2876,7 @@ def run_papers_stages_1_2_3_6_7(
             "paper": paper,
             "repeats": repeats,
             "cache_present": cache_present,
+            "measure_memory": measure_memory,
             **(input_hash_base or {}),
         })
         ckpt_path = (checkpoint_dir / "papers" / f"{sid}.json") if checkpoint_dir is not None else None
@@ -2214,16 +2892,37 @@ def run_papers_stages_1_2_3_6_7(
                 pass
         if cache_present:
             todo_has_bytes = True
-        gold_bundle = _build_paper_gold_bundle(sid, snapshot)
-        todo_tasks.append((paper, gold_bundle, root, base_db_path, scratch_dir, repeats, paper_input_hash))
+        if sid in gold_bundles_map:
+            gold_bundle = gold_bundles_map[sid]
+        else:
+            assert snapshot is not None
+            gold_bundle = _build_paper_gold_bundle(sid, snapshot)
+        todo_tasks.append((paper, gold_bundle, root, base_db_path, scratch_dir, repeats, paper_input_hash, measure_memory))
 
     if todo_tasks:
+        effective_store_sha = (input_hash_base or {}).get("store_sha256") or ""
+        if cache_dir is not None and not effective_store_sha:
+            effective_store_sha = compute_input_hashes(root, cache_dir=cache_dir)["store_sha256"]
+        audit_hashes = _audit_code_hashes(root) if (cache_dir is not None and effective_store_sha) else None
+        ingest_key_code = ingest_code_cache_key(root) if (cache_dir is not None and not os.environ.get("ARCHIVE_CACHE")) else ""
         if workers > 1 and len(todo_tasks) > 1 and todo_has_bytes:
             max_workers = min(workers, len(todo_tasks))
             with concurrent.futures.ProcessPoolExecutor(
                 max_workers=max_workers,
                 initializer=_init_pool_worker,
-                initargs=(root, base_db_path, snapshot.sources_by_id, objs_by_sha, False),
+                initargs=(
+                    root,
+                    base_db_path,
+                    sources_by_id,
+                    objs_by_sha,
+                    False,
+                    base_kb_cache_path,
+                    layer_containers,
+                    cache_dir,
+                    effective_store_sha,
+                    audit_hashes,
+                    ingest_key_code,
+                ),
             ) as executor:
                 futs = {executor.submit(_evaluate_paper_task, task): task[0]["source_id"] for task in todo_tasks}
                 for fut in concurrent.futures.as_completed(futs):
@@ -2237,15 +2936,22 @@ def run_papers_stages_1_2_3_6_7(
                 _WorkerContext(
                     root=root,
                     base_db_path=base_db_path,
-                    sources_by_id=snapshot.sources_by_id,
+                    sources_by_id=sources_by_id,
                     objs_by_sha=objs_by_sha,
                     load_disc_cache=False,
+                    base_kb_cache=base_kb_cache,
+                    base_kb_cache_path=base_kb_cache_path,
+                    layer_containers=layer_containers,
+                    cache_dir=cache_dir,
+                    store_sha256=effective_store_sha,
+                    audit_code_hashes=audit_hashes,
+                    ingest_code_key=ingest_key_code,
                 )
                 if todo_has_bytes
                 else None
             )
             try:
-                for paper, gold_bundle, t_root, t_db, t_scratch, t_repeats, p_hash in todo_tasks:
+                for paper, gold_bundle, t_root, t_db, t_scratch, t_repeats, p_hash, t_measure in todo_tasks:
                     res = _evaluate_single_paper(
                         paper=paper,
                         root=t_root,
@@ -2255,6 +2961,7 @@ def run_papers_stages_1_2_3_6_7(
                         scratch_dir=t_scratch,
                         repeats=t_repeats,
                         input_hash=p_hash,
+                        measure_memory=t_measure,
                         worker_ctx=wctx,
                         gold_bundle=gold_bundle,
                     )
@@ -2824,7 +3531,7 @@ def run_papers_stages_1_2_3_6_7(
     }
 
     elapsed_list = [r["elapsed_s"] for r in cost_rows]
-    breakdown_keys = ("workspace_prep", "ingest", "promote", "kb_index", "ground", "qc")
+    breakdown_keys = ("workspace_prep", "ingest", "promote", "kb_index", "ground", "qc", "rollback", "scoring")
     breakdown_totals = {
         k: round(sum((r.get("breakdown_s") or {}).get(k, 0.0) for r in cost_rows), 3)
         for k in breakdown_keys

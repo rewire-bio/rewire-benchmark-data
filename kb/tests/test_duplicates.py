@@ -191,6 +191,19 @@ class DuplicatesOnTheStore(unittest.TestCase):
         self.assertIn("already in the store", entry[0]["error"])
         self.assertIn("non-empty string", entry[1]["error"])
 
+    def test_names_matches_search_index_without_building_it(self) -> None:
+        fresh = Records(DB, discrepancies="none")
+        direct_labels = fresh.public_labels()
+        self.assertFalse(hasattr(fresh, "_index"))
+        direct_names = Duplicates(fresh).names
+        self.assertFalse(hasattr(fresh, "_index"))
+
+        indexed = Records(DB, discrepancies="none")
+        index_labels = indexed.index.labels
+        index_names = Duplicates(indexed).names
+        self.assertEqual(direct_labels, index_labels)
+        self.assertEqual(direct_names, index_names)
+
 
 class NameOverlap(unittest.TestCase):
     def test_rules(self) -> None:

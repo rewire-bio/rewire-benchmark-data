@@ -32,19 +32,44 @@ from common import (  # noqa: E402
     build_base_sqlite,
     canonical_json_dumps,
     compute_input_hashes,
+    ensure_cached_base_sqlite,
     fetch_public_release_object,
     load_selected_papers,
+    prune_cache_dir,
+    read_archive_bytes,
+    register_cache_run,
     sha256_canonical,
+    touch_cache_entry,
 )
 from gold import build_stage5_known_findings  # noqa: E402
 from stages import (  # noqa: E402
     BENCHMARK_DATE,
+    base_bundle_cache_key,
+    base_bundle_paths,
+    build_and_save_base_bundle,
+    load_base_meta_bundle,
     run_papers_stages_1_2_3_6_7,
     run_stage4_grounding,
     run_stage5_quality_checks,
 )
+import ingest as kb_ingest  # noqa: E402
 
 ALL_STAGES = ("1", "2", "3", "4", "5", "6", "7")
+FAST_STAGES = ("1", "2", "3", "7")
+
+
+def default_cache_dir() -> Path:
+    env_cache = os.environ.get("INTAKE_BENCH_CACHE", "").strip()
+    return Path(env_cache) if env_cache else (Path.home() / ".cache" / "rewire-intake-bench")
+
+
+def _check_fast_tools() -> None:
+    if os.environ.get("ARCHIVE_CACHE"):
+        raise RuntimeError("ARCHIVE_CACHE must not be set in --fast mode; archive cache is pinned to <root>/data/archive/cache")
+    if kb_ingest.tsx_bin() is None:
+        raise RuntimeError("node_modules/.bin/tsx is required in --fast mode; run npm ci first")
+    if shutil.which("pdftotext") is None:
+        raise RuntimeError("pdftotext is required in --fast mode; install poppler")
 
 
 def _parse_stages(raw: list[str] | None) -> list[str]:
@@ -131,6 +156,16 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
         f"- **Selected papers:** {scorecard['paper_counts']['total']} ({scorecard['paper_counts']['dev']} dev, {scorecard['paper_counts']['test']} test)",
         f"- **Scorecard hash:** `{scorecard['scorecard_sha256']}`",
     ]
+    mode = scorecard.get("run_mode") or {}
+    mode_notes = []
+    if mode.get("fast"):
+        mode_notes.append("fast (one run per paper, memory not measured)")
+    if mode.get("paper_filter"):
+        mode_notes.append(f"limited to {len(mode['paper_filter'])} paper(s) with --paper")
+    if mode.get("cache"):
+        mode_notes.append("disk caches used")
+    if mode_notes:
+        lines.append(f"- **Run mode:** {'; '.join(mode_notes)}. Not a baseline run.")
     if ih:
         lines.append(f"- **Store SHA-256:** `{ih.get('store_sha256', '')}` | **Code SHA-256:** `{ih.get('code_sha256', '')}`")
     if failed:
@@ -522,7 +557,11 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             lines.extend([
                 f"- Papers timed: {s7['papers_timed']}",
                 f"- Sum of paper run1 wall seconds: {s7['total_wall_seconds']:.2f}s (mean {s7['mean_wall_seconds']:.2f}s, max {s7['max_wall_seconds']:.2f}s)",
-                f"- Max Python traced allocation: {s7['max_python_alloc_mb']:.2f} MiB, process peak RSS: {s7['process_peak_rss_mb']:.2f} MiB",
+                (
+                    f"- Max Python traced allocation: not measured in fast mode, process peak RSS: {s7['process_peak_rss_mb']:.2f} MiB"
+                    if mode.get("fast")
+                    else f"- Max Python traced allocation: {s7['max_python_alloc_mb']:.2f} MiB, process peak RSS: {s7['process_peak_rss_mb']:.2f} MiB"
+                ),
             ])
             if s7.get("breakdown_seconds"):
                 lines.append(f"- Papers substep totals (seconds): {s7['breakdown_seconds']}")
@@ -623,15 +662,74 @@ def run_benchmark(
     fetch_release: bool = False,
     resume: bool = False,
     workers: int = 0,
+    fast: bool = False,
+    paper_ids: list[str] | None = None,
+    cache_dir: Path | None = None,
+    include_held_back: bool = False,
 ) -> dict[str, Any]:
     t_run_start = time.perf_counter()
-    active_stages = stages if stages is not None else list(ALL_STAGES)
+    if cache_dir is not None and not fast:
+        raise ValueError(
+            "--cache-dir requires --fast: a run without --fast never reads or writes a cache, "
+            "so that its repeat run and its timings measure the pipeline"
+        )
+    if fast:
+        if split != "dev" and not include_held_back:
+            raise ValueError(
+                f"--fast scores the development papers only (got --set {split}); "
+                "pass --include-held-back to run it over the held-back half"
+            )
+        _check_fast_tools()
+        if stages is None:
+            active_stages = list(FAST_STAGES)
+        else:
+            bad_fast = [s for s in stages if s not in FAST_STAGES]
+            if bad_fast:
+                raise ValueError(f"--fast supports only stages 1, 2, 3, and 7 (got {', '.join(bad_fast)})")
+            active_stages = list(stages)
+    else:
+        active_stages = stages if stages is not None else list(ALL_STAGES)
+
     effective_workers = min(4, os.cpu_count() or 1) if workers <= 0 else workers
-    papers = load_selected_papers(papers_path, split=split)
-    snapshot = StoreSnapshot.load(root)
-    input_hashes = compute_input_hashes(root)
-    papers_sha256 = sha256_canonical(papers)
-    repeats = 2 if "6" in active_stages else 1
+    all_papers = load_selected_papers(papers_path, split=split)
+    papers_sha256 = sha256_canonical(all_papers)
+    normalized_paper_ids = list(dict.fromkeys(paper_ids)) if paper_ids else []
+    if normalized_paper_ids:
+        known_sids = {p["source_id"] for p in all_papers}
+        unknown_sids = [sid for sid in normalized_paper_ids if sid not in known_sids]
+        if unknown_sids:
+            raise ValueError(f"Unknown --paper source_id(s) for split={split!r}: {', '.join(unknown_sids)}")
+        wanted_sids = set(normalized_paper_ids)
+        papers = [p for p in all_papers if p["source_id"] in wanted_sids]
+    else:
+        papers = all_papers
+
+    if fast:
+        missing_cache = [p["source_id"] for p in papers if read_archive_bytes(p["archive_key"], root) is None]
+        if missing_cache:
+            raise RuntimeError(f"Missing cached archive bytes in --fast mode for: {', '.join(missing_cache)}")
+
+    if cache_dir is not None:
+        register_cache_run(cache_dir, root)
+        prune_cache_dir(cache_dir)
+
+    paper_filter_key = sorted(normalized_paper_ids) if normalized_paper_ids else None
+    snapshot: StoreSnapshot | None = None
+
+    def get_snapshot() -> StoreSnapshot:
+        nonlocal snapshot
+        if snapshot is None:
+            snapshot = StoreSnapshot.load(root)
+        return snapshot
+
+    # Only the cached fast loop may skip the load (a warm base bundle replaces it). Elsewhere it
+    # happens here, before any timer starts, and a failure stops the run.
+    if cache_dir is None:
+        get_snapshot()
+
+    input_hashes = compute_input_hashes(root, cache_dir=cache_dir)
+    repeats = 1 if fast else (2 if "6" in active_stages else 1)
+    measure_memory = not fast
 
     out_dir.mkdir(parents=True, exist_ok=True)
     samples_dir = out_dir / "samples"
@@ -640,7 +738,7 @@ def run_benchmark(
     if fetch_release:
         keys = {p["archive_key"] for p in papers if "github-release" in (p.get("mirrors") or [])}
         if "5" in active_stages:
-            kf = build_stage5_known_findings(root, snapshot, split=split)
+            kf = build_stage5_known_findings(root, get_snapshot(), split=split)
             for b in ("targets", "negative_controls", "massspecgym_design_set"):
                 for item in kf[b]:
                     if item.get("archive_key"):
@@ -675,6 +773,11 @@ def run_benchmark(
             "stage_status": stage_status,
             "failed_stages": failed,
             "scorecard_sha256": scorecard_sha256,
+            "run_mode": {
+                "fast": fast,
+                "paper_filter": paper_filter_key,
+                "cache": cache_dir is not None,
+            },
             "metadata": {
                 "benchmark_date": BENCHMARK_DATE,
                 "python": platform.python_version(),
@@ -691,13 +794,21 @@ def run_benchmark(
         **input_hashes,
         "papers_sha256": papers_sha256,
         "split": split,
+        "paper_filter": paper_filter_key,
+        "measure_memory": measure_memory,
     }
     paper_stage_hashes = {
         s: sha256_canonical({**paper_input_hash_base, "stage": s, "repeats": repeats})
         for s in paper_stages
     }
     stage4_input_hash = sha256_canonical({**input_hashes, "stage": "4"})
-    stage5_input_hash = sha256_canonical({**input_hashes, "papers_sha256": papers_sha256, "split": split, "stage": "5"})
+    stage5_input_hash = sha256_canonical({
+        **input_hashes,
+        "papers_sha256": papers_sha256,
+        "split": split,
+        "paper_filter": paper_filter_key,
+        "stage": "5",
+    })
 
     cached_paper_ckpts: dict[str, dict[str, Any]] = {}
     if resume and paper_stages:
@@ -740,19 +851,58 @@ def run_benchmark(
     with tempfile.TemporaryDirectory(prefix="intake-bench-") as tmp_str:
         scratch_dir = Path(tmp_str)
         base_db_path: Path = scratch_dir / "base_kb.sqlite"
+        base_db_key = ""
         if need_db:
             t_db0 = time.perf_counter()
-            build_base_sqlite(root, base_db_path)
-            cost_stages["base_db_build"] = {"wall_seconds": round(time.perf_counter() - t_db0, 3)}
+            if cache_dir is not None:
+                base_db_path, base_db_cached, base_db_key = ensure_cached_base_sqlite(
+                    root, cache_dir, input_hashes["store_sha256"]
+                )
+                cost_stages["base_db_build"] = {
+                    "wall_seconds": round(time.perf_counter() - t_db0, 3),
+                    "cached": base_db_cached,
+                }
+            else:
+                build_base_sqlite(root, base_db_path)
+                cost_stages["base_db_build"] = {"wall_seconds": round(time.perf_counter() - t_db0, 3)}
 
         paper_promoted_cache: dict[str, Any] = {}
         if need_run_paper_stages:
             t_p0 = time.perf_counter()
             try:
+                base_bundle: dict[str, Any] | None = None
+                base_kb_cache: Any = None
+                base_kb_cache_path: Path | None = None
+                if cache_dir is not None:
+                    t_bc0 = time.perf_counter()
+                    bundle_papers = all_papers if split == "all" else load_selected_papers(papers_path, split="all")
+                    bundle_key = base_bundle_cache_key(root, base_db_key, sha256_canonical(bundle_papers))
+                    meta_path, kb_path = base_bundle_paths(cache_dir, bundle_key, root)
+                    loaded_meta = load_base_meta_bundle(meta_path) if kb_path.is_file() else None
+                    if loaded_meta is not None:
+                        touch_cache_entry(meta_path)
+                        touch_cache_entry(kb_path)
+                        base_bundle = loaded_meta
+                        bundle_cached = True
+                    else:
+                        base_bundle, base_kb_cache = build_and_save_base_bundle(
+                            root=root,
+                            base_db_path=base_db_path,
+                            snapshot=get_snapshot(),
+                            all_papers=bundle_papers,
+                            meta_path=meta_path,
+                            kb_path=kb_path,
+                        )
+                        bundle_cached = False
+                    base_kb_cache_path = kb_path
+                    if "base_db_build" in cost_stages:
+                        cost_stages["base_db_build"]["bundle_cached"] = bundle_cached
+                        cost_stages["base_db_build"]["bundle_wall_seconds"] = round(time.perf_counter() - t_bc0, 3)
+
                 res = run_papers_stages_1_2_3_6_7(
                     root=root,
                     base_db_path=base_db_path,
-                    snapshot=snapshot,
+                    snapshot=None if base_bundle is not None else get_snapshot(),
                     papers=papers,
                     scratch_dir=scratch_dir,
                     repeats=repeats,
@@ -760,6 +910,11 @@ def run_benchmark(
                     resume=resume,
                     input_hash_base=paper_input_hash_base,
                     workers=effective_workers,
+                    measure_memory=measure_memory,
+                    cache_dir=cache_dir,
+                    base_bundle=base_bundle,
+                    base_kb_cache=base_kb_cache,
+                    base_kb_cache_path=base_kb_cache_path,
                 )
                 p_wall = time.perf_counter() - t_p0
                 cost_stages["papers_1_2_3_6_7"] = {
@@ -809,7 +964,7 @@ def run_benchmark(
                     s4_res = run_stage4_grounding(
                         root=root,
                         base_db_path=base_db_path,
-                        snapshot=snapshot,
+                        snapshot=get_snapshot(),
                         scratch_dir=scratch_dir,
                         workers=effective_workers,
                     )
@@ -839,7 +994,7 @@ def run_benchmark(
                     s5_res = run_stage5_quality_checks(
                         root=root,
                         base_db_path=base_db_path,
-                        snapshot=snapshot,
+                        snapshot=get_snapshot(),
                         paper_promoted_cache=paper_promoted_cache,
                         scratch_dir=scratch_dir,
                         checkpoint_dir=out_dir,
@@ -886,7 +1041,7 @@ def list_needed_sources(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--set", dest="split", choices=("dev", "test", "all"), default="all")
+    parser.add_argument("--set", dest="split", choices=("dev", "test", "all"), default=None, help="Papers to run (default all; dev with --fast)")
     parser.add_argument("--stage", action="append", help="Stages to run (1..7, comma-separated or repeated, or 'all')")
     parser.add_argument("--out", type=Path, help="Output directory for scorecard and samples")
     parser.add_argument("--list-sources", type=Path, help="Write needed archive source IDs to a file and exit")
@@ -895,10 +1050,19 @@ def main() -> int:
     parser.add_argument("--fetch-release", action="store_true", help="Fetch public GitHub Release objects if missing locally")
     parser.add_argument("--resume", action="store_true", help="Skip papers and stages whose saved outputs match input hashes")
     parser.add_argument("--workers", type=int, default=0, help="Worker processes (0 selects min(4, cpu_count))")
+    parser.add_argument("--fast", action="store_true", help="Fast local loop over the development papers: stages 1,2,3,7, one run per paper, no tracemalloc, disk caches")
+    parser.add_argument("--include-held-back", action="store_true", help="Let --fast run with --set test or --set all")
+    parser.add_argument("--paper", action="append", default=None, help="Filter to a specific source_id (repeatable)")
+    parser.add_argument("--cache-dir", type=Path, default=None, help="Disk cache directory; needs --fast (default $INTAKE_BENCH_CACHE or ~/.cache/rewire-intake-bench). Without --fast no cache is used")
     args = parser.parse_args()
+    if args.split is None:
+        args.split = "dev" if args.fast else "all"
+    if args.cache_dir is not None and not args.fast:
+        print("--cache-dir requires --fast; a run without --fast never reads or writes a cache", file=sys.stderr)
+        return 2
 
     try:
-        stages = _parse_stages(args.stage)
+        stages = _parse_stages(args.stage) if args.stage is not None else (list(FAST_STAGES) if args.fast else list(ALL_STAGES))
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -914,16 +1078,28 @@ def main() -> int:
         print("--out is required unless --list-sources is given", file=sys.stderr)
         return 2
 
-    scorecard = run_benchmark(
-        root=args.root,
-        papers_path=args.papers,
-        split=args.split,
-        stages=stages,
-        out_dir=args.out,
-        fetch_release=args.fetch_release,
-        resume=args.resume,
-        workers=args.workers,
-    )
+    resolved_cache_dir = args.cache_dir
+    if resolved_cache_dir is None and args.fast:
+        resolved_cache_dir = default_cache_dir()
+
+    try:
+        scorecard = run_benchmark(
+            root=args.root,
+            papers_path=args.papers,
+            split=args.split,
+            stages=stages,
+            out_dir=args.out,
+            fetch_release=args.fetch_release,
+            resume=args.resume,
+            workers=args.workers,
+            fast=args.fast,
+            paper_ids=args.paper,
+            cache_dir=resolved_cache_dir,
+            include_held_back=args.include_held_back,
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     print(f"Wrote scorecard to {args.out / 'scorecard.json'} (hash={scorecard['scorecard_sha256']})")
     if scorecard.get("failed_stages"):
         print(f"Benchmark had failed stages: {', '.join(scorecard['failed_stages'])}", file=sys.stderr)
