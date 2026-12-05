@@ -2,20 +2,23 @@
 
 The pull request's normal-path run is compared paper by paper (tool_agnostic_sha256) with:
 
-- kb/benchmark/baseline.json first. Equal hashes on the same store settle it.
-- Otherwise (another store, or a baseline that main has not refreshed yet) a run of the base commit's
-  benchmark code on the pull request's store, made here, decides.
+- the base commit's kb/benchmark/baseline.json, never the pull request's copy. Equal hashes on the same
+  store settle it, unless the pull request changes baseline.json or a pipeline input that the store hash
+  does not cover (FORCE_REFERENCE_INPUTS).
+- otherwise a run of the base commit's code, with the base commit's npm dependencies, on the pull
+  request's store, made here.
 
-The only skip is a pull request that changes no file under kb/, shared/, scripts/ or lib/: then no code
-change can cause a difference, and the baseline is only out of date. A pull request labelled
-intake-output-change turns a difference into a warning and lists the differing papers in the job summary.
+The only skip is a pull request whose every changed path (renames count by old and new path) is a store
+file or is in NON_PIPELINE_PATHS: then the code that produces the output is main's.
+A pull request labelled intake-output-change turns a difference into a warning and lists the differing
+papers in the job summary.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
@@ -26,13 +29,25 @@ BENCH_DIR = Path(__file__).resolve().parent
 if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
-from common import REPO_ROOT, _store_files  # noqa: E402
+from common import REPO_ROOT, STORE_PATTERNS, _store_files  # noqa: E402
 from compare_runs import compare_dir_to_baseline, compare_dir_to_reference_run  # noqa: E402
 
-CODE_DIRS: tuple[str, ...] = ("kb/", "shared/", "scripts/", "lib/")
 OUTPUT_CHANGE_LABEL = "intake-output-change"
-# Inputs the reference checkout borrows from this one: large, untracked, and not part of the code compared.
-LINKED_INPUTS: tuple[str, ...] = ("data/archive/cache", "node_modules")
+BASELINE_REL = "kb/benchmark/baseline.json"
+THIS_WORKFLOW = ".github/workflows/intake-benchmark.yml"
+# Paths the normal benchmark path never reads. Directories end in "/". Anything not listed here and not a
+# store file is treated as a pipeline input, so a new top-level directory makes the check run, not skip.
+NON_PIPELINE_PATHS: tuple[str, ...] = (
+    ".agents/", ".claude/", ".github/", "agents/", "docs/", "inbox/", "maintenance/", "tests/", "website/",
+    ".gitignore", "AGENTS.md", "LICENSE", "LICENSE-DATA.md", "README.md", "vitest.config.ts",
+)
+# Pipeline inputs outside the store hash. The baseline's store_sha256 does not cover them, so a change to
+# one of them (or to the baseline itself) is always checked against a run of the base commit.
+FORCE_REFERENCE_INPUTS: tuple[str, ...] = (
+    BASELINE_REL, "kb/benchmark/papers.jsonl", "package.json", "package-lock.json", "tsconfig.json",
+    "data/ontology/", "data/vocab/", "prompts/",
+)
+NPM_INPUTS: tuple[str, ...] = ("package.json", "package-lock.json")
 
 
 def _git(root: Path, *args: str) -> str:
@@ -40,11 +55,41 @@ def _git(root: Path, *args: str) -> str:
 
 
 def changed_paths(root: Path, base_ref: str) -> list[str]:
-    return [p for p in _git(root, "diff", "--name-only", base_ref, "HEAD").splitlines() if p]
+    """Every path the pull request adds, changes or removes; a rename is listed by both its paths."""
+    return [p for p in _git(root, "diff", "--no-renames", "--name-only", base_ref, "HEAD").splitlines() if p]
 
 
-def touches_code(paths: list[str]) -> bool:
-    return any(p.startswith(CODE_DIRS) for p in paths)
+def _matches(path: str, entries: tuple[str, ...]) -> bool:
+    return any(path.startswith(e) if e.endswith("/") else path == e for e in entries)
+
+
+def is_store_file(path: str) -> bool:
+    return any(PurePosixPath(path).full_match(pat) for pat in STORE_PATTERNS)
+
+
+def touches_pipeline(paths: list[str]) -> bool:
+    """True unless every path is a store file or a path the pipeline never reads.
+
+    The store is the same on both sides of the comparison, and this workflow is the check itself.
+    """
+    for path in paths:
+        if path == THIS_WORKFLOW:
+            return True
+        if is_store_file(path) or _matches(path, NON_PIPELINE_PATHS):
+            continue
+        return True
+    return False
+
+
+def forces_reference(paths: list[str]) -> bool:
+    return any(_matches(p, FORCE_REFERENCE_INPUTS) and not is_store_file(p) for p in paths)
+
+
+def base_baseline(root: Path, base_ref: str, dest: Path) -> Path:
+    """Write the base commit's baseline.json to dest; the pull request's own copy is never trusted."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(_git(root, "show", f"{base_ref}:{BASELINE_REL}"), encoding="utf-8")
+    return dest
 
 
 def copy_store(src_root: Path, dst_root: Path) -> list[str]:
@@ -60,22 +105,39 @@ def copy_store(src_root: Path, dst_root: Path) -> list[str]:
     return copied
 
 
-def prepare_reference_checkout(root: Path, base_ref: str, ref_dir: Path) -> str:
+def _link(src: Path, dst: Path) -> None:
+    if not src.exists():
+        return
+    if dst.is_symlink() or dst.is_file():
+        dst.unlink()
+    elif dst.is_dir():
+        shutil.rmtree(dst)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.symlink_to(src.resolve(), target_is_directory=True)
+
+
+def install_reference_dependencies(root: Path, ref_dir: Path, *, same_npm_inputs: bool) -> str:
+    """Give the reference checkout the base commit's npm dependencies.
+
+    When package.json and package-lock.json are the same on both sides, this checkout's node_modules
+    is the base's install and is linked. Otherwise npm ci installs from the base's lock file (npm's
+    download cache is keyed by package hash, so repeated runs do not download again).
+    """
+    if same_npm_inputs:
+        _link(root / "node_modules", ref_dir / "node_modules")
+        return "linked"
+    subprocess.run(["npm", "ci", "--no-audit", "--no-fund"], cwd=ref_dir, check=True)
+    return "installed"
+
+
+def prepare_reference_checkout(root: Path, base_ref: str, ref_dir: Path, *, same_npm_inputs: bool) -> tuple[str, str]:
     base_sha = _git(root, "rev-parse", base_ref).strip()
     _git(root, "worktree", "add", "--detach", str(ref_dir), base_sha)
     copy_store(root, ref_dir)
-    for rel in LINKED_INPUTS:
-        src = root / rel
-        dst = ref_dir / rel
-        if not src.exists():
-            continue
-        if dst.is_symlink() or dst.is_file():
-            dst.unlink()
-        elif dst.is_dir():
-            shutil.rmtree(dst)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.symlink_to(src.resolve(), target_is_directory=True)
-    return base_sha
+    # Archived source bytes are content-addressed and untracked, so both sides read the same objects.
+    _link(root / "data/archive/cache", ref_dir / "data/archive/cache")
+    deps = install_reference_dependencies(root, ref_dir, same_npm_inputs=same_npm_inputs)
+    return base_sha, deps
 
 
 def run_reference(ref_dir: Path, papers: Path, out_dir: Path, workers: int) -> float:
@@ -123,33 +185,49 @@ def check(
     *,
     root: Path,
     run_dir: Path,
-    baseline: Path,
+    baseline: Path | None,
     base_ref: str,
     work_dir: Path,
     workers: int,
     labels: list[str],
 ) -> tuple[int, list[str]]:
-    """Return (exit code, summary lines)."""
+    """Return (exit code, summary lines). baseline=None reads the base commit's baseline.json."""
+    paths = changed_paths(root, base_ref)
+    if not touches_pipeline(paths):
+        msg = (
+            "Normal-path comparison skipped: every file this pull request changes is a store file or a file the "
+            "benchmark never reads, so the code that produces the output is main's."
+        )
+        print(f"::warning::{msg}")
+        return 0, [f"**Normal path against main: skipped.** {msg}"]
+
+    if baseline is None:
+        baseline = base_baseline(root, base_ref, work_dir / "base-baseline.json")
+        against = f"{BASELINE_REL} of {base_ref}"
+    else:
+        against = str(baseline)
     rep = compare_dir_to_baseline(run_dir, baseline, "dev")
-    against = "kb/benchmark/baseline.json"
-    if not (rep["equal"] and rep["store_matches_baseline"] is True):
+    forced = forces_reference(paths)
+    if forced or not (rep["equal"] and rep["store_matches_baseline"] is True):
         print("\n".join(_report_lines(rep, against)))
-        reason = "the store differs from the baseline's" if rep["store_matches_baseline"] is not True else "the output differs from the baseline"
-        if not touches_code(changed_paths(root, base_ref)):
-            msg = (
-                f"Normal-path comparison skipped: {reason}, and this pull request changes no file under "
-                f"{', '.join(CODE_DIRS)}, so no code change can alter the output."
-            )
-            print(f"::warning::{msg}")
-            return 0, [f"**Normal path against main: skipped.** {msg}"]
+        if forced:
+            reason = "this pull request changes the baseline or a pipeline input outside the store hash"
+        elif rep["store_matches_baseline"] is not True:
+            reason = "the store differs from the baseline's"
+        else:
+            reason = "the output differs from the baseline"
         ref_dir = work_dir / "reference-checkout"
         ref_out = work_dir / "reference-run"
-        base_sha = prepare_reference_checkout(root, base_ref, ref_dir)
+        same_npm = not any(p in NPM_INPUTS for p in paths)
         try:
+            base_sha, deps = prepare_reference_checkout(root, base_ref, ref_dir, same_npm_inputs=same_npm)
             seconds = run_reference(ref_dir, root / "kb/benchmark/papers.jsonl", ref_out, workers)
         finally:
             subprocess.run(["git", "worktree", "remove", "--force", str(ref_dir)], cwd=root, capture_output=True)
-        print(f"::notice::Because {reason}, the base commit {base_sha[:12]} was run on this store ({seconds:.0f} s) as the reference.")
+        print(
+            f"::notice::Because {reason}, the base commit {base_sha[:12]} was run on this store as the reference "
+            f"({seconds:.0f} s, npm dependencies {deps})."
+        )
         rep = compare_dir_to_reference_run(run_dir, ref_out)
         against = f"base commit {base_sha[:12]} on this store"
 
@@ -182,7 +260,10 @@ def check(
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("run_dir", type=Path, help="Output of a normal-path dev run of this checkout (stages 1,2,3).")
-    parser.add_argument("--baseline", type=Path, default=REPO_ROOT / "kb/benchmark/baseline.json")
+    parser.add_argument(
+        "--baseline", type=Path, default=None,
+        help="Baseline file to compare with first (default: the base commit's kb/benchmark/baseline.json).",
+    )
     parser.add_argument("--base-ref", default="HEAD^1", help="Commit whose code is the reference (default: first parent of the merge commit).")
     parser.add_argument("--work-dir", type=Path, required=True, help="Empty directory for the reference checkout and run.")
     parser.add_argument("--workers", type=int, default=4)

@@ -3262,6 +3262,183 @@ class TestFastLoopCaches(unittest.TestCase):
             self.assertFalse(recent["recent base"].exists())
             self.assertFalse(dead_reg.exists())
 
+    def test_cache_pruning_never_follows_symlinks_out_of_the_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            outside = Path(td) / "outside"
+            outside.mkdir()
+            month_ago = bench_common.time.time() - 30 * 86400
+            precious = {}
+            for name in ("precious.sqlite", "data.json", "bundle.kb.pkl", "store_hash_stat_x.json"):
+                precious[name] = outside / name
+                precious[name].write_bytes(b"keep")
+            (outside / "entry").mkdir()
+            (outside / "entry/manifest.json").write_bytes(b"keep")
+            for p in list(precious.values()) + [outside / "entry", outside / "entry/manifest.json"]:
+                os.utime(p, (month_ago, month_ago))
+            for kind in ("base", "base_cache", "ingest"):
+                (cache / kind).mkdir(parents=True)
+            (cache / "base/ffffffffffff").symlink_to(outside, target_is_directory=True)
+            (cache / "base_cache/ffffffffffff").symlink_to(outside, target_is_directory=True)
+            (cache / "base/old.sqlite").symlink_to(precious["precious.sqlite"])
+            (cache / "audit").symlink_to(outside, target_is_directory=True)
+            (cache / "ingest/key").symlink_to(outside / "entry", target_is_directory=True)
+            (cache / "store_hash_stat_aaaaaaaaaaaa.json").symlink_to(precious["store_hash_stat_x.json"])
+            real_old = cache / "base/eeeeeeeeeeee/real.sqlite"
+            real_old.parent.mkdir()
+            real_old.write_bytes(b"x")
+            os.utime(real_old, (month_ago, month_ago))
+
+            rep = bench_common.prune_cache_dir(cache, max_bytes=0)
+            for name, path in precious.items():
+                self.assertTrue(path.is_file(), name)
+            self.assertTrue((outside / "entry/manifest.json").is_file())
+            self.assertEqual(rep["removed"], [str(real_old)])
+            # The links themselves stay: removing them is the owner's choice.
+            self.assertTrue((cache / "base/ffffffffffff").is_symlink())
+            self.assertTrue((cache / "audit").is_symlink())
+
+            # A cache directory reached through a symlink is pruned inside its real location only.
+            link_cache = Path(td) / "link-cache"
+            link_cache.symlink_to(cache, target_is_directory=True)
+            real_old.parent.mkdir(exist_ok=True)
+            real_old.write_bytes(b"x")
+            os.utime(real_old, (month_ago, month_ago))
+            bench_common.prune_cache_dir(link_cache, max_bytes=0)
+            self.assertFalse(real_old.exists())
+            for name, path in precious.items():
+                self.assertTrue(path.is_file(), name)
+
+    def test_prune_holds_the_cache_lock_and_rechecks_before_removing(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            cache.mkdir()
+            holder = subprocess.Popen(
+                [
+                    sys.executable, "-c",
+                    "import sys, time; sys.path.insert(0, sys.argv[1]); import common\n"
+                    "with common.cache_lock(__import__('pathlib').Path(sys.argv[2])):\n"
+                    "    print('held', flush=True); time.sleep(1.5)\n",
+                    str(KB_DIR / "benchmark"), str(cache),
+                ],
+                stdout=subprocess.PIPE, text=True,
+            )
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                t0 = bench_common.time.time()
+                bench_common.register_cache_run(cache, Path(td))
+                waited = bench_common.time.time() - t0
+            finally:
+                holder.wait(timeout=30)
+                holder.stdout.close()
+            self.assertGreater(waited, 0.8, "registration did not wait for the lock")
+            (cache / "active" / f"{os.getpid()}.json").unlink()
+
+            # A live run (started an hour ago) uses an old entry while the prune is running: it stays.
+            day = 86400.0
+            now = bench_common.time.time()
+            old_a = cache / "ingest/aaaa"
+            old_b = cache / "ingest/bbbb"
+            for p in (old_a, old_b):
+                p.mkdir(parents=True)
+                (p / "manifest.json").write_bytes(b"x")
+                os.utime(p, (now - 20 * day,) * 2)
+            (cache / "active/live.json").write_text(
+                json.dumps({"pid": os.getppid(), "tag": "cccccccccccc", "started": now - 3600}), encoding="utf-8"
+            )
+            orig_remove = bench_common._remove_unit
+            first = []
+
+            def remove_and_use_the_other(path: Path, root: Path) -> bool:
+                if not first:
+                    first.append(path)
+                    other = old_b if path == old_a else old_a
+                    bench_common.touch_cache_entry(other)
+                return orig_remove(path, root)
+
+            with mock.patch.object(bench_common, "_remove_unit", side_effect=remove_and_use_the_other):
+                bench_common.prune_cache_dir(cache)
+            self.assertEqual(len(first), 1)
+            self.assertFalse(first[0].exists())
+            self.assertTrue((old_b if first[0] == old_a else old_a).exists())
+
+    def test_two_runs_starting_together_keep_each_others_base_files(self) -> None:
+        script = (
+            "import os, sys, time\n"
+            "from pathlib import Path\n"
+            "sys.path.insert(0, sys.argv[1]); import common\n"
+            "cache, root, go = Path(sys.argv[2]), Path(sys.argv[3]), float(sys.argv[4])\n"
+            "while time.time() < go: time.sleep(0.005)\n"
+            "common.register_cache_run(cache, root)\n"
+            "common.prune_cache_dir(cache, max_bytes=0)\n"
+            "mine = cache / 'base' / common.cache_root_tag(root) / 'k.sqlite'\n"
+            "had = mine.is_file()\n"
+            "if had: common.touch_cache_entry(mine)\n"
+            "time.sleep(0.5)\n"
+            "print('ok' if (not had or mine.is_file()) else 'lost')\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            month_ago = bench_common.time.time() - 30 * 86400
+            roots = [Path(td) / "a", Path(td) / "b"]
+            for root in roots:
+                root.mkdir()
+                base = cache / "base" / bench_common.cache_root_tag(root) / "k.sqlite"
+                base.parent.mkdir(parents=True)
+                base.write_bytes(b"x" * 1000)
+                # Newer than the ingest entries, so a size prune reaches the base files last.
+                os.utime(base, (month_ago + 20 * 86400,) * 2)
+            # Plenty of old entries so that each prune takes a while.
+            for i in range(200):
+                entry = cache / "ingest" / f"e{i:03d}"
+                entry.mkdir(parents=True)
+                (entry / "manifest.json").write_bytes(b"x" * 100)
+                os.utime(entry, (month_ago, month_ago))
+            go = bench_common.time.time() + 1.0
+            procs = [
+                subprocess.Popen(
+                    [sys.executable, "-c", script, str(KB_DIR / "benchmark"), str(cache), str(root), str(go)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                )
+                for root in roots
+            ]
+            outs = [p.communicate(timeout=60) for p in procs]
+            for (out, err), proc in zip(outs, procs):
+                self.assertEqual(proc.returncode, 0, err)
+                self.assertEqual(out.strip(), "ok")
+            self.assertEqual(list((cache / "ingest").iterdir()), [])
+
+    def test_damaged_and_reused_registrations(self) -> None:
+        day = 86400.0
+        now = 1_000_000_000.0
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / "cache"
+            entry = cache / "base/aaaaaaaaaaaa/k.sqlite"
+            entry.parent.mkdir(parents=True)
+            entry.write_bytes(b"x")
+            os.utime(entry, (now - 30 * day,) * 2)
+            (cache / "active").mkdir()
+            damaged = cache / "active/1.json"
+            damaged.write_text("{not json", encoding="utf-8")
+            partial = cache / "active/2.json"
+            partial.write_text(json.dumps({"tag": "aaaaaaaaaaaa"}), encoding="utf-8")
+            bench_common.prune_cache_dir(cache, now=now)
+            self.assertFalse(damaged.exists())
+            self.assertFalse(partial.exists())
+            self.assertFalse(entry.exists(), "a damaged registration must not protect anything")
+
+            # A pid reused by an unrelated live process is treated as live: the entry is kept, which is safe.
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.write_bytes(b"x")
+            os.utime(entry, (now - 30 * day,) * 2)
+            reused = cache / "active/3.json"
+            reused.write_text(json.dumps({"pid": os.getppid(), "tag": "aaaaaaaaaaaa", "started": now - 60 * day}), encoding="utf-8")
+            bench_common.prune_cache_dir(cache, now=now)
+            self.assertTrue(entry.exists())
+            self.assertTrue(reused.exists())
+
     def test_fast_run_registers_marks_use_and_prunes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root, papers_path = self._make_mock_repo(td)
@@ -3292,6 +3469,7 @@ class TestFastLoopCaches(unittest.TestCase):
             # Ten days on, entries the warm run used are ten days old and stay; unmarked ones would be twenty.
             registration.unlink()
             bench_common.prune_cache_dir(cache, now=bench_common.time.time() + 10 * 86400)
+            self.assertTrue(list(cache.glob("store_hash_stat_*.json")), "the store hash file was used but pruned")
             sc3 = self._fast_run(root, papers_path, Path(td) / "out3", cache)
             self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["cached"])
             self.assertTrue(sc3["cost"]["stages"]["base_db_build"]["bundle_cached"])
@@ -3527,40 +3705,74 @@ class TestNormalPathCheck(unittest.TestCase):
         self.tp = Path(self.td.name)
         self.run_dir = self.tp / "run"
         TestFastLoopCaches._write_run_dir(self.run_dir, ("p1", "p2"), warm=False, store="store-pr")
-        self.reference_runs: list[str] = []
+        self.reference_runs: list[dict[str, object]] = []
 
     def tearDown(self) -> None:
         self.td.cleanup()
 
-    def _baseline(self, *, store: str, changed_sid: str | None = None) -> Path:
+    @staticmethod
+    def _baseline_doc(*, store: str, changed_sid: str | None = None) -> str:
         hashes = {sid: {"tool_agnostic_sha256": f"ta-{sid}", "pipeline_output_sha256": f"po-{sid}"} for sid in ("p1", "p2")}
         if changed_sid:
             hashes[changed_sid]["tool_agnostic_sha256"] = "old"
+        return json.dumps({"sets": {"dev": {"input_hashes": {"store_sha256": store}, "metrics": {"stage6": {"paper_hashes": hashes}}}}})
+
+    def _baseline(self, *, store: str, changed_sid: str | None = None) -> Path:
         path = self.tp / "baseline.json"
-        path.write_text(
-            json.dumps({"sets": {"dev": {"input_hashes": {"store_sha256": store}, "metrics": {"stage6": {"paper_hashes": hashes}}}}}),
-            encoding="utf-8",
-        )
+        path.write_text(self._baseline_doc(store=store, changed_sid=changed_sid), encoding="utf-8")
         return path
 
-    def _check(self, *, baseline: Path, changed: list[str], reference_agnostic: str = "ta", labels: list[str] | None = None) -> tuple[int, list[str]]:
+    def _check(
+        self,
+        *,
+        baseline: Path | None,
+        changed: list[str] | None,
+        reference_agnostic: str = "ta",
+        labels: list[str] | None = None,
+        root: Path | None = None,
+    ) -> tuple[int, list[str]]:
         from unittest import mock
 
-        def fake_prepare(root: Path, base_ref: str, ref_dir: Path) -> str:
-            return "b" * 40
+        def fake_prepare(root: Path, base_ref: str, ref_dir: Path, *, same_npm_inputs: bool) -> tuple[str, str]:
+            self.reference_runs.append({"same_npm_inputs": same_npm_inputs})
+            return "b" * 40, "linked" if same_npm_inputs else "installed"
 
         def fake_run(ref_dir: Path, papers: Path, out_dir: Path, workers: int) -> float:
-            self.reference_runs.append(str(out_dir))
             TestFastLoopCaches._write_run_dir(out_dir, ("p1", "p2"), warm=False, store="store-pr", agnostic=reference_agnostic)
             return 1.0
 
-        with mock.patch.object(self.npc, "changed_paths", return_value=changed), mock.patch.object(
-            self.npc, "prepare_reference_checkout", side_effect=fake_prepare
-        ), mock.patch.object(self.npc, "run_reference", side_effect=fake_run), contextlib.redirect_stdout(io.StringIO()):
+        patches = [
+            mock.patch.object(self.npc, "prepare_reference_checkout", side_effect=fake_prepare),
+            mock.patch.object(self.npc, "run_reference", side_effect=fake_run),
+        ]
+        if changed is not None:
+            patches.append(mock.patch.object(self.npc, "changed_paths", return_value=changed))
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            for p in patches:
+                stack.enter_context(p)
             return self.npc.check(
-                root=self.tp, run_dir=self.run_dir, baseline=baseline, base_ref="HEAD^1",
+                root=root or self.tp, run_dir=self.run_dir, baseline=baseline, base_ref="HEAD^1",
                 work_dir=self.tp / "work", workers=1, labels=labels or [],
             )
+
+    def _git_repo(self) -> Path:
+        repo = self.tp / "repo"
+        repo.mkdir()
+        for args in (("init", "-q"), ("config", "user.email", "t@example.org"), ("config", "user.name", "T")):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        return repo
+
+    @staticmethod
+    def _commit(repo: Path, files: dict[str, str | None], message: str) -> None:
+        for rel, text in files.items():
+            path = repo / rel
+            if text is None:
+                subprocess.run(["git", "rm", "-q", rel], cwd=repo, check=True)
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            subprocess.run(["git", "add", rel], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", message], cwd=repo, check=True)
 
     def test_same_store_and_equal_hashes_need_no_reference_run(self) -> None:
         code, summary = self._check(baseline=self._baseline(store="store-pr"), changed=["kb/ground.py"])
@@ -3571,7 +3783,7 @@ class TestNormalPathCheck(unittest.TestCase):
     def test_other_store_with_code_change_runs_the_base_commit(self) -> None:
         code, summary = self._check(baseline=self._baseline(store="store-main"), changed=["kb/promote.py", "data/entities/x.jsonl"])
         self.assertEqual(code, 0)
-        self.assertEqual(len(self.reference_runs), 1)
+        self.assertEqual(self.reference_runs, [{"same_npm_inputs": True}])
         self.assertIn("base commit bbbbbbbbbbbb", summary[0])
 
         self.reference_runs.clear()
@@ -3587,15 +3799,97 @@ class TestNormalPathCheck(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.reference_runs), 1)
 
-    def test_skip_only_without_code_changes(self) -> None:
-        for changed in ([], ["data/entities/x.jsonl", "docs/intake-benchmark.md", "kb_notes.md"]):
+    def test_inputs_outside_the_store_hash_always_run_the_base_commit(self) -> None:
+        # The baseline matches on the same store, but these inputs are not in the store hash.
+        for changed in (
+            ["kb/promote.py", "kb/benchmark/baseline.json"],
+            ["package-lock.json"],
+            ["package.json"],
+            ["tsconfig.json"],
+            ["data/ontology/mapping.json"],
+            ["data/vocab/readme.md"],
+            ["prompts/grounding.md"],
+            ["kb/benchmark/papers.jsonl"],
+        ):
+            self.reference_runs.clear()
+            code, _ = self._check(baseline=self._baseline(store="store-pr"), changed=changed)
+            self.assertEqual(code, 0, changed)
+            self.assertEqual(len(self.reference_runs), 1, changed)
+            npm_changed = any(p in ("package.json", "package-lock.json") for p in changed)
+            self.assertEqual(self.reference_runs[0]["same_npm_inputs"], not npm_changed, changed)
+
+    def test_skip_only_when_every_path_is_store_or_never_read(self) -> None:
+        for changed in (
+            [],
+            ["data/entities/x.jsonl", "data/vocab/v.ttl", "kb/curation/c.txt", "docs/intake-benchmark.md", "inbox/p.md"],
+            ["website/index.html", ".github/workflows/data.yml", "README.md", "tests/a.test.ts"],
+        ):
             self.reference_runs.clear()
             code, summary = self._check(baseline=self._baseline(store="store-main"), changed=changed)
             self.assertEqual(code, 0)
             self.assertEqual(self.reference_runs, [])
             self.assertIn("skipped", summary[0])
-        for path in ("kb/curation/x.txt", "shared/a.ts", "scripts/b.ts", "lib/c.ts"):
-            self.assertTrue(self.npc.touches_code([path]), path)
+        for path in (
+            "kb/ground.py", "shared/a.ts", "scripts/b.ts", "lib/c.ts", "prompts/p.md", "package-lock.json",
+            "tsconfig.json", "data/ontology/mapping.json", "data/vocab/notes.json", "kb/benchmark/papers.jsonl",
+            ".github/workflows/intake-benchmark.yml", "newdir/x.py", "data/research/r.json", "kb_notes.md",
+        ):
+            self.assertTrue(self.npc.touches_pipeline([path]), path)
+            self.assertTrue(self.npc.touches_pipeline(["docs/x.md", path]), path)
+
+    def test_rename_out_of_the_pipeline_counts_both_paths(self) -> None:
+        repo = self._git_repo()
+        self._commit(repo, {"kb/rules.py": "RULES = 1\n" * 20, "docs/a.md": "a\n"}, "base")
+        (repo / "tools").mkdir()
+        subprocess.run(["git", "mv", "kb/rules.py", "tools/rules.py"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "move"], cwd=repo, check=True)
+        paths = self.npc.changed_paths(repo, "HEAD^1")
+        self.assertIn("kb/rules.py", paths)
+        self.assertIn("tools/rules.py", paths)
+        self.assertTrue(self.npc.touches_pipeline(paths))
+
+    def test_baseline_comes_from_the_base_commit(self) -> None:
+        repo = self._git_repo()
+        rel = "kb/benchmark/baseline.json"
+        # Main's baseline records other output; the pull request rewrites it to match its own run.
+        self._commit(repo, {rel: self._baseline_doc(store="store-pr", changed_sid="p2"), "kb/promote.py": "a\n"}, "base")
+        self._commit(repo, {rel: self._baseline_doc(store="store-pr"), "kb/promote.py": "b\n"}, "pull request")
+        self.assertEqual(
+            json.loads(self.npc.base_baseline(repo, "HEAD^1", self.tp / "b.json").read_text(encoding="utf-8")),
+            json.loads(self._baseline_doc(store="store-pr", changed_sid="p2")),
+        )
+        code, summary = self._check(baseline=None, changed=None, root=repo, reference_agnostic="main-output")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.reference_runs), 1)
+        self.assertIn("differs", summary[0])
+
+        # Code change only, base baseline equal on the same store: settled without a reference run.
+        repo2 = self.tp / "repo2"
+        shutil.move(str(repo), str(repo2))
+        self._commit(repo2, {"kb/promote.py": "c\n", rel: self._baseline_doc(store="store-pr", changed_sid="p2")}, "restore")
+        self._commit(repo2, {rel: self._baseline_doc(store="store-pr")}, "main refreshes")
+        self._commit(repo2, {"kb/promote.py": "d\n"}, "code only")
+        self.reference_runs.clear()
+        code, summary = self._check(baseline=None, changed=None, root=repo2)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.reference_runs, [])
+        self.assertIn("kb/benchmark/baseline.json of HEAD^1", summary[0])
+
+    def test_reference_gets_the_base_commit_dependencies(self) -> None:
+        from unittest import mock
+
+        root = self.tp / "pr"
+        ref = self.tp / "ref"
+        (root / "node_modules/.bin").mkdir(parents=True)
+        ref.mkdir()
+        self.assertEqual(self.npc.install_reference_dependencies(root, ref, same_npm_inputs=True), "linked")
+        self.assertTrue((ref / "node_modules").is_symlink())
+        (ref / "node_modules").unlink()
+        with mock.patch.object(self.npc.subprocess, "run") as run:
+            self.assertEqual(self.npc.install_reference_dependencies(root, ref, same_npm_inputs=False), "installed")
+        self.assertEqual(run.call_args.args[0][:2], ["npm", "ci"])
+        self.assertEqual(run.call_args.kwargs["cwd"], ref)
+        self.assertFalse((ref / "node_modules").exists())
 
     def test_label_accepts_a_difference_and_lists_it(self) -> None:
         baseline = self._baseline(store="store-main")

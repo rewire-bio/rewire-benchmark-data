@@ -4,7 +4,9 @@ from __future__ import annotations
 import ast
 import atexit
 import collections
+import contextlib
 from dataclasses import dataclass
+import fcntl
 import glob
 import gzip
 import hashlib
@@ -271,18 +273,20 @@ def cache_root_tag(root: Path) -> str:
     return sha256_bytes(str(root.resolve()).encode("utf-8"))[:12]
 
 
+STORE_PATTERNS: tuple[str, ...] = (
+    "data/entities/*.jsonl",
+    "data/evidence/*/*.jsonl",
+    "data/vocab/*.ttl",
+    "data/archive/objects/*.jsonl",
+    "data/omics/layers/registry.jsonl",
+    "kb/curation/*.jsonl",
+    "kb/curation/*.txt",
+)
+
+
 def _store_files(root: Path) -> list[Path]:
-    store_patterns = (
-        "data/entities/*.jsonl",
-        "data/evidence/*/*.jsonl",
-        "data/vocab/*.ttl",
-        "data/archive/objects/*.jsonl",
-        "data/omics/layers/registry.jsonl",
-        "kb/curation/*.jsonl",
-        "kb/curation/*.txt",
-    )
     store_files: list[Path] = []
-    for pat in store_patterns:
+    for pat in STORE_PATTERNS:
         store_files.extend(Path(p) for p in glob.glob(str(root / pat)))
     return sorted({p for p in store_files if p.is_file()})
 
@@ -330,6 +334,7 @@ def compute_input_hashes(root: Path, *, cache_dir: Path | None = None) -> dict[s
                     and isinstance(saved.get("store_sha256"), str)
                 ):
                     store_sha256 = saved["store_sha256"]
+                    touch_cache_entry(stat_path)
             except (OSError, json.JSONDecodeError):
                 pass
 
@@ -671,17 +676,31 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
+@contextlib.contextmanager
+def cache_lock(cache_dir: Path):
+    """Hold the cache directory's lock: pruning and run registration never overlap."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with open(cache_dir / ".lock", "a+b") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
 def register_cache_run(cache_dir: Path, root: Path) -> float:
     """Record that this process uses cache_dir for checkout root, until it exits.
 
     prune_cache_dir in another process keeps everything this run has used since it started,
-    and the base files of its checkout. Returns the start time that was recorded.
+    and the base files of its checkout. Registration waits while another process prunes, so a
+    prune never works from a list of live runs that misses this one. Returns the recorded start time.
     """
     active_dir = cache_dir / "active"
-    active_dir.mkdir(parents=True, exist_ok=True)
-    started = time.time()
     path = active_dir / f"{os.getpid()}.json"
-    atomic_write_json(path, {"pid": os.getpid(), "tag": cache_root_tag(root), "started": started}, indent=None)
+    with cache_lock(cache_dir):
+        active_dir.mkdir(parents=True, exist_ok=True)
+        started = time.time()
+        atomic_write_json(path, {"pid": os.getpid(), "tag": cache_root_tag(root), "started": started}, indent=None)
 
     def _unregister() -> None:
         try:
@@ -696,13 +715,21 @@ def register_cache_run(cache_dir: Path, root: Path) -> float:
 
 
 def _live_cache_runs(cache_dir: Path) -> list[dict[str, Any]]:
+    """Registrations whose process is alive. Others, and unreadable ones, are removed.
+
+    Registrations are written atomically, so an unreadable one is damaged, not half written. A pid
+    reused by an unrelated process counts as alive; that only keeps more entries.
+    """
     runs: list[dict[str, Any]] = []
-    for path in sorted((cache_dir / "active").glob("*.json")):
+    for path in _scan(cache_dir / "active", files=True):
+        if path.suffix != ".json":
+            continue
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
             pid = int(doc["pid"])
             started = float(doc["started"])
         except (OSError, ValueError, KeyError, TypeError):
+            path.unlink(missing_ok=True)
             continue
         if _pid_alive(pid):
             runs.append({"pid": pid, "tag": str(doc.get("tag") or ""), "started": started})
@@ -711,48 +738,81 @@ def _live_cache_runs(cache_dir: Path) -> list[dict[str, Any]]:
     return runs
 
 
-def _cache_units(cache_dir: Path) -> list[tuple[Path, str | None]]:
-    """Every prunable entry with the checkout tag it belongs to (None when it has none)."""
-    units: list[tuple[Path, str | None]] = []
-    for kind, pattern in (("base", "*.sqlite"), ("base_cache", "*.pkl")):
-        top = cache_dir / kind
-        if not top.is_dir():
+def _scan(directory: Path, *, files: bool) -> list[Path]:
+    """Real files (files=True) or real directories in directory, never following or returning symlinks."""
+    try:
+        if directory.is_symlink() or not directory.is_dir():
+            return []
+        entries = list(os.scandir(directory))
+    except OSError:
+        return []
+    out: list[Path] = []
+    for entry in entries:
+        if entry.is_symlink():
             continue
-        for child in sorted(top.iterdir()):
-            if child.is_dir():
-                units.extend((p, child.name) for p in sorted(child.glob(pattern)))
-            elif child.is_file() and child.match(pattern):
-                # Files written before the cache was split by checkout.
-                units.append((child, None))
-    ingest_dir = cache_dir / "ingest"
-    if ingest_dir.is_dir():
-        units.extend((p, None) for p in sorted(ingest_dir.iterdir()) if p.is_dir() and not p.name.startswith("."))
-    audit_dir = cache_dir / "audit"
-    if audit_dir.is_dir():
-        units.extend((p, None) for p in sorted(audit_dir.glob("*.json")))
-    units.extend((p, None) for p in sorted(cache_dir.glob("store_hash_stat_*.json")))
+        if files and entry.is_file(follow_symlinks=False):
+            out.append(Path(entry.path))
+        elif not files and entry.is_dir(follow_symlinks=False):
+            out.append(Path(entry.path))
+    return sorted(out)
+
+
+def _cache_units(cache_dir: Path) -> list[tuple[Path, str | None]]:
+    """Every prunable entry with the checkout tag it belongs to (None when it has none). No symlink is listed or entered."""
+    units: list[tuple[Path, str | None]] = []
+    for kind, suffix in (("base", ".sqlite"), ("base_cache", ".pkl")):
+        top = cache_dir / kind
+        for child in _scan(top, files=False):
+            units.extend((p, child.name) for p in _scan(child, files=True) if p.name.endswith(suffix) and not p.name.startswith("."))
+        # Files written before the cache was split by checkout.
+        units.extend((p, None) for p in _scan(top, files=True) if p.name.endswith(suffix) and not p.name.startswith("."))
+    units.extend((p, None) for p in _scan(cache_dir / "ingest", files=False) if not p.name.startswith("."))
+    units.extend((p, None) for p in _scan(cache_dir / "audit", files=True) if p.suffix == ".json")
+    units.extend((p, None) for p in _scan(cache_dir, files=True) if p.name.startswith("store_hash_stat_") and p.suffix == ".json")
     return units
 
 
-def _unit_size(path: Path) -> int:
+def _inside(path: Path, root: Path) -> bool:
     try:
-        if path.is_dir():
-            return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-        return path.stat().st_size
+        resolved = path.parent.resolve(strict=True) / path.name
     except OSError:
-        return 0
+        return False
+    return resolved.is_relative_to(root) and not path.is_symlink()
 
 
-def _remove_unit(path: Path) -> None:
+def _unit_size(path: Path) -> int:
+    if not path.is_dir() or path.is_symlink():
+        try:
+            return path.lstat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(path):
+        for name in filenames:
+            try:
+                total += os.lstat(os.path.join(dirpath, name)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _remove_unit(path: Path, root: Path) -> bool:
+    """Remove one entry. Refuses anything that is a symlink or does not sit inside the cache root."""
+    if not _inside(path, root):
+        return False
     if path.is_dir():
         doomed = path.parent / f".pruned.{path.name}.{os.getpid()}"
         try:
             path.rename(doomed)
         except OSError:
-            return
+            return False
         shutil.rmtree(doomed, ignore_errors=True)
     else:
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return False
+    return True
 
 
 def prune_cache_dir(
@@ -765,50 +825,71 @@ def prune_cache_dir(
     """Remove cache entries unused for max_age_days, then the least recently used until under max_bytes.
 
     An entry is never removed while a registered run is alive and either belongs to that run's
-    checkout (base files) or was used after that run started.
+    checkout (base files) or was used after that run started. The prune holds the cache lock, so no
+    run registers in the meantime, and it reads each entry's last use again just before removing it,
+    so a live run that uses an entry during the prune keeps it. Symlinks are never followed or removed,
+    and nothing outside the cache directory is touched.
     """
+    with cache_lock(cache_dir):
+        return _prune_locked(cache_dir, max_age_days=max_age_days, max_bytes=max_bytes, now=now)
+
+
+def _prune_locked(cache_dir: Path, *, max_age_days: float, max_bytes: int, now: float | None) -> dict[str, Any]:
+    root = cache_dir.resolve()
     now = time.time() if now is None else now
     live = _live_cache_runs(cache_dir)
     live_tags = {r["tag"] for r in live}
     protect_after = min((r["started"] for r in live), default=None)
 
+    def last_use(path: Path) -> float | None:
+        try:
+            return path.lstat().st_mtime
+        except OSError:
+            return None
+
+    def is_protected(tag: str | None, mtime: float) -> bool:
+        return (tag is not None and tag in live_tags) or (protect_after is not None and mtime >= protect_after)
+
     entries: list[dict[str, Any]] = []
     for path, tag in _cache_units(cache_dir):
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
+        mtime = last_use(path)
+        if mtime is None:
             continue
-        protected = (tag is not None and tag in live_tags) or (protect_after is not None and mtime >= protect_after)
-        entries.append({"path": path, "mtime": mtime, "size": _unit_size(path), "protected": protected})
+        entries.append({"path": path, "tag": tag, "mtime": mtime, "size": _unit_size(path)})
 
     removed: list[Path] = []
+
+    def try_remove(e: dict[str, Any], *, older_than: float | None) -> bool:
+        # Read the last use again: a live run may have used the entry since it was listed.
+        mtime = last_use(e["path"])
+        if mtime is None or is_protected(e["tag"], mtime):
+            return False
+        if older_than is not None and mtime >= older_than:
+            return False
+        if _remove_unit(e["path"], root):
+            removed.append(e["path"])
+            return True
+        return False
+
     cutoff = now - max_age_days * 86400
     kept: list[dict[str, Any]] = []
     for e in entries:
-        if e["mtime"] < cutoff and not e["protected"]:
-            _remove_unit(e["path"])
-            removed.append(e["path"])
-        else:
+        if not (e["mtime"] < cutoff and try_remove(e, older_than=cutoff)):
             kept.append(e)
     total = sum(e["size"] for e in kept)
     for e in sorted(kept, key=lambda x: x["mtime"]):
         if total <= max_bytes:
             break
-        if e["protected"]:
-            continue
-        _remove_unit(e["path"])
-        removed.append(e["path"])
-        total -= e["size"]
+        if try_remove(e, older_than=None):
+            total -= e["size"]
 
     for kind in ("base", "base_cache"):
-        top = cache_dir / kind
-        if top.is_dir():
-            for child in top.iterdir():
-                if child.is_dir() and child.name not in live_tags:
-                    try:
-                        child.rmdir()
-                    except OSError:
-                        pass
+        for child in _scan(cache_dir / kind, files=False):
+            if child.name not in live_tags:
+                try:
+                    child.rmdir()
+                except OSError:
+                    pass
     return {"removed": [str(p) for p in removed], "kept_bytes": total}
 
 
