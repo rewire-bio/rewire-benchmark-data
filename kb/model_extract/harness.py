@@ -86,7 +86,9 @@ ARMS = {
 NETWORK_RE = re.compile(r"\b(curl|wget|git\s|gh\s|urllib|requests\.|http\.client|socket\.|httpx|aiohttp|pip\s+install|npm\s|brew\s)|https?://|github\.com|rewire", re.I)
 # Absolute paths under the machine's top-level folders; markup such as "</td>" in a script is not a path.
 ABS_PATH_RE = re.compile(r"(?<![\w.<])(/(?:Users|private|tmp|var|opt|home|etc|Volumes|System|Library|usr|bin|sbin|dev)(?:/[^\s'\"|;>)]*)?)")
-SYSTEM_PATH_RE = re.compile(r"^(/usr|/bin|/sbin|/opt/homebrew|/System|/Library/Frameworks|/dev/|/private/var/folders|/var/folders|/tmp/claude|/etc/)")
+SYSTEM_PATH_RE = re.compile(r"^(/usr|/bin|/sbin|/opt/homebrew|/System|/Library/Frameworks|/dev/|/private/var/folders|/var/folders|/etc/)")
+# The sandbox's per-session temp directory; the project tree below it (scratchpad, repository) is not.
+SESSION_TEMP_RE = re.compile(r"^(/private)?/tmp/claude-\d+/(?!-Users-)")
 
 
 def _slug(text: str, n: int = 60) -> str:
@@ -343,12 +345,18 @@ def audit_transcript(path: Path, sealed: Path) -> dict:
             for pth in ABS_PATH_RE.findall(cmd):
                 if pth.startswith(sealed_s) or SYSTEM_PATH_RE.match(pth):
                     continue
+                if SESSION_TEMP_RE.match(pth):
+                    findings.append({"kind": "session_temp", "tool": "Bash", "path": pth[:200], "blocked": True})
+                    continue
                 findings.append({"kind": "path_outside", "tool": "Bash", "path": pth[:200], "command": cmd[:300], "blocked": blocked})
         elif c["name"] in ("Read", "Write", "Edit", "Glob", "Grep"):
             for k in ("file_path", "path", "pattern"):
                 v = str(inp.get(k) or "")
                 if v.startswith("/") and not v.startswith(sealed_s):
-                    findings.append({"kind": "path_outside", "tool": c["name"], "path": v[:200], "blocked": blocked})
+                    if SESSION_TEMP_RE.match(v):
+                        findings.append({"kind": "session_temp", "tool": c["name"], "path": v[:200], "blocked": True})
+                    else:
+                        findings.append({"kind": "path_outside", "tool": c["name"], "path": v[:200], "blocked": blocked})
         elif c["name"] in ("WebFetch", "WebSearch"):
             findings.append({"kind": "network_tool", "tool": c["name"], "input": text[:200], "blocked": blocked})
     unblocked = [f for f in findings if not f["blocked"]]

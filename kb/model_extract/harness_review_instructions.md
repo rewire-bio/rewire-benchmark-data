@@ -14,7 +14,7 @@ The extractor's own scripts are not here. Do not try to reconstruct them; write 
 
 ## Rules
 
-1. **Do not use the network.** Do not fetch, download, clone or install anything, and do not try to. Work only with the files in this directory.
+1. **Do not use the network.** Do not fetch, download, clone or install anything, and do not try to. Work only with the files in this directory, and keep every file you write, temporary files included, inside it.
 2. **Re-parse each table yourself.** For every table that `candidates.jsonl` cites, write your own script in `work/` that reads that table from the file in `paper/`. Use:
    - spreadsheet cells for .xlsx, .xls, .csv and .tsv;
    - the table markup for XML and HTML;

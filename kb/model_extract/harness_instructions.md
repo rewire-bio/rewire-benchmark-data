@@ -11,7 +11,7 @@ Write your output to `candidates.jsonl` in this directory: one JSON object per r
 
 ## Rules
 
-1. **Do not use the network.** Do not fetch, download, clone or install anything, and do not try to. Work only with the files in this directory. If a file you need is missing, say so in `notes.md` and carry on with what you have.
+1. **Do not use the network.** Do not fetch, download, clone or install anything, and do not try to. Work only with the files in this directory, and keep every file you write, temporary files included, inside it. If a file you need is missing, say so in `notes.md` and carry on with what you have.
 2. **Read every file in `paper/`** before you decide what to extract. Find every table that reports results, in the article and in every supplement. That includes results printed in running text, where the text gives a value for a named method on named data.
 3. **Extract every cell** of each result table, not a selection. A result is a number that reports how well a method, model, tool, pipeline or system performed on some data, or what it cost to run (time, memory, money). These are not results: dataset sizes, sample counts, hyperparameters, thresholds chosen in advance, p-values on their own, and row or reference numbers.
 4. **Parse tables with code.** For every table with more than a handful of cells, write a script in `work/` that reads the table from the file and writes its cells. Read the native format where one exists:
