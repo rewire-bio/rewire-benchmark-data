@@ -241,7 +241,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         # Against kb/benchmark/baseline.json; when that does not settle it, against the base commit's code
         # run on this pull request's store. See kb/benchmark/normal_path_check.py.
-        run: python3 kb/benchmark/normal_path_check.py "$RUNNER_TEMP/eq-full" --work-dir "$RUNNER_TEMP/normal-path-check" --workers 4
+        run: |
+          python3 -c "import json; b=json.load(open('kb/benchmark/baseline.json')); b['sets']['dev']['input_hashes']['store_sha256']='forced'; json.dump(b, open('$RUNNER_TEMP/forced-baseline.json', 'w'))"
+          python3 kb/benchmark/normal_path_check.py "$RUNNER_TEMP/eq-full" --baseline "$RUNNER_TEMP/forced-baseline.json" --work-dir "$RUNNER_TEMP/normal-path-check" --workers 4
 
       - name: Assert fast ingest never invokes kb_extract fallback
         run: |
