@@ -3294,6 +3294,15 @@ class TestFastLoopCaches(unittest.TestCase):
                 self.assertTrue(path.is_file(), name)
             self.assertTrue((outside / "entry/manifest.json").is_file())
             self.assertEqual(rep["removed"], [str(real_old)])
+            # Each layer holds on its own: listing skips links, and removal refuses a path through one.
+            self.assertEqual(bench_common._scan(cache / "base", files=False), [])
+            self.assertEqual(bench_common._scan(cache / "base", files=True), [])
+            self.assertEqual(bench_common._scan(cache / "audit", files=True), [])
+            for path in (cache / "base/ffffffffffff/precious.sqlite", cache / "audit/data.json", cache / "ingest/key", cache / "base/old.sqlite"):
+                self.assertFalse(bench_common._remove_unit(path, cache.resolve()), path)
+            self.assertFalse(bench_common._remove_unit(outside / "data.json", cache.resolve()))
+            for name, path in precious.items():
+                self.assertTrue(path.is_file(), name)
             # The links themselves stay: removing them is the owner's choice.
             self.assertTrue((cache / "base/ffffffffffff").is_symlink())
             self.assertTrue((cache / "audit").is_symlink())
@@ -3335,6 +3344,26 @@ class TestFastLoopCaches(unittest.TestCase):
                 holder.stdout.close()
             self.assertGreater(waited, 0.8, "registration did not wait for the lock")
             (cache / "active" / f"{os.getpid()}.json").unlink()
+
+            holder = subprocess.Popen(
+                [
+                    sys.executable, "-c",
+                    "import sys, time; sys.path.insert(0, sys.argv[1]); import common\n"
+                    "with common.cache_lock(__import__('pathlib').Path(sys.argv[2])):\n"
+                    "    print('held', flush=True); time.sleep(1.5)\n",
+                    str(KB_DIR / "benchmark"), str(cache),
+                ],
+                stdout=subprocess.PIPE, text=True,
+            )
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                t0 = bench_common.time.time()
+                bench_common.prune_cache_dir(cache)
+                waited = bench_common.time.time() - t0
+            finally:
+                holder.wait(timeout=30)
+                holder.stdout.close()
+            self.assertGreater(waited, 0.8, "prune did not wait for the lock")
 
             # A live run (started an hour ago) uses an old entry while the prune is running: it stays.
             day = 86400.0
@@ -3839,13 +3868,14 @@ class TestNormalPathCheck(unittest.TestCase):
 
     def test_rename_out_of_the_pipeline_counts_both_paths(self) -> None:
         repo = self._git_repo()
+        # Rename detection on, as in git's default porcelain configuration.
+        subprocess.run(["git", "config", "diff.renames", "true"], cwd=repo, check=True)
         self._commit(repo, {"kb/rules.py": "RULES = 1\n" * 20, "docs/a.md": "a\n"}, "base")
-        (repo / "tools").mkdir()
-        subprocess.run(["git", "mv", "kb/rules.py", "tools/rules.py"], cwd=repo, check=True)
+        subprocess.run(["git", "mv", "kb/rules.py", "docs/rules.py"], cwd=repo, check=True)
         subprocess.run(["git", "commit", "-q", "-m", "move"], cwd=repo, check=True)
         paths = self.npc.changed_paths(repo, "HEAD^1")
         self.assertIn("kb/rules.py", paths)
-        self.assertIn("tools/rules.py", paths)
+        self.assertIn("docs/rules.py", paths)
         self.assertTrue(self.npc.touches_pipeline(paths))
 
     def test_baseline_comes_from_the_base_commit(self) -> None:
