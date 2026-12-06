@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-06T17:02:09Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #581: intake-581-20261206-model-opendde-v2. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "308dfc54606a12729cb9710ddcf8d340a7761a9d3baacec4266f9ef55536df3b",
+    "kg.json": "fdb03f4e490c323f8ccf74f186b085d3b37b4e63ea626a5ddbfdff9549422886"
+  },
+  "source_artifacts": {
+    "intake-581-20261206-source-client-challenge": "32ed63159c77e21ee19ca1b9aa3213ccf0218eb59539560b132a8e68ef0e18ea",
+    "intake-581-20261206-source-opendde-v2-closing-the-loop-for-recursive-learning-on-biolog": "325f1ac69d53d66c61ac79dea885af641e4f3165ad86523083dc1c171f4a7fd9",
+    "intake-581-20261206-source-github-aurekaresearch-opendde-an-open-source-drug-discovery": "1fdbb2d13ae2fbfce7f9e534be4d033e85030570faedef1cb74640b58f56a93d",
+    "intake-581-20261206-source-client-challenge-2": "32ed63159c77e21ee19ca1b9aa3213ccf0218eb59539560b132a8e68ef0e18ea",
+    "intake-581-20261206-source-2607-03787-folding-reasoning-and-scaling-with-open-source-dr": "b1382a76483d4a6826038fe7bd7ca58a23511f7081e4c9c752e4fdc9263acc6d"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47676154208"
+}
