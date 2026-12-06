@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-06T16:59:19Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #580: intake-580-20261206-model-bridgerna. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "0ff53e7d1f7003219da2f3d6fe7991f16aaac01e0cc557ba3981cf6f4a5cf6a5",
+    "kg.json": "fbca15fb7280eb8e76b13e115fca73f62cd0c73f4349c9e08a92d9d06f796e88"
+  },
+  "source_artifacts": {
+    "intake-580-20261206-source-nasa-launches-foundation-model-to-support-medical-research-n": "66d5f445b481f0158cdc7161b7192cb17594f909ad36851ccdabb097032125be",
+    "intake-580-20261206-source-nasa-compbio-nasa-bridgerna-foundation-model-hugging-face": "a5d580ec647d8772bc962c3f34fa256e05844ac5cff924ee5e3f4a4578f2acef",
+    "intake-580-20261206-source-ai4ls-bridgerna-at-bridgerna-release-nasa-ai4ls-github": "d876978de08902dbc546bc8af09db8551cf2ef126bd6ba99f9ce22ab4ea4483f",
+    "intake-580-20261206-source-ai4ls-bridgerna-benchmarks-at-main-nasa-ai4ls-github": "49e9d86385aac4bb548dae094a883f8018f6a3b45c83095a6e18229bb69a6f8e",
+    "intake-580-20261206-source-bridgerna": "da4cc46acbdef70584b6996a9c6de9f76ba246324c2e21cfbd09840ec2a1fa7f"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47676154208"
+}
