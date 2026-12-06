@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-06T17:05:11Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #582: intake-582-20261206-benchmark-sabdab2-bench. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "6d63d611cd8441f15eae112d463af12fe14476a55b0db0e08b629236f815269f",
+    "kg.json": "ca143ae334134fe40b8b2bb866a3a08697fe91ecccdf34d5883bd5e11612eec0"
+  },
+  "source_artifacts": {
+    "intake-582-20261206-source-beyond-alphafold-3-a-standardised-benchmark-of-open-source-c": "913dfc13a5dbd05b11c7e89ed43e049fb8881438fbc3ed7c6a899dd5323e7b3a",
+    "intake-582-20261206-source-predicted-structures-in-34-beyond-alphafold-3-a-standardised": "2c3668164c3fdae10a6d84a4d3ca9a61b97c54bb3f6306b963a58f9c8e0e69dd",
+    "intake-582-20261206-source-preparing-to-download": "15e9915e2b35e71cb2588d8e19eef525ecdcd83ccce025778a98f8a527f1d277",
+    "intake-582-20261206-source-client-challenge": "32ed63159c77e21ee19ca1b9aa3213ccf0218eb59539560b132a8e68ef0e18ea",
+    "intake-582-20261206-source-arxiv-org-pdf-2609-15552": "44eb05b4c379e1e3072c7ddda78d5e95b1cfefd32e9f1b93e4a91d9fbeb5c2ec"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47676154208"
+}
