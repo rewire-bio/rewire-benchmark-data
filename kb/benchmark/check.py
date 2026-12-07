@@ -135,6 +135,17 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
                 not_measured_reason=wt3_nm,
             )
 
+    hb_clean = (m.get("held_back") or {}).get("clean") or {}
+    if hb_clean:
+        hb_g = hb_clean.get("gold_results")
+        add(
+            "held_back.clean.recall_headline",
+            hb_clean.get("recall_headline"),
+            "rate_higher",
+            denom=hb_g,
+            not_measured_reason="not measured: 0 gold results on clean held-back papers" if not hb_g else None,
+        )
+
     if "stage3" in m:
         s3 = m["stage3"]
         if "matched_and_promoted" in s3:
@@ -580,9 +591,6 @@ def compare_against_baseline(
     }
 
 
-HELD_BACK_LABEL = "held-back paper"
-
-
 def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
     """Strip per-paper test rows in committed baseline.json while retaining split totals and stage6.paper_hashes."""
     clean = copy.deepcopy(metrics)
@@ -591,10 +599,6 @@ def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
         s1["papers"] = [p for p in s1["papers"] if p.get("split") != "test"]
     s2 = clean.get("stage2")
     if isinstance(s2, dict):
-        test_sids = {p["source_id"] for p in s2.get("per_paper") or [] if p.get("split") == "test"}
-        wt3 = s2.get("without_top3_papers")
-        if isinstance(wt3, dict) and isinstance(wt3.get("excluded_papers"), list):
-            wt3["excluded_papers"] = [HELD_BACK_LABEL if sid in test_sids else sid for sid in wt3["excluded_papers"]]
         if isinstance(s2.get("per_paper"), list):
             s2["per_paper"] = [p for p in s2["per_paper"] if p.get("split") != "test"]
         ul = s2.get("unparsed_gold_locators")
@@ -611,6 +615,10 @@ def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
             s3["per_paper"] = [p for p in s3["per_paper"] if p.get("split") != "test"]
     s5 = clean.get("stage5")
     if isinstance(s5, dict):
+        # Categories hold findings from one or two papers, so a set with held-back findings
+        # keeps only the overall known-finding totals.
+        if s5.get("split") != "dev":
+            s5.pop("known_findings_by_category", None)
         if isinstance(s5.get("no_check_implemented_targets"), list):
             s5["no_check_implemented_targets"] = [
                 t for t in s5["no_check_implemented_targets"] if t.get("split") != "test"
@@ -648,6 +656,26 @@ def _strip_transient_cost(scorecard: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def scorecard_cohort(scorecard: dict[str, Any]) -> str:
+    mode = scorecard.get("run_mode") or {}
+    return str(mode.get("cohort") or (scorecard.get("metadata") or {}).get("cohort") or "all")
+
+
+def cohort_mismatch_reason(scorecard: dict[str, Any], baseline_doc: dict[str, Any] | None, baseline_path: Path) -> str | None:
+    """A cohort run belongs only to its own baseline file (baseline-<cohort>.json), and a full run
+    never to a cohort baseline, so a subset can neither replace nor be judged as the full set."""
+    cohort = scorecard_cohort(scorecard)
+    if cohort != "all" and baseline_path.name != f"baseline-{cohort}.json":
+        return f"a scorecard of cohort {cohort} goes with baseline-{cohort}.json, not {baseline_path.name}"
+    if cohort == "all" and baseline_path.name.startswith("baseline-"):
+        return f"a full scorecard does not go with the cohort baseline {baseline_path.name}"
+    if baseline_doc is not None:
+        base_cohort = str(baseline_doc.get("cohort") or "all")
+        if base_cohort != cohort:
+            return f"the scorecard is cohort {cohort} but {baseline_path.name} records cohort {base_cohort}"
+    return None
+
+
 def baseline_refusal_reason(scorecard: dict[str, Any]) -> str | None:
     """Why this scorecard must not become a baseline, or None when it came from a normal full run."""
     mode = scorecard.get("run_mode") or {}
@@ -673,6 +701,9 @@ def build_baseline_document(
         "tolerances": TOLERANCES,
         "sets": sets,
     }
+    cohort = scorecard_cohort(all_scorecard)
+    if cohort != "all":
+        doc["cohort"] = cohort
     if all_scorecard.get("input_hashes"):
         doc["input_hashes"] = all_scorecard["input_hashes"]
     return doc
@@ -714,6 +745,10 @@ def main() -> int:
         if refusal:
             print(f"Refusing --write-baseline: primary scorecard is not from a normal run: {refusal}", file=sys.stderr)
             return 2
+        cohort_refusal = cohort_mismatch_reason(scorecard, None, args.baseline)
+        if cohort_refusal:
+            print(f"Refusing --write-baseline: {cohort_refusal}", file=sys.stderr)
+            return 2
         all_miss, all_miss_det = _infer_stage_denominator_cache_missing(scorecard)
         if all_miss > 0:
             print(
@@ -731,6 +766,9 @@ def main() -> int:
             if dev_refusal:
                 print(f"Refusing --write-baseline: dev scorecard is not from a normal run: {dev_refusal}", file=sys.stderr)
                 return 2
+            if scorecard_cohort(dev_sc) != scorecard_cohort(scorecard):
+                print("Refusing --write-baseline: the dev and primary scorecards come from different cohorts", file=sys.stderr)
+                return 2
             dev_miss, dev_miss_det = _infer_stage_denominator_cache_missing(dev_sc)
             if dev_miss > 0:
                 print(
@@ -742,6 +780,10 @@ def main() -> int:
         if args.baseline.is_file():
             # A run covers one set; keep the committed baseline of the sets this run did not measure.
             existing = json.loads(args.baseline.read_text(encoding="utf-8"))
+            existing_refusal = cohort_mismatch_reason(scorecard, existing, args.baseline)
+            if existing_refusal:
+                print(f"Refusing --write-baseline: {existing_refusal}", file=sys.stderr)
+                return 2
             for name, kept in (existing.get("sets") or {}).items():
                 doc["sets"].setdefault(name, kept)
             if scorecard["set"] != "all" and existing.get("input_hashes"):
@@ -757,6 +799,10 @@ def main() -> int:
     baseline_doc = json.loads(args.baseline.read_text(encoding="utf-8"))
     if baseline_doc.get("placeholder"):
         print(f"Baseline {args.baseline} is an unpopulated placeholder; run CI and write baseline first.", file=sys.stderr)
+        return 2
+    compare_refusal = cohort_mismatch_reason(scorecard, baseline_doc, args.baseline)
+    if compare_refusal:
+        print(f"Cannot compare: {compare_refusal}", file=sys.stderr)
         return 2
 
     try:

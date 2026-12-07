@@ -231,12 +231,10 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             f"- Unmatched pipeline cells: {s2['unmatched_pipeline_cells']} | Promoted sample pool: {s2.get('promoted_sample_pool', 0)} (unmatched: {s2.get('promoted_unmatched_sample_pool', 0)}; precision sample: {s2['precision_sample_count']})",
         ])
         if wt3:
-            test_sids = {p["source_id"] for p in s2.get("per_paper") or [] if p.get("split") == "test"}
-            wt3_names = ["held-back paper" if sid in test_sids else sid for sid in wt3.get("excluded_papers") or []]
             wt3_g = wt3.get("gold_results_total", 0)
             wt3_m = wt3.get("matched_total", 0)
             lines.append(
-                f"- Headline without 3 largest papers ({', '.join(wt3_names)}): "
+                f"- Development headline without 3 largest development papers ({', '.join(wt3.get('excluded_papers') or [])}): "
                 f"{wt3_m}/{wt3_g} ({_pct(wt3.get('recall_headline'), not_measured_msg='not measured: 0 remaining gold results')}); "
                 f"ambiguous={wt3.get('ambiguous', 0)}, "
                 f"same_row_value_col_differs={wt3.get('same_row_value_col_differs', 0)}, "
@@ -475,7 +473,12 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             "| Category | Eval | No check impl | Readable | Tables | Promoted | Expected raised | Recall |",
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ])
-        for cat, b in s5["known_findings_by_category"].items():
+        # Per-category rows only where no held-back finding is included: several categories hold
+        # findings from one or two papers, so a held-back row would be a per-paper score.
+        by_category = s5["known_findings_by_category"] if scorecard.get("set") == "dev" else {}
+        if not by_category:
+            lines.append("| (categories reported on the development set only) | | | | | | | |")
+        for cat, b in by_category.items():
             bf = b.get("funnel") or {}
             lines.append(
                 f"| {cat} | {b['evaluated']} | {b.get('no_check_implemented', 0)} | {bf.get('paper_readable', '-')} | {bf.get('tables_extracted', '-')} | "
@@ -654,6 +657,38 @@ def _load_promoted_cache_from_checkpoints(
     return cache
 
 
+def held_back_partition(metrics: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Held-back totals split into clean papers and papers seen during development.
+
+    Aggregates only. Returns None when the run has no held-back papers or no Stage 2 rows.
+    """
+    test_papers = [p for p in papers if p.get("split") == "test"]
+    s2 = metrics.get("stage2") or {}
+    if not test_papers or not s2.get("per_paper"):
+        return None
+    s1_rows = {r["source_id"]: r for r in (metrics.get("stage1") or {}).get("papers") or []}
+    s2_rows = {r["source_id"]: r for r in s2.get("per_paper") or []}
+    s3_rows = {r["source_id"]: r for r in (metrics.get("stage3") or {}).get("per_paper") or []}
+    out: dict[str, Any] = {}
+    for group, members in (
+        ("clean", [p for p in test_papers if not p.get("seen_in_development")]),
+        ("seen_in_development", [p for p in test_papers if p.get("seen_in_development")]),
+    ):
+        sids = [p["source_id"] for p in members]
+        gold = sum(int((s2_rows.get(sid) or {}).get("gold_results") or 0) for sid in sids)
+        found = sum(int((s2_rows.get(sid) or {}).get("matched_total") or 0) for sid in sids)
+        out[group] = {
+            "papers": len(sids),
+            "with_numeric_candidate": sum(1 for sid in sids if int((s1_rows.get(sid) or {}).get("candidates") or 0) > 0),
+            "gold_results": gold,
+            "found": found,
+            "recall_headline": round(found / gold, 4) if gold else None,
+            "found_and_promoted": sum(int((s3_rows.get(sid) or {}).get("matched_and_promoted") or 0) for sid in sids),
+            "promoted_results": sum(int((s3_rows.get(sid) or {}).get("promoted_results") or 0) for sid in sids),
+        }
+    return out
+
+
 def run_benchmark(
     *,
     root: Path = REPO_ROOT,
@@ -755,6 +790,9 @@ def run_benchmark(
     stage_status: dict[str, dict[str, Any]] = {}
 
     def build_and_write_scorecard() -> dict[str, Any]:
+        held_back = held_back_partition(metrics, papers)
+        if held_back:
+            metrics["held_back"] = held_back
         failed = [f"stage{n}" for n in active_stages if (stage_status.get(f"stage{n}") or {}).get("status") == "failed"]
         cost_section["total_wall_seconds"] = round(time.perf_counter() - t_run_start, 3)
         hashed_payload = {
@@ -780,10 +818,10 @@ def run_benchmark(
                 "fast": fast,
                 "paper_filter": paper_filter_key,
                 "cache": cache_dir is not None,
+                "cohort": cohort,
             },
             "metadata": {
                 "benchmark_date": BENCHMARK_DATE,
-                "cohort": cohort,
                 "python": platform.python_version(),
                 "platform": sys.platform,
                 "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

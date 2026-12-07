@@ -461,7 +461,42 @@ def gold_share_report(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "largest_share": round(largest / gold, 4) if gold else 0.0,
             "papers_over_cap": over if split == "dev" else len(over),
         }
+        if split == "test":
+            out[split]["seen_in_development"] = sum(1 for r in split_rows if r.get("seen_in_development"))
     return out
+
+
+def mark_seen_in_development(rows: list[dict[str, Any]], root: Path) -> None:
+    """Flag held-back papers whose DOI belongs to a Stage 5 known finding that ran on development runs.
+
+    Every known finding ran on pull requests before cohort v2, except those on cohort v1 test papers,
+    which were held back from the start. A held-back paper sharing a DOI with any other finding source
+    was seen during development, so it is reported apart from the clean held-back papers.
+    """
+    kf_path = root / "kb/benchmark/known_findings.jsonl"
+    if not kf_path.is_file():
+        return
+    doi_by_source: dict[str, str] = {}
+    for line in (root / "data/entities/sources.jsonl").read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            rec = json.loads(line)
+            doi = str((rec.get("attributes") or {}).get("doi") or "").strip().lower()
+            if doi:
+                doi_by_source[rec["id"]] = doi
+    v1_test = {r["source_id"] for r in rows if r.get("cohort") == "v1" and r["split"] == "test"}
+    seen_dois: set[str] = set()
+    for line in kf_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        finding = json.loads(line)
+        if finding.get("source_id") in v1_test:
+            continue
+        for sid in [finding.get("source_id"), *(finding.get("all_source_ids") or [])]:
+            if sid in doi_by_source:
+                seen_dois.add(doi_by_source[sid])
+    for row in rows:
+        if row["split"] == "test" and row["doi"].strip().lower() in seen_dois:
+            row["seen_in_development"] = True
 
 
 def select_papers_with_report(root: Path = REPO_ROOT) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -469,6 +504,7 @@ def select_papers_with_report(root: Path = REPO_ROOT) -> tuple[list[dict[str, An
     v1_rows = select_cohort_v1(pinned, buckets)
     v2_rows, report = select_cohort_v2(v1_rows, buckets)
     all_rows = v1_rows + v2_rows
+    mark_seen_in_development(all_rows, root)
     all_rows.sort(key=lambda r: (r["split"], r["stratum"], r["subtype"], r["source_id"]))
     report["gold_share"] = gold_share_report(all_rows)
     return all_rows, report

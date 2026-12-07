@@ -81,6 +81,53 @@ class TestSelectionAndCommon(unittest.TestCase):
         # A pool smaller than the target is taken whole.
         self.assertEqual(bench_select.allocate_targets({"a": 3, "b": 2}, {"a": 1}, 100), {"a": 3, "b": 2})
 
+    def test_seen_in_development_flags(self) -> None:
+        rows = bench_common.load_selected_papers(bench_common.PAPERS_PATH)
+        seen = {r["source_id"] for r in rows if r.get("seen_in_development")}
+        self.assertEqual(len(seen), 9)
+        self.assertIn("rna-splicing-20261011-alavi2026-source-article", seen)
+        self.assertIn("cell-type-20261009-source-wu2025-supp", seen)
+        self.assertTrue(all(r["split"] == "test" for r in rows if r.get("seen_in_development")))
+
+    def test_committed_baseline_has_no_derivable_held_back_paper_figures(self) -> None:
+        papers = bench_common.load_selected_papers(bench_common.PAPERS_PATH)
+        test_sids = {p["source_id"] for p in papers if p["split"] == "test"}
+        for name in ("baseline.json", "baseline-v1.json"):
+            doc = json.loads((BENCH_DIR / name).read_text(encoding="utf-8"))
+            hits: list[str] = []
+
+            def walk(node: object, path: list[str]) -> None:
+                if isinstance(node, dict):
+                    for k, v in node.items():
+                        if k in test_sids:
+                            hits.append("/".join(path + [k]))
+                        walk(v, path + [str(k)])
+                elif isinstance(node, list):
+                    for i, v in enumerate(node):
+                        walk(v, path + [str(i)])
+                elif isinstance(node, str) and node in test_sids:
+                    hits.append("/".join(path))
+
+            walk(doc, [])
+            # Only the per-paper repeat hashes may name a held-back paper.
+            self.assertEqual([h for h in hits if "/stage6/paper_hashes/" not in h], [], name)
+            for set_name, entry in (doc.get("sets") or {}).items():
+                m = entry.get("metrics") or {}
+                wt3 = (m.get("stage2") or {}).get("without_top3_papers")
+                if wt3:
+                    self.assertEqual(wt3.get("split"), "dev", (name, set_name))
+                if set_name != "dev":
+                    self.assertNotIn("known_findings_by_category", m.get("stage5") or {}, (name, set_name))
+
+    def test_cohort_scorecard_only_matches_its_own_baseline(self) -> None:
+        full = {"run_mode": {"cohort": "all"}}
+        v1 = {"run_mode": {"cohort": "v1"}}
+        self.assertIsNone(bench_check.cohort_mismatch_reason(full, {}, Path("kb/benchmark/baseline.json")))
+        self.assertIsNotNone(bench_check.cohort_mismatch_reason(v1, None, Path("kb/benchmark/baseline.json")))
+        self.assertIsNotNone(bench_check.cohort_mismatch_reason(full, None, Path("kb/benchmark/baseline-v1.json")))
+        self.assertIsNone(bench_check.cohort_mismatch_reason(v1, {"cohort": "v1"}, Path("kb/benchmark/baseline-v1.json")))
+        self.assertIsNotNone(bench_check.cohort_mismatch_reason(v1, {}, Path("kb/benchmark/baseline-v1.json")))
+
     def test_cohort_v2_keeps_v1_rows_and_one_row_per_doi(self) -> None:
         def row(sid: str, doi: str, stratum: str, subtype: str, split: str) -> dict:
             return {
@@ -1543,10 +1590,25 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0", no_impl_ids)
         self.assertEqual(sum(1 for t in kf_all["targets"] if t["has_implemented_check"]), 11)
         self.assertEqual(sum(1 for t in kf_dev["targets"] if t["has_implemented_check"]), 7)
-        # Run on cohort v1 alone, papers added later count as external again, as in the v1 baseline.
-        kf_dev_v1 = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="dev", cohort="v1")
-        self.assertEqual(sum(1 for t in kf_dev_v1["targets"] if t["has_implemented_check"]), 9)
-        self.assertEqual(len(kf_dev_v1["no_check_implemented_targets"]), 6)
+        # A cohort run never brings a held-back finding into the dev set, whichever cohort its paper is in,
+        # and a finding is held back when any of its sources shares a DOI with a held-back paper.
+        papers = bench_common.load_selected_papers(bench_common.PAPERS_PATH)
+        test_sids = {p["source_id"] for p in papers if p["split"] == "test"}
+        test_dois = {p["doi"].lower() for p in papers if p["split"] == "test"}
+
+        def touches_test(item: dict) -> bool:
+            for sid in [item.get("source_id"), *(item.get("all_source_ids") or [])]:
+                if sid in test_sids:
+                    return True
+                doi = str(((snap.sources_by_id.get(sid) or {}).get("attributes") or {}).get("doi") or "").lower()
+                if doi in test_dois:
+                    return True
+            return False
+
+        for cohort in ("all", "v1", "v2"):
+            kf = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="dev", cohort=cohort)
+            items = kf["targets"] + kf["negative_controls"] + kf["no_check_implemented_targets"] + kf["massspecgym_design_set"]
+            self.assertEqual([i["finding_id"] for i in items if touches_test(i)], [], cohort)
 
         # Synthetic repo test: custom paper_pipeline rule is picked up strictly from temp root.
         with tempfile.TemporaryDirectory() as td:
@@ -2997,7 +3059,9 @@ class TestFastLoopCaches(unittest.TestCase):
             def get(self, key: str, default: object = None) -> object:
                 raise FirstAttemptUsed(key)
 
-        def run_dirs(*, cache_dir: Path | None, repeats: int, td: str) -> list[str]:
+        def run_dirs(
+            *, cache_dir: Path | None, repeats: int, td: str, raises: type[BaseException] = FirstAttemptUsed
+        ) -> list[str]:
             calls: list[str] = []
 
             def fake_run(**kwargs: object) -> dict[str, object]:
@@ -3007,7 +3071,7 @@ class TestFastLoopCaches(unittest.TestCase):
             ctx = types.SimpleNamespace(cache_dir=cache_dir, objs_by_sha={})
             with mock.patch.object(bench_stages, "_run_paper_pipeline_isolated", side_effect=fake_run), mock.patch.object(
                 bench_stages, "read_archive_bytes", return_value=b"bytes"
-            ), self.assertRaises(FirstAttemptUsed):
+            ), self.assertRaises(raises):
                 bench_stages._evaluate_single_paper(
                     paper={"source_id": "p1", "stratum": "pdf_only", "split": "dev", "archive_key": "k" * 64},
                     root=Path(td),
@@ -3021,9 +3085,9 @@ class TestFastLoopCaches(unittest.TestCase):
             return calls
 
         with tempfile.TemporaryDirectory() as td:
-            # Normal path, as on main: the first attempt is kept, and the repeat run is a second directory.
-            self.assertEqual(run_dirs(cache_dir=None, repeats=1, td=td), ["run1"])
-            self.assertEqual(run_dirs(cache_dir=None, repeats=2, td=td), ["run1", "run2"])
+            # Normal path: a timed-out ingest stops the run instead of being scored or repeated.
+            self.assertEqual(run_dirs(cache_dir=None, repeats=1, td=td, raises=bench_stages.IngestTimeoutError), ["run1"])
+            self.assertEqual(run_dirs(cache_dir=None, repeats=2, td=td, raises=bench_stages.IngestTimeoutError), ["run1"])
             # Cached fast loop: one retry of the first run.
             self.assertEqual(run_dirs(cache_dir=Path(td) / "cache", repeats=1, td=td), ["run1", "run1"])
 
@@ -3092,9 +3156,9 @@ class TestFastLoopCaches(unittest.TestCase):
             )
             fast = self._fast_run(root, papers_path, Path(td) / "fast", cache_dir)
 
-            self.assertEqual(normal["run_mode"], {"fast": False, "paper_filter": None, "cache": False})
-            self.assertEqual(subset["run_mode"], {"fast": False, "paper_filter": ["mock-xml"], "cache": False})
-            self.assertEqual(fast["run_mode"], {"fast": True, "paper_filter": None, "cache": True})
+            self.assertEqual(normal["run_mode"], {"fast": False, "paper_filter": None, "cache": False, "cohort": "all"})
+            self.assertEqual(subset["run_mode"], {"fast": False, "paper_filter": ["mock-xml"], "cache": False, "cohort": "all"})
+            self.assertEqual(fast["run_mode"], {"fast": True, "paper_filter": None, "cache": True, "cohort": "all"})
             # The marker is outside the hashed part, so equal results keep equal hashes.
             self.assertEqual(normal["scorecard_sha256"], fast["scorecard_sha256"])
             self.assertEqual(normal["scorecard_sha256"], subset["scorecard_sha256"])

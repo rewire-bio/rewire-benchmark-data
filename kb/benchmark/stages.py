@@ -1848,31 +1848,50 @@ def _restore_ingest_cache(
     return True
 
 
+class IngestTimeoutError(RuntimeError):
+    """A normal run stops on an ingest timeout: a timed-out step gives a different output,
+    which would otherwise be scored and counted as a repeatability failure."""
+
+
+def _ingest_timeout_error(source_id: str, detail: str) -> IngestTimeoutError:
+    return IngestTimeoutError(f"ingest of {source_id} timed out ({detail}); rerun on a less loaded machine")
+
+
 def _mentions_timeout(row: Any) -> bool:
+    return _timeout_text(row) is not None
+
+
+def _timeout_text(row: Any) -> str | None:
     if not isinstance(row, dict):
-        return False
+        return None
     for val in row.values():
         if isinstance(val, str):
             low = val.lower()
             if "etimedout" in low or "timed out" in low:
-                return True
-    return False
+                return val[:300]
+    return None
 
 
 def _ingest_run_saw_timeout(ingest_doc: dict[str, Any], work_dir: Path) -> bool:
-    """True when any step of this ingest run timed out.
+    return _ingest_timeout_detail(ingest_doc, work_dir) is not None
+
+
+def _ingest_timeout_detail(ingest_doc: dict[str, Any], work_dir: Path) -> str | None:
+    """The text of the first ingest step that timed out in this run, or None.
 
     ingest.json lists a failed member as a refusal only when the object produced no layer
     and no other refusal, so the per-member rows in unsupported.jsonl are read as well.
     The work directory starts empty, so every row there comes from this run.
     """
-    if any(_mentions_timeout(ref) for ref in ingest_doc.get("refusals") or []):
-        return True
+    for ref in ingest_doc.get("refusals") or []:
+        text = _timeout_text(ref)
+        if text is not None:
+            return text
     unsupported = work_dir / "data" / "omics" / "layers" / "unsupported.jsonl"
     try:
         lines = unsupported.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return False
+        return None
     for line in lines:
         if not line.strip():
             continue
@@ -1881,11 +1900,12 @@ def _ingest_run_saw_timeout(ingest_doc: dict[str, Any], work_dir: Path) -> bool:
         except json.JSONDecodeError:
             low = line.lower()
             if "etimedout" in low or "timed out" in low:
-                return True
+                return line[:300]
             continue
-        if _mentions_timeout(row):
-            return True
-    return False
+        text = _timeout_text(row)
+        if text is not None:
+            return text
+    return None
 
 
 def _discard_ingest_cache_entry(entry_dir: Path) -> None:
@@ -2271,7 +2291,7 @@ def _run_paper_pipeline_isolated(
             rollback_s = time.perf_counter() - t_rb0
 
     ingest_json = json.loads((out_dir / "ingest.json").read_text(encoding="utf-8"))
-    ingest_timeout = _ingest_run_saw_timeout(ingest_json, work_dir)
+    ingest_timeout = _ingest_timeout_detail(ingest_json, work_dir)
     candidates = [
         json.loads(l) for l in (out_dir / "candidates.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()
     ]
@@ -2448,6 +2468,8 @@ def _evaluate_single_paper(
         shutil.rmtree(run_dir_1, ignore_errors=True)
         res1 = _run_once(run_dir_1, measure_mem=measure_memory)
         ingest_timeout_retried = True
+    elif res1["ingest_timeout"]:
+        raise _ingest_timeout_error(sid, str(res1["ingest_timeout"]))
 
     repeat_checked = 0
     repeat_equal = 0
@@ -2461,6 +2483,8 @@ def _evaluate_single_paper(
     if repeats >= 2:
         run_dir_2 = scratch_dir / "papers" / sid / "run2"
         res2 = _run_once(run_dir_2, measure_mem=False)
+        if res2["ingest_timeout"] and not (worker_ctx is not None and worker_ctx.cache_dir is not None):
+            raise _ingest_timeout_error(sid, str(res2["ingest_timeout"]))
         repeat_elapsed_s = res2["total_with_prep_s"]
         repeat_checked = 1
         h1, h2 = res1["hashes"], res2["hashes"]
@@ -3356,21 +3380,23 @@ def run_papers_stages_1_2_3_6_7(
     }
 
     matched_total = pos_matched_total + unique_matched_total
-    # Headline excluding the three largest matching/gold contributors.
+    # Headline excluding the three largest matching/gold contributors, over development papers
+    # only: held-back figures from it, by name or by subtraction, would be per-paper test scores.
+    dev_cells = [r for r in per_paper_cells if r.get("split") == "dev"]
     top3_sids = [
         row["source_id"]
         for row in sorted(
-            per_paper_cells,
+            dev_cells,
             key=lambda r: (-int(r.get("matched_total") or 0), -int(r.get("gold_results") or 0), r["source_id"]),
         )[:3]
     ]
     top3_set = set(top3_sids)
-    excl_top3_gold = sum(r["gold_results"] for r in per_paper_cells if r["source_id"] not in top3_set)
-    excl_top3_pos = sum(r["position_matched"] for r in per_paper_cells if r["source_id"] not in top3_set)
-    excl_top3_uniq = sum(r["unique_value_matched"] for r in per_paper_cells if r["source_id"] not in top3_set)
-    excl_top3_amb = sum(r["ambiguous"] for r in per_paper_cells if r["source_id"] not in top3_set)
-    excl_top3_col_diff = sum(r["same_row_value_col_differs"] for r in per_paper_cells if r["source_id"] not in top3_set)
-    excl_top3_row_lost = sum(r["value_found_row_lost"] for r in per_paper_cells if r["source_id"] not in top3_set)
+    excl_top3_gold = sum(r["gold_results"] for r in dev_cells if r["source_id"] not in top3_set)
+    excl_top3_pos = sum(r["position_matched"] for r in dev_cells if r["source_id"] not in top3_set)
+    excl_top3_uniq = sum(r["unique_value_matched"] for r in dev_cells if r["source_id"] not in top3_set)
+    excl_top3_amb = sum(r["ambiguous"] for r in dev_cells if r["source_id"] not in top3_set)
+    excl_top3_col_diff = sum(r["same_row_value_col_differs"] for r in dev_cells if r["source_id"] not in top3_set)
+    excl_top3_row_lost = sum(r["value_found_row_lost"] for r in dev_cells if r["source_id"] not in top3_set)
     excl_top3_matched = excl_top3_pos + excl_top3_uniq
 
     unparsed_by_form: collections.Counter[str] = collections.Counter()
@@ -3402,6 +3428,7 @@ def run_papers_stages_1_2_3_6_7(
         "recall_exact_printed": round(matched_exact / gold_total, 4) if gold_total else 0.0,
         "recall_numeric_equivalent": round(matched_total / gold_total, 4) if gold_total else 0.0,
         "without_top3_papers": {
+            "split": "dev",
             "excluded_papers": top3_sids,
             "gold_results_total": excl_top3_gold,
             "position_matched": excl_top3_pos,
