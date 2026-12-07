@@ -115,9 +115,47 @@ class PaperTools:
         return [self.list_files, self.read_file, self.write_file, self.run_command, self.render_page, self.check_value, self.write_candidates]
 
 
+class BudgetStop(RuntimeError):
+    """Raised before a model call that could take the run past its cap, or after the provider refuses for quota."""
+
+
+class RunBudget:
+    """One run's spend: the ledger when the run started, plus what its live sessions have spent so far.
+
+    Every model call is checked against the cap with a worst-case estimate of that call (the whole
+    previous prompt again, uncached and a quarter larger, plus the maximum output), so parallel
+    sessions cannot pass the cap between them. A provider quota refusal stops the whole run.
+    """
+
+    def __init__(self, spent_at_start: float, cap: float):
+        self.base = spent_at_start
+        self.cap = cap
+        self.live: dict[str, float] = {}
+        self.stopped: str | None = None
+
+    def spent(self) -> float:
+        return self.base + sum(self.live.values())
+
+    def check(self, model: str, last_prompt_tokens: int, max_output_tokens: int) -> None:
+        if self.stopped:
+            raise BudgetStop(self.stopped)
+        if model not in PRICES:
+            return
+        worst = cost_usd(model, {"input": int(last_prompt_tokens * 1.25) + 20000, "output": max_output_tokens})
+        if self.spent() + worst > self.cap:
+            self.stopped = f"the next call could take Gemini spend from {self.spent():.2f} past the cap {self.cap} (worst case USD {worst:.3f})"
+            raise BudgetStop(self.stopped)
+
+
+def is_quota_error(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__} {exc}"
+    return "RESOURCE_EXHAUSTED" in text or "ResourceExhausted" in text or " 429" in text
+
+
 async def run_session(d: Path, model: str, scratch_root: Path, prompt: str = PROMPT,
                       instruction: str | None = None, llm: Any = None,
-                      max_output_tokens: int = 65536, images: bool = True) -> tuple[dict, list[dict], list[dict]]:
+                      max_output_tokens: int = 65536, images: bool = True, budget: RunBudget | None = None,
+                      budget_key: str = "") -> tuple[dict, list[dict], list[dict]]:
     """llm, when given, is the model object the agent uses (a LiteLlm for an OpenAI-compatible endpoint); model then only names it."""
     from google.adk.agents import LlmAgent
     from google.adk.agents.run_config import RunConfig
@@ -152,7 +190,11 @@ async def run_session(d: Path, model: str, scratch_root: Path, prompt: str = PRO
                                                                     "content": json.dumps(tool_response, default=str)[:2000]}]}})
         return None
 
+    last_prompt = {"tokens": len(prompt + (instruction if instruction is not None else hc.SKILL_TEXT + HARNESS_NOTE)) // 3}
+
     def add_images(callback_context, llm_request):
+        if budget is not None:
+            budget.check(model, last_prompt["tokens"], max_output_tokens)
         if tools.pending_images:
             parts = [types.Part.from_bytes(data=b, mime_type="image/png") for b in tools.pending_images]
             tools.pending_images.clear()
@@ -179,11 +221,17 @@ async def run_session(d: Path, model: str, scratch_root: Path, prompt: str = PRO
                 usage["output"] += um.candidates_token_count or 0
                 usage["thoughts"] += um.thoughts_token_count or 0
                 usage["cached"] += um.cached_content_token_count or 0
+                last_prompt["tokens"] = max(last_prompt["tokens"], um.prompt_token_count or 0)
+                if budget is not None and model in PRICES:
+                    budget.live[budget_key] = cost_usd(model, usage)
             if ev.content and ev.is_final_response():
                 meta["final"] = "".join(p.text or "" for p in ev.content.parts or [])[:500]
         meta["returncode"] = 0
     except Exception as exc:
         meta.update(returncode=1, error=f"{type(exc).__name__}: {str(exc)[:500]}")
+        if budget is not None and is_quota_error(exc):
+            budget.stopped = f"provider quota refusal: {str(exc)[:200]}"
+            meta["quota_stop"] = True
     meta.update(wall_seconds=round(time.perf_counter() - t0, 1), num_turns=calls, usage=dict(usage), model=model,
                 usd=round(cost_usd(model, usage), 4) if model in PRICES else None, hook_denials=sum(1 for e in log.events if not e["allow"]), tool_calls=len(log.events),
                 candidates_accepted=tools.state.get("accepted", 0), candidates_rejected=tools.state.get("rejected", 0))
@@ -199,19 +247,21 @@ def _spent(store: Path) -> float:
     return sum(json.loads(l)["usd"] for l in led.read_text().splitlines() if l.strip()) if led.is_file() else 0.0
 
 
-async def run_one(arm: str, sid: str, args, sem: asyncio.Semaphore) -> dict:
+async def run_one(arm: str, sid: str, args, sem: asyncio.Semaphore, budget: RunBudget) -> dict:
     d = hc.sealed_dir(args.sealed_root, sid)
     key = key_for(arm, d)
     stored = args.store / "harness2" / key
     if (stored / "meta.json").is_file():
         return {"sid": sid, "replayed": True, **json.loads((stored / "meta.json").read_text())}
     async with sem:
-        spent = _spent(args.store)
-        if spent >= args.cap:
-            return {"sid": sid, "skipped": f"Gemini spend {spent:.2f} reached the cap {args.cap}"}
+        if budget.stopped:
+            return {"sid": sid, "skipped": budget.stopped}
+        if budget.spent() >= args.cap:
+            return {"sid": sid, "skipped": f"Gemini spend {budget.spent():.2f} reached the cap {args.cap}"}
         hc.reset_outputs(d)
         try:
-            meta, transcript, hooks = await asyncio.wait_for(run_session(d, ARMS[arm]["model"], args.sealed_root.parent), SESSION_TIMEOUT_S)
+            meta, transcript, hooks = await asyncio.wait_for(run_session(d, ARMS[arm]["model"], args.sealed_root.parent,
+                                                                         budget=budget, budget_key=sid), SESSION_TIMEOUT_S)
         except asyncio.TimeoutError:
             meta, transcript, hooks = {"returncode": -9, "error": "timeout", "usd": 0.0, "usage": {}}, [], []
         with open(args.store / "spend.jsonl", "a") as fh:
@@ -250,7 +300,8 @@ def main() -> int:
 
         async def go():
             sem = asyncio.Semaphore(args.parallel)
-            for coro in asyncio.as_completed([run_one(args.arm, p["source_id"], args, sem) for p in papers]):
+            budget = RunBudget(_spent(args.store), args.cap)
+            for coro in asyncio.as_completed([run_one(args.arm, p["source_id"], args, sem, budget) for p in papers]):
                 r = await coro
                 print(json.dumps({k: r.get(k) for k in ("sid", "replayed", "returncode", "wall_seconds", "num_turns", "usd", "have_candidates",
                                                         "hook_denials", "candidates_accepted", "candidates_rejected", "error", "skipped")}), flush=True)

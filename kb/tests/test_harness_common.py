@@ -160,6 +160,28 @@ class FileToolPathTest(unittest.TestCase):
         self.assertFalse((self.d.parent / "escape.txt").exists())
 
 
+class RunBudgetTest(unittest.TestCase):
+    """The ADK run budget refuses a call whose worst case would pass the cap, and a quota refusal stops the run."""
+
+    def test_worst_case_call_is_refused_near_the_cap(self) -> None:
+        from model_extract.adk_harness import BudgetStop, RunBudget
+
+        b = RunBudget(98.0, 99.0)
+        b.check("gemini-3.8-flash", 100_000, 8_000)  # worst case about USD 0.14
+        b.live["a"] = 0.5
+        b.live["b"] = 0.4
+        with self.assertRaises(BudgetStop):
+            b.check("gemini-3.8-flash", 100_000, 65_536)  # 98.9 spent plus about USD 0.36
+        with self.assertRaises(BudgetStop):
+            b.check("gemini-3.8-flash", 10, 10)  # once stopped, every later call is refused
+
+    def test_quota_error_is_recognised(self) -> None:
+        from model_extract.adk_harness import is_quota_error
+
+        self.assertTrue(is_quota_error(RuntimeError("429 RESOURCE_EXHAUSTED. {'error': {'code': 429}}")))
+        self.assertFalse(is_quota_error(RuntimeError("500 INTERNAL")))
+
+
 class CommandSandboxTest(unittest.TestCase):
     """Each known bypass, run through run_command with no hook in front: the sandbox alone must stop it."""
 
