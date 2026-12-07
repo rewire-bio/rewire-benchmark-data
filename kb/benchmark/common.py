@@ -34,6 +34,10 @@ import migrate as kb_migrate  # noqa: E402
 
 PAPERS_PATH = Path(__file__).resolve().parent / "papers.jsonl"
 
+# A committed figure about held-back papers must cover at least this many of them, and two
+# committed figures must not differ by fewer, or one paper's score can be read or subtracted out.
+MIN_HELD_BACK_GROUP = 3
+
 EVIDENCE_ONLY_KINDS = frozenset({"result", "evaluation", "claim", "source"})
 STUDY_LOCAL_KINDS = frozenset({"configuration", "protocol", "dataset_subset", "baseline"})
 CATALOGUE_ROOT_KINDS = frozenset({"model", "method", "pipeline", "service", "benchmark", "task", "dataset", "evaluator", "use_case"})

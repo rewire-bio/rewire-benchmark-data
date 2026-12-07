@@ -34,6 +34,7 @@ from common import (  # noqa: E402
     compute_input_hashes,
     ensure_cached_base_sqlite,
     fetch_public_release_object,
+    MIN_HELD_BACK_GROUP,
     load_selected_papers,
     prune_cache_dir,
     read_archive_bytes,
@@ -497,35 +498,40 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             f"| massspecgym_design_set (excluded from recall) | {mr['evaluated']} | 0 | {mf.get('paper_readable', '-')} | "
             f"{mf.get('tables_extracted', '-')} | {mf.get('cells_promoted', '-')} | {mr['found']} | {_pct(mr.get('recall'))} |"
         )
-        sf = s5["seeded_faults"]
-        smoke_label = sf.get("smoke_test_label")
-        if not smoke_label:
-            inj_tot = int(sf.get("fault_injectors_total") or 0)
-            inj_det = int(sf.get("fault_injectors_detected") or 0)
-            dev_n = int(sf.get("eligible_dev_papers") or 0)
-            smoke_label = f"fault injectors detected: {inj_det} of {inj_tot} (smoke test on {dev_n} development papers)"
-        lines.extend([
-            "",
-            f"- Seeded faults smoke test: {smoke_label} (total injections={sf.get('total_injected', 0)}, detected on injected record={sf.get('total_detected_on_injected_record', 0)})",
-            f"- Seeded faults test-half status: {sf.get('test_half_status', 'not measured')}",
-            "",
-            "| Fault | Expected checks | Injections | Detected on injected record | Smoke test pass | Checks on injected record |",
-            "| --- | --- | ---: | ---: | --- | --- |",
-        ])
-        for fk, fb in sf["by_fault"].items():
-            inj_n = int(fb.get("injected") or 0)
-            det_n = int(fb.get("detected_on_injected_record") or 0)
-            pass_str = f"{'pass' if fb.get('smoke_test_passed') else 'fail'} ({det_n}/{inj_n})" if inj_n > 0 else "not measured"
-            lines.append(
-                f"| {fk} | {', '.join(fb['expected_checks'])} | {inj_n} | {det_n} | {pass_str} | {fb['by_check']} |"
-            )
-        uf = s5["unmodified_test_flags"]
-        uf_n = uf.get("clean_eligible_papers_count", uf.get("clean_test_papers_count", 0))
-        lines.extend([
-            "",
-            f"- Unmodified clean paper flags: {uf['total_flags']} across {uf_n} eligible papers (sample written: {uf['sample_count']}): {uf['by_check_or_rule']}",
-            "",
-        ])
+        # A committed baseline leaves these out when one or two held-back papers would be readable.
+        sf = s5.get("seeded_faults")
+        if sf is not None:
+            smoke_label = sf.get("smoke_test_label")
+            if not smoke_label:
+                inj_tot = int(sf.get("fault_injectors_total") or 0)
+                inj_det = int(sf.get("fault_injectors_detected") or 0)
+                dev_n = int(sf.get("eligible_dev_papers") or 0)
+                smoke_label = f"fault injectors detected: {inj_det} of {inj_tot} (smoke test on {dev_n} development papers)"
+            lines.extend([
+                "",
+                f"- Seeded faults smoke test: {smoke_label} (total injections={sf.get('total_injected', 0)}, detected on injected record={sf.get('total_detected_on_injected_record', 0)})",
+                f"- Seeded faults test-half status: {sf.get('test_half_status', 'not measured')}",
+                "",
+                "| Fault | Expected checks | Injections | Detected on injected record | Smoke test pass | Checks on injected record |",
+                "| --- | --- | ---: | ---: | --- | --- |",
+            ])
+            for fk, fb in sf["by_fault"].items():
+                inj_n = int(fb.get("injected") or 0)
+                det_n = int(fb.get("detected_on_injected_record") or 0)
+                pass_str = f"{'pass' if fb.get('smoke_test_passed') else 'fail'} ({det_n}/{inj_n})" if inj_n > 0 else "not measured"
+                lines.append(
+                    f"| {fk} | {', '.join(fb['expected_checks'])} | {inj_n} | {det_n} | {pass_str} | {fb['by_check']} |"
+                )
+        else:
+            lines.extend(["", "- Seeded faults smoke test: not reported for this set", ""])
+        uf = s5.get("unmodified_test_flags")
+        if uf is not None:
+            uf_n = uf.get("clean_eligible_papers_count", uf.get("clean_test_papers_count", 0))
+            lines.extend([
+                "",
+                f"- Unmodified clean paper flags: {uf['total_flags']} across {uf_n} eligible papers (sample written: {uf['sample_count']}): {uf['by_check_or_rule']}",
+                "",
+            ])
 
     if "stage6" in m:
         s6 = m["stage6"]
@@ -657,14 +663,22 @@ def _load_promoted_cache_from_checkpoints(
     return cache
 
 
-def held_back_partition(metrics: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any] | None:
+def held_back_partition(metrics: dict[str, Any], papers: list[dict[str, Any]], cohort: str = "all") -> dict[str, Any] | None:
     """Held-back totals split into clean papers and papers seen during development.
 
-    Aggregates only. Returns None when the run has no held-back papers or no Stage 2 rows.
+    Aggregates only, and only for the full set: a cohort run's groups would differ from the full
+    run's by a few papers. Returns None when either group would hold fewer than
+    MIN_HELD_BACK_GROUP papers, since such a group, or the difference from the held-back total,
+    is a per-paper score.
     """
+    if cohort != "all":
+        return None
     test_papers = [p for p in papers if p.get("split") == "test"]
     s2 = metrics.get("stage2") or {}
     if not test_papers or not s2.get("per_paper"):
+        return None
+    seen_n = sum(1 for p in test_papers if p.get("seen_in_development"))
+    if any(0 < n < MIN_HELD_BACK_GROUP for n in (seen_n, len(test_papers) - seen_n)):
         return None
     s1_rows = {r["source_id"]: r for r in (metrics.get("stage1") or {}).get("papers") or []}
     s2_rows = {r["source_id"]: r for r in s2.get("per_paper") or []}
@@ -790,7 +804,7 @@ def run_benchmark(
     stage_status: dict[str, dict[str, Any]] = {}
 
     def build_and_write_scorecard() -> dict[str, Any]:
-        held_back = held_back_partition(metrics, papers)
+        held_back = held_back_partition(metrics, papers, cohort)
         if held_back:
             metrics["held_back"] = held_back
         failed = [f"stage{n}" for n in active_stages if (stage_status.get(f"stage{n}") or {}).get("status") == "failed"]

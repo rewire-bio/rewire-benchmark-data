@@ -12,26 +12,6 @@
         "store_sha256": "bc3f0434dbf01d9aa60d1d1b51ed830021dd1d6e1eb91845dacbfd85a7142f93"
       },
       "metrics": {
-        "held_back": {
-          "clean": {
-            "found": 282,
-            "found_and_promoted": 115,
-            "gold_results": 1959,
-            "papers": 19,
-            "promoted_results": 128,
-            "recall_headline": 0.144,
-            "with_numeric_candidate": 7
-          },
-          "seen_in_development": {
-            "found": 0,
-            "found_and_promoted": 0,
-            "gold_results": 21,
-            "papers": 1,
-            "promoted_results": 18,
-            "recall_headline": 0.0,
-            "with_numeric_candidate": 1
-          }
-        },
         "stage1": {
           "by_split": {
             "dev": {
@@ -74,18 +54,6 @@
               "with_table": 4,
               "zero_yield_reasons": {
                 "layer_present_but_no_grid": 2
-              }
-            },
-            "html_403": {
-              "cache_missing": 0,
-              "candidate_share": 0.0,
-              "evaluated": 3,
-              "papers": 3,
-              "table_share": 0.0,
-              "with_numeric_candidate": 0,
-              "with_table": 0,
-              "zero_yield_reasons": {
-                "fetch_refused": 3
               }
             },
             "jats_xml": {
@@ -852,12 +820,6 @@
               "promoted_unmatched": 31,
               "reasons": {
                 "no_metric_axis": 167
-              },
-              "reasons_exact": {
-                "no_metric_axis: 0/2 column metric hits, 0/10 row metric hits": 103,
-                "no_metric_axis: 0/3 column metric hits, 0/5 row metric hits": 43,
-                "no_metric_axis: 0/30 column metric hits, 0/11 row metric hits": 1,
-                "no_metric_axis: 0/5 column metric hits, 0/4 row metric hits": 20
               }
             }
           },
@@ -1093,34 +1055,6 @@
               "split": "dev"
             }
           ],
-          "drop_reasons_exact": {
-            "ambiguous_metric_heading:ASW": 96,
-            "ambiguous_metric_heading:Batch integration": 80,
-            "missing_metric_heading": 154,
-            "no_metric_axis: 0/11 column metric hits, 0/2 row metric hits": 127,
-            "no_metric_axis: 0/11 column metric hits, 0/3 row metric hits": 117,
-            "no_metric_axis: 0/16 column metric hits, 0/84 row metric hits": 305,
-            "no_metric_axis: 0/2 column metric hits, 0/10 row metric hits": 103,
-            "no_metric_axis: 0/3 column metric hits, 0/5 row metric hits": 43,
-            "no_metric_axis: 0/30 column metric hits, 0/11 row metric hits": 1,
-            "no_metric_axis: 0/5 column metric hits, 0/4 row metric hits": 20,
-            "no_metric_axis: 0/6 column metric hits, 0/10 row metric hits": 56,
-            "no_metric_axis: 0/7 column metric hits, 0/8 row metric hits": 70,
-            "no_metric_axis: 0/8 column metric hits, 0/6 row metric hits": 60,
-            "non_result_column_or_metric:Number of samples correctly positive (mixed infections counted as single) out of 13 samples*": 13,
-            "ranking_table: title states values are rankings across metrics, not raw metric scores": 56,
-            "row_axis_not_identified: stub header ['Feature extractor', 'Dataset'] has no system-axis word, the caption names 'CLAPE-SMB' and row label(s) ['ProtBert', 'ESM-2'] are known systems, so the rows cannot be read as conditions of the parent system": 1,
-            "unresolved_metric:Encephalitis": 13,
-            "unresolved_metric:Fever": 13,
-            "unresolved_metric:Immune (330k)": 16,
-            "unresolved_metric:Number of additional viral mNGS hits with negative PCR reprsult (FP* see manuscript text for comments e.g. on index hopping)": 13,
-            "unresolved_metric:PBMC (12k)": 16,
-            "unresolved_metric:PBMC (95k)": 16,
-            "unresolved_metric:Pancreas (16k)": 16,
-            "unresolved_metric:Respiratory disease": 13,
-            "unresolved_metric:Tabula Sapiens (483k)": 16,
-            "unresolved_metric:Total mNGS hits with PCR data available (TP+FP)": 13
-          },
           "dropped_in_promote": 1447,
           "fields": {
             "dataset_or_subset": {
@@ -1519,6 +1453,7 @@
             "undeclared-study-copy",
             "unmarked-control-config"
           ],
+          "known_findings_by_category": {},
           "known_findings_details": {
             "alphagenome_off_by_one": [],
             "bergquist_copy_of_pejaver": [],
@@ -2686,168 +2621,9 @@
               "split": "dev"
             }
           ],
-          "seeded_faults": {
-            "by_fault": {
-              "copied_disputed_row": {
-                "by_check": {
-                  "stale-or-concerned-compilation": 7
-                },
-                "description": "a copied row whose origin is disputed",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "stale-or-concerned-compilation"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              },
-              "copied_table": {
-                "by_check": {
-                  "copied-table-provenance": 7
-                },
-                "description": "a table copied from another paper in the store",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "copied-table-provenance",
-                  "C15"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              },
-              "domain_bounds": {
-                "by_check": {
-                  "domain-bounds": 7
-                },
-                "description": "a value outside its metric bounds",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "domain-bounds"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              },
-              "grim_impossibility": {
-                "by_check": {
-                  "grim-granularity": 7
-                },
-                "description": "a proportion that cannot be a whole count of N",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "grim-granularity"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              },
-              "point_outside_ci": {
-                "by_check": {
-                  "point-outside-ci": 7
-                },
-                "description": "a point estimate moved outside its interval",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "point-outside-ci",
-                  "C14"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              },
-              "system_reordering": {
-                "by_check": {
-                  "cross-study-ordering-conflict": 7
-                },
-                "description": "a pair of systems reordered against two other studies",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "cross-study-ordering-conflict",
-                  "discrepancies"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              },
-              "topk_inverted": {
-                "by_check": {
-                  "topk-monotonicity": 7
-                },
-                "description": "a top-k curve inverted",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "topk-monotonicity",
-                  "C14"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              },
-              "value_drift_30pct": {
-                "by_check": {
-                  "cross-study-value-drift": 7
-                },
-                "description": "a value moved 30 percent from the store value",
-                "detected_on_injected_record": 7,
-                "expected_checks": [
-                  "cross-study-value-drift"
-                ],
-                "injected": 7,
-                "raised_any_non_info_on_injected_record": 7,
-                "smoke_test_pass_share": 1.0,
-                "smoke_test_passed": true
-              }
-            },
-            "clean_dev_papers": [
-              "2ome-lm-2025",
-              "brca-20261009-source-cubuk2021-supplementary-tables",
-              "clape-smb-2024",
-              "dna-pathogen-20261012-metagenn-source",
-              "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "rna-pathogen-20261009-source-devries2021-supp"
-            ],
-            "clean_eligible_papers": [
-              "2ome-lm-2025",
-              "brca-20261009-source-cubuk2021-supplementary-tables",
-              "clape-smb-2024",
-              "dna-pathogen-20261012-metagenn-source",
-              "gfm-guides-20261014-kedzierska2025-source-additional-file-1",
-              "rna-pathogen-20261009-source-devries2021-supp"
-            ],
-            "clean_test_papers": [],
-            "eligible_dev_papers": 6,
-            "eligible_papers": 7,
-            "eligible_test_papers": 1,
-            "fault_injectors_detected": 8,
-            "fault_injectors_pass_share": 1.0,
-            "fault_injectors_total": 8,
-            "judged_on": "injected_record_ids",
-            "overall_status": "measured",
-            "smoke_test_label": "fault injectors detected: 8 of 8 (smoke test on 6 development papers, 1 test papers)",
-            "smoke_test_pass_share": 1.0,
-            "test_half_status": "measured",
-            "total_detected_on_injected_record": 56,
-            "total_injected": 56
-          },
           "skipped_test_findings_count": 0,
           "split": "all",
-          "ts_checks_available": true,
-          "unmodified_test_flags": {
-            "by_check_or_rule": {
-              "use-case-pitfall-checklist": 7
-            },
-            "clean_eligible_papers_count": 7,
-            "clean_test_papers_count": 1,
-            "sample_count": 7,
-            "total_flags": 7
-          }
+          "ts_checks_available": true
         },
         "stage6": {
           "by_step": {
@@ -2872,6 +2648,11 @@
           },
           "hashes_equal": 40,
           "hashes_equal_rate": 1.0,
+          "held_back_hashes": {
+            "papers": 20,
+            "pipeline_output_sha256": "4840f2cf586488775c841b272df2420726f6c2877d9ff682b5d4d1bb209b12e0",
+            "tool_agnostic_sha256": "6ce590fd492b3f2f3129db6b9c413ad0d8f542de42cc4e7c9a2eb406a3c8c706"
+          },
           "mismatches": [],
           "paper_hashes": {
             "2ome-lm-2025": {
@@ -2886,32 +2667,6 @@
               "split": "dev",
               "stratum": "jats_xml",
               "tool_agnostic_sha256": "c9d72387bc83786280ea054fc764f131eeee5736bd4f1db9fdb878ef635161ea"
-            },
-            "acquired-source-0f6c059ffdc338b70a5c": {
-              "archive_key": "21df5e45c94decf352af1861340e2ac4052c477a9c173b643dcfcd146fffe506",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "5065042d328e2e845568cb176c0b853302a5eeefaa4bd685b0025fc20f8f840f",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "3c77f58f8b96beacc95d722940c5a71c8fac33b0c123918315cb48f4447d838d",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "amp-source-dragen-supplementary-tables": {
-              "archive_key": "c8d66e8373f22382f1c5e4a576d2c85825a18232a14767d239966bc8ab56c3d9",
-              "candidates_sha256": "a1ba577687d266904fefde6d197b86712dfa0c9acb38d3e6c80a426ad4b679d9",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "d1ba337a2db635ea0affbcc247848a415bb8a4395978c68bf63b775c3eb9ab5f",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "49cb7c882c770940eef865e7b79011d5ca7eac99d3aee8a2b26149bbcf55dc4d",
-              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "101ae0146ed6566a3bc5a9000765a265195afd71668a03c1ac356dd0e010abd8",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "082b310a83512b508e2eaa02c6a589892480a858df19fab8a5d477d95d5f5f0d"
             },
             "brca-20261009-source-cubuk2021-supplementary-tables": {
               "archive_key": "02df1b0dbf916d598dd8278ba45091022bf78c5722ac13a07d5b1b70d64dc179",
@@ -2939,19 +2694,6 @@
               "stratum": "jats_xml",
               "tool_agnostic_sha256": "bdead090724cd33cfd96e8ea0b8169feaa21e999813efde22ae20ad48b1cb8a4"
             },
-            "ctdnalit-20261011-fragmentia2026-source-article": {
-              "archive_key": "42a96f1b59e000d55046eeaa86035b19502b803a3d826fb2f791ee597df5fdbd",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "28d126737a6a4407c2fa5c79650d5ed723d5a58b382d8697d68571cc8e557ae2",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "c6853cc72fd1cc4b32f5261398e4ad221797d995e0e3b4076f368516d41e9da5",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
             "ctdnalit-20261011-helzer2025-source-article": {
               "archive_key": "48e63b9225dd6b4b8f67e25c58a026e9a7183eb790c5900e752a6d2f70ead835",
               "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -2965,19 +2707,6 @@
               "stratum": "jats_xml",
               "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
             },
-            "dna-pathogen-20261012-bertax-source-pdf": {
-              "archive_key": "c0bb2f1bba8680b300076292389b39346ae58bea4bdf28647dd9462333b3bcd7",
-              "candidates_sha256": "5b1e0f4f943a189f50928b72d0c8d50489a64ac12c860fc0a79b6d8ac3f42e0c",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "2ca6e320a7391db75f62871b48c18372cc1c8ad9ed39c37cb68f85a520e8d237",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "af13e758da9735d74dac450e548213e1448fb5a55ecbac33aa1145ea113d90ec",
-              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "5be9604900d69cf99eadd0d3a39ce24be52936427f2b000a4b5b19a4be794c70",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tool_agnostic_sha256": "d5e14123dbe078f9527df3450aa7f35fe01b636b45712763fe1a261ab5705873"
-            },
             "dna-pathogen-20261012-metagenn-source": {
               "archive_key": "ac4b137508d295d5e04e9be263bef40bdcf2c494e096407e5896611194f14e12",
               "candidates_sha256": "c5c8e5a392edfc51885988d72fe210d15a653553fab984e83800fb6245c1a232",
@@ -2990,19 +2719,6 @@
               "split": "dev",
               "stratum": "jats_xml",
               "tool_agnostic_sha256": "29a234c8d0d5a8bc402dd94538dcf3f9a89b7cbf3e04d388ee7ec9ee4f8d6ee4"
-            },
-            "expansion-p3-pfmbench": {
-              "archive_key": "3797c59e5e17ed05689c25616aa4de8128edabf582c0d83a9693a976054194ea",
-              "candidates_sha256": "757219cca5319998741ab593e6cb1317ada61339cf197c46ba0110b2f35ed59f",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "0720b937abc410d9e51360719cebfe7aa8130cb808e2a1685e26f0376e6f321c",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "fcc081aaac3d1d5804143e549a11afd9b8822bec4aa206220b51d92917e692d7",
-              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "f4636eba1b0cae46587495c45e51df8776ff9086ebc0d63b819344e082241b9a",
-              "split": "test",
-              "stratum": "html",
-              "tool_agnostic_sha256": "9568a902ce49d3b4b3527ad6ca1b1cbea929f52f15f7411bda30212a9e518aa9"
             },
             "gfm-guides-20261014-kedzierska2025-source-additional-file-1": {
               "archive_key": "7adee1211206c4071981a402617c293048baeeeaf415b68ecd13383678003b5e",
@@ -3030,19 +2746,6 @@
               "stratum": "pdf_only",
               "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
             },
-            "lit-agents-20261013-biomlbench-source-miller2025-v3": {
-              "archive_key": "2f5c0a51563a4a210968bce7ba11bd73a53171ac703f1367dcdc8d8deaaa7a5a",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "ba9a4b414c917abe7442bc850931fbcbc0d19df8e105f404455db9178f55ac2c",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "e40164aa8d881aae02cd2d749fd700858902016b3c95b46e76892072c208f1dd",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "pdf_only",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
             "lit-cells-networks-20261011-perturbench-v4-source-wu2025": {
               "archive_key": "3ba87841ad89394d58238e13b77998cf08023f0bd3961c9c8990b1358dd11242",
               "candidates_sha256": "bf418ed170b4a00437f81623ce06df026459e5f9706170d6940f2ffbfb94a38c",
@@ -3056,19 +2759,6 @@
               "stratum": "html",
               "tool_agnostic_sha256": "4f822bc5c6083e1c73265f52f2e50472df4219e27adef27d7cfb4b4c73f5eeb4"
             },
-            "lit-interactions-20261011-leakctl-source-wang2026": {
-              "archive_key": "ec9fe66e58f1fd609839725a4717942038f0cf80e26621192650908583ffc53e",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "28929014be489882c89dc397896d871c7364b6e27b824ffd7e684338ed5395b1",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "eb6cc5cc4ddfb7dcf75aec987234a397e587577b6fb29d4987382d37b2aa0b23",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "pdf_only",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
             "lit-interactions-20261011-ppiemb-source-bbag313": {
               "archive_key": "360d4f17b779e07f170c3f0c3755bfbfddd064831bf5a81d2642a4cfffd4866c",
               "candidates_sha256": "62721aea7b88b473f61515084a34f35e5f45ef0668fbbca138ef4e677819427b",
@@ -3081,45 +2771,6 @@
               "split": "dev",
               "stratum": "jats_xml",
               "tool_agnostic_sha256": "fe7cb780e0c6e6037935f4d71a9bf7bd13e62c6f2455c1ffcde03a5d81cac483"
-            },
-            "lit-otheromics-20261011-pepspecbench-source-yang2026": {
-              "archive_key": "88593c0ae3f0066461468b989cabfe3b4c6a7976d39639cae5066dd12f6dcce1",
-              "candidates_sha256": "b0cb5644eb6fec142c6074db326d893664b3fa75d02df495c8fe9ff9620fb531",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "13b04291d9a7376a768fcac45a412cbf3b835586fb9c72c33ca9dbc487f87f49",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "9c7236993a73bb581b70f52b6f3ec693150a6dd0cd0b34f59d862ec52d93ab2f",
-              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "383f33c3fe57b3e51eacf98ec0d38da740fdcab9b85f097ca1cb660a71b33edd",
-              "split": "test",
-              "stratum": "html",
-              "tool_agnostic_sha256": "a7c5d658ae71e39f8d2b3ab16a4c698247eec6a2acb6bbd1d5ecfd2ab98e2b8a"
-            },
-            "lit-rna-20261011-rna3d-source-ludaic2026": {
-              "archive_key": "02043b4a3edbb62101f6abbca56c896a63fa5c7dc0c3956c58164daff015ad1f",
-              "candidates_sha256": "5c01a83f49e2c37aa90f1def61312308e3c187a77d4a6d46726c8e4dcce25843",
-              "grounding_changes_sha256": "2fe15e55fb0cd9edd9f6b4c487a45199702430a3bf8eddfebe244e86b6e98047",
-              "ingest_output_sha256": "efae3535a57bea41de3ad2744c969477b58645efabe657a3758704456033d466",
-              "linked_batch_sha256": "a12f1629d5cdcd061d75017cb0039c70e74d5e3c493d1b4225e065102deefbe6",
-              "pipeline_output_sha256": "7ae047c4d242bd914aa615f6c71f380bbca2fe40f1c3a8a02815360024d1e95c",
-              "promote_batch_sha256": "0d5efc3a78e4e7743d9f29505d9d6835f8d5e29ae2871829e22b648f21a02132",
-              "promote_output_sha256": "f3c645a55faf6b4b3eb7cc2f9b5e13712cbd9f7bbd9acf454260f3618e2bc70b",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tool_agnostic_sha256": "c4698c97b1716b7a726f68de66f65d3f30d9d7890ef5c0bcb0457d0bd398fffb"
-            },
-            "model-coverage-glycangt-table-s4-20260923-source": {
-              "archive_key": "979fff9f504a22500254dc3ded061b843f171774b55d53a86992e2ee8fe14b53",
-              "candidates_sha256": "e6c144e28358de9f02c0febd61bb2be4f8c74aef3fd6152051e059160f7acf71",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "7e9572c8c46546ae24582c0c7de433633ef42565cebe4c90860ccb5845e15295",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "99ac42ca703acbbf308e79b214b3a8db0e4186336c43f505b01522ace00b5c46",
-              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "dd45c4e79bad99d2caf91f22fe91ac6eef88863e5f152d52f90c32eb50e56ca0",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "9aae9c5d3d2f8f87e2ac9df94c91fa77fcdf15b66375e52483392d008304f73d"
             },
             "model-coverage-rhofold-2024-fig2-source": {
               "archive_key": "9d87837d6e72c8dafd265b9427c1cddd0223b3073eea26bcb4c6a90085a1bb04",
@@ -3160,32 +2811,6 @@
               "stratum": "pdf_only",
               "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
             },
-            "model-execution-20261009-source-samarakoon2025": {
-              "archive_key": "07e69d06f103dffdc5183eaf63e3e6ca84838c9209117a42fb6b1f96982e43c4",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "2ca990687755f6e4019952bcb5aa229b3bf6ff110a1275aa86220531e23df2de",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "6e64b5ec417002c51e0cbfb141d4048d409a661b0496de0f209dfdb13e2ac80f",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "perturbation-ahlmann-20261011-source-data-ed-fig8": {
-              "archive_key": "040dae4985b4461817b96eb807390c8fe3f2c115523f4dfcb7692485aa0734e3",
-              "candidates_sha256": "600aef29b3bffc83a7ab667ffb131469569659d7b6f4dc6584c969beb6c67b20",
-              "grounding_changes_sha256": "b3fe1181c358480b10eca03adfd6bbca3e595d01e1b80652b5ea0b40ee1c9ebd",
-              "ingest_output_sha256": "909d8fdab5ad890f7f34a8fdba0dedf663066eebdd539276774f9cfa6cb5e955",
-              "linked_batch_sha256": "d34a687acde7e9fdd5656b745e1cbac9f1e00564cb6040b21d1200bf9754aa53",
-              "pipeline_output_sha256": "aec9b63a0ccfb8e5b4ef6dcce628b29da4692d7a0e46ce6cf9b4c97cc17dda7d",
-              "promote_batch_sha256": "c74020d9391b72e6e0bdc34f5f5e92d99bb5a608878d5743a0bb6b01edde3887",
-              "promote_output_sha256": "bb25b8ab1a0add66798be4939ff55ae949a2cb70a4c534d5e900ef6ffb03d1a1",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "448d376bc355f0ad055d667ff36f07e6d6cde4524e54be3e31f22cfaaee7b400"
-            },
             "perturbation-response-20261009-source-csendes2025-supp": {
               "archive_key": "1dbcc29fb96755531a224ab0f4f7cd4bf25ac3f1dc81b119b498e9798fb33161",
               "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -3196,32 +2821,6 @@
               "promote_batch_sha256": "",
               "promote_output_sha256": "",
               "split": "dev",
-              "stratum": "pdf_only",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "reanalysis-kaschta-20261010-source-kaschta2026": {
-              "archive_key": "db4ed16a501eda14ba114f8693f39596b03d7afaeafa8adafa41d84d9a61f6bd",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "5da6f667a1cab80de64dafbee30bec5a33b15794fdb2a03937651cec37da0f27",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "05be681b80b43ece1fe326d3925dde94a4c222541ce52cb8a8f7420ad2f30047",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "jats_xml",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "rna-fusion-20261009-source-tamura2026": {
-              "archive_key": "1074fe8d355f4bec20e186a9c69cc18f25f07d611a4c0794def556c46234368a",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "524039470fb6ad9af6c8da0f282e7f5b41d8b0e0fdd10880fdc168c9d003036e",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "0c94113497c309879fc163e5c372cf26566c3ac0a97ab9b641c4878e7ea6ffe6",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
               "stratum": "pdf_only",
               "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
             },
@@ -3290,45 +2889,6 @@
               "stratum": "spreadsheet_or_csv",
               "tool_agnostic_sha256": "c08f2f40e8b8e587b785c3532b714663572751911dc4201f6256b2247109255b"
             },
-            "structural-20261009-source-smorodina2026": {
-              "archive_key": "62232f7d2187649f990f4a49887afeb41a08481847571093516eb0a74a6fde4c",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "49c38615b8623b1476f7a76eb596a4149e1e8d406bdda85afbb73403ff8c8210",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "e40b2110aa8a8882e6d96707d11e91249147813d6a589dedf0f39199d90685b4",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "html",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "uc-binder-20261022-source-adaptyv-preprint": {
-              "archive_key": "addb503e9ec89c14999e50b91402382842a0dbc2ea1e0eed7483082c6579c678",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "d96da20187cfd0319e2320458cee5f8ad8a237474cd9381c0e2129f3621c6255",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "2b14bc14ff6a91e4833cb2b0400115bc8cfb5ffd6d23be4492744b88d902cecc",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "html",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "uc-clinical-20260930-source-enigma": {
-              "archive_key": "e26eb82c7cedf25333971b75c2eda73e9b94cec5b4b17463c383fbeba05f5468",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "51b5167d8f83aee39ba898e6e7fa3081d90a6fa34043b9241479e672101025de",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "f2606097a26d45fcdc4942be16af2eeaa5acf1633cbd88cd9fc70bd9d7b79330",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "html_403",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
             "uc-clinical-20260930-source-oncovi": {
               "archive_key": "66c74161e3ee18359eeb7f1e8dbb41054ee88395f9e793f3aa5f97fa577ca0f3",
               "candidates_sha256": "1d329358be2803617597e840e94bb180f70c57e5e710a8888a2784e1bcb7d1e6",
@@ -3342,32 +2902,6 @@
               "stratum": "html",
               "tool_agnostic_sha256": "b066d1b9717f4b42c4daa423fb59c663fde9ed63255b4a14b3e4333fd7f870ec"
             },
-            "uc-clinical-20260930-source-talos": {
-              "archive_key": "91149de9ed651d290681533426bf4211724f2b1e20dcf24ab6eb3f9d33cb52d8",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "b26ed8af89e6cd04466b9b95985d4cbc42c300eaca3ec2b3ebf4893759cb14f0",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "7587a9e63c27f4bee4faafee77764909d5f1e96570d853d1adb9721806d9ea4a",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
-              "stratum": "pdf_only",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "uc20260930-source-framepool-s1": {
-              "archive_key": "4ed99aebadc607b43fca67bc2c6336cf4f167cc4b9cdd57b0abfcad0d2a06562",
-              "candidates_sha256": "247fbf364555fe83ee980fabe64ac8f70339107fcbdaf07e65fb01bc758658e6",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "c43fc9ff550a39e42a30a6349fd648ce737dd19dd176a78ed66732bdf2966caa",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "f51c4e9f6a9ce40a28034651c80510a9131494843dbc70880c240c8a6c605883",
-              "promote_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "promote_output_sha256": "e230813f0d36c0cdc22e8dd67d26c5ef8322899d8cc7f6ce7c5d287a07390b1b",
-              "split": "test",
-              "stratum": "spreadsheet_or_csv",
-              "tool_agnostic_sha256": "87c0b0b5ca7a3e81d45953568e869eb985e80a2ac9b535ecfe8a9063770233cf"
-            },
             "ucc-docking-cluspro-bm5-2020-source": {
               "archive_key": "f4cee12746e708783d2a96c91653a8e54349f01f6f6159afc9e12ef77c9174e4",
               "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -3378,19 +2912,6 @@
               "promote_batch_sha256": "",
               "promote_output_sha256": "",
               "split": "dev",
-              "stratum": "html_403",
-              "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
-            },
-            "vep-uc-20261014-source-bergquist2025": {
-              "archive_key": "7eea7ed0d9ea827aee37c6045e41373876848b32d5c408f8722dc0cb7a5848a8",
-              "candidates_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "grounding_changes_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "ingest_output_sha256": "656ca6cbda9214550010244e18f37b391837a7fd88b4ca7866fa3f11b33ccead",
-              "linked_batch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-              "pipeline_output_sha256": "6622205d4e17ff10831578314e78ac8721c4bcb12eeac267bb25512f84d0d245",
-              "promote_batch_sha256": "",
-              "promote_output_sha256": "",
-              "split": "test",
               "stratum": "html_403",
               "tool_agnostic_sha256": "f5a3ee03283495196233c70f0cb0e32572dd52de9b92adaa74ba5f0b5336e98b"
             }

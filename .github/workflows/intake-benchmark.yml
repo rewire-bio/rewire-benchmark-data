@@ -160,16 +160,31 @@ jobs:
         run: |
           python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --cohort "$BENCH_COHORT" --out "$RUNNER_TEMP/intake-benchmark-out"
 
+      # The repository is public, so logs, summaries and artifacts are public too. A run that
+      # includes held-back papers publishes only the redacted scorecard, as committed baselines do.
+      - name: Prepare published scorecard
+        if: always()
+        env:
+          BENCH_SET: ${{ steps.cfg.outputs.bench_set }}
+        run: |
+          out="$RUNNER_TEMP/intake-benchmark-out"
+          pub="$RUNNER_TEMP/intake-benchmark-published"
+          mkdir -p "$pub"
+          if [ ! -f "$out/scorecard.json" ]; then
+            echo "No scorecard generated." > "$pub/scorecard.md"
+          elif [ "$BENCH_SET" = "dev" ]; then
+            cp -R "$out/." "$pub/"
+          else
+            python3 kb/benchmark/check.py --scorecard "$out/scorecard.json" --redact-to "$pub"
+          fi
+
       - name: Print scorecard summary
         if: always()
         run: |
-          if [ -f "$RUNNER_TEMP/intake-benchmark-out/scorecard.md" ]; then
-            cat "$RUNNER_TEMP/intake-benchmark-out/scorecard.md"
-            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-              cat "$RUNNER_TEMP/intake-benchmark-out/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          else
-            echo "No scorecard.md generated."
+          pub="$RUNNER_TEMP/intake-benchmark-published"
+          cat "$pub/scorecard.md"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            cat "$pub/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload scorecard and adjudication samples
@@ -177,7 +192,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: intake-benchmark-scorecard
-          path: ${{ runner.temp }}/intake-benchmark-out/
+          path: ${{ runner.temp }}/intake-benchmark-published/
 
       - name: Verify working tree and ignored scratch paths are clean after benchmark
         if: always()
@@ -200,15 +215,58 @@ jobs:
             exit 1
           fi
 
+      - name: Audit committed baselines for held-back disclosure
+        run: python3 kb/benchmark/check.py --audit-held-back
+
+      # Stage 5 categories with one or two held-back papers are never committed. Full runs on main
+      # gate them against the previous full run's scorecard, kept in the Actions cache encrypted
+      # with a secret that pull requests from forks do not receive.
+      - name: Restore previous full-run scorecard
+        id: ref_restore
+        if: steps.cfg.outputs.bench_set == 'all' && steps.cfg.outputs.bench_cohort == 'all' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/intake-bench-reference
+          key: intake-bench-reference-${{ github.run_id }}
+          restore-keys: intake-bench-reference-
+
       - name: Check against committed baseline
         env:
           BENCH_BASELINE: ${{ steps.cfg.outputs.bench_baseline }}
+          REF_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          GATE_CATEGORIES: ${{ steps.ref_restore.outcome == 'success' }}
         run: |
+          prev_args=""
+          ref="$RUNNER_TEMP/intake-bench-reference/scorecard.json.enc"
+          if [ "$GATE_CATEGORIES" = "true" ] && [ -f "$ref" ] && [ -n "${REF_KEY:-}" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -pass env:REF_KEY -in "$ref" -out "$RUNNER_TEMP/previous-scorecard.json"
+            prev_args="--previous-scorecard $RUNNER_TEMP/previous-scorecard.json"
+          fi
           if grep -q '"placeholder": true' "$BENCH_BASELINE"; then
             echo "Baseline is currently a placeholder before initial CI measurement."
           else
-            python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --baseline "$BENCH_BASELINE"
+            # shellcheck disable=SC2086
+            python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --baseline "$BENCH_BASELINE" $prev_args
           fi
+
+      - name: Encrypt this run's scorecard as the next reference
+        if: success() && steps.ref_restore.outcome != 'skipped'
+        env:
+          REF_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/intake-bench-reference-next"
+          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:REF_KEY \
+            -in "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" \
+            -out "$RUNNER_TEMP/intake-bench-reference-next/scorecard.json.enc"
+          rm -rf "$RUNNER_TEMP/intake-bench-reference"
+          mv "$RUNNER_TEMP/intake-bench-reference-next" "$RUNNER_TEMP/intake-bench-reference"
+
+      - name: Save the next reference
+        if: success() && steps.ref_restore.outcome != 'skipped'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/intake-bench-reference
+          key: intake-bench-reference-${{ github.run_id }}
 
   fast-loop-equality:
     if: github.event_name == 'pull_request'

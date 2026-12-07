@@ -2468,7 +2468,7 @@ def _evaluate_single_paper(
         shutil.rmtree(run_dir_1, ignore_errors=True)
         res1 = _run_once(run_dir_1, measure_mem=measure_memory)
         ingest_timeout_retried = True
-    elif res1["ingest_timeout"]:
+    if res1["ingest_timeout"]:
         raise _ingest_timeout_error(sid, str(res1["ingest_timeout"]))
 
     repeat_checked = 0
@@ -2483,7 +2483,7 @@ def _evaluate_single_paper(
     if repeats >= 2:
         run_dir_2 = scratch_dir / "papers" / sid / "run2"
         res2 = _run_once(run_dir_2, measure_mem=False)
-        if res2["ingest_timeout"] and not (worker_ctx is not None and worker_ctx.cache_dir is not None):
+        if res2["ingest_timeout"]:
             raise _ingest_timeout_error(sid, str(res2["ingest_timeout"]))
         repeat_elapsed_s = res2["total_with_prep_s"]
         repeat_checked = 1
@@ -4468,6 +4468,8 @@ def _evaluate_single_kf_item(
         worker_ctx=worker_ctx,
         measure_memory=False,
     )
+    if res["ingest_timeout"]:
+        raise _ingest_timeout_error(sid, str(res["ingest_timeout"]))
     item_pipe_s = time.perf_counter() - t_p0
 
     qc_findings = res["receipt"]["qc_findings"]

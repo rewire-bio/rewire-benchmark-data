@@ -116,8 +116,94 @@ class TestSelectionAndCommon(unittest.TestCase):
                 wt3 = (m.get("stage2") or {}).get("without_top3_papers")
                 if wt3:
                     self.assertEqual(wt3.get("split"), "dev", (name, set_name))
-                if set_name != "dev":
-                    self.assertNotIn("known_findings_by_category", m.get("stage5") or {}, (name, set_name))
+
+    def test_committed_baselines_pass_held_back_audit(self) -> None:
+        self.assertEqual(bench_check.audit_committed_baselines(BENCH_DIR), [])
+
+    def test_held_back_audit_catches_small_groups_and_differences(self) -> None:
+        papers = [
+            {"source_id": f"t{i}", "split": "test", "cohort": "v1", "stratum": "pdf_only" if i < 2 else "jats_xml",
+             "seen_in_development": i < 4}
+            for i in range(8)
+        ] + [{"source_id": "d0", "split": "dev", "cohort": "v1", "stratum": "pdf_only"}]
+
+        def doc(metrics: dict) -> dict:
+            return {"sets": {"all": {"metrics": metrics}}}
+
+        # A stratum row covering two held-back papers is a two-paper score.
+        problems = bench_check.held_back_disclosure_problems(
+            {"b.json": doc({"stage1": {"by_stratum": {"pdf_only": {}}}})}, papers, []
+        )
+        self.assertTrue(any("by_stratum.pdf_only covers 2" in p for p in problems), problems)
+        # 8 held-back papers with a 6-paper jats_xml row: the difference isolates 2 papers.
+        problems = bench_check.held_back_disclosure_problems(
+            {"b.json": doc({"stage1": {"by_stratum": {"jats_xml": {}}}})}, papers, []
+        )
+        self.assertTrue(any("isolates 2" in p for p in problems), problems)
+        # Counts without membership, per-paper hashes and exact drop reasons are refused too.
+        problems = bench_check.held_back_disclosure_problems(
+            {"b.json": doc({
+                "stage5": {"seeded_faults": {"eligible_test_papers": 1}},
+                "stage6": {"paper_hashes": {"t0": {"split": "test"}}},
+                "stage3": {"drop_reasons_exact": {}},
+            })},
+            papers,
+            [],
+        )
+        self.assertEqual(len(problems), 3, problems)
+        # A 4 and 4 clean/seen split of 8 held-back papers is allowed.
+        ok = bench_check.held_back_disclosure_problems(
+            {"b.json": doc({"held_back": {"clean": {"papers": 4}, "seen_in_development": {"papers": 4}}})}, papers, []
+        )
+        self.assertEqual(ok, [])
+
+    def test_redaction_removes_small_held_back_groups(self) -> None:
+        metrics = {
+            "held_back": {"clean": {"papers": 19}, "seen_in_development": {"papers": 1}},
+            "stage1": {"by_stratum": {"html_403": {}, "jats_xml": {}}},
+            "stage3": {"drop_reasons_exact": {"x": 1}, "by_split": {"test": {"reasons_exact": {"x": 1}, "reasons": {"x": 1}}}},
+            "stage5": {
+                "split": "all",
+                "seeded_faults": {"eligible_test_papers": 1},
+                "unmodified_test_flags": {"clean_test_papers_count": 1},
+                "known_findings_by_category": {"one_paper": {"recall": 0.0}, "dev_only": {"recall": 0.0}},
+                "known_findings_details": {
+                    "one_paper": [{"source_id": "t0", "split": "test", "has_implemented_check": True}],
+                    "dev_only": [{"source_id": "d0", "split": "dev", "has_implemented_check": True}],
+                },
+            },
+            "stage6": {
+                "paper_hashes": {
+                    "t0": {"split": "test", "stratum": "html_403", "tool_agnostic_sha256": "a"},
+                    "t1": {"split": "test", "stratum": "jats_xml", "tool_agnostic_sha256": "b"},
+                    "t2": {"split": "test", "stratum": "jats_xml", "tool_agnostic_sha256": "c"},
+                    "t3": {"split": "test", "stratum": "jats_xml", "tool_agnostic_sha256": "d"},
+                    "d0": {"split": "dev", "stratum": "jats_xml", "tool_agnostic_sha256": "e"},
+                },
+                "mismatches": [{"source_id": "t1"}, {"source_id": "d0"}],
+            },
+        }
+        red = bench_check._redact_test_per_paper_rows(metrics)
+        self.assertNotIn("held_back", red)
+        self.assertEqual(set(red["stage1"]["by_stratum"]), {"jats_xml"})
+        self.assertNotIn("drop_reasons_exact", red["stage3"])
+        self.assertEqual(red["stage3"]["by_split"]["test"], {"reasons": {"x": 1}})
+        self.assertNotIn("seeded_faults", red["stage5"])
+        self.assertNotIn("unmodified_test_flags", red["stage5"])
+        self.assertEqual(set(red["stage5"]["known_findings_by_category"]), {"dev_only"})
+        self.assertEqual(set(red["stage6"]["paper_hashes"]), {"d0"})
+        self.assertEqual(red["stage6"]["held_back_hashes"]["papers"], 4)
+        self.assertEqual(red["stage6"]["mismatches"], [{"source_id": "d0"}])
+
+    def test_category_gate_against_previous_run(self) -> None:
+        def sc(recall: float, evaluated: int = 1) -> dict:
+            return {"metrics": {"stage5": {"known_findings_by_category": {"c": {"recall": recall, "evaluated": evaluated}}}}}
+
+        self.assertEqual(bench_check.compare_categories_with_previous(sc(0.5), sc(0.5)), [])
+        self.assertEqual(len(bench_check.compare_categories_with_previous(sc(0.0), sc(0.5))), 1)
+        self.assertEqual(len(bench_check.compare_categories_with_previous(sc(0.5, 2), sc(0.5))), 1)
+        # Messages carry no values: CI logs are public.
+        self.assertNotIn("0.", bench_check.compare_categories_with_previous(sc(0.0), sc(0.5))[0])
 
     def test_cohort_scorecard_only_matches_its_own_baseline(self) -> None:
         full = {"run_mode": {"cohort": "all"}}
@@ -3088,8 +3174,11 @@ class TestFastLoopCaches(unittest.TestCase):
             # Normal path: a timed-out ingest stops the run instead of being scored or repeated.
             self.assertEqual(run_dirs(cache_dir=None, repeats=1, td=td, raises=bench_stages.IngestTimeoutError), ["run1"])
             self.assertEqual(run_dirs(cache_dir=None, repeats=2, td=td, raises=bench_stages.IngestTimeoutError), ["run1"])
-            # Cached fast loop: one retry of the first run.
-            self.assertEqual(run_dirs(cache_dir=Path(td) / "cache", repeats=1, td=td), ["run1", "run1"])
+            # Cached fast loop: one retry of the first run, then the run stops if it timed out again.
+            self.assertEqual(
+                run_dirs(cache_dir=Path(td) / "cache", repeats=1, td=td, raises=bench_stages.IngestTimeoutError),
+                ["run1", "run1"],
+            )
 
     def test_cache_dir_needs_fast_and_never_meets_a_repeat_run(self) -> None:
         from unittest import mock
