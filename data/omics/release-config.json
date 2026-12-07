@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-07T18:13:25.000Z",
-  "source_revision": "f1efea54576abc24aa1f644a820466667b3ab2c8",
+  "released_at": "2026-12-07T21:59:13.000Z",
+  "source_revision": "e4f048cb9bf4bec2024e3b8b98a4be87d150ce8e",
   "changelog": [
-    "Record the resolved CC BY licences of 14 benchmark source records (#587)"
+    "Add Spec2Function from #589 (#592)"
   ]
 }
