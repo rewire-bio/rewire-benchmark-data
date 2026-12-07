@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score an extraction arm against the gold standard. Rules: kb/gold/SCORER.md (version 1).
+"""Score an extraction arm against the gold standard. Rules: kb/gold/SCORER.md (version 2).
 
 Library use: `score_paper(gold, preds, tau)` returns per-paper counts; `aggregate(papers)` turns
 them into the reported measures. Command line:
@@ -28,7 +28,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from equivalence import canonical  # noqa: E402
 
-SPEC_VERSION = 1
+SPEC_VERSION = 2
 PRIMARY = {"result", "rank", "change-or-difference", "derived-aggregate"}
 MARKERS = "*†‡§¶#"
 ITEM_ORDER = {"spreadsheet": 0, "markup_table": 1, "pdf_table": 2, "figure": 3, "text": 4}
@@ -124,9 +124,25 @@ def value_slots(p: dict, g: GoldCell) -> list[str]:
     if pv is None:
         return []
     out = [k for k, x in g.slots.items() if k != "stored" and x == pv]
-    if "point" not in out and "stored" in g.slots and (p.get("value") or "").strip() == g.slots["stored"]:
+    if "point" not in out and "stored" in g.slots and stored_equal((p.get("value") or "").strip(), g.slots["stored"]):
         out.append("stored")
     return out
+
+
+PLAIN_DECIMAL = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def stored_equal(raw: str, stored: str | None) -> bool:
+    """A prediction equals a spreadsheet cell's stored value when it is that string, or when both
+    are plain decimals that parse to the same binary float (0.91574818871483499 and the shortest
+    repr 0.915748188714835 are one float). Spec version 2; this is not a rounding rule."""
+    if stored is None or not raw:
+        return False
+    if raw == stored:
+        return True
+    if PLAIN_DECIMAL.fullmatch(raw) and PLAIN_DECIMAL.fullmatch(stored):
+        return float(raw) == float(stored)
+    return False
 
 
 def pred_tokens(p: dict) -> set[str]:
@@ -196,7 +212,7 @@ def out_of_sample(p: dict, item: Item, tau: float) -> bool:
         if g["address"] in item.sampled:
             continue
         gv = canonical(g["value"], g.get("marker")).point
-        if pv is not None and (pv == gv or (p.get("value") or "").strip() == g.get("stored")):
+        if pv is not None and (pv == gv or stored_equal((p.get("value") or "").strip(), g.get("stored"))):
             if label_sim(set(norm(g["row_labels"]) + norm(g["column_headers"])), pt)[0] >= tau:
                 return True
     return False

@@ -14,13 +14,14 @@ and precision against it. The method choice made with it holds for open-licence 
 | `protocol/overlap_check.py` | Shows the protocol shares no rule text with the skill, converter, prompts or harness instructions at `harness-freeze-20261207`. Result in `protocol/overlap-report.json`. |
 | `equivalence.py` | Protocol section 8, the value equivalence table, applied identically to gold and arms. |
 | `grid.py` | Deterministic pre-pass: inventory floor, raw grid of every machine-readable table, sizes and sampled addresses. |
-| `SCORER.md`, `score.py` | Scorer specification (version 1) and implementation. |
+| `SCORER.md`, `score.py` | Scorer specification (version 2) and implementation. |
 | `calibrate.py`, `scorer-threshold.json` | The label threshold, set on a synthetic set only. |
 | `requirements.txt` | Pinned dependencies; pre-pass output hashes depend on them. |
 
 Tags: `gold-protocol-v1` fixes the protocol, equivalence table, pre-pass and scorer specification
 before any annotation. `gold-scorer-v1` fixes the scorer after its synthetic tests pass, before it
-scores any real arm output. Tags never move; a change is a new version.
+scores any real arm output. `gold-scorer-v2` adds the stored-float rule (SCORER.md section 12);
+v1 was never used to score an arm. Tags never move; a change is a new version.
 
 ## Pre-pass rules
 
