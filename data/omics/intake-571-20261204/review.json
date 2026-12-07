@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-04T16:56:40Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #571: intake-571-20261204-model-ripple. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "5fdc543bbb575f3f961d7e77523dea55febcbf02e5cfb2fc56de978ddc493833",
+    "kg.json": "ce6830dbbbaeb143c083ed795ac26d4f91713d99143796dcc4b79689df39b9a9"
+  },
+  "source_artifacts": {
+    "intake-571-20261204-source-ripple-learning-nucleotide-relations-in-an-rna-foundation-mo": "890e78d37f5ef101fe8df48576d222f7b1323b38bef7ef02d1b62507b28a4777",
+    "intake-571-20261204-source-github-abililab-ripple-github": "2c13cd3a133afd167932f8a78810bfc4586296167508e97d44cb7d46b89a5744"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47379924178"
+}
