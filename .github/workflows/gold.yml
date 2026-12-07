@@ -1,0 +1,37 @@
+name: Extraction gold
+
+on:
+  pull_request:
+    paths:
+      - "kb/gold/**"
+      - ".github/workflows/gold.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "kb/gold/**"
+      - ".github/workflows/gold.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/gold/requirements.txt
+      - name: Synthetic tests for the equivalence table, pre-pass and scorer
+        run: python -m pytest -q kb/gold/tests -p no:cacheprovider
+      - name: Protocol shares no rule text with the extraction skill
+        run: python kb/gold/protocol/overlap_check.py
+      - name: Threshold reproduces from the synthetic set
+        run: |
+          python kb/gold/calibrate.py --write
+          git diff --exit-code kb/gold/scorer-threshold.json
