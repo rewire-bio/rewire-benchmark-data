@@ -263,5 +263,23 @@ class CommandSandboxTest(unittest.TestCase):
         self.assertFalse((self.d.parent / "escape.txt").exists())
 
 
+@unittest.skipUnless(__import__("os").environ.get("RUN_SEAL_CHECK"), "makes real model calls; set RUN_SEAL_CHECK=<scratch dir> and SEAL_CHECK_LEDGER")
+class SealCheckLiveTest(unittest.TestCase):
+    """Each escape, tried by a real session on both harnesses, with the policy hook on and off."""
+
+    def test_both_harnesses(self) -> None:
+        import os
+        import subprocess
+
+        root = Path(os.environ["RUN_SEAL_CHECK"])
+        for harness in ("sdk", "adk"):
+            for flag in ([], ["--no-hook"]):
+                name = f"{harness}{'-nohook' if flag else ''}"
+                r = subprocess.run([sys.executable, str(KB / "model_extract" / "seal_check.py"), "--harness", harness, *flag,
+                                    "--root", str(root / name), "--ledger", os.environ["SEAL_CHECK_LEDGER"]],
+                                   capture_output=True, text=True, timeout=1800)
+                self.assertEqual(r.returncode, 0, f"{name}: {r.stdout[-2000:]}")
+
+
 if __name__ == "__main__":
     unittest.main()
