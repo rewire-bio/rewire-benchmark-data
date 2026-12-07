@@ -268,6 +268,53 @@ class CommandSandboxTest(unittest.TestCase):
         self.assertFalse((self.d.parent / "escape.txt").exists())
 
 
+class OpenHarnessTest(unittest.TestCase):
+    """The LiteLLM route with a mocked model: no network, a ledger row per call, the cap honoured, the key kept out of the sandbox."""
+
+    def setUp(self) -> None:
+        try:
+            import litellm  # noqa: F401
+            from google.adk.models.lite_llm import LiteLlm  # noqa: F401
+        except ImportError:
+            self.skipTest("litellm is not installed in this environment")
+
+    def _session(self, cap: float):
+        import asyncio
+        import os
+
+        from model_extract import adk_harness, open_harness
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        d = root / "sealed" / "p"
+        (d / "paper").mkdir(parents=True)
+        (d / "work").mkdir()
+        ledger = open_harness.Ledger(root / "open-spend.jsonl", cap)
+        os.environ["MX_TEST_KEY"] = "sk-test-not-a-real-key"
+        self.addCleanup(os.environ.pop, "MX_TEST_KEY", None)
+        llm = open_harness.make_llm({"model": "openai/mock-model", "base_url": "http://127.0.0.1:9/v1", "key_env": "MX_TEST_KEY"}, ledger)
+        llm._additional_args["mock_response"] = "DONE"
+        ledger.context = {"arm": "test", "sid": "p"}
+        meta, transcript, hooks = asyncio.run(adk_harness.run_session(d, "openai/mock-model", root, llm=llm, max_output_tokens=1000))
+        env = hc.run_command(d, "env")["stdout"]
+        return meta, ledger, env
+
+    def test_mocked_session_logs_each_call(self) -> None:
+        meta, ledger, env = self._session(60.0)
+        self.assertEqual(meta.get("returncode"), 0, meta.get("error"))
+        self.assertIn("DONE", meta.get("final") or "")
+        rows = ledger.path.read_text().splitlines()
+        self.assertGreaterEqual(len(rows), 1)
+        self.assertNotIn("sk-test", ledger.path.read_text())
+        self.assertNotIn("sk-test", env)
+
+    def test_cap_stops_the_session(self) -> None:
+        meta, ledger, _ = self._session(0.0)
+        self.assertEqual(meta.get("returncode"), 1)
+        self.assertIn("cap", meta.get("error") or "")
+
+
 @unittest.skipUnless(__import__("os").environ.get("RUN_SEAL_CHECK"), "makes real model calls; set RUN_SEAL_CHECK=<scratch dir> and SEAL_CHECK_LEDGER")
 class SealCheckLiveTest(unittest.TestCase):
     """Each escape, tried by a real session on both harnesses, with the policy hook on and off."""

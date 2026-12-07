@@ -59,6 +59,7 @@ class PaperTools:
         self.scratch_root = scratch_root
         self.state: dict = {}
         self.pending_images: list[bytes] = []
+        self.images = True
 
     def list_files(self, path: str = ".") -> dict:
         """List files under a folder in this directory (recursive, up to 500 entries)."""
@@ -91,6 +92,8 @@ class PaperTools:
 
     def render_page(self, file: str, page: int) -> dict:
         """Render one page of a PDF in paper/ as an image (150 dpi). The image is shown to you on your next turn."""
+        if not self.images:
+            return {"error": "this model cannot take images; read the page's text layer with pdftotext instead"}
         data, note = hc.render_page(self.d, file, int(page))
         if data is None:
             return {"error": note}
@@ -111,13 +114,16 @@ class PaperTools:
 
 
 async def run_session(d: Path, model: str, scratch_root: Path, prompt: str = PROMPT,
-                      instruction: str | None = None) -> tuple[dict, list[dict], list[dict]]:
+                      instruction: str | None = None, llm: Any = None,
+                      max_output_tokens: int = 65536, images: bool = True) -> tuple[dict, list[dict], list[dict]]:
+    """llm, when given, is the model object the agent uses (a LiteLlm for an OpenAI-compatible endpoint); model then only names it."""
     from google.adk.agents import LlmAgent
     from google.adk.agents.run_config import RunConfig
     from google.adk.runners import InMemoryRunner
     from google.genai import types
 
     tools = PaperTools(d, scratch_root)
+    tools.images = images
     log = hc.HookLog(d)
     transcript: list[dict] = []
 
@@ -151,9 +157,9 @@ async def run_session(d: Path, model: str, scratch_root: Path, prompt: str = PRO
             llm_request.contents.append(types.Content(role="user", parts=parts))
         return None
 
-    agent = LlmAgent(name="extractor", model=model, instruction=lambda _ctx: instruction if instruction is not None else hc.SKILL_TEXT + HARNESS_NOTE,
+    agent = LlmAgent(name="extractor", model=llm if llm is not None else model, instruction=lambda _ctx: instruction if instruction is not None else hc.SKILL_TEXT + HARNESS_NOTE,
                      tools=tools.functions(), before_tool_callback=before_tool, after_tool_callback=after_tool, before_model_callback=add_images,
-                     generate_content_config=types.GenerateContentConfig(max_output_tokens=65536))
+                     generate_content_config=types.GenerateContentConfig(max_output_tokens=max_output_tokens))
     runner = InMemoryRunner(agent=agent, app_name="mx_adk")
     sess = await runner.session_service.create_session(app_name="mx_adk", user_id="bench")
     usage = collections.Counter()
@@ -177,7 +183,7 @@ async def run_session(d: Path, model: str, scratch_root: Path, prompt: str = PRO
     except Exception as exc:
         meta.update(returncode=1, error=f"{type(exc).__name__}: {str(exc)[:500]}")
     meta.update(wall_seconds=round(time.perf_counter() - t0, 1), num_turns=calls, usage=dict(usage), model=model,
-                usd=round(cost_usd(model, usage), 4), hook_denials=sum(1 for e in log.events if not e["allow"]), tool_calls=len(log.events),
+                usd=round(cost_usd(model, usage), 4) if model in PRICES else None, hook_denials=sum(1 for e in log.events if not e["allow"]), tool_calls=len(log.events),
                 candidates_accepted=tools.state.get("accepted", 0), candidates_rejected=tools.state.get("rejected", 0))
     return meta, transcript, log.events
 
