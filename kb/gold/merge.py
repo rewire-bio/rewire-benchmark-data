@@ -17,7 +17,7 @@ Steps (gold brief, "Adjudication"):
 5. Everything else becomes a dispute for the blind two-family model ruling (adjudicate.py).
 
 Usage:
-    python kb/gold/merge.py --sealed-opus <dir> --sealed-sonnet <dir> --opus <annotations> --sonnet <annotations> --out <dir>
+    python kb/gold/merge.py --sealed-opus <dir> --sealed-carbon <dir> --opus <annotations> --carbon <annotations> --out <dir>
 """
 from __future__ import annotations
 
@@ -39,6 +39,16 @@ from equivalence import canonical  # noqa: E402
 from score import norm  # noqa: E402
 
 SEM_FIELDS = ("category", "metric_printed", "unit", "system_printed", "dataset_printed")
+# Printed-text fields agree when one reading's tokens contain the other's (gold README, "Agreement").
+NESTED_FIELDS = ("metric_printed", "system_printed", "dataset_printed")
+
+
+def nested(a, b) -> bool:
+    if isinstance(a, list) or isinstance(b, list):
+        ta, tb = set(" ".join(a or []).split()), set(" ".join(b or []).split())
+    else:
+        ta, tb = set((a or "").split()), set((b or "").split())
+    return ta <= tb or tb <= ta
 NUM_TOKEN = re.compile(r"[-−+]?\d[\d,]*(?:\.\d+)?(?:[eE][-−+]?\d+)?%?")
 
 
@@ -195,7 +205,8 @@ class PdfReader:
         out = []
         for w in words:
             if w["x0"] >= x0 - 1.5 and w["x1"] <= x1 + 1.5 and w["y0"] >= y0 - 1.5 and w["y1"] <= y1 + 1.5:
-                for t in NUM_TOKEN.findall(w["text"]):
+                t = w["text"].strip("()[],;:*†‡§¶#")
+                if NUM_TOKEN.fullmatch(t):
                     out.append({**w, "token": t})
         return out
 
@@ -233,6 +244,13 @@ def pdf_settle(c: dict, reader: PdfReader, region: list | None, region_tokens: l
         return False, "independent reading differs from the value" if independent else "no characters in the box"
     if canonical(claimed, raw.get("footnote_marker")).point != pv:
         return False, "text-layer and glyph readings differ"
+    if pv and not re.search(r"\d", pv):
+        h, words = reader.page(loc["file"], loc["page"])
+        box = region or [0, 0, 1e9, 1e9]
+        text = "".join(w["text"] for w in words if w["x0"] >= box[0] - 2 and w["x1"] <= box[2] + 2 and w["y0"] >= box[1] - 2 and w["y1"] <= box[3] + 2)
+        if text.count(pv) == 1:
+            return True, "unique text in table region"
+        return False, "text repeats in region"
     same = [t for t in region_tokens if canonical(t["token"]).point == pv]
     if len(same) == 1:
         return True, "unique in table region"
@@ -248,12 +266,12 @@ def pdf_settle(c: dict, reader: PdfReader, region: list | None, region_tokens: l
 
 # --------------------------------------------------------------------------------- merge
 
-def merge(sealed: Path, opus_path: Path, sonnet_path: Path) -> dict:
+def merge(sealed: Path, opus_path: Path, carbon_path: Path) -> dict:
     pre = validate.Prepass(sealed / "grid")
     ra = validate.check(validate.load(opus_path), pre)
-    rb = validate.check(validate.load(sonnet_path), pre)
+    rb = validate.check(validate.load(carbon_path), pre)
     inv = {"opus": [r for r in validate.load(opus_path) if r.get("record_type") == "inventory_item"],
-           "sonnet": [r for r in validate.load(sonnet_path) if r.get("record_type") == "inventory_item"]}
+           "carbon": [r for r in validate.load(carbon_path) if r.get("record_type") == "inventory_item"]}
     pairs, only_a, only_b = align(ra["expanded"], rb["expanded"], pre)
     reader = PdfReader(sealed / "paper")
 
@@ -264,30 +282,29 @@ def merge(sealed: Path, opus_path: Path, sonnet_path: Path) -> dict:
         sa, sb = sem(a), sem(b)
         rwa, rwb = raw_layer(a, pre), raw_layer(b, pre)
         cat = sa["category"] if sa["category"] == sb["category"] else "disputed"
-        raw_ok = rwa == rwb
-        sem_ok = sa == sb
+        labels_ok = nested(rwa["row_labels"], rwb["row_labels"]) and nested(rwa["column_headers"], rwb["column_headers"])
+        value_ok = rwa["value"] == rwb["value"] and rwa["marker"] == rwb["marker"]
+        raw_ok = value_ok and labels_ok
+        sem_diff = [f for f in SEM_FIELDS if not (sa[f] == sb[f] or (f in NESTED_FIELDS and nested(sa[f], sb[f])))]
+        sem_ok = not sem_diff
         agree[("raw", ft, cat)]["n"] += 1
         agree[("raw", ft, cat)]["agree"] += raw_ok
         agree[("semantic", ft, cat)]["n"] += 1
         agree[("semantic", ft, cat)]["agree"] += sem_ok
         for f in SEM_FIELDS:
             agree[("field", ft, f)]["n"] += 1
-            agree[("field", ft, f)]["agree"] += sa[f] == sb[f]
-        entry = {"opus": a, "sonnet": b, "ftype": ft}
+            agree[("field", ft, f)]["agree"] += f not in sem_diff
+            agree[("field_exact", ft, f)]["n"] += 1
+            agree[("field_exact", ft, f)]["agree"] += sa[f] == sb[f]
+        entry = {"opus": a, "carbon": b, "ftype": ft}
         if raw_ok and sem_ok:
             gold.append({**entry, "status": "agreed", "method": "agreement"})
             continue
-        fields = []
-        if not raw_ok:
-            if rwa["value"] != rwb["value"] or rwa["marker"] != rwb["marker"]:
-                fields.append("value")
-            if rwa["row_labels"] != rwb["row_labels"] or rwa["column_headers"] != rwb["column_headers"]:
-                fields.append("labels")
-        fields += [f for f in SEM_FIELDS if sa[f] != sb[f]]
+        fields = ([] if value_ok else ["value"]) + ([] if labels_ok else ["labels"]) + sem_diff
         if fields == ["value"] and ft == "pdf":
             settled = None
-            for who, c in (("opus", a), ("sonnet", b)):
-                ok, why = pdf_settle(c, reader, None, reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
+            for who, c in (("opus", a), ("carbon", b)):
+                ok, why = pdf_settle(c, reader, _region(c, inv[who]), reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
                 if ok:
                     settled = (who, why)
                     break
@@ -297,13 +314,13 @@ def merge(sealed: Path, opus_path: Path, sonnet_path: Path) -> dict:
             spot.append({**entry, "reason": "PDF value dispute not settled by the independent reading"})
         disputes.append({**entry, "fields": fields})
 
-    for who, cells in (("opus", only_a), ("sonnet", only_b)):
+    for who, cells in (("opus", only_a), ("carbon", only_b)):
         for c in cells:
             ft = ftype(c)
             agree[("presence", ft, c.get("category"))]["n"] += 1
-            entry = {"opus": c if who == "opus" else None, "sonnet": c if who == "sonnet" else None, "ftype": ft}
+            entry = {"opus": c if who == "opus" else None, "carbon": c if who == "carbon" else None, "ftype": ft}
             if ft == "pdf":
-                ok, why = pdf_settle(c, reader, None, reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
+                ok, why = pdf_settle(c, reader, _region(c, inv[who]), reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
                 if ok:
                     gold.append({**entry, "status": "settled", "method": "deterministic", "ruling": who, "reason": f"only {who}; {why}"})
                     continue
@@ -312,7 +329,7 @@ def merge(sealed: Path, opus_path: Path, sonnet_path: Path) -> dict:
     sweep = token_sweep(ra["expanded"] + rb["expanded"], inv, reader)
     return {"pre": pre, "gold": gold, "disputes": disputes, "spot": spot, "sweep": sweep,
             "agreement": {"|".join(map(str, k)): dict(v) for k, v in sorted(agree.items(), key=str)},
-            "counts": {"pairs": len(pairs), "only_opus": len(only_a), "only_sonnet": len(only_b),
+            "counts": {"pairs": len(pairs), "only_opus": len(only_a), "only_carbon": len(only_b),
                        "agreed": sum(1 for g in gold if g["status"] == "agreed"),
                        "settled_deterministic": sum(1 for g in gold if g["status"] == "settled"),
                        "disputes": len(disputes), "sweep_tokens": len(sweep)}}
@@ -329,10 +346,14 @@ def _region(c: dict, inventory: list[dict]) -> list | None:
 def token_sweep(cells: list[dict], inv: dict, reader: PdfReader) -> list[dict]:
     """Numeric tokens inside an inventoried PDF table region that no annotator placed."""
     placed = defaultdict(list)
+    label_tokens = defaultdict(set)
     for c in cells:
         loc = c["locator"]
         if loc["kind"] == "pdf_table" and loc.get("bbox_pt"):
             placed[(loc["file"], loc["page"])].append(loc["bbox_pt"])
+            raw = c.get("raw") or {}
+            for lab in (raw.get("row_labels") or []) + (raw.get("column_headers") or []):
+                label_tokens[(loc["file"], loc["page"])].update(re.findall(r"[-−+]?\d[\d,]*(?:\.\d+)?%?", lab))
     out = []
     seen = set()
     for who, items in inv.items():
@@ -347,6 +368,8 @@ def token_sweep(cells: list[dict], inv: dict, reader: PdfReader) -> list[dict]:
                     if key in seen:
                         continue
                     seen.add(key)
+                    if t["token"] in label_tokens[(loc.get("file"), p.get("page"))]:
+                        continue
                     if not any(b[0] - 2 <= box[0] and box[2] <= b[2] + 2 and b[1] - 2 <= box[1] and box[3] <= b[3] + 2 for b in placed[(loc.get("file"), p.get("page"))]):
                         out.append({"file": loc.get("file"), "page": p.get("page"), "token": t["token"], "bbox_pt": [round(x, 1) for x in box], "region_from": who})
     return out
@@ -356,10 +379,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sealed", type=Path, required=True, help="one sealed folder of the paper (inputs only)")
     ap.add_argument("--opus", type=Path, required=True)
-    ap.add_argument("--sonnet", type=Path, required=True)
+    ap.add_argument("--carbon", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    r = merge(args.sealed, args.opus, args.sonnet)
+    r = merge(args.sealed, args.opus, args.carbon)
     args.out.mkdir(parents=True, exist_ok=True)
     for name in ("gold", "disputes", "spot", "sweep"):
         with open(args.out / f"{name}.jsonl", "w") as fh:

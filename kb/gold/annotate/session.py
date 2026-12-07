@@ -51,6 +51,7 @@ ANNOTATORS = {
     "opus": {"family": "claude", "model": "claude-opus-5-5"},
     "sonnet": {"family": "claude", "model": "claude-sonnet-5-5"},
     "gemini": {"family": "gemini", "model": "gemini-3.1-pro-preview"},
+    "carbon": {"family": "agy", "model": "gemini-4-carbon-high"},
 }
 # USD per million tokens; prompts over 200k tokens are billed at the higher rate.
 GEMINI_PRICES = {"gemini-3.1-pro-preview": {"input": 2.00, "output": 12.00, "cached": 0.20,
@@ -69,7 +70,14 @@ PROMPT = """You are annotator {annotator}. Annotate the paper in paper/ by follo
 - Shell commands run with run_command; the working directory is this folder; python3 and pdftotext are installed. Nothing outside this folder is available.
 - When check_annotations reports no problems and the checklist in Section 11 holds, reply DONE."""
 
-READ_ONLY = ("paper", "pages", "grid", "PROTOCOL.md")
+READ_ONLY = ("paper", "pages", "grid", "PROTOCOL.md", "tools")
+AGY_PROMPT_NOTE = """
+
+This session has no check_annotations, propose_groups or render_page tools. Use these instead, from this folder:
+- `python3 tools/check_cli.py check` in place of check_annotations;
+- `python3 tools/check_cli.py groups` in place of propose_groups;
+- `pdftoppm -r 300 -f N -l N -png paper/<file>.pdf work/pageN` for a sharper page image.
+Do not use web search or fetch any URL: everything you need is in this folder."""
 SANDBOX_READ_ROOTS = ("/usr", "/bin", "/sbin", "/System", "/Library/Apple", "/opt/homebrew", "/private/var/db/dyld", "/dev", "/private/etc")
 SANDBOX_PATH = "/opt/homebrew/bin:/usr/bin:/bin"
 COMMAND_TIMEOUT_S = 600
@@ -91,6 +99,9 @@ def prepare(paper_dir: Path, grid_dir: Path, sealed: Path) -> Path:
         shutil.copy(grid_dir / n, sealed / "grid" / n)
     shutil.copy(GRID_README, sealed / "grid" / "README.md")
     shutil.copy(PROTOCOL, sealed / "PROTOCOL.md")
+    (sealed / "tools").mkdir()
+    for src in (HERE / "check_cli.py", HERE / "validate.py", GOLD / "equivalence.py"):
+        shutil.copy(src, sealed / "tools" / src.name)
     (sealed / "pages").mkdir()
     (sealed / "work").mkdir()
     for pdf in sorted((sealed / "paper").rglob("*.pdf")):
@@ -510,7 +521,7 @@ def spent(ledger: Path) -> float:
 
 async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float, stop_usd: float) -> dict:
     spec = ANNOTATORS[annotator]
-    prompt = PROMPT.format(annotator=annotator, paper_id=d.name)
+    prompt = PROMPT.format(annotator=annotator, paper_id=d.name) + (AGY_PROMPT_NOTE if spec["family"] == "agy" else "")
     key = replay_key(annotator, d, prompt)
     if (store / key / "meta.json").is_file():
         return {"replayed": True, "key": key, **json.loads((store / key / "meta.json").read_text())}
@@ -520,12 +531,21 @@ async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float
     try:
         if spec["family"] == "claude":
             meta, tr, hooks = await asyncio.wait_for(run_claude(d, spec["model"], prompt), SESSION_TIMEOUT_S)
+        elif spec["family"] == "agy":
+            import agy_wrap
+            meta = await asyncio.to_thread(agy_wrap.run, d, prompt, spec["model"], SESSION_TIMEOUT_S)
+            meta["audit"] = agy_wrap.audit(meta.get("conversation_id") or "", d)
+            tr, hooks = [], []
         else:
             os.environ["GOOGLE_API_KEY"] = read_gemini_key()
             os.environ.pop("GEMINI_API_KEY", None)
             meta, tr, hooks = await asyncio.wait_for(run_gemini(d, spec["model"], prompt, stop_usd), SESSION_TIMEOUT_S)
     except asyncio.TimeoutError:
         meta, tr, hooks = {"returncode": -9, "error": "timeout"}, [], []
+    if spec["family"] == "agy":
+        with open(ledger, "a") as fh:
+            fh.write(json.dumps({"model": spec["model"], "label": f"gold-annotate:{annotator}:{d.name}", "key": key, "usd": 0.0,
+                                 "billing": "agy-subscription", **((meta.get("usage") or {}))}) + "\n")
     if spec["family"] == "gemini":
         with open(ledger, "a") as fh:
             fh.write(json.dumps({"model": spec["model"], "label": f"gold-annotate:{annotator}:{d.name}", "key": key,
@@ -533,7 +553,9 @@ async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float
     chk = check_annotations(d) if (d / "annotations.jsonl").is_file() else {"error": "no output"}
     meta.update(annotator=annotator, model=spec["model"], paper=d.name, key=key,
                 final_check={"problem_count": chk.get("problem_count"), "counts": chk.get("counts")})
-    store_session(store, key, d, tr, hooks, meta)
+    out = store_session(store, key, d, tr, hooks, meta)
+    if spec["family"] == "agy" and (meta.get("audit") or {}).get("transcript"):
+        shutil.copy(meta["audit"]["transcript"], out / "agy-transcript.db")
     reset_outputs(d)
     return {"key": key, **meta}
 
@@ -570,7 +592,7 @@ def main() -> int:
                 return await run_one(args.annotator, d.resolve(), args.store, args.ledger, args.cap, args.stop)
         for coro in asyncio.as_completed([one(d) for d in args.sealed]):
             r = await coro
-            print(json.dumps({k: r.get(k) for k in ("paper", "replayed", "returncode", "wall_seconds", "num_turns", "usd",
+            print(json.dumps({k: r.get(k) for k in ("paper", "replayed", "returncode", "status", "audit", "wall_seconds", "num_turns", "usd",
                                                     "total_cost_usd_api_equivalent", "hook_denials", "final_check", "error", "stopped", "skipped")}), flush=True)
     asyncio.run(go())
     return 0
