@@ -4,9 +4,12 @@
 Stands in for a perfect collection stage. For each benchmark paper it takes the paper's source
 record and its companion sources (same DOI, or linked by companion_of), lists every archived
 object of those sources, and copies each object available in the local archive cache into
-<out>/<source_id>/, unpacking zip archives. It writes manifest.json with each file's path,
-role, SHA-256, source_id, media type and origin, any GitHub repository the main article names
-(as a reference only, never fetched), and the archived objects that could not be read here.
+<out>/<folder id>/, unpacking zip archives. The folder id is a hash of the paper's source_id
+(harness_common.folder_id), and files keep the names they had at their origin, so no store
+identifier reaches the extractor. It writes manifest.json with each file's path, role, SHA-256,
+media type and origin, any GitHub repository the main article names (as a reference only, never
+fetched), and the archived objects that could not be read here. The map from folder id to
+source_id is written next to the output folder, never inside it.
 
 Only source and archive metadata are read from the store. No result, evaluation or gold record
 is read.
@@ -31,6 +34,7 @@ for p in (KB / "benchmark", KB):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
+from model_extract.harness_common import folder_id  # noqa: E402
 from common import (  # noqa: E402
     PAPERS_PATH,
     REPO_ROOT,
@@ -80,7 +84,7 @@ def build(out_root: Path, papers: list[dict], fetch_release: bool) -> list[dict]
     summary = []
     for p in papers:
         sid = p["source_id"]
-        d = out_root / sid
+        d = out_root / folder_id(sid)
         shutil.rmtree(d, ignore_errors=True)
         d.mkdir(parents=True)
         files, unavailable, names = [], [], set()
@@ -93,7 +97,7 @@ def build(out_root: Path, papers: list[dict], fetch_release: bool) -> list[dict]
             if not cached_object_path(sha).exists() and fetch_release and "github-release" in (o.get("mirrors") or []):
                 fetch_public_release_object(sha, REPO_ROOT)
             if not cached_object_path(sha).exists():
-                unavailable.append({"sha256": sha, "source_id": s, "media_type": o.get("media_type"), "origin": o.get("origin"),
+                unavailable.append({"sha256": sha, "media_type": o.get("media_type"), "origin": o.get("origin"),
                                     "reason": "archived, but not in the local cache and not on the public release mirror"})
                 continue
             raw = read_archive_bytes(sha, REPO_ROOT)
@@ -105,7 +109,7 @@ def build(out_root: Path, papers: list[dict], fetch_release: bool) -> list[dict]
                 name = f"{base}-{sha[:6]}{ext}"
             names.add(name)
             role = role_of(o.get("origin") or "", o.get("media_type") or "")
-            entry = {"sha256": sha, "source_id": s, "role": role, "media_type": o.get("media_type"), "origin": o.get("origin")}
+            entry = {"sha256": sha, "role": role, "media_type": o.get("media_type"), "origin": o.get("origin")}
             if raw[:2] == b"PK" and ext != ".xlsx":
                 folder = re.sub(r"\.[^.]+$", "", name)
                 members = []
@@ -130,16 +134,14 @@ def build(out_root: Path, papers: list[dict], fetch_release: bool) -> list[dict]
                 for owner, repo in GITHUB_RE.findall(text):
                     github.add(f"https://github.com/{owner}/{re.sub(r'[.](git)?$', '', repo)}")
         manifest = {
-            "paper_source_id": sid,
             "doi": p.get("doi"),
-            "sources": sources,
             "files": files,
             "github_urls_named_in_article": sorted(github),
             "note": "GitHub URLs are listed for reference only. Nothing in this folder may be fetched or extended from the network.",
             "archived_but_unavailable": unavailable,
         }
         (d / "manifest.json").write_text(json.dumps(manifest, indent=1))
-        summary.append({"source_id": sid, "files": len(files), "unavailable": len(unavailable), "github": len(github)})
+        summary.append({"source_id": sid, "folder": d.name, "files": len(files), "unavailable": len(unavailable), "github": len(github)})
         print(sid, len(files), "files,", len(unavailable), "unavailable,", len(github), "github URLs")
     return summary
 
@@ -157,7 +159,9 @@ def main() -> int:
         papers = [p for p in papers if p["source_id"] in set(args.paper)]
     args.out.mkdir(parents=True, exist_ok=True)
     s = build(args.out, papers, args.fetch_release)
-    (args.out / "summary.json").write_text(json.dumps(s, indent=1))
+    ids = args.out.parent / f"{args.out.name}-ids.json"
+    ids.write_text(json.dumps({r["folder"]: r["source_id"] for r in s}, indent=1))
+    (args.out.parent / f"{args.out.name}-summary.json").write_text(json.dumps(s, indent=1))
     return 0
 
 

@@ -45,7 +45,7 @@ def _spent(store: Path) -> float:
 def run_one(sid: str, args) -> dict:
     from model_extract.harness import run_agy
 
-    d = (args.sealed_root / sid).resolve()
+    d = hc.sealed_dir(args.sealed_root, sid)
     key = key_for(d)
     stored = args.store / "harness2" / key
     if (stored / "meta.json").is_file():
@@ -83,8 +83,7 @@ def main() -> int:
     pr.add_argument("--cap", type=float, default=150.0)
     pc.add_argument("--out", type=Path, required=True)
     pc.add_argument("--scratch", type=Path, required=True)
-    pc.add_argument("--slim-tokens", type=Path)
-    pc.add_argument("--slim-threshold", type=int, default=50000)
+    pc.add_argument("--stored-version", help="Find sessions by arm, paper and this tool version instead of by key (for runs made before a key input changed)")
     args = ap.parse_args()
     from common import PAPERS_PATH, load_selected_papers
 
@@ -102,13 +101,11 @@ def main() -> int:
                 print(json.dumps({k: r.get(k) for k in ("sid", "replayed", "returncode", "wall_seconds", "usd", "have_candidates", "skipped")}), flush=True)
         return 0
     from model_extract.harness import audit_agy, convert_stored, write_summary
-
-    slim = json.loads(args.slim_tokens.read_text()) if args.slim_tokens else {}
     summary = []
     for p in papers:
-        d = (args.sealed_root / p["source_id"]).resolve()
-        stored = args.store / "harness2" / key_for(d)
-        summary.append(convert_stored(p, d, stored, audit_agy, args.out, args.scratch, slim, args.slim_threshold))
+        d = hc.sealed_dir(args.sealed_root, p["source_id"])
+        stored = hc.find_stored(args.store, ARM, p["source_id"], args.stored_version) if args.stored_version else args.store / "harness2" / key_for(d)
+        summary.append(convert_stored(p, d, stored, audit_agy, args.out, args.scratch))
     write_summary(args.out, ARM, summary)
     return 0
 

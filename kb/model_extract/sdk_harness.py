@@ -3,9 +3,12 @@
 
 One session per paper. The session's working directory is the paper's sealed folder, and the
 extract-results skill is discovered from .claude/skills there (setting_sources=["project"]). Sealing
-is enforced in process by a PreToolUse hook that applies harness_common.decide to every call and
-logs every decision; the Bash sandbox (no network, reads limited to the folder) is a second layer.
-The pipeline operations are in-process SDK tools: render_page, check_value and write_candidates.
+is enforced in process. The built-in Bash tool is not offered: shell commands go through the
+in-process run_command tool, which runs under the same default-deny sandbox as the ADK harness
+(harness_common.run_command). A PreToolUse hook applies harness_common.decide to every call and logs
+every decision; for Read, Write, Edit, Glob and Grep it resolves each path, links included, and
+refuses anything outside the folder. The pipeline operations are in-process SDK tools: run_command,
+render_page, check_value and write_candidates.
 Usage, turns and cost come from the typed ResultMessage. Sessions are stored by a hash of the arm,
 model, prompt, tool version and sealed inputs, and replay without a call.
 
@@ -37,7 +40,8 @@ ARMS = {
     "sdk-sonnet": {"model": "sonnet", "review": False},
     "review-sdk-opus": {"model": "opus", "review": True, "base": "sdk-opus"},
 }
-PROMPT = "Use the extract-results skill to extract every reported result from the paper in this folder. Follow the skill exactly."
+PROMPT = ("Use the extract-results skill to extract every reported result from the paper in this folder. Follow the skill exactly. "
+          "Run shell commands with the run_command tool; the working directory is this folder.")
 REVIEW_PROMPT_FILE = Path(__file__).resolve().parent / "harness_review_instructions.md"
 MAX_TURNS = 400
 # Page images and large tool results arrive as single messages well over the default 1 MB.
@@ -80,7 +84,13 @@ def build_tools(d: Path, state: dict):
         r = hc.write_candidates(d, args.get("rows"), args.get("file"), state)
         return {"content": [{"type": "text", "text": json.dumps(r)}], "is_error": bool(r.get("error"))}
 
-    return create_sdk_mcp_server("pipeline", tools=[render_page, check_value, write_candidates])
+    @tool("run_command", "Run a shell command in this folder (Python 3, pdftotext and pdfinfo are installed). Returns exit code, stdout and stderr.",
+          {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]})
+    async def run_command(args):
+        r = await asyncio.to_thread(hc.run_command, d, str(args.get("command") or ""))
+        return {"content": [{"type": "text", "text": json.dumps(r)}], "is_error": r.get("exit_code") != 0}
+
+    return create_sdk_mcp_server("pipeline", tools=[run_command, render_page, check_value, write_candidates])
 
 
 def _serialise(msg) -> list[dict]:
@@ -117,10 +127,10 @@ async def run_session(d: Path, model: str, prompt: str, scratch_root: Path) -> t
 
     opts = ClaudeAgentOptions(
         cwd=str(d), model=model, setting_sources=["project"], strict_mcp_config=True,
-        tools=["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite"],
-        allowed_tools=["Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite",
+        tools=["Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite"],
+        allowed_tools=["Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite", "mcp__pipeline__run_command",
                        "mcp__pipeline__render_page", "mcp__pipeline__check_value", "mcp__pipeline__write_candidates"],
-        disallowed_tools=["WebFetch", "WebSearch", "Agent", "Task"],
+        disallowed_tools=["Bash", "WebFetch", "WebSearch", "Agent", "Task"],
         mcp_servers={"pipeline": build_tools(d, state)},
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool_use])]},
         permission_mode="bypassPermissions", settings=sandbox_settings(d, scratch_root), max_turns=MAX_TURNS,
@@ -164,7 +174,7 @@ def key_for(arm: str, d: Path) -> str:
 
 
 async def run_one(arm: str, sid: str, args, sem: asyncio.Semaphore) -> dict:
-    d = (args.sealed_root / sid).resolve()
+    d = hc.sealed_dir(args.sealed_root, sid)
     key = key_for(arm, d)
     stored = args.store / "harness2" / key
     if (stored / "meta.json").is_file():
@@ -224,8 +234,7 @@ def main() -> int:
     pr.add_argument("--parallel", type=int, default=3)
     pc.add_argument("--out", type=Path, required=True)
     pc.add_argument("--scratch", type=Path, required=True)
-    pc.add_argument("--slim-tokens", type=Path)
-    pc.add_argument("--slim-threshold", type=int, default=50000)
+    pc.add_argument("--stored-version", help="Find sessions by arm, paper and this tool version instead of by key (for runs made before a key input changed)")
     args = ap.parse_args()
     from common import PAPERS_PATH, load_selected_papers
 
@@ -248,13 +257,11 @@ def main() -> int:
         asyncio.run(go())
         return 0
     from model_extract.harness import convert_stored, write_summary
-
-    slim = json.loads(args.slim_tokens.read_text()) if args.slim_tokens else {}
     summary = []
     for p in papers:
-        d = (args.sealed_root / p["source_id"]).resolve()
-        stored = args.store / "harness2" / key_for(args.arm, d)
-        summary.append(convert_stored(p, d, stored, audit_sdk, args.out, args.scratch, slim, args.slim_threshold))
+        d = hc.sealed_dir(args.sealed_root, p["source_id"])
+        stored = hc.find_stored(args.store, args.arm, p["source_id"], args.stored_version) if args.stored_version else args.store / "harness2" / key_for(args.arm, d)
+        summary.append(convert_stored(p, d, stored, audit_sdk, args.out, args.scratch))
     write_summary(args.out, args.arm, summary)
     return 0
 

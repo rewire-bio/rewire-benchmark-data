@@ -35,6 +35,12 @@ def make_replacement(extract_dir: Path):
     def fake_pipeline(*, source_id: str, run_dir: Path, **_kw: Any) -> dict[str, Any]:
         path = extract_dir / "papers" / f"{source_id}.json"
         doc = json.loads(path.read_text()) if path.is_file() else {"candidates": [], "records": [], "promote_json": {"tables": []}, "tables": 0}
+        if "lazy" in doc:
+            # A very large output: rebuild it from the stored session now, in full, rather than from a file.
+            from model_extract.harness import outputs_from_stored
+
+            lz = doc["lazy"]
+            doc = outputs_from_stored(source_id, Path(lz["sealed"]), Path(lz["stored"]), Path(lz["scratch"]))
         cands = doc["candidates"]
         recs = doc["records"]
         kept = sum(len(t["kept_cells"]) for t in doc["promote_json"]["tables"])

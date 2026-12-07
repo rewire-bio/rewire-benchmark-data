@@ -535,75 +535,31 @@ def to_record(c: dict, sid: str, d: Path) -> dict:
     return rec
 
 
-def slim_unpairable(out: dict, gold_tokens: dict) -> tuple[dict, dict]:
-    """Drop, for scoring only, candidates whose table can never pair with a gold table.
-
-    Used only for a paper with a very large output (one supplement of 53,000 rows), where writing
-    and loading every candidate would not fit this machine. The benchmark pairs a store result with
-    a candidate only when their table or sheet tokens overlap, so a dropped candidate could neither
-    be found nor be found and promoted. The dropped counts are kept and added to the promoted total.
-    """
-    import stages
-
-    tabs, sheets = set(gold_tokens["tabs"]), set(gold_tokens["sheets"]) - {"sheet1"}
-    keep_ids = set()
-    for c in out["candidates"]:
-        a = c.get("anchor") or {}
-        t, sh = stages._table_tokens_from_locator(c.get("source_locator") or "", f"{a.get('label') or ''} {a.get('caption') or ''}")
-        if (t & tabs) or (sh & sheets):
-            keep_ids.add(c["candidate_id"])
-    removed_c = len(out["candidates"]) - len(keep_ids)
-    removed_p = 0
-    for t in out["promote_json"]["tables"]:
-        before = len(t["kept_cells"])
-        t["kept_cells"] = [k for k in t["kept_cells"] if k["candidate_id"] in keep_ids]
-        removed_p += before - len(t["kept_cells"])
-        t["excluded_cells"] = [e for e in t["excluded_cells"] if e["candidate_id"] in keep_ids]
-    keep_res = {r["id"] for r in out["records"] if r["kind"] == "result" and r["attributes"]["candidate_id"] in keep_ids}
-    out["candidates"] = [c for c in out["candidates"] if c["candidate_id"] in keep_ids]
-    out["records"] = [r for r in out["records"] if r["kind"] != "result" or r["id"] in keep_res]
-    return out, {"candidates": removed_c, "promoted": removed_p}
+# A paper whose output is larger than this is not written out as JSON; the scorer rebuilds its
+# outputs from the stored session at scoring time, so every candidate is scored, like for like.
+LAZY_CANDIDATES = 20000
 
 
-def convert_stored(p: dict, d: Path, stored: Path, audit_fn, out_dir: Path, scratch: Path,
-                   slim_tokens: dict, slim_threshold: int, extra_invalid: list[str] | None = None) -> dict:
-    """Audit one stored session, run the value check and write papers/<sid>.json. Shared by every harness."""
+def load_candidates(stored: Path) -> tuple[list, int]:
+    cands, bad = [], 0
+    if (stored / "candidates.jsonl").is_file():
+        with open(stored / "candidates.jsonl", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    cands.append(json.loads(line))
+                except json.JSONDecodeError:
+                    bad += 1
+    return cands, bad
+
+
+def convert_candidates(cands: list, sid: str, d: Path, texts: dict) -> tuple[list, dict, collections.Counter]:
+    """Value check, then the converter. Returns kept records, the benchmark-shaped outputs and the drops."""
     from model_extract import convert as mx_convert
 
-    sid = p["source_id"]
     vocab_metrics = set(re.findall(r"^:([a-z0-9-]+)\s+a\s+skos:Concept", (KB.parent / "data/vocab/metric.ttl").read_text(), re.M))
-    row: dict[str, Any] = {"source_id": sid, "key": stored.name}
-    if not (stored / "meta.json").is_file():
-        row["status"] = "not run"
-        return row
-    meta = json.loads((stored / "meta.json").read_text())
-    audit = audit_fn(stored / "transcript.jsonl", d)
-    if extra_invalid:
-        audit["invalid"] = True
-        audit["invalid_reasons"] = sorted(set(audit["invalid_reasons"]) | set(extra_invalid))
-    row.update(meta={k: meta.get(k) for k in ("returncode", "wall_seconds", "num_turns", "result_subtype", "is_error", "usage", "total_cost_usd_api_equivalent",
-                                             "model", "api_key_source", "usd", "llm_steps", "route", "hook_denials", "tool_calls", "error")},
-               audit={k: audit[k] for k in ("tool_calls", "invalid", "invalid_reasons")}, audit_findings=audit["findings"][:30])
-    cands = []
-    if (stored / "candidates.jsonl").is_file():
-        for line in (stored / "candidates.jsonl").read_text(errors="replace").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                cands.append(json.loads(line))
-            except json.JSONDecodeError:
-                row["invalid_lines"] = row.get("invalid_lines", 0) + 1
-    if audit["invalid"]:
-        row["status"] = "invalid"
-        return row
-    if meta.get("returncode") not in (0,) or not cands:
-        row["status"] = "failed" if not cands else "completed_with_error"
-        if not cands:
-            return row
-    else:
-        row["status"] = "ok"
-    texts = _check_texts_for(d, scratch)
     drops: collections.Counter[str] = collections.Counter()
     kept = []
     for c in cands:
@@ -617,16 +573,53 @@ def convert_stored(p: dict, d: Path, stored: Path, audit_fn, out_dir: Path, scra
         if c.get("metric_key") and c["metric_key"] not in vocab_metrics:
             c = {**c, "metric_key": None}
         kept.append(to_record(c, sid, d))
-    out = mx_convert.build_outputs(sid, kept)
+    return kept, mx_convert.build_outputs(sid, kept), drops
+
+
+def outputs_from_stored(sid: str, d: Path, stored: Path, scratch: Path) -> dict:
+    cands, _ = load_candidates(stored)
+    _kept, out, _drops = convert_candidates(cands, sid, d, _check_texts_for(d, scratch))
+    return out
+
+
+def convert_stored(p: dict, d: Path, stored: Path, audit_fn, out_dir: Path, scratch: Path,
+                   extra_invalid: list[str] | None = None) -> dict:
+    """Audit one stored session, run the value check and write papers/<sid>.json. Shared by every harness."""
+    sid = p["source_id"]
+    row: dict[str, Any] = {"source_id": sid, "key": stored.name}
+    if not (stored / "meta.json").is_file():
+        row["status"] = "not run"
+        return row
+    meta = json.loads((stored / "meta.json").read_text())
+    audit = audit_fn(stored / "transcript.jsonl", d)
+    if extra_invalid:
+        audit["invalid"] = True
+        audit["invalid_reasons"] = sorted(set(audit["invalid_reasons"]) | set(extra_invalid))
+    row.update(meta={k: meta.get(k) for k in ("returncode", "wall_seconds", "num_turns", "result_subtype", "is_error", "usage", "total_cost_usd_api_equivalent",
+                                             "model", "api_key_source", "usd", "llm_steps", "route", "hook_denials", "tool_calls", "error")},
+               audit={k: audit[k] for k in ("tool_calls", "invalid", "invalid_reasons")}, audit_findings=audit["findings"][:30])
+    cands, bad = load_candidates(stored)
+    if bad:
+        row["invalid_lines"] = bad
+    if audit["invalid"]:
+        row["status"] = "invalid"
+        return row
+    if meta.get("returncode") not in (0,) or not cands:
+        row["status"] = "failed" if not cands else "completed_with_error"
+        if not cands:
+            return row
+    else:
+        row["status"] = "ok"
+    kept, out, drops = convert_candidates(cands, sid, d, _check_texts_for(d, scratch))
     excl = collections.Counter(e["reason"].split(":")[0] for t in out["promote_json"]["tables"] for e in t["excluded_cells"])
     stats = {"returned": len(cands), "kept": len(kept), "drops": dict(drops), "candidates": len(out["candidates"]),
              "promoted": sum(len(t["kept_cells"]) for t in out["promote_json"]["tables"]), "excluded": dict(excl)}
-    if slim_tokens.get(sid) and len(out["candidates"]) > slim_threshold:
-        out, unpairable = slim_unpairable(out, slim_tokens[sid])
-        stats["unpairable_not_scored"] = unpairable
-        kept = []
     row.update(stats)
-    doc = {"paper": p, "stats": {**stats, "meta": row["meta"]}, "results": kept, **out}
+    if len(out["candidates"]) > LAZY_CANDIDATES:
+        doc = {"paper": p, "stats": {**stats, "meta": row["meta"]},
+               "lazy": {"stored": str(stored.resolve()), "sealed": str(d.resolve()), "scratch": str(scratch.resolve())}}
+    else:
+        doc = {"paper": p, "stats": {**stats, "meta": row["meta"]}, "results": kept, **out}
     (out_dir / "papers").mkdir(parents=True, exist_ok=True)
     (out_dir / "papers" / f"{sid}.json").write_text(json.dumps(doc, ensure_ascii=False))
     return row
@@ -640,8 +633,6 @@ def write_summary(out_dir: Path, arm: str, summary: list[dict]) -> None:
 
 def cmd_convert(args: argparse.Namespace) -> int:
     from common import PAPERS_PATH, load_selected_papers
-
-    slim_tokens = json.loads(args.slim_tokens.read_text()) if args.slim_tokens else {}
     papers = load_selected_papers(args.papers or PAPERS_PATH, split="dev")
     summary = []
     base_arm = args.arm[len("review-"):] if args.arm.startswith("review-") else args.arm
@@ -650,7 +641,7 @@ def cmd_convert(args: argparse.Namespace) -> int:
         d = (args.sealed_root / p["source_id"]).resolve()
         extra = replay_key(base_arm, d) if args.arm.startswith("review-") else ""
         stored = args.store / "harness" / replay_key(args.arm, d, extra)
-        summary.append(convert_stored(p, d, stored, audit_fn, args.out, args.scratch, slim_tokens, args.slim_threshold))
+        summary.append(convert_stored(p, d, stored, audit_fn, args.out, args.scratch))
     write_summary(args.out, args.arm, summary)
     return 0
 
@@ -675,8 +666,6 @@ def main() -> int:
     pr.add_argument("--parallel", type=int, default=3)
     pr.add_argument("--gemini-cap", type=float, default=39.0, help="Do not start an agy session once the ledger passes this")
     pc.add_argument("--scratch", type=Path, required=True)
-    pc.add_argument("--slim-tokens", type=Path, help="Gold table tokens per paper (scoring side), for slim_unpairable")
-    pc.add_argument("--slim-threshold", type=int, default=50000)
     args = ap.parse_args()
     if args.cmd == "prepare":
         from common import PAPERS_PATH, load_selected_papers

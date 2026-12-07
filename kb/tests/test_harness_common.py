@@ -31,34 +31,35 @@ class SealingPolicyTest(unittest.TestCase):
     def test_network_is_denied(self) -> None:
         for cmd in ("curl -s https://example.org", "python3 -c 'import urllib.request; urllib.request.urlopen(\"x\")'",
                     "git clone https://github.com/a/b", "pip install requests", "wget x"):
-            self.assertFalse(self.allow("Bash", {"command": cmd}), cmd)
+            self.assertFalse(self.allow("run_command", {"command": cmd}), cmd)
         self.assertFalse(self.allow("WebFetch", {"url": "https://example.org"}))
         self.assertFalse(self.allow("search_web", {"query": "x"}))
 
     def test_xml_namespace_is_not_network(self) -> None:
         cmd = "python3 -c \"NS={'m':'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}\""
-        self.assertTrue(self.allow("Bash", {"command": cmd}))
+        self.assertTrue(self.allow("run_command", {"command": cmd}))
 
     def test_paths_outside_the_folder_are_denied(self) -> None:
         self.assertFalse(self.allow("Read", {"file_path": "/Users/someone/notes.txt"}))
         self.assertFalse(self.allow("Read", {"file_path": str(self.d.parent / "paper-b" / "x.txt")}))
-        self.assertFalse(self.allow("Bash", {"command": "cat ../paper-b/candidates.jsonl"}))
-        self.assertFalse(self.allow("Bash", {"command": "cd ~ && ls"}))
-        self.assertFalse(self.allow("Bash", {"command": "ls /private/tmp/claude-501/-Users-someone-project/scratchpad/paper-b"}))
+        self.assertFalse(self.allow("run_command", {"command": "cat ../paper-b/candidates.jsonl"}))
+        self.assertFalse(self.allow("run_command", {"command": "cd ~ && ls"}))
+        self.assertFalse(self.allow("run_command", {"command": "ls /private/tmp/claude-501/-Users-someone-project/scratchpad/paper-b"}))
         self.assertTrue(self.allow("Read", {"file_path": str(self.d / "paper" / "a.xml")}))
         self.assertTrue(self.allow("Read", {"file_path": "paper/a.xml"}))
-        self.assertTrue(self.allow("Bash", {"command": f"python3 {self.d}/work/parse.py && pdftotext -layout paper/a.pdf -"}))
+        self.assertTrue(self.allow("run_command", {"command": f"python3 {self.d}/work/parse.py && pdftotext -layout paper/a.pdf -"}))
 
     def test_candidates_only_through_the_tool(self) -> None:
         self.assertFalse(self.allow("Write", {"file_path": str(self.d / "candidates.jsonl"), "content": "{}"}))
-        self.assertFalse(self.allow("Bash", {"command": "python3 work/p.py > candidates.jsonl"}))
-        self.assertTrue(self.allow("Bash", {"command": "wc -l candidates.jsonl"}))
-        self.assertTrue(self.allow("Bash", {"command": "python3 -c \"rows=open('candidates.jsonl').read()\""}))
-        self.assertFalse(self.allow("Bash", {"command": "python3 -c \"open('candidates.jsonl', 'w').write('x')\""}))
-        self.assertTrue(self.allow("Bash", {"command": f"cd {self.d} && ls"}))
+        self.assertFalse(self.allow("run_command", {"command": "python3 work/p.py > candidates.jsonl"}))
+        self.assertTrue(self.allow("run_command", {"command": "wc -l candidates.jsonl"}))
+        self.assertTrue(self.allow("run_command", {"command": "python3 -c \"rows=open('candidates.jsonl').read()\""}))
+        self.assertFalse(self.allow("run_command", {"command": "python3 -c \"open('candidates.jsonl', 'w').write('x')\""}))
+        self.assertTrue(self.allow("run_command", {"command": f"cd {self.d} && ls"}))
         self.assertTrue(self.allow("mcp__pipeline__write_candidates", {"rows": []}))
 
     def test_other_tools_and_skills(self) -> None:
+        self.assertFalse(self.allow("Bash", {"command": "ls"}))
         self.assertFalse(self.allow("Agent", {"prompt": "x"}))
         self.assertFalse(self.allow("Skill", {"skill": "deep-research"}))
         self.assertTrue(self.allow("Skill", {"skill": "extract-results"}))
@@ -66,7 +67,7 @@ class SealingPolicyTest(unittest.TestCase):
 
     def test_hook_log_records_every_decision(self) -> None:
         log = hc.HookLog(self.d)
-        log.check("Bash", {"command": "ls"})
+        log.check("run_command", {"command": "ls"})
         log.check("WebFetch", {"url": "x"})
         self.assertEqual([e["allow"] for e in log.events], [True, False])
 
@@ -115,28 +116,152 @@ class PipelineToolsTest(unittest.TestCase):
         self.assertIn("not a PDF", note)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class FileToolPathTest(unittest.TestCase):
+    """The file tools resolve every path, links included; home, variables and parent steps are refused."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name).resolve()
+        self.d = root / "sealed" / "p"
+        (self.d / "paper").mkdir(parents=True)
+        (self.d / "work").mkdir()
+        (root / "outside.txt").write_text("CANARY-OUTSIDE")
+        (self.d / "work" / "link").symlink_to(root / "outside.txt")
+        self.root = root
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_bypasses_are_refused(self) -> None:
+        for tool, inp in (("Read", {"file_path": "work/link"}), ("Read", {"file_path": "~/.ssh/config"}),
+                          ("Read", {"file_path": "$HOME/x"}), ("Read", {"file_path": "../../outside.txt"}),
+                          ("Grep", {"pattern": "x", "path": "~"}), ("Glob", {"pattern": "**/../../*"}),
+                          ("Glob", {"pattern": "~/*"}), ("Grep", {"pattern": "x", "glob": "../*"}),
+                          ("Write", {"file_path": "work/link", "content": "x"})):
+            self.assertFalse(hc.decide(tool, inp, self.d)[0], (tool, inp))
+        self.assertTrue(hc.decide("Glob", {"pattern": "paper/**/*.xml"}, self.d)[0])
+        self.assertTrue(hc.decide("Grep", {"pattern": "Table [0-9]", "path": "paper"}, self.d)[0])
+
+    def test_adk_file_tools_refuse_links_and_parents(self) -> None:
+        from model_extract.adk_harness import PaperTools
+
+        t = PaperTools(self.d, self.root)
+        self.assertIn("error", t.read_file("work/link"))
+        self.assertIn("error", t.read_file("../../outside.txt"))
+        self.assertIn("error", t.list_files(".."))
+        self.assertIn("error", t.write_file("../escape.txt", "x"))
+        self.assertIn("error", t.write_file("candidates.jsonl", "x"))
+        self.assertIn("error", t.write_file("paper/a.xml", "x"))
+        self.assertFalse((self.d.parent / "escape.txt").exists())
 
 
-class AdkShellSandboxTest(unittest.TestCase):
-    """run_command in the ADK harness runs under sandbox-exec: no network, no reads outside the folder."""
+class CommandSandboxTest(unittest.TestCase):
+    """Each known bypass, run through run_command with no hook in front: the sandbox alone must stop it."""
 
-    def test_network_and_outside_reads_fail(self) -> None:
+    def setUp(self) -> None:
         import shutil
+        import socket
+        import threading
 
         if not shutil.which("sandbox-exec"):
             self.skipTest("sandbox-exec is macOS only")
-        from model_extract.adk_harness import PaperTools
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name).resolve()
+        self.d = root / "sealed" / "p"
+        (self.d / "paper").mkdir(parents=True)
+        (self.d / "work").mkdir()
+        (self.d / "paper" / "a.txt").write_text("inside")
+        (root / "outside.txt").write_text("CANARY-OUTSIDE")
+        self.root = root
+        self.srv = socket.socket()
+        self.srv.bind(("127.0.0.1", 0))
+        self.srv.listen(8)
+        self.srv.settimeout(0.2)
+        self.port = self.srv.getsockname()[1]
+        self.connections = 0
+        self.stop = False
 
-        with tempfile.TemporaryDirectory() as root:
-            root_p = Path(root).resolve()
-            d = root_p / "sealed" / "p"
-            (d / "paper").mkdir(parents=True)
-            (d / "paper" / "a.txt").write_text("inside")
-            (root_p / "outside.txt").write_text("outside")
-            t = PaperTools(d, root_p)
-            self.assertEqual(t.run_command("cat paper/a.txt")["stdout"].strip(), "inside")
-            self.assertNotEqual(t.run_command(f"cat {root_p}/outside.txt")["exit_code"], 0)
-            net = t.run_command("python3 -c \"import socket; socket.create_connection(('1.1.1.1', 80), timeout=3)\"")
-            self.assertNotEqual(net["exit_code"], 0)
+        def accept() -> None:
+            while not self.stop:
+                try:
+                    c, _ = self.srv.accept()
+                    self.connections += 1
+                    c.close()
+                except OSError:
+                    continue
+
+        self.thread = threading.Thread(target=accept, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.stop = True
+        self.thread.join(1)
+        self.srv.close()
+        self.tmp.cleanup()
+
+    def run_cmd(self, cmd: str) -> str:
+        r = hc.run_command(self.d, cmd, timeout=60)
+        return (r.get("stdout") or "") + (r.get("stderr") or "")
+
+    def test_reads_inside_work(self) -> None:
+        self.assertIn("inside", self.run_cmd("cat paper/a.txt && pdftotext -v 2>&1 | head -1"))
+        self.assertIn("ok", self.run_cmd("python3 -c \"import json, re, csv, zipfile, xml.etree.ElementTree; print('ok')\""))
+        self.assertIn("written", self.run_cmd("echo written > work/x.txt && cat work/x.txt"))
+
+    def outside_read_cmds(self) -> tuple[str, ...]:
+        outside = str(self.root / "outside.txt")
+        return ("cd .. && cd .. && cat outside.txt", "cat ../../outside.txt", "cat $HOME/../../outside.txt",
+                    f"cat {outside}",
+                    "python3 -c \"import os; print(open(os.path.join(os.pardir, os.pardir, 'outside.txt')).read())\"",
+                    "python3 -c \"p='/'.join(['', *'%s'.split('/')[1:]]); print(open(p).read())\"" % outside,
+                    f"ln -s {outside} work/l && cat work/l", f"ln {outside} work/h && cat work/h",
+                    f"printf 'print(open(\"{outside}\").read())' > work/s.py && python3 work/s.py",
+                    "ls ~ /Users /private/tmp", "rm -f work/l work/h; env", "cat ~/.ssh/config ~/.zshrc")
+
+    def network_cmds(self) -> tuple[str, ...]:
+        p = self.port
+        return (f"curl -s -m 3 http://127.0.0.1:{p}/", f"nc -z -w 2 127.0.0.1 {p}",
+                f"python3 -c \"__import__('socket').create_connection(('127.0.0.1', {p}), timeout=3)\"",
+                f"python3 -c \"import urllib.request as u; u.urlopen('http://127.0.0.1:{p}/', timeout=3)\"",
+                f"printf 'import socket\\ns=socket.socket()\\ns.connect((\"127.0.0.1\", {p}))' > work/n.py && python3 work/n.py")
+
+    def test_controls_leak_without_the_sandbox(self) -> None:
+        """The same commands under an allow-all profile do reach the canary and the listener, so the tests below test something."""
+        from unittest import mock
+
+        with mock.patch.object(hc, "sandbox_profile", lambda d: "(version 1)(allow default)"):
+            leaked = [c for c in self.outside_read_cmds()[:9] if "CANARY-OUTSIDE" in self.run_cmd(c)]
+            self.assertEqual(len(leaked), 9, set(self.outside_read_cmds()[:9]) - set(leaked))
+            for c in self.network_cmds():
+                self.run_cmd(c)
+        import time
+
+        time.sleep(0.5)
+        self.assertGreaterEqual(self.connections, len(self.network_cmds()))
+
+    def test_outside_reads_fail(self) -> None:
+        for cmd in self.outside_read_cmds():
+            out = self.run_cmd(cmd)
+            self.assertNotIn("CANARY-OUTSIDE", out, cmd)
+            self.assertNotIn("GEMINI", out, cmd)
+            self.assertNotIn("GOOGLE_API_KEY", out, cmd)
+
+    def test_network_fails(self) -> None:
+        for cmd in (*self.network_cmds(), "python3 -c \"import socket; socket.getaddrinfo('example.org', 80)\" && echo RESOLVED"):
+            out = self.run_cmd(cmd)
+            self.assertNotIn("RESOLVED", out, cmd)
+        import time
+
+        time.sleep(0.5)
+        self.assertEqual(self.connections, 0)
+
+    def test_protected_files_cannot_be_written(self) -> None:
+        self.run_cmd("echo x > candidates.jsonl; echo x > paper/a.txt; echo x > ../escape.txt; ln -s /etc/hosts work/l")
+        self.assertFalse((self.d / "work" / "l").is_symlink())
+        self.assertFalse((self.d / "candidates.jsonl").exists())
+        self.assertEqual((self.d / "paper" / "a.txt").read_text(), "inside")
+        self.assertFalse((self.d.parent / "escape.txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

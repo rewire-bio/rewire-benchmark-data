@@ -25,14 +25,70 @@ from .harness import ABS_PATH_RE, CANDIDATE_SCHEMA, NETWORK_RE, SESSION_TEMP_RE,
 HERE = Path(__file__).resolve().parent
 SKILL_DIR = HERE / "skills" / "extract-results"
 SKILL_TEXT = (SKILL_DIR / "SKILL.md").read_text()
-TOOLS_VERSION = "pipeline-tools-v1"
+TOOLS_VERSION = "pipeline-tools-v2"
 RENDER_DPI = 150
 TABLE_PAGE_RE = re.compile(r"\bTable\b|\bTABLE\b")
 
 # Tools a session may call at all. Anything else (sub-agents, web tools, notebooks) is refused.
 FILE_TOOLS = {"Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit", "LS"}
-ALLOWED_TOOLS = {"Bash", "Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite"}
-PIPELINE_TOOLS = {"render_page", "check_value", "write_candidates"}
+ALLOWED_TOOLS = {"Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite"}
+PIPELINE_TOOLS = {"render_page", "check_value", "write_candidates", "run_command"}
+
+# The command sandbox is default-deny: a command may read only the sealed folder and these system
+# locations (the Python install, poppler and system libraries), write only inside the sealed folder
+# (not paper/, pages/, the skill, the schema, the vocabularies or candidates.jsonl), cannot create
+# links (so a file tool cannot be pointed outside between its path check and its read), and has
+# no network.
+SANDBOX_READ_ROOTS = ("/usr", "/bin", "/sbin", "/System", "/Library/Apple", "/opt/homebrew", "/private/var/db/dyld", "/dev", "/private/etc")
+SANDBOX_READ_ONLY = ("paper", "pages", "vocab", ".claude", ".agents", "skills", "candidates.schema.json", "candidates.jsonl")
+SANDBOX_PATH = "/opt/homebrew/bin:/usr/bin:/bin"
+COMMAND_TIMEOUT_S = 600
+
+
+def folder_id(source_id: str) -> str:
+    """Neutral name for a paper's source and sealed folders, so no store identifier reaches the model."""
+    return "p" + hashlib.sha256(source_id.encode()).hexdigest()[:12]
+
+
+def sealed_dir(sealed_root: Path, source_id: str) -> Path:
+    """The paper's sealed folder: the neutral name, or the source_id name used before round 3."""
+    d = sealed_root / folder_id(source_id)
+    return (d if d.is_dir() or not (sealed_root / source_id).is_dir() else sealed_root / source_id).resolve()
+
+
+def sandbox_profile(d: Path) -> str:
+    s = str(d.resolve())
+    reads = " ".join(f'(subpath "{r}")' for r in SANDBOX_READ_ROOTS)
+    ro = " ".join(f'(subpath "{s}/{n}")' for n in SANDBOX_READ_ONLY)
+    return ("(version 1)(deny default)"
+            "(allow process-fork)(allow process-exec)(allow signal (target same-sandbox))(allow sysctl-read)"
+            "(allow file-read-metadata)"
+            f'(allow file-read* (literal "/") {reads} (subpath "{s}"))'
+            f'(allow file-write* (subpath "{s}") (literal "/dev/null"))'
+            f"(deny file-write* {ro})"
+            "(deny file-write-create (vnode-type SYMLINK))"
+            '(allow file-ioctl (literal "/dev/null"))')
+
+
+def run_command(d: Path, command: str, timeout: int = COMMAND_TIMEOUT_S) -> dict:
+    """Run a shell command in the sealed folder under the default-deny sandbox, with a clean environment."""
+    tmp = d / "work" / ".tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    env = {"PATH": SANDBOX_PATH, "HOME": str(d.resolve()), "TMPDIR": str(tmp.resolve()), "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        proc = subprocess.run(["sandbox-exec", "-p", sandbox_profile(d), "/bin/sh", "-c", command], cwd=d, env=env,
+                              capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        return {"exit_code": proc.returncode, "stdout": proc.stdout[-20000:], "stderr": proc.stderr[-4000:]}
+    except subprocess.TimeoutExpired:
+        return {"exit_code": -9, "error": f"timed out after {timeout} s"}
+
+
+def inside_path(d: Path, path: str) -> Path | None:
+    """The real path of a file argument, or None when it resolves (through links too) outside the folder."""
+    p = Path(str(path or "."))
+    full = (p if p.is_absolute() else d / p).resolve()
+    s = d.resolve()
+    return full if full == s or s in full.parents else None
 
 
 # ---------- sealed folder ----------
@@ -55,10 +111,10 @@ def table_pages(pdf: Path) -> list[int]:
 
 
 def prepare_sealed(sealed_root: Path, sources_root: Path, sid: str, skill_dirs: tuple[str, ...]) -> Path:
-    """Build one sealed folder. skill_dirs are where each harness discovers skills."""
-    d = sealed_root / sid
+    """Build one sealed folder, named by folder_id. skill_dirs are where each harness discovers skills."""
+    d = sealed_root / folder_id(sid)
     shutil.rmtree(d, ignore_errors=True)
-    shutil.copytree(sources_root / sid, d / "paper")
+    shutil.copytree(sources_root / folder_id(sid), d / "paper")
     for sub in ("work", "vocab", "pages"):
         (d / sub).mkdir()
     for sd in skill_dirs:
@@ -100,7 +156,20 @@ def reset_outputs(d: Path) -> None:
     (d / "work").mkdir()
 
 
+def find_stored(store: Path, arm: str, sid: str, tools_version: str) -> Path:
+    """A stored session by its recorded arm, paper and tool version, for sessions whose key inputs have since changed."""
+    hits = []
+    for m in (store / "harness2").glob("*/meta.json"):
+        meta = json.loads(m.read_text())
+        if meta.get("arm") == arm and meta.get("sid") == sid and meta.get("tools_version", "pipeline-tools-v1") == tools_version:
+            hits.append(m.parent)
+    if not hits:
+        return store / "harness2" / f"missing-{arm}-{sid}"
+    return max(hits, key=lambda h: (h / "meta.json").stat().st_mtime)
+
+
 def store_session(store: Path, key: str, d: Path, transcript: list[dict], hook_log: list[dict], meta: dict) -> Path:
+    meta = {**meta, "tools_version": TOOLS_VERSION}
     out = store / "harness2" / key
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
@@ -122,6 +191,8 @@ def store_session(store: Path, key: str, d: Path, transcript: list[dict], hook_l
 # ---------- sealing policy ----------
 
 def _inside(path: str, sealed: Path) -> bool:
+    if str(path).startswith("~") or "$" in str(path):
+        return False
     p = Path(path)
     full = (p if p.is_absolute() else sealed / p).resolve()
     s = sealed.resolve()
@@ -131,9 +202,9 @@ def _inside(path: str, sealed: Path) -> bool:
 def decide(tool: str, tool_input: dict[str, Any], sealed: Path) -> tuple[bool, str]:
     """Return (allow, reason) for one tool call. Shared by every in-process harness."""
     name = tool.split("__")[-1] if tool.startswith("mcp__") else tool
-    if tool.startswith("mcp__"):
-        return (name in PIPELINE_TOOLS, "pipeline tool" if name in PIPELINE_TOOLS else f"unknown MCP tool {tool}")
-    if name in PIPELINE_TOOLS:
+    if tool.startswith("mcp__") and (not tool.startswith("mcp__pipeline__") or name not in PIPELINE_TOOLS):
+        return False, f"unknown MCP tool {tool}"
+    if name in PIPELINE_TOOLS and name != "run_command":
         return True, "pipeline tool"
     if re.search(r"web|fetch|search_web|url|browser", name, re.I):
         return False, f"network tool {name} is blocked"
@@ -143,7 +214,7 @@ def decide(tool: str, tool_input: dict[str, Any], sealed: Path) -> tuple[bool, s
         return ok, "the extract-results skill" if ok else f"skill {skill!r} is not part of this harness"
     if name not in ALLOWED_TOOLS and name not in ("run_command", "read_file", "write_file", "list_files"):
         return False, f"tool {name} is not part of this harness"
-    if name in ("Bash", "run_command"):
+    if name == "run_command":
         cmd = str(tool_input.get("command") or tool_input.get("cmd") or "")
         if NETWORK_RE.search(cmd):
             return False, "command reaches the network"
@@ -165,9 +236,12 @@ def decide(tool: str, tool_input: dict[str, Any], sealed: Path) -> tuple[bool, s
                 return False, f"path outside the sealed folder: {str(v)[:120]}"
             if name in ("Write", "Edit", "write_file") and Path(str(v)).name == "candidates.jsonl":
                 return False, "candidates.jsonl is written only through write_candidates"
-    pattern = str(tool_input.get("pattern") or "")
-    if name in ("Glob", "Grep") and (pattern.startswith("/") or ".." in pattern) and not _inside(pattern.split("*")[0] or ".", sealed):
-        return False, "glob outside the sealed folder"
+    for k in ("pattern", "glob"):
+        pat = str(tool_input.get(k) or "") if name in ("Glob", "Grep", "list_files") else ""
+        if name == "Grep" and k == "pattern":
+            continue
+        if pat.startswith(("/", "~")) or ".." in pat or "$" in pat:
+            return False, "glob outside the sealed folder"
     return True, "inside the sealed folder"
 
 

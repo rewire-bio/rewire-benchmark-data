@@ -5,8 +5,9 @@ One LlmAgent session per paper. The extract-results skill is loaded as the agent
 has no skill discovery). The agent has file and shell tools that work only inside the paper's sealed
 folder (list_files, read_file, write_file, run_command), plus the pipeline tools render_page,
 check_value and write_candidates. A before-tool callback applies harness_common.decide to every
-call and logs every decision. run_command also runs under macOS sandbox-exec with the network
-denied and reads limited to the sealed folder, as a second layer. A rendered page image is passed
+call and logs every decision. The guarantee is the command sandbox, not the callback: run_command
+runs under a default-deny macOS sandbox with a clean environment (harness_common.run_command), and
+the file tools resolve every path, links included, and refuse anything outside the folder. A rendered page image is passed
 to the model on its next turn. Usage is summed from the model events and priced from the Gemini
 price table; spend goes to the shared ledger with a cap.
 
@@ -21,7 +22,6 @@ import asyncio
 import collections
 import json
 import os
-import subprocess
 import sys
 import time
 import warnings
@@ -50,15 +50,7 @@ Run shell commands with `run_command` (the working directory is this folder), re
 """
 PROMPT = "Use the extract-results skill to extract every reported result from the paper in this folder. Follow the skill exactly."
 MAX_LLM_CALLS = 300
-COMMAND_TIMEOUT_S = 600
 SESSION_TIMEOUT_S = 3 * 3600
-
-
-def sandbox_profile(d: Path, scratch_root: Path) -> str:
-    s, r = str(d.resolve()), str(scratch_root.resolve())
-    return ("(version 1)(allow default)(deny network*)(allow network* (remote unix-socket))"
-            f'(deny file-read* (subpath "/Users"))(deny file-read* (subpath "{r}"))(allow file-read* (subpath "{s}"))'
-            f'(deny file-write* (subpath "/"))(allow file-write* (subpath "{s}") (subpath "/dev") (subpath "/private/var/folders"))')
 
 
 class PaperTools:
@@ -70,33 +62,32 @@ class PaperTools:
 
     def list_files(self, path: str = ".") -> dict:
         """List files under a folder in this directory (recursive, up to 500 entries)."""
-        base = (self.d / path).resolve()
+        base = hc.inside_path(self.d, path)
+        if base is None or not base.is_dir():
+            return {"error": f"{path} is not a folder inside this directory"}
         files = [str(f.relative_to(self.d)) for f in sorted(base.rglob("*")) if f.is_file()][:500]
         return {"files": files}
 
     def read_file(self, path: str, offset: int = 0, limit: int = 60000) -> dict:
         """Read a text file in this directory, from character offset, at most limit characters."""
-        p = (self.d / path).resolve()
-        if not p.is_file():
-            return {"error": f"no file {path}"}
+        p = hc.inside_path(self.d, path)
+        if p is None or not p.is_file():
+            return {"error": f"no file {path} inside this directory"}
         text = p.read_bytes().decode("utf-8", errors="replace")
         return {"text": text[int(offset): int(offset) + int(limit)], "total_chars": len(text)}
 
     def write_file(self, path: str, content: str) -> dict:
         """Write a text file in this directory (for example a script in work/)."""
-        p = (self.d / path).resolve()
+        p = hc.inside_path(self.d, path)
+        if p is None or p.name == "candidates.jsonl" or any(p.is_relative_to(self.d.resolve() / n) for n in hc.SANDBOX_READ_ONLY):
+            return {"error": f"{path} cannot be written; write inside work/"}
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content)
         return {"written": path, "chars": len(content)}
 
     def run_command(self, command: str) -> dict:
         """Run a shell command in this directory (Python 3 and pdftotext are installed). Returns exit code, stdout and stderr."""
-        try:
-            proc = subprocess.run(["sandbox-exec", "-p", sandbox_profile(self.d, self.scratch_root), "/bin/sh", "-c", command],
-                                  cwd=self.d, capture_output=True, text=True, timeout=COMMAND_TIMEOUT_S, stdin=subprocess.DEVNULL)
-            return {"exit_code": proc.returncode, "stdout": proc.stdout[-20000:], "stderr": proc.stderr[-4000:]}
-        except subprocess.TimeoutExpired:
-            return {"exit_code": -9, "error": f"timed out after {COMMAND_TIMEOUT_S} s"}
+        return hc.run_command(self.d, command)
 
     def render_page(self, file: str, page: int) -> dict:
         """Render one page of a PDF in paper/ as an image (150 dpi). The image is shown to you on your next turn."""
@@ -119,7 +110,8 @@ class PaperTools:
         return [self.list_files, self.read_file, self.write_file, self.run_command, self.render_page, self.check_value, self.write_candidates]
 
 
-async def run_session(d: Path, model: str, scratch_root: Path) -> tuple[dict, list[dict], list[dict]]:
+async def run_session(d: Path, model: str, scratch_root: Path, prompt: str = PROMPT,
+                      instruction: str | None = None) -> tuple[dict, list[dict], list[dict]]:
     from google.adk.agents import LlmAgent
     from google.adk.agents.run_config import RunConfig
     from google.adk.runners import InMemoryRunner
@@ -145,6 +137,13 @@ async def run_session(d: Path, model: str, scratch_root: Path) -> tuple[dict, li
             return {"error": f"refused by the harness: {reason}"}
         return None
 
+    def after_tool(tool, args, tool_context, tool_response):
+        tid = next((c["id"] for ev in reversed(transcript) if ev["type"] == "assistant" for c in ev["message"]["content"]), "t?")
+        transcript.append({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tid,
+                                                                    "is_error": bool(isinstance(tool_response, dict) and tool_response.get("error")),
+                                                                    "content": json.dumps(tool_response, default=str)[:2000]}]}})
+        return None
+
     def add_images(callback_context, llm_request):
         if tools.pending_images:
             parts = [types.Part.from_bytes(data=b, mime_type="image/png") for b in tools.pending_images]
@@ -152,8 +151,8 @@ async def run_session(d: Path, model: str, scratch_root: Path) -> tuple[dict, li
             llm_request.contents.append(types.Content(role="user", parts=parts))
         return None
 
-    agent = LlmAgent(name="extractor", model=model, instruction=lambda _ctx: hc.SKILL_TEXT + HARNESS_NOTE,
-                     tools=tools.functions(), before_tool_callback=before_tool, before_model_callback=add_images,
+    agent = LlmAgent(name="extractor", model=model, instruction=lambda _ctx: instruction if instruction is not None else hc.SKILL_TEXT + HARNESS_NOTE,
+                     tools=tools.functions(), before_tool_callback=before_tool, after_tool_callback=after_tool, before_model_callback=add_images,
                      generate_content_config=types.GenerateContentConfig(max_output_tokens=65536))
     runner = InMemoryRunner(agent=agent, app_name="mx_adk")
     sess = await runner.session_service.create_session(app_name="mx_adk", user_id="bench")
@@ -163,7 +162,7 @@ async def run_session(d: Path, model: str, scratch_root: Path) -> tuple[dict, li
     t0 = time.perf_counter()
     try:
         async for ev in runner.run_async(user_id="bench", session_id=sess.id,
-                                         new_message=types.Content(role="user", parts=[types.Part(text=PROMPT)]),
+                                         new_message=types.Content(role="user", parts=[types.Part(text=prompt)]),
                                          run_config=RunConfig(max_llm_calls=MAX_LLM_CALLS)):
             um = ev.usage_metadata
             if um is not None:
@@ -193,7 +192,7 @@ def _spent(store: Path) -> float:
 
 
 async def run_one(arm: str, sid: str, args, sem: asyncio.Semaphore) -> dict:
-    d = (args.sealed_root / sid).resolve()
+    d = hc.sealed_dir(args.sealed_root, sid)
     key = key_for(arm, d)
     stored = args.store / "harness2" / key
     if (stored / "meta.json").is_file():
@@ -229,8 +228,7 @@ def main() -> int:
     pr.add_argument("--cap", type=float, default=150.0)
     pc.add_argument("--out", type=Path, required=True)
     pc.add_argument("--scratch", type=Path, required=True)
-    pc.add_argument("--slim-tokens", type=Path)
-    pc.add_argument("--slim-threshold", type=int, default=50000)
+    pc.add_argument("--stored-version", help="Find sessions by arm, paper and this tool version instead of by key (for runs made before a key input changed)")
     args = ap.parse_args()
     from common import PAPERS_PATH, load_selected_papers
 
@@ -251,13 +249,11 @@ def main() -> int:
         asyncio.run(go())
         return 0
     from model_extract.harness import audit_transcript, convert_stored, write_summary
-
-    slim = json.loads(args.slim_tokens.read_text()) if args.slim_tokens else {}
     summary = []
     for p in papers:
-        d = (args.sealed_root / p["source_id"]).resolve()
-        stored = args.store / "harness2" / key_for(args.arm, d)
-        summary.append(convert_stored(p, d, stored, audit_transcript, args.out, args.scratch, slim, args.slim_threshold))
+        d = hc.sealed_dir(args.sealed_root, p["source_id"])
+        stored = hc.find_stored(args.store, args.arm, p["source_id"], args.stored_version) if args.stored_version else args.store / "harness2" / key_for(args.arm, d)
+        summary.append(convert_stored(p, d, stored, audit_transcript, args.out, args.scratch))
     write_summary(args.out, args.arm, summary)
     return 0
 

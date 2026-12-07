@@ -48,10 +48,11 @@ You also have three pipeline tools:
 5. **Every cell.** Extract every value cell of each results table, not a selection.
    - A result is a number that reports how well a method, model, tool, pipeline or system performed on some data, or what it cost to run (time, memory, money).
    - These are not results: data set sizes and statistics, sample counts, hyperparameters, thresholds chosen in advance, p-values on their own, and row or reference numbers.
+   - A rank that only orders the table's rows by another of its columns is not a result; a rank the paper defines as a measure of performance is. A value for a group with no samples (n = 0) is not a result.
    - Values in running text count when the text names the method and the data.
 6. **Copy values exactly as printed.**
    - Keep signs, decimal places, percent signs and attached spreads such as `0.81 (0.02)` or `0.81 ± 0.02`.
-   - Write a value printed with a superscript or special characters as the characters it is printed with (for example `2 × 10−3`), never with added notation such as `^`.
+   - Write a value printed with a superscript or special characters as the characters it is printed with (for example `3.6 × 10−7`), never with added notation such as `^`.
    - Never round, convert, compute or fill in a value. A blank or a dash is not a result.
    - For a spreadsheet cell, give the value as stored in the cell.
 7. **Location fields:**
