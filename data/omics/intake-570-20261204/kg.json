@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-04-807c5133e53a",
+    "statements": 2896292,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "32e7f69deef03fd6261ef0f06969fb418082a45671752779a574931e912901ba",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [
+    {
+      "entity": "Germinal Multi",
+      "relation": "family",
+      "target": "poisk-20261115-model-alphafold-multimer",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-04-807c5133e53a",
+    "manifest_sha256": "ca6ead5a326c628141cb43da4df9a8c785752d774a48cdd51580d246f5da0fc6",
+    "batch_sha256": "32e7f69deef03fd6261ef0f06969fb418082a45671752779a574931e912901ba",
+    "added": [
+      {
+        "id": "intake-570-20261204-method-germinal-multi",
+        "kind": "method",
+        "label": "Germinal Multi",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-570-20261204-source-antigen-and-germinal-multi-forecasting-viral-evolution-and-d",
+            "in": "draft",
+            "kind": "source",
+            "label": "antiGen and Germinal Multi: Forecasting viral evolution and designing antibodies for future variants | Arc Institute",
+            "match": "near name"
+          },
+          {
+            "id": "intake-570-20261204-source-github-twidatalla-germinal-multi-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - twidatalla/germinal-multi · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-570-20261204-source-antigen-and-germinal-multi-forecasting-viral-evolution-and-d",
+        "kind": "source",
+        "label": "antiGen and Germinal Multi: Forecasting viral evolution and designing antibodies for future variants | Arc Institute",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-570-20261204-method-germinal-multi",
+            "in": "draft",
+            "kind": "method",
+            "label": "Germinal Multi",
+            "match": "near name"
+          },
+          {
+            "id": "intake-570-20261204-source-github-twidatalla-germinal-multi-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - twidatalla/germinal-multi · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-570-20261204-source-github-twidatalla-germinal-multi-github",
+        "kind": "source",
+        "label": "GitHub - twidatalla/germinal-multi · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-570-20261204-method-germinal-multi",
+            "in": "draft",
+            "kind": "method",
+            "label": "Germinal Multi",
+            "match": "near name"
+          },
+          {
+            "id": "intake-570-20261204-source-antigen-and-germinal-multi-forecasting-viral-evolution-and-d",
+            "in": "draft",
+            "kind": "source",
+            "label": "antiGen and Germinal Multi: Forecasting viral evolution and designing antibodies for future variants | Arc Institute",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
