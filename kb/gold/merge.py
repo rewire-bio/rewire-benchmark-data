@@ -17,7 +17,7 @@ Steps (gold brief, "Adjudication"):
 5. Everything else becomes a dispute for the blind two-family model ruling (adjudicate.py).
 
 Usage:
-    python kb/gold/merge.py --sealed-opus <dir> --sealed-gemini <dir> --opus <annotations> --gemini <annotations> --out <dir>
+    python kb/gold/merge.py --sealed-opus <dir> --sealed-sonnet <dir> --opus <annotations> --sonnet <annotations> --out <dir>
 """
 from __future__ import annotations
 
@@ -248,12 +248,12 @@ def pdf_settle(c: dict, reader: PdfReader, region: list | None, region_tokens: l
 
 # --------------------------------------------------------------------------------- merge
 
-def merge(sealed: Path, opus_path: Path, gemini_path: Path) -> dict:
+def merge(sealed: Path, opus_path: Path, sonnet_path: Path) -> dict:
     pre = validate.Prepass(sealed / "grid")
     ra = validate.check(validate.load(opus_path), pre)
-    rb = validate.check(validate.load(gemini_path), pre)
+    rb = validate.check(validate.load(sonnet_path), pre)
     inv = {"opus": [r for r in validate.load(opus_path) if r.get("record_type") == "inventory_item"],
-           "gemini": [r for r in validate.load(gemini_path) if r.get("record_type") == "inventory_item"]}
+           "sonnet": [r for r in validate.load(sonnet_path) if r.get("record_type") == "inventory_item"]}
     pairs, only_a, only_b = align(ra["expanded"], rb["expanded"], pre)
     reader = PdfReader(sealed / "paper")
 
@@ -273,7 +273,7 @@ def merge(sealed: Path, opus_path: Path, gemini_path: Path) -> dict:
         for f in SEM_FIELDS:
             agree[("field", ft, f)]["n"] += 1
             agree[("field", ft, f)]["agree"] += sa[f] == sb[f]
-        entry = {"opus": a, "gemini": b, "ftype": ft}
+        entry = {"opus": a, "sonnet": b, "ftype": ft}
         if raw_ok and sem_ok:
             gold.append({**entry, "status": "agreed", "method": "agreement"})
             continue
@@ -286,7 +286,7 @@ def merge(sealed: Path, opus_path: Path, gemini_path: Path) -> dict:
         fields += [f for f in SEM_FIELDS if sa[f] != sb[f]]
         if fields == ["value"] and ft == "pdf":
             settled = None
-            for who, c in (("opus", a), ("gemini", b)):
+            for who, c in (("opus", a), ("sonnet", b)):
                 ok, why = pdf_settle(c, reader, None, reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
                 if ok:
                     settled = (who, why)
@@ -297,11 +297,11 @@ def merge(sealed: Path, opus_path: Path, gemini_path: Path) -> dict:
             spot.append({**entry, "reason": "PDF value dispute not settled by the independent reading"})
         disputes.append({**entry, "fields": fields})
 
-    for who, cells in (("opus", only_a), ("gemini", only_b)):
+    for who, cells in (("opus", only_a), ("sonnet", only_b)):
         for c in cells:
             ft = ftype(c)
             agree[("presence", ft, c.get("category"))]["n"] += 1
-            entry = {"opus": c if who == "opus" else None, "gemini": c if who == "gemini" else None, "ftype": ft}
+            entry = {"opus": c if who == "opus" else None, "sonnet": c if who == "sonnet" else None, "ftype": ft}
             if ft == "pdf":
                 ok, why = pdf_settle(c, reader, None, reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
                 if ok:
@@ -312,7 +312,7 @@ def merge(sealed: Path, opus_path: Path, gemini_path: Path) -> dict:
     sweep = token_sweep(ra["expanded"] + rb["expanded"], inv, reader)
     return {"pre": pre, "gold": gold, "disputes": disputes, "spot": spot, "sweep": sweep,
             "agreement": {"|".join(map(str, k)): dict(v) for k, v in sorted(agree.items(), key=str)},
-            "counts": {"pairs": len(pairs), "only_opus": len(only_a), "only_gemini": len(only_b),
+            "counts": {"pairs": len(pairs), "only_opus": len(only_a), "only_sonnet": len(only_b),
                        "agreed": sum(1 for g in gold if g["status"] == "agreed"),
                        "settled_deterministic": sum(1 for g in gold if g["status"] == "settled"),
                        "disputes": len(disputes), "sweep_tokens": len(sweep)}}
@@ -356,10 +356,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sealed", type=Path, required=True, help="one sealed folder of the paper (inputs only)")
     ap.add_argument("--opus", type=Path, required=True)
-    ap.add_argument("--gemini", type=Path, required=True)
+    ap.add_argument("--sonnet", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    r = merge(args.sealed, args.opus, args.gemini)
+    r = merge(args.sealed, args.opus, args.sonnet)
     args.out.mkdir(parents=True, exist_ok=True)
     for name in ("gold", "disputes", "spot", "sweep"):
         with open(args.out / f"{name}.jsonl", "w") as fh:

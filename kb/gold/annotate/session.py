@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Annotator sessions for the extraction gold: Claude Opus (Agent SDK) and Gemini Pro (ADK).
+"""Annotator sessions for the extraction gold: Claude Opus and Claude Sonnet (Agent SDK); Gemini Pro (ADK) is kept for reference.
 
 Both families get the same sealed folder, the same prompt, the same tools and the same checks:
 
@@ -17,7 +17,7 @@ no extraction output and nothing from the other annotator.
 
 Usage:
     python kb/gold/annotate/session.py prepare --paper-dir <source folder> --grid <prepass dir> --sealed <dir>
-    python kb/gold/annotate/session.py run --annotator opus|gemini --sealed <dir> --store <dir> [--cap USD]
+    python kb/gold/annotate/session.py run --annotator opus|sonnet --sealed <dir> --store <dir> [--cap USD]
 """
 from __future__ import annotations
 
@@ -49,6 +49,7 @@ RENDER_DPI = 150
 MAX_DPI = 300
 ANNOTATORS = {
     "opus": {"family": "claude", "model": "claude-opus-5-5"},
+    "sonnet": {"family": "claude", "model": "claude-sonnet-5-5"},
     "gemini": {"family": "gemini", "model": "gemini-3.1-pro-preview"},
 }
 # USD per million tokens; prompts over 200k tokens are billed at the higher rate.
@@ -557,6 +558,9 @@ def main() -> int:
         prepare(args.paper_dir, args.grid, args.sealed)
         print(args.sealed, len(list((args.sealed / "pages").glob("*.png"))), "page images")
         return 0
+
+    if args.annotator == "gemini":
+        raise SystemExit("Gemini is not an annotator: the owner capped Gemini spend; it only adjudicates")
 
     async def go():
         sem = asyncio.Semaphore(args.parallel)
