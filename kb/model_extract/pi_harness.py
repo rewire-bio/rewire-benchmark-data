@@ -121,7 +121,9 @@ def tool_handler(session: Session, name: str, args: dict) -> dict:
 
 def run_session(d: Path, spec: dict, ledger: Ledger, worker: Path, prompt: str = PROMPT,
                 instruction: str | None = None) -> tuple[dict, list[dict], list[dict]]:
-    key = os.environ.get(spec["key_env"]) if spec.get("key_env") else "none"
+    from model_extract.open_harness import key_for_spec
+
+    key = key_for_spec(spec)
     if not key:
         raise SystemExit(f"environment variable {spec['key_env']} is not set")
     session = Session(d, bool(spec.get("images", False)))
@@ -150,6 +152,7 @@ def run_session(d: Path, spec: dict, ledger: Ledger, worker: Path, prompt: str =
     try:
         send({"id": 1, "method": "run", "params": {
             "cwd": str(d.resolve()), "agentDir": str(agent_dir), "model": model_for(spec), "apiKey": key,
+            "modelRef": dict(zip(("provider", "id"), spec["pi_model_ref"].split("/", 1))) if spec.get("pi_model_ref") else None,
             "systemPrompt": instruction if instruction is not None else hc.SKILL_TEXT + HARNESS_NOTE,
             "prompt": prompt, "tools": TOOLS, "maxToolCalls": MAX_TOOL_CALLS, "thinkingLevel": spec.get("thinking_level", "off")}})
         result = None

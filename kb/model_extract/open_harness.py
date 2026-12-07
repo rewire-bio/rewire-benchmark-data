@@ -71,6 +71,18 @@ class Ledger:
             fh.write(json.dumps(row) + "\n")
 
 
+def key_for_spec(spec: dict) -> str | None:
+    """The arm's key: from the environment variable the config names, or, for the Gemini key, from the approved .env file."""
+    if not spec.get("key_env"):
+        return "none"
+    key = os.environ.get(spec["key_env"])
+    if not key and spec["key_env"] == "GEMINI_API_KEY":
+        from model_extract.client import read_api_key
+
+        key = read_api_key()
+    return key or None
+
+
 def make_llm(spec: dict, ledger: Ledger):
     from google.adk.models.lite_llm import LiteLlm, LiteLLMClient
 
@@ -89,7 +101,7 @@ def make_llm(spec: dict, ledger: Ledger):
                 raise RuntimeError(f"could not log the call's cost: {exc}") from exc
             return response
 
-    key = os.environ.get(spec["key_env"]) if spec.get("key_env") else "none"  # a local server (Ollama) takes no key
+    key = key_for_spec(spec)  # a local server (Ollama) takes no key
     if not key:
         raise SystemExit(f"environment variable {spec['key_env']} is not set")
     extra: dict[str, Any] = {}

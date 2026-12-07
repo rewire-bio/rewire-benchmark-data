@@ -36,7 +36,10 @@ async function run(params) {
   const { Type } = await import("typebox");
 
   const modelRuntime = await ModelRuntime.create({ authPath: `${params.agentDir}/auth.json`, modelsPath: `${params.agentDir}/models.json` });
-  await modelRuntime.setRuntimeApiKey(params.model.provider, params.apiKey);
+  // A catalogue model (for example google/gemini-3.1-flash-lite) uses pi's own provider and prices.
+  const model = params.modelRef ? modelRuntime.getModel(params.modelRef.provider, params.modelRef.id) : params.model;
+  if (!model) throw new Error(`model ${JSON.stringify(params.modelRef)} is not in pi's catalogue`);
+  await modelRuntime.setRuntimeApiKey(model.provider, params.apiKey);
 
   const tools = params.tools.map((t) =>
     defineTool({
@@ -72,7 +75,7 @@ async function run(params) {
   const { session } = await createAgentSession({
     cwd: params.cwd,
     agentDir: params.agentDir,
-    model: params.model,
+    model,
     thinkingLevel: params.thinkingLevel ?? "off",
     modelRuntime,
     resourceLoader,

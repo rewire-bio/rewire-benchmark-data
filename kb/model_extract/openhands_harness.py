@@ -189,13 +189,18 @@ def run_session(d: Path, spec: dict, ledger: Ledger, prompt: str = PROMPT, instr
     if not _REGISTERED:
         _register_tools()
         _REGISTERED = True
-    key = os.environ.get(spec["key_env"]) if spec.get("key_env") else "none"
+    from model_extract.open_harness import key_for_spec
+
+    key = key_for_spec(spec)
     if not key:
         raise SystemExit(f"environment variable {spec['key_env']} is not set")
     images = bool(spec.get("images", False))
-    llm = LLM(model=spec["model"], base_url=spec.get("base_url"), api_key=SecretStr(key), usage_id=f"mx-{spec['model']}",
+    price = spec.get("price_per_mtok")
+    pricing = {"input_cost_per_token": price[0] / 1e6, "output_cost_per_token": price[1] / 1e6} if price else {}
+    llm = LLM(**pricing, model=spec["model"], base_url=spec.get("base_url"), api_key=SecretStr(key), usage_id=f"mx-{spec['model']}",
               max_output_tokens=int(spec.get("max_output_tokens", 32000)), disable_vision=not images, num_retries=4,
-              litellm_extra_body={"usage": {"include": True}} if "openrouter" in spec["model"] else {})
+              litellm_extra_body={"usage": {"include": True}} if "openrouter" in spec["model"] else {},
+              **({"reasoning_effort": spec["reasoning_effort"]} if spec.get("reasoning_effort") else {}))
     context = AgentContext(system_message_suffix=(instruction if instruction is not None else hc.SKILL_TEXT + HARNESS_NOTE),
                            load_user_skills=False, load_public_skills=False, load_project_skills=False, load_memory=False)
     names = ["run_command", "list_files", "read_file", "write_file", "render_page", "check_value", "write_candidates"]
