@@ -318,6 +318,15 @@ def propose_groups(expanded: list[dict], pre: Prepass) -> list[list[dict]]:
     return groups
 
 
+def value_of(c: dict, pre: Prepass) -> tuple[str | None, str | None]:
+    """(printed value, marker) of a cell: the parser's for parser cells, the annotator's otherwise."""
+    if c.get("grid_source") == "parser":
+        hit = pre.by_loc.get(json.dumps(c["locator"], sort_keys=True))
+        return (hit[1]["value"], hit[1]["marker"]) if hit else (None, None)
+    raw = c.get("raw") or {}
+    return raw.get("printed_value"), raw.get("footnote_marker")
+
+
 def load(path: Path) -> list[dict]:
     out = []
     for i, line in enumerate(path.read_text().splitlines()):
