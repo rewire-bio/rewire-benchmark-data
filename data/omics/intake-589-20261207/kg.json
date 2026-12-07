@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "statements": 2896299,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "f2e2d1dd8a22729baa6db2e7b1cca1311fdc22d252093bea950432f80f1367fc",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "manifest_sha256": "44ffc5ba550ecb6588c1bc3425b8f3cb487ca752f2616c564d8f7018ca11e682",
+    "batch_sha256": "f2e2d1dd8a22729baa6db2e7b1cca1311fdc22d252093bea950432f80f1367fc",
+    "added": [
+      {
+        "id": "intake-589-20261207-method-spec2function",
+        "kind": "method",
+        "label": "Spec2Function",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-589-20261207-source-spec2function-shen-lab-ntu",
+            "in": "draft",
+            "kind": "source",
+            "label": "Spec2Function | Shen Lab@NTU",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-589-20261207-source-deciphering-the-biological-function-of-tandem-mass-spectra-u",
+        "kind": "source",
+        "label": "Deciphering the Biological Function of Tandem Mass Spectra Using a Dual-Modal Metabolite Language Model | Shen Lab@NTU",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-589-20261207-source-spec2function-shen-lab-ntu",
+            "in": "draft",
+            "kind": "source",
+            "label": "Spec2Function | Shen Lab@NTU",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-589-20261207-source-spec2function-shen-lab-ntu",
+        "kind": "source",
+        "label": "Spec2Function | Shen Lab@NTU",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "evidence-reported-structure-informed-plm-2025-license",
+            "in": "release",
+            "kind": "source",
+            "label": "Shen-Lab/Structure-informed_PLM LICENSE",
+            "match": "search"
+          },
+          {
+            "id": "source-label-deepaffinity-readme-debca4c9",
+            "in": "release",
+            "kind": "source",
+            "label": "DeepAffinity repository README (Shen-Lab/DeepAffinity)",
+            "match": "search"
+          },
+          {
+            "id": "evidence-reported-structure-informed-plm-2025-readme-md",
+            "in": "release",
+            "kind": "source",
+            "label": "Shen-Lab/Structure-informed_PLM readMe.md",
+            "match": "search"
+          },
+          {
+            "id": "intake-589-20261207-method-spec2function",
+            "in": "draft",
+            "kind": "method",
+            "label": "Spec2Function",
+            "match": "near name"
+          },
+          {
+            "id": "intake-589-20261207-source-deciphering-the-biological-function-of-tandem-mass-spectra-u",
+            "in": "draft",
+            "kind": "source",
+            "label": "Deciphering the Biological Function of Tandem Mass Spectra Using a Dual-Modal Metabolite Language Model | Shen Lab@NTU",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
