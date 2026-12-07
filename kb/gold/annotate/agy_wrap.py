@@ -82,6 +82,9 @@ BAD_HOST = re.compile(r"github\.com|githubusercontent|rewire|doi\.org|ncbi\.nlm|
 WEB_TOOLS = re.compile(r"(read_url_content|read_url|search_web|web_search|web_fetch|fetch_and_analyze|open_browser_url|browser_[a-z_]+)")
 
 
+NET_VERB = re.compile(r"\b(curl|wget|urlopen|urlretrieve|requests\.|http\.client|httpx|aiohttp|socket|fetch)\b", re.I)
+
+
 def steps_text(db: Path) -> list[str]:
     import sqlite3
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
@@ -101,9 +104,13 @@ def audit(conversation_id: str, sealed: Path) -> dict:
         return {"transcript": None, "invalid": True, "reasons": ["transcript not found"]}
     steps = steps_text(p)
     web = [m.group(0) for t in steps for m in WEB_TOOLS.finditer(t)]
-    urls = [u for t in steps for u in FETCH_RE.findall(t) if BAD_HOST.search(u)]
+    # URLs inside files the session read (command output, file contents) are paper content, not
+    # fetches. A fetch is a web tool call, or a command line that names a URL with a network verb.
+    commands = [m for t in steps for m in re.findall(r'"CommandLine":"((?:[^"\\]|\\.)*)"', t)]
+    urls = [c[:300] for c in commands if FETCH_RE.search(c) and NET_VERB.search(c)]
     tool_paths = [m for t in steps for m in re.findall(r'"(?:Path|AbsolutePath|path|file_path|Cwd|DirectoryPath)":"([^"]+)"', t)]
-    outside = sorted({x for x in tool_paths if x.startswith("/") and not x.startswith(str(sealed.resolve())) and not x.startswith(str(sealed))})
-    reasons = (["web tool call"] if web else []) + (["source URL in a tool call"] if urls else [])
+    own = str(STATE / "brain" / conversation_id)
+    outside = sorted({x for x in tool_paths if x.startswith("/") and not x.startswith((str(sealed.resolve()), str(sealed), own))})
+    reasons = (["web tool call"] if web else []) + (["network command naming a URL"] if urls else [])
     return {"transcript": str(p), "steps": len(steps), "web_tool_calls": web[:20], "source_urls": sorted(set(urls))[:20],
             "tool_paths_outside": outside[:30], "invalid": bool(reasons), "reasons": reasons}
