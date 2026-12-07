@@ -3,7 +3,7 @@
  "model": "claude-opus-5-5",
  "client": "Claude Code 2.1.337, claude -p --safe-mode --tools '' --strict-mcp-config, run in an empty directory outside any repository",
  "access": "No tools of any kind: the session could not read files, run commands or fetch anything. Its only input is the two prompts below, built from the brief's 'What the gold records' section.",
- "transcript_sha256": "5924e7bb20543487a8e846e81b568f28c76065842dc9fd3c3133c294c0e10f4c",
+ "transcript_sha256": "fded65644d47adc7b2439e86713270f3dd5c7addc5a6f192c731f51a889be588",
  "turns": [
   {
    "turn": 1,
@@ -24,6 +24,17 @@
    "raw_result_sha256": "662fb4c457e7308b125978f45d017bc825efb3f8b2864293c2e8d8ca4fc5bd43",
    "cost_usd_list_price": 1.8832,
    "duration_ms": 178338
+  },
+  {
+   "turn": 3,
+   "prompt": "authoring/prompt-3.md",
+   "prompt_sha256": "416fdbc1f260f06b138c52e22370c33674ac8d0837c15030fda042d11bf682d4",
+   "response": "authoring/response-3.md",
+   "response_sha256": "7c60ae7d1aea2f1e6da1dcc7192eede37b7b60796b9ecf0ed65a46b5ada05165",
+   "raw_result_sha256": "ee5ff2c07b3898494af916e7f4aa4cb23470b2aa92b33bcd5c95c0a9cb650adf",
+   "cost_usd_list_price": 2.9461,
+   "duration_ms": 179110,
+   "requested_by": "the lead, after the pilot: no skipping of all-text tables"
   }
  ]
 }

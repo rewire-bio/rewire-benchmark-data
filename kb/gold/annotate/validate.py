@@ -16,10 +16,10 @@ if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 from equivalence import canonical  # noqa: E402
 
-PROTOCOL_VERSION = "1.1"
+PROTOCOL_VERSION = "1.2"
 CATEGORIES = {"result", "derived-aggregate", "rank", "change-or-difference", "baseline-or-placeholder",
-              "empty-or-na", "count-or-descriptive", "parameter-or-setting", "other"}
-RESULTISH = {"result", "derived-aggregate", "change-or-difference"}
+              "empty-or-na", "count-or-descriptive", "parameter-or-setting", "qualitative-result", "other"}
+RESULTISH = {"result", "derived-aggregate", "change-or-difference", "qualitative-result"}
 ITEM_KINDS = {"file", "sheet", "markup_table", "pdf_table", "figure", "text_block", "supplementary_entry"}
 STATUSES = {"transcribed", "transcribed-sampled", "container", "not-transcribed"}
 REASONS = {"duplicate-of-item", "caption-reference-only", "no-numeric-content", "empty", "file-unreadable",
@@ -131,6 +131,8 @@ def check(records: list[dict], pre: Prepass, paper_id: str | None = None) -> dic
             P(f"{iid}: status {r.get('status')!r}")
         if r.get("status") == "not-transcribed" and r.get("not_transcribed_reason") not in REASONS:
             P(f"{iid}: not-transcribed needs a reason from 2.4")
+        if r.get("not_transcribed_reason") == "no-numeric-content" and r.get("kind") in ("sheet", "markup_table", "pdf_table"):
+            P(f"{iid}: no-numeric-content is not allowed for tables (protocol 1.2, 2.4); transcribe every data cell")
         if r.get("floor_id"):
             if r["floor_id"] not in pre.floor:
                 P(f"{iid}: floor_id {r['floor_id']} is not in the parser floor")

@@ -27,14 +27,14 @@ def inventory(pre):
     for i, (fid, f) in enumerate(pre.floor.items()):
         kind = {"pdf_caption": "pdf_table"}.get(f["kind"], f["kind"])
         status = "transcribed" if pre.table_floor(fid) else "container" if kind == "file" else "not-transcribed"
-        recs.append({"record_type": "inventory_item", "protocol_version": "1.1", "item_id": f"I{i}", "floor_id": fid,
+        recs.append({"record_type": "inventory_item", "protocol_version": "1.2", "item_id": f"I{i}", "floor_id": fid,
                      "kind": kind, "status": status,
                      "not_transcribed_reason": "no-numeric-content" if status == "not-transcribed" else None})
     return recs
 
 
 def block(item, r0, r1, c0, c1, cat="result", sem=SEM):
-    return {"record_type": "block", "protocol_version": "1.1", "item_id": item, "block_ref": f"B{item}{r0}{c0}",
+    return {"record_type": "block", "protocol_version": "1.2", "item_id": item, "block_ref": f"B{item}{r0}{c0}",
             "range": {"first_row": r0, "last_row": r1, "first_col": c0, "last_col": c1}, "semantic": sem,
             "category": cat, "category_alternative": None, "uncertainty": [], "uncertainty_note": None}
 
@@ -77,7 +77,7 @@ def test_cell_overrides_block(folder, tmp_path):
     t1 = next(r["item_id"] for r in inv if pre.floor[r["floor_id"]].get("table_id") == "t1")
     b = block(t1, 0, 99, 0, 99)
     loc = next(c["locator"] for c in pre.cells[pre.floor and next(f for f in pre.floor if pre.floor[f].get("table_id") == "t1")] if c["role"] == "data")
-    cell = {"record_type": "cell", "protocol_version": "1.1", "item_id": t1, "grid_source": "parser", "locator": loc, "sub_index": 0,
+    cell = {"record_type": "cell", "protocol_version": "1.2", "item_id": t1, "grid_source": "parser", "locator": loc, "sub_index": 0,
             "raw": None, "semantic": {**SEM, "system_printed": "X", "dataset_printed": None}, "category": "result",
             "category_alternative": None, "group_id": "G1", "uncertainty": [], "uncertainty_note": None}
     r = validate.check(inv + [b, cell], pre)

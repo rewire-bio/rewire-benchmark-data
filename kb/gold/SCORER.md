@@ -1,6 +1,6 @@
 # Gold scorer specification
 
-Version 2. This file fixes how `kb/gold/score.py` scores an extraction arm against the gold. It is
+Version 3. This file fixes how `kb/gold/score.py` scores an extraction arm against the gold. It is
 committed and tagged before any annotation and before any arm is scored. Changing a rule here after
 arm scores have been seen counts as loosening a measure; a change needs a new version and a new tag,
 and scores made under different versions are not compared.
@@ -206,6 +206,11 @@ scorer tag.
   of 7 December found correct spreadsheet values written as the full stored double that version 1
   scored as misses. Synthetic tests for four diagnosis cases were added; the other three (header
   separators and case, key-value row locators, non-numeric values) already passed under version 1.
+
+- Version 3 (tag `gold-scorer-v3`): values follow protocol 1.2 section 8, which compares a value
+  with no digit after markers, whitespace and minus only (case kept). An empty value no longer
+  matches an empty prediction. The primary set is unchanged; `qualitative-result` cells count in
+  all-category recall and precision and are also reported on their own.
 
 ## 13. Held-back
 

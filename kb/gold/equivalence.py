@@ -97,6 +97,9 @@ def canonical(printed: str | None, marker: str | None = None) -> Value:
         return Value(None)
     s = unicodedata.normalize("NFC", str(printed))
     s = _strip_marker(s.strip(), marker)
+    if not re.search(r"\d", s):
+        # Protocol 1.2, section 8 rule 10: a value with no digit is compared after rules 1 to 3 only.
+        return Value(re.sub(r"\s+", "", s).replace("\u2212", "-") or None)
     s = _thousands(s)
     s = re.sub(r"\s+", "", s)
     s = s.replace("−", "-")
