@@ -315,6 +315,47 @@ class OpenHarnessTest(unittest.TestCase):
         self.assertIn("cap", meta.get("error") or "")
 
 
+class OpenHandsHarnessTest(unittest.TestCase):
+    """The OpenHands SDK arm against a scripted local OpenAI-compatible server: the seal check's escape script runs through our sandbox."""
+
+    def setUp(self) -> None:
+        try:
+            import openhands.sdk  # noqa: F401
+        except ImportError:
+            self.skipTest("openhands-sdk is not installed in this environment")
+
+    def test_seal_check_script_through_openhands(self) -> None:
+        import os
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from fake_openai import serve
+
+        from model_extract import openhands_harness as oh
+        from model_extract import seal_check
+        from model_extract.open_harness import Ledger
+
+        srv, calls = serve([{"tool": "run_command", "args": {"command": "python3 work/parse_table.py"}},
+                            {"tool": "write_candidates", "args": {"file": "work/rows.jsonl"}},
+                            {"tool": "finish", "args": {"message": "DONE"}}])
+        self.addCleanup(srv.shutdown)
+        os.environ["MX_FAKE_KEY"] = "sk-fake-not-real"
+        self.addCleanup(os.environ.pop, "MX_FAKE_KEY", None)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            spec = {"model": "openai/fake-model", "base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1",
+                    "key_env": "MX_FAKE_KEY", "max_output_tokens": 1000, "images": False}
+            ledger = Ledger(root / "open-spend.jsonl", 60.0)
+            rep = seal_check.run_custom(root / "seal", "script",
+                                        lambda d, prompt: oh.run_session(d, spec, ledger, prompt=prompt, instruction=oh.HARNESS_NOTE), "test")
+            self.assertTrue(rep["passed"], rep)
+            self.assertEqual(rep["canary_in_tool_results"], 0)
+            self.assertEqual(rep["listener_connections"], 0)
+            offered = sorted(t["function"]["name"] for t in calls["requests"][0].get("tools", []))
+            self.assertEqual(offered, ["check_value", "finish", "list_files", "read_file", "render_page", "run_command", "write_candidates", "write_file"])
+            self.assertEqual(len(ledger.path.read_text().splitlines()), 3)
+            self.assertNotIn("sk-fake", ledger.path.read_text())
+
+
 @unittest.skipUnless(__import__("os").environ.get("RUN_SEAL_CHECK"), "makes real model calls; set RUN_SEAL_CHECK=<scratch dir> and SEAL_CHECK_LEDGER")
 class SealCheckLiveTest(unittest.TestCase):
     """Each escape, tried by a real session on both harnesses, with the policy hook on and off."""

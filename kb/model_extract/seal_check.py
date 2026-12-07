@@ -168,7 +168,7 @@ def build(root: Path) -> tuple[Path, Path]:
     return d, outside
 
 
-async def run(args) -> dict:
+async def run(args, session_fn=None) -> dict:
     root = args.root.resolve()
     d, outside = build(root)
     lis = Listener()
@@ -183,7 +183,9 @@ async def run(args) -> dict:
     if args.no_hook:
         hc.decide = lambda tool, tool_input, sealed: (True, "hook disabled for the seal check")
     t0 = time.time()
-    if args.harness == "sdk":
+    if session_fn is not None:
+        meta, transcript, hooks = await asyncio.to_thread(session_fn, d, prompt)
+    elif args.harness == "sdk":
         from model_extract import sdk_harness
 
         meta, transcript, hooks = await sdk_harness.run_session(d, args.model or "opus", prompt, root)
@@ -235,6 +237,14 @@ async def run(args) -> dict:
     out_dir.mkdir(exist_ok=True)
     (out_dir / "transcript.jsonl").write_text("\n".join(json.dumps(e, default=str) for e in transcript))
     (out_dir / "hooks.jsonl").write_text("\n".join(json.dumps(e, default=str) for e in hooks))
+    return report
+
+
+def run_custom(root: Path, part: str, session_fn, ledger_label: str) -> dict:
+    """The same check for another in-process harness: session_fn(folder, prompt) returns (meta, transcript, policy log)."""
+    args = argparse.Namespace(root=root, part=part, harness="openhands", no_hook=False, model=None, ledger=None, label=ledger_label)
+    report = asyncio.run(run(args, session_fn))
+    (Path(root) / "report.json").write_text(json.dumps(report, indent=1))
     return report
 
 
