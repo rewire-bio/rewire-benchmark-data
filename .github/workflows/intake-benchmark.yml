@@ -52,13 +52,18 @@ on:
         default: "all"
         type: string
       cohort:
-        description: "Paper cohort (all, or v1 for the original 40 papers checked against baseline-v1.json)"
+        description: "Paper cohort (all, or v1 for the original 40 papers; v1 runs the development set only, against baseline-v1.json)"
         required: false
         default: "all"
         type: choice
         options:
           - all
           - v1
+      reseed_reference:
+        description: "On main with set all: skip the gate against the previous full run and store this run as the new reference (after a gold change or a key rotation)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -86,7 +91,11 @@ jobs:
             echo "bench_stages=all" >> "$GITHUB_OUTPUT"
             echo "bench_cohort=all" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            echo "bench_set=${INPUT_SET:-all}" >> "$GITHUB_OUTPUT"
+            if [ "${INPUT_COHORT:-all}" != "all" ]; then
+              echo "bench_set=dev" >> "$GITHUB_OUTPUT"
+            else
+              echo "bench_set=${INPUT_SET:-all}" >> "$GITHUB_OUTPUT"
+            fi
             echo "bench_stages=${INPUT_STAGES:-all}" >> "$GITHUB_OUTPUT"
             echo "bench_cohort=${INPUT_COHORT:-all}" >> "$GITHUB_OUTPUT"
           else
@@ -161,7 +170,7 @@ jobs:
           python3 kb/benchmark/run.py --set "$BENCH_SET" --stage "$BENCH_STAGES" --cohort "$BENCH_COHORT" --out "$RUNNER_TEMP/intake-benchmark-out"
 
       # The repository is public, so logs, summaries and artifacts are public too. A run that
-      # includes held-back papers publishes only the redacted scorecard, as committed baselines do.
+      # includes held-back papers publishes only allowlisted totals over the clean held-back set.
       - name: Prepare published scorecard
         if: always()
         env:
@@ -175,7 +184,7 @@ jobs:
           elif [ "$BENCH_SET" = "dev" ]; then
             cp -R "$out/." "$pub/"
           else
-            python3 kb/benchmark/check.py --scorecard "$out/scorecard.json" --redact-to "$pub"
+            python3 kb/benchmark/check.py --scorecard "$out/scorecard.json" --publish-to "$pub"
           fi
 
       - name: Print scorecard summary
@@ -215,32 +224,77 @@ jobs:
             exit 1
           fi
 
-      - name: Audit committed baselines for held-back disclosure
+      - name: Audit committed baselines and docs against the held-back allowlist
+        if: always()
         run: python3 kb/benchmark/check.py --audit-held-back
 
-      # Stage 5 categories with one or two held-back papers are never committed. Full runs on main
-      # gate them against the previous full run's scorecard, kept in the Actions cache encrypted
-      # with a secret that pull requests from forks do not receive.
-      - name: Restore previous full-run scorecard
-        id: ref_restore
-        if: steps.cfg.outputs.bench_set == 'all' && steps.cfg.outputs.bench_cohort == 'all' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      # Full runs on main are also gated, metric by metric as main's baseline used to be, against
+      # the previous full run's scorecard. It holds held-back detail, so it is never committed or
+      # published: it lives in the Actions cache, encrypted with INTAKE_BENCH_REFERENCE_KEY, which
+      # pull requests from forks do not receive. A missing or unreadable reference fails the run;
+      # a manual dispatch with reseed_reference stores the current run as the new reference.
+      - name: Decide whether the previous-run gate applies
+        id: ref
+        if: always()
+        env:
+          BENCH_SET: ${{ steps.cfg.outputs.bench_set }}
+          BENCH_STAGES: ${{ steps.cfg.outputs.bench_stages }}
+          BENCH_COHORT: ${{ steps.cfg.outputs.bench_cohort }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+          RESEED: ${{ inputs.reseed_reference }}
+        run: |
+          if [ "$BENCH_SET" = "all" ] && [ "$BENCH_STAGES" = "all" ] && [ "$BENCH_COHORT" = "all" ] \
+             && [ "$REF_NAME" = "refs/heads/main" ] && [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "applies=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "applies=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$RESEED" = "true" ]; then
+            echo "reseed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "reseed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore previous full-run reference
+        if: steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed != 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/intake-bench-reference
-          key: intake-bench-reference-${{ github.run_id }}
+          key: intake-bench-reference-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: intake-bench-reference-
+
+      - name: Decrypt previous full-run reference
+        if: steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed != 'true'
+        env:
+          REF_KEY: ${{ secrets.INTAKE_BENCH_REFERENCE_KEY }}
+        run: |
+          ref="$RUNNER_TEMP/intake-bench-reference/scorecard.json.enc"
+          if [ -z "${REF_KEY:-}" ]; then
+            echo "::error::INTAKE_BENCH_REFERENCE_KEY is not set, so the previous-run gate cannot run. See docs/intake-benchmark.md."
+            exit 1
+          fi
+          if [ ! -f "$ref" ]; then
+            echo "::error::No previous full-run reference in the Actions cache. Dispatch this workflow on main with reseed_reference to create one."
+            exit 1
+          fi
+          if ! openssl enc -d -aes-256-cbc -pbkdf2 -pass env:REF_KEY -in "$ref" -out "$RUNNER_TEMP/previous-scorecard.json" \
+             || ! python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$RUNNER_TEMP/previous-scorecard.json"; then
+            echo "::error::The previous full-run reference cannot be decrypted (key rotated?). Dispatch with reseed_reference to replace it."
+            exit 1
+          fi
 
       - name: Check against committed baseline
         env:
           BENCH_BASELINE: ${{ steps.cfg.outputs.bench_baseline }}
-          REF_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          GATE_CATEGORIES: ${{ steps.ref_restore.outcome == 'success' }}
+          GATE_PREVIOUS: ${{ steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed != 'true' }}
+          RESEED: ${{ steps.ref.outputs.reseed }}
         run: |
           prev_args=""
-          ref="$RUNNER_TEMP/intake-bench-reference/scorecard.json.enc"
-          if [ "$GATE_CATEGORIES" = "true" ] && [ -f "$ref" ] && [ -n "${REF_KEY:-}" ]; then
-            openssl enc -d -aes-256-cbc -pbkdf2 -pass env:REF_KEY -in "$ref" -out "$RUNNER_TEMP/previous-scorecard.json"
+          if [ "$GATE_PREVIOUS" = "true" ]; then
             prev_args="--previous-scorecard $RUNNER_TEMP/previous-scorecard.json"
+          elif [ "$RESEED" = "true" ]; then
+            echo "::warning::reseed_reference is set: the previous-run gate is skipped and this run becomes the new reference."
           fi
           if grep -q '"placeholder": true' "$BENCH_BASELINE"; then
             echo "Baseline is currently a placeholder before initial CI measurement."
@@ -250,23 +304,26 @@ jobs:
           fi
 
       - name: Encrypt this run's scorecard as the next reference
-        if: success() && steps.ref_restore.outcome != 'skipped'
+        if: success() && steps.ref.outputs.applies == 'true'
         env:
-          REF_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          REF_KEY: ${{ secrets.INTAKE_BENCH_REFERENCE_KEY }}
         run: |
-          mkdir -p "$RUNNER_TEMP/intake-bench-reference-next"
+          if [ -z "${REF_KEY:-}" ]; then
+            echo "::error::INTAKE_BENCH_REFERENCE_KEY is not set, so no reference can be stored."
+            exit 1
+          fi
+          rm -rf "$RUNNER_TEMP/intake-bench-reference"
+          mkdir -p "$RUNNER_TEMP/intake-bench-reference"
           openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:REF_KEY \
             -in "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" \
-            -out "$RUNNER_TEMP/intake-bench-reference-next/scorecard.json.enc"
-          rm -rf "$RUNNER_TEMP/intake-bench-reference"
-          mv "$RUNNER_TEMP/intake-bench-reference-next" "$RUNNER_TEMP/intake-bench-reference"
+            -out "$RUNNER_TEMP/intake-bench-reference/scorecard.json.enc"
 
       - name: Save the next reference
-        if: success() && steps.ref_restore.outcome != 'skipped'
+        if: success() && steps.ref.outputs.applies == 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/intake-bench-reference
-          key: intake-bench-reference-${{ github.run_id }}
+          key: intake-bench-reference-${{ github.run_id }}-${{ github.run_attempt }}
 
   fast-loop-equality:
     if: github.event_name == 'pull_request'

@@ -34,7 +34,6 @@ from common import (  # noqa: E402
     compute_input_hashes,
     ensure_cached_base_sqlite,
     fetch_public_release_object,
-    MIN_HELD_BACK_GROUP,
     load_selected_papers,
     prune_cache_dir,
     read_archive_bytes,
@@ -663,46 +662,6 @@ def _load_promoted_cache_from_checkpoints(
     return cache
 
 
-def held_back_partition(metrics: dict[str, Any], papers: list[dict[str, Any]], cohort: str = "all") -> dict[str, Any] | None:
-    """Held-back totals split into clean papers and papers seen during development.
-
-    Aggregates only, and only for the full set: a cohort run's groups would differ from the full
-    run's by a few papers. Returns None when either group would hold fewer than
-    MIN_HELD_BACK_GROUP papers, since such a group, or the difference from the held-back total,
-    is a per-paper score.
-    """
-    if cohort != "all":
-        return None
-    test_papers = [p for p in papers if p.get("split") == "test"]
-    s2 = metrics.get("stage2") or {}
-    if not test_papers or not s2.get("per_paper"):
-        return None
-    seen_n = sum(1 for p in test_papers if p.get("seen_in_development"))
-    if any(0 < n < MIN_HELD_BACK_GROUP for n in (seen_n, len(test_papers) - seen_n)):
-        return None
-    s1_rows = {r["source_id"]: r for r in (metrics.get("stage1") or {}).get("papers") or []}
-    s2_rows = {r["source_id"]: r for r in s2.get("per_paper") or []}
-    s3_rows = {r["source_id"]: r for r in (metrics.get("stage3") or {}).get("per_paper") or []}
-    out: dict[str, Any] = {}
-    for group, members in (
-        ("clean", [p for p in test_papers if not p.get("seen_in_development")]),
-        ("seen_in_development", [p for p in test_papers if p.get("seen_in_development")]),
-    ):
-        sids = [p["source_id"] for p in members]
-        gold = sum(int((s2_rows.get(sid) or {}).get("gold_results") or 0) for sid in sids)
-        found = sum(int((s2_rows.get(sid) or {}).get("matched_total") or 0) for sid in sids)
-        out[group] = {
-            "papers": len(sids),
-            "with_numeric_candidate": sum(1 for sid in sids if int((s1_rows.get(sid) or {}).get("candidates") or 0) > 0),
-            "gold_results": gold,
-            "found": found,
-            "recall_headline": round(found / gold, 4) if gold else None,
-            "found_and_promoted": sum(int((s3_rows.get(sid) or {}).get("matched_and_promoted") or 0) for sid in sids),
-            "promoted_results": sum(int((s3_rows.get(sid) or {}).get("promoted_results") or 0) for sid in sids),
-        }
-    return out
-
-
 def run_benchmark(
     *,
     root: Path = REPO_ROOT,
@@ -724,6 +683,11 @@ def run_benchmark(
         raise ValueError(
             "--cache-dir requires --fast: a run without --fast never reads or writes a cache, "
             "so that its repeat run and its timings measure the pipeline"
+        )
+    if cohort != "all" and split != "dev":
+        raise ValueError(
+            f"--cohort {cohort} runs the development set only (got --set {split}); "
+            "held-back results are reported only as totals over the whole held-back set"
         )
     if fast:
         if split != "dev" and not include_held_back:
@@ -804,9 +768,6 @@ def run_benchmark(
     stage_status: dict[str, dict[str, Any]] = {}
 
     def build_and_write_scorecard() -> dict[str, Any]:
-        held_back = held_back_partition(metrics, papers, cohort)
-        if held_back:
-            metrics["held_back"] = held_back
         failed = [f"stage{n}" for n in active_stages if (stage_status.get(f"stage{n}") or {}).get("status") == "failed"]
         cost_section["total_wall_seconds"] = round(time.perf_counter() - t_run_start, 3)
         hashed_payload = {

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -18,7 +19,19 @@ BENCH_DIR = Path(__file__).resolve().parent
 if str(BENCH_DIR) not in sys.path:
     sys.path.insert(0, str(BENCH_DIR))
 
-from common import MIN_HELD_BACK_GROUP, PAPERS_PATH, REPO_ROOT, sha256_canonical  # noqa: E402
+from common import PAPERS_PATH, REPO_ROOT  # noqa: E402
+from publish import (  # noqa: E402
+    PUBLISHED_EXTRA_KEYS,
+    contains_any,
+    has_test_rows,
+    held_back_set,
+    held_back_set_problems,
+    held_back_totals,
+    load_papers,
+    published_markdown,
+    published_scorecard,
+    seen_held_back_count,
+)
 from run import export_dev_adjudication_samples, run_benchmark  # noqa: E402
 
 DEFAULT_BASELINE = BENCH_DIR / "baseline.json"
@@ -134,17 +147,6 @@ def extract_tracked_metrics(scorecard: dict[str, Any]) -> list[dict[str, Any]]:
                 denom=wt3_g,
                 not_measured_reason=wt3_nm,
             )
-
-    hb_clean = (m.get("held_back") or {}).get("clean") or {}
-    if hb_clean:
-        hb_g = hb_clean.get("gold_results")
-        add(
-            "held_back.clean.recall_headline",
-            hb_clean.get("recall_headline"),
-            "rate_higher",
-            denom=hb_g,
-            not_measured_reason="not measured: 0 gold results on clean held-back papers" if not hb_g else None,
-        )
 
     if "stage3" in m:
         s3 = m["stage3"]
@@ -561,23 +563,6 @@ def compare_against_baseline(
                 "current_agnostic_sha256": ch.get("tool_agnostic_sha256"),
             })
 
-    # Held-back papers are compared as one digest, since the baseline keeps no per-paper entry.
-    base_s6 = (base_scorecard.get("metrics") or {}).get("stage6") or {}
-    cur_s6 = (scorecard.get("metrics") or {}).get("stage6") or {}
-    held_back_hashes_equal: bool | None = None
-    if isinstance(base_s6.get("held_back_hashes"), dict):
-        cur_digest = cur_s6.get("held_back_hashes") or held_back_hash_digest(cur_hashes)
-        bd = base_s6["held_back_hashes"]
-        ta_eq = cur_digest.get("tool_agnostic_sha256") == bd.get("tool_agnostic_sha256")
-        pp_eq = cur_digest.get("pipeline_output_sha256") == bd.get("pipeline_output_sha256")
-        held_back_hashes_equal = ta_eq and pp_eq
-        if not held_back_hashes_equal:
-            hash_diffs.append({
-                "source_id": f"held-back papers ({bd.get('papers')}, one digest)",
-                "tool_agnostic_equal": ta_eq,
-                "pipeline_output_equal": pp_eq,
-            })
-
     hash_regressed = strict_hashes and any(not d["tool_agnostic_equal"] for d in hash_diffs)
     passed = (
         len(structural_failures) == 0
@@ -604,51 +589,16 @@ def compare_against_baseline(
         "tool_agnostic_equal": tool_agnostic_equal,
         "pipeline_output_equal": pipeline_equal,
         "hash_diffs": hash_diffs,
-        "held_back_hashes_equal": held_back_hashes_equal,
         "passed": passed,
     }
 
 
-def held_back_hash_digest(paper_hashes: dict[str, Any]) -> dict[str, Any]:
-    """One digest over the held-back papers' Stage 6 hashes, in place of per-paper entries."""
-    test = {sid: e for sid, e in sorted(paper_hashes.items()) if (e or {}).get("split") == "test"}
-    return {
-        "papers": len(test),
-        "tool_agnostic_sha256": sha256_canonical([[sid, e.get("tool_agnostic_sha256")] for sid, e in test.items()]),
-        "pipeline_output_sha256": sha256_canonical([[sid, e.get("pipeline_output_sha256")] for sid, e in test.items()]),
-    }
-
-
-def _small(n: Any) -> bool:
-    return isinstance(n, int) and 0 < n < MIN_HELD_BACK_GROUP
-
-
 def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
-    """Strip per-paper held-back results from a committed baseline set, keeping only totals over
-    at least MIN_HELD_BACK_GROUP held-back papers (see held_back_disclosure_problems)."""
+    """Strip per-paper test rows in committed baseline.json while retaining split totals and stage6.paper_hashes."""
     clean = copy.deepcopy(metrics)
-    s6 = clean.get("stage6")
-    paper_hashes = (s6 or {}).get("paper_hashes") if isinstance(s6, dict) else None
-    test_strata: dict[str, int] = {}
-    if isinstance(paper_hashes, dict):
-        for entry in paper_hashes.values():
-            if (entry or {}).get("split") == "test":
-                st = str(entry.get("stratum") or "")
-                test_strata[st] = test_strata.get(st, 0) + 1
-        if test_strata:
-            s6["held_back_hashes"] = held_back_hash_digest(paper_hashes)
-            s6["paper_hashes"] = {sid: e for sid, e in paper_hashes.items() if (e or {}).get("split") != "test"}
-            test_sids = {sid for sid, e in paper_hashes.items() if (e or {}).get("split") == "test"}
-            if isinstance(s6.get("mismatches"), list):
-                s6["mismatches"] = [m for m in s6["mismatches"] if m.get("source_id") not in test_sids]
-    hb = clean.get("held_back")
-    if isinstance(hb, dict) and any(_small((g or {}).get("papers")) for g in hb.values()):
-        clean.pop("held_back")
     s1 = clean.get("stage1")
     if isinstance(s1, dict) and isinstance(s1.get("papers"), list):
         s1["papers"] = [p for p in s1["papers"] if p.get("split") != "test"]
-    if isinstance(s1, dict) and isinstance(s1.get("by_stratum"), dict):
-        s1["by_stratum"] = {st: row for st, row in s1["by_stratum"].items() if not _small(test_strata.get(st, 0))}
     s2 = clean.get("stage2")
     if isinstance(s2, dict):
         if isinstance(s2.get("per_paper"), list):
@@ -665,32 +615,8 @@ def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
             s3["drop_reasons_by_paper"] = [p for p in s3["drop_reasons_by_paper"] if p.get("split") != "test"]
         if isinstance(s3.get("per_paper"), list):
             s3["per_paper"] = [p for p in s3["per_paper"] if p.get("split") != "test"]
-        # Exact drop reasons quote table headers and cell values, so they name single papers.
-        if test_strata:
-            s3.pop("drop_reasons_exact", None)
-        test_split = (s3.get("by_split") or {}).get("test")
-        if isinstance(test_split, dict):
-            test_split.pop("reasons_exact", None)
     s5 = clean.get("stage5")
     if isinstance(s5, dict):
-        # A category is committed only when its held-back findings come from no paper or from
-        # at least MIN_HELD_BACK_GROUP papers.
-        kfd_all = s5.get("known_findings_details") or {}
-        cats = s5.get("known_findings_by_category")
-        if isinstance(cats, dict):
-            keep = {}
-            for cat, row in cats.items():
-                test_rows = [r for r in kfd_all.get(cat) or [] if r.get("split") == "test"]
-                all_papers = {r.get("source_id") for r in test_rows}
-                evaluated_papers = {r.get("source_id") for r in test_rows if r.get("has_implemented_check")}
-                if not _small(len(all_papers)) and not _small(len(evaluated_papers)):
-                    keep[cat] = row
-            s5["known_findings_by_category"] = keep
-        sf_counts = s5.get("seeded_faults") or {}
-        if _small(sf_counts.get("eligible_test_papers")):
-            s5.pop("seeded_faults", None)
-        if _small((s5.get("unmodified_test_flags") or {}).get("clean_test_papers_count")):
-            s5.pop("unmodified_test_flags", None)
         if isinstance(s5.get("no_check_implemented_targets"), list):
             s5["no_check_implemented_targets"] = [
                 t for t in s5["no_check_implemented_targets"] if t.get("split") != "test"
@@ -713,105 +639,110 @@ def _redact_test_per_paper_rows(metrics: dict[str, Any]) -> dict[str, Any]:
     return clean
 
 
-def held_back_disclosure_problems(
-    docs: dict[str, dict[str, Any]],
-    papers: list[dict[str, Any]],
-    known_findings: list[dict[str, Any]],
-) -> list[str]:
-    """Problems that would let a held-back paper's own figures be read from committed baselines.
+def compare_held_back(scorecard: dict[str, Any], base_entry: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any]:
+    """Gate a run that includes held-back papers on the committed clean held-back totals only."""
+    cur = held_back_totals(scorecard, papers) or {}
+    base = base_entry.get("held_back") or {}
+    failures: list[str] = []
+    notes: list[str] = []
+    if cur.get("papers") != base.get("papers"):
+        failures.append(f"clean held-back papers: baseline {base.get('papers')}, current {cur.get('papers')}")
+    for key in ("gold_results", "found", "recall_headline", "found_and_promoted", "promoted_results", "agreement", "repeatability", "digest"):
+        if key in base and key not in cur:
+            failures.append(f"held_back.{key} missing from the current run")
+    if "recall_headline" in base and "recall_headline" in cur:
+        if cur.get("gold_results") != base.get("gold_results"):
+            failures.append(f"held_back.gold_results: baseline {base.get('gold_results')}, current {cur.get('gold_results')}")
+        elif (cur["recall_headline"] or 0) < (base["recall_headline"] or 0) - TOLERANCES["rate_higher"]["tolerance"] - 1e-12:
+            failures.append(f"held_back.recall_headline fell: {base['recall_headline']} to {cur['recall_headline']}")
+    if "found_and_promoted" in base and "found_and_promoted" in cur:
+        if cur["found_and_promoted"] < base["found_and_promoted"] - TOLERANCES["count_higher_promoted"]["tolerance"]:
+            failures.append(f"held_back.found_and_promoted fell: {base['found_and_promoted']} to {cur['found_and_promoted']}")
+        if cur.get("promoted_results") != base.get("promoted_results"):
+            notes.append(f"held_back.promoted_results: {base.get('promoted_results')} to {cur.get('promoted_results')} (reported, not gated)")
+    for field, bval in (base.get("agreement") or {}).items():
+        cval = (cur.get("agreement") or {}).get(field)
+        if isinstance(bval, (int, float)) and isinstance(cval, (int, float)) and cval < bval - TOLERANCES["rate_higher"]["tolerance"] - 1e-12:
+            failures.append(f"held_back.agreement.{field} fell: {bval} to {cval}")
+    rep = cur.get("repeatability") or {}
+    if rep and rep.get("hashes_equal") != rep.get("papers_checked"):
+        failures.append(f"held_back.repeatability: {rep.get('hashes_equal')}/{rep.get('papers_checked')}")
+    digest_equal = (cur.get("digest") == base.get("digest")) if "digest" in base else None
+    if digest_equal is False:
+        notes.append("held-back output digest differs from the baseline")
+    return {"failures": failures, "notes": notes, "digest_equal": digest_equal, "current": cur}
 
-    Every committed figure that covers held-back papers is a group. A group of 1 or 2 held-back
-    papers is a per-paper score, and so is the difference between a group and a subgroup when the
-    difference is 1 or 2 papers, across all the given baseline documents.
-    """
+
+# Words in held-back source ids that say nothing about which paper it is.
+DOC_SCAN_COMMON_WORDS = frozenset({
+    "source", "article", "tables", "supplement", "supplementary", "additional", "preprint", "official",
+    "evidence", "expansion", "somatic", "structural", "regulatory", "variant", "clinical", "splicing",
+    "pathogen", "interactions", "structure", "cells", "networks", "fusion", "leukaemia", "ranking",
+    "reanalysis", "oncogenicity", "ctdnafrag", "ctdnameth", "ctdnalit", "ctdnajam", "perturbation",
+    "response", "follow", "binder", "acquired", "coverage", "execution", "models", "foundation",
+    "biorxiv", "arxiv", "zenodo", "figure", "dataset", "pheno", "tgtval", "rare", "synthetic",
+}).union({"otheromics", "microbial", "lit-rna"})
+
+
+def baseline_doc_problems(name: str, doc: dict[str, Any], test_ids: set[str]) -> list[str]:
     problems: list[str] = []
-    groups: dict[str, frozenset[str]] = {}
-    test_kf_by_bucket: dict[str, list[dict[str, Any]]] = {}
-    for row in known_findings:
-        if row.get("split") == "test":
-            test_kf_by_bucket.setdefault(str(row.get("bucket")), []).append(row)
-
-    for doc_name, doc in sorted(docs.items()):
-        cohort = str(doc.get("cohort") or "all")
-        cohort_papers = [p for p in papers if cohort == "all" or p.get("cohort") == cohort]
-        test = [p for p in cohort_papers if p["split"] == "test"]
-        for set_name, entry in sorted((doc.get("sets") or {}).items()):
-            if set_name == "dev" or not test:
-                continue
-            tag = f"{doc_name}:{set_name}"
-            m = entry.get("metrics") or {}
-            groups[f"{tag}:held-back papers"] = frozenset(p["source_id"] for p in test)
-            hb = m.get("held_back") or {}
-            if hb:
-                seen = frozenset(p["source_id"] for p in test if p.get("seen_in_development"))
-                groups[f"{tag}:held_back.seen_in_development"] = seen
-                groups[f"{tag}:held_back.clean"] = frozenset(p["source_id"] for p in test) - seen
-            for st in (m.get("stage1") or {}).get("by_stratum") or {}:
-                groups[f"{tag}:stage1.by_stratum.{st}"] = frozenset(p["source_id"] for p in test if p.get("stratum") == st)
-            s5 = m.get("stage5") or {}
-            for cat in s5.get("known_findings_by_category") or {}:
-                rows = test_kf_by_bucket.get(cat, [])
-                groups[f"{tag}:stage5.{cat}"] = frozenset(str(r.get("source_id")) for r in rows)
-            for label, n in (
-                ("stage5.seeded_faults.eligible_test_papers", (s5.get("seeded_faults") or {}).get("eligible_test_papers")),
-                ("stage5.unmodified_test_flags.clean_test_papers_count", (s5.get("unmodified_test_flags") or {}).get("clean_test_papers_count")),
-            ):
-                if _small(n):
-                    problems.append(f"{tag}:{label} covers {n} held-back paper(s)")
-            s6 = m.get("stage6") or {}
-            leaked = sorted(sid for sid, e in (s6.get("paper_hashes") or {}).items() if (e or {}).get("split") == "test")
-            if leaked:
-                problems.append(f"{tag}:stage6.paper_hashes has {len(leaked)} per-paper held-back entries")
-            s3 = m.get("stage3") or {}
-            if "drop_reasons_exact" in s3 or "reasons_exact" in ((s3.get("by_split") or {}).get("test") or {}):
-                problems.append(f"{tag}:stage3 commits exact drop reasons for held-back papers")
-
-    for name, members in sorted(groups.items()):
-        if _small(len(members)):
-            problems.append(f"{name} covers {len(members)} held-back paper(s)")
-    names = sorted(groups)
-    for a in names:
-        for b in names:
-            big, small = groups[a], groups[b]
-            if a != b and small < big and _small(len(big - small)):
-                problems.append(f"{a} minus {b} isolates {len(big - small)} held-back paper(s)")
+    cohort = str(doc.get("cohort") or "all")
+    for set_name, entry in sorted((doc.get("sets") or {}).items()):
+        tag = f"{name}:{set_name}"
+        hits = contains_any(entry, test_ids)
+        if hits:
+            problems.append(f"{tag} names {len(hits)} held-back paper id(s)")
+        if set_name == "dev":
+            if has_test_rows(entry):
+                problems.append(f"{tag} has rows with split test")
+            continue
+        if cohort != "all":
+            problems.append(f"{tag}: a cohort baseline may hold the dev set only")
+        problems.extend(f"{name}:{p}" for p in held_back_set_problems(entry, set_name))
     return problems
 
 
-def audit_committed_baselines(bench_dir: Path) -> list[str]:
-    docs = {
-        path.name: json.loads(path.read_text(encoding="utf-8"))
-        for path in sorted(bench_dir.glob("baseline*.json"))
-    }
-    papers = [json.loads(line) for line in (bench_dir / "papers.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-    kf_path = bench_dir / "known_findings.jsonl"
-    known = [json.loads(line) for line in kf_path.read_text(encoding="utf-8").splitlines() if line.strip()] if kf_path.is_file() else []
-    return held_back_disclosure_problems(docs, papers, known)
+def allowlist_audit(bench_dir: Path, docs_path: Path | None = None) -> list[str]:
+    """Fail on anything committed that describes held-back papers beyond the allowlisted totals."""
+    papers = load_papers(bench_dir / "papers.jsonl")
+    test_ids = {p["source_id"] for p in papers if p["split"] == "test"}
+    problems: list[str] = []
+    for path in sorted(bench_dir.glob("baseline*.json")):
+        problems.extend(baseline_doc_problems(path.name, json.loads(path.read_text(encoding="utf-8")), test_ids))
+    if docs_path is not None and docs_path.is_file():
+        text = docs_path.read_text(encoding="utf-8").lower()
+        for sid in sorted(test_ids):
+            if sid.lower() in text:
+                problems.append(f"{docs_path.name} names held-back paper {sid}")
+        dev_words: set[str] = set()
+        for p in papers:
+            if p["split"] != "test":
+                dev_words.update(re.findall(r"[a-z]{4,}", p["source_id"].lower()))
+        flagged: set[str] = set()
+        for p in papers:
+            if p["split"] != "test":
+                continue
+            sid = p["source_id"].lower()
+            # Author-year tokens such as smith2024 also match "Smith 2024" in prose.
+            for name, year in re.findall(r"([a-z]{3,})(\d{4})", sid):
+                if name + year not in flagged and re.search(rf"\b{name}\s*{year}\b", text):
+                    flagged.add(name + year)
+            for word in re.findall(r"[a-z]{6,}", sid):
+                if word in dev_words or word in DOC_SCAN_COMMON_WORDS or word in flagged:
+                    continue
+                if re.search(rf"\b{word}", text):
+                    flagged.add(word)
+        problems.extend(f"{docs_path.name} mentions {tok}, part of a held-back paper id" for tok in sorted(flagged))
+    return problems
 
 
-def compare_categories_with_previous(current: dict[str, Any], previous: dict[str, Any]) -> list[str]:
-    """Per-category known-finding recall against an earlier full run's scorecard.
-
-    Category rows that cover one or two held-back papers are never committed, so on main and
-    nightly runs they are gated against the previous successful run's uncommitted scorecard.
-    Messages name the category only: CI logs are public.
-    """
-    tol = TOLERANCES["rate_higher"]["tolerance"]
-    cur = ((current.get("metrics") or {}).get("stage5") or {}).get("known_findings_by_category") or {}
-    prev = ((previous.get("metrics") or {}).get("stage5") or {}).get("known_findings_by_category") or {}
-    failures = []
-    for cat, prow in sorted(prev.items()):
-        crow = cur.get(cat)
-        if crow is None:
-            failures.append(f"stage5 category {cat} missing from the current run")
-            continue
-        if crow.get("evaluated") != prow.get("evaluated"):
-            failures.append(f"stage5 category {cat}: the number of evaluated findings changed")
-            continue
-        pr, cr = prow.get("recall"), crow.get("recall")
-        if isinstance(pr, (int, float)) and isinstance(cr, (int, float)) and cr < pr - tol - 1e-12:
-            failures.append(f"stage5 category {cat}: recall fell")
-    return failures
+def published_problems(pub: dict[str, Any], papers: list[dict[str, Any]]) -> list[str]:
+    test_ids = {p["source_id"] for p in papers if p["split"] == "test"}
+    problems = held_back_set_problems(pub, "published", PUBLISHED_EXTRA_KEYS)
+    hits = contains_any(pub, test_ids)
+    if hits:
+        problems.append(f"published scorecard names {len(hits)} held-back paper id(s)")
+    return problems
 
 
 def _strip_transient_cost(scorecard: dict[str, Any]) -> dict[str, Any]:
@@ -862,13 +793,22 @@ def baseline_refusal_reason(scorecard: dict[str, Any]) -> str | None:
     return "; ".join(reasons) if reasons else None
 
 
+def committed_set(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any]:
+    """The development set is committed in full; a set with held-back papers as allowlisted totals."""
+    if scorecard["set"] == "dev":
+        return _strip_transient_cost(scorecard)
+    return held_back_set(scorecard, papers)
+
+
 def build_baseline_document(
     all_scorecard: dict[str, Any],
     dev_scorecard: dict[str, Any] | None = None,
+    papers: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    sets: dict[str, Any] = {all_scorecard["set"]: _strip_transient_cost(all_scorecard)}
+    papers = papers if papers is not None else load_papers()
+    sets: dict[str, Any] = {all_scorecard["set"]: committed_set(all_scorecard, papers)}
     if dev_scorecard is not None:
-        sets[dev_scorecard["set"]] = _strip_transient_cost(dev_scorecard)
+        sets[dev_scorecard["set"]] = committed_set(dev_scorecard, papers)
     doc: dict[str, Any] = {
         "schema_version": "intake-benchmark-baseline@1",
         "tolerances": TOLERANCES,
@@ -894,42 +834,45 @@ def main() -> int:
     parser.add_argument("--strict-hashes", action="store_true", help="Fail if Stage 6 tool-agnostic hashes differ from baseline")
     parser.add_argument("--json", action="store_true", help="Emit comparison report as JSON")
     parser.add_argument(
-        "--redact-to",
+        "--publish-to",
         type=Path,
-        help="Write --scorecard with held-back per-paper figures removed, plus its scorecard.md, into this directory",
+        help="Write the publishable form of --scorecard (allowlisted held-back totals only) and its scorecard.md here",
     )
     parser.add_argument(
         "--audit-held-back",
         action="store_true",
-        help="Fail if the committed baselines let any held-back paper's own figures be read or subtracted out",
+        help="Fail if a committed baseline or docs/intake-benchmark.md carries held-back content outside the allowlist",
     )
     parser.add_argument(
         "--previous-scorecard",
         type=Path,
-        help="Earlier full-run scorecard (not committed) to gate per-category Stage 5 recall against",
+        help="Earlier full-run scorecard (uncommitted, encrypted in CI) to run every gate against; prints counts only",
     )
     args = parser.parse_args()
 
-    if args.redact_to is not None:
+    if args.publish_to is not None:
         if args.scorecard is None or not args.scorecard.is_file():
-            print("--redact-to needs --scorecard pointing to a scorecard.json", file=sys.stderr)
+            print("--publish-to needs --scorecard pointing to a scorecard.json", file=sys.stderr)
             return 2
-        from run import format_scorecard_markdown  # noqa: E402
-
         full = json.loads(args.scorecard.read_text(encoding="utf-8"))
-        redacted = {k: v for k, v in full.items() if k != "metrics"}
-        redacted["metrics"] = _redact_test_per_paper_rows(full.get("metrics") or {})
-        args.redact_to.mkdir(parents=True, exist_ok=True)
-        (args.redact_to / "scorecard.json").write_text(json.dumps(redacted, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        (args.redact_to / "scorecard.md").write_text(format_scorecard_markdown(redacted), encoding="utf-8")
-        print(f"Wrote redacted scorecard to {args.redact_to}")
+        papers = load_papers()
+        pub = published_scorecard(full, papers)
+        problems = published_problems(pub, papers)
+        if problems:
+            for pr in problems:
+                print(f"[FAIL] publish: {pr}", file=sys.stderr)
+            return 2
+        args.publish_to.mkdir(parents=True, exist_ok=True)
+        (args.publish_to / "scorecard.json").write_text(json.dumps(pub, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        (args.publish_to / "scorecard.md").write_text(published_markdown(pub, seen_held_back_count(full, papers)), encoding="utf-8")
+        print(f"Wrote publishable scorecard to {args.publish_to}")
         return 0
 
     if args.audit_held_back:
-        problems = audit_committed_baselines(args.baseline.parent)
+        problems = allowlist_audit(args.baseline.parent, REPO_ROOT / "docs" / "intake-benchmark.md")
         for pr in problems:
-            print(f"[FAIL] held-back disclosure: {pr}")
-        print(f"Held-back disclosure audit: {len(problems)} problem(s)")
+            print(f"[FAIL] held-back allowlist: {pr}")
+        print(f"Held-back allowlist audit: {len(problems)} problem(s)")
         if problems or args.scorecard is None:
             return 1 if problems else 0
 
@@ -1000,18 +943,10 @@ def main() -> int:
             if scorecard["set"] != "all" and existing.get("input_hashes"):
                 doc["input_hashes"] = existing["input_hashes"]
         args.baseline.parent.mkdir(parents=True, exist_ok=True)
-        docs = {
-            p.name: json.loads(p.read_text(encoding="utf-8"))
-            for p in sorted(args.baseline.parent.glob("baseline*.json"))
-            if p.name != args.baseline.name
-        }
-        docs[args.baseline.name] = doc
-        papers = [json.loads(l) for l in PAPERS_PATH.read_text(encoding="utf-8").splitlines() if l.strip()]
-        kf_path = PAPERS_PATH.parent / "known_findings.jsonl"
-        known = [json.loads(l) for l in kf_path.read_text(encoding="utf-8").splitlines() if l.strip()] if kf_path.is_file() else []
-        problems = held_back_disclosure_problems(docs, papers, known)
+        test_ids = {p["source_id"] for p in load_papers() if p["split"] == "test"}
+        problems = baseline_doc_problems(args.baseline.name, doc, test_ids)
         if problems:
-            print("Refusing --write-baseline: the baseline would disclose held-back figures:", file=sys.stderr)
+            print("Refusing --write-baseline: the baseline would carry held-back content outside the allowlist:", file=sys.stderr)
             for pr in problems:
                 print(f"  {pr}", file=sys.stderr)
             return 2
@@ -1030,6 +965,10 @@ def main() -> int:
     if compare_refusal:
         print(f"Cannot compare: {compare_refusal}", file=sys.stderr)
         return 2
+
+    base_entry = (baseline_doc.get("sets") or {}).get(scorecard.get("set")) or {}
+    if "held_back" in base_entry and "metrics" not in base_entry:
+        return _check_held_back_run(scorecard, base_entry, args.previous_scorecard)
 
     try:
         verdict = compare_against_baseline(scorecard, baseline_doc, strict_hashes=args.strict_hashes)
@@ -1076,26 +1015,43 @@ def main() -> int:
                 )
         print(
             f"Committed hashes matched: tool_agnostic={verdict['tool_agnostic_equal']}/{verdict['hashes_checked']}, "
-            + (f"held-back digest equal={verdict['held_back_hashes_equal']}, " if verdict.get("held_back_hashes_equal") is not None else "")
             + f"pipeline_output={verdict['pipeline_output_equal']}/{verdict['hashes_checked']}"
         )
         if verdict["hash_diffs"]:
             for hd in verdict["hash_diffs"][:10]:
                 print(f"  hash diff: {hd['source_id']} (agnostic_eq={hd['tool_agnostic_equal']}, pipeline_eq={hd['pipeline_output_equal']})")
 
-    passed = verdict["passed"]
-    if args.previous_scorecard is not None:
-        if args.previous_scorecard.is_file():
-            previous = json.loads(args.previous_scorecard.read_text(encoding="utf-8"))
-            cat_failures = compare_categories_with_previous(scorecard, previous)
-            for cf in cat_failures:
-                print(f"  [REGRESSION] {cf} (against the previous full run)")
-            print(f"Stage 5 categories against the previous full run: {len(cat_failures)} regression(s)")
-            passed = passed and not cat_failures
-        else:
-            print(f"No previous full-run scorecard at {args.previous_scorecard}; per-category Stage 5 gate skipped")
-    return 0 if passed else 1
+    return 0 if verdict["passed"] else 1
 
+
+def _check_held_back_run(scorecard: dict[str, Any], base_entry: dict[str, Any], previous_path: Path | None) -> int:
+    """Check a run that includes held-back papers. CI logs are public, so this prints only the
+    committed totals and counts of failures against the uncommitted previous scorecard."""
+    papers = load_papers()
+    res = compare_held_back(scorecard, base_entry, papers)
+    print(f"Intake benchmark check ({scorecard.get('set')}): clean held-back totals against the committed baseline")
+    print(f"Held-back papers seen during development (outside these totals): {seen_held_back_count(scorecard, papers)}")
+    for f in res["failures"]:
+        print(f"  [FAIL] {f}")
+    for n in res["notes"]:
+        print(f"  note: {n}")
+    if not res["failures"]:
+        print("No held-back total regressed.")
+    passed = not res["failures"]
+    if previous_path is not None:
+        if not previous_path.is_file():
+            print(f"[FAIL] no previous full-run scorecard at {previous_path}", file=sys.stderr)
+            return 1
+        previous = json.loads(previous_path.read_text(encoding="utf-8"))
+        verdict = compare_against_baseline(scorecard, {"sets": {scorecard["set"]: previous}})
+        n_fail = len(verdict["regressions"]) + len(verdict["structural_failures"]) + len(verdict["missing_metrics"]) + len(verdict["denominator_mismatches"])
+        print(
+            f"Every gate against the previous full run: {verdict['compared_count']} metrics compared, "
+            f"{n_fail} failure(s), {len(verdict['changes'])} change(s), "
+            f"{verdict['tool_agnostic_equal']}/{verdict['hashes_checked']} paper hashes equal"
+        )
+        passed = passed and n_fail == 0
+    return 0 if passed else 1
 
 if __name__ == "__main__":
     raise SystemExit(main())

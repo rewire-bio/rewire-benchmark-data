@@ -1853,8 +1853,10 @@ class IngestTimeoutError(RuntimeError):
     which would otherwise be scored and counted as a repeatability failure."""
 
 
-def _ingest_timeout_error(source_id: str, detail: str) -> IngestTimeoutError:
-    return IngestTimeoutError(f"ingest of {source_id} timed out ({detail}); rerun on a less loaded machine")
+def _ingest_timeout_error(source_id: str, detail: str, split: str | None) -> IngestTimeoutError:
+    # CI logs are public, so only a development paper is named.
+    who = source_id if split == "dev" else "a held-back or Stage 5 paper"
+    return IngestTimeoutError(f"ingest of {who} timed out ({detail}); rerun on a less loaded machine")
 
 
 def _mentions_timeout(row: Any) -> bool:
@@ -2469,7 +2471,7 @@ def _evaluate_single_paper(
         res1 = _run_once(run_dir_1, measure_mem=measure_memory)
         ingest_timeout_retried = True
     if res1["ingest_timeout"]:
-        raise _ingest_timeout_error(sid, str(res1["ingest_timeout"]))
+        raise _ingest_timeout_error(sid, str(res1["ingest_timeout"]), split)
 
     repeat_checked = 0
     repeat_equal = 0
@@ -2484,7 +2486,7 @@ def _evaluate_single_paper(
         run_dir_2 = scratch_dir / "papers" / sid / "run2"
         res2 = _run_once(run_dir_2, measure_mem=False)
         if res2["ingest_timeout"]:
-            raise _ingest_timeout_error(sid, str(res2["ingest_timeout"]))
+            raise _ingest_timeout_error(sid, str(res2["ingest_timeout"]), split)
         repeat_elapsed_s = res2["total_with_prep_s"]
         repeat_checked = 1
         h1, h2 = res1["hashes"], res2["hashes"]
@@ -3171,6 +3173,10 @@ def run_papers_stages_1_2_3_6_7(
             "matched_and_promoted": pr["matched_and_promoted"],
             "promoted_unmatched": p_prom_unm,
             "dropped_in_promote": pr["dropped_in_promote"],
+            "fields": {
+                field: {k: int(pr["attach_counts"][field].get(k, 0)) for k in ("agree", "both_missing", "compared")}
+                for field in attach_fields
+            },
         })
         p_drops = pr.get("drop_reasons") or {}
         if pr["dropped_in_promote"] > 0:
@@ -4469,7 +4475,7 @@ def _evaluate_single_kf_item(
         measure_memory=False,
     )
     if res["ingest_timeout"]:
-        raise _ingest_timeout_error(sid, str(res["ingest_timeout"]))
+        raise _ingest_timeout_error(sid, str(res["ingest_timeout"]), None)
     item_pipe_s = time.perf_counter() - t_p0
 
     qc_findings = res["receipt"]["qc_findings"]
