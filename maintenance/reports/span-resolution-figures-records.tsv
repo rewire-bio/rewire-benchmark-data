@@ -1255,6 +1255,8 @@ intake-405-20261126-source-scinetics-ai-all-atom-structure-tokenizer-hugging-fac
 intake-467-20261127-source-evo-2-uses-in-context-learning-to-design-de-novo-regulatory	512d1686b256
 intake-467-20261127-source-few-shot-regulatory-sequence-design-with-a-genomic-language	8a30aa9d2195
 intake-467-20261127-source-github-evo-design-icl-regulatory-github	ad0093fef0a9
+intake-589-20261207-source-deciphering-the-biological-function-of-tandem-mass-spectra-u	e89009c88579
+intake-589-20261207-source-spec2function-shen-lab-ntu	19ff3f563156
 ipromp-2025	1d83b74d74d6
 kidney-cell-segmentation-2025	ce8f583d3509
 kmetashot-2025	e5efeac81e0d
@@ -56909,6 +56911,7 @@ bb64e3110c09	bb64e3110c09
 745ffcbb3148	745ffcbb3148
 63fd702c3be1	63fd702c3be1
 83ad4e9a2df1	83ad4e9a2df1
+2fa5d4de331d	2fa5d4de331d
 c8f1ac395290	c8f1ac395290
 3f6ae48cb98d	3f6ae48cb98d
 f2633ca283d5	f2633ca283d5
@@ -60505,6 +60508,7 @@ c5ff305f7d45	c5ff305f7d45
 07336340af2b	07336340af2b
 61bce6fe34ba	61bce6fe34ba
 90ce0698cb11	90ce0698cb11
+a4aaa89c2bcc	a4aaa89c2bcc
 f094c80a3afa	f094c80a3afa
 cc67e0143191	cc67e0143191
 083995a3ffc4	083995a3ffc4
