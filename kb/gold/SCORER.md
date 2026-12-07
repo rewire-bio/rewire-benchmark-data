@@ -1,6 +1,6 @@
 # Gold scorer specification
 
-Version 1. This file fixes how `kb/gold/score.py` scores an extraction arm against the gold. It is
+Version 2. This file fixes how `kb/gold/score.py` scores an extraction arm against the gold. It is
 committed and tagged before any annotation and before any arm is scored. Changing a rule here after
 arm scores have been seen counts as loosening a measure; a change needs a new version and a new tag,
 and scores made under different versions are not compared.
@@ -53,7 +53,15 @@ A prediction value can match a **slot** of a gold cell. A cell has one slot per 
 the stored value exactly as stored (the shortest decimal repr of the stored number), because a reader
 of the file sees both; such matches are counted as `stored` matches and reported per arm.
 
-A prediction matches a slot only if its canonical point equals the slot's string exactly.
+A prediction matches a slot only if its canonical point equals the slot's string exactly. The one
+addition, from version 2: a prediction also matches a spreadsheet cell's `stored` slot when both are
+plain decimals that parse to the same binary float, because a reader that writes out the stored
+double in full (`0.91574818871483499`) and one that writes its shortest repr (`0.915748188714835`)
+have read the same stored value. This applies to the stored value only; printed decimals are never
+rounded or compared as floats.
+
+Non-numeric values (for example `Yes`, `No`, `detected`, `not detected`) are compared by the same
+rule: the canonical string must be equal, case included.
 
 ## 3. Labels
 
@@ -191,7 +199,15 @@ pairing precision and recall. TAU is the value with the highest pairing F1; ties
 TAU. The calibration output, the chosen TAU and the synthetic set's sha256 are committed with the
 scorer tag.
 
-## 12. Held-back
+## 12. Version history
+
+- Version 1 (tag `gold-scorer-v1`): never used to score an arm.
+- Version 2 (tag `gold-scorer-v2`): adds the stored-float rule in section 2. The extraction diagnosis
+  of 7 December found correct spreadsheet values written as the full stored double that version 1
+  scored as misses. Synthetic tests for four diagnosis cases were added; the other three (header
+  separators and case, key-value row locators, non-numeric values) already passed under version 1.
+
+## 13. Held-back
 
 Held-back gold lives only in the private store. `score.py --heldback` writes one total per measure
 over the whole held-back selection and refuses (exits non-zero, writes nothing) if any aggregate

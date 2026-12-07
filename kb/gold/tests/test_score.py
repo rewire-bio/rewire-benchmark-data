@@ -133,3 +133,41 @@ def test_bootstrap_is_deterministic():
     assert score.bootstrap_diff(a, b) == score.bootstrap_diff(a, b)
     lo, hi = score.bootstrap_diff(a, b)
     assert lo > 0
+
+
+# Cases from the extraction diagnosis of 7 December (correct results the store scorer missed).
+
+def test_header_path_separator_and_case():
+    gold = [cell("a", "0.71", ["Model X"], ["RNA viruses", "Host", "G-Split"])]
+    r = score.score_paper(gold, items(), [pred("p1", "0.71", ["Model X", "RNA Viruses | Host | G-Split"])], TAU)
+    assert r["matched"] == 1 and r["false_positives"] == 0
+    gold = [cell("a", "0.71", ["Model X"], ["RNA Viruses | Host | G-Split"])]
+    r = score.score_paper(gold, items(), [pred("p1", "0.71", ["Model X", "RNA viruses / Host / G-Split"])], TAU)
+    assert r["matched"] == 1
+
+
+def test_key_value_row_locator_against_plain_parts():
+    gold = [cell("a", "12.5", ["500M", "BF16"], ["Throughput"]), cell("b", "12.5", ["500M", "FP8"], ["Throughput"])]
+    r = score.score_paper(gold, items(), [pred("p1", "12.5", ["Model '500M', Precision 'BF16'", "Throughput"])], TAU)
+    assert r["matched"] == 1 and r["units"][0]["hit"] and not r["units"][1]["hit"]
+
+
+def test_stored_float_string_against_shortest_float():
+    gold = [cell("a", "0.92", ["X"], ["AUC"], kind="spreadsheet", stored="0.915748188714835")]
+    r = score.score_paper(gold, items(), [pred("p1", "0.91574818871483499", ["X", "AUC"])], TAU)
+    assert r["matched"] == 1 and r["stored_matches"] == 1
+    # Not a general rounding rule: a printed decimal that is only close does not match.
+    r = score.score_paper(gold, items(), [pred("p1", "0.9157481887148", ["X", "AUC"])], TAU)
+    assert r["matched"] == 0
+    gold = [cell("a", "0.915748188714835", ["X"], ["AUC"])]
+    r = score.score_paper(gold, items(), [pred("p1", "0.91574818871483499", ["X", "AUC"])], TAU)
+    assert r["matched"] == 0
+
+
+def test_non_numeric_results_match_exactly():
+    gold = [cell("a", "Yes", ["Tool A"], ["Detects SVs"]), cell("b", "not detected", ["Sample 1"], ["Variant"])]
+    preds = [pred("p1", "Yes", ["Tool A", "Detects SVs"]), pred("p2", "not detected", ["Sample 1", "Variant"])]
+    r = score.score_paper(gold, items(), preds, TAU)
+    assert r["matched"] == 2
+    r = score.score_paper(gold, items(), [pred("p1", "yes", ["Tool A", "Detects SVs"]), pred("p2", "No", ["Tool A", "Detects SVs"])], TAU)
+    assert r["matched"] == 0
