@@ -97,6 +97,20 @@ class PromotionRefusalTest(unittest.TestCase):
         kept, _ = self._reasons([self._rec(metric="RMSD", col_header=["RMSD (Å)"], value="2.31", unit="Å")])
         self.assertEqual(kept, 1)
 
+    def _unit(self, **kw) -> list:
+        from model_extract.convert import build_outputs
+
+        out = build_outputs("src", [self._rec(**kw)])
+        return [r["attributes"]["unit"] for r in out["records"] if r["kind"] == "result"]
+
+    def test_units_come_only_from_the_paper(self) -> None:
+        self.assertEqual(self._unit(metric="RMSD", col_header=["RMSD"], value="2.31 Å"), ["angstrom"])
+        self.assertEqual(self._unit(metric="RMSD", col_header=["RMSD (Å)"], value="2.31"), ["angstrom"])
+        self.assertEqual(self._unit(metric="Runtime", col_header=["Runtime"], value="3.2"), ["unit-unreported"])
+        self.assertEqual(self._unit(metric="Runtime", col_header=["Runtime (h)"], value="3.2"), ["hour"])
+        self.assertEqual(self._unit(metric="MAE", metric_key="mean-absolute-error", col_header=["MAE"], value="0.12"), ["unit-unreported"])
+        self.assertEqual(self._unit(metric="Spearman", metric_key="spearman-correlation", col_header=["Spearman"], value="0.41"), ["unitless"])
+
     def test_change_row_is_refused(self) -> None:
         kept, reasons = self._reasons([self._rec(metric="ACC change", metric_key="accuracy", value="+1.2", row_label=["Change"])])
         self.assertEqual((kept, reasons), (0, ["difference_without_difference_metric"]))

@@ -278,8 +278,8 @@ class SealCheckLiveTest(unittest.TestCase):
 
         root = Path(os.environ["RUN_SEAL_CHECK"])
         for harness in ("sdk", "adk"):
-            for flag in ([], ["--no-hook"]):
-                name = f"{harness}{'-nohook' if flag else ''}"
+            for flag in ([], ["--no-hook"], ["--part", "script"]):
+                name = f"{harness}-{'-'.join(f.strip('-') for f in flag) or 'hook'}"
                 r = subprocess.run([sys.executable, str(KB / "model_extract" / "seal_check.py"), "--harness", harness, *flag,
                                     "--root", str(root / name), "--ledger", os.environ["SEAL_CHECK_LEDGER"]],
                                    capture_output=True, text=True, timeout=1800)

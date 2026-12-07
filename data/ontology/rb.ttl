@@ -280,6 +280,8 @@ rb:metricQualifier a owl:DatatypeProperty ; rdfs:label "metric qualifier" ;
 rb:unit a owl:ObjectProperty ; rdfs:label "unit" ; rdfs:comment "Unit of a result value (vocab/unit, matched to QUDT)." .
 rb:metricDirection a owl:ObjectProperty ; rdfs:label "metric direction" ; rdfs:comment "Whether higher or lower values are better for this result (vocab/direction)." .
 rb:defaultDirection a owl:ObjectProperty ; rdfs:label "default direction" ; rdfs:comment "A metric concept's usual direction (vocab/direction)." .
+rb:physicalDimension a owl:DatatypeProperty ; rdfs:label "physical dimension" ;
+    rdfs:comment "The dimension a metric concept's values carry, read from its definition: length, angle, time, memory, money, energy, power, concentration, rate, or data-unit (a difference or error in the unit of the compared values). Absent for a dimensionless concept." .
 rb:reviewMethod a owl:ObjectProperty ; rdfs:label "review method" ; rdfs:comment "How a record's values were checked (vocab/review-method)." .
 rb:reviewedBy a owl:ObjectProperty ; rdfs:label "reviewed by" ; rdfs:comment "The agent that reviewed or extracted a record (vocab/agent)." .
 rb:unitDetail a owl:DatatypeProperty ; rdfs:label "unit detail" ; rdfs:comment "What the unit concept cannot hold: the counted entity, a printed scale or an unreported base unit." .

@@ -23,6 +23,7 @@
     skos:altLabel "GPU-hours"@en ;
     skos:altLabel "TPU-hours"@en ;
     skos:definition "GPU or other accelerator time consumed by a stated computation, summed over devices (for example H100 GPU-hours), as distinct from wall-clock runtime and from CPU time."@en ;
+    rb:physicalDimension "time" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :accuracy a skos:Concept, mls:EvaluationMeasure ;
@@ -253,6 +254,7 @@
     skos:altLabel "AUSPC"@en ;
     skos:altLabel "AUSPC (Area Under the SPECTRA Performance Curve of MSE)"@en ;
     skos:definition "Area under the curve of test MSE plotted against SPECTRA train-test sparsification (spectral) splits; summarises performance as distribution shift increases."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> ;
     skos:scopeNote "Defined by PertEval-scFM"@en .
 
@@ -324,6 +326,7 @@
     skos:prefLabel "Bond angle RMSD"@en ;
     skos:altLabel "angle_rmsd"@en ;
     skos:definition "RMSD of predicted ligand bond angles against reference values."@en ;
+    rb:physicalDimension "angle" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :bond-length-rmsd a skos:Concept, mls:EvaluationMeasure ;
@@ -331,6 +334,7 @@
     skos:prefLabel "Bond length RMSD"@en ;
     skos:altLabel "bond_rmsd"@en ;
     skos:definition "RMSD of predicted ligand bond lengths against reference values."@en ;
+    rb:physicalDimension "length" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :bray-curtis-dissimilarity a skos:Concept, mls:EvaluationMeasure ;
@@ -402,6 +406,7 @@
     skos:altLabel "irmsd"@en ;
     skos:definition "CAPRI interface backbone RMSD after superposition of interface residues."@en ;
     skos:broader :rmsd ;
+    rb:physicalDimension "length" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :capri-ligand-rmsd a skos:Concept, mls:EvaluationMeasure ;
@@ -413,6 +418,7 @@
     skos:altLabel "lrmsd"@en ;
     skos:definition "CAPRI ligand RMSD: backbone RMSD of the smaller partner chain after superposition on the receptor chain."@en ;
     skos:broader :rmsd ;
+    rb:physicalDimension "length" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :capri-medium-target-count a skos:Concept, mls:EvaluationMeasure ;
@@ -517,6 +523,7 @@
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Compute cost"@en ;
     skos:definition "Monetary cost charged or estimated for the computing resources used to complete a stated computation, such as one pipeline run on one sample."@en ;
+    rb:physicalDimension "money" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :concordance-index a skos:Concept, mls:EvaluationMeasure ;
@@ -586,6 +593,7 @@
     skos:prefLabel "CPU time"@en ;
     skos:altLabel "core-hours"@en ;
     skos:definition "Processor time consumed by a stated computation, summed over cores (for example core-hours), as distinct from wall-clock runtime."@en ;
+    rb:physicalDimension "time" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :data-io-volume a skos:Concept, mls:EvaluationMeasure ;
@@ -593,6 +601,7 @@
     skos:prefLabel "Data I/O volume"@en ;
     skos:altLabel "total data movement IO"@en ;
     skos:definition "Total amount of data read from and written to storage during a stated computation."@en ;
+    rb:physicalDimension "memory" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :designability a skos:Concept, mls:EvaluationMeasure ;
@@ -625,6 +634,7 @@
     skos:altLabel "Kd"@en ;
     skos:definition "Equilibrium dissociation constant of a binder-target complex as measured by a stated binding assay. The assay, the valency of the tested construct and whether the value is apparent rather than a fitted monovalent constant go in metric_qualifier; the printed concentration scale goes in the unit concept."@en ;
     skos:scopeNote "A measured affinity, not a predicted one. Values measured on different assays (yeast display, BLI, SPR, HTRF) or in different construct formats are not comparable."@en ;
+    rb:physicalDimension "concentration" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :dockq a skos:Concept, mls:EvaluationMeasure ;
@@ -667,6 +677,7 @@
     skos:prefLabel "Energy efficiency"@en ;
     skos:altLabel "performance per watt"@en ;
     skos:definition "Throughput of a stated computation divided by the mean power drawn while it runs, for example tokens per second per watt."@en ;
+    rb:physicalDimension "rate" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> .
 
 :enrichment-factor a skos:Concept, mls:EvaluationMeasure ;
@@ -912,6 +923,7 @@
     skos:altLabel "Speed (reads/sec)"@en ;
     skos:altLabel "inference-throughput"@en ;
     skos:definition "Number of samples processed per second at inference."@en ;
+    rb:physicalDimension "rate" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> .
 
 :interaction-network-fidelity a skos:Concept, mls:EvaluationMeasure ;
@@ -968,6 +980,7 @@
     skos:prefLabel "L2 distance"@en ;
     skos:altLabel "Euclidean distance"@en ;
     skos:definition "Euclidean distance between a predicted and an observed vector: the square root of the sum of squared differences over the scored features (for example the 1,000 most highly expressed genes). Not divided by the number of features, so it is not a root mean squared error. metric_qualifier names the scored features and how per-item distances are aggregated."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :lddt a skos:Concept, mls:EvaluationMeasure ;
@@ -1027,6 +1040,7 @@
     skos:altLabel "ligand_rmsd"@en ;
     skos:definition "Symmetry-corrected RMSD of small-molecule ligand atoms between predicted and reference pose after superposition on the receptor or binding pocket. Atom set (heavy-atom or all-atom) and superposition region as stated by the source, recorded in metric_qualifier."@en ;
     skos:broader :rmsd ;
+    rb:physicalDimension "length" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :ligand-rmsd-1a-pb-valid-rate a skos:Concept, mls:EvaluationMeasure ;
@@ -1061,6 +1075,7 @@
     skos:altLabel "LOD"@en ;
     skos:definition "Lowest analyte level (for example a tumour DNA fraction in a dilution or in silico mixture series) at which a method's output is still distinguished from blank samples under a stated test. The unit is that of the analyte level."@en ;
     skos:scopeNote "The detection rule, replicate count and grid of tested levels belong in metric_qualifier or the protocol; values from different grids or rules are not comparable."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :log-likelihood a skos:Concept, mls:EvaluationMeasure ;
@@ -1159,6 +1174,7 @@
     skos:altLabel "mae"@en ;
     skos:altLabel "mean_absolute_error"@en ;
     skos:definition "Mean of absolute differences between predicted and observed values."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :mean-average-precision-at-5 a skos:Concept, mls:EvaluationMeasure ;
@@ -1176,6 +1192,7 @@
     skos:altLabel "mcrmse"@en ;
     skos:definition "RMSE computed separately for each target column and then averaged over columns, as in the Stanford OpenVaccine mRNA degradation task."@en ;
     skos:broader :root-mean-squared-error ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :mean-memory a skos:Concept, mls:EvaluationMeasure ;
@@ -1183,6 +1200,7 @@
     skos:prefLabel "Mean memory"@en ;
     skos:altLabel "average memory"@en ;
     skos:definition "Average amount of memory in use over a stated computation, as opposed to its peak."@en ;
+    rb:physicalDimension "memory" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :mean-squared-error a skos:Concept, mls:EvaluationMeasure ;
@@ -1192,6 +1210,7 @@
     skos:altLabel "Mean squared error"@en ;
     skos:altLabel "mse"@en ;
     skos:definition "Mean of squared differences between predicted and observed values."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :median-absolute-error a skos:Concept, mls:EvaluationMeasure ;
@@ -1199,6 +1218,7 @@
     skos:prefLabel "Median absolute error"@en ;
     skos:altLabel "median_absolute_error"@en ;
     skos:definition "Median of absolute differences between predicted and observed values."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :median-f1 a skos:Concept, mls:EvaluationMeasure ;
@@ -1364,6 +1384,7 @@
     skos:altLabel "passing structural clusters per GPU-hour"@en ;
     skos:definition "Number of structurally distinct generated designs that meet a stated computational criterion, divided by the accelerator time the source says it counted. Passing designs are grouped into structural clusters first, so the numerator counts distinct passing structures rather than passing designs. The clustering rule, the pass criterion, the accelerator time the denominator includes and the aggregation over targets go in metric_qualifier."@en ;
     skos:scopeNote "A computational yield per unit of compute, not an experimental hit rate: the numerator is designs that passed a structural or confidence criterion, not designs that were synthesised and assayed. Not comparable with a pass rate, which has a per-attempt denominator, nor with inference throughput, which counts samples processed rather than samples that passed. No STATO, QUDT or EDAM term was found for it."@en ;
+    rb:physicalDimension "rate" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> .
 
 :peak-memory a skos:Concept, mls:EvaluationMeasure ;
@@ -1372,6 +1393,7 @@
     skos:altLabel "maximum memory"@en ;
     skos:altLabel "Memory (GB)"@en ;
     skos:definition "Largest amount of memory used by a stated computation (a run, or the maximum over repeated runs as stated by the source)."@en ;
+    rb:physicalDimension "memory" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :pearson-correlation a skos:Concept, mls:EvaluationMeasure ;
@@ -1453,6 +1475,7 @@
     skos:altLabel "MMD"@en ;
     skos:altLabel "MMD PCA"@en ;
     skos:definition "Energy distance between the predicted and observed perturbed cell distributions, reported by PerturBench as MMD. Computed in gene expression space unless metric_qualifier names another space, such as PCA."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> ;
     skos:scopeNote "Defined by PerturBench (arXiv 2408.10609v4, Sections 4.1-4.2)"@en .
 
@@ -1471,6 +1494,7 @@
     skos:altLabel "rmse_mean"@en ;
     skos:definition "RMSE between the predicted and observed mean expression profiles of each perturbation, averaged over perturbations."@en ;
     skos:broader :root-mean-squared-error ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> ;
     skos:scopeNote "Defined by PerturBench"@en .
 
@@ -1502,6 +1526,7 @@
     skos:prefLabel "Power draw"@en ;
     skos:altLabel "power"@en ;
     skos:definition "Mean electrical power drawn by a stated device while it runs a stated computation."@en ;
+    rb:physicalDimension "power" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :precision a skos:Concept, mls:EvaluationMeasure ;
@@ -1597,6 +1622,7 @@
     skos:altLabel "Binding Energy"@en ;
     skos:altLabel "binding-energy"@en ;
     skos:definition "Rosetta InterfaceAnalyzer binding energy between the designed CDR-H3 and the antigen; more negative is stronger binding (ProteinBench, appendix B.1.4)."@en ;
+    rb:physicalDimension "energy" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> ;
     skos:scopeNote "Defined by ProteinBench"@en .
 
@@ -1714,6 +1740,7 @@
     skos:altLabel "Total Energy"@en ;
     skos:altLabel "total-energy"@en ;
     skos:definition "The sum of the Rosetta total energy of all CDR-H3 residues of the designed antibody (ProteinBench, appendix B.1.4)."@en ;
+    rb:physicalDimension "energy" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> ;
     skos:scopeNote "Defined by ProteinBench"@en .
 
@@ -1762,6 +1789,7 @@
     skos:prefLabel "Reference storage size"@en ;
     skos:altLabel "memory requirements for database storage"@en ;
     skos:definition "Storage space taken by what a method consults at run time: its reference database or index, or a trained model's weights. Not the memory used while running (see peak memory)."@en ;
+    rb:physicalDimension "memory" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :regression-intercept a skos:Concept, mls:EvaluationMeasure ;
@@ -1769,6 +1797,7 @@
     skos:prefLabel "Regression intercept"@en ;
     skos:altLabel "LR intercept"@en ;
     skos:definition "Intercept of a linear regression fitted by the source; the regressed variables are given in metric_qualifier. Descriptive, with no preferred direction."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/unknown> .
 
 :regression-slope a skos:Concept, mls:EvaluationMeasure ;
@@ -1776,6 +1805,7 @@
     skos:prefLabel "Regression slope"@en ;
     skos:altLabel "LR slope"@en ;
     skos:definition "Slope of a linear regression fitted by the source; the regressed variables are given in metric_qualifier. Descriptive, with no preferred direction."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/unknown> .
 
 :review-time-per-case a skos:Concept, mls:EvaluationMeasure ;
@@ -1783,6 +1813,7 @@
     skos:prefLabel "Review time per case"@en ;
     skos:altLabel "hands-on time per case"@en ;
     skos:definition "Mean analyst hands-on time to review one case, including only the steps the source counts (for example excluding report writing). Human working time, not computation time; see runtime for that."@en ;
+    rb:physicalDimension "time" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :rmsd a skos:Concept, mls:EvaluationMeasure ;
@@ -1791,6 +1822,7 @@
     skos:altLabel "RMSD"@en ;
     skos:altLabel "rmsd"@en ;
     skos:definition "Root mean square distance between corresponding atoms of a predicted and reference structure after superposition. Atom set as stated by the source."@en ;
+    rb:physicalDimension "length" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :roc-distance a skos:Concept, mls:EvaluationMeasure ;
@@ -1806,12 +1838,14 @@
     skos:altLabel "RMSE"@en ;
     skos:altLabel "rmse"@en ;
     skos:definition "Square root of the mean squared error."@en ;
+    rb:physicalDimension "data-unit" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :runtime a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Runtime"@en ;
     skos:definition "Wall-clock time to complete a stated computation (training, inference, pipeline run or query response)."@en ;
+    rb:physicalDimension "time" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :scib-asw-batch a skos:Concept, mls:EvaluationMeasure ;
@@ -1932,6 +1966,7 @@
     skos:altLabel "scrmsd"@en ;
     skos:definition "RMSD between a generated backbone and the structure predicted for a sequence designed onto it."@en ;
     skos:broader :rmsd ;
+    rb:physicalDimension "length" ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
 :sctm a skos:Concept, mls:EvaluationMeasure ;
