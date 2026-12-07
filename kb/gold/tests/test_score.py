@@ -171,3 +171,11 @@ def test_non_numeric_results_match_exactly():
     assert r["matched"] == 2
     r = score.score_paper(gold, items(), [pred("p1", "yes", ["Tool A", "Detects SVs"]), pred("p2", "No", ["Tool A", "Detects SVs"])], TAU)
     assert r["matched"] == 0
+
+
+def test_qualitative_result_is_primary():
+    gold = [cell("a", "✓", ["Tool A"], ["Detects V1"], cat="qualitative-result")]
+    r = score.score_paper(gold, items(), [pred("p1", "✓", ["Tool A", "Detects V1"])], TAU)
+    agg = score.aggregate({"p": r})
+    assert agg["precision_primary"] == 1.0 and agg["recall_primary"]["weighted"] == 1.0
+    assert agg["recall_qualitative"]["weighted"] == 1.0 and agg["recall_result"]["weighted"] is None

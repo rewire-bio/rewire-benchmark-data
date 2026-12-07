@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score an extraction arm against the gold standard. Rules: kb/gold/SCORER.md (version 3).
+"""Score an extraction arm against the gold standard. Rules: kb/gold/SCORER.md (version 4).
 
 Library use: `score_paper(gold, preds, tau)` returns per-paper counts; `aggregate(papers)` turns
 them into the reported measures. Command line:
@@ -28,8 +28,8 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from equivalence import canonical  # noqa: E402
 
-SPEC_VERSION = 3
-PRIMARY = {"result", "rank", "change-or-difference", "derived-aggregate"}
+SPEC_VERSION = 4
+PRIMARY = {"result", "rank", "change-or-difference", "derived-aggregate", "qualitative-result"}
 MARKERS = "*†‡§¶#"
 ITEM_ORDER = {"spreadsheet": 0, "markup_table": 1, "pdf_table": 2, "figure": 3, "text": 4}
 HELDBACK_MIN = 5
@@ -337,7 +337,7 @@ def _recall(units, cats, mode):
 def aggregate(papers: dict[str, dict]) -> dict:
     out = {"spec_version": SPEC_VERSION, "papers": len(papers)}
     all_units = [u for p in papers.values() for u in p["units"]]
-    for name, cats in (("primary", PRIMARY), ("result", {"result"}), ("all", None)):
+    for name, cats in (("primary", PRIMARY), ("result", {"result"}), ("qualitative", {"qualitative-result"}), ("all", None)):
         r = {}
         r["micro_unsampled"], r["units_unsampled"] = _recall(all_units, cats, "micro_unsampled")
         r["weighted"], r["units"] = _recall(all_units, cats, "weighted")

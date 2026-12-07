@@ -22,7 +22,8 @@ Tags: `gold-protocol-v1` fixes the protocol, equivalence table, pre-pass and sco
 before any annotation. `gold-scorer-v1` fixes the scorer after its synthetic tests pass, before it
 scores any real arm output. `gold-scorer-v2` adds the stored-float rule (SCORER.md section 12);
 v1 was never used to score an arm. `gold-protocol-v1.2` removes the option to skip all-text tables and adds
-the `qualitative-result` category; `gold-scorer-v3` applies its rule for non-numeric values. Tags never move; a
+the `qualitative-result` category; `gold-scorer-v3` applies its rule for non-numeric values; `gold-scorer-v4` puts
+`qualitative-result` in the primary set. Tags never move; a
 change is a new version.
 
 ## Pre-pass rules
