@@ -1,0 +1,137 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-04-807c5133e53a",
+    "statements": 2896292,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "ed2b8bfb9ba85b9d9792223c591cc4eba3cf8096223885f025417a97acf83fad",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-04-807c5133e53a",
+    "manifest_sha256": "ca6ead5a326c628141cb43da4df9a8c785752d774a48cdd51580d246f5da0fc6",
+    "batch_sha256": "ed2b8bfb9ba85b9d9792223c591cc4eba3cf8096223885f025417a97acf83fad",
+    "added": [
+      {
+        "id": "intake-568-20261204-model-palm",
+        "kind": "model",
+        "label": "PALM",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-568-20261204-source-github-wglab-palm-protein-annotation-with-a-language-model-p",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - WGLab/PALM: Protein Annotation with a Language Model (PALM) is a residue-level protein annotation model to predict protein domains and functional sites based on protein sequence. · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-568-20261204-source-wangwpi-palm-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "Wangwpi/PALM · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-568-20261204-source-github-wglab-palm-protein-annotation-with-a-language-model-p",
+        "kind": "source",
+        "label": "GitHub - WGLab/PALM: Protein Annotation with a Language Model (PALM) is a residue-level protein annotation model to predict protein domains and functional sites based on protein sequence. · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "evidence-expansion-clape-smb-2024-21591924",
+            "in": "release",
+            "kind": "source",
+            "label": "Protein-small molecule binding site prediction based on a pre-trained protein language model with contrastive learning",
+            "match": "search"
+          },
+          {
+            "id": "clape-smb-2024",
+            "in": "release",
+            "kind": "source",
+            "label": "Protein-small molecule binding site prediction based on a pre-trained protein language model with contrastive learning",
+            "match": "search"
+          },
+          {
+            "id": "evidence-expansion-p2-mulan-2025-771a9a26ebda",
+            "in": "release",
+            "kind": "source",
+            "label": "MULAN: multimodal protein language model for sequence and structure encoding",
+            "match": "search"
+          },
+          {
+            "id": "intake-568-20261204-model-palm",
+            "in": "draft",
+            "kind": "model",
+            "label": "PALM",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-568-20261204-source-wangwpi-palm-hugging-face",
+        "kind": "source",
+        "label": "Wangwpi/PALM · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "finedna-20261101-source-finedna-card",
+            "in": "release",
+            "kind": "source",
+            "label": "FineDNA dataset card (HuggingFaceBio/FineDNA on Hugging Face)",
+            "match": "search"
+          },
+          {
+            "id": "finedna-20261101-source-carbon-x-card",
+            "in": "release",
+            "kind": "source",
+            "label": "Carbon-X model card (HuggingFaceBio/Carbon-X on Hugging Face)",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261126-batch4-carbon-x-source-hf-api",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for HuggingFaceBio/Carbon-X, as served on 2026-11-26",
+            "match": "search"
+          },
+          {
+            "id": "intake-568-20261204-model-palm",
+            "in": "draft",
+            "kind": "model",
+            "label": "PALM",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
