@@ -21,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "annotate"))
 import validate  # noqa: E402
+from adapters import _label_key  # noqa: E402
 from adjudicate import dispute_id  # noqa: E402
 
 KIND = {"spreadsheet": "spreadsheet", "markup_table": "markup_table", "pdf_table": "pdf_table", "figure": "figure", "text": "text"}
@@ -35,8 +36,7 @@ def item_key(c: dict, pre: validate.Prepass, inv: dict) -> str:
     label = it.get("label_printed") or (loc.get("figure_id") if loc["kind"] == "figure" else None)
     if loc["kind"] == "text":
         return f"{loc.get('file')}#text"
-    lab = re.sub(r"\s+", " ", label or f"item {c.get('item_id')}").strip()
-    return f"{loc.get('file')}#{lab}"
+    return f"{loc.get('file')}#{_label_key(label) if label else 'item ' + str(c.get('item_id'))}"
 
 
 def gold_record(c: dict, pre, inv: dict, who: str, status: str, cid: str) -> dict:
