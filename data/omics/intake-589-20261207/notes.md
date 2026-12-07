@@ -45,3 +45,9 @@ Each proposed field and whether the verification pass confirmed it. An empty kep
 | claude-haiku-5-5 | 7285 | 0 | 0 | 2985 | 0 | 0 | $0.0022 |
 | claude-sonnet-5-5 | 4 | 19056 | 0 | 1261 | 0 | 0 | $0.0603 |
 | Total | | | | | | | $0.1007 |
+
+## Revision after review
+
+The reviewer agent requested changes (https://github.com/rewire-bio/rewire-benchmark-data/pull/592#pullrequestreview-6230097075). The intake agent revised the batch once; it changes only the fields the review did not pass, and it does not revise again.
+
+- `intake-589-20261207-method-spec2function` access: dropped the value.

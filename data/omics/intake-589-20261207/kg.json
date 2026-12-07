@@ -25,7 +25,7 @@
       "use_case": "rb:UseCase"
     }
   },
-  "batch_sha256": "5999ddb03b858fe866b8f1dc0d4dfc7fd6f49e06b86e7468e6d918359062089f",
+  "batch_sha256": "f2e2d1dd8a22729baa6db2e7b1cca1311fdc22d252093bea950432f80f1367fc",
   "links": [],
   "duplicate_rulings": [],
   "rejected_links": [],
@@ -33,7 +33,7 @@
   "summary": {
     "release": "2026-12-05-3e2c76d6f9ad",
     "manifest_sha256": "44ffc5ba550ecb6588c1bc3425b8f3cb487ca752f2616c564d8f7018ca11e682",
-    "batch_sha256": "5999ddb03b858fe866b8f1dc0d4dfc7fd6f49e06b86e7468e6d918359062089f",
+    "batch_sha256": "f2e2d1dd8a22729baa6db2e7b1cca1311fdc22d252093bea950432f80f1367fc",
     "added": [
       {
         "id": "intake-589-20261207-method-spec2function",

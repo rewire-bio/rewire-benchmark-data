@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent when it revised this batch after a review by the reviewer agent. One revision per pull request. A cited passage, a new wording and a ruling on a possible duplicate are the intake agent's claims; the reviewer checks each against the source and the store.",
+  "pull": 592,
+  "review": {
+    "id": 6230097075,
+    "commit": "7926803a93a66703fcf3cf3d71e57c98bc1543ff",
+    "verdict_from": "marker"
+  },
+  "revised_at": "2026-12-07T21:42:10Z",
+  "model": "claude-sonnet-5-5",
+  "fields": [
+    {
+      "id": "intake-589-20261207-method-spec2function",
+      "field": "access",
+      "verdict": "fail",
+      "problem": "The web app claim is supported (Single Spectrum and Metabolite Set workflows, Launch link to spec2function.jaspershenlab.com). The source code claim is not supported: the software page links only to the lab's GitHub organisation (github.com/jaspershen-lab), and the preprint page has no code link. No cited source names repository jaspershen-lab/Spec2Function or states the code is public. The repository could not be opened to verify. Remove the repository sentence or cite a source that states it. Evidence: https://shen-lab.org/software/spec2function/ (links to github.com/jaspershen-lab; Launc...",
+      "action": "drop",
+      "before": "Web app with Single Spectrum and Metabolite Set workflows, launched from the Shen Lab software page. Source code in the public GitHub repository jaspershen-lab/Spec2Function.",
+      "after": null
+    }
+  ],
+  "derived": [],
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47925459131"
+}
