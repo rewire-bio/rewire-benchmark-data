@@ -163,8 +163,11 @@ async def run_session(d: Path, model: str, prompt: str, scratch_root: Path) -> t
     return meta, transcript, hooks_log.events
 
 
+RUN_COMMAND_NOTE = "\n\nRun shell commands with the run_command tool; the working directory is this folder."
+
+
 def prompt_for(arm: str) -> str:
-    return REVIEW_PROMPT_FILE.read_text() if ARMS[arm]["review"] else PROMPT
+    return REVIEW_PROMPT_FILE.read_text() + RUN_COMMAND_NOTE if ARMS[arm]["review"] else PROMPT
 
 
 def key_for(arm: str, d: Path) -> str:

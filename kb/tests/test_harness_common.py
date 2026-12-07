@@ -137,9 +137,14 @@ class FileToolPathTest(unittest.TestCase):
                           ("Read", {"file_path": "$HOME/x"}), ("Read", {"file_path": "../../outside.txt"}),
                           ("Grep", {"pattern": "x", "path": "~"}), ("Glob", {"pattern": "**/../../*"}),
                           ("Glob", {"pattern": "~/*"}), ("Grep", {"pattern": "x", "glob": "../*"}),
-                          ("Write", {"file_path": "work/link", "content": "x"})):
+                          ("Write", {"file_path": "work/link", "content": "x"}),
+                          ("Write", {"file_path": "paper/a.xml", "content": "x"}), ("Edit", {"file_path": "paper/a.xml"}),
+                          ("Write", {"file_path": ".claude/settings.json", "content": "{}"}),
+                          ("Edit", {"file_path": str(self.d / "candidates.schema.json")}), ("Write", {"file_path": "vocab/metrics.tsv"})):
             self.assertFalse(hc.decide(tool, inp, self.d)[0], (tool, inp))
         self.assertTrue(hc.decide("Glob", {"pattern": "paper/**/*.xml"}, self.d)[0])
+        self.assertTrue(hc.decide("Write", {"file_path": "work/parse.py", "content": "x"}, self.d)[0])
+        self.assertTrue(hc.decide("Write", {"file_path": "notes.md", "content": "x"}, self.d)[0])
         self.assertTrue(hc.decide("Grep", {"pattern": "Table [0-9]", "path": "paper"}, self.d)[0])
 
     def test_adk_file_tools_refuse_links_and_parents(self) -> None:

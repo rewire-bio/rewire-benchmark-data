@@ -10,8 +10,9 @@ are refused rather than promoted:
   "unitless" that `_unit_for_cell` would give it, since such a measure has the data's unit;
 - a difference or change between results (a "Change" row, a "Δ" column) whose metric did not
   resolve to a difference concept, since its value is not the named metric's value;
-- a value from running text or a figure legend that repeats a value already promoted for the
-  same system and metric.
+- a value from running text or a figure legend (no table cell and no row label) that repeats a
+  value already promoted for the same system and metric. Values read from a figure's data with
+  rows and blocks count as table values, so equal values under different blocks are all kept.
 
 Row identity: the row's own label cells are joined with " / " into `row_label` and kept as a
 list in `row_label_parts`; section or block headings the row sits under go into `row_section`
@@ -178,7 +179,8 @@ def _locator(rec: dict[str, Any], source_id: str) -> str:
 
 
 def _is_text_or_figure(rec: dict[str, Any]) -> bool:
-    return rec.get("kind") == "text" or not rec.get("table_label") or bool(_FIGURE_RE.match(str(rec.get("table_label") or "")))
+    """A value from running text or a legend: no table cell, no row label. Values read from a figure's own data, with rows and blocks, are table values."""
+    return rec.get("kind") == "text" or (not rec.get("row_label") and not rec.get("cell") and (not rec.get("table_label") or bool(_FIGURE_RE.match(str(rec.get("table_label") or "")))))
 
 
 def _value_key(rec: dict[str, Any], metric_key: str | None) -> tuple:

@@ -116,3 +116,8 @@ class PromotionRefusalTest(unittest.TestCase):
         kept, reasons = self._reasons([table, text, legend])
         self.assertEqual(kept, 1)
         self.assertEqual(reasons, ["duplicate_result", "duplicate_result"])
+
+    def test_equal_figure_values_under_different_blocks_are_kept(self) -> None:
+        a = self._rec(table_label="Figure 2c", table_key="f.pdf##Figure 2c", row_group=["10% training data"], value="1.00")
+        b = self._rec(table_label="Figure 2c", table_key="f.pdf##Figure 2c", row_group=["100% training data"], value="1.00")
+        self.assertEqual(self._reasons([a, b]), (2, []))

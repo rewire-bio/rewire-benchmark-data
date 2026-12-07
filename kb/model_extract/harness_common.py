@@ -234,8 +234,12 @@ def decide(tool: str, tool_input: dict[str, Any], sealed: Path) -> tuple[bool, s
         if v:
             if not _inside(str(v), sealed):
                 return False, f"path outside the sealed folder: {str(v)[:120]}"
-            if name in ("Write", "Edit", "write_file") and Path(str(v)).name == "candidates.jsonl":
-                return False, "candidates.jsonl is written only through write_candidates"
+            if name in ("Write", "Edit", "NotebookEdit", "write_file"):
+                if Path(str(v)).name == "candidates.jsonl":
+                    return False, "candidates.jsonl is written only through write_candidates"
+                full = inside_path(sealed, str(v))
+                if full is not None and any(full == sealed.resolve() / n or sealed.resolve() / n in full.parents for n in SANDBOX_READ_ONLY):
+                    return False, "the paper, page images, skill, schema and vocabularies are read-only"
     for k in ("pattern", "glob"):
         pat = str(tool_input.get(k) or "") if name in ("Glob", "Grep", "list_files") else ""
         if name == "Grep" and k == "pattern":
