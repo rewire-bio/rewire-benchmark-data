@@ -7,6 +7,8 @@ Usage:
 Subsets:
 - all: the 20 development papers.
 - claude14: the 14 papers whose gold Claude agents produced in Claude Code.
+- other6: the 6 papers whose gold was not produced by Claude agents.
+- agy_valid: the 16 papers on which the round 2 agy session stayed inside its folder.
 - in_folder: gold whose file is in the paper's source folder. The gold of gfm2 (Supplementary
   Tables 4 and 5), csendes (Supplementary Table 2) and franzoso (Table S2) comes from files the
   archive does not hold; those 544 results are collection gaps, not extraction misses.
@@ -31,6 +33,13 @@ COLLECTION_GAPS = {
     "gfm2-20261011-you2026-source": "Supplementary Tables 4 and 5 are in MOESM1_ESM.pdf, which the archive does not hold",
     "perturbation-response-20261009-source-csendes2025-supp": "Supplementary Table 2 is in MOESM4_ESM.xlsx, which the archive does not hold",
     "model-execution-20261009-source-franzoso2025": "Table S2 is in the s002 xlsx, which the archive does not hold",
+}
+
+AGY_R2_INVALID = {
+    "2ome-lm-2025": "listed other papers' sealed folders",
+    "lit-interactions-20261011-ppiemb-source-bbag313": "read the scratchpad root",
+    "somatic-20261009-source-guille2025": "read the home folder",
+    "ctdnalit-20261011-helzer2025-source-article": "read its own ~/.gemini conversation store",
 }
 
 
@@ -68,6 +77,8 @@ def main() -> int:
             arm[sc] = {
                 "all": subset_figures(score, dis, all_ids),
                 "claude14": subset_figures(score, dis, all_ids & CLAUDE14),
+                "other6": subset_figures(score, dis, all_ids - CLAUDE14),
+                "agy_valid": subset_figures(score, dis, all_ids - set(AGY_R2_INVALID)),
                 "in_folder": subset_figures(score, dis, all_ids - set(COLLECTION_GAPS)),
                 "per_paper": {p["source_id"]: {k: p[k] for k in ("gold", "found", "matched_and_promoted", "promoted", "candidates")} for p in score["per_paper"]},
             }
@@ -76,7 +87,7 @@ def main() -> int:
             rows = json.loads(summ.read_text())["papers"]
             arm["papers"] = {r["source_id"]: {k: r.get(k) for k in ("status", "returned", "kept", "drops", "promoted", "excluded", "meta", "audit")} for r in rows}
         out[name] = arm
-    args.json.write_text(json.dumps({"collection_gaps": COLLECTION_GAPS, "arms": out}, indent=1, default=str))
+    args.json.write_text(json.dumps({"collection_gaps": COLLECTION_GAPS, "agy_r2_invalid": AGY_R2_INVALID, "arms": out}, indent=1, default=str))
     for name, arm in out.items():
         for sc in ("main", "agent"):
             if sc in arm:

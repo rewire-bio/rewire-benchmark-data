@@ -426,6 +426,7 @@ def _check_texts_for(d: Path, scratch: Path) -> dict[str, Any]:
     """Text per file and page, and cells per sheet, for the value check."""
     from model_extract.inputs import units_for_bytes
 
+    scratch.mkdir(parents=True, exist_ok=True)
     out: dict[str, Any] = {}
     for f in sorted((d / "paper").rglob("*")):
         if not f.is_file():

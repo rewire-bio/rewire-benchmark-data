@@ -84,10 +84,14 @@ class PromotionRefusalTest(unittest.TestCase):
     def test_unitless_metric_without_unit_is_promoted(self) -> None:
         self.assertEqual(self._reasons([self._rec()]), (1, []))
 
-    def test_metric_that_needs_a_unit_is_refused_without_one(self) -> None:
-        kept, reasons = self._reasons([self._rec(metric="RMSD", col_header=["RMSD"], value="2.31")])
-        self.assertEqual(kept, 0)
-        self.assertEqual(reasons, ["no_unit"])
+    def test_distance_without_a_unit_is_unit_unreported_not_unitless(self) -> None:
+        from model_extract.convert import build_outputs
+
+        out = build_outputs("src", [self._rec(metric="RMSD", col_header=["RMSD"], value="2.31")])
+        units = [r["attributes"]["unit"] for r in out["records"] if r["kind"] == "result"]
+        self.assertEqual(units, ["unit-unreported"])
+        out = build_outputs("src", [self._rec(metric="Rank", metric_key="rank", col_header=["Rank"], value="3")])
+        self.assertEqual([r["attributes"]["unit"] for r in out["records"] if r["kind"] == "result"], ["unitless"])
 
     def test_metric_that_needs_a_unit_is_promoted_with_one(self) -> None:
         kept, _ = self._reasons([self._rec(metric="RMSD", col_header=["RMSD (Å)"], value="2.31", unit="Å")])

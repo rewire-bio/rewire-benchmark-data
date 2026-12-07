@@ -5,8 +5,9 @@ printed metric resolves to a metric concept, it names a system, and a unit can b
 mapping uses the pipeline's own resolvers (`resolve_metric_heading`, the metric directions and
 `promote._unit_for_cell`) so "promoted" means what it means for the rule pipeline. Three cases
 are refused rather than promoted:
-- a metric with no unit printed anywhere, unless the metric is one that carries no unit, a
-  proportion or a count (otherwise `_unit_for_cell` would call it "unitless");
+- nothing is refused for a missing unit, but an error or distance measure (RMSD, RMSE, MAE, an
+  MMD) with no unit printed anywhere gets the vocabulary's "unit-unreported" instead of the
+  "unitless" that `_unit_for_cell` would give it, since such a measure has the data's unit;
 - a difference or change between results (a "Change" row, a "Δ" column) whose metric did not
   resolve to a difference concept, since its value is not the named metric's value;
 - a value from running text or a figure legend that repeats a value already promoted for the
@@ -32,6 +33,8 @@ _DIFF_KEY_RE = re.compile(r"(?:difference|delta|change|gain|improvement)$")
 _FIGURE_RE = re.compile(r"^\s*(?:extended\s+data\s+|supplementary\s+)?fig(?:ure)?\b", re.I)
 _UNIT_FREE_METRICS = (kb_promote.UNITLESS_ONLY_METRICS | kb_promote.UNITLESS_METRICS_NO_PERCENT
                       | kb_promote.PROPORTION_METRICS | kb_promote.COUNT_METRICS)
+# Measures that carry the unit of the data they compare: a distance or an error, not a rank of one.
+_DIMENSIONAL_METRIC_RE = re.compile(r"(?:^|-)(?:rmsd|rmse|mse|mae|error|distance|deviation|mmd)(?:-|$)")
 _LEAD_NUM_RE = re.compile(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?")
 
 
@@ -118,12 +121,12 @@ def decide_unit(rec: dict[str, Any], metric_key: str, numeric: str, heading: str
         else:
             decided, _ = kb_extract.lookup(v["unit_labels"], printed_unit)
     head = f"{heading} ({printed_unit})" if printed_unit and printed_unit not in heading else heading
-    if decided is None and metric_key not in _UNIT_FREE_METRICS and metric_key not in kb_promote.RESOURCE_METRICS:
+    if decided is None and metric_key not in _UNIT_FREE_METRICS and metric_key not in kb_promote.RESOURCE_METRICS and "unit-unreported" in v["valid_units"]:
         value = str(rec.get("value") or "")
         par = kb_extract.trailing_parenthetical(head)
         evidence = "%" in value or "\u00c5" in value or (par and kb_extract.lookup(v["unit_labels"], par)[0])
-        if not evidence:
-            return None, ("unrecognised_unit:" + printed_unit[:40]) if printed_unit else "no_unit"
+        if not evidence and _DIMENSIONAL_METRIC_RE.search(metric_key) and not metric_key.endswith(("rank", "rate")):
+            return "unit-unreported", ("unrecognised_unit:" + printed_unit[:40]) if printed_unit else "no unit printed"
     try:
         return kb_promote._unit_for_cell(
             metric_key=metric_key,
