@@ -565,82 +565,93 @@ def slim_unpairable(out: dict, gold_tokens: dict) -> tuple[dict, dict]:
     return out, {"candidates": removed_c, "promoted": removed_p}
 
 
-def cmd_convert(args: argparse.Namespace) -> int:
-    from common import PAPERS_PATH, load_selected_papers
+def convert_stored(p: dict, d: Path, stored: Path, audit_fn, out_dir: Path, scratch: Path,
+                   slim_tokens: dict, slim_threshold: int, extra_invalid: list[str] | None = None) -> dict:
+    """Audit one stored session, run the value check and write papers/<sid>.json. Shared by every harness."""
     from model_extract import convert as mx_convert
 
-    slim_tokens = json.loads(args.slim_tokens.read_text()) if args.slim_tokens else {}
+    sid = p["source_id"]
     vocab_metrics = set(re.findall(r"^:([a-z0-9-]+)\s+a\s+skos:Concept", (KB.parent / "data/vocab/metric.ttl").read_text(), re.M))
-    papers = load_selected_papers(args.papers or PAPERS_PATH, split="dev")
-    summary = []
-    for p in papers:
-        sid = p["source_id"]
-        d = (args.sealed_root / sid).resolve()
-        extra = replay_key(args.arm[len("review-"):], d) if args.arm.startswith("review-") else ""
-        key = replay_key(args.arm, d, extra)
-        stored = args.store / "harness" / key
-        row: dict[str, Any] = {"source_id": sid, "key": key}
-        if not (stored / "meta.json").is_file():
-            row["status"] = "not run"
-            summary.append(row)
-            continue
-        meta = json.loads((stored / "meta.json").read_text())
-        base_arm = args.arm[len("review-"):] if args.arm.startswith("review-") else args.arm
-        audit = (audit_agy if ARMS[base_arm]["kind"] == "agy" else audit_transcript)(stored / "transcript.jsonl", d)
-        row.update(meta={k: meta.get(k) for k in ("returncode", "wall_seconds", "num_turns", "result_subtype", "is_error", "usage", "total_cost_usd_api_equivalent", "model", "api_key_source", "usd", "llm_steps")},
-                   audit={k: audit[k] for k in ("tool_calls", "invalid", "invalid_reasons")}, audit_findings=audit["findings"][:30])
-        cands = []
-        if (stored / "candidates.jsonl").is_file():
-            for line in (stored / "candidates.jsonl").read_text(errors="replace").splitlines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    cands.append(json.loads(line))
-                except json.JSONDecodeError:
-                    row.setdefault("invalid_lines", 0)
-                    row["invalid_lines"] += 1
-        if audit["invalid"]:
-            row["status"] = "invalid"
-            summary.append(row)
-            continue
-        if meta.get("returncode") not in (0,) or not cands:
-            row["status"] = "failed" if not cands else "completed_with_error"
-            if not cands:
-                summary.append(row)
+    row: dict[str, Any] = {"source_id": sid, "key": stored.name}
+    if not (stored / "meta.json").is_file():
+        row["status"] = "not run"
+        return row
+    meta = json.loads((stored / "meta.json").read_text())
+    audit = audit_fn(stored / "transcript.jsonl", d)
+    if extra_invalid:
+        audit["invalid"] = True
+        audit["invalid_reasons"] = sorted(set(audit["invalid_reasons"]) | set(extra_invalid))
+    row.update(meta={k: meta.get(k) for k in ("returncode", "wall_seconds", "num_turns", "result_subtype", "is_error", "usage", "total_cost_usd_api_equivalent",
+                                             "model", "api_key_source", "usd", "llm_steps", "route", "hook_denials", "tool_calls", "error")},
+               audit={k: audit[k] for k in ("tool_calls", "invalid", "invalid_reasons")}, audit_findings=audit["findings"][:30])
+    cands = []
+    if (stored / "candidates.jsonl").is_file():
+        for line in (stored / "candidates.jsonl").read_text(errors="replace").splitlines():
+            line = line.strip()
+            if not line:
                 continue
-        else:
-            row["status"] = "ok"
-        texts = _check_texts_for(d, args.scratch)
-        drops: collections.Counter[str] = collections.Counter()
+            try:
+                cands.append(json.loads(line))
+            except json.JSONDecodeError:
+                row["invalid_lines"] = row.get("invalid_lines", 0) + 1
+    if audit["invalid"]:
+        row["status"] = "invalid"
+        return row
+    if meta.get("returncode") not in (0,) or not cands:
+        row["status"] = "failed" if not cands else "completed_with_error"
+        if not cands:
+            return row
+    else:
+        row["status"] = "ok"
+    texts = _check_texts_for(d, scratch)
+    drops: collections.Counter[str] = collections.Counter()
+    kept = []
+    for c in cands:
+        if not isinstance(c, dict):
+            drops["not_an_object"] += 1
+            continue
+        reason = check_candidate(c, texts)
+        if reason:
+            drops[reason] += 1
+            continue
+        if c.get("metric_key") and c["metric_key"] not in vocab_metrics:
+            c = {**c, "metric_key": None}
+        kept.append(to_record(c, sid, d))
+    out = mx_convert.build_outputs(sid, kept)
+    excl = collections.Counter(e["reason"].split(":")[0] for t in out["promote_json"]["tables"] for e in t["excluded_cells"])
+    stats = {"returned": len(cands), "kept": len(kept), "drops": dict(drops), "candidates": len(out["candidates"]),
+             "promoted": sum(len(t["kept_cells"]) for t in out["promote_json"]["tables"]), "excluded": dict(excl)}
+    if slim_tokens.get(sid) and len(out["candidates"]) > slim_threshold:
+        out, unpairable = slim_unpairable(out, slim_tokens[sid])
+        stats["unpairable_not_scored"] = unpairable
         kept = []
-        for c in cands:
-            if not isinstance(c, dict):
-                drops["not_an_object"] += 1
-                continue
-            reason = check_candidate(c, texts)
-            if reason:
-                drops[reason] += 1
-                continue
-            if c.get("metric_key") and c["metric_key"] not in vocab_metrics:
-                c = {**c, "metric_key": None}
-            kept.append(to_record(c, sid, d))
-        out = mx_convert.build_outputs(sid, kept)
-        excl = collections.Counter(e["reason"].split(":")[0] for t in out["promote_json"]["tables"] for e in t["excluded_cells"])
-        stats = {"returned": len(cands), "kept": len(kept), "drops": dict(drops), "candidates": len(out["candidates"]),
-                 "promoted": sum(len(t["kept_cells"]) for t in out["promote_json"]["tables"]), "excluded": dict(excl)}
-        if slim_tokens.get(sid) and len(out["candidates"]) > args.slim_threshold:
-            out, unpairable = slim_unpairable(out, slim_tokens[sid])
-            stats["unpairable_not_scored"] = unpairable
-            kept = []
-        row.update(stats)
-        doc = {"paper": p, "stats": {**stats, "meta": row["meta"]}, "results": kept, **out}
-        (args.out / "papers").mkdir(parents=True, exist_ok=True)
-        (args.out / "papers" / f"{sid}.json").write_text(json.dumps(doc, ensure_ascii=False))
-        summary.append(row)
-    (args.out / "extract-summary.json").write_text(json.dumps({"arm": args.arm, "papers": summary}, indent=1, default=str))
+    row.update(stats)
+    doc = {"paper": p, "stats": {**stats, "meta": row["meta"]}, "results": kept, **out}
+    (out_dir / "papers").mkdir(parents=True, exist_ok=True)
+    (out_dir / "papers" / f"{sid}.json").write_text(json.dumps(doc, ensure_ascii=False))
+    return row
+
+
+def write_summary(out_dir: Path, arm: str, summary: list[dict]) -> None:
+    (out_dir / "extract-summary.json").write_text(json.dumps({"arm": arm, "papers": summary}, indent=1, default=str))
     for r in summary:
         print(r["source_id"][:45], r.get("status"), r.get("returned"), r.get("kept"), r.get("promoted"), r.get("drops"), r.get("audit", {}).get("invalid_reasons"))
+
+
+def cmd_convert(args: argparse.Namespace) -> int:
+    from common import PAPERS_PATH, load_selected_papers
+
+    slim_tokens = json.loads(args.slim_tokens.read_text()) if args.slim_tokens else {}
+    papers = load_selected_papers(args.papers or PAPERS_PATH, split="dev")
+    summary = []
+    base_arm = args.arm[len("review-"):] if args.arm.startswith("review-") else args.arm
+    audit_fn = audit_agy if ARMS[base_arm]["kind"] == "agy" else audit_transcript
+    for p in papers:
+        d = (args.sealed_root / p["source_id"]).resolve()
+        extra = replay_key(base_arm, d) if args.arm.startswith("review-") else ""
+        stored = args.store / "harness" / replay_key(args.arm, d, extra)
+        summary.append(convert_stored(p, d, stored, audit_fn, args.out, args.scratch, slim_tokens, args.slim_threshold))
+    write_summary(args.out, args.arm, summary)
     return 0
 
 
