@@ -1,0 +1,347 @@
+{
+  "schema_version": "1.0",
+  "method": "licence_candidate_acceptance",
+  "reviewer": "Rule applied by script; the pull request is the review",
+  "reviewed_at": "2026-12-07T17:30:00Z",
+  "scope": "attributes.licence on the source records of the intake benchmark papers (kb/benchmark/papers.jsonl, 121 papers with PR 576) and their companion sources, where the record states no licence and data/archive/licence-candidates.jsonl holds a resolved candidate of family cc-by or cc0 with agreement none-recorded. Each record receives the candidate observed for that record. Licences only; no evaluation or result.",
+  "rule": "status resolved, family cc-by or cc0, agreement none-recorded, record has no attributes.licence; value is the candidate's observed_licence, which has a row in data/archive/licence-map.tsv",
+  "limitations": [
+    "uc-clinical-20260930-source-civic-supp also has a resolved candidate, but that candidate is the article's Crossref licence; it is not written onto the supplement record.",
+    "28 benchmark source records with no licence have only unmapped candidates (strings the licence map has no row for); they are unchanged."
+  ],
+  "errors": [],
+  "inputs": {
+    "data/archive/licence-candidates.jsonl": "3ad802b773294fabc84bef7b1ef569b5fd21ff7851b0b2130f9b413025e89e60"
+  },
+  "changes": [
+    {
+      "id": "2ome-lm-2025",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1093/bioinformatics/btaf417",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:14:06Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC12342186&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:29Z"
+        }
+      ]
+    },
+    {
+      "id": "esm2-amp-2025",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1093/bib/bbaf434",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:15:37Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC12392411&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:43Z"
+        }
+      ]
+    },
+    {
+      "id": "evidence-expansion-p2-lipp-2026-6ff34f2f709a",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1021/acs.jcim.6c01457",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:15:41Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC13292216&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:45Z"
+        }
+      ]
+    },
+    {
+      "id": "expansion-p3-prokbert",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.3389/fmicb.2023.1331233",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:15:55Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC10810988&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:50Z"
+        }
+      ]
+    },
+    {
+      "id": "lipp-2026",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1021/acs.jcim.6c01457",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:15:41Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC13292216&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:45Z"
+        }
+      ]
+    },
+    {
+      "id": "part2-esm2-amp-2025",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1093/bib/bbaf434",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:15:37Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC12392411&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:43Z"
+        }
+      ]
+    },
+    {
+      "id": "part2-prokbert-2024",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.3389/fmicb.2023.1331233",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:15:55Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC10810988&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:50Z"
+        }
+      ]
+    },
+    {
+      "id": "part2-transbind-2026",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1093/nargab/lqag047",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:16:30Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC13145115&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:22:04Z"
+        }
+      ]
+    },
+    {
+      "id": "part2-viral-immune-mimicry-2025",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.3390/v17091199",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:16:31Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC12474240&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:22:04Z"
+        }
+      ]
+    },
+    {
+      "id": "prokbert-2024",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.3389/fmicb.2023.1331233",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:15:55Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC10810988&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:21:50Z"
+        }
+      ]
+    },
+    {
+      "id": "transbind-2026",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1093/nargab/lqag047",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:16:30Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC13145115&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:22:04Z"
+        }
+      ]
+    },
+    {
+      "id": "uc-clinical-20260930-source-civic",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1093/bioadv/vbag209",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:17:09Z"
+        }
+      ]
+    },
+    {
+      "id": "uc20260930-source-rhomax-2024",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.1021/acs.jcim.4c00467",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:17:14Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC11200256&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:22:19Z"
+        }
+      ]
+    },
+    {
+      "id": "viral-immune-mimicry-2025",
+      "fields": [
+        "/attributes/licence",
+        "/attributes/missing_metadata/licence"
+      ],
+      "licence": "https://creativecommons.org/licenses/by/4.0/",
+      "evidence": [
+        {
+          "route": "crossref",
+          "endpoint": "https://api.crossref.org/works/10.3390/v17091199",
+          "field": "message.license[content-version=vor].URL",
+          "value": "https://creativecommons.org/licenses/by/4.0/",
+          "observed_at": "2026-11-17T17:16:31Z"
+        },
+        {
+          "route": "europepmc",
+          "endpoint": "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID%3APMC12474240&resultType=core&format=json&pageSize=1",
+          "field": "resultList.result[].license",
+          "value": "cc by",
+          "observed_at": "2026-11-17T17:22:04Z"
+        }
+      ]
+    }
+  ]
+}
