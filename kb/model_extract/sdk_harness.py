@@ -40,6 +40,8 @@ ARMS = {
 PROMPT = "Use the extract-results skill to extract every reported result from the paper in this folder. Follow the skill exactly."
 REVIEW_PROMPT_FILE = Path(__file__).resolve().parent / "harness_review_instructions.md"
 MAX_TURNS = 400
+# Page images and large tool results arrive as single messages well over the default 1 MB.
+MAX_BUFFER_BYTES = 64 * 1024 * 1024
 SESSION_TIMEOUT_S = 3 * 3600
 
 
@@ -122,6 +124,7 @@ async def run_session(d: Path, model: str, prompt: str, scratch_root: Path) -> t
         mcp_servers={"pipeline": build_tools(d, state)},
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool_use])]},
         permission_mode="bypassPermissions", settings=sandbox_settings(d, scratch_root), max_turns=MAX_TURNS,
+        max_buffer_size=MAX_BUFFER_BYTES,
     )
     transcript: list[dict] = []
     meta: dict[str, Any] = {"route": "claude-agent-sdk (python), in-process tools and hooks"}
