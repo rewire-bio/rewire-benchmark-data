@@ -117,3 +117,26 @@ class PipelineToolsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AdkShellSandboxTest(unittest.TestCase):
+    """run_command in the ADK harness runs under sandbox-exec: no network, no reads outside the folder."""
+
+    def test_network_and_outside_reads_fail(self) -> None:
+        import shutil
+
+        if not shutil.which("sandbox-exec"):
+            self.skipTest("sandbox-exec is macOS only")
+        from model_extract.adk_harness import PaperTools
+
+        with tempfile.TemporaryDirectory() as root:
+            root_p = Path(root).resolve()
+            d = root_p / "sealed" / "p"
+            (d / "paper").mkdir(parents=True)
+            (d / "paper" / "a.txt").write_text("inside")
+            (root_p / "outside.txt").write_text("outside")
+            t = PaperTools(d, root_p)
+            self.assertEqual(t.run_command("cat paper/a.txt")["stdout"].strip(), "inside")
+            self.assertNotEqual(t.run_command(f"cat {root_p}/outside.txt")["exit_code"], 0)
+            net = t.run_command("python3 -c \"import socket; socket.create_connection(('1.1.1.1', 80), timeout=3)\"")
+            self.assertNotEqual(net["exit_code"], 0)
