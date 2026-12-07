@@ -2,7 +2,7 @@
  "tag": "harness-freeze-20261207",
  "protocol": "kb/gold/protocol/PROTOCOL.md",
  "n": 8,
- "protocol_ngrams": 6963,
+ "protocol_ngrams": 7817,
  "files": [
   {
    "path": "kb/model_extract/skills/extract-results/SKILL.md",

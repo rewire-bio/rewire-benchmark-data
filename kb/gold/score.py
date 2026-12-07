@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Score an extraction arm against the gold standard. Rules: kb/gold/SCORER.md (version 2).
+"""Score an extraction arm against the gold standard. Rules: kb/gold/SCORER.md (version 3).
 
 Library use: `score_paper(gold, preds, tau)` returns per-paper counts; `aggregate(papers)` turns
 them into the reported measures. Command line:
@@ -28,7 +28,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from equivalence import canonical  # noqa: E402
 
-SPEC_VERSION = 2
+SPEC_VERSION = 3
 PRIMARY = {"result", "rank", "change-or-difference", "derived-aggregate"}
 MARKERS = "*†‡§¶#"
 ITEM_ORDER = {"spreadsheet": 0, "markup_table": 1, "pdf_table": 2, "figure": 3, "text": 4}

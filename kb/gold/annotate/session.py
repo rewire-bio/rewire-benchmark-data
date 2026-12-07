@@ -64,7 +64,7 @@ PROMPT = """You are annotator {annotator}. Annotate the paper in paper/ by follo
 - Read PROTOCOL.md first, in full. It is the only rule book.
 - grid/README.md explains the parser pre-pass in grid/: the inventory floor (prepass.json) and the raw grid of every machine-readable table (grid.jsonl). For those tables you add only the semantic layer and the category.
 - pages/ holds an image of every PDF page. Use render_page for a sharper image (up to 300 dpi) or a crop.
-- Write your output to annotations.jsonl in this folder, with paper_id "{paper_id}", annotator_id "{annotator}" and protocol_version "1.1". You may write it with scripts in work/.
+- Write your output to annotations.jsonl in this folder, with paper_id "{paper_id}", annotator_id "{annotator}" and protocol_version "1.2". You may write it with scripts in work/.
 - Do the inventory first, then every cell.
 - Run check_annotations after each stage and fix every problem it reports. When the cells are done, call propose_groups and check each proposal as protocol Section 7 says.
 - Shell commands run with run_command; the working directory is this folder; python3 and pdftotext are installed. Nothing outside this folder is available.

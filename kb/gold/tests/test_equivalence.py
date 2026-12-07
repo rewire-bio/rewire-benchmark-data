@@ -82,3 +82,11 @@ def test_equal(a, b):
 
 def test_plus_minus_ascii_is_not_plus_minus():
     assert canonical("0.9+/-0.1").error is None
+
+
+def test_non_numeric_values():
+    assert canonical("not  detected").point == canonical("not detected").point
+    assert canonical("Yes^{a}", "a").point == "Yes"
+    assert canonical("Yes").point != canonical("yes").point
+    assert canonical("✓").point != canonical("✔").point
+    assert canonical("−").point == "-"
