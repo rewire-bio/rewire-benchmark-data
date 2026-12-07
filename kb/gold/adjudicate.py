@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Blind two-family ruling on disputed gold cells (gold brief, "Adjudication", step 3).
 
-Every dispute goes to Claude Opus and to Gemini Pro (both annotators are Claude: Opus and Sonnet). Each sees the cell's context and two readings
+The annotators are Claude Opus and Gemini 4 Carbon (agy). Every dispute goes to Claude Sonnet and to Gemini 4 Hydrogen (agy). Each sees the cell's context and two readings
 labelled A and B in an order drawn from the dispute's hash, with formatting normalised and the
 annotators' identities removed. A ruling stands only when both adjudicators choose the same
 reading; otherwise the cell is unresolved. Calls are batched per table and stored by hash for replay.
@@ -28,7 +28,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "annotate"))
 import validate  # noqa: E402
 
-MODELS = {"claude": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "gemini": "gemini-3.1-pro-preview"}
+MODELS = {"claude": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "gemini": "gemini-3.1-pro-preview", "hydrogen": "gemini-4-hydrogen-high"}
 BATCH = 25
 # The owner capped all Gemini spend at USD 100; above USD 98 on the ledger the extraction arms need the rest, so gold
 # adjudication falls back to Opus and Sonnet (same-family, flagged).
@@ -42,7 +42,7 @@ The protocol:
 
 
 def dispute_id(d: dict) -> str:
-    c = d.get("opus") or d.get("sonnet")
+    c = d.get("opus") or d.get("carbon")
     return hashlib.sha256(json.dumps([c.get("locator"), c.get("sub_index"), sorted(d["fields"])], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -94,7 +94,7 @@ def page_image(sealed: Path, file: str, page: int) -> bytes | None:
 def build_batches(disputes: list[dict], pre, sealed: Path) -> list[dict]:
     groups = defaultdict(list)
     for d in disputes:
-        c = d.get("opus") or d.get("sonnet")
+        c = d.get("opus") or d.get("carbon")
         loc = c["locator"]
         key = (loc.get("file"), loc.get("page") if loc["kind"] in ("pdf_table", "figure") else None,
                loc.get("sheet") or loc.get("table_id") or loc["kind"])
@@ -106,10 +106,10 @@ def build_batches(disputes: list[dict], pre, sealed: Path) -> list[dict]:
             for d in ds[i:i + BATCH]:
                 did = dispute_id(d)
                 flip = int(did, 16) % 2 == 1
-                ro, rg = reading(d.get("opus"), d["fields"], pre), reading(d.get("sonnet"), d["fields"], pre)
+                ro, rg = reading(d.get("opus"), d["fields"], pre), reading(d.get("carbon"), d["fields"], pre)
                 a, b = (rg, ro) if flip else (ro, rg)
-                items.append({"id": did, "disputed": d["fields"], "context": context(d.get("opus") or d.get("sonnet"), pre, sealed),
-                              "A": a, "B": b, "_a_is": "sonnet" if flip else "opus"})
+                items.append({"id": did, "disputed": d["fields"], "context": context(d.get("opus") or d.get("carbon"), pre, sealed),
+                              "A": a, "B": b, "_a_is": "carbon" if flip else "opus"})
             batches.append({"key": list(map(str, key)), "page": key[1], "file": key[0], "items": items})
     return batches
 
@@ -156,7 +156,7 @@ def ask_gemini(text: str, image: bytes | None) -> tuple[str, dict]:
     from google.genai import types
     from annotate.session import gemini_cost, read_gemini_key
 
-    client = genai.Client(api_key=read_gemini_key())
+    client = genai.Client(api_key=read_gemini_key(), http_options=types.HttpOptions(api_version="v1beta"))
     parts = ([types.Part.from_bytes(data=image, mime_type="image/png")] if image else []) + [types.Part(text=text)]
     r = client.models.generate_content(model=MODELS["gemini"], contents=[types.Content(role="user", parts=parts)],
                                        config=types.GenerateContentConfig(response_mime_type="application/json", max_output_tokens=32768))
@@ -164,6 +164,24 @@ def ask_gemini(text: str, image: bytes | None) -> tuple[str, dict]:
     u = {"input": um.prompt_token_count or 0, "output": um.candidates_token_count or 0, "thoughts": um.thoughts_token_count or 0,
          "cached": um.cached_content_token_count or 0}
     return r.text or "", {"usage": u, "usd": round(gemini_cost(MODELS["gemini"], [u]), 5)}
+
+
+def ask_agy(text: str, image: bytes | None, workdir: Path, model: str) -> tuple[str, dict]:
+    """Gemini through the Antigravity subscription, under the same sandbox as the agy annotator."""
+    import shutil
+    from annotate import agy_wrap
+
+    shutil.rmtree(workdir, ignore_errors=True)
+    (workdir / "work").mkdir(parents=True)
+    (workdir / "task.md").write_text(text)
+    note = "Read task.md in this folder and do what it says."
+    if image:
+        (workdir / "page.png").write_bytes(image)
+        note += " The page image page.png in this folder shows the page the cells are on."
+    note += " Do not search the web or fetch any URL. Reply with the JSON only, as your final message."
+    meta = agy_wrap.run(workdir, note, model, timeout_s=1800)
+    meta["audit"] = agy_wrap.audit(meta.get("conversation_id") or "", workdir)
+    return meta.get("response") or "", meta
 
 
 def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: Path, cap: float) -> None:
@@ -188,7 +206,12 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
                 if gold_spent >= cap or total >= TOTAL_CAP:
                     raise SystemExit(f"Gemini stop: gold spend {gold_spent:.2f} (cap {cap}), ledger {total:.2f} (cap {TOTAL_CAP})")
             t0 = time.time()
-            reply, meta = ask_gemini(text, image) if family == "gemini" else asyncio.run(ask_claude(text, image, store / "empty", MODELS[family]))
+            if family == "gemini":
+                reply, meta = ask_gemini(text, image)
+            elif family == "hydrogen":
+                reply, meta = ask_agy(text, image, store / "agy-work" / key[:16], MODELS[family])
+            else:
+                reply, meta = asyncio.run(ask_claude(text, image, store / "empty", MODELS[family]))
             rec = {"family": family, "model": MODELS[family], "reply": reply, "meta": meta, "seconds": round(time.time() - t0, 1)}
             store.mkdir(parents=True, exist_ok=True)
             hit.write_text(json.dumps(rec, ensure_ascii=False))
@@ -202,31 +225,32 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
 
 def rule(merge_dir: Path) -> dict:
     batches = json.loads((merge_dir / "batches.json").read_text())
-    ac = json.loads((merge_dir / "answers-claude.json").read_text())
-    gp, sp = merge_dir / "answers-gemini.json", merge_dir / "answers-sonnet.json"
-    ag = json.loads(gp.read_text()) if gp.is_file() else {}
-    asn = json.loads(sp.read_text()) if sp.is_file() else {}
+    def load(name):
+        p = merge_dir / f"answers-{name}.json"
+        return json.loads(p.read_text()) if p.is_file() else {}
+    # The pair of record is Hydrogen (agy) and Sonnet. Earlier pilot answers (Opus, Gemini API) are kept for reference.
+    ac, ag, asn = load("sonnet"), load("hydrogen"), {}
     log, stats = [], defaultdict(int)
     for b in batches:
         for it in b["items"]:
             c, g = (ac.get(it["id"]) or {}).get("choice"), (ag.get(it["id"]) or {}).get("choice")
-            pair = "opus+gemini"
+            pair = "sonnet+hydrogen"
             if g is None and it["id"] in asn:
                 g, pair = asn[it["id"]].get("choice"), "opus+sonnet (same family)"
-            to_ann = {"A": it["_a_is"], "B": "sonnet" if it["_a_is"] == "opus" else "opus"}
+            to_ann = {"A": it["_a_is"], "B": "carbon" if it["_a_is"] == "opus" else "opus"}
             ruling = to_ann.get(c) if c == g and c in ("A", "B") else None
-            log.append({"id": it["id"], "fields": it["disputed"], "claude_choice": to_ann.get(c, c), "gemini_choice": to_ann.get(g, g),
+            log.append({"id": it["id"], "fields": it["disputed"], "sonnet_choice": to_ann.get(c, c), "hydrogen_choice": to_ann.get(g, g),
                         "ruling": ruling or "unresolved", "method": "model", "adjudicators": pair})
             stats[f"pair {pair}"] += 1
             stats["rulings" if ruling else "unresolved"] += 1
             if c in ("A", "B"):
-                stats["claude_n"] += 1
-                stats["claude_with_opus"] += to_ann[c] == "opus"
-                stats["claude_with_sonnet"] += to_ann[c] == "sonnet"
+                stats["sonnet_n"] += 1
+                stats["sonnet_with_opus (own family)"] += to_ann[c] == "opus"
+                stats["sonnet_with_carbon"] += to_ann[c] == "carbon"
             if g in ("A", "B"):
-                stats["gemini_n"] += 1
-                stats["gemini_with_opus"] += to_ann[g] == "opus"
-                stats["gemini_with_sonnet"] += to_ann[g] == "sonnet"
+                stats["hydrogen_n"] += 1
+                stats["hydrogen_with_opus"] += to_ann[g] == "opus"
+                stats["hydrogen_with_carbon (own family)"] += to_ann[g] == "carbon"
     (merge_dir / "rulings.jsonl").write_text("".join(json.dumps(x) + "\n" for x in log))
     return dict(stats)
 
@@ -237,7 +261,7 @@ def main() -> int:
     ap.add_argument("--merge", type=Path, required=True)
     ap.add_argument("--sealed", type=Path)
     ap.add_argument("--store", type=Path)
-    ap.add_argument("--family", choices=sorted(MODELS), help="claude and gemini; sonnet replaces gemini once the ledger reaches USD 98")
+    ap.add_argument("--family", choices=sorted(MODELS), help="the pair of record is sonnet and hydrogen (agy subscription)")
     ap.add_argument("--ledger", type=Path)
     ap.add_argument("--cap", type=float, default=0.0)
     args = ap.parse_args()
