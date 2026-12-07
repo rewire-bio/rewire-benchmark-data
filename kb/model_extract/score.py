@@ -149,11 +149,13 @@ def main() -> int:
                 "drop_reasons": r["drop_reasons_exact"],
             }
             for sid, r in sorted(per_paper.items())
+            if not r.get("cache_missing")
         ],
+        "cache_missing": sorted(sid for sid, r in per_paper.items() if r.get("cache_missing")),
     }
     (args.out / "score.json").write_text(json.dumps(summary, indent=2))
     (args.out / "stage3.json").write_text(json.dumps({"stage2": s2, "stage3": s3}, indent=1, default=str))
-    pool = [row for r in per_paper.values() for row in r["promoted_pool_rows"]]
+    pool = [row for r in per_paper.values() for row in r.get("promoted_pool_rows", [])]
     import gzip
 
     with gzip.open(args.out / "promoted_pool.jsonl.gz", "wt") as fh:
@@ -161,7 +163,7 @@ def main() -> int:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     with open(args.out / "disagreements.jsonl", "w") as fh:
         for r in per_paper.values():
-            for row in r["disagreements_rows"]:
+            for row in r.get("disagreements_rows", []):
                 fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
     print(json.dumps({k: v for k, v in summary.items() if k != "per_paper"}, indent=2))
     return 0
