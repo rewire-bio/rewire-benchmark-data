@@ -157,7 +157,8 @@ class TestSelectionAndCommon(unittest.TestCase):
 
     def test_publish_builder_emits_only_allowlisted_clean_totals(self) -> None:
         scorecard, papers = self._fixture_full_scorecard()
-        pub = bench_publish.published_scorecard(scorecard, papers)
+        base_hb = bench_check.committed_set(scorecard, papers)["held_back"]
+        pub = bench_publish.published_scorecard(scorecard, papers, base_hb)
         self.assertEqual(bench_check.published_problems(pub, papers), [])
         self.assertEqual(bench_publish.contains_any(pub, {"t1", "t2", "t3"}), [])
         self.assertNotIn("t1", json.dumps(pub))
@@ -168,7 +169,7 @@ class TestSelectionAndCommon(unittest.TestCase):
         self.assertEqual(hb["agreement"]["unit"], 0.75)
         self.assertEqual(hb["repeatability"], {"papers_checked": 2, "hashes_equal": 2})
         self.assertEqual(bench_publish.allowlist_problems(hb, bench_publish.HELD_BACK_ALLOWLIST, "held_back"), [])
-        md = bench_publish.published_markdown(pub, bench_publish.seen_held_back_count(scorecard, papers))
+        md = bench_publish.published_markdown(pub, bench_publish.seen_held_back_count(papers))
         for sid in ("t1", "t2", "t3"):
             self.assertNotIn(sid, md)
         committed = bench_check.committed_set(scorecard, papers)
@@ -186,6 +187,33 @@ class TestSelectionAndCommon(unittest.TestCase):
                 bench_stages._evaluate_single_kf_item(task, None)  # type: ignore[arg-type]
         self.assertNotIn("held-back-sid", str(ctx.exception))
 
+    def test_nothing_published_when_a_clean_paper_is_missing(self) -> None:
+        scorecard, papers = self._fixture_full_scorecard()
+        scorecard["failed_stages"] = []
+        base = bench_check.committed_set(scorecard, papers)
+        short = copy.deepcopy(scorecard)
+        m = short["metrics"]
+        m["stage2"]["per_paper"] = [r for r in m["stage2"]["per_paper"] if r["source_id"] != "t2"]
+        m["stage3"]["per_paper"] = [r for r in m["stage3"]["per_paper"] if r["source_id"] != "t2"]
+        m["stage6"]["paper_hashes"].pop("t2")
+        pub = bench_publish.published_scorecard(short, papers, base["held_back"])
+        self.assertIsNone(pub["held_back"])
+        self.assertEqual(pub["held_back_withheld"], bench_publish.WITHHELD_MESSAGE)
+        md = bench_publish.published_markdown(pub, 1)
+        self.assertNotIn("gold", md)
+        self.assertNotIn("found", md)
+        res = bench_check.compare_held_back(short, base, papers)
+        self.assertIsNone(res["current"])
+        self.assertEqual(len(res["failures"]), 1)
+        self.assertIn("(1 clean held-back paper(s) missing from the run)", res["failures"][0])
+        for n in ("20", "8", "10"):
+            self.assertNotIn(f" {n} ", res["failures"][0])
+        # A papers.jsonl change of membership withholds totals too.
+        flagged = [dict(p, seen_in_development=True) if p["source_id"] == "t2" else p for p in papers]
+        self.assertIsNone(bench_publish.published_scorecard(scorecard, flagged, base["held_back"])["held_back"])
+        # Publishing with no committed clean set to match shows no totals.
+        self.assertIsNone(bench_publish.published_scorecard(scorecard, papers, {"membership_sha256": None})["held_back"])
+
     def test_allowlist_audit_flags_extra_held_back_keys(self) -> None:
         test_ids = {"t1"}
         bad = {"sets": {"all": {"set": "all", "held_back": {"papers": 5, "by_stratum": {}}, "metrics": {}}}}
@@ -199,6 +227,7 @@ class TestSelectionAndCommon(unittest.TestCase):
 
     def test_held_back_gate_on_committed_totals(self) -> None:
         scorecard, papers = self._fixture_full_scorecard()
+        scorecard["failed_stages"] = []
         base = bench_check.committed_set(scorecard, papers)
         self.assertEqual(bench_check.compare_held_back(scorecard, base, papers)["failures"], [])
         worse = copy.deepcopy(scorecard)
@@ -208,6 +237,9 @@ class TestSelectionAndCommon(unittest.TestCase):
         flaky = copy.deepcopy(scorecard)
         flaky["metrics"]["stage6"]["mismatches"] = [{"source_id": "t1"}]
         self.assertTrue(any("repeatability" in f for f in bench_check.compare_held_back(flaky, base, papers)["failures"]))
+        failed = copy.deepcopy(scorecard)
+        failed["failed_stages"] = ["stage5"]
+        self.assertIn("failed stages: stage5", bench_check.compare_held_back(failed, base, papers)["failures"])
 
     def test_cohort_scorecard_only_matches_its_own_baseline(self) -> None:
         full = {"run_mode": {"cohort": "all"}}
@@ -2300,8 +2332,10 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertNotIn("metrics", entry)
         self.assertEqual(set(entry) - bench_publish.HELD_BACK_SET_KEYS, set())
         self.assertNotIn("test-p-secret", json.dumps(entry))
-        self.assertEqual(entry["held_back"]["papers"], 1)
-        self.assertEqual(entry["held_back"]["gold_results"], 20)
+        # This fixture lacks Stage 3 rows for its held-back paper, so the clean set is incomplete
+        # and no totals are committed.
+        self.assertIsNone(entry["held_back"])
+        self.assertEqual(entry["held_back_withheld"], bench_publish.WITHHELD_MESSAGE)
         # Caller artifact retains full per-paper test detail.
         self.assertEqual(len(full_all["metrics"]["stage2"]["per_paper"]), 2)
         self.assertEqual(len(full_all["metrics"]["stage5"]["known_findings_details"]["evidence_concern_numeric"]), 2)

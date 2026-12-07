@@ -38,14 +38,13 @@ on:
   workflow_dispatch:
     inputs:
       set:
-        description: "Benchmark split to run (dev, test, or all)"
+        description: "Benchmark split to run (dev, or all; held-back papers are only checked within all)"
         required: false
         default: "all"
         type: choice
         options:
           - all
           - dev
-          - test
       stages:
         description: "Stages to run (comma-separated 1..7 or all)"
         required: false
@@ -228,11 +227,12 @@ jobs:
         if: always()
         run: python3 kb/benchmark/check.py --audit-held-back
 
-      # Full runs on main are also gated, metric by metric as main's baseline used to be, against
-      # the previous full run's scorecard. It holds held-back detail, so it is never committed or
-      # published: it lives in the Actions cache, encrypted with INTAKE_BENCH_REFERENCE_KEY, which
-      # pull requests from forks do not receive. A missing or unreadable reference fails the run;
-      # a manual dispatch with reseed_reference stores the current run as the new reference.
+      # Full runs on main are also gated on every tracked metric against a reference scorecard. It
+      # holds held-back detail, so it is never committed or published: it lives in the Actions cache,
+      # encrypted with INTAKE_BENCH_REFERENCE_KEY, which pull requests from forks do not receive. A
+      # missing or unreadable reference fails the run. The reference changes only on a manual
+      # dispatch with reseed_reference, which must first pass the committed clean held-back totals
+      # and the committed development baseline.
       - name: Decide whether the previous-run gate applies
         id: ref
         if: always()
@@ -278,7 +278,7 @@ jobs:
             echo "::error::No previous full-run reference in the Actions cache. Dispatch this workflow on main with reseed_reference to create one."
             exit 1
           fi
-          if ! openssl enc -d -aes-256-cbc -pbkdf2 -pass env:REF_KEY -in "$ref" -out "$RUNNER_TEMP/previous-scorecard.json" \
+          if ! openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:REF_KEY -in "$ref" -out "$RUNNER_TEMP/previous-scorecard.json" \
              || ! python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$RUNNER_TEMP/previous-scorecard.json"; then
             echo "::error::The previous full-run reference cannot be decrypted (key rotated?). Dispatch with reseed_reference to replace it."
             exit 1
@@ -289,12 +289,13 @@ jobs:
           BENCH_BASELINE: ${{ steps.cfg.outputs.bench_baseline }}
           GATE_PREVIOUS: ${{ steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed != 'true' }}
           RESEED: ${{ steps.ref.outputs.reseed }}
+          APPLIES: ${{ steps.ref.outputs.applies }}
         run: |
           prev_args=""
           if [ "$GATE_PREVIOUS" = "true" ]; then
             prev_args="--previous-scorecard $RUNNER_TEMP/previous-scorecard.json"
-          elif [ "$RESEED" = "true" ]; then
-            echo "::warning::reseed_reference is set: the previous-run gate is skipped and this run becomes the new reference."
+          elif [ "$RESEED" = "true" ] && [ "$APPLIES" = "true" ]; then
+            echo "::warning::reseed_reference is set: the reference gate is skipped and, if the committed gates pass, this run becomes the new reference."
           fi
           if grep -q '"placeholder": true' "$BENCH_BASELINE"; then
             echo "Baseline is currently a placeholder before initial CI measurement."
@@ -303,10 +304,18 @@ jobs:
             python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --baseline "$BENCH_BASELINE" $prev_args
           fi
 
-      - name: Encrypt this run's scorecard as the next reference
-        if: success() && steps.ref.outputs.applies == 'true'
+      - name: Check the development half of a reseed run against the development baseline
+        if: success() && steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed == 'true'
+        run: |
+          cp -R "$RUNNER_TEMP/intake-benchmark-out" "$RUNNER_TEMP/intake-benchmark-dev-out"
+          python3 kb/benchmark/run.py --set dev --resume --out "$RUNNER_TEMP/intake-benchmark-dev-out"
+          python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-dev-out/scorecard.json" --baseline kb/benchmark/baseline.json
+
+      - name: Encrypt this run's scorecard as the new reference
+        if: success() && steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed == 'true'
         env:
           REF_KEY: ${{ secrets.INTAKE_BENCH_REFERENCE_KEY }}
+          ACTOR: ${{ github.actor }}
         run: |
           if [ -z "${REF_KEY:-}" ]; then
             echo "::error::INTAKE_BENCH_REFERENCE_KEY is not set, so no reference can be stored."
@@ -314,12 +323,13 @@ jobs:
           fi
           rm -rf "$RUNNER_TEMP/intake-bench-reference"
           mkdir -p "$RUNNER_TEMP/intake-bench-reference"
-          openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:REF_KEY \
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:REF_KEY \
             -in "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" \
             -out "$RUNNER_TEMP/intake-bench-reference/scorecard.json.enc"
+          echo "Reference reseeded by ${ACTOR} at $(date -u +%Y-%m-%dT%H:%M:%SZ) from run ${GITHUB_RUN_ID}." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save the next reference
-        if: success() && steps.ref.outputs.applies == 'true'
+      - name: Save the new reference
+        if: success() && steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed == 'true'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/intake-bench-reference

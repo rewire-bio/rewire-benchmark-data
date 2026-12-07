@@ -18,6 +18,7 @@ AGREEMENT_FIELDS = ("reported_name", "metric", "direction", "unit")
 # Every key a committed or published held-back block may carry.
 HELD_BACK_ALLOWLIST: dict[str, Any] = {
     "papers": None,
+    "membership_sha256": None,
     "gold_results": None,
     "found": None,
     "recall_headline": None,
@@ -29,7 +30,9 @@ HELD_BACK_ALLOWLIST: dict[str, Any] = {
 }
 
 # Top-level keys of a committed or published set that includes held-back papers.
-HELD_BACK_SET_KEYS = frozenset({"schema_version", "set", "stages", "paper_counts", "held_back", "input_hashes", "scorecard_sha256"})
+HELD_BACK_SET_KEYS = frozenset({
+    "schema_version", "set", "stages", "paper_counts", "held_back", "held_back_withheld", "input_hashes", "scorecard_sha256",
+})
 PUBLISHED_EXTRA_KEYS = frozenset({"run_mode", "metadata", "failed_stages", "stage_status", "cost"})
 
 
@@ -37,30 +40,45 @@ def load_papers(path: Path = PAPERS_PATH) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def clean_held_back_ids(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> list[str]:
-    """Held-back papers in this run that were not seen during development."""
-    in_run = {r["source_id"] for r in (scorecard.get("metrics") or {}).get("stage2", {}).get("per_paper") or []}
-    in_run |= set(((scorecard.get("metrics") or {}).get("stage6") or {}).get("paper_hashes") or {})
-    return sorted(
-        p["source_id"]
-        for p in papers
-        if p["split"] == "test" and not p.get("seen_in_development") and p["source_id"] in in_run
-    )
+def clean_held_back_ids(papers: list[dict[str, Any]]) -> list[str]:
+    """The clean held-back set: every held-back paper in papers.jsonl not seen during development."""
+    return sorted(p["source_id"] for p in papers if p["split"] == "test" and not p.get("seen_in_development"))
 
 
-def seen_held_back_count(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> int:
-    in_run = {r["source_id"] for r in (scorecard.get("metrics") or {}).get("stage2", {}).get("per_paper") or []}
-    return sum(1 for p in papers if p["split"] == "test" and p.get("seen_in_development") and p["source_id"] in in_run)
+def membership_sha256(ids: list[str]) -> str:
+    return sha256_canonical(sorted(ids))
+
+
+def seen_held_back_count(papers: list[dict[str, Any]]) -> int:
+    return sum(1 for p in papers if p["split"] == "test" and p.get("seen_in_development"))
+
+
+def missing_clean_papers(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> int:
+    """How many clean held-back papers lack a result in any stage this scorecard reports."""
+    m = scorecard.get("metrics") or {}
+    clean = set(clean_held_back_ids(papers))
+    present: list[set[str]] = []
+    if "stage2" in m:
+        present.append({r["source_id"] for r in (m["stage2"].get("per_paper") or [])})
+    if "stage3" in m:
+        present.append({r["source_id"] for r in (m["stage3"].get("per_paper") or [])})
+    if "stage6" in m:
+        present.append(set((m["stage6"].get("paper_hashes") or {})))
+    if not present:
+        return len(clean)
+    return len({sid for sid in clean if any(sid not in got for got in present)})
 
 
 def held_back_totals(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Allowlisted totals over the clean held-back papers of a full scorecard, or None if it has none."""
+    """Allowlisted totals over the whole clean held-back set, or None when the run does not cover
+    every clean held-back paper: totals over a different membership would, against the committed
+    totals, give the missing papers' own figures."""
     m = scorecard.get("metrics") or {}
-    clean = clean_held_back_ids(scorecard, papers)
-    if not clean:
+    clean = clean_held_back_ids(papers)
+    if not clean or missing_clean_papers(scorecard, papers):
         return None
     ids = set(clean)
-    out: dict[str, Any] = {"papers": len(clean)}
+    out: dict[str, Any] = {"papers": len(clean), "membership_sha256": membership_sha256(clean)}
     s2_rows = {r["source_id"]: r for r in (m.get("stage2") or {}).get("per_paper") or [] if r["source_id"] in ids}
     if s2_rows:
         gold = sum(int(r.get("gold_results") or 0) for r in s2_rows.values())
@@ -89,24 +107,50 @@ def held_back_totals(scorecard: dict[str, Any], papers: list[dict[str, Any]]) ->
     return out
 
 
-def held_back_set(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any]:
-    """The committed form of a set that includes held-back papers: allowlisted totals only."""
+WITHHELD_MESSAGE = "clean held-back set incomplete or different from the committed baseline; totals withheld"
+
+
+def publishable_totals(
+    scorecard: dict[str, Any], papers: list[dict[str, Any]], base_held_back: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Totals that may be shown for this run: only when it covers exactly the committed clean set."""
+    totals = held_back_totals(scorecard, papers)
+    if totals is None:
+        return None
+    if base_held_back is not None and (
+        totals.get("membership_sha256") != base_held_back.get("membership_sha256")
+        or totals.get("papers") != base_held_back.get("papers")
+    ):
+        return None
+    return totals
+
+
+def held_back_set(
+    scorecard: dict[str, Any], papers: list[dict[str, Any]], base_held_back: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The committed or published form of a set that includes held-back papers: allowlisted totals
+    only, and none at all unless the run covers exactly the clean set."""
+    totals = publishable_totals(scorecard, papers, base_held_back)
     out: dict[str, Any] = {
         "schema_version": scorecard["schema_version"],
         "set": scorecard["set"],
         "stages": scorecard["stages"],
         "paper_counts": scorecard["paper_counts"],
         "scorecard_sha256": scorecard["scorecard_sha256"],
-        "held_back": held_back_totals(scorecard, papers),
+        "held_back": totals,
     }
+    if totals is None:
+        out["held_back_withheld"] = WITHHELD_MESSAGE
     if scorecard.get("input_hashes"):
         out["input_hashes"] = scorecard["input_hashes"]
     return out
 
 
-def published_scorecard(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any]:
+def published_scorecard(
+    scorecard: dict[str, Any], papers: list[dict[str, Any]], base_held_back: dict[str, Any] | None
+) -> dict[str, Any]:
     """What a public CI artifact may carry for a run that includes held-back papers."""
-    out = held_back_set(scorecard, papers)
+    out = held_back_set(scorecard, papers, base_held_back)
     out["run_mode"] = scorecard.get("run_mode")
     meta = scorecard.get("metadata") or {}
     out["metadata"] = {k: meta[k] for k in ("benchmark_date", "python", "platform", "generated_at_utc") if k in meta}
@@ -130,6 +174,8 @@ def published_markdown(pub: dict[str, Any], seen_count: int | None = None) -> st
     ]
     if seen_count is not None:
         lines.append(f"- Held-back papers seen during development (left out of these totals): {seen_count}")
+    if pub.get("held_back_withheld"):
+        lines.append(f"- {pub['held_back_withheld']}")
     for key in ("papers", "gold_results", "found", "recall_headline", "found_and_promoted", "promoted_results"):
         if key in hb:
             lines.append(f"- Clean held-back {key}: {hb[key]}")

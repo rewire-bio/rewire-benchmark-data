@@ -20,6 +20,7 @@
         "found": 2449,
         "found_and_promoted": 429,
         "gold_results": 8897,
+        "membership_sha256": "f7a7fcef16c33c14fa0010dc1986c4cdc42d2d3ac282ff96d06ee131b972552c",
         "papers": 72,
         "promoted_results": 4115,
         "recall_headline": 0.2753,
