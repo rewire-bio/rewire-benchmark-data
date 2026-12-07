@@ -40,6 +40,8 @@ from model_extract.client import PRICES, cost_usd, read_api_key  # noqa: E402
 ARMS = {
     "adk-flash": {"model": "gemini-3.8-flash"},
     "adk-neon": {"model": "gemini-4-neon"},
+    "adk-flash-lite": {"model": "gemini-3.1-flash-lite"},
+    "adk-hydrogen": {"model": "gemini-4-hydrogen"},
 }
 HARNESS_NOTE = """
 ## Tools in this harness

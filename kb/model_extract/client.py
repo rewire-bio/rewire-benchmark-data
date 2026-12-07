@@ -24,6 +24,8 @@ from . import prompts
 PRICES = {
     "gemini-4-neon": {"input": 3.00, "output": 15.00, "cached": 0.15},
     "gemini-3.8-flash": {"input": 0.75, "output": 3.75, "cached": 0.075},
+    "gemini-3.1-flash-lite": {"input": 0.25, "output": 1.50, "cached": 0.025},
+    "gemini-4-hydrogen": {"input": 1.50, "output": 7.50, "cached": 0.075},
 }
 THINKING_LEVEL = "LOW"
 MAX_OUTPUT_TOKENS = 65536
