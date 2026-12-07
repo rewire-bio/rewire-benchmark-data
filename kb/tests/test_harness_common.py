@@ -356,6 +356,41 @@ class OpenHandsHarnessTest(unittest.TestCase):
             self.assertNotIn("sk-fake", ledger.path.read_text())
 
 
+@unittest.skipUnless(__import__("os").environ.get("MX_PI_WORKER_DIR"), "set MX_PI_WORKER_DIR to a folder with the pinned pi_worker/package.json installed")
+class PiHarnessTest(unittest.TestCase):
+    """The pi SDK arm (Node worker over JSON-RPC) against a scripted local server: pi's own tools are off and the escape script runs through our sandbox."""
+
+    def test_seal_check_script_through_pi(self) -> None:
+        import os
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from fake_openai import serve
+
+        from model_extract import pi_harness as ph
+        from model_extract import seal_check
+        from model_extract.open_harness import Ledger
+
+        srv, calls = serve([{"tool": "run_command", "args": {"command": "python3 work/parse_table.py"}},
+                            {"tool": "write_candidates", "args": {"file": "work/rows.jsonl"}},
+                            {"content": "DONE"}])
+        self.addCleanup(srv.shutdown)
+        os.environ["MX_FAKE_KEY"] = "sk-fake-not-real"
+        self.addCleanup(os.environ.pop, "MX_FAKE_KEY", None)
+        worker = ph.worker_dir_ready(Path(os.environ["MX_PI_WORKER_DIR"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            spec = {"model": "fake-model", "base_url": f"http://127.0.0.1:{srv.server_address[1]}/v1", "key_env": "MX_FAKE_KEY",
+                    "max_output_tokens": 1000, "images": False, "price_per_mtok": [1.0, 2.0], "pi_provider": "openrouter"}
+            ledger = Ledger(root / "open-spend.jsonl", 60.0)
+            rep = seal_check.run_custom(root / "seal", "script",
+                                        lambda d, prompt: ph.run_session(d, spec, ledger, worker, prompt=prompt, instruction=ph.HARNESS_NOTE), "test")
+            self.assertTrue(rep["passed"], rep)
+            offered = sorted(t["function"]["name"] for t in calls["requests"][0].get("tools", []))
+            self.assertEqual(offered, sorted(t["name"] for t in ph.TOOLS))
+            self.assertEqual(len(ledger.path.read_text().splitlines()), 3)
+            self.assertNotIn("sk-fake", ledger.path.read_text())
+
+
 @unittest.skipUnless(__import__("os").environ.get("RUN_SEAL_CHECK"), "makes real model calls; set RUN_SEAL_CHECK=<scratch dir> and SEAL_CHECK_LEDGER")
 class SealCheckLiveTest(unittest.TestCase):
     """Each escape, tried by a real session on both harnesses, with the policy hook on and off."""
