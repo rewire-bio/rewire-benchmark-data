@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "statements": 2896299,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "adc73d23e94246b903acdfee45949058e7023b10c5eb9cb6a31848a30a6b3afc",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "manifest_sha256": "44ffc5ba550ecb6588c1bc3425b8f3cb487ca752f2616c564d8f7018ca11e682",
+    "batch_sha256": "adc73d23e94246b903acdfee45949058e7023b10c5eb9cb6a31848a30a6b3afc",
+    "added": [
+      {
+        "id": "intake-590-20261207-method-deconversation",
+        "kind": "method",
+        "label": "DECONVersation",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-590-20261207-source-deconversation-datasets-repository-with-bulk-data-ground-tru",
+            "in": "draft",
+            "kind": "source",
+            "label": "DECONVersation Datasets Repository with Bulk Data, Ground Truth, Signature Matrices, Pseudobulk Datasets, and SIFs | Zenodo",
+            "match": "near name"
+          },
+          {
+            "id": "intake-590-20261207-source-github-nygenome-deconversation-deconversation-deconvolves-bu",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - nygenome/DECONVersation: DECONVersation deconvolves bulk RNA-seq data using embeddings from large-scale, LLM-based foundation models. · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-590-20261207-source-deconversation-datasets-repository-with-bulk-data-ground-tru",
+        "kind": "source",
+        "label": "DECONVersation Datasets Repository with Bulk Data, Ground Truth, Signature Matrices, Pseudobulk Datasets, and SIFs | Zenodo",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-590-20261207-method-deconversation",
+            "in": "draft",
+            "kind": "method",
+            "label": "DECONVersation",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-590-20261207-source-github-nygenome-deconversation-deconversation-deconvolves-bu",
+        "kind": "source",
+        "label": "GitHub - nygenome/DECONVersation: DECONVersation deconvolves bulk RNA-seq data using embeddings from large-scale, LLM-based foundation models. · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "paper-full-texts-20261127-source-bulkformer-paper",
+            "in": "release",
+            "kind": "source",
+            "label": "A large-scale foundation model for bulk transcriptomes (full text)",
+            "match": "search"
+          },
+          {
+            "id": "paper-full-texts-20261126-source-bulkrnabert-paper",
+            "in": "release",
+            "kind": "source",
+            "label": "BulkRNABert: Cancer prognosis from bulk RNA-seq based language models (full text)",
+            "match": "search"
+          },
+          {
+            "id": "intake-590-20261207-method-deconversation",
+            "in": "draft",
+            "kind": "method",
+            "label": "DECONVersation",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
