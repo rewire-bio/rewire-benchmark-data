@@ -7,17 +7,26 @@
   "limitations": [
     "Automated review by the same agent run that drafted the records; an independent review has not happened.",
     "Source bytes were hashed at fetch time but not stored in the archive object store.",
-    "No relationship links to other records were added."
+    "No relationship links to other records were added.",
+    "Revised once after the reviewer agent requested changes; revision.json lists each field dropped, reworded or kept with a cited passage, and each ruling on a possible duplicate."
   ],
   "errors": [],
   "files": {
-    "batch.jsonl": "5999ddb03b858fe866b8f1dc0d4dfc7fd6f49e06b86e7468e6d918359062089f",
-    "kg.json": "ebda5cd4a9250c03058c24f348390f79118cd7b27d3a18363ed813c6fdba5f88"
+    "batch.jsonl": "f2e2d1dd8a22729baa6db2e7b1cca1311fdc22d252093bea950432f80f1367fc",
+    "kg.json": "adfd7dfb293a32838e9a90ce8a09ec51938db4d166d7b57ccd4be3342625ab24",
+    "revision.json": "1b8aae91df2d167cb36df68884d6bf2cc845fda61e64c28f23a32bf7a3dae927"
   },
   "source_artifacts": {
     "intake-589-20261207-source-deciphering-the-biological-function-of-tandem-mass-spectra-u": "b2e3bd23aca92ffa78e1c94d0f5f756bc48c828de9bd9f023f79335803376135",
     "intake-589-20261207-source-spec2function-shen-lab-ntu": "f0b497429f639b06f21996932e6f6956d86a2e854400afb2ca8aab54837e1125",
     "intake-589-20261207-source-jaspershen-lab-repositories-github": "65d1490b3e4d2a386ef0232eee183d775349b5073357476bae05766dcf0d67c6"
   },
-  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47924602216"
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47924602216",
+  "revision": {
+    "revised_at": "2026-12-07T21:42:10Z",
+    "review_commit": "7926803a93a66703fcf3cf3d71e57c98bc1543ff",
+    "fields": [
+      "intake-589-20261207-method-spec2function access: drop"
+    ]
+  }
 }
