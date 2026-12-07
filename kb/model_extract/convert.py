@@ -3,7 +3,14 @@
 Every kept result becomes a candidate. A candidate is promoted to a result record when its
 printed metric resolves to a metric concept, it names a system, and a unit can be decided; the
 mapping uses the pipeline's own resolvers (`resolve_metric_heading`, the metric directions and
-`promote._unit_for_cell`) so "promoted" means what it means for the rule pipeline.
+`promote._unit_for_cell`) so "promoted" means what it means for the rule pipeline. Three cases
+are refused rather than promoted:
+- a metric with no unit printed anywhere, unless the metric is one that carries no unit, a
+  proportion or a count (otherwise `_unit_for_cell` would call it "unitless");
+- a difference or change between results (a "Change" row, a "Δ" column) whose metric did not
+  resolve to a difference concept, since its value is not the named metric's value;
+- a value from running text or a figure legend that repeats a value already promoted for the
+  same system and metric.
 
 Row identity: the row's own label cells are joined with " / " into `row_label` and kept as a
 list in `row_label_parts`; section or block headings the row sits under go into `row_section`
@@ -20,6 +27,11 @@ from typing import Any
 import extract as kb_extract
 import promote as kb_promote
 
+_DIFF_WORD_RE = re.compile(r"(?:^|[\s(_/-])(?:change|delta|diff(?:erence)?|gain|improvement|drop|gap)(?:$|[\s)_/:-])", re.I)
+_DIFF_KEY_RE = re.compile(r"(?:difference|delta|change|gain|improvement)$")
+_FIGURE_RE = re.compile(r"^\s*(?:extended\s+data\s+|supplementary\s+)?fig(?:ure)?\b", re.I)
+_UNIT_FREE_METRICS = (kb_promote.UNITLESS_ONLY_METRICS | kb_promote.UNITLESS_METRICS_NO_PERCENT
+                      | kb_promote.PROPORTION_METRICS | kb_promote.COUNT_METRICS)
 _LEAD_NUM_RE = re.compile(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?")
 
 
@@ -88,6 +100,14 @@ def resolve_metric(rec: dict[str, Any]) -> tuple[str | None, str]:
     return None, str(rec.get("metric") or "")
 
 
+def is_unresolved_difference(rec: dict[str, Any], metric_key: str | None) -> bool:
+    """A change or difference between results, labelled in the metric, the column or the row, whose metric is not a difference concept."""
+    if metric_key and _DIFF_KEY_RE.search(metric_key):
+        return False
+    texts = [rec.get("metric") or ""] + list(rec.get("col_header") or [])[-1:] + list(rec.get("row_label") or [])[-1:]
+    return any(_DIFF_WORD_RE.search(str(t)) or "\u0394" in str(t) or "\u2206" in str(t) for t in texts)
+
+
 def decide_unit(rec: dict[str, Any], metric_key: str, numeric: str, heading: str) -> tuple[str | None, str | None]:
     v = _vocab()
     printed_unit = str(rec.get("unit") or "").strip()
@@ -98,6 +118,12 @@ def decide_unit(rec: dict[str, Any], metric_key: str, numeric: str, heading: str
         else:
             decided, _ = kb_extract.lookup(v["unit_labels"], printed_unit)
     head = f"{heading} ({printed_unit})" if printed_unit and printed_unit not in heading else heading
+    if decided is None and metric_key not in _UNIT_FREE_METRICS and metric_key not in kb_promote.RESOURCE_METRICS:
+        value = str(rec.get("value") or "")
+        par = kb_extract.trailing_parenthetical(head)
+        evidence = "%" in value or "\u00c5" in value or (par and kb_extract.lookup(v["unit_labels"], par)[0])
+        if not evidence:
+            return None, ("unrecognised_unit:" + printed_unit[:40]) if printed_unit else "no_unit"
     try:
         return kb_promote._unit_for_cell(
             metric_key=metric_key,
@@ -136,6 +162,15 @@ def _locator(rec: dict[str, Any], source_id: str) -> str:
     return ", ".join(parts)
 
 
+def _is_text_or_figure(rec: dict[str, Any]) -> bool:
+    return rec.get("kind") == "text" or not rec.get("table_label") or bool(_FIGURE_RE.match(str(rec.get("table_label") or "")))
+
+
+def _value_key(rec: dict[str, Any], metric_key: str | None) -> tuple:
+    system = re.sub(r"\s+", "", str(rec.get("system") or "")).casefold()
+    return (system, metric_key, numeric_of(str(rec.get("value") or "")))
+
+
 def build_outputs(source_id: str, results: list[dict[str, Any]]) -> dict[str, Any]:
     v = _vocab()
     table_index: dict[str, int] = {}
@@ -143,6 +178,11 @@ def build_outputs(source_id: str, results: list[dict[str, Any]]) -> dict[str, An
     records: dict[str, dict[str, Any]] = {}
     tables: dict[int, dict[str, Any]] = {}
     seen_cids: set[str] = set()
+    table_values: set[tuple] = set()
+    for rec in results:
+        if not _is_text_or_figure(rec):
+            mk, _ = resolve_metric(rec)
+            table_values.add(_value_key(rec, mk))
     for rec in results:
         tidx = table_index.setdefault(rec["table_key"], len(table_index))
         tbl = tables.setdefault(tidx, {"table_index": tidx, "label": rec.get("table_label", ""), "kept_cells": [], "excluded_cells": []})
@@ -189,6 +229,9 @@ def build_outputs(source_id: str, results: list[dict[str, Any]]) -> dict[str, An
         if metric_key is None:
             tbl["excluded_cells"].append({"candidate_id": cid, "reason": "unresolved_metric"})
             continue
+        if is_unresolved_difference(rec, metric_key):
+            tbl["excluded_cells"].append({"candidate_id": cid, "reason": "difference_without_difference_metric"})
+            continue
         system = str(rec.get("system") or "").strip()
         if not system:
             tbl["excluded_cells"].append({"candidate_id": cid, "reason": "no_system"})
@@ -197,6 +240,12 @@ def build_outputs(source_id: str, results: list[dict[str, Any]]) -> dict[str, An
         if unit_key is None:
             tbl["excluded_cells"].append({"candidate_id": cid, "reason": unit_detail or "no_unit"})
             continue
+        if _is_text_or_figure(rec):
+            vk = _value_key(rec, metric_key)
+            if vk in table_values:
+                tbl["excluded_cells"].append({"candidate_id": cid, "reason": "duplicate_result"})
+                continue
+            table_values.add(vk)
         model_dir = str(rec.get("direction") or "")
         direction = v["metric_directions"].get(metric_key) or (model_dir if model_dir in ("higher", "lower") else "unknown")
 

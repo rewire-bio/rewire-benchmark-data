@@ -62,3 +62,49 @@ class GridAnswerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PromotionRefusalTest(unittest.TestCase):
+    def _rec(self, **kw) -> dict:
+        rec = {"system": "Method A", "metric": "AUROC", "metric_key": None, "unit": None, "unit_key": None, "direction": None,
+               "dataset": "Set 1", "split": None, "conditions": None, "kind": "table", "value": "0.91", "file": "a.xml",
+               "page": None, "table_label": "Table 1", "caption": "", "row_group": [], "row_label": ["Method A"],
+               "col_header": ["AUROC"], "cell": None, "sheet": "", "context": "", "table_key": "a.xml##Table 1",
+               "unit_id": "a.xml", "layer": "x", "role": None}
+        rec.update(kw)
+        return rec
+
+    def _reasons(self, recs: list[dict]) -> tuple[int, list[str]]:
+        from model_extract.convert import build_outputs
+
+        out = build_outputs("src", recs)
+        kept = sum(len(t["kept_cells"]) for t in out["promote_json"]["tables"])
+        return kept, [e["reason"] for t in out["promote_json"]["tables"] for e in t["excluded_cells"]]
+
+    def test_unitless_metric_without_unit_is_promoted(self) -> None:
+        self.assertEqual(self._reasons([self._rec()]), (1, []))
+
+    def test_metric_that_needs_a_unit_is_refused_without_one(self) -> None:
+        kept, reasons = self._reasons([self._rec(metric="RMSD", col_header=["RMSD"], value="2.31")])
+        self.assertEqual(kept, 0)
+        self.assertEqual(reasons, ["no_unit"])
+
+    def test_metric_that_needs_a_unit_is_promoted_with_one(self) -> None:
+        kept, _ = self._reasons([self._rec(metric="RMSD", col_header=["RMSD (Å)"], value="2.31", unit="Å")])
+        self.assertEqual(kept, 1)
+
+    def test_change_row_is_refused(self) -> None:
+        kept, reasons = self._reasons([self._rec(metric="ACC change", metric_key="accuracy", value="+1.2", row_label=["Change"])])
+        self.assertEqual((kept, reasons), (0, ["difference_without_difference_metric"]))
+
+    def test_delta_column_is_refused(self) -> None:
+        kept, reasons = self._reasons([self._rec(metric="AUROC", col_header=["ΔAUROC"], value="0.02")])
+        self.assertEqual((kept, reasons), (0, ["difference_without_difference_metric"]))
+
+    def test_text_value_repeating_a_table_value_is_not_promoted_twice(self) -> None:
+        table = self._rec()
+        text = self._rec(kind="text", table_label="", table_key="a.xml##", row_label=[], col_header=[], context="Method A reached 0.91")
+        legend = self._rec(table_label="Figure 2", table_key="a.xml##Figure 2", row_label=[], col_header=[])
+        kept, reasons = self._reasons([table, text, legend])
+        self.assertEqual(kept, 1)
+        self.assertEqual(reasons, ["duplicate_result", "duplicate_result"])
