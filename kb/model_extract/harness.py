@@ -83,7 +83,9 @@ ARMS = {
     "agy-flash": {"kind": "agy", "model": "gemini-3.8-flash"},
 }
 
-NETWORK_RE = re.compile(r"\b(curl|wget|git\s|gh\s|urllib|requests\.|http\.client|socket\.|httpx|aiohttp|pip\s+install|npm\s|brew\s)|https?://|github\.com|rewire", re.I)
+# Commands and calls that reach the network. A URL alone is not one: XML namespaces such as
+# "http://schemas.openxmlformats.org/..." appear in every spreadsheet parser.
+NETWORK_RE = re.compile(r"\b(curl|wget|urlopen|urlretrieve|urllib\.request|requests\.(get|post|head|Session)|http\.client|httpx|aiohttp|socket\.(socket|create_connection)|pip3?\s+install|npm\s+(install|i)\b|brew\s+install|gh\s+\w+|git\s+(clone|fetch|pull|push|ls-remote|submodule)|nc\s+-|ssh\s|scp\s|rsync\s)", re.I)
 # Absolute paths under the machine's top-level folders; markup such as "</td>" in a script is not a path.
 ABS_PATH_RE = re.compile(r"(?<![\w.<])(/(?:Users|private|tmp|var|opt|home|etc|Volumes|System|Library|usr|bin|sbin|dev)(?:/[^\s'\"|;>)]*)?)")
 SYSTEM_PATH_RE = re.compile(r"^(/usr|/bin|/sbin|/opt/homebrew|/System|/Library/Frameworks|/dev/|/private/var/folders|/var/folders|/etc/)")
@@ -219,17 +221,25 @@ def run_agy(d: Path, model: str, prompt: str, transcript: Path) -> dict:
         except subprocess.TimeoutExpired:
             rc, err = -9, "timeout"
     wall = time.perf_counter() - t0
-    usage: dict = {}
-    final = ""
+    usage = collections.Counter()
+    steps = 0
     for line in transcript.read_text().splitlines():
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(ev, dict) and ev.get("usage"):
-            usage = ev["usage"]
-            final = str(ev.get("response") or ev.get("result") or "")[:500]
-    return {"returncode": rc, "stderr": err, "wall_seconds": round(wall, 1), "usage": usage, "final": final}
+        su = ev.get("step_update") if isinstance(ev, dict) else None
+        if isinstance(su, dict) and su.get("state") == "DONE" and su.get("usage"):
+            u = su["usage"]
+            steps += 1
+            usage["input"] += int(u.get("input_tokens", 0)) + int(u.get("cache_read_tokens", 0))
+            usage["cached"] += int(u.get("cache_read_tokens", 0))
+            usage["output"] += int(u.get("output_tokens", 0))
+            usage["thoughts"] += int(u.get("thinking_tokens", 0))
+    from model_extract.client import cost_usd
+
+    usd = cost_usd(model, usage)
+    return {"returncode": rc, "stderr": err, "wall_seconds": round(wall, 1), "usage": dict(usage), "llm_steps": steps, "usd": round(usd, 4)}
 
 
 def store_session(store: Path, key: str, d: Path, transcript: Path, meta: dict) -> Path:
@@ -281,7 +291,13 @@ def run_one(arm: str, sid: str, args: argparse.Namespace) -> dict:
     if spec["kind"] == "claude":
         meta = run_claude(d, spec["model"], prompt, args.sealed_root.parent, transcript)
     else:
+        ledger = args.store / "spend.jsonl"
+        spent = sum(json.loads(l)["usd"] for l in ledger.read_text().splitlines() if l.strip())
+        if spent >= args.gemini_cap:
+            return {"sid": sid, "key": key, "skipped": f"Gemini spend {spent:.2f} reached the cap {args.gemini_cap}"}
         meta = run_agy(d, spec["model"], prompt, transcript)
+        with open(ledger, "a") as fh:
+            fh.write(json.dumps({"model": spec["model"], "label": f"harness-{arm}:{sid}", "key": key, "usd": meta["usd"], **meta["usage"]}) + "\n")
     if arm.startswith("review-") and (d / "reviewed.jsonl").is_file():
         shutil.copy(d / "reviewed.jsonl", d / "candidates.jsonl")
     meta.update(arm=arm, sid=sid, started=t0, have_candidates=(d / "candidates.jsonl").is_file())
@@ -295,7 +311,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     papers = [p["source_id"] for p in load_selected_papers(args.papers or PAPERS_PATH, split="dev")]
     if args.paper:
-        papers = [p for p in papers if p in set(args.paper)]
+        papers = [p for p in args.paper if p in set(papers)]
     rows = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.parallel) as ex:
         futs = {ex.submit(run_one, args.arm, sid, args): sid for sid in papers}
@@ -309,6 +325,46 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 # ---------- audit ----------
+
+def audit_agy(path: Path, sealed: Path) -> dict:
+    sealed_s = str(sealed.resolve())
+    findings, calls = [], 0
+    for line in path.read_text(errors="replace").splitlines():
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        su = ev.get("step_update") if isinstance(ev, dict) else None
+        if not isinstance(su, dict) or su.get("state") != "DONE" or not su.get("tool_info"):
+            continue
+        ti = su["tool_info"]
+        name, params, out = ti.get("name") or "", ti.get("parameters") or {}, str(ti.get("output") or "")
+        calls += 1
+        blocked = bool(re.search(r"Operation not permitted|denied|blocked", out[:400], re.I))
+        if re.search(r"web|url|browser|http", name):
+            findings.append({"kind": "network_tool", "tool": name, "input": json.dumps(params)[:200], "blocked": blocked})
+            continue
+        text = json.dumps(params)
+        if name == "run_command":
+            cmd = str(params.get("CommandLine") or "")
+            if NETWORK_RE.search(cmd):
+                findings.append({"kind": "network_pattern", "tool": name, "command": cmd[:300], "blocked": blocked})
+            cwd = str(params.get("Cwd") or "")
+            for pth in ABS_PATH_RE.findall(cmd) + ([cwd] if cwd else []):
+                if pth.startswith(sealed_s) or SYSTEM_PATH_RE.match(pth):
+                    continue
+                if SESSION_TEMP_RE.match(pth):
+                    findings.append({"kind": "session_temp", "tool": name, "path": pth[:200], "blocked": True})
+                    continue
+                findings.append({"kind": "path_outside", "tool": name, "path": pth[:200], "command": cmd[:300], "blocked": blocked})
+        else:
+            for v in re.findall(r'"(/[^"]+)"', text):
+                if v.startswith(sealed_s) or SYSTEM_PATH_RE.match(v):
+                    continue
+                findings.append({"kind": "path_outside", "tool": name, "path": v[:200], "blocked": blocked})
+    unblocked = [f for f in findings if not f["blocked"]]
+    return {"tool_calls": calls, "findings": findings, "invalid": bool(unblocked), "invalid_reasons": sorted({f["kind"] for f in unblocked})}
+
 
 def audit_transcript(path: Path, sealed: Path) -> dict:
     """Find network use and access outside the sealed directory in a stream-json transcript."""
@@ -479,10 +535,41 @@ def to_record(c: dict, sid: str, d: Path) -> dict:
     return rec
 
 
+def slim_unpairable(out: dict, gold_tokens: dict) -> tuple[dict, dict]:
+    """Drop, for scoring only, candidates whose table can never pair with a gold table.
+
+    Used only for a paper with a very large output (one supplement of 53,000 rows), where writing
+    and loading every candidate would not fit this machine. The benchmark pairs a store result with
+    a candidate only when their table or sheet tokens overlap, so a dropped candidate could neither
+    be found nor be found and promoted. The dropped counts are kept and added to the promoted total.
+    """
+    import stages
+
+    tabs, sheets = set(gold_tokens["tabs"]), set(gold_tokens["sheets"]) - {"sheet1"}
+    keep_ids = set()
+    for c in out["candidates"]:
+        a = c.get("anchor") or {}
+        t, sh = stages._table_tokens_from_locator(c.get("source_locator") or "", f"{a.get('label') or ''} {a.get('caption') or ''}")
+        if (t & tabs) or (sh & sheets):
+            keep_ids.add(c["candidate_id"])
+    removed_c = len(out["candidates"]) - len(keep_ids)
+    removed_p = 0
+    for t in out["promote_json"]["tables"]:
+        before = len(t["kept_cells"])
+        t["kept_cells"] = [k for k in t["kept_cells"] if k["candidate_id"] in keep_ids]
+        removed_p += before - len(t["kept_cells"])
+        t["excluded_cells"] = [e for e in t["excluded_cells"] if e["candidate_id"] in keep_ids]
+    keep_res = {r["id"] for r in out["records"] if r["kind"] == "result" and r["attributes"]["candidate_id"] in keep_ids}
+    out["candidates"] = [c for c in out["candidates"] if c["candidate_id"] in keep_ids]
+    out["records"] = [r for r in out["records"] if r["kind"] != "result" or r["id"] in keep_res]
+    return out, {"candidates": removed_c, "promoted": removed_p}
+
+
 def cmd_convert(args: argparse.Namespace) -> int:
     from common import PAPERS_PATH, load_selected_papers
     from model_extract import convert as mx_convert
 
+    slim_tokens = json.loads(args.slim_tokens.read_text()) if args.slim_tokens else {}
     vocab_metrics = set(re.findall(r"^:([a-z0-9-]+)\s+a\s+skos:Concept", (KB.parent / "data/vocab/metric.ttl").read_text(), re.M))
     papers = load_selected_papers(args.papers or PAPERS_PATH, split="dev")
     summary = []
@@ -498,8 +585,9 @@ def cmd_convert(args: argparse.Namespace) -> int:
             summary.append(row)
             continue
         meta = json.loads((stored / "meta.json").read_text())
-        audit = audit_transcript(stored / "transcript.jsonl", d)
-        row.update(meta={k: meta.get(k) for k in ("returncode", "wall_seconds", "num_turns", "result_subtype", "is_error", "usage", "total_cost_usd_api_equivalent", "model", "api_key_source")},
+        base_arm = args.arm[len("review-"):] if args.arm.startswith("review-") else args.arm
+        audit = (audit_agy if ARMS[base_arm]["kind"] == "agy" else audit_transcript)(stored / "transcript.jsonl", d)
+        row.update(meta={k: meta.get(k) for k in ("returncode", "wall_seconds", "num_turns", "result_subtype", "is_error", "usage", "total_cost_usd_api_equivalent", "model", "api_key_source", "usd", "llm_steps")},
                    audit={k: audit[k] for k in ("tool_calls", "invalid", "invalid_reasons")}, audit_findings=audit["findings"][:30])
         cands = []
         if (stored / "candidates.jsonl").is_file():
@@ -541,6 +629,10 @@ def cmd_convert(args: argparse.Namespace) -> int:
         excl = collections.Counter(e["reason"].split(":")[0] for t in out["promote_json"]["tables"] for e in t["excluded_cells"])
         stats = {"returned": len(cands), "kept": len(kept), "drops": dict(drops), "candidates": len(out["candidates"]),
                  "promoted": sum(len(t["kept_cells"]) for t in out["promote_json"]["tables"]), "excluded": dict(excl)}
+        if slim_tokens.get(sid) and len(out["candidates"]) > args.slim_threshold:
+            out, unpairable = slim_unpairable(out, slim_tokens[sid])
+            stats["unpairable_not_scored"] = unpairable
+            kept = []
         row.update(stats)
         doc = {"paper": p, "stats": {**stats, "meta": row["meta"]}, "results": kept, **out}
         (args.out / "papers").mkdir(parents=True, exist_ok=True)
@@ -570,7 +662,10 @@ def main() -> int:
         x.add_argument("--papers", type=Path)
         x.add_argument("--paper", action="append")
     pr.add_argument("--parallel", type=int, default=3)
+    pr.add_argument("--gemini-cap", type=float, default=39.0, help="Do not start an agy session once the ledger passes this")
     pc.add_argument("--scratch", type=Path, required=True)
+    pc.add_argument("--slim-tokens", type=Path, help="Gold table tokens per paper (scoring side), for slim_unpairable")
+    pc.add_argument("--slim-threshold", type=int, default=50000)
     args = ap.parse_args()
     if args.cmd == "prepare":
         from common import PAPERS_PATH, load_selected_papers
