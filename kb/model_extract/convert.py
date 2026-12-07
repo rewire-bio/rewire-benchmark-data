@@ -28,7 +28,7 @@ from typing import Any
 import extract as kb_extract
 import promote as kb_promote
 
-_DIFF_WORD_RE = re.compile(r"(?:^|[\s(_/-])(?:change|delta|diff(?:erence)?|gain|improvement|drop|gap)(?:$|[\s)_/:-])", re.I)
+_DIFF_WORD_ONLY_RE = re.compile(r"(?:change|delta|diff(?:erence)?|gain|improvement|drop|gap)s?", re.I)
 _DIFF_KEY_RE = re.compile(r"(?:difference|delta|change|gain|improvement)$")
 _FIGURE_RE = re.compile(r"^\s*(?:extended\s+data\s+|supplementary\s+)?fig(?:ure)?\b", re.I)
 _UNIT_FREE_METRICS = (kb_promote.UNITLESS_ONLY_METRICS | kb_promote.UNITLESS_METRICS_NO_PERCENT
@@ -104,11 +104,23 @@ def resolve_metric(rec: dict[str, Any]) -> tuple[str | None, str]:
 
 
 def is_unresolved_difference(rec: dict[str, Any], metric_key: str | None) -> bool:
-    """A change or difference between results, labelled in the metric, the column or the row, whose metric is not a difference concept."""
+    """A change or difference between results whose metric is not a difference concept.
+
+    The difference word must lead or end the printed metric or column header ("ACC change",
+    "Δ AUROC", "Change in recall"), or be the whole row label ("Change"). A measure computed on
+    differences, such as "Cell-type difference pearsonr", is not refused.
+    """
     if metric_key and _DIFF_KEY_RE.search(metric_key):
         return False
-    texts = [rec.get("metric") or ""] + list(rec.get("col_header") or [])[-1:] + list(rec.get("row_label") or [])[-1:]
-    return any(_DIFF_WORD_RE.search(str(t)) or "\u0394" in str(t) or "\u2206" in str(t) for t in texts)
+    heads = [str(rec.get("metric") or "")] + [str(x) for x in list(rec.get("col_header") or [])[-1:]]
+    for t in heads:
+        words = re.findall(r"[^\s()\[\]:,]+", t)
+        if not words:
+            continue
+        if words[0][:1] in ("\u0394", "\u2206") or _DIFF_WORD_ONLY_RE.fullmatch(words[0]) or _DIFF_WORD_ONLY_RE.fullmatch(words[-1]):
+            return True
+    rows = [str(x).strip() for x in list(rec.get("row_label") or [])[-1:]]
+    return any(_DIFF_WORD_ONLY_RE.fullmatch(r) or r in ("\u0394", "\u2206") for r in rows)
 
 
 def decide_unit(rec: dict[str, Any], metric_key: str, numeric: str, heading: str) -> tuple[str | None, str | None]:

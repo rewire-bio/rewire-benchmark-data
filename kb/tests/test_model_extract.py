@@ -105,6 +105,10 @@ class PromotionRefusalTest(unittest.TestCase):
         kept, reasons = self._reasons([self._rec(metric="AUROC", col_header=["ΔAUROC"], value="0.02")])
         self.assertEqual((kept, reasons), (0, ["difference_without_difference_metric"]))
 
+    def test_measure_computed_on_differences_is_kept(self) -> None:
+        kept, _ = self._reasons([self._rec(metric="Cell-type difference pearsonr", metric_key="pearson-correlation", col_header=["Cell-type difference pearsonr"])])
+        self.assertEqual(kept, 1)
+
     def test_text_value_repeating_a_table_value_is_not_promoted_twice(self) -> None:
         table = self._rec()
         text = self._rec(kind="text", table_label="", table_key="a.xml##", row_label=[], col_header=[], context="Method A reached 0.91")

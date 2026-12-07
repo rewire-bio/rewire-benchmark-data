@@ -103,8 +103,10 @@ def arm_figures(out_dir: Path, name: str, run: str) -> dict:
 def pair_agreement(out_dir: Path, run_a: str, run_b: str) -> dict:
     def promoted_keys(run: str) -> dict[tuple, bool]:
         pool = {}
+        import gzip
+
         pp = out_dir / "scores" / f"{run}-main" / "promoted_pool.jsonl"
-        for l in pp.read_text().splitlines():
+        for l in (pp.read_text() if pp.is_file() else gzip.open(pp.with_suffix(".jsonl.gz"), "rt").read()).splitlines():
             r = json.loads(l)
             pool[r["result_id"]] = r["matched_to_gold"]
         keys: dict[tuple, bool] = {}

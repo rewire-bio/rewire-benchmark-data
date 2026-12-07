@@ -37,7 +37,11 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
 
-    pool = [json.loads(l) for l in (args.score / "promoted_pool.jsonl").read_text().splitlines() if l.strip()]
+    import gzip
+
+    pp = args.score / "promoted_pool.jsonl"
+    text = pp.read_text() if pp.is_file() else gzip.open(pp.with_suffix(".jsonl.gz"), "rt").read()
+    pool = [json.loads(l) for l in text.splitlines() if l.strip()]
     pool = [r for r in pool if not r["matched_to_gold"]]
     pool.sort(key=lambda r: r["result_id"])
     picks = random.Random(args.seed).sample(pool, min(args.n, len(pool)))

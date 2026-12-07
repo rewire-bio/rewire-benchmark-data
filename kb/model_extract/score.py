@@ -154,7 +154,9 @@ def main() -> int:
     (args.out / "score.json").write_text(json.dumps(summary, indent=2))
     (args.out / "stage3.json").write_text(json.dumps({"stage2": s2, "stage3": s3}, indent=1, default=str))
     pool = [row for r in per_paper.values() for row in r["promoted_pool_rows"]]
-    with open(args.out / "promoted_pool.jsonl", "w") as fh:
+    import gzip
+
+    with gzip.open(args.out / "promoted_pool.jsonl.gz", "wt") as fh:
         for row in pool:
             fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     with open(args.out / "disagreements.jsonl", "w") as fh:
