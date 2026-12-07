@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Blind two-family ruling on disputed gold cells (gold brief, "Adjudication", step 3).
 
-Every dispute goes to Claude Opus and to Gemini Pro. Each sees the cell's context and two readings
+Every dispute goes to Claude Opus and to Gemini Pro (both annotators are Claude: Opus and Sonnet). Each sees the cell's context and two readings
 labelled A and B in an order drawn from the dispute's hash, with formatting normalised and the
 annotators' identities removed. A ruling stands only when both adjudicators choose the same
 reading; otherwise the cell is unresolved. Calls are batched per table and stored by hash for replay.
@@ -30,6 +30,8 @@ import validate  # noqa: E402
 
 MODELS = {"claude": "claude-opus-5-5", "gemini": "gemini-3.1-pro-preview"}
 BATCH = 25
+# The owner capped all Gemini spend at USD 100; gold work may use at most --cap of it.
+TOTAL_CAP = 100.0
 INSTRUCTIONS = """You are checking cells of a gold standard of numbers printed in a scientific paper. Two independent readings of each cell were made under the protocol below; they disagree. For each cell, decide which reading is correct under the protocol, using the paper's context and any page image given. Choose "A", "B" or "neither". Judge only what is printed and what the protocol says; do not prefer a reading for its style.
 
 Reply with JSON only: {"rulings": [{"id": "...", "choice": "A" | "B" | "neither", "reason": "one short sentence"}]}
@@ -39,7 +41,7 @@ The protocol:
 
 
 def dispute_id(d: dict) -> str:
-    c = d.get("opus") or d.get("gemini")
+    c = d.get("opus") or d.get("sonnet")
     return hashlib.sha256(json.dumps([c.get("locator"), c.get("sub_index"), sorted(d["fields"])], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -91,7 +93,7 @@ def page_image(sealed: Path, file: str, page: int) -> bytes | None:
 def build_batches(disputes: list[dict], pre, sealed: Path) -> list[dict]:
     groups = defaultdict(list)
     for d in disputes:
-        c = d.get("opus") or d.get("gemini")
+        c = d.get("opus") or d.get("sonnet")
         loc = c["locator"]
         key = (loc.get("file"), loc.get("page") if loc["kind"] in ("pdf_table", "figure") else None,
                loc.get("sheet") or loc.get("table_id") or loc["kind"])
@@ -103,10 +105,10 @@ def build_batches(disputes: list[dict], pre, sealed: Path) -> list[dict]:
             for d in ds[i:i + BATCH]:
                 did = dispute_id(d)
                 flip = int(did, 16) % 2 == 1
-                ro, rg = reading(d.get("opus"), d["fields"], pre), reading(d.get("gemini"), d["fields"], pre)
+                ro, rg = reading(d.get("opus"), d["fields"], pre), reading(d.get("sonnet"), d["fields"], pre)
                 a, b = (rg, ro) if flip else (ro, rg)
-                items.append({"id": did, "disputed": d["fields"], "context": context(d.get("opus") or d.get("gemini"), pre, sealed),
-                              "A": a, "B": b, "_a_is": "gemini" if flip else "opus"})
+                items.append({"id": did, "disputed": d["fields"], "context": context(d.get("opus") or d.get("sonnet"), pre, sealed),
+                              "A": a, "B": b, "_a_is": "sonnet" if flip else "opus"})
             batches.append({"key": list(map(str, key)), "page": key[1], "file": key[0], "items": items})
     return batches
 
@@ -179,9 +181,11 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
             rec = json.loads(hit.read_text())
         else:
             if family == "gemini":
-                spent = sum(json.loads(x).get("usd", 0) for x in ledger.read_text().splitlines() if x.strip())
-                if spent >= cap:
-                    raise SystemExit(f"Gemini ledger at cap {cap}")
+                rows = [json.loads(x) for x in ledger.read_text().splitlines() if x.strip()]
+                gold_spent = sum(r.get("usd", 0) for r in rows if str(r.get("label", "")).startswith("gold-"))
+                total = sum(r.get("usd", 0) for r in rows)
+                if gold_spent >= cap or total >= TOTAL_CAP:
+                    raise SystemExit(f"Gemini stop: gold spend {gold_spent:.2f} (cap {cap}), ledger {total:.2f} (cap {TOTAL_CAP})")
             t0 = time.time()
             reply, meta = asyncio.run(ask_claude(text, image, store / "empty")) if family == "claude" else ask_gemini(text, image)
             rec = {"family": family, "model": MODELS[family], "reply": reply, "meta": meta, "seconds": round(time.time() - t0, 1)}
@@ -203,7 +207,7 @@ def rule(merge_dir: Path) -> dict:
     for b in batches:
         for it in b["items"]:
             c, g = (ac.get(it["id"]) or {}).get("choice"), (ag.get(it["id"]) or {}).get("choice")
-            to_ann = {"A": it["_a_is"], "B": "gemini" if it["_a_is"] == "opus" else "opus"}
+            to_ann = {"A": it["_a_is"], "B": "sonnet" if it["_a_is"] == "opus" else "opus"}
             ruling = to_ann.get(c) if c == g and c in ("A", "B") else None
             log.append({"id": it["id"], "fields": it["disputed"], "claude_choice": to_ann.get(c, c), "gemini_choice": to_ann.get(g, g),
                         "ruling": ruling or "unresolved", "method": "model"})
@@ -211,9 +215,11 @@ def rule(merge_dir: Path) -> dict:
             if c in ("A", "B"):
                 stats["claude_n"] += 1
                 stats["claude_with_opus"] += to_ann[c] == "opus"
+                stats["claude_with_sonnet"] += to_ann[c] == "sonnet"
             if g in ("A", "B"):
                 stats["gemini_n"] += 1
-                stats["gemini_with_gemini"] += to_ann[g] == "gemini"
+                stats["gemini_with_opus"] += to_ann[g] == "opus"
+                stats["gemini_with_sonnet"] += to_ann[g] == "sonnet"
     (merge_dir / "rulings.jsonl").write_text("".join(json.dumps(x) + "\n" for x in log))
     return dict(stats)
 
