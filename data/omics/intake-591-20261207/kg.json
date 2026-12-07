@@ -1,0 +1,378 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "statements": 2896299,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "d89f4863d89a2243f972a10ebe157b8b003857165caa8c60e4df6c509fb6d8be",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [
+    {
+      "entity": "RIBOSPAN-10K-15",
+      "relation": "family",
+      "target": "e1",
+      "reason": "the target entity was not added"
+    },
+    {
+      "entity": "RIBOSPAN-10K-15",
+      "relation": "variant_of",
+      "target": "e1",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "RIBOSPAN-1K-15",
+      "relation": "family",
+      "target": "e1",
+      "reason": "the target entity was not added"
+    },
+    {
+      "entity": "RIBOSPAN-1K-40",
+      "relation": "family",
+      "target": "e1",
+      "reason": "the target entity was not added"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "manifest_sha256": "44ffc5ba550ecb6588c1bc3425b8f3cb487ca752f2616c564d8f7018ca11e682",
+    "batch_sha256": "d89f4863d89a2243f972a10ebe157b8b003857165caa8c60e4df6c509fb6d8be",
+    "added": [
+      {
+        "id": "intake-591-20261207-benchmark-long-context-representation-benchmark",
+        "kind": "benchmark",
+        "label": "Long-Context Representation Benchmark",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "dna-pathogen-20261012-metagenn-benchmark",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "MetageNN long-read genus classification benchmark (Peres da Silva et al. 2024)",
+            "match": "search"
+          },
+          {
+            "id": "lit-protein-20261011-deepprotein-benchmark-deepprotein",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "DeepProtein benchmark",
+            "match": "search"
+          },
+          {
+            "id": "discovery-benchmark-genomic-benchmarks",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "Genomic Benchmarks",
+            "match": "search"
+          },
+          {
+            "id": "intake-591-20261207-source-github-gair-nlp-ribospan-fm-ribospan-a-long-context-rna-foun",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - GAIR-NLP/RIBOSPAN-FM: RIBOSPAN: A Long-Context RNA Foundation Model for Versatile RNA Modeling · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-dataset-ribospan-fm-corpus",
+        "kind": "dataset",
+        "label": "RIBOSPAN-FM-Corpus",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-591-20261207-source-github-gair-nlp-ribospan-fm-ribospan-a-long-context-rna-foun",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - GAIR-NLP/RIBOSPAN-FM: RIBOSPAN: A Long-Context RNA Foundation Model for Versatile RNA Modeling · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-corpus-datasets-at-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-FM-Corpus · Datasets at Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-FM · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-model-ribospan-10k-15",
+        "kind": "model",
+        "label": "RIBOSPAN-10K-15",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-591-20261207-model-ribospan-1k-15",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIBOSPAN-1K-15",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-10k-15-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-10K-15 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-model-ribospan-1k-15",
+        "kind": "model",
+        "label": "RIBOSPAN-1K-15",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-591-20261207-model-ribospan-10k-15",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIBOSPAN-10K-15",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-model-ribospan-1k-40",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIBOSPAN-1K-40",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-10k-15-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-10K-15 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-model-ribospan-1k-40",
+        "kind": "model",
+        "label": "RIBOSPAN-1K-40",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-591-20261207-model-ribospan-1k-15",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIBOSPAN-1K-15",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-source-arxiv-org-pdf-2608-22849",
+        "kind": "source",
+        "label": "arxiv.org/pdf/2608.22849",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      },
+      {
+        "id": "intake-591-20261207-source-github-gair-nlp-ribospan-fm-ribospan-a-long-context-rna-foun",
+        "kind": "source",
+        "label": "GitHub - GAIR-NLP/RIBOSPAN-FM: RIBOSPAN: A Long-Context RNA Foundation Model for Versatile RNA Modeling · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-591-20261207-benchmark-long-context-representation-benchmark",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "Long-Context Representation Benchmark",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-dataset-ribospan-fm-corpus",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "RIBOSPAN-FM-Corpus",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-FM · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-10k-15-hugging-face",
+        "kind": "source",
+        "label": "SII-GAIR-NLP/RIBOSPAN-10K-15 · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-384-20261124-source-ziyao1010-limber-hugging-face",
+            "in": "release",
+            "kind": "source",
+            "label": "Ziyao1010/LIMBER · Hugging Face",
+            "match": "search"
+          },
+          {
+            "id": "intake-591-20261207-model-ribospan-10k-15",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIBOSPAN-10K-15",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-model-ribospan-1k-15",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIBOSPAN-1K-15",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-corpus-datasets-at-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-FM-Corpus · Datasets at Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-FM · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-corpus-datasets-at-hugging-face",
+        "kind": "source",
+        "label": "SII-GAIR-NLP/RIBOSPAN-FM-Corpus · Datasets at Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-373-20261123-source-yhsure-bend2-datasets-at-hugging-face",
+            "in": "release",
+            "kind": "source",
+            "label": "yhsure/BEND2 · Datasets at Hugging Face",
+            "match": "search"
+          },
+          {
+            "id": "intake-250-20261119-source-mulinlab-hevo-benchmarks-datasets-at-hugging-face",
+            "in": "release",
+            "kind": "source",
+            "label": "MulinLab/hEvo-benchmarks · Datasets at Hugging Face",
+            "match": "search"
+          },
+          {
+            "id": "intake-370-20261123-source-chitralab-saffron-benchmark-datasets-at-hugging-face",
+            "in": "release",
+            "kind": "source",
+            "label": "ChitraLab/saffron-benchmark · Datasets at Hugging Face",
+            "match": "search"
+          },
+          {
+            "id": "intake-591-20261207-dataset-ribospan-fm-corpus",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "RIBOSPAN-FM-Corpus",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-10k-15-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-10K-15 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-FM · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-hugging-face",
+        "kind": "source",
+        "label": "SII-GAIR-NLP/RIBOSPAN-FM · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-384-20261124-source-ziyao1010-limber-hugging-face",
+            "in": "release",
+            "kind": "source",
+            "label": "Ziyao1010/LIMBER · Hugging Face",
+            "match": "search"
+          },
+          {
+            "id": "intake-591-20261207-dataset-ribospan-fm-corpus",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "RIBOSPAN-FM-Corpus",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-github-gair-nlp-ribospan-fm-ribospan-a-long-context-rna-foun",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - GAIR-NLP/RIBOSPAN-FM: RIBOSPAN: A Long-Context RNA Foundation Model for Versatile RNA Modeling · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-10k-15-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-10K-15 · Hugging Face",
+            "match": "near name"
+          },
+          {
+            "id": "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-corpus-datasets-at-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "SII-GAIR-NLP/RIBOSPAN-FM-Corpus · Datasets at Hugging Face",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
