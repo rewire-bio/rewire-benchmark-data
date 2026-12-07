@@ -28,10 +28,11 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "annotate"))
 import validate  # noqa: E402
 
-MODELS = {"claude": "claude-opus-5-5", "gemini": "gemini-3.1-pro-preview"}
+MODELS = {"claude": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "gemini": "gemini-3.1-pro-preview"}
 BATCH = 25
-# The owner capped all Gemini spend at USD 100; gold work may use at most --cap of it.
-TOTAL_CAP = 100.0
+# The owner capped all Gemini spend at USD 100; above USD 98 on the ledger the extraction arms need the rest, so gold
+# adjudication falls back to Opus and Sonnet (same-family, flagged).
+TOTAL_CAP = 98.0
 INSTRUCTIONS = """You are checking cells of a gold standard of numbers printed in a scientific paper. Two independent readings of each cell were made under the protocol below; they disagree. For each cell, decide which reading is correct under the protocol, using the paper's context and any page image given. Choose "A", "B" or "neither". Judge only what is printed and what the protocol says; do not prefer a reading for its style.
 
 Reply with JSON only: {"rulings": [{"id": "...", "choice": "A" | "B" | "neither", "reason": "one short sentence"}]}
@@ -129,7 +130,7 @@ def parse(text: str) -> dict:
         return {}
 
 
-async def ask_claude(text: str, image: bytes | None, cwd: Path) -> tuple[str, dict]:
+async def ask_claude(text: str, image: bytes | None, cwd: Path, model: str = MODELS["claude"]) -> tuple[str, dict]:
     from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, AssistantMessage, query
 
     content = []
@@ -139,7 +140,7 @@ async def ask_claude(text: str, image: bytes | None, cwd: Path) -> tuple[str, di
 
     async def stream():
         yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None, "session_id": "adj"}
-    opts = ClaudeAgentOptions(model=MODELS["claude"], tools=[], setting_sources=[], strict_mcp_config=True, max_turns=1,
+    opts = ClaudeAgentOptions(model=model, tools=[], setting_sources=[], strict_mcp_config=True, max_turns=1,
                               permission_mode="bypassPermissions", cwd=str(cwd))
     out, meta = "", {}
     async for msg in query(prompt=stream(), options=opts):
@@ -187,7 +188,7 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
                 if gold_spent >= cap or total >= TOTAL_CAP:
                     raise SystemExit(f"Gemini stop: gold spend {gold_spent:.2f} (cap {cap}), ledger {total:.2f} (cap {TOTAL_CAP})")
             t0 = time.time()
-            reply, meta = asyncio.run(ask_claude(text, image, store / "empty")) if family == "claude" else ask_gemini(text, image)
+            reply, meta = ask_gemini(text, image) if family == "gemini" else asyncio.run(ask_claude(text, image, store / "empty", MODELS[family]))
             rec = {"family": family, "model": MODELS[family], "reply": reply, "meta": meta, "seconds": round(time.time() - t0, 1)}
             store.mkdir(parents=True, exist_ok=True)
             hit.write_text(json.dumps(rec, ensure_ascii=False))
@@ -202,15 +203,21 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
 def rule(merge_dir: Path) -> dict:
     batches = json.loads((merge_dir / "batches.json").read_text())
     ac = json.loads((merge_dir / "answers-claude.json").read_text())
-    ag = json.loads((merge_dir / "answers-gemini.json").read_text())
+    gp, sp = merge_dir / "answers-gemini.json", merge_dir / "answers-sonnet.json"
+    ag = json.loads(gp.read_text()) if gp.is_file() else {}
+    asn = json.loads(sp.read_text()) if sp.is_file() else {}
     log, stats = [], defaultdict(int)
     for b in batches:
         for it in b["items"]:
             c, g = (ac.get(it["id"]) or {}).get("choice"), (ag.get(it["id"]) or {}).get("choice")
+            pair = "opus+gemini"
+            if g is None and it["id"] in asn:
+                g, pair = asn[it["id"]].get("choice"), "opus+sonnet (same family)"
             to_ann = {"A": it["_a_is"], "B": "sonnet" if it["_a_is"] == "opus" else "opus"}
             ruling = to_ann.get(c) if c == g and c in ("A", "B") else None
             log.append({"id": it["id"], "fields": it["disputed"], "claude_choice": to_ann.get(c, c), "gemini_choice": to_ann.get(g, g),
-                        "ruling": ruling or "unresolved", "method": "model"})
+                        "ruling": ruling or "unresolved", "method": "model", "adjudicators": pair})
+            stats[f"pair {pair}"] += 1
             stats["rulings" if ruling else "unresolved"] += 1
             if c in ("A", "B"):
                 stats["claude_n"] += 1
@@ -230,7 +237,7 @@ def main() -> int:
     ap.add_argument("--merge", type=Path, required=True)
     ap.add_argument("--sealed", type=Path)
     ap.add_argument("--store", type=Path)
-    ap.add_argument("--family", choices=sorted(MODELS))
+    ap.add_argument("--family", choices=sorted(MODELS), help="claude and gemini; sonnet replaces gemini once the ledger reaches USD 98")
     ap.add_argument("--ledger", type=Path)
     ap.add_argument("--cap", type=float, default=0.0)
     args = ap.parse_args()
