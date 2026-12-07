@@ -1,6 +1,6 @@
 # Gold scorer specification
 
-Version 3. This file fixes how `kb/gold/score.py` scores an extraction arm against the gold. It is
+Version 4. This file fixes how `kb/gold/score.py` scores an extraction arm against the gold. It is
 committed and tagged before any annotation and before any arm is scored. Changing a rule here after
 arm scores have been seen counts as loosening a measure; a change needs a new version and a new tag,
 and scores made under different versions are not compared.
@@ -126,10 +126,12 @@ Unresolved gold cells are also excluded from recall and field accuracy.
 
 ## 6. Categories and the primary set
 
-The primary set is `result`, `rank`, `change-or-difference` and `derived-aggregate`.
+The primary set is `result`, `rank`, `change-or-difference`, `derived-aggregate` and
+`qualitative-result`.
 
 - **Primary recall**: hits on primary-set units / primary-set units.
-- **Result recall**: the same for `result` alone. **All-category recall**: every category.
+- **Result recall**: the same for `result` alone. **Qualitative recall**: the same for
+  `qualitative-result` alone. **All-category recall**: every category.
 - **Primary precision**: predictions matched to primary-set cells / scored predictions, where scored
   predictions are all predictions minus exclusions (section 5). Predictions matched to non-primary
   cells stay in the denominator; their category breakdown is reported.
@@ -211,6 +213,9 @@ scorer tag.
   with no digit after markers, whitespace and minus only (case kept). An empty value no longer
   matches an empty prediction. The primary set is unchanged; `qualitative-result` cells count in
   all-category recall and precision and are also reported on their own.
+
+- Version 4 (tag `gold-scorer-v4`): `qualitative-result` joins the primary set, because these are
+  results and the store records them; it is also reported on its own. No arm had been scored.
 
 ## 13. Held-back
 
