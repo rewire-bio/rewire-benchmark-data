@@ -1,8 +1,10 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-08T09:55:55.000Z",
-  "source_revision": "125d883e24e101a5e2c746b1e29d3d40cddd7680",
+  "released_at": "2026-12-08T20:30:11.000Z",
+  "source_revision": "544be13d7093e84a916de8a3cba830d6f42a187d",
   "changelog": [
-    "Enlarge the intake benchmark to 40 development and 81 held-back papers (#576)"
+    "Close the intake benchmark follow-ups from the expansion review (#596)",
+    "Move four open held-back papers to a dev-gold split for the extraction gold (#595)",
+    "Add s2fgrn from #597 (#601)"
   ]
 }
