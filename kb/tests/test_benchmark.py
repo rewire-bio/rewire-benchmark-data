@@ -50,26 +50,30 @@ class TestSelectionAndCommon(unittest.TestCase):
 
         dev_ids = {r["source_id"] for r in rows if r["split"] == "dev"}
         test_ids = {r["source_id"] for r in rows if r["split"] == "test"}
+        # dev-gold: held-back papers moved out for the extraction gold standard (kb/gold/selection.json).
+        dev_gold_ids = {r["source_id"] for r in rows if r["split"] == "dev-gold"}
         self.assertIn("2ome-lm-2025", dev_ids)
         self.assertIn("clape-smb-2024", dev_ids)
         self.assertNotIn("2ome-lm-2025", test_ids)
         self.assertNotIn("clape-smb-2024", test_ids)
         self.assertEqual(len(dev_ids), 40)
-        self.assertEqual(len(test_ids), 81)
+        self.assertEqual(len(test_ids) + len(dev_gold_ids), 81)
+        self.assertLessEqual(len(dev_gold_ids), 5)
 
         for r in rows:
             self.assertIn(r["cohort"], ("v1", "v2"))
             self.assertGreaterEqual(r["number_of_gold_results"], 10)
             if r["source_id"] not in bench_select.DEV_PINNED_SOURCES:
-                self.assertEqual(r["split"], bench_select.split_from_doi(r["doi"]))
+                original = "test" if r["split"] == "dev-gold" else r["split"]
+                self.assertEqual(original, bench_select.split_from_doi(r["doi"]))
 
     def test_cohort_v1_is_the_original_forty_papers(self) -> None:
         import hashlib
 
         v1 = bench_common.load_selected_papers(bench_common.PAPERS_PATH, cohort="v1")
         self.assertEqual(sum(1 for r in v1 if r["split"] == "dev"), 20)
-        self.assertEqual(sum(1 for r in v1 if r["split"] == "test"), 20)
-        ids = sorted((r["source_id"], r["split"]) for r in v1)
+        self.assertEqual(sum(1 for r in v1 if r["split"] in ("test", "dev-gold")), 20)
+        ids = sorted((r["source_id"], "test" if r["split"] == "dev-gold" else r["split"]) for r in v1)
         self.assertEqual(
             hashlib.sha256(json.dumps(ids).encode("utf-8")).hexdigest(),
             "907153a683d73a3f9c6fb8f5b5d5a758896a37e6b7d833c627eac67e40e4eaa4",

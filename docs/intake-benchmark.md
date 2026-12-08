@@ -6,7 +6,7 @@ The full list of measures the pipeline should be held to, and which of them this
 
 ## Goal
 
-Prior automated tests verified only synthetic fixtures and seven structured-text parity sources. This benchmark measures extraction, attachment, entity grounding, automated quality checks, repeatability, and cost across 121 stratified papers already checked into the store (40 `dev`, 81 held-back `test`), plus store-wide grounding and known-finding gold sets.
+Prior automated tests verified only synthetic fixtures and seven structured-text parity sources. This benchmark measures extraction, attachment, entity grounding, automated quality checks, repeatability, and cost across 121 stratified papers already checked into the store (40 `dev`, 77 held-back `test`, and 4 `dev-gold` papers moved out of `test` for the extraction gold standard), plus store-wide grounding and known-finding gold sets.
 
 All runs are deterministic and offline once archived source bytes are present in `data/archive/cache/`. No language model calls are made (`use_label_stage=False`). Where a metric cannot be measured (for example `0` items eligible or a field the pipeline does not produce), the scorecard reports `not measured` with the reason and never substitutes `0.0%`.
 
