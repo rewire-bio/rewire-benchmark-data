@@ -54,7 +54,7 @@ ANNOTATORS = {
     "gemini": {"family": "gemini", "model": "gemini-3.1-pro-preview"},
     "carbon": {"family": "agy", "model": "gemini-4-carbon-high"},
     "neon": {"family": "agy", "model": "gemini-4-neon-xhigh"},
-    "astra": {"family": "codex", "model": "gpt-6-astra", "effort": "xhigh"},
+    "astra": {"family": "codex", "model": "gpt-6.2-astra", "effort": "xhigh"},
 }
 # USD per million tokens; prompts over 200k tokens are billed at the higher rate.
 GEMINI_PRICES = {"gemini-3.1-pro-preview": {"input": 2.00, "output": 12.00, "cached": 0.20,
