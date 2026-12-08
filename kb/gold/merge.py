@@ -16,7 +16,8 @@ Steps (gold brief, "Adjudication"):
 4. PDF token sweep: every numeric token in an inventoried table region that no annotator placed.
 5. Everything else becomes a dispute for the blind two-family model ruling (adjudicate.py).
 
-Merging is by majority: a cell enters the gold when at least 2 annotators agree on its value and
+Merging is by majority: a cell enters the gold when more than half of the annotators (2 of 3,
+3 of 4) agree on its value and
 position, and each semantic field takes the reading at least 2 annotators agree on. Fields with no
 majority, and cells only one annotator has that the source check cannot settle, go to the blind
 adjudication.
@@ -295,12 +296,13 @@ def same(f: str, a, b) -> bool:
 FIELDS = ("value", "labels") + SEM_FIELDS
 
 
-def majority(f: str, readings: dict) -> tuple[str | None, list[str]]:
-    """The annotator whose reading of field f agrees with the most others (at least 2 in all), and who agrees with it."""
+def majority(f: str, readings: dict, n_annotators: int) -> tuple[str | None, list[str]]:
+    """The reading of field f that more than half of all annotators share (2 of 3, 3 of 4), and who shares it."""
+    need = max(2, n_annotators // 2 + 1)
     best, best_agree = None, []
     for name, v in readings.items():
         agree = [m for m, w in readings.items() if same(f, v, w)]
-        if len(agree) >= 2 and len(agree) > len(best_agree):
+        if len(agree) >= need and len(agree) > len(best_agree):
             best, best_agree = name, agree
     return best, best_agree
 
@@ -343,9 +345,12 @@ def merge(sealed: Path, paths: dict[str, Path]) -> dict:
         stats["presence"][len(present)] += 1
         for n in names:
             stats[f"presence_with_majority|{n}"]["n"] += 1
-            stats[f"presence_with_majority|{n}"]["agree"] += (n in cl) == (len(cl) >= 2)
-        if len(cl) == 1:
+            stats[f"presence_with_majority|{n}"]["agree"] += (n in cl) == (len(cl) >= max(2, len(names) // 2 + 1))
+        if len(cl) < max(2, len(names) // 2 + 1):
             who, c = next(iter(cl.items()))
+            if len(cl) > 1:
+                disputes.append({"readings": cl, "absent": [n for n in names if n not in cl], "fields": ["presence"], "ftype": ft})
+                continue
             if ft == "pdf":
                 ok, why = pdf_settle(c, reader, _region(c, inv[who]), reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
                 if ok:
@@ -356,7 +361,7 @@ def merge(sealed: Path, paths: dict[str, Path]) -> dict:
         disputed, fields_from = [], {}
         for f in FIELDS:
             readings = {n: field_value(c, f, pre) for n, c in cl.items()}
-            winner, agree = majority(f, readings)
+            winner, agree = majority(f, readings, len(names))
             for n in cl:
                 key = f"field|{ft}|{f}"
                 stats[key + f"|with_majority|{n}"]["n"] += winner is not None

@@ -49,6 +49,7 @@ RENDER_DPI = 150
 MAX_DPI = 300
 ANNOTATORS = {
     "opus": {"family": "claude", "model": "claude-opus-5-5", "effort": "high"},
+    "fable": {"family": "claude", "model": "claude-fable-5-2", "effort": "high"},
     "sonnet": {"family": "claude", "model": "claude-sonnet-5-5"},
     "gemini": {"family": "gemini", "model": "gemini-3.1-pro-preview"},
     "carbon": {"family": "agy", "model": "gemini-4-carbon-high"},
