@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-08T20:18:56Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #600: intake-600-20261208-method-ms-agg. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added.",
+    "Revised once after the reviewer agent requested changes; revision.json lists each field dropped, reworded or kept with a cited passage, and each ruling on a possible duplicate."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "c43c4d7dc1c7d4d1b0f92e293b34726d8a2ef63484fabca165272cd19bb5b55e",
+    "kg.json": "ecf5bd218cd07f8b3596fa036e53b237188a27668e98edbdd0d76198a2d91659",
+    "revision.json": "e0b49e5650f65747e99cf67eda234ffc489f62dd35af3be0e9785f5200c560cd"
+  },
+  "source_artifacts": {
+    "intake-600-20261208-source-2611-40614-ms-agg-learning-to-aggregate-tandem-mass-spectrom": "1f249e0480c90285f544adeb79d9cd16bc2fe46bf40701b00e28b74890d5ae4f",
+    "intake-600-20261208-source-arxiv-org-pdf-2611-40614": "0bde7dac8d8119fa7ec60acee779913d6aefc8c0a480821b8f22569da0923b3a",
+    "intake-600-20261208-source-github-hassounlab-ms-agg-learning-to-aggregate-tandem-mass-s": "27bb16ac7dc44419932ffb3d643ccf64e037864cf7797d35cc2f7b6375951158"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48150608375",
+  "revision": {
+    "revised_at": "2026-12-08T20:24:39Z",
+    "review_commit": "9a8357afb380d1b83b698f656cbee682a449febd",
+    "fields": [
+      "intake-600-20261208-method-ms-agg duplicates: rule"
+    ]
+  }
+}
