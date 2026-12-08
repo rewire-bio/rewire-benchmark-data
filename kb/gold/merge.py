@@ -294,6 +294,13 @@ def same(f: str, a, b) -> bool:
 
 
 FIELDS = ("value", "labels") + SEM_FIELDS
+FAMILY = {"opus": "claude", "fable": "claude", "sonnet": "claude", "carbon": "gemini", "neon": "gemini", "gemini": "gemini"}
+
+
+def family_split(agree: list[str], present: list[str]) -> bool:
+    """The majority is one model family and a present annotator of another family dissents."""
+    fams = {FAMILY.get(n, n) for n in agree}
+    return len(fams) == 1 and any(FAMILY.get(n, n) not in fams for n in present if n not in agree)
 
 
 def majority(f: str, readings: dict, n_annotators: int) -> tuple[str | None, list[str]]:
@@ -358,7 +365,7 @@ def merge(sealed: Path, paths: dict[str, Path]) -> dict:
                     continue
             disputes.append({"readings": {who: c}, "absent": [n for n in names if n != who], "fields": ["presence"], "ftype": ft})
             continue
-        disputed, fields_from = [], {}
+        disputed, fields_from, split_fields = [], {}, []
         for f in FIELDS:
             readings = {n: field_value(c, f, pre) for n, c in cl.items()}
             winner, agree = majority(f, readings, len(names))
@@ -378,11 +385,14 @@ def merge(sealed: Path, paths: dict[str, Path]) -> dict:
                 disputed.append(f)
             else:
                 fields_from[f] = winner
+                if family_split(agree, list(cl)):
+                    split_fields.append(f)
+                    stats[f"family_split|{ft}|{f}"]["n"] += 1
         base = max(cl, key=lambda n: sum(1 for w in fields_from.values() if w == n))
         cell = merged_cell(cl, base, fields_from)
         if not disputed:
             gold.append({"cell": cell, "source": base, "status": "majority", "method": "majority", "ftype": ft, "fields_from": fields_from,
-                         "annotators": present})
+                         "annotators": present, "family_split": split_fields})
             continue
         if disputed == ["value"] and ft == "pdf":
             for who, c in cl.items():
@@ -403,7 +413,8 @@ def merge(sealed: Path, paths: dict[str, Path]) -> dict:
     agreement = {k: dict(v) for k, v in sorted(stats.items())}
     counts = {"clusters": len(clusters), "majority": sum(1 for g in gold if g["status"] == "majority"),
               "settled_deterministic": sum(1 for g in gold if g["status"] == "settled"), "disputes": len(disputes),
-              "presence": dict(stats["presence"]), "sweep_tokens": len(sweep)}
+              "presence": dict(stats["presence"]), "sweep_tokens": len(sweep),
+              "family_split_category": sum(1 for g in gold if "category" in (g.get("family_split") or []))}
     return {"pre": pre, "gold": gold, "disputes": disputes, "spot": spot, "sweep": sweep, "agreement": agreement, "counts": counts}
 
 
