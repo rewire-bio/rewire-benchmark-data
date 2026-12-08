@@ -54,6 +54,7 @@ ANNOTATORS = {
     "gemini": {"family": "gemini", "model": "gemini-3.1-pro-preview"},
     "carbon": {"family": "agy", "model": "gemini-4-carbon-high"},
     "neon": {"family": "agy", "model": "gemini-4-neon-xhigh"},
+    "astra": {"family": "codex", "model": "gpt-6-astra", "effort": "xhigh"},
 }
 # USD per million tokens; prompts over 200k tokens are billed at the higher rate.
 GEMINI_PRICES = {"gemini-3.1-pro-preview": {"input": 2.00, "output": 12.00, "cached": 0.20,
@@ -524,7 +525,7 @@ def spent(ledger: Path) -> float:
 
 async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float, stop_usd: float) -> dict:
     spec = ANNOTATORS[annotator]
-    prompt = PROMPT.format(annotator=annotator, paper_id=d.name) + (AGY_PROMPT_NOTE if spec["family"] == "agy" else "")
+    prompt = PROMPT.format(annotator=annotator, paper_id=d.name) + (AGY_PROMPT_NOTE if spec["family"] in ("agy", "codex") else "")
     key = replay_key(annotator, d, prompt)
     if (store / key / "meta.json").is_file():
         return {"replayed": True, "key": key, **json.loads((store / key / "meta.json").read_text())}
@@ -534,6 +535,11 @@ async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float
     try:
         if spec["family"] == "claude":
             meta, tr, hooks = await asyncio.wait_for(run_claude(d, spec["model"], prompt, spec.get("effort")), SESSION_TIMEOUT_S)
+        elif spec["family"] == "codex":
+            import codex_wrap
+            meta = await asyncio.to_thread(codex_wrap.run, d, prompt, spec["model"], spec.get("effort") or "xhigh", SESSION_TIMEOUT_S)
+            meta["audit"] = codex_wrap.audit(d)
+            tr, hooks = [], []
         elif spec["family"] == "agy":
             import agy_wrap
             meta = await asyncio.to_thread(agy_wrap.run, d, prompt, spec["model"], SESSION_TIMEOUT_S)
@@ -545,10 +551,10 @@ async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float
             meta, tr, hooks = await asyncio.wait_for(run_gemini(d, spec["model"], prompt, stop_usd), SESSION_TIMEOUT_S)
     except asyncio.TimeoutError:
         meta, tr, hooks = {"returncode": -9, "error": "timeout"}, [], []
-    if spec["family"] == "agy":
+    if spec["family"] in ("agy", "codex"):
         with open(ledger, "a") as fh:
             fh.write(json.dumps({"model": spec["model"], "label": f"gold-annotate:{annotator}:{d.name}", "key": key, "usd": 0.0,
-                                 "billing": "agy-subscription", **((meta.get("usage") or {}))}) + "\n")
+                                 "billing": meta.get("billing", "agy-subscription"), **((meta.get("usage") or {}))}) + "\n")
     if spec["family"] == "gemini":
         with open(ledger, "a") as fh:
             fh.write(json.dumps({"model": spec["model"], "label": f"gold-annotate:{annotator}:{d.name}", "key": key,
