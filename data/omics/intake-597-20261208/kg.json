@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-08-64b449ed29dc",
+    "statements": 2896343,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "7797a4bc822855e1d41f6ab0799511ad1476f46ed660bfa73d0f03e4a08fca49",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-08-64b449ed29dc",
+    "manifest_sha256": "5f84444bd92db8c53a3fe329375fd74f96c6ed874923da036d9dfa2910a57ce0",
+    "batch_sha256": "7797a4bc822855e1d41f6ab0799511ad1476f46ed660bfa73d0f03e4a08fca49",
+    "added": [
+      {
+        "id": "intake-597-20261208-method-s2fgrn",
+        "kind": "method",
+        "label": "s2fgrn",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-597-20261208-source-github-regulatory-genomics-s2fgrn-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - regulatory-genomics/s2fgrn · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-597-20261208-source-github-regulatory-genomics-s2fgrn-github",
+        "kind": "source",
+        "label": "GitHub - regulatory-genomics/s2fgrn · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-467-20261127-source-github-evo-design-icl-regulatory-github",
+            "in": "release",
+            "kind": "source",
+            "label": "GitHub - evo-design/ICL_regulatory · GitHub",
+            "match": "search"
+          },
+          {
+            "id": "regulatory-variant-20261009-source-tang2025",
+            "in": "release",
+            "kind": "source",
+            "label": "Evaluating the representational power of pre-trained DNA language models for regulatory genomics",
+            "match": "search"
+          },
+          {
+            "id": "intake-467-20261127-source-few-shot-regulatory-sequence-design-with-a-genomic-language",
+            "in": "release",
+            "kind": "source",
+            "label": "Few-shot regulatory sequence design with a genomic language model | bioRxiv",
+            "match": "search"
+          },
+          {
+            "id": "intake-597-20261208-method-s2fgrn",
+            "in": "draft",
+            "kind": "method",
+            "label": "s2fgrn",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
