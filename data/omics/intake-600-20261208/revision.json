@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent when it revised this batch after a review by the reviewer agent. One revision per pull request. A cited passage, a new wording and a ruling on a possible duplicate are the intake agent's claims; the reviewer checks each against the source and the store.",
+  "pull": 603,
+  "review": {
+    "id": 6248814296,
+    "commit": "9a8357afb380d1b83b698f656cbee682a449febd",
+    "verdict_from": "marker"
+  },
+  "revised_at": "2026-12-08T20:24:39Z",
+  "model": "claude-sonnet-5-5",
+  "fields": [
+    {
+      "id": "intake-600-20261208-method-ms-agg",
+      "field": "duplicates",
+      "verdict": "fail",
+      "problem": "possible duplicate lit-otheromics-20261011-msgwild-model-ms-bart (\"MS-BART\") in the store has no ruling in kg.json",
+      "action": "rule",
+      "rulings": [
+        {
+          "id": "lit-otheromics-20261011-msgwild-model-ms-bart",
+          "label": "MS-BART",
+          "kind": "model",
+          "ruling": "distinct",
+          "ground": "different_resource",
+          "new_quote": "combine annotation-model scores with candidate-level features",
+          "store_quote": "spectrum-to-molecule generation model",
+          "shared": [],
+          "locator": "Ruled in the revision after review: a different resource. New record: \"combine annotation-model scores with candidate-level features\". Store record lit-otheromics-20261011-msgwild-model-ms-bart (model): \"spectrum-to-molecule generation model\". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. The two records share no address. MS-AGG is a learned aggregation framework that ranks candidates and keeps the constituent annotation models fixed, while MS-BART is a spectrum-to-molecule generation model, so it is a different kind of resource.",
+          "store_record": {
+            "id": "lit-otheromics-20261011-msgwild-model-ms-bart",
+            "kind": "model",
+            "name": "MS-BART",
+            "description": "MS-BART spectrum-to-molecule generation model.",
+            "addresses": [
+              "https://arxiv.org/abs/2606.19624v1",
+              "https://github.com/OpenDFM/MS-BART",
+              "https://figshare.com/articles/dataset/MS-BART-Model-Weights-Data/30393544",
+              "https://arxiv.org/abs/2510.20615"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "derived": [],
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48152889471"
+}
