@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-07T21:59:13.000Z",
-  "source_revision": "e4f048cb9bf4bec2024e3b8b98a4be87d150ce8e",
+  "released_at": "2026-12-08T09:55:55.000Z",
+  "source_revision": "125d883e24e101a5e2c746b1e29d3d40cddd7680",
   "changelog": [
-    "Add Spec2Function from #589 (#592)"
+    "Enlarge the intake benchmark to 40 development and 81 held-back papers (#576)"
   ]
 }
