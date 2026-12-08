@@ -58,6 +58,11 @@ on:
         options:
           - all
           - v1
+      accept_lower_reference:
+        description: "With reseed_reference: store the new reference even if tracked metrics fell beyond tolerance against the old one"
+        required: false
+        default: false
+        type: boolean
       reseed_reference:
         description: "On main with set all: skip the gate against the previous full run and store this run as the new reference (after a gold change or a key rotation)"
         required: false
@@ -315,6 +320,7 @@ jobs:
         if: success() && steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed == 'true'
         env:
           REF_KEY: ${{ secrets.INTAKE_BENCH_REFERENCE_KEY }}
+          ACCEPT_LOWER: ${{ inputs.accept_lower_reference }}
         run: |
           ref="$RUNNER_TEMP/intake-bench-reference/scorecard.json.enc"
           prev="$RUNNER_TEMP/previous-scorecard.json"
@@ -322,9 +328,21 @@ jobs:
           if [ -f "$ref" ] && [ -n "${REF_KEY:-}" ]; then
             openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:REF_KEY -in "$ref" -out "$prev" 2>/dev/null || rm -f "$prev"
           fi
-          line=$(python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --count-falls-against "$prev")
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          refuse=""
+          if [ "$ACCEPT_LOWER" != "true" ]; then
+            refuse="--refuse-falls"
+          fi
+          set +e
+          # shellcheck disable=SC2086
+          out=$(python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --count-falls-against "$prev" $refuse)
+          rc=$?
+          set -e
+          echo "$out"
+          echo "$out" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ACCEPT_LOWER" = "true" ]; then
+            echo "accept_lower_reference was set by ${GITHUB_ACTOR}." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $rc
 
       - name: Encrypt this run's scorecard as the new reference
         if: success() && steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed == 'true'
