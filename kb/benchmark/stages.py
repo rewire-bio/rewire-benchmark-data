@@ -1854,8 +1854,8 @@ class IngestTimeoutError(RuntimeError):
 
 
 def _ingest_timeout_error(source_id: str, detail: str, split: str | None) -> IngestTimeoutError:
-    # CI logs are public, so only a development paper is named.
-    who = source_id if split == "dev" else "a held-back or Stage 5 paper"
+    # CI logs are public, so a held-back paper is never named.
+    who = "a held-back paper" if split in (None, "test") else source_id
     return IngestTimeoutError(f"ingest of {who} timed out ({detail}); rerun on a less loaded machine")
 
 
@@ -4451,10 +4451,11 @@ def _evaluate_single_kf_item(
         dict[str, str],
         dict[str, Any],
         str,
+        str,
     ],
     worker_ctx: _WorkerContext,
 ) -> tuple[tuple[str, str], dict[str, Any], dict[str, Any] | None, dict[str, Any], float, float, str]:
-    sid, akey, strip_list, study_sources_list, obj_meta, root, base_db_path, scratch_dir, directions, disc_rules, kf_input_hash = task
+    sid, akey, strip_list, study_sources_list, obj_meta, root, base_db_path, scratch_dir, directions, disc_rules, kf_input_hash, item_split = task
     raw_bytes = read_archive_bytes(akey, root)
     assert raw_bytes is not None
     strip_set = set(strip_list)
@@ -4475,7 +4476,7 @@ def _evaluate_single_kf_item(
         measure_memory=False,
     )
     if res["ingest_timeout"]:
-        raise _ingest_timeout_error(sid, str(res["ingest_timeout"]), None)
+        raise _ingest_timeout_error(sid, str(res["ingest_timeout"]), item_split)
     item_pipe_s = time.perf_counter() - t_p0
 
     qc_findings = res["receipt"]["qc_findings"]
@@ -4973,6 +4974,8 @@ def run_stage5_quality_checks(
     kf_cost_by_key: dict[tuple[str, str], dict[str, Any]] = {}
     kf_ckpt_paths: dict[tuple[str, str], Path] = {}
     todo_kf: list[Any] = []
+    # A source run for several findings counts as held back if any of them is.
+    held_back_kf_sids = {item.get("source_id") for item in kf_items if item.get("split") == "test"}
 
     for item in kf_items:
         if item.get("polarity") == "target" and not item.get("has_implemented_check", True):
@@ -5040,6 +5043,7 @@ def run_stage5_quality_checks(
             directions,
             disc_rules,
             kf_input_hash,
+            "test" if sid in held_back_kf_sids else str(item.get("split") or "external"),
         ))
 
     clean_eligible_sids = _find_clean_test_papers(paper_promoted_cache, known, snapshot)
