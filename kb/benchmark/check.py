@@ -775,11 +775,39 @@ def count_falls(current: dict[str, Any], previous: dict[str, Any]) -> int:
     return falls
 
 
-def git_show(ref_path: str) -> str | None:
+def git_show(ref_path: str, root: Path = REPO_ROOT) -> str | None:
     import subprocess
 
-    res = subprocess.run(["git", "show", ref_path], cwd=REPO_ROOT, capture_output=True, text=True)
+    res = subprocess.run(["git", "show", ref_path], cwd=root, capture_output=True, text=True)
     return res.stdout if res.returncode == 0 else None
+
+
+def last_full_held_back(
+    ref: str, set_name: str = "all", root: Path = REPO_ROOT
+) -> tuple[dict[str, Any] | None, set[str] | None]:
+    """The newest committed held_back block with totals reachable from ref, with its clean ids.
+
+    A block written with --accept-membership-change carries no totals, so the comparison that
+    matters for a new full write is with the last full one, however many withheld writes followed.
+    """
+    import subprocess
+
+    res = subprocess.run(
+        ["git", "log", "--format=%H", ref, "--", "kb/benchmark/baseline.json"], cwd=root, capture_output=True, text=True
+    )
+    for sha in res.stdout.split():
+        text = git_show(f"{sha}:kb/benchmark/baseline.json", root)
+        if not text:
+            continue
+        hb = ((json.loads(text).get("sets") or {}).get(set_name) or {}).get("held_back")
+        if not hb or "gold_results" not in hb:
+            continue
+        papers_text = git_show(f"{sha}:kb/benchmark/papers.jsonl", root) or ""
+        ids = set(clean_held_back_ids([json.loads(l) for l in papers_text.splitlines() if l.strip()]))
+        if membership_sha256(sorted(ids)) != hb.get("membership_sha256"):
+            return hb, None
+        return hb, ids
+    return None, None
 
 
 def held_back_carriers() -> list[str]:
@@ -807,19 +835,16 @@ def allowlist_audit(bench_dir: Path, docs_paths: Any = None, base_ref: str | Non
     if carriers:
         problems.append(f"only kb/benchmark/baseline.json may carry a held_back block; also found in {len(carriers)} file(s)")
     if base_ref:
-        base_doc_text = git_show(f"{base_ref}:kb/benchmark/baseline.json")
-        base_papers_text = git_show(f"{base_ref}:kb/benchmark/papers.jsonl")
         cur_path = bench_dir / "baseline.json"
-        if base_doc_text and cur_path.is_file():
-            base_doc = json.loads(base_doc_text)
+        if cur_path.is_file():
             cur_doc = json.loads(cur_path.read_text(encoding="utf-8"))
-            base_papers = [json.loads(l) for l in (base_papers_text or "").splitlines() if l.strip()]
-            old_ids = set(clean_held_back_ids(base_papers)) if base_papers else None
             for set_name, entry in (cur_doc.get("sets") or {}).items():
-                old_hb = ((base_doc.get("sets") or {}).get(set_name) or {}).get("held_back")
+                if set_name == "dev":
+                    continue
+                old_hb, old_ids = last_full_held_back(base_ref, set_name)
                 why = membership_change_problem(old_hb, entry.get("held_back"), papers, old_ids)
                 if why:
-                    problems.append(f"baseline.json:{set_name} against {base_ref}: {why}")
+                    problems.append(f"baseline.json:{set_name} against the last full write before {base_ref}: {why}")
     if docs_paths is None:
         docs_paths = []
     elif isinstance(docs_paths, Path):
@@ -972,6 +997,11 @@ def main() -> int:
         help="Print only how many tracked metrics fell against this earlier full-run scorecard; never fails",
     )
     parser.add_argument(
+        "--refuse-falls",
+        action="store_true",
+        help="With --count-falls-against: exit non-zero if any tracked metric fell beyond tolerance",
+    )
+    parser.add_argument(
         "--audit-held-back",
         action="store_true",
         help="Fail if a committed baseline or docs/intake-benchmark.md carries held-back content outside the allowlist",
@@ -1013,7 +1043,17 @@ def main() -> int:
             return 0
         cur_sc = json.loads(args.scorecard.read_text(encoding="utf-8"))
         prev_sc = json.loads(args.count_falls_against.read_text(encoding="utf-8"))
-        print(f"Tracked metrics that fell against the previous reference: {count_falls(cur_sc, prev_sc)}")
+        verdict = compare_against_baseline(cur_sc, {"sets": {cur_sc["set"]: prev_sc}})
+        # A metric whose denominator changed (a gold change, the usual reason to reseed) is not a fall.
+        moved_denominators = {d["key"] for d in verdict["denominator_mismatches"]}
+        beyond = sum(1 for r in verdict["regressions"] if r["key"] not in moved_denominators)
+        print(
+            f"Tracked metrics that fell against the previous reference: {count_falls(cur_sc, prev_sc)} "
+            f"({beyond} beyond tolerance)"
+        )
+        if beyond and args.refuse_falls:
+            print("Refusing the reseed: tracked metrics fell beyond tolerance; dispatch with accept_lower_reference to accept them.")
+            return 1
         return 0
 
     if args.audit_held_back:
@@ -1102,12 +1142,17 @@ def main() -> int:
                 problems.append(f"{set_name}: the run does not cover every clean held-back paper")
                 continue
             old = ((existing_sets_before or {}).get(set_name) or {}).get("held_back") or {}
-            committed_papers_text = git_show("HEAD:kb/benchmark/papers.jsonl")
             old_ids = None
-            if committed_papers_text:
-                old_ids = set(clean_held_back_ids([json.loads(l) for l in committed_papers_text.splitlines() if l.strip()]))
-                if membership_sha256(sorted(old_ids)) != old.get("membership_sha256"):
-                    old_ids = None
+            if "gold_results" in old:
+                committed_papers_text = git_show("HEAD:kb/benchmark/papers.jsonl")
+                if committed_papers_text:
+                    old_ids = set(clean_held_back_ids([json.loads(l) for l in committed_papers_text.splitlines() if l.strip()]))
+                    if membership_sha256(sorted(old_ids)) != old.get("membership_sha256"):
+                        old_ids = None
+            else:
+                # The baseline on disk withholds its totals: compare with the last full write in history.
+                old, old_ids = last_full_held_back("HEAD", set_name)
+                old = old or {}
             if membership_change_problem(old, entry["held_back"], load_papers(), old_ids):
                 if args.accept_membership_change:
                     entry["held_back"] = {k: entry["held_back"][k] for k in ("papers", "membership_sha256")}

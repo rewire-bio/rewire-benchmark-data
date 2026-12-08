@@ -179,13 +179,19 @@ class TestSelectionAndCommon(unittest.TestCase):
     def test_stage5_item_stops_on_ingest_timeout_without_naming_it(self) -> None:
         from unittest import mock
 
-        task = ("held-back-sid", "k" * 64, [], [], {}, Path("."), Path("base.sqlite"), Path("scratch"), {}, {}, "h")
-        with mock.patch.object(bench_stages, "read_archive_bytes", return_value=b"x"), mock.patch.object(
-            bench_stages, "_run_paper_pipeline_isolated", return_value={"ingest_timeout": "spawnSync pdftotext ETIMEDOUT"}
-        ):
-            with self.assertRaises(bench_stages.IngestTimeoutError) as ctx:
-                bench_stages._evaluate_single_kf_item(task, None)  # type: ignore[arg-type]
-        self.assertNotIn("held-back-sid", str(ctx.exception))
+        def raised(sid: str, split: str) -> str:
+            task = (sid, "k" * 64, [], [], {}, Path("."), Path("base.sqlite"), Path("scratch"), {}, {}, "h", split)
+            with mock.patch.object(bench_stages, "read_archive_bytes", return_value=b"x"), mock.patch.object(
+                bench_stages, "_run_paper_pipeline_isolated", return_value={"ingest_timeout": "spawnSync pdftotext ETIMEDOUT"}
+            ):
+                with self.assertRaises(bench_stages.IngestTimeoutError) as ctx:
+                    bench_stages._evaluate_single_kf_item(task, None)  # type: ignore[arg-type]
+            return str(ctx.exception)
+
+        self.assertNotIn("held-back-sid", raised("held-back-sid", "test"))
+        self.assertIn("a held-back paper", raised("held-back-sid", "test"))
+        self.assertIn("dev-sid", raised("dev-sid", "dev"))
+        self.assertIn("external-sid", raised("external-sid", "external"))
 
     def test_nothing_published_when_a_clean_paper_is_missing(self) -> None:
         scorecard, papers = self._fixture_full_scorecard()
@@ -229,6 +235,49 @@ class TestSelectionAndCommon(unittest.TestCase):
         self.assertIsNone(bench_check.membership_change_problem(old_hb, withheld, papers, old_ids))
         # Same membership: nothing to check.
         self.assertIsNone(bench_check.membership_change_problem(new_hb, new_hb, papers, set(new_ids)))
+
+    def test_two_withheld_steps_still_compare_with_the_last_full_write(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "kb/benchmark").mkdir(parents=True)
+
+            def git(*args: str) -> None:
+                subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+            git("init", "-q")
+            git("config", "user.email", "t@example.org")
+            git("config", "user.name", "T")
+
+            def commit(n_clean: int, full: bool) -> list[dict]:
+                papers = [{"source_id": f"t{i}", "split": "test", "number_of_gold_results": 10} for i in range(n_clean)]
+                ids = sorted(p["source_id"] for p in papers)
+                hb = {"papers": n_clean, "membership_sha256": bench_publish.membership_sha256(ids)}
+                if full:
+                    hb.update({"gold_results": 10 * n_clean, "found": n_clean})
+                (root / "kb/benchmark/papers.jsonl").write_text("".join(json.dumps(p) + "\n" for p in papers), encoding="utf-8")
+                (root / "kb/benchmark/baseline.json").write_text(json.dumps({"sets": {"all": {"held_back": hb}}}), encoding="utf-8")
+                git("add", "-A")
+                git("commit", "-q", "-m", f"{n_clean} {full}")
+                return papers
+
+            commit(4, True)   # last full write: t0..t3
+            commit(5, False)  # t4 joins, totals withheld
+            papers = commit(6, False)  # t5 joins, totals withheld
+            old_hb, old_ids = bench_check.last_full_held_back("HEAD", "all", root)
+            self.assertEqual(old_hb["papers"], 4)
+            self.assertEqual(old_ids, {"t0", "t1", "t2", "t3"})
+            # A full write over t0..t5 differs from the last full write by 2 papers whose gold explains
+            # the whole move, so it would give their own figures.
+            ids6 = sorted(p["source_id"] for p in papers)
+            full6 = {"papers": 6, "membership_sha256": bench_publish.membership_sha256(ids6), "gold_results": 60, "found": 6}
+            self.assertIsNotNone(bench_check.membership_change_problem(old_hb, full6, papers, old_ids))
+            # After a third paper joins, the full write is allowed.
+            papers7 = papers + [{"source_id": "t6", "split": "test", "number_of_gold_results": 10}]
+            ids7 = sorted(p["source_id"] for p in papers7)
+            full7 = {"papers": 7, "membership_sha256": bench_publish.membership_sha256(ids7), "gold_results": 70, "found": 7}
+            self.assertIsNone(bench_check.membership_change_problem(old_hb, full7, papers7, old_ids))
 
     def test_count_falls_ignores_values(self) -> None:
         def sc(share: float) -> dict:
@@ -862,6 +911,39 @@ class TestStageScoringAndFaults(unittest.TestCase):
             self.assertEqual(sc2["failed_stages"], [])
             self.assertTrue(sc2["stage_status"]["stage1"].get("resumed"))
             self.assertFalse(sc2["stage_status"]["stage4"].get("resumed", False))
+
+    def test_stage5_resume_requires_the_same_promoted_batches(self) -> None:
+        from unittest import mock
+        import run as bench_run
+
+        calls: list[int] = []
+
+        def fake_stage5(**kwargs):
+            calls.append(len(kwargs["paper_promoted_cache"]))
+            return {"stage5": {"split": "all"}, "false_alarm_sample": [], "timing_s": {}}
+
+        with tempfile.TemporaryDirectory() as td:
+            root, papers_path = self._build_git_fixture_repo(td)
+            out_dir = Path(td) / "out_s5"
+
+            def run(resume: bool) -> None:
+                with mock.patch.object(bench_run, "run_stage5_quality_checks", side_effect=fake_stage5), mock.patch.object(
+                    bench_run, "format_scorecard_markdown", return_value=""
+                ):
+                    bench_run.run_benchmark(
+                        root=root, papers_path=papers_path, split="all", stages=["1", "5"], out_dir=out_dir, resume=resume
+                    )
+
+            run(False)
+            run(True)
+            self.assertEqual(len(calls), 1, "an unchanged resume reuses Stage 5")
+            # A paper's promoted batch changes (for example it was missing when Stage 5 last ran).
+            ckpt = sorted((out_dir / "papers").glob("*.json"))[0]
+            doc = json.loads(ckpt.read_text(encoding="utf-8"))
+            doc["promoted_cache_entry"] = {"split": "dev", "batch_records": [{"id": "new"}]}
+            ckpt.write_text(json.dumps(doc), encoding="utf-8")
+            run(True)
+            self.assertEqual(len(calls), 2, "a changed promoted batch reruns Stage 5")
 
     def test_fast_index_and_disc_graph_parity(self) -> None:
         with tempfile.TemporaryDirectory() as td:

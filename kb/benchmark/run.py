@@ -859,11 +859,7 @@ def run_benchmark(
     s4_cached = _load_stage_ckpt(
         out_dir, "4", input_hash=stage4_input_hash, required_files=(samples_dir / "grounding_wrong_parents.jsonl",)
     ) if (resume and "4" in active_stages) else None
-    s5_cached = _load_stage_ckpt(
-        out_dir, "5", input_hash=stage5_input_hash, required_files=(samples_dir / "qc_false_alarms.jsonl",)
-    ) if (resume and "5" in active_stages) else None
-
-    need_db = need_run_paper_stages or ("5" in active_stages and s5_cached is None)
+    need_db = need_run_paper_stages or "5" in active_stages
 
     with tempfile.TemporaryDirectory(prefix="intake-bench-") as tmp_str:
         scratch_dir = Path(tmp_str)
@@ -999,13 +995,22 @@ def run_benchmark(
             build_and_write_scorecard()
 
         if "5" in active_stages:
+            if not paper_promoted_cache:
+                paper_promoted_cache = _load_promoted_cache_from_checkpoints(out_dir, papers)
+            # Stage 5 reads the papers' promoted batches, so a resumed Stage 5 must have seen the same
+            # ones: a checkpoint written while some papers were missing or failed is not reused.
+            stage5_input_hash = sha256_canonical({
+                "base": stage5_input_hash,
+                "promoted": sorted([sid, sha256_canonical(entry)] for sid, entry in paper_promoted_cache.items()),
+            })
+            s5_cached = _load_stage_ckpt(
+                out_dir, "5", input_hash=stage5_input_hash, required_files=(samples_dir / "qc_false_alarms.jsonl",)
+            ) if resume else None
             if s5_cached is not None:
                 metrics["stage5"] = s5_cached["data"]
                 stage_status["stage5"] = {"status": "ok", "wall_seconds": s5_cached["wall_seconds"], "resumed": True}
                 cost_stages["stage5"] = {"wall_seconds": s5_cached["wall_seconds"], "resumed": True}
             else:
-                if not paper_promoted_cache:
-                    paper_promoted_cache = _load_promoted_cache_from_checkpoints(out_dir, papers)
                 t_s5 = time.perf_counter()
                 try:
                     s5_res = run_stage5_quality_checks(

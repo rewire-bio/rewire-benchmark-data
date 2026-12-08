@@ -147,6 +147,8 @@ To keep held-out `test` details isolated:
    - Each finding is tracked through a four-step funnel: `paper_readable`, `tables_extracted`, `cells_promoted`, and `expected_check_raised` (requiring an expected check rule to match the named target record IDs or target values rather than counting any unrelated flag on the paper).
    - Seeded single faults are a smoke test, not a general detection rate: fixed-seed faults are injected into unmodified promoted batches of clean eligible `dev` papers (`eligible_dev_papers`, `eligible_test_papers`), judged strictly on findings referencing the injected or mutated record IDs (never merely on rule name presence elsewhere in the batch), and reported as `"fault injectors detected: X of Y (smoke test on n development papers)"` alongside per-fault injection counts and check hits.
 
+   - A resumed run reuses a Stage 5 checkpoint only if the papers' promoted batches it read are the same as now, so a Stage 5 result computed while some papers were missing or had failed is recomputed.
+
 6. **Repeatability (Stage 6).** Runs every selected paper twice in isolated directories and reports both end-to-end repeatability and per-step repeatability (`extraction`, `promotion`, `grounding`). Steps with zero papers producing output report `not measured: 0 papers produced <step> output` rather than `0.0%`. In a normal run an ingest step that times out (for example `pdftotext` past its 30-second limit on a loaded machine) stops the run with an error instead of being scored, because the timed-out output differs from a normal one and would otherwise count as a repeatability failure.
 
 7. **Cost (Stage 7).** Measures per-paper, per-substep, and per-stage wall-clock seconds, traced Python allocation peak MiB, and process RSS peak MiB outside the hashed scorecard payload.
@@ -179,8 +181,9 @@ The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests 
 - `check.py --audit-held-back --base-ref origin/main` also requires the committed `held_back` membership digest to match the clean set in `papers.jsonl`, allows a `held_back` block in `kb/benchmark/baseline.json` only, and compares that block with the one on `main`.
 - Changing the clean held-back set (a paper added, removed or flagged `seen_in_development`) by 3 or more papers needs only a normal baseline refresh. A change by 1 or 2 papers would let the old and new totals give those papers' own figures, so it is refused unless:
   - the same change moves gold results by more than the changed papers explain (for example a store update lands in the same pull request); or
-  - the baseline is written with `check.py --write-baseline --accept-membership-change`. That write commits the new count and membership digest with the totals withheld; the full totals come back with the next ordinary baseline write, in a later pull request.
-- On a reseed, the job summary also gives how many tracked metrics fell against the reference being replaced (a count, no values). It does not block the reseed.
+  - the baseline is written with `check.py --write-baseline --accept-membership-change`. That write commits the new count and membership digest with the totals withheld.
+- Totals stay withheld until the clean set differs by 3 or more papers from the last write that carried totals, however many withheld writes came between. `--write-baseline` and `--audit-held-back --base-ref` both find that last full write in the git history of `kb/benchmark/baseline.json`, with the `papers.jsonl` of the same commit.
+- On a reseed, the job summary also gives how many tracked metrics fell against the reference being replaced, and how many fell beyond tolerance (counts, no values). A metric whose denominator changed is not counted as a fall. A reseed with any fall beyond tolerance is refused unless the dispatch also sets `accept_lower_reference: true`, which the job summary records with the dispatcher's name.
 
 ## Disclosures
 
