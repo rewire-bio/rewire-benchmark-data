@@ -225,7 +225,7 @@ jobs:
 
       - name: Audit committed baselines and docs against the held-back allowlist
         if: always()
-        run: python3 kb/benchmark/check.py --audit-held-back
+        run: python3 kb/benchmark/check.py --audit-held-back --base-ref origin/main
 
       # Full runs on main are also gated on every tracked metric against a reference scorecard. It
       # holds held-back detail, so it is never committed or published: it lives in the Actions cache,
@@ -257,7 +257,7 @@ jobs:
           fi
 
       - name: Restore previous full-run reference
-        if: steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed != 'true'
+        if: steps.ref.outputs.applies == 'true'
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/intake-bench-reference
@@ -310,6 +310,21 @@ jobs:
           cp -R "$RUNNER_TEMP/intake-benchmark-out" "$RUNNER_TEMP/intake-benchmark-dev-out"
           python3 kb/benchmark/run.py --set dev --resume --out "$RUNNER_TEMP/intake-benchmark-dev-out"
           python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-dev-out/scorecard.json" --baseline kb/benchmark/baseline.json
+
+      - name: Count tracked metrics that fell against the reference being replaced
+        if: success() && steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed == 'true'
+        env:
+          REF_KEY: ${{ secrets.INTAKE_BENCH_REFERENCE_KEY }}
+        run: |
+          ref="$RUNNER_TEMP/intake-bench-reference/scorecard.json.enc"
+          prev="$RUNNER_TEMP/previous-scorecard.json"
+          rm -f "$prev"
+          if [ -f "$ref" ] && [ -n "${REF_KEY:-}" ]; then
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:REF_KEY -in "$ref" -out "$prev" 2>/dev/null || rm -f "$prev"
+          fi
+          line=$(python3 kb/benchmark/check.py --scorecard "$RUNNER_TEMP/intake-benchmark-out/scorecard.json" --count-falls-against "$prev")
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Encrypt this run's scorecard as the new reference
         if: success() && steps.ref.outputs.applies == 'true' && steps.ref.outputs.reseed == 'true'

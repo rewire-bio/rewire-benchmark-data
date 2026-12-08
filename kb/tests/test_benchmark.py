@@ -214,6 +214,32 @@ class TestSelectionAndCommon(unittest.TestCase):
         # Publishing with no committed clean set to match shows no totals.
         self.assertIsNone(bench_publish.published_scorecard(scorecard, papers, {"membership_sha256": None})["held_back"])
 
+    def test_membership_change_of_one_or_two_papers_is_refused(self) -> None:
+        papers = [{"source_id": f"t{i}", "split": "test", "number_of_gold_results": 10 * (i + 1)} for i in range(5)]
+        old_ids = {"t0", "t1", "t2", "t3"}
+        new_ids = sorted(p["source_id"] for p in papers)
+        old_hb = {"papers": 4, "membership_sha256": bench_publish.membership_sha256(sorted(old_ids)), "gold_results": 100}
+        # t4 (gold 50) joins and gold moves by exactly 50: the difference is t4's own figures.
+        new_hb = {"papers": 5, "membership_sha256": bench_publish.membership_sha256(new_ids), "gold_results": 150}
+        self.assertIsNotNone(bench_check.membership_change_problem(old_hb, new_hb, papers, old_ids))
+        # Gold also moved for unchanged papers in the same change: allowed.
+        self.assertIsNone(bench_check.membership_change_problem(old_hb, dict(new_hb, gold_results=153), papers, old_ids))
+        # Totals withheld for this write (--accept-membership-change): allowed.
+        withheld = {k: new_hb[k] for k in ("papers", "membership_sha256")}
+        self.assertIsNone(bench_check.membership_change_problem(old_hb, withheld, papers, old_ids))
+        # Same membership: nothing to check.
+        self.assertIsNone(bench_check.membership_change_problem(new_hb, new_hb, papers, set(new_ids)))
+
+    def test_count_falls_ignores_values(self) -> None:
+        def sc(share: float) -> dict:
+            return {"metrics": {"stage1": {"overall": {"papers": 4, "table_share": share, "candidate_share": 0.5}}}}
+
+        self.assertEqual(bench_check.count_falls(sc(0.4), sc(0.5)), 1)
+        self.assertEqual(bench_check.count_falls(sc(0.5), sc(0.5)), 0)
+
+    def test_only_one_file_carries_held_back(self) -> None:
+        self.assertEqual(bench_check.held_back_carriers(), ["kb/benchmark/baseline.json"])
+
     def test_allowlist_audit_flags_extra_held_back_keys(self) -> None:
         test_ids = {"t1"}
         bad = {"sets": {"all": {"set": "all", "held_back": {"papers": 5, "by_stratum": {}}, "metrics": {}}}}

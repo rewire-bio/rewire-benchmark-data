@@ -175,7 +175,12 @@ The `.github/workflows/intake-benchmark.yml` workflow triggers on pull requests 
   - The reference is fixed: ordinary green runs do not replace it, so the gate cannot drift. Unlike `main`'s earlier committed baseline, a change to it leaves no reviewable diff; instead each reseed is logged in the job summary with who dispatched it and when.
   - A missing secret, a missing reference or one that cannot be decrypted fails the run.
   - To create or replace the reference (first run, a deliberate gold or known-finding change, or a key rotation), dispatch the workflow on `main` with `set: all` and `reseed_reference: true`. That run skips the reference gate, but must pass the structural checks, the committed clean held-back totals and the committed development baseline (rechecked from the same run's development papers) before it is stored.
-- Held-back totals are published or compared only when the run covers exactly the committed clean set (same count and membership digest). Otherwise the run fails, saying only how many clean papers are missing, and prints no totals. `--write-baseline` refuses a run that misses a clean paper, and a change of the clean set by fewer than 3 papers.
+- Held-back totals are published or compared only when the run covers exactly the committed clean set (same count and membership digest). Otherwise the run fails, saying only how many clean papers are missing, and prints no totals. `--write-baseline` refuses a run that misses a clean paper.
+- `check.py --audit-held-back --base-ref origin/main` also requires the committed `held_back` membership digest to match the clean set in `papers.jsonl`, allows a `held_back` block in `kb/benchmark/baseline.json` only, and compares that block with the one on `main`.
+- Changing the clean held-back set (a paper added, removed or flagged `seen_in_development`) by 3 or more papers needs only a normal baseline refresh. A change by 1 or 2 papers would let the old and new totals give those papers' own figures, so it is refused unless:
+  - the same change moves gold results by more than the changed papers explain (for example a store update lands in the same pull request); or
+  - the baseline is written with `check.py --write-baseline --accept-membership-change`. That write commits the new count and membership digest with the totals withheld; the full totals come back with the next ordinary baseline write, in a later pull request.
+- On a reseed, the job summary also gives how many tracked metrics fell against the reference being replaced (a count, no values). It does not block the reseed.
 
 ## Disclosures
 
@@ -185,7 +190,7 @@ Earlier commits of pull request 576, which stay readable through `refs/pull/576`
 
 ### Current baseline (121 papers: 40 `dev`, 81 `test`)
 
-`kb/benchmark/baseline.json` holds local normal runs (zero `cache_missing`, no failed stages, no ingest timeouts) of the pipeline code on `main` at `948b8056`, before the first CI run of the enlarged set. The `dev` run used 4 workers; the `all` run used 2 workers and 1 worker to finish, because on the local machine `pdftotext` hit its 30-second limit on a few PDFs with 4 workers. `main`'s first `--set all` run may differ by machine and need a baseline refresh.
+`kb/benchmark/baseline.json` holds local normal runs (zero `cache_missing`, no failed stages, no ingest timeouts) of the pipeline code on `main` at `948b8056` with this benchmark harness, before the first CI run of the enlarged set. The `dev` run used 4 workers; the `all` run used 2 workers, because on the local machine `pdftotext` hit its 30-second limit on a few PDFs with 4 workers. `main`'s first `--set all` run may differ by machine and need a baseline refresh.
 
 | Measure | `dev` (40) |
 | --- | ---: |
@@ -208,7 +213,7 @@ Clean held-back totals (`72` papers; the `9` seen in development are left out):
 | Agreement: `reported_name` / `metric` / `direction` / `unit` | 90.9% / 98.8% / 98.8% / 91.1% |
 | Repeatability | 72 / 72 |
 
-Without `sahraeian2022` (over the 15% cap, `0` found, `0` promoted), `dev` found is `2,728/8,844` (`30.8%`); found and promoted and promoted total are unchanged. No held-back paper is over the cap. Wall time: `471s` for `dev` (4 workers). The 40-paper `dev` benchmark step took 17 min 24 s in CI.
+Without `sahraeian2022` (over the 15% cap, `0` found, `0` promoted), `dev` found is `2,728/8,844` (`30.8%`); found and promoted and promoted total are unchanged. No held-back paper is over the cap. Wall time: `504s` for `dev` (4 workers) and `1,618s` for `all` (2 workers). The 40-paper `dev` benchmark step took 17 min 24 s in CI.
 
 Results for the original 40 papers before cohort v2, including their earlier per-paper `dev` tables, are in this document's git history. `kb/benchmark/baseline-v1.json` is the cohort v1 `dev` baseline measured with the current code.
 

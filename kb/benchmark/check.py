@@ -22,7 +22,9 @@ if str(BENCH_DIR) not in sys.path:
 from common import PAPERS_PATH, REPO_ROOT  # noqa: E402
 from publish import (  # noqa: E402
     PUBLISHED_EXTRA_KEYS,
+    clean_held_back_ids,
     contains_any,
+    membership_sha256,
     has_test_rows,
     held_back_set,
     held_back_set_problems,
@@ -718,13 +720,106 @@ def baseline_doc_problems(name: str, doc: dict[str, Any], test_ids: set[str]) ->
     return problems
 
 
-def allowlist_audit(bench_dir: Path, docs_paths: Any = None) -> list[str]:
+SMALL_MEMBERSHIP_CHANGE = 3
+
+
+def membership_change_problem(
+    old_hb: dict[str, Any] | None,
+    new_hb: dict[str, Any] | None,
+    papers: list[dict[str, Any]],
+    old_ids: set[str] | None = None,
+) -> str | None:
+    """Why two committed held-back blocks would give single papers' figures, or None.
+
+    A change of the clean set by 1 or 2 papers is allowed only when the new block withholds its
+    totals (--accept-membership-change), or when gold results moved by more than the changed
+    papers explain, so the difference is not those papers' own figures.
+    """
+    if not old_hb or not new_hb or not old_hb.get("membership_sha256"):
+        return None
+    if old_hb["membership_sha256"] == new_hb.get("membership_sha256"):
+        return None
+    new_ids = set(clean_held_back_ids(papers))
+    if old_ids is not None:
+        changed = old_ids ^ new_ids
+        size = len(changed)
+    else:
+        changed = None
+        size = abs(int(old_hb.get("papers") or 0) - int(new_hb.get("papers") or 0)) or 1
+    if size >= SMALL_MEMBERSHIP_CHANGE:
+        return None
+    if "gold_results" not in new_hb or "gold_results" not in old_hb:
+        return None
+    if changed is not None:
+        gold = {p["source_id"]: int(p.get("number_of_gold_results") or 0) for p in papers}
+        explained = sum(gold.get(sid, 0) for sid in changed & new_ids) - sum(gold.get(sid, 0) for sid in changed - new_ids)
+        if int(new_hb["gold_results"]) - int(old_hb["gold_results"]) != explained:
+            return None
+    return (
+        f"the clean held-back set changes by {size} paper(s) while the totals move only as those papers explain, "
+        "so the old and new totals would give their own figures; write with --accept-membership-change "
+        "(totals withheld for that write) or change the set 3 or more papers at a time"
+    )
+
+
+def count_falls(current: dict[str, Any], previous: dict[str, Any]) -> int:
+    """How many tracked metrics moved the wrong way against an earlier scorecard, at any size."""
+    prev = {t["key"]: t for t in extract_tracked_metrics(previous) if t.get("status") == "measured"}
+    falls = 0
+    for t in extract_tracked_metrics(current):
+        p = prev.get(t["key"])
+        if p is None or t.get("status") != "measured":
+            continue
+        if (t["direction"] == "higher" and t["value"] < p["value"]) or (t["direction"] == "lower" and t["value"] > p["value"]):
+            falls += 1
+    return falls
+
+
+def git_show(ref_path: str) -> str | None:
+    import subprocess
+
+    res = subprocess.run(["git", "show", ref_path], cwd=REPO_ROOT, capture_output=True, text=True)
+    return res.stdout if res.returncode == 0 else None
+
+
+def held_back_carriers() -> list[str]:
+    """Tracked JSON files that carry a held_back block."""
+    import subprocess
+
+    res = subprocess.run(["git", "grep", "-l", '"held_back"', "--", "*.json"], cwd=REPO_ROOT, capture_output=True, text=True)
+    return sorted(line for line in res.stdout.splitlines() if line.strip())
+
+
+def allowlist_audit(bench_dir: Path, docs_paths: Any = None, base_ref: str | None = None) -> list[str]:
     """Fail on anything committed that describes held-back papers beyond the allowlisted totals."""
     papers = load_papers(bench_dir / "papers.jsonl")
     test_ids = {p["source_id"] for p in papers if p["split"] == "test"}
     problems: list[str] = []
+    clean_digest = membership_sha256(clean_held_back_ids(papers))
     for path in sorted(bench_dir.glob("baseline*.json")):
-        problems.extend(baseline_doc_problems(path.name, json.loads(path.read_text(encoding="utf-8")), test_ids))
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        problems.extend(baseline_doc_problems(path.name, doc, test_ids))
+        for set_name, entry in (doc.get("sets") or {}).items():
+            hb = entry.get("held_back")
+            if hb is not None and hb.get("membership_sha256") != clean_digest:
+                problems.append(f"{path.name}:{set_name}: held_back membership is not the clean set in papers.jsonl")
+    carriers = [c for c in held_back_carriers() if c != "kb/benchmark/baseline.json"]
+    if carriers:
+        problems.append(f"only kb/benchmark/baseline.json may carry a held_back block; also found in {len(carriers)} file(s)")
+    if base_ref:
+        base_doc_text = git_show(f"{base_ref}:kb/benchmark/baseline.json")
+        base_papers_text = git_show(f"{base_ref}:kb/benchmark/papers.jsonl")
+        cur_path = bench_dir / "baseline.json"
+        if base_doc_text and cur_path.is_file():
+            base_doc = json.loads(base_doc_text)
+            cur_doc = json.loads(cur_path.read_text(encoding="utf-8"))
+            base_papers = [json.loads(l) for l in (base_papers_text or "").splitlines() if l.strip()]
+            old_ids = set(clean_held_back_ids(base_papers)) if base_papers else None
+            for set_name, entry in (cur_doc.get("sets") or {}).items():
+                old_hb = ((base_doc.get("sets") or {}).get(set_name) or {}).get("held_back")
+                why = membership_change_problem(old_hb, entry.get("held_back"), papers, old_ids)
+                if why:
+                    problems.append(f"baseline.json:{set_name} against {base_ref}: {why}")
     if docs_paths is None:
         docs_paths = []
     elif isinstance(docs_paths, Path):
@@ -818,7 +913,6 @@ def baseline_refusal_reason(scorecard: dict[str, Any]) -> str | None:
 def committed_set(scorecard: dict[str, Any], papers: list[dict[str, Any]]) -> dict[str, Any]:
     """The development set is committed in full; a set with held-back papers as allowlisted totals
     over the whole clean set (held_back is None, and --write-baseline refuses, if any is missing)."""
-    """The development set is committed in full; a set with held-back papers as allowlisted totals."""
     if scorecard["set"] == "dev":
         return _strip_transient_cost(scorecard)
     return held_back_set(scorecard, papers)
@@ -863,6 +957,21 @@ def main() -> int:
         help="Write the publishable form of --scorecard (allowlisted held-back totals only) and its scorecard.md here",
     )
     parser.add_argument(
+        "--accept-membership-change",
+        action="store_true",
+        help="With --write-baseline: accept a change of the clean held-back set by 1 or 2 papers by withholding the totals for this write",
+    )
+    parser.add_argument(
+        "--base-ref",
+        default=None,
+        help="With --audit-held-back: also compare baseline.json's held_back block with the one at this git ref",
+    )
+    parser.add_argument(
+        "--count-falls-against",
+        type=Path,
+        help="Print only how many tracked metrics fell against this earlier full-run scorecard; never fails",
+    )
+    parser.add_argument(
         "--audit-held-back",
         action="store_true",
         help="Fail if a committed baseline or docs/intake-benchmark.md carries held-back content outside the allowlist",
@@ -898,8 +1007,17 @@ def main() -> int:
         print(f"Wrote publishable scorecard to {args.publish_to}")
         return 0
 
+    if args.count_falls_against is not None:
+        if args.scorecard is None or not args.scorecard.is_file() or not args.count_falls_against.is_file():
+            print("Tracked metrics that fell against the previous reference: unknown (no previous reference)")
+            return 0
+        cur_sc = json.loads(args.scorecard.read_text(encoding="utf-8"))
+        prev_sc = json.loads(args.count_falls_against.read_text(encoding="utf-8"))
+        print(f"Tracked metrics that fell against the previous reference: {count_falls(cur_sc, prev_sc)}")
+        return 0
+
     if args.audit_held_back:
-        problems = allowlist_audit(args.baseline.parent, sorted((REPO_ROOT / "docs").glob("intake*.md")))
+        problems = allowlist_audit(args.baseline.parent, sorted((REPO_ROOT / "docs").glob("intake*.md")), args.base_ref)
         for pr in problems:
             print(f"[FAIL] held-back allowlist: {pr}")
         print(f"Held-back allowlist audit: {len(problems)} problem(s)")
@@ -984,12 +1102,18 @@ def main() -> int:
                 problems.append(f"{set_name}: the run does not cover every clean held-back paper")
                 continue
             old = ((existing_sets_before or {}).get(set_name) or {}).get("held_back") or {}
-            if old.get("membership_sha256") and old["membership_sha256"] != entry["held_back"]["membership_sha256"]:
-                if abs(int(old.get("papers") or 0) - int(entry["held_back"]["papers"])) < 3:
-                    problems.append(
-                        f"{set_name}: the clean held-back set changes by fewer than 3 papers, so the old and new "
-                        "totals would give single papers' figures; change membership 3 or more papers at a time"
-                    )
+            committed_papers_text = git_show("HEAD:kb/benchmark/papers.jsonl")
+            old_ids = None
+            if committed_papers_text:
+                old_ids = set(clean_held_back_ids([json.loads(l) for l in committed_papers_text.splitlines() if l.strip()]))
+                if membership_sha256(sorted(old_ids)) != old.get("membership_sha256"):
+                    old_ids = None
+            if membership_change_problem(old, entry["held_back"], load_papers(), old_ids):
+                if args.accept_membership_change:
+                    entry["held_back"] = {k: entry["held_back"][k] for k in ("papers", "membership_sha256")}
+                    entry["held_back_withheld"] = "clean held-back set changed by fewer than 3 papers; totals withheld for this write"
+                else:
+                    problems.append(f"{set_name}: {membership_change_problem(old, entry['held_back'], load_papers(), old_ids)}")
         if problems:
             print("Refusing --write-baseline: the baseline would carry held-back content outside the allowlist:", file=sys.stderr)
             for pr in problems:
