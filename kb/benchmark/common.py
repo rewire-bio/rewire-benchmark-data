@@ -1179,8 +1179,11 @@ def materialize_filtered_jsonl_store(
 def load_selected_papers(
     papers_path: Path = PAPERS_PATH,
     split: str = "all",
+    cohort: str = "all",
 ) -> list[dict[str, Any]]:
     rows = [json.loads(line) for line in papers_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     if split != "all":
         rows = [r for r in rows if r["split"] == split]
+    if cohort != "all":
+        rows = [r for r in rows if r.get("cohort") == cohort]
     return rows
