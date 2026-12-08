@@ -1,13 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-05T11:24:16.000Z",
-  "source_revision": "948b8056ec124fbc46be755cbbe86880be8e347c",
+  "released_at": "2026-12-07T21:59:13.000Z",
+  "source_revision": "e4f048cb9bf4bec2024e3b8b98a4be87d150ce8e",
   "changelog": [
-    "Promote sheet tables with title rows, merged stubs, and compound metric headers (#560)",
-    "Refresh the all-papers intake benchmark baseline (#561)",
-    "Document the intake benchmark's measures and the capabilities they support (#564)",
-    "Refuse resource metrics with no stated unit and ablation rows credited to a parent system (#562)",
-    "Refresh the all-papers intake benchmark baseline (#566)",
-    "Add fast local loop for the intake benchmark (#567)"
+    "Add Spec2Function from #589 (#592)"
   ]
 }

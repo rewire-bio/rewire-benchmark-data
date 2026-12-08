@@ -356,6 +356,7 @@ def build_stage5_known_findings(
     snapshot: StoreSnapshot | None = None,
     *,
     split: str = "all",
+    cohort: str = "all",
 ) -> dict[str, Any]:
     """Catalog Stage 5 known-issue targets, negative controls, and MassSpecGym design papers.
 
@@ -377,14 +378,40 @@ def build_stage5_known_findings(
                 if deriv:
                     norms_by_sha[row["derived_from"]].append(deriv[0])
 
-    # Load papers.jsonl split map if available so any new/synthetic source also knows its split.
+    # papers.jsonl decides splits, by source and by DOI. With a cohort given, a development paper
+    # of another cohort counts as external, but a held-back paper stays held back whatever its cohort.
     paper_split: dict[str, str] = {}
+    doi_split: dict[str, str] = {}
     papers_path = root / "kb/benchmark/papers.jsonl"
     if papers_path.is_file():
         for line in papers_path.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 p = json.loads(line)
-                paper_split[p["source_id"]] = p.get("split") or "external"
+                in_cohort = cohort == "all" or p.get("cohort") == cohort
+                p_split = p.get("split") or "external"
+                if not in_cohort and p_split != "test":
+                    p_split = "external"
+                paper_split[p["source_id"]] = p_split
+                doi = str(p.get("doi") or "").strip().lower()
+                if doi and doi_split.get(doi) != "test":
+                    doi_split[doi] = p_split
+
+    def split_for_sources(source_ids: list[str], fallback: str = "external") -> str:
+        """A finding is held back when any of its sources, or any source sharing a DOI with one, is."""
+        found = {fallback}
+        for sid in source_ids:
+            if not sid:
+                continue
+            if sid in paper_split:
+                found.add(paper_split[sid])
+            src = snap.sources_by_id.get(sid) or {}
+            doi = str((src.get("attributes") or {}).get("doi") or "").strip().lower()
+            if doi in doi_split:
+                found.add(doi_split[doi])
+        for candidate in ("test", "dev"):
+            if candidate in found:
+                return candidate
+        return "external"
 
     # Summarize all discrepancy_review claims in the snapshot
     dr_claims: list[dict[str, Any]] = []
@@ -454,7 +481,7 @@ def build_stage5_known_findings(
     if loaded_rows:
         for row in loaded_rows:
             sid = row.get("source_id")
-            item_split = row.get("split") or paper_split.get(sid or "", "external")
+            item_split = split_for_sources([sid or "", *(row.get("all_source_ids") or [])], row.get("split") or "external")
             obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha, prefer_html_grid=("bergquist" in (sid or ""))) if sid else None
             hydrated = {
                 **row,
@@ -484,7 +511,7 @@ def build_stage5_known_findings(
             outcome = str((chosen.get("attributes") or {}).get("value") or "unknown")
             src_ids = list(chosen.get("source_ids") or [])
             prim_sid, obj = _pick_primary_source_for_claim(src_ids, snap, objs_by_source, norms_by_sha)
-            item_split = paper_split.get(prim_sid or "", "external")
+            item_split = split_for_sources([prim_sid or "", *src_ids])
             if not _keep_for_split(item_split):
                 continue
             entry = {
@@ -516,7 +543,7 @@ def build_stage5_known_findings(
     for sid in MASSSPECGYM_DESIGN_SOURCES:
         if sid not in snap.sources_by_id:
             continue
-        item_split = paper_split.get(sid, "external")
+        item_split = split_for_sources([sid])
         if not _keep_for_split(item_split):
             continue
         obj = _pick_best_object(sid, snap, objs_by_source, norms_by_sha, prefer_html_grid=True)
