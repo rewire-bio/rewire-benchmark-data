@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-08T20:12:01Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #597: intake-597-20261208-method-s2fgrn. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "7797a4bc822855e1d41f6ab0799511ad1476f46ed660bfa73d0f03e4a08fca49",
+    "kg.json": "e503cf58b3ad924e685e518b8b42c2141fdb84ac468732e0ea3a7cb0f5bf88bc"
+  },
+  "source_artifacts": {
+    "intake-597-20261208-source-github-regulatory-genomics-s2fgrn-github": "2fb717a5fcf678c6626bf9ea16a53ec9773a4ce375b6a358443e9865f58747aa"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48150608375"
+}
