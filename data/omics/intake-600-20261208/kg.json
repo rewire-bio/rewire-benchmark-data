@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-08-64b449ed29dc",
+    "statements": 2896343,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "c43c4d7dc1c7d4d1b0f92e293b34726d8a2ef63484fabca165272cd19bb5b55e",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "MS-AGG",
+      "id": "bend-method-nt-ms",
+      "label": "NT-MS",
+      "kind": "method",
+      "ruling": "distinct",
+      "locator": "The store describes bend-method-nt-ms as a 2.5-billion-parameter Nucleotide Transformer DNA language model from the BEND benchmark. MS-AGG is a mass-spectrometry annotation aggregator; the names only share the letters MS."
+    },
+    {
+      "entity": "MS-AGG",
+      "id": "lit-otheromics-20261011-msgwild-model-ms-bart",
+      "label": "MS-BART",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "Ruled in the revision after review: a different resource. New record: \"combine annotation-model scores with candidate-level features\". Store record lit-otheromics-20261011-msgwild-model-ms-bart (model): \"spectrum-to-molecule generation model\". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. The two records share no address. MS-AGG is a learned aggregation framework that ranks candidates and keeps the constituent annotation models fixed, while MS-BART is a spectrum-to-molecule generation model, so it is a different kind of resource.",
+      "ruled_by": "revision"
+    }
+  ],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-08-64b449ed29dc",
+    "manifest_sha256": "5f84444bd92db8c53a3fe329375fd74f96c6ed874923da036d9dfa2910a57ce0",
+    "batch_sha256": "c43c4d7dc1c7d4d1b0f92e293b34726d8a2ef63484fabca165272cd19bb5b55e",
+    "added": [
+      {
+        "id": "intake-600-20261208-method-ms-agg",
+        "kind": "method",
+        "label": "MS-AGG",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "bend-method-nt-ms",
+            "in": "release",
+            "kind": "method",
+            "label": "NT-MS",
+            "match": "search"
+          },
+          {
+            "id": "intake-600-20261208-source-2611-40614-ms-agg-learning-to-aggregate-tandem-mass-spectrom",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2611.40614] MS-AGG: Learning to Aggregate Tandem Mass Spectrometry Annotation Scores and Features for Improved Molecular Retrieval",
+            "match": "near name"
+          },
+          {
+            "id": "intake-600-20261208-source-github-hassounlab-ms-agg-learning-to-aggregate-tandem-mass-s",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - HassounLab/MS-AGG: Learning to Aggregate Tandem Mass Spectrometry Annotation Scores and Features for Improved Molecular Retrieval · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-600-20261208-source-2611-40614-ms-agg-learning-to-aggregate-tandem-mass-spectrom",
+        "kind": "source",
+        "label": "[2611.40614] MS-AGG: Learning to Aggregate Tandem Mass Spectrometry Annotation Scores and Features for Improved Molecular Retrieval",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-600-20261208-method-ms-agg",
+            "in": "draft",
+            "kind": "method",
+            "label": "MS-AGG",
+            "match": "near name"
+          },
+          {
+            "id": "intake-600-20261208-source-github-hassounlab-ms-agg-learning-to-aggregate-tandem-mass-s",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - HassounLab/MS-AGG: Learning to Aggregate Tandem Mass Spectrometry Annotation Scores and Features for Improved Molecular Retrieval · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-600-20261208-source-arxiv-org-pdf-2611-40614",
+        "kind": "source",
+        "label": "arxiv.org/pdf/2611.40614",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      },
+      {
+        "id": "intake-600-20261208-source-github-hassounlab-ms-agg-learning-to-aggregate-tandem-mass-s",
+        "kind": "source",
+        "label": "GitHub - HassounLab/MS-AGG: Learning to Aggregate Tandem Mass Spectrometry Annotation Scores and Features for Improved Molecular Retrieval · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-600-20261208-method-ms-agg",
+            "in": "draft",
+            "kind": "method",
+            "label": "MS-AGG",
+            "match": "near name"
+          },
+          {
+            "id": "intake-600-20261208-source-2611-40614-ms-agg-learning-to-aggregate-tandem-mass-spectrom",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2611.40614] MS-AGG: Learning to Aggregate Tandem Mass Spectrometry Annotation Scores and Features for Improved Molecular Retrieval",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
