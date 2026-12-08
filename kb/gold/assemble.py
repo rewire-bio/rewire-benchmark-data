@@ -4,10 +4,10 @@
 Writes <out>/<variant>/<paper>/gold.jsonl and items.json for the variants:
 - final: agreed cells, deterministic settlements and model rulings; disputes the two adjudicators
   did not agree on are kept with status unresolved;
-- opus-only and carbon-only: one annotator's expanded records, unadjudicated (bias check).
+- <annotator>-only: one annotator's expanded records, unadjudicated (bias check).
 
 Usage:
-    python kb/gold/assemble.py --merge <merge dir> --sealed <dir> --opus <file> --carbon <file> --paper <name> --out <dir>
+    python kb/gold/assemble.py --merge <merge dir> --sealed <dir> --annotation opus=<file> ... --paper <name> --out <dir>
 """
 from __future__ import annotations
 
@@ -87,39 +87,37 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--merge", type=Path, required=True)
     ap.add_argument("--sealed", type=Path, required=True)
-    ap.add_argument("--opus", type=Path, required=True)
-    ap.add_argument("--carbon", type=Path, required=True)
+    ap.add_argument("--annotation", action="append", required=True, help="name=path, once per annotator")
     ap.add_argument("--paper", required=True)
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
+    paths = {a.split("=", 1)[0]: Path(a.split("=", 1)[1]) for a in args.annotation}
     pre = validate.Prepass(args.sealed / "grid")
-    invs = {w: {r["item_id"]: r for r in validate.load(p) if r.get("record_type") == "inventory_item"} for w, p in (("opus", args.opus), ("carbon", args.carbon))}
+    invs = {w: {r["item_id"]: r for r in validate.load(p) if r.get("record_type") == "inventory_item"} for w, p in paths.items()}
 
     rulings = {}
     rp = args.merge / "rulings.jsonl"
     if rp.is_file():
         rulings = {json.loads(x)["id"]: json.loads(x) for x in rp.read_text().splitlines() if x.strip()}
-    final = []
-    n = 0
+    final, n = [], 0
     for x in (json.loads(l) for l in (args.merge / "gold.jsonl").read_text().splitlines() if l.strip()):
-        who = x.get("ruling") or "opus"
-        c = x.get(who) or x.get("opus") or x.get("carbon")
-        who = who if x.get(who) else ("opus" if x.get("opus") else "carbon")
         n += 1
-        final.append(gold_record(c, pre, invs[who], who, x["status"], f"c{n:05d}"))
+        final.append(gold_record(x["cell"], pre, invs[x["source"]], x["source"], x["status"], f"c{n:05d}"))
     for d in (json.loads(l) for l in (args.merge / "disputes.jsonl").read_text().splitlines() if l.strip()):
-        r = rulings.get(dispute_id(d), {})
-        who = r.get("ruling")
         n += 1
-        if who in ("opus", "carbon"):
-            if d.get(who) is None:
+        r = rulings.get(dispute_id(d), {})
+        chosen = r.get("ruling")
+        if isinstance(chosen, list):
+            present = [a for a in chosen if a in d["readings"]]
+            if not present:
                 continue  # ruled not a cell
-            final.append(gold_record(d[who], pre, invs[who], who, "ruled", f"c{n:05d}"))
+            who = present[0]
+            final.append(gold_record(d["readings"][who], pre, invs[who], who, "ruled", f"c{n:05d}"))
         else:
-            c = d.get("opus") or d.get("carbon")
-            final.append(gold_record(c, pre, invs["opus" if d.get("opus") else "carbon"], "opus" if d.get("opus") else "carbon", "unresolved", f"c{n:05d}"))
+            who = next(iter(d["readings"]))
+            final.append(gold_record(d["readings"][who], pre, invs[who], who, "unresolved", f"c{n:05d}"))
     write(args.out / "final" / args.paper, final, items_json(final, pre, list(invs.values())))
-    for who, path in (("opus", args.opus), ("carbon", args.carbon)):
+    for who, path in paths.items():
         exp = validate.check(validate.load(path), pre)["expanded"]
         recs = [gold_record(c, pre, invs[who], who, "single", f"{who[0]}{i:05d}") for i, c in enumerate(exp)]
         write(args.out / f"{who}-only" / args.paper, recs, items_json(recs, pre, []))

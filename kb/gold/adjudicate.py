@@ -33,16 +33,20 @@ BATCH = 25
 # The owner capped all Gemini spend at USD 100; above USD 98 on the ledger the extraction arms need the rest, so gold
 # adjudication falls back to Opus and Sonnet (same-family, flagged).
 TOTAL_CAP = 98.0
-INSTRUCTIONS = """You are checking cells of a gold standard of numbers printed in a scientific paper. Two independent readings of each cell were made under the protocol below; they disagree. For each cell, decide which reading is correct under the protocol, using the paper's context and any page image given. Choose "A", "B" or "neither". Judge only what is printed and what the protocol says; do not prefer a reading for its style.
+INSTRUCTIONS = """You are checking cells of a gold standard of numbers printed in a scientific paper. Independent readings of each cell were made under the protocol below; they disagree. For each cell, decide which reading is correct under the protocol, using the paper's context and any page image given. Choose one of the readings by its letter, or "neither". Judge only what is printed and what the protocol says; do not prefer a reading for its style.
 
-Reply with JSON only: {"rulings": [{"id": "...", "choice": "A" | "B" | "neither", "reason": "one short sentence"}]}
+Reply with JSON only: {"rulings": [{"id": "...", "choice": "A" | "B" | "C" | "neither", "reason": "one short sentence"}]}
 
 The protocol:
 """
 
 
+def rep(d: dict) -> dict:
+    return next(iter(d["readings"].values()))
+
+
 def dispute_id(d: dict) -> str:
-    c = d.get("opus") or d.get("carbon")
+    c = rep(d)
     return hashlib.sha256(json.dumps([c.get("locator"), c.get("sub_index"), sorted(d["fields"])], sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -94,7 +98,7 @@ def page_image(sealed: Path, file: str, page: int) -> bytes | None:
 def build_batches(disputes: list[dict], pre, sealed: Path) -> list[dict]:
     groups = defaultdict(list)
     for d in disputes:
-        c = d.get("opus") or d.get("carbon")
+        c = rep(d)
         loc = c["locator"]
         key = (loc.get("file"), loc.get("page") if loc["kind"] in ("pdf_table", "figure") else None,
                loc.get("sheet") or loc.get("table_id") or loc["kind"])
@@ -105,11 +109,20 @@ def build_batches(disputes: list[dict], pre, sealed: Path) -> list[dict]:
             items = []
             for d in ds[i:i + BATCH]:
                 did = dispute_id(d)
-                flip = int(did, 16) % 2 == 1
-                ro, rg = reading(d.get("opus"), d["fields"], pre), reading(d.get("carbon"), d["fields"], pre)
-                a, b = (rg, ro) if flip else (ro, rg)
-                items.append({"id": did, "disputed": d["fields"], "context": context(d.get("opus") or d.get("carbon"), pre, sealed),
-                              "A": a, "B": b, "_a_is": "carbon" if flip else "opus"})
+                options: dict[str, dict] = {}
+                for name, c in d["readings"].items():
+                    r = reading(c, d["fields"], pre)
+                    options.setdefault(json.dumps(r, sort_keys=True, ensure_ascii=False), {"reading": r, "annotators": []})["annotators"].append(name)
+                if d.get("absent"):
+                    r = reading(None, d["fields"], pre)
+                    options.setdefault(json.dumps(r, sort_keys=True), {"reading": r, "annotators": []})["annotators"] += d["absent"]
+                opts = sorted(options.values(), key=lambda o: hashlib.sha256((did + ",".join(sorted(o["annotators"]))).encode()).hexdigest())
+                letters = "ABCDEF"
+                item = {"id": did, "disputed": d["fields"], "context": context(rep(d), pre, sealed)}
+                for k, o in zip(letters, opts):
+                    item[k] = o["reading"]
+                item["_map"] = {k: o["annotators"] for k, o in zip(letters, opts)}
+                items.append(item)
             batches.append({"key": list(map(str, key)), "page": key[1], "file": key[0], "items": items})
     return batches
 
@@ -223,34 +236,28 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
     (merge_dir / f"answers-{family}.json").write_text(json.dumps(answers, ensure_ascii=False, indent=1))
 
 
-def rule(merge_dir: Path) -> dict:
+def rule(merge_dir: Path, first: str = "sonnet", second: str = "hydrogen") -> dict:
+    """A ruling stands only when both adjudicators choose the same reading."""
     batches = json.loads((merge_dir / "batches.json").read_text())
+
     def load(name):
         p = merge_dir / f"answers-{name}.json"
         return json.loads(p.read_text()) if p.is_file() else {}
-    # The pair of record is Hydrogen (agy) and Sonnet. Earlier pilot answers (Opus, Gemini API) are kept for reference.
-    ac, ag, asn = load("sonnet"), load("hydrogen"), {}
+    a1, a2 = load(first), load(second)
     log, stats = [], defaultdict(int)
     for b in batches:
         for it in b["items"]:
-            c, g = (ac.get(it["id"]) or {}).get("choice"), (ag.get(it["id"]) or {}).get("choice")
-            pair = "sonnet+hydrogen"
-            if g is None and it["id"] in asn:
-                g, pair = asn[it["id"]].get("choice"), "opus+sonnet (same family)"
-            to_ann = {"A": it["_a_is"], "B": "carbon" if it["_a_is"] == "opus" else "opus"}
-            ruling = to_ann.get(c) if c == g and c in ("A", "B") else None
-            log.append({"id": it["id"], "fields": it["disputed"], "sonnet_choice": to_ann.get(c, c), "hydrogen_choice": to_ann.get(g, g),
-                        "ruling": ruling or "unresolved", "method": "model", "adjudicators": pair})
-            stats[f"pair {pair}"] += 1
+            c1, c2 = (a1.get(it["id"]) or {}).get("choice"), (a2.get(it["id"]) or {}).get("choice")
+            m = it["_map"]
+            ruling = m.get(c1) if c1 == c2 and c1 in m else None
+            log.append({"id": it["id"], "fields": it["disputed"], f"{first}_choice": m.get(c1, c1), f"{second}_choice": m.get(c2, c2),
+                        "ruling": ruling or "unresolved", "method": "model", "adjudicators": f"{first}+{second}"})
             stats["rulings" if ruling else "unresolved"] += 1
-            if c in ("A", "B"):
-                stats["sonnet_n"] += 1
-                stats["sonnet_with_opus (own family)"] += to_ann[c] == "opus"
-                stats["sonnet_with_carbon"] += to_ann[c] == "carbon"
-            if g in ("A", "B"):
-                stats["hydrogen_n"] += 1
-                stats["hydrogen_with_opus"] += to_ann[g] == "opus"
-                stats["hydrogen_with_carbon (own family)"] += to_ann[g] == "carbon"
+            for adj, ch in ((first, c1), (second, c2)):
+                if ch in m:
+                    stats[f"{adj}_n"] += 1
+                    for ann in m[ch]:
+                        stats[f"{adj}_with_{ann}"] += 1
     (merge_dir / "rulings.jsonl").write_text("".join(json.dumps(x) + "\n" for x in log))
     return dict(stats)
 

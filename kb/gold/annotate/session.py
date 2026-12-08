@@ -48,10 +48,11 @@ TOOLS_VERSION = "gold-annotate-1"
 RENDER_DPI = 150
 MAX_DPI = 300
 ANNOTATORS = {
-    "opus": {"family": "claude", "model": "claude-opus-5-5"},
+    "opus": {"family": "claude", "model": "claude-opus-5-5", "effort": "high"},
     "sonnet": {"family": "claude", "model": "claude-sonnet-5-5"},
     "gemini": {"family": "gemini", "model": "gemini-3.1-pro-preview"},
     "carbon": {"family": "agy", "model": "gemini-4-carbon-high"},
+    "neon": {"family": "agy", "model": "gemini-4-neon-xhigh"},
 }
 # USD per million tokens; prompts over 200k tokens are billed at the higher rate.
 GEMINI_PRICES = {"gemini-3.1-pro-preview": {"input": 2.00, "output": 12.00, "cached": 0.20,
@@ -123,7 +124,7 @@ def inputs_hash(d: Path) -> str:
 
 def replay_key(annotator: str, d: Path, prompt: str) -> str:
     spec = ANNOTATORS[annotator]
-    return hashlib.sha256(json.dumps({"annotator": annotator, "model": spec["model"], "tools": TOOLS_VERSION,
+    return hashlib.sha256(json.dumps({"annotator": annotator, "model": spec["model"], "effort": spec.get("effort"), "tools": TOOLS_VERSION,
                                       "prompt": prompt, "inputs": inputs_hash(d)}, sort_keys=True).encode()).hexdigest()
 
 
@@ -298,7 +299,7 @@ def propose_groups(d: Path) -> dict:
 
 # ----------------------------------------------------------------------------------- Claude
 
-async def run_claude(d: Path, model: str, prompt: str) -> tuple[dict, list, list]:
+async def run_claude(d: Path, model: str, prompt: str, effort: str | None = None) -> tuple[dict, list, list]:
     from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, HookMatcher, ResultMessage, SystemMessage,
                                   ToolResultBlock, ToolUseBlock, UserMessage, create_sdk_mcp_server, query, tool)
 
@@ -345,7 +346,8 @@ async def run_claude(d: Path, model: str, prompt: str) -> tuple[dict, list, list
         disallowed_tools=["Bash", "WebFetch", "WebSearch", "Agent", "Task", "Skill"],
         mcp_servers={"gold": create_sdk_mcp_server("gold", tools=[t_run, t_render, t_check, t_groups])},
         hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool_use])]},
-        permission_mode="bypassPermissions", settings=settings, max_turns=MAX_TURNS, max_buffer_size=64 * 1024 * 1024)
+        permission_mode="bypassPermissions", settings=settings, max_turns=MAX_TURNS, max_buffer_size=64 * 1024 * 1024,
+        **({"effort": effort} if effort else {}))
     transcript: list[dict] = []
     meta: dict[str, Any] = {"route": "claude-agent-sdk (python)"}
     t0 = time.perf_counter()
@@ -530,7 +532,7 @@ async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float
     reset_outputs(d)
     try:
         if spec["family"] == "claude":
-            meta, tr, hooks = await asyncio.wait_for(run_claude(d, spec["model"], prompt), SESSION_TIMEOUT_S)
+            meta, tr, hooks = await asyncio.wait_for(run_claude(d, spec["model"], prompt, spec.get("effort")), SESSION_TIMEOUT_S)
         elif spec["family"] == "agy":
             import agy_wrap
             meta = await asyncio.to_thread(agy_wrap.run, d, prompt, spec["model"], SESSION_TIMEOUT_S)
@@ -551,7 +553,7 @@ async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float
             fh.write(json.dumps({"model": spec["model"], "label": f"gold-annotate:{annotator}:{d.name}", "key": key,
                                  "usd": meta.get("usd", 0.0), **(meta.get("usage") or {})}) + "\n")
     chk = check_annotations(d) if (d / "annotations.jsonl").is_file() else {"error": "no output"}
-    meta.update(annotator=annotator, model=spec["model"], paper=d.name, key=key,
+    meta.update(annotator=annotator, model=spec["model"], effort=spec.get("effort"), paper=d.name, key=key,
                 final_check={"problem_count": chk.get("problem_count"), "counts": chk.get("counts")})
     out = store_session(store, key, d, tr, hooks, meta)
     if spec["family"] == "agy" and (meta.get("audit") or {}).get("transcript"):
