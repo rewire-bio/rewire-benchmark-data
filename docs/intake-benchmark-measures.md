@@ -125,8 +125,8 @@ kind (model, dataset, protocol).
 
 | Measure | Definition | Serves | Status | Now |
 | --- | --- | --- | --- | --- |
-| F1 Known-problem recall | Known problems the checks flag | K5 | M | 0 of 11 |
-| F2 False alarms | Flags on papers whose discrepancy reviews were resolved as no problem. Only 4 of the 17 promote any result today, so this is a weak test | K5 | M | 0 of 17 |
+| F1 Known-problem recall | Known problems the checks flag | K5 | M | 0 of 7 (development set, 7 December) |
+| F2 False alarms | Flags on papers whose discrepancy reviews were resolved as no problem. Few of them promote any result today, so this is a weak test | K5 | M | 0 of 6 (development set, 7 December) |
 | F3 Seeded faults | Planted errors detected | K5 | M (smoke test) | 8 of 8 |
 | F4 Disagreement recall | Of the store's recorded cross-study disagreements, share re-found from pipeline output alone | K5 | N | |
 | F5 Flag precision | Of flags raised on new output, share that are real; adjudicated | K5 K7 | N | 2,326 out-of-range flags on one paper (dev20), read as a real unit error |

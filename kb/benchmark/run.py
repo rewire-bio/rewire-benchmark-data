@@ -234,7 +234,7 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             wt3_g = wt3.get("gold_results_total", 0)
             wt3_m = wt3.get("matched_total", 0)
             lines.append(
-                f"- Headline without 3 largest papers ({', '.join(wt3.get('excluded_papers') or [])}): "
+                f"- Development headline without 3 largest development papers ({', '.join(wt3.get('excluded_papers') or [])}): "
                 f"{wt3_m}/{wt3_g} ({_pct(wt3.get('recall_headline'), not_measured_msg='not measured: 0 remaining gold results')}); "
                 f"ambiguous={wt3.get('ambiguous', 0)}, "
                 f"same_row_value_col_differs={wt3.get('same_row_value_col_differs', 0)}, "
@@ -473,7 +473,12 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             "| Category | Eval | No check impl | Readable | Tables | Promoted | Expected raised | Recall |",
             "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ])
-        for cat, b in s5["known_findings_by_category"].items():
+        # Per-category rows only where no held-back finding is included: several categories hold
+        # findings from one or two papers, so a held-back row would be a per-paper score.
+        by_category = s5["known_findings_by_category"] if scorecard.get("set") == "dev" else {}
+        if not by_category:
+            lines.append("| (categories reported on the development set only) | | | | | | | |")
+        for cat, b in by_category.items():
             bf = b.get("funnel") or {}
             lines.append(
                 f"| {cat} | {b['evaluated']} | {b.get('no_check_implemented', 0)} | {bf.get('paper_readable', '-')} | {bf.get('tables_extracted', '-')} | "
@@ -492,35 +497,40 @@ def format_scorecard_markdown(scorecard: dict[str, Any]) -> str:
             f"| massspecgym_design_set (excluded from recall) | {mr['evaluated']} | 0 | {mf.get('paper_readable', '-')} | "
             f"{mf.get('tables_extracted', '-')} | {mf.get('cells_promoted', '-')} | {mr['found']} | {_pct(mr.get('recall'))} |"
         )
-        sf = s5["seeded_faults"]
-        smoke_label = sf.get("smoke_test_label")
-        if not smoke_label:
-            inj_tot = int(sf.get("fault_injectors_total") or 0)
-            inj_det = int(sf.get("fault_injectors_detected") or 0)
-            dev_n = int(sf.get("eligible_dev_papers") or 0)
-            smoke_label = f"fault injectors detected: {inj_det} of {inj_tot} (smoke test on {dev_n} development papers)"
-        lines.extend([
-            "",
-            f"- Seeded faults smoke test: {smoke_label} (total injections={sf.get('total_injected', 0)}, detected on injected record={sf.get('total_detected_on_injected_record', 0)})",
-            f"- Seeded faults test-half status: {sf.get('test_half_status', 'not measured')}",
-            "",
-            "| Fault | Expected checks | Injections | Detected on injected record | Smoke test pass | Checks on injected record |",
-            "| --- | --- | ---: | ---: | --- | --- |",
-        ])
-        for fk, fb in sf["by_fault"].items():
-            inj_n = int(fb.get("injected") or 0)
-            det_n = int(fb.get("detected_on_injected_record") or 0)
-            pass_str = f"{'pass' if fb.get('smoke_test_passed') else 'fail'} ({det_n}/{inj_n})" if inj_n > 0 else "not measured"
-            lines.append(
-                f"| {fk} | {', '.join(fb['expected_checks'])} | {inj_n} | {det_n} | {pass_str} | {fb['by_check']} |"
-            )
-        uf = s5["unmodified_test_flags"]
-        uf_n = uf.get("clean_eligible_papers_count", uf.get("clean_test_papers_count", 0))
-        lines.extend([
-            "",
-            f"- Unmodified clean paper flags: {uf['total_flags']} across {uf_n} eligible papers (sample written: {uf['sample_count']}): {uf['by_check_or_rule']}",
-            "",
-        ])
+        # A committed baseline leaves these out when one or two held-back papers would be readable.
+        sf = s5.get("seeded_faults")
+        if sf is not None:
+            smoke_label = sf.get("smoke_test_label")
+            if not smoke_label:
+                inj_tot = int(sf.get("fault_injectors_total") or 0)
+                inj_det = int(sf.get("fault_injectors_detected") or 0)
+                dev_n = int(sf.get("eligible_dev_papers") or 0)
+                smoke_label = f"fault injectors detected: {inj_det} of {inj_tot} (smoke test on {dev_n} development papers)"
+            lines.extend([
+                "",
+                f"- Seeded faults smoke test: {smoke_label} (total injections={sf.get('total_injected', 0)}, detected on injected record={sf.get('total_detected_on_injected_record', 0)})",
+                f"- Seeded faults test-half status: {sf.get('test_half_status', 'not measured')}",
+                "",
+                "| Fault | Expected checks | Injections | Detected on injected record | Smoke test pass | Checks on injected record |",
+                "| --- | --- | ---: | ---: | --- | --- |",
+            ])
+            for fk, fb in sf["by_fault"].items():
+                inj_n = int(fb.get("injected") or 0)
+                det_n = int(fb.get("detected_on_injected_record") or 0)
+                pass_str = f"{'pass' if fb.get('smoke_test_passed') else 'fail'} ({det_n}/{inj_n})" if inj_n > 0 else "not measured"
+                lines.append(
+                    f"| {fk} | {', '.join(fb['expected_checks'])} | {inj_n} | {det_n} | {pass_str} | {fb['by_check']} |"
+                )
+        else:
+            lines.extend(["", "- Seeded faults smoke test: not reported for this set", ""])
+        uf = s5.get("unmodified_test_flags")
+        if uf is not None:
+            uf_n = uf.get("clean_eligible_papers_count", uf.get("clean_test_papers_count", 0))
+            lines.extend([
+                "",
+                f"- Unmodified clean paper flags: {uf['total_flags']} across {uf_n} eligible papers (sample written: {uf['sample_count']}): {uf['by_check_or_rule']}",
+                "",
+            ])
 
     if "stage6" in m:
         s6 = m["stage6"]
@@ -666,12 +676,18 @@ def run_benchmark(
     paper_ids: list[str] | None = None,
     cache_dir: Path | None = None,
     include_held_back: bool = False,
+    cohort: str = "all",
 ) -> dict[str, Any]:
     t_run_start = time.perf_counter()
     if cache_dir is not None and not fast:
         raise ValueError(
             "--cache-dir requires --fast: a run without --fast never reads or writes a cache, "
             "so that its repeat run and its timings measure the pipeline"
+        )
+    if cohort != "all" and split != "dev":
+        raise ValueError(
+            f"--cohort {cohort} runs the development set only (got --set {split}); "
+            "held-back results are reported only as totals over the whole held-back set"
         )
     if fast:
         if split != "dev" and not include_held_back:
@@ -691,7 +707,7 @@ def run_benchmark(
         active_stages = stages if stages is not None else list(ALL_STAGES)
 
     effective_workers = min(4, os.cpu_count() or 1) if workers <= 0 else workers
-    all_papers = load_selected_papers(papers_path, split=split)
+    all_papers = load_selected_papers(papers_path, split=split, cohort=cohort)
     papers_sha256 = sha256_canonical(all_papers)
     normalized_paper_ids = list(dict.fromkeys(paper_ids)) if paper_ids else []
     if normalized_paper_ids:
@@ -738,7 +754,7 @@ def run_benchmark(
     if fetch_release:
         keys = {p["archive_key"] for p in papers if "github-release" in (p.get("mirrors") or [])}
         if "5" in active_stages:
-            kf = build_stage5_known_findings(root, get_snapshot(), split=split)
+            kf = build_stage5_known_findings(root, get_snapshot(), split=split, cohort=cohort)
             for b in ("targets", "negative_controls", "massspecgym_design_set"):
                 for item in kf[b]:
                     if item.get("archive_key"):
@@ -777,6 +793,7 @@ def run_benchmark(
                 "fast": fast,
                 "paper_filter": paper_filter_key,
                 "cache": cache_dir is not None,
+                "cohort": cohort,
             },
             "metadata": {
                 "benchmark_date": BENCHMARK_DATE,
@@ -1002,6 +1019,7 @@ def run_benchmark(
                         input_hash_base=input_hashes,
                         workers=effective_workers,
                         split=split,
+                        cohort=cohort,
                     )
                     s5_wall = time.perf_counter() - t_s5
                     metrics["stage5"] = s5_res["stage5"]
@@ -1025,13 +1043,14 @@ def list_needed_sources(
     papers_path: Path = PAPERS_PATH,
     split: str = "all",
     stages: list[str] | None = None,
+    cohort: str = "all",
 ) -> list[str]:
     active_stages = stages if stages is not None else list(ALL_STAGES)
-    papers = load_selected_papers(papers_path, split=split)
+    papers = load_selected_papers(papers_path, split=split, cohort=cohort)
     sources = {p["source_id"] for p in papers}
     if "5" in active_stages:
         snap = StoreSnapshot.load(root)
-        kf = build_stage5_known_findings(root, snap, split=split)
+        kf = build_stage5_known_findings(root, snap, split=split, cohort=cohort)
         for b in ("targets", "negative_controls", "massspecgym_design_set"):
             for item in kf[b]:
                 if item.get("source_id"):
@@ -1053,6 +1072,12 @@ def main() -> int:
     parser.add_argument("--fast", action="store_true", help="Fast local loop over the development papers: stages 1,2,3,7, one run per paper, no tracemalloc, disk caches")
     parser.add_argument("--include-held-back", action="store_true", help="Let --fast run with --set test or --set all")
     parser.add_argument("--paper", action="append", default=None, help="Filter to a specific source_id (repeatable)")
+    parser.add_argument(
+        "--cohort",
+        choices=("all", "v1", "v2"),
+        default="all",
+        help="Run one cohort only; v1 is the original 40 papers, checked against baseline-v1.json",
+    )
     parser.add_argument("--cache-dir", type=Path, default=None, help="Disk cache directory; needs --fast (default $INTAKE_BENCH_CACHE or ~/.cache/rewire-intake-bench). Without --fast no cache is used")
     args = parser.parse_args()
     if args.split is None:
@@ -1068,7 +1093,7 @@ def main() -> int:
         return 2
 
     if args.list_sources is not None:
-        sids = list_needed_sources(root=args.root, papers_path=args.papers, split=args.split, stages=stages)
+        sids = list_needed_sources(root=args.root, papers_path=args.papers, split=args.split, stages=stages, cohort=args.cohort)
         args.list_sources.parent.mkdir(parents=True, exist_ok=True)
         args.list_sources.write_text("\n".join(sids) + "\n", encoding="utf-8")
         print(f"Wrote {len(sids)} source IDs to {args.list_sources}")
@@ -1096,6 +1121,7 @@ def main() -> int:
             paper_ids=args.paper,
             cache_dir=resolved_cache_dir,
             include_held_back=args.include_held_back,
+            cohort=args.cohort,
         )
     except (ValueError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
