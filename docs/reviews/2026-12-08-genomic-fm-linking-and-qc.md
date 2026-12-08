@@ -67,9 +67,9 @@ This pass links unparented DNA, RNA, and clinical diagnostic `configuration` rec
 - **`discrepancy-2feb56ff276f6927`** (`two-study-conflict`): `You et al. 2026` ranks `Nucleotide Transformer` above `SpliceBERT` (3/3), while `GENEB` ranks `SpliceBERT` above `Nucleotide Transformer` (32/42).
 - Strengthened/merged existing conflicts: **`discrepancy-42011857514a9733`** (`Feng et al. 2025` `Caduceus > GROVER` expanded from 22/23 to **45/52**, conflicting with `GENEB` `GROVER > Caduceus` **39/40**); **`discrepancy-b90f059dac6b0e8b`** (`BacBench` `Evo > Evo 2` 10/13 now stands against **3/3** other studies).
 
-### Discrepancy ID Transitions (8 Expected Changes, Pending PR URL for Ledger)
+### Discrepancy ID Transitions (8 Expected Changes, Recorded in Ledger for PR #604)
 
-`kb/curation/discrepancy_ids_not_reported.jsonl` was left unchanged until a PR/issue URL is assigned. All 8 IDs reported in release `2026-12-08-64b449ed29dc` that changed ID are accounted for as follows:
+All 8 IDs reported in release `2026-12-08-64b449ed29dc` that changed ID are recorded in `kb/curation/discrepancy_ids_not_reported.jsonl` (referencing `https://github.com/rewire-bio/rewire-benchmark-data/pull/604`) as follows:
 
 1. `discrepancy-6289b4fcc5245b06` -> upgraded from `two-study-conflict` to `ordering-reversal` **`discrepancy-e61a59fb153484b3`** (`Nucleotide Transformer` vs `GENA-LM`) after linking `bend-method-gena-lm-*`, `nabench-method-gena-lm-large`, and `geneb-method-gena-lm-large-t2t`.
 2. `discrepancy-575366601b1f3089` -> upgraded to `ordering-reversal` **`discrepancy-13d83808b7d93bf9`** (`RNA-FM` vs `SpliceBERT`) after linking `mrnabench-method-splicebert`.
