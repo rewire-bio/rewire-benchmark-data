@@ -1,10 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-08T20:30:11.000Z",
-  "source_revision": "544be13d7093e84a916de8a3cba830d6f42a187d",
+  "released_at": "2026-12-08T20:50:36.000Z",
+  "source_revision": "30f044d3f75ce21416b7a33d8e901a75afe4b08c",
   "changelog": [
-    "Close the intake benchmark follow-ups from the expansion review (#596)",
-    "Move four open held-back papers to a dev-gold split for the extraction gold (#595)",
-    "Add s2fgrn from #597 (#601)"
+    "Add MS-AGG from #600 (#603)"
   ]
 }
