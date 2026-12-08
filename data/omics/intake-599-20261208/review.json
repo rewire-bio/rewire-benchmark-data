@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-08T20:16:16Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #599: intake-599-20261208-benchmark-dream-folding-bench. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "fe117d6da434c0681c20ebf36c9654d67af9955091db04ea3f682e2fcfa1044b",
+    "kg.json": "a8b67931b4590fe506115dbf7435bb2c51ea0fd70e14b13d28cda15bb8eaf5c5"
+  },
+  "source_artifacts": {
+    "intake-599-20261208-source-arxiv-org-pdf-2612-05675": "6b8175cf590a5e954565e91f986ff80a8c932f0a365cf038dd457eaa942c11f7"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48150608375"
+}
