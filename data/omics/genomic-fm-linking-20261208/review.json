@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "automated_source_review",
+  "review_methods": [
+    "scope-review",
+    "independent-cell-check"
+  ],
+  "reviewer": "Automated agent curation pass; automated, no human review claimed",
+  "reviewed_at": "2026-12-08T19:55:00Z",
+  "scope": "Link-only curation pass across genomic, RNA, and diagnostic configurations: 199 configuration_of links, 10 alias_of links between duplicate DNA/RNA model records, and 4 companion_of links for split studies (evo2-cloud-operations, GENEB, GenBench).",
+  "limitations": [
+    "Automated record matching and schema validation only; no human scientific review and no new model execution.",
+    "Composite multi-model rules, architecture ablations (SegmentNT supplement), and configurations lacking existing canonical parent model records in the store were left unlinked."
+  ],
+  "errors": [],
+  "files": {
+    "changes.jsonl": "7b77b26403e7dbdfce91084e0555cf3ac536eab897e59b09791ce94c9bd8cc78",
+    "extract/build_changes.ts": "2ad8f515cabe1462a769f21e90c6a859c2fe027a2bc1e2e0574f6c37bfb17e4d",
+    "link-report.tsv": "a1c93e1170d616af2cb8552d6c9ec0c9320f67d96b397db0d59f5a76b123cd82",
+    "notes.md": "0c5b08b40de7109f10ef2c8b4d0004cc81796464776d06af62b3153e1ed0dcbb"
+  }
+}
