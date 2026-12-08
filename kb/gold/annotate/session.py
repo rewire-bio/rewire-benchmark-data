@@ -523,11 +523,28 @@ def spent(ledger: Path) -> float:
     return sum(json.loads(x).get("usd", 0) for x in ledger.read_text().splitlines() if x.strip()) if ledger.is_file() else 0.0
 
 
+def _is_valid_cached(out: Path) -> bool:
+    """True only when a stored session finished cleanly with zero validator problems and a clean audit."""
+    meta_path = out / "meta.json"
+    if not (meta_path.is_file() and (out / "annotations.jsonl").is_file()):
+        return False
+    try:
+        meta = json.loads(meta_path.read_text())
+    except (OSError, ValueError):
+        return False
+    return (
+        meta.get("returncode") == 0
+        and meta.get("status") != "ERROR"
+        and (meta.get("final_check") or {}).get("problem_count") == 0
+        and not (meta.get("audit") or {}).get("invalid")
+    )
+
+
 async def run_one(annotator: str, d: Path, store: Path, ledger: Path, cap: float, stop_usd: float) -> dict:
     spec = ANNOTATORS[annotator]
     prompt = PROMPT.format(annotator=annotator, paper_id=d.name) + (AGY_PROMPT_NOTE if spec["family"] in ("agy", "codex") else "")
     key = replay_key(annotator, d, prompt)
-    if (store / key / "meta.json").is_file():
+    if _is_valid_cached(store / key):
         return {"replayed": True, "key": key, **json.loads((store / key / "meta.json").read_text())}
     if spec["family"] == "gemini" and spent(ledger) >= cap:
         return {"skipped": f"Gemini ledger at cap {cap}"}
