@@ -27,16 +27,26 @@ import common as bench_common  # noqa: E402
 import discrepancies as kb_disc  # noqa: E402
 import migrate as kb_migrate  # noqa: E402
 import paper_pipeline as kb_pp  # noqa: E402
+import publish as bench_publish  # noqa: E402
 import select_papers as bench_select  # noqa: E402
 import stages as bench_stages  # noqa: E402
+
+
+def _full_baseline(scorecard: dict) -> dict:
+    """A baseline holding the full metrics of one set, to test the metric comparator itself."""
+    return {
+        "schema_version": "intake-benchmark-baseline@1",
+        "tolerances": bench_check.TOLERANCES,
+        "sets": {scorecard["set"]: bench_check._strip_transient_cost(scorecard)},
+    }
 
 
 class TestSelectionAndCommon(unittest.TestCase):
     def test_committed_papers_jsonl_invariants(self) -> None:
         rows = bench_common.load_selected_papers(bench_common.PAPERS_PATH, split="all")
-        self.assertEqual(len(rows), 40)
-        self.assertEqual(len({r["source_id"] for r in rows}), 40)
-        self.assertEqual(len({r["doi"].lower() for r in rows}), 40)
+        self.assertEqual(len(rows), 121)
+        self.assertEqual(len({r["source_id"] for r in rows}), 121)
+        self.assertEqual(len({r["doi"].lower() for r in rows}), 121)
 
         dev_ids = {r["source_id"] for r in rows if r["split"] == "dev"}
         test_ids = {r["source_id"] for r in rows if r["split"] == "test"}
@@ -44,13 +54,249 @@ class TestSelectionAndCommon(unittest.TestCase):
         self.assertIn("clape-smb-2024", dev_ids)
         self.assertNotIn("2ome-lm-2025", test_ids)
         self.assertNotIn("clape-smb-2024", test_ids)
-        self.assertEqual(len(dev_ids), 20)
-        self.assertEqual(len(test_ids), 20)
+        self.assertEqual(len(dev_ids), 40)
+        self.assertEqual(len(test_ids), 81)
 
         for r in rows:
+            self.assertIn(r["cohort"], ("v1", "v2"))
             self.assertGreaterEqual(r["number_of_gold_results"], 10)
             if r["source_id"] not in bench_select.DEV_PINNED_SOURCES:
                 self.assertEqual(r["split"], bench_select.split_from_doi(r["doi"]))
+
+    def test_cohort_v1_is_the_original_forty_papers(self) -> None:
+        import hashlib
+
+        v1 = bench_common.load_selected_papers(bench_common.PAPERS_PATH, cohort="v1")
+        self.assertEqual(sum(1 for r in v1 if r["split"] == "dev"), 20)
+        self.assertEqual(sum(1 for r in v1 if r["split"] == "test"), 20)
+        ids = sorted((r["source_id"], r["split"]) for r in v1)
+        self.assertEqual(
+            hashlib.sha256(json.dumps(ids).encode("utf-8")).hexdigest(),
+            "907153a683d73a3f9c6fb8f5b5d5a758896a37e6b7d833c627eac67e40e4eaa4",
+        )
+
+    def test_allocate_targets_proportional_with_floor(self) -> None:
+        pool = {"html_403": 1, "html": 2, "jats_xml": 45, "pdf_only": 23, "spreadsheet_or_csv": 11}
+        kept = {"html_403": 1, "html": 2, "jats_xml": 7, "pdf_only": 4, "spreadsheet_or_csv": 6}
+        targets = bench_select.allocate_targets(pool, kept, 40)
+        self.assertEqual(sum(targets.values()), 40)
+        self.assertEqual(targets, {"html_403": 1, "html": 2, "jats_xml": 21, "pdf_only": 10, "spreadsheet_or_csv": 6})
+        for s in pool:
+            self.assertGreaterEqual(targets[s], kept[s])
+            self.assertLessEqual(targets[s], pool[s])
+        # A small stratum reaches the floor of 4 when its pool allows.
+        floored = bench_select.allocate_targets({"a": 90, "b": 5}, {}, 20)
+        self.assertEqual(floored["b"], 4)
+        self.assertEqual(sum(floored.values()), 20)
+        # A pool smaller than the target is taken whole.
+        self.assertEqual(bench_select.allocate_targets({"a": 3, "b": 2}, {"a": 1}, 100), {"a": 3, "b": 2})
+
+    def test_seen_in_development_flags(self) -> None:
+        rows = bench_common.load_selected_papers(bench_common.PAPERS_PATH)
+        seen = {r["source_id"] for r in rows if r.get("seen_in_development")}
+        self.assertEqual(len(seen), 9)
+        self.assertIn("rna-splicing-20261011-alavi2026-source-article", seen)
+        self.assertIn("cell-type-20261009-source-wu2025-supp", seen)
+        self.assertTrue(all(r["split"] == "test" for r in rows if r.get("seen_in_development")))
+
+    def test_committed_baselines_and_docs_pass_held_back_allowlist(self) -> None:
+        self.assertEqual(bench_check.allowlist_audit(BENCH_DIR, REPO_ROOT / "docs" / "intake-benchmark.md"), [])
+        for name in ("baseline.json", "baseline-v1.json"):
+            doc = json.loads((BENCH_DIR / name).read_text(encoding="utf-8"))
+            for set_name, entry in doc["sets"].items():
+                if set_name != "dev":
+                    self.assertEqual(set(entry) - bench_publish.HELD_BACK_SET_KEYS, set(), (name, set_name))
+        v1 = json.loads((BENCH_DIR / "baseline-v1.json").read_text(encoding="utf-8"))
+        self.assertEqual(set(v1["sets"]), {"dev"})
+
+    @staticmethod
+    def _fixture_full_scorecard() -> tuple[dict, list[dict]]:
+        papers = [
+            {"source_id": "d1", "split": "dev", "stratum": "html"},
+            {"source_id": "t1", "split": "test", "stratum": "html"},
+            {"source_id": "t2", "split": "test", "stratum": "pdf_only"},
+            {"source_id": "t3", "split": "test", "stratum": "html", "seen_in_development": True},
+        ]
+        fields = {f: {"agree": 3, "both_missing": 0, "compared": 4} for f in bench_publish.AGREEMENT_FIELDS}
+
+        def rows(extra: dict) -> list[dict]:
+            return [{"source_id": p["source_id"], "split": p["split"], "stratum": p["stratum"], **extra} for p in papers]
+
+        scorecard = {
+            "schema_version": "intake-benchmark-scorecard@1",
+            "set": "all",
+            "stages": ["1", "2", "3", "6", "7"],
+            "paper_counts": {"total": 4, "dev": 1, "test": 3},
+            "scorecard_sha256": "x" * 64,
+            "input_hashes": {"store_sha256": "s", "code_sha256": "c"},
+            "run_mode": {"fast": False, "paper_filter": None, "cache": False, "cohort": "all"},
+            "metadata": {"benchmark_date": "2026-12-07", "python": "3.14"},
+            "failed_stages": ["stage5"],
+            "stage_status": {"stage5": {"status": "failed", "error": {"message": "ingest of t1 timed out", "traceback": "t1"}}},
+            "cost": {
+                "total_wall_seconds": 10.0,
+                "workers": 2,
+                "stage7": {"per_paper": rows({"candidates": 5, "kept_cells": 2})},
+                "stages": {"stage5": {"breakdown_seconds": {"known_findings_per_item": [{"source_id": "t1", "kept_cells": 0}]}}},
+            },
+            "metrics": {
+                "stage1": {"papers": rows({"candidates": 1}), "by_stratum": {"html": {"papers": 3}}},
+                "stage2": {"per_paper": rows({"gold_results": 10, "matched_total": 4})},
+                "stage3": {
+                    "per_paper": rows({"matched_and_promoted": 2, "promoted_results": 3, "fields": fields}),
+                    "drop_reasons_exact": {"no_metric_axis: header": 1},
+                    "by_split": {"test": {"reasons": {"no_metric_axis": 1}}},
+                },
+                "stage6": {
+                    "paper_hashes": {p["source_id"]: {"split": p["split"], "tool_agnostic_sha256": p["source_id"]} for p in papers},
+                    "mismatches": [],
+                },
+            },
+        }
+        return scorecard, papers
+
+    def test_publish_builder_emits_only_allowlisted_clean_totals(self) -> None:
+        scorecard, papers = self._fixture_full_scorecard()
+        base_hb = bench_check.committed_set(scorecard, papers)["held_back"]
+        pub = bench_publish.published_scorecard(scorecard, papers, base_hb)
+        self.assertEqual(bench_check.published_problems(pub, papers), [])
+        self.assertEqual(bench_publish.contains_any(pub, {"t1", "t2", "t3"}), [])
+        self.assertNotIn("t1", json.dumps(pub))
+        hb = pub["held_back"]
+        # Clean held-back papers only: t1 and t2, not the seen t3.
+        self.assertEqual(hb["papers"], 2)
+        self.assertEqual((hb["gold_results"], hb["found"], hb["found_and_promoted"], hb["promoted_results"]), (20, 8, 4, 6))
+        self.assertEqual(hb["agreement"]["unit"], 0.75)
+        self.assertEqual(hb["repeatability"], {"papers_checked": 2, "hashes_equal": 2})
+        self.assertEqual(bench_publish.allowlist_problems(hb, bench_publish.HELD_BACK_ALLOWLIST, "held_back"), [])
+        md = bench_publish.published_markdown(pub, bench_publish.seen_held_back_count(papers))
+        for sid in ("t1", "t2", "t3"):
+            self.assertNotIn(sid, md)
+        committed = bench_check.committed_set(scorecard, papers)
+        self.assertEqual(set(committed) - bench_publish.HELD_BACK_SET_KEYS, set())
+        self.assertNotIn("seen", json.dumps(committed))
+
+    def test_stage5_item_stops_on_ingest_timeout_without_naming_it(self) -> None:
+        from unittest import mock
+
+        task = ("held-back-sid", "k" * 64, [], [], {}, Path("."), Path("base.sqlite"), Path("scratch"), {}, {}, "h")
+        with mock.patch.object(bench_stages, "read_archive_bytes", return_value=b"x"), mock.patch.object(
+            bench_stages, "_run_paper_pipeline_isolated", return_value={"ingest_timeout": "spawnSync pdftotext ETIMEDOUT"}
+        ):
+            with self.assertRaises(bench_stages.IngestTimeoutError) as ctx:
+                bench_stages._evaluate_single_kf_item(task, None)  # type: ignore[arg-type]
+        self.assertNotIn("held-back-sid", str(ctx.exception))
+
+    def test_nothing_published_when_a_clean_paper_is_missing(self) -> None:
+        scorecard, papers = self._fixture_full_scorecard()
+        scorecard["failed_stages"] = []
+        base = bench_check.committed_set(scorecard, papers)
+        short = copy.deepcopy(scorecard)
+        m = short["metrics"]
+        m["stage2"]["per_paper"] = [r for r in m["stage2"]["per_paper"] if r["source_id"] != "t2"]
+        m["stage3"]["per_paper"] = [r for r in m["stage3"]["per_paper"] if r["source_id"] != "t2"]
+        m["stage6"]["paper_hashes"].pop("t2")
+        pub = bench_publish.published_scorecard(short, papers, base["held_back"])
+        self.assertIsNone(pub["held_back"])
+        self.assertEqual(pub["held_back_withheld"], bench_publish.WITHHELD_MESSAGE)
+        md = bench_publish.published_markdown(pub, 1)
+        self.assertNotIn("gold", md)
+        self.assertNotIn("found", md)
+        res = bench_check.compare_held_back(short, base, papers)
+        self.assertIsNone(res["current"])
+        self.assertEqual(len(res["failures"]), 1)
+        self.assertIn("(1 clean held-back paper(s) missing from the run)", res["failures"][0])
+        for n in ("20", "8", "10"):
+            self.assertNotIn(f" {n} ", res["failures"][0])
+        # A papers.jsonl change of membership withholds totals too.
+        flagged = [dict(p, seen_in_development=True) if p["source_id"] == "t2" else p for p in papers]
+        self.assertIsNone(bench_publish.published_scorecard(scorecard, flagged, base["held_back"])["held_back"])
+        # Publishing with no committed clean set to match shows no totals.
+        self.assertIsNone(bench_publish.published_scorecard(scorecard, papers, {"membership_sha256": None})["held_back"])
+
+    def test_membership_change_of_one_or_two_papers_is_refused(self) -> None:
+        papers = [{"source_id": f"t{i}", "split": "test", "number_of_gold_results": 10 * (i + 1)} for i in range(5)]
+        old_ids = {"t0", "t1", "t2", "t3"}
+        new_ids = sorted(p["source_id"] for p in papers)
+        old_hb = {"papers": 4, "membership_sha256": bench_publish.membership_sha256(sorted(old_ids)), "gold_results": 100}
+        # t4 (gold 50) joins and gold moves by exactly 50: the difference is t4's own figures.
+        new_hb = {"papers": 5, "membership_sha256": bench_publish.membership_sha256(new_ids), "gold_results": 150}
+        self.assertIsNotNone(bench_check.membership_change_problem(old_hb, new_hb, papers, old_ids))
+        # Gold also moved for unchanged papers in the same change: allowed.
+        self.assertIsNone(bench_check.membership_change_problem(old_hb, dict(new_hb, gold_results=153), papers, old_ids))
+        # Totals withheld for this write (--accept-membership-change): allowed.
+        withheld = {k: new_hb[k] for k in ("papers", "membership_sha256")}
+        self.assertIsNone(bench_check.membership_change_problem(old_hb, withheld, papers, old_ids))
+        # Same membership: nothing to check.
+        self.assertIsNone(bench_check.membership_change_problem(new_hb, new_hb, papers, set(new_ids)))
+
+    def test_count_falls_ignores_values(self) -> None:
+        def sc(share: float) -> dict:
+            return {"metrics": {"stage1": {"overall": {"papers": 4, "table_share": share, "candidate_share": 0.5}}}}
+
+        self.assertEqual(bench_check.count_falls(sc(0.4), sc(0.5)), 1)
+        self.assertEqual(bench_check.count_falls(sc(0.5), sc(0.5)), 0)
+
+    def test_only_one_file_carries_held_back(self) -> None:
+        self.assertEqual(bench_check.held_back_carriers(), ["kb/benchmark/baseline.json"])
+
+    def test_allowlist_audit_flags_extra_held_back_keys(self) -> None:
+        test_ids = {"t1"}
+        bad = {"sets": {"all": {"set": "all", "held_back": {"papers": 5, "by_stratum": {}}, "metrics": {}}}}
+        problems = bench_check.baseline_doc_problems("b.json", bad, test_ids)
+        self.assertTrue(any("held_back.by_stratum" in p for p in problems), problems)
+        self.assertTrue(any("all.metrics" in p for p in problems), problems)
+        leaky_dev = {"sets": {"dev": {"metrics": {"stage1": {"papers": [{"source_id": "t1", "split": "test"}]}}}}}
+        self.assertEqual(len(bench_check.baseline_doc_problems("b.json", leaky_dev, test_ids)), 2)
+        cohort = {"cohort": "v1", "sets": {"all": {"set": "all", "held_back": {"papers": 5}}}}
+        self.assertTrue(any("cohort baseline" in p for p in bench_check.baseline_doc_problems("b.json", cohort, test_ids)))
+
+    def test_held_back_gate_on_committed_totals(self) -> None:
+        scorecard, papers = self._fixture_full_scorecard()
+        scorecard["failed_stages"] = []
+        base = bench_check.committed_set(scorecard, papers)
+        self.assertEqual(bench_check.compare_held_back(scorecard, base, papers)["failures"], [])
+        worse = copy.deepcopy(scorecard)
+        for r in worse["metrics"]["stage2"]["per_paper"]:
+            r["matched_total"] = 1
+        self.assertTrue(any("recall_headline fell" in f for f in bench_check.compare_held_back(worse, base, papers)["failures"]))
+        flaky = copy.deepcopy(scorecard)
+        flaky["metrics"]["stage6"]["mismatches"] = [{"source_id": "t1"}]
+        self.assertTrue(any("repeatability" in f for f in bench_check.compare_held_back(flaky, base, papers)["failures"]))
+        failed = copy.deepcopy(scorecard)
+        failed["failed_stages"] = ["stage5"]
+        self.assertIn("failed stages: stage5", bench_check.compare_held_back(failed, base, papers)["failures"])
+
+    def test_cohort_scorecard_only_matches_its_own_baseline(self) -> None:
+        full = {"run_mode": {"cohort": "all"}}
+        v1 = {"run_mode": {"cohort": "v1"}}
+        self.assertIsNone(bench_check.cohort_mismatch_reason(full, {}, Path("kb/benchmark/baseline.json")))
+        self.assertIsNotNone(bench_check.cohort_mismatch_reason(v1, None, Path("kb/benchmark/baseline.json")))
+        self.assertIsNotNone(bench_check.cohort_mismatch_reason(full, None, Path("kb/benchmark/baseline-v1.json")))
+        self.assertIsNone(bench_check.cohort_mismatch_reason(v1, {"cohort": "v1"}, Path("kb/benchmark/baseline-v1.json")))
+        self.assertIsNotNone(bench_check.cohort_mismatch_reason(v1, {}, Path("kb/benchmark/baseline-v1.json")))
+
+    def test_cohort_v2_keeps_v1_rows_and_one_row_per_doi(self) -> None:
+        def row(sid: str, doi: str, stratum: str, subtype: str, split: str) -> dict:
+            return {
+                "source_id": sid, "doi": doi, "stratum": stratum, "subtype": subtype, "split": split,
+                "archive_key": sid, "number_of_gold_results": 10, "mirrors": [], "media_type": "",
+                "bytes": 0, "origin": "", "selection_rule": f"r:{stratum}",
+            }
+
+        v1_rows = [dict(row("kept", "10.1/kept", "jats_xml", "jats_table_grid", "dev"), cohort="v1")]
+        buckets = {
+            ("jats_xml", "jats_table_grid", "dev"): [
+                row("kept", "10.1/kept", "jats_xml", "jats_table_grid", "dev"),
+                row("both-xml", "10.1/both", "jats_xml", "jats_table_grid", "dev"),
+            ],
+            ("spreadsheet_or_csv", "xlsx", "dev"): [row("both-xlsx", "10.1/both", "spreadsheet_or_csv", "xlsx", "dev")],
+        }
+        added, report = bench_select.select_cohort_v2(v1_rows, buckets)
+        self.assertEqual([r["source_id"] for r in added], ["both-xml"])
+        self.assertEqual(added[0]["cohort"], "v2")
+        self.assertEqual(report["dev"]["pool_by_stratum"]["jats_xml"], 2)
+        self.assertEqual(report["dev"]["pool_by_stratum"]["spreadsheet_or_csv"], 0)
 
     def test_canonical_hash_order_independent(self) -> None:
         a = {"b": 1, "a": {"y": 2, "x": 3}}
@@ -281,7 +527,7 @@ class TestStageScoringAndFaults(unittest.TestCase):
                 },
             },
         }
-        baseline = bench_check.build_baseline_document(base_sc)
+        baseline = _full_baseline(base_sc)
 
         # Identical passes
         v_same = bench_check.compare_against_baseline(base_sc, baseline)
@@ -1370,7 +1616,7 @@ class TestRound3Measurements(unittest.TestCase):
                 },
             },
         }
-        baseline = bench_check.build_baseline_document(full_sc)
+        baseline = _full_baseline(full_sc)
         tracked_keys = {t["key"]: t for t in bench_check.extract_tracked_metrics(full_sc)}
         self.assertNotIn("stage3.fields.split.agreement_all", tracked_keys)
         self.assertNotIn("stage3.fields.dataset_or_subset.agreement_all", tracked_keys)
@@ -1457,7 +1703,7 @@ class TestRound3Measurements(unittest.TestCase):
             self.assertIn("gold moved", buf.getvalue())
 
         # 8. Vacuous baseline with zero tracked metrics is rejected cleanly.
-        empty_base = bench_check.build_baseline_document({
+        empty_base = _full_baseline({
             "schema_version": "intake-benchmark-scorecard@1",
             "set": "all",
             "stages": [],
@@ -1491,7 +1737,26 @@ class TestRound4Corrections(unittest.TestCase):
         self.assertIn("evidence_concern:gfm-guide-20261014-source-hyenadna-arxiv-v2#0", no_impl_ids)
         self.assertIn("evidence_concern:lit-microbial-20261011-virobench-source-ye2026#0", no_impl_ids)
         self.assertEqual(sum(1 for t in kf_all["targets"] if t["has_implemented_check"]), 11)
-        self.assertEqual(sum(1 for t in kf_dev["targets"] if t["has_implemented_check"]), 9)
+        self.assertEqual(sum(1 for t in kf_dev["targets"] if t["has_implemented_check"]), 7)
+        # A cohort run never brings a held-back finding into the dev set, whichever cohort its paper is in,
+        # and a finding is held back when any of its sources shares a DOI with a held-back paper.
+        papers = bench_common.load_selected_papers(bench_common.PAPERS_PATH)
+        test_sids = {p["source_id"] for p in papers if p["split"] == "test"}
+        test_dois = {p["doi"].lower() for p in papers if p["split"] == "test"}
+
+        def touches_test(item: dict) -> bool:
+            for sid in [item.get("source_id"), *(item.get("all_source_ids") or [])]:
+                if sid in test_sids:
+                    return True
+                doi = str(((snap.sources_by_id.get(sid) or {}).get("attributes") or {}).get("doi") or "").lower()
+                if doi in test_dois:
+                    return True
+            return False
+
+        for cohort in ("all", "v1", "v2"):
+            kf = bench_gold.build_stage5_known_findings(REPO_ROOT, snap, split="dev", cohort=cohort)
+            items = kf["targets"] + kf["negative_controls"] + kf["no_check_implemented_targets"] + kf["massspecgym_design_set"]
+            self.assertEqual([i["finding_id"] for i in items if touches_test(i)], [], cohort)
 
         # Synthetic repo test: custom paper_pipeline rule is picked up strictly from temp root.
         with tempfile.TemporaryDirectory() as td:
@@ -2087,16 +2352,16 @@ class TestRound4Corrections(unittest.TestCase):
             },
         }
 
-        baseline = bench_check.build_baseline_document(full_all)
-        bm = baseline["sets"]["all"]["metrics"]
-        self.assertEqual([r["source_id"] for r in bm["stage1"]["papers"]], ["dev-p"])
-        self.assertEqual([r["source_id"] for r in bm["stage2"]["per_paper"]], ["dev-p"])
-        self.assertEqual(bm["stage3"]["drop_reasons_by_paper"], [])
-        self.assertEqual([r["source_id"] for r in bm["stage5"]["known_findings_details"]["evidence_concern_numeric"]], ["dev-p"])
-        self.assertEqual([r["source_id"] for r in bm["stage5"]["no_check_implemented_targets"]], ["dev-p"])
-        self.assertEqual(bm["stage5"]["known_findings_overall_non_massspecgym"]["evaluated"], 2)
-        self.assertIn("test-p-secret", bm["stage6"]["paper_hashes"])
-        self.assertEqual(bm["stage2"]["by_split"]["test"]["gold_results"], 20)
+        papers = [{"source_id": "dev-p", "split": "dev"}, {"source_id": "test-p-secret", "split": "test"}]
+        baseline = bench_check.build_baseline_document(full_all, papers=papers)
+        entry = baseline["sets"]["all"]
+        self.assertNotIn("metrics", entry)
+        self.assertEqual(set(entry) - bench_publish.HELD_BACK_SET_KEYS, set())
+        self.assertNotIn("test-p-secret", json.dumps(entry))
+        # This fixture lacks Stage 3 rows for its held-back paper, so the clean set is incomplete
+        # and no totals are committed.
+        self.assertIsNone(entry["held_back"])
+        self.assertEqual(entry["held_back_withheld"], bench_publish.WITHHELD_MESSAGE)
         # Caller artifact retains full per-paper test detail.
         self.assertEqual(len(full_all["metrics"]["stage2"]["per_paper"]), 2)
         self.assertEqual(len(full_all["metrics"]["stage5"]["known_findings_details"]["evidence_concern_numeric"]), 2)
@@ -2942,7 +3207,9 @@ class TestFastLoopCaches(unittest.TestCase):
             def get(self, key: str, default: object = None) -> object:
                 raise FirstAttemptUsed(key)
 
-        def run_dirs(*, cache_dir: Path | None, repeats: int, td: str) -> list[str]:
+        def run_dirs(
+            *, cache_dir: Path | None, repeats: int, td: str, raises: type[BaseException] = FirstAttemptUsed
+        ) -> list[str]:
             calls: list[str] = []
 
             def fake_run(**kwargs: object) -> dict[str, object]:
@@ -2952,7 +3219,7 @@ class TestFastLoopCaches(unittest.TestCase):
             ctx = types.SimpleNamespace(cache_dir=cache_dir, objs_by_sha={})
             with mock.patch.object(bench_stages, "_run_paper_pipeline_isolated", side_effect=fake_run), mock.patch.object(
                 bench_stages, "read_archive_bytes", return_value=b"bytes"
-            ), self.assertRaises(FirstAttemptUsed):
+            ), self.assertRaises(raises):
                 bench_stages._evaluate_single_paper(
                     paper={"source_id": "p1", "stratum": "pdf_only", "split": "dev", "archive_key": "k" * 64},
                     root=Path(td),
@@ -2966,11 +3233,14 @@ class TestFastLoopCaches(unittest.TestCase):
             return calls
 
         with tempfile.TemporaryDirectory() as td:
-            # Normal path, as on main: the first attempt is kept, and the repeat run is a second directory.
-            self.assertEqual(run_dirs(cache_dir=None, repeats=1, td=td), ["run1"])
-            self.assertEqual(run_dirs(cache_dir=None, repeats=2, td=td), ["run1", "run2"])
-            # Cached fast loop: one retry of the first run.
-            self.assertEqual(run_dirs(cache_dir=Path(td) / "cache", repeats=1, td=td), ["run1", "run1"])
+            # Normal path: a timed-out ingest stops the run instead of being scored or repeated.
+            self.assertEqual(run_dirs(cache_dir=None, repeats=1, td=td, raises=bench_stages.IngestTimeoutError), ["run1"])
+            self.assertEqual(run_dirs(cache_dir=None, repeats=2, td=td, raises=bench_stages.IngestTimeoutError), ["run1"])
+            # Cached fast loop: one retry of the first run, then the run stops if it timed out again.
+            self.assertEqual(
+                run_dirs(cache_dir=Path(td) / "cache", repeats=1, td=td, raises=bench_stages.IngestTimeoutError),
+                ["run1", "run1"],
+            )
 
     def test_cache_dir_needs_fast_and_never_meets_a_repeat_run(self) -> None:
         from unittest import mock
@@ -3037,9 +3307,9 @@ class TestFastLoopCaches(unittest.TestCase):
             )
             fast = self._fast_run(root, papers_path, Path(td) / "fast", cache_dir)
 
-            self.assertEqual(normal["run_mode"], {"fast": False, "paper_filter": None, "cache": False})
-            self.assertEqual(subset["run_mode"], {"fast": False, "paper_filter": ["mock-xml"], "cache": False})
-            self.assertEqual(fast["run_mode"], {"fast": True, "paper_filter": None, "cache": True})
+            self.assertEqual(normal["run_mode"], {"fast": False, "paper_filter": None, "cache": False, "cohort": "all"})
+            self.assertEqual(subset["run_mode"], {"fast": False, "paper_filter": ["mock-xml"], "cache": False, "cohort": "all"})
+            self.assertEqual(fast["run_mode"], {"fast": True, "paper_filter": None, "cache": True, "cohort": "all"})
             # The marker is outside the hashed part, so equal results keep equal hashes.
             self.assertEqual(normal["scorecard_sha256"], fast["scorecard_sha256"])
             self.assertEqual(normal["scorecard_sha256"], subset["scorecard_sha256"])
