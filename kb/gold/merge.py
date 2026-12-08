@@ -16,8 +16,13 @@ Steps (gold brief, "Adjudication"):
 4. PDF token sweep: every numeric token in an inventoried table region that no annotator placed.
 5. Everything else becomes a dispute for the blind two-family model ruling (adjudicate.py).
 
+Merging is by majority: a cell enters the gold when at least 2 annotators agree on its value and
+position, and each semantic field takes the reading at least 2 annotators agree on. Fields with no
+majority, and cells only one annotator has that the source check cannot settle, go to the blind
+adjudication.
+
 Usage:
-    python kb/gold/merge.py --sealed-opus <dir> --sealed-carbon <dir> --opus <annotations> --carbon <annotations> --out <dir>
+    python kb/gold/merge.py --sealed <dir> --annotation opus=<file> --annotation carbon=<file> --annotation neon=<file> --out <dir>
 """
 from __future__ import annotations
 
@@ -266,73 +271,154 @@ def pdf_settle(c: dict, reader: PdfReader, region: list | None, region_tokens: l
 
 # --------------------------------------------------------------------------------- merge
 
-def merge(sealed: Path, opus_path: Path, carbon_path: Path) -> dict:
+def field_value(c: dict, f: str, pre) -> object:
+    """Comparable reading of one field of a cell."""
+    if f == "value":
+        r = raw_layer(c, pre)
+        return json.dumps([r["value"], r["marker"]], sort_keys=True)
+    if f == "labels":
+        r = raw_layer(c, pre)
+        return (r["row_labels"], r["column_headers"])
+    return sem(c)[f]
+
+
+def same(f: str, a, b) -> bool:
+    if f == "labels":
+        if a[0] is None and b[0] is None:
+            return True
+        return nested(a[0] or [], b[0] or []) and nested(a[1] or [], b[1] or [])
+    if f in NESTED_FIELDS:
+        return a == b or nested(a, b)
+    return a == b
+
+
+FIELDS = ("value", "labels") + SEM_FIELDS
+
+
+def majority(f: str, readings: dict) -> tuple[str | None, list[str]]:
+    """The annotator whose reading of field f agrees with the most others (at least 2 in all), and who agrees with it."""
+    best, best_agree = None, []
+    for name, v in readings.items():
+        agree = [m for m, w in readings.items() if same(f, v, w)]
+        if len(agree) >= 2 and len(agree) > len(best_agree):
+            best, best_agree = name, agree
+    return best, best_agree
+
+
+def cluster(expanded: dict[str, list[dict]], pre) -> list[dict[str, dict]]:
+    """Group the annotators' cells that are the same printed cell."""
+    names = list(expanded)
+    clusters: list[dict[str, dict]] = []
+    for name in names:
+        reps = [next(iter(c.values())) for c in clusters]
+        pairs, _, unmatched = align(reps, expanded[name], pre)
+        rep_index = {id(r): i for i, r in enumerate(reps)}
+        for r, c in pairs:
+            i = rep_index[id(r)]
+            if name not in clusters[i]:
+                clusters[i][name] = c
+            else:
+                unmatched.append(c)
+        for c in unmatched:
+            clusters.append({name: c})
+    return clusters
+
+
+def merge(sealed: Path, paths: dict[str, Path]) -> dict:
+    """Majority merge over the annotators (at least 2 of 3 agree, field by field)."""
     pre = validate.Prepass(sealed / "grid")
-    ra = validate.check(validate.load(opus_path), pre)
-    rb = validate.check(validate.load(carbon_path), pre)
-    inv = {"opus": [r for r in validate.load(opus_path) if r.get("record_type") == "inventory_item"],
-           "carbon": [r for r in validate.load(carbon_path) if r.get("record_type") == "inventory_item"]}
-    pairs, only_a, only_b = align(ra["expanded"], rb["expanded"], pre)
+    loaded = {n: validate.load(p) for n, p in paths.items()}
+    expanded = {n: validate.check(recs, pre)["expanded"] for n, recs in loaded.items()}
+    inv = {n: [r for r in recs if r.get("record_type") == "inventory_item"] for n, recs in loaded.items()}
+    names = list(paths)
     reader = PdfReader(sealed / "paper")
+    clusters = cluster(expanded, pre)
 
-    agree = defaultdict(Counter)
+    stats = defaultdict(Counter)
     gold, disputes, spot = [], [], []
-    for a, b in pairs:
-        ft = ftype(a)
-        sa, sb = sem(a), sem(b)
-        rwa, rwb = raw_layer(a, pre), raw_layer(b, pre)
-        cat = sa["category"] if sa["category"] == sb["category"] else "disputed"
-        labels_ok = nested(rwa["row_labels"], rwb["row_labels"]) and nested(rwa["column_headers"], rwb["column_headers"])
-        value_ok = rwa["value"] == rwb["value"] and rwa["marker"] == rwb["marker"]
-        raw_ok = value_ok and labels_ok
-        sem_diff = [f for f in SEM_FIELDS if not (sa[f] == sb[f] or (f in NESTED_FIELDS and nested(sa[f], sb[f])))]
-        sem_ok = not sem_diff
-        agree[("raw", ft, cat)]["n"] += 1
-        agree[("raw", ft, cat)]["agree"] += raw_ok
-        agree[("semantic", ft, cat)]["n"] += 1
-        agree[("semantic", ft, cat)]["agree"] += sem_ok
-        for f in SEM_FIELDS:
-            agree[("field", ft, f)]["n"] += 1
-            agree[("field", ft, f)]["agree"] += f not in sem_diff
-            agree[("field_exact", ft, f)]["n"] += 1
-            agree[("field_exact", ft, f)]["agree"] += sa[f] == sb[f]
-        entry = {"opus": a, "carbon": b, "ftype": ft}
-        if raw_ok and sem_ok:
-            gold.append({**entry, "status": "agreed", "method": "agreement"})
-            continue
-        fields = ([] if value_ok else ["value"]) + ([] if labels_ok else ["labels"]) + sem_diff
-        if fields == ["value"] and ft == "pdf":
-            settled = None
-            for who, c in (("opus", a), ("carbon", b)):
-                ok, why = pdf_settle(c, reader, _region(c, inv[who]), reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
-                if ok:
-                    settled = (who, why)
-                    break
-            if settled:
-                gold.append({**entry, "status": "settled", "method": "deterministic", "ruling": settled[0], "reason": settled[1]})
-                continue
-            spot.append({**entry, "reason": "PDF value dispute not settled by the independent reading"})
-        disputes.append({**entry, "fields": fields})
-
-    for who, cells in (("opus", only_a), ("carbon", only_b)):
-        for c in cells:
-            ft = ftype(c)
-            agree[("presence", ft, c.get("category"))]["n"] += 1
-            entry = {"opus": c if who == "opus" else None, "carbon": c if who == "carbon" else None, "ftype": ft}
+    for cl in clusters:
+        rep = next(iter(cl.values()))
+        ft = ftype(rep)
+        present = sorted(cl)
+        stats["presence"][len(present)] += 1
+        for n in names:
+            stats[f"presence_with_majority|{n}"]["n"] += 1
+            stats[f"presence_with_majority|{n}"]["agree"] += (n in cl) == (len(cl) >= 2)
+        if len(cl) == 1:
+            who, c = next(iter(cl.items()))
             if ft == "pdf":
                 ok, why = pdf_settle(c, reader, _region(c, inv[who]), reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
                 if ok:
-                    gold.append({**entry, "status": "settled", "method": "deterministic", "ruling": who, "reason": f"only {who}; {why}"})
+                    gold.append({"cell": c, "source": who, "status": "settled", "method": f"deterministic: only {who}; {why}", "ftype": ft, "fields_from": {}})
                     continue
-            disputes.append({**entry, "fields": ["presence"]})
+            disputes.append({"readings": {who: c}, "absent": [n for n in names if n != who], "fields": ["presence"], "ftype": ft})
+            continue
+        disputed, fields_from = [], {}
+        for f in FIELDS:
+            readings = {n: field_value(c, f, pre) for n, c in cl.items()}
+            winner, agree = majority(f, readings)
+            for n in cl:
+                key = f"field|{ft}|{f}"
+                stats[key + f"|with_majority|{n}"]["n"] += winner is not None
+                stats[key + f"|with_majority|{n}"]["agree"] += n in agree
+            for i, a in enumerate(names):
+                for b in names[i + 1:]:
+                    if a in cl and b in cl:
+                        stats[f"pair|{a}|{b}|{ft}|{f}"]["n"] += 1
+                        stats[f"pair|{a}|{b}|{ft}|{f}"]["agree"] += same(f, readings[a], readings[b])
+            if len(cl) == len(names):
+                stats[f"all|{ft}|{f}"]["n"] += 1
+                stats[f"all|{ft}|{f}"]["agree"] += all(same(f, readings[names[0]], readings[n]) for n in names[1:])
+            if winner is None:
+                disputed.append(f)
+            else:
+                fields_from[f] = winner
+        base = max(cl, key=lambda n: sum(1 for w in fields_from.values() if w == n))
+        cell = merged_cell(cl, base, fields_from)
+        if not disputed:
+            gold.append({"cell": cell, "source": base, "status": "majority", "method": "majority", "ftype": ft, "fields_from": fields_from,
+                         "annotators": present})
+            continue
+        if disputed == ["value"] and ft == "pdf":
+            for who, c in cl.items():
+                ok, why = pdf_settle(c, reader, _region(c, inv[who]), reader.tokens_in(c["locator"]["file"], c["locator"]["page"], _region(c, inv[who])))
+                if ok:
+                    cell = merged_cell(cl, who, {**fields_from, "value": who})
+                    gold.append({"cell": cell, "source": who, "status": "settled", "method": f"deterministic: {why}", "ftype": ft,
+                                 "fields_from": {**fields_from, "value": who}, "annotators": present})
+                    break
+            else:
+                spot.append({"readings": cl, "reason": "PDF value with no majority, not settled by the independent reading"})
+                disputes.append({"readings": cl, "absent": [n for n in names if n not in cl], "fields": disputed, "ftype": ft,
+                                 "fields_from": fields_from})
+            continue
+        disputes.append({"readings": cl, "absent": [n for n in names if n not in cl], "fields": disputed, "ftype": ft, "fields_from": fields_from})
 
-    sweep = token_sweep(ra["expanded"] + rb["expanded"], inv, reader)
-    return {"pre": pre, "gold": gold, "disputes": disputes, "spot": spot, "sweep": sweep,
-            "agreement": {"|".join(map(str, k)): dict(v) for k, v in sorted(agree.items(), key=str)},
-            "counts": {"pairs": len(pairs), "only_opus": len(only_a), "only_carbon": len(only_b),
-                       "agreed": sum(1 for g in gold if g["status"] == "agreed"),
-                       "settled_deterministic": sum(1 for g in gold if g["status"] == "settled"),
-                       "disputes": len(disputes), "sweep_tokens": len(sweep)}}
+    sweep = token_sweep([c for v in expanded.values() for c in v], inv, reader)
+    agreement = {k: dict(v) for k, v in sorted(stats.items())}
+    counts = {"clusters": len(clusters), "majority": sum(1 for g in gold if g["status"] == "majority"),
+              "settled_deterministic": sum(1 for g in gold if g["status"] == "settled"), "disputes": len(disputes),
+              "presence": dict(stats["presence"]), "sweep_tokens": len(sweep)}
+    return {"pre": pre, "gold": gold, "disputes": disputes, "spot": spot, "sweep": sweep, "agreement": agreement, "counts": counts}
+
+
+def merged_cell(cl: dict, base: str, fields_from: dict) -> dict:
+    """The base annotator's cell, with each agreed field taken from the majority reading."""
+    cell = json.loads(json.dumps(cl[base]))
+    for f, who in fields_from.items():
+        src = cl[who]
+        if f == "value" and src.get("raw") and cell.get("raw") is not None:
+            for k in ("printed_value", "footnote_marker", "glyph_reading"):
+                cell["raw"][k] = (src.get("raw") or {}).get(k)
+        elif f == "labels" and src.get("raw") and cell.get("raw") is not None:
+            for k in ("row_labels", "column_headers"):
+                cell["raw"][k] = (src.get("raw") or {}).get(k)
+        elif f == "category":
+            cell["category"] = src.get("category")
+            cell.setdefault("semantic", {})["is_result"] = (src.get("semantic") or {}).get("is_result")
+        elif f in SEM_FIELDS:
+            cell.setdefault("semantic", {})[f] = (src.get("semantic") or {}).get(f)
+    return cell
 
 
 def _region(c: dict, inventory: list[dict]) -> list | None:
@@ -378,17 +464,17 @@ def token_sweep(cells: list[dict], inv: dict, reader: PdfReader) -> list[dict]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--sealed", type=Path, required=True, help="one sealed folder of the paper (inputs only)")
-    ap.add_argument("--opus", type=Path, required=True)
-    ap.add_argument("--carbon", type=Path, required=True)
+    ap.add_argument("--annotation", action="append", required=True, help="name=path, once per annotator")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
-    r = merge(args.sealed, args.opus, args.carbon)
+    paths = {a.split("=", 1)[0]: Path(a.split("=", 1)[1]) for a in args.annotation}
+    r = merge(args.sealed, paths)
     args.out.mkdir(parents=True, exist_ok=True)
     for name in ("gold", "disputes", "spot", "sweep"):
         with open(args.out / f"{name}.jsonl", "w") as fh:
             for x in r[name]:
                 fh.write(json.dumps(x, ensure_ascii=False, default=str) + "\n")
-    (args.out / "agreement.json").write_text(json.dumps({"counts": r["counts"], "agreement": r["agreement"]}, indent=1))
+    (args.out / "agreement.json").write_text(json.dumps({"annotators": list(paths), "counts": r["counts"], "agreement": r["agreement"]}, indent=1))
     print(json.dumps(r["counts"]))
     return 0
 
