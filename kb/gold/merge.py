@@ -294,7 +294,7 @@ def same(f: str, a, b) -> bool:
 
 
 FIELDS = ("value", "labels") + SEM_FIELDS
-FAMILY = {"opus": "claude", "fable": "claude", "sonnet": "claude", "carbon": "gemini", "neon": "gemini", "gemini": "gemini"}
+FAMILY = {"opus": "claude", "fable": "claude", "sonnet": "claude", "carbon": "gemini", "neon": "gemini", "gemini": "gemini", "astra": "openai"}
 
 
 def family_split(agree: list[str], present: list[str]) -> bool:
