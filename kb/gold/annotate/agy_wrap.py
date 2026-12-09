@@ -69,6 +69,8 @@ def run(sealed: Path, prompt: str, model: str, timeout_s: int = 3 * 3600) -> dic
 
 
 def transcript_path(conversation_id: str) -> Path | None:
+    if not conversation_id:
+        return None
     for p in (STATE / "conversations").glob(f"{conversation_id}*"):
         return p
     return None
