@@ -9,12 +9,15 @@ Runs the full single-paper intake workflow in deterministic sequence:
    - configuration grounding and control role classification (`configuration_of` and `method_role`) via `kb/ground.py`
    - exact unique canonical dataset linking (`same_data_as`) and task inheritance (`evaluates_task`)
    - store-wide multi-cell copied-table provenance (`paper_compilation` + `original_evaluation`)
-4. Run 10 automated literature QC checks (`point-outside-ci`, `domain-bounds`,
+4. Run automated literature QC checks (`point-outside-ci`, `domain-bounds`,
    `topk-monotonicity`, `grim-granularity`, `control-configuration-detected`,
    `copied-table-provenance`, `stale-or-concerned-compilation`,
-   `cross-study-ordering-conflict`, `cross-study-value-drift`, and
-   `use-case-pitfall-checklist`) and emit `pipeline.json`, `grounding_changes.jsonl`,
-   `linked_batch.jsonl`, and `qc_report.md`.
+   `cross-study-ordering-conflict`, `cross-study-value-drift`,
+   `use-case-pitfall-checklist`, modality/judge hygiene `#605`,
+   denominator/cohort hygiene `#606`, artifact license/access `#607`,
+   upstream overlap and knowledge cutoff `#608`, and structured
+   `metric_parameters` compatibility `#609`) and emit `pipeline.json`,
+   `grounding_changes.jsonl`, `linked_batch.jsonl`, and `qc_report.md`.
 """
 
 from __future__ import annotations
@@ -29,9 +32,11 @@ import platform
 import re
 import sqlite3
 import tempfile
+import urllib.error
+import urllib.request
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 KB_DIR = Path(__file__).resolve().parent
 REPO_ROOT = KB_DIR.parent
@@ -80,6 +85,40 @@ CI_BRACKET_RE = re.compile(
 PRINT_NUM_RE = re.compile(r"[-+]?(?:\d+(?:\.(\d+))?|\.(\d+))")
 X100_DETAIL_RE = re.compile(r"(?:printed\s*)?[\u00d7x]\s*100\b", re.IGNORECASE)
 CONCERN_STATUSES = frozenset({"superseded", "disputed", "excluded"})
+
+EVIDENCE_MODALITIES = frozenset({"wet_lab_assay", "in_silico_proxy"})
+WET_LAB_ASSAY_METRICS = frozenset({
+    "hit-rate", "success-rate", "design-yield", "binding-rate", "experimental-hit-rate",
+})
+WEIGHTS_ACCESS_VALUES = frozenset({
+    "public_unauthenticated", "gated_approval", "private_401", "missing_404", "withheld",
+})
+OPEN_CODE_LICENSES = frozenset({
+    "mit", "apache-2.0", "apache 2.0", "bsd-2-clause", "bsd-3-clause", "isc", "mpl-2.0",
+})
+RESTRICTED_LICENSE_RE = re.compile(
+    r"(non[- ]?commercial|\bnc\b|research[- ]?only|license_pending|noassertion|custom|proprietary|community\s+license)",
+    re.IGNORECASE,
+)
+PENDING_LICENSE_RE = re.compile(r"(license_pending|noassertion)", re.IGNORECASE)
+REFERENCE_BASELINES = frozenset({"unperturbed_control", "perturbation_centroid"})
+METRIC_PARAMETER_KEYS = frozenset({
+    "reference_baseline",
+    "eval_precision",
+    "eval_precision_matches_package_default",
+    "attempt_budget_k",
+    "matched_diversity_anchor",
+    "mutational_depth_bin",
+    "epistasis_residual_only",
+})
+INCOMPATIBLE_PARAM_KEYS = (
+    "reference_baseline",
+    "attempt_budget_k",
+    "matched_diversity_anchor",
+    "mutational_depth_bin",
+    "epistasis_residual_only",
+)
+ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
 def _canonical_dumps(obj: Any) -> str:
@@ -191,6 +230,158 @@ def _extract_sample_size(extra: dict[str, Any]) -> int | None:
     return None
 
 
+def _to_pos_int(raw: Any) -> int | None:
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw if raw > 0 else None
+    if isinstance(raw, str) and raw.strip().isdigit():
+        val = int(raw.strip())
+        return val if val > 0 else None
+    return None
+
+
+def _extract_evaluated_n(rec_attrs: dict[str, Any], ev_attrs: dict[str, Any]) -> int | None:
+    for attrs in (rec_attrs, ev_attrs):
+        if not isinstance(attrs, dict):
+            continue
+        for key in ("evaluated_n", "scored_count", "denominator", "reported_denominator"):
+            val = _to_pos_int(attrs.get(key))
+            if val is not None:
+                return val
+        cov = _decode_sql_json(attrs.get("coverage")) if isinstance(attrs.get("coverage"), str) else attrs.get("coverage")
+        if isinstance(cov, dict):
+            val = _to_pos_int(cov.get("evaluated"))
+            if val is not None:
+                return val
+    return None
+
+
+def _extract_canonical_n(rec_attrs: dict[str, Any], ev_attrs: dict[str, Any], ds_extra: dict[str, Any]) -> int | None:
+    for attrs in (rec_attrs, ev_attrs, ds_extra):
+        if not isinstance(attrs, dict):
+            continue
+        val = _to_pos_int(attrs.get("canonical_test_n"))
+        if val is not None:
+            return val
+        cov = _decode_sql_json(attrs.get("coverage")) if isinstance(attrs.get("coverage"), str) else attrs.get("coverage")
+        if isinstance(cov, dict):
+            val = _to_pos_int(cov.get("relevant"))
+            if val is not None:
+                return val
+    if isinstance(ds_extra, dict):
+        return _extract_sample_size(ds_extra)
+    return None
+
+
+def _extract_metric_parameters(
+    res_attrs: dict[str, Any],
+    ev_attrs: dict[str, Any],
+    pr_attrs: dict[str, Any],
+) -> dict[str, Any]:
+    merged: dict[str, Any] = {}
+    for attrs in (pr_attrs, ev_attrs, res_attrs):
+        if not isinstance(attrs, dict):
+            continue
+        raw = attrs.get("metric_parameters")
+        if isinstance(raw, str):
+            raw = _decode_sql_json(raw)
+        if isinstance(raw, dict):
+            for k, v in raw.items():
+                if k in METRIC_PARAMETER_KEYS and v is not None:
+                    merged[k] = v
+        for k in METRIC_PARAMETER_KEYS:
+            if k in attrs and attrs[k] is not None:
+                merged[k] = attrs[k]
+    return merged
+
+
+def _metric_params_compatible(p1: dict[str, Any], p2: dict[str, Any]) -> tuple[bool, list[str]]:
+    if not p1 or not p2:
+        return True, []
+    conflicts: list[str] = []
+    for key in INCOMPATIBLE_PARAM_KEYS:
+        if key in p1 and key in p2 and p1[key] is not None and p2[key] is not None:
+            if p1[key] != p2[key]:
+                conflicts.append(key)
+    return (len(conflicts) == 0), conflicts
+
+
+def _extract_iso_date(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    m = ISO_DATE_RE.match(s)
+    return m.group(0) if m else None
+
+
+def _collect_artifact_urls(attrs: dict[str, Any]) -> list[tuple[str, str]]:
+    urls: list[tuple[str, str]] = []
+    for key in ("weights_url", "code_url", "repo_url", "url"):
+        val = attrs.get(key)
+        if isinstance(val, str) and val.strip().startswith(("http://", "https://")):
+            urls.append((key, val.strip()))
+    extra_urls = attrs.get("artifact_urls")
+    if isinstance(extra_urls, list):
+        for item in extra_urls:
+            if isinstance(item, str) and item.strip().startswith(("http://", "https://")):
+                urls.append(("artifact_url", item.strip()))
+    return urls
+
+
+def probe_artifact_urls(
+    urls: list[str],
+    *,
+    fetcher: Callable[[str], int] | None = None,
+    timeout: float = 5.0,
+) -> dict[str, dict[str, Any]]:
+    """Probe artifact URLs (via HEAD/GET or injected fetcher) and classify access status."""
+    results: dict[str, dict[str, Any]] = {}
+    for url in sorted(set(u.strip() for u in urls if isinstance(u, str) and u.strip())):
+        status_code: int | None = None
+        error_msg = ""
+        if fetcher is not None:
+            try:
+                status_code = int(fetcher(url))
+            except Exception as exc:  # pragma: no cover - defensive
+                error_msg = str(exc)
+        else:
+            for method in ("HEAD", "GET"):
+                req = urllib.request.Request(
+                    url,
+                    method=method,
+                    headers={"User-Agent": "rewire-benchmark-data-intake-probe/1.0"},
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                        status_code = int(getattr(resp, "status", 200))
+                    break
+                except urllib.error.HTTPError as exc:
+                    status_code = int(exc.code)
+                    if status_code == 405 and method == "HEAD":
+                        continue
+                    break
+                except Exception as exc:
+                    error_msg = str(exc)
+                    break
+
+        if status_code is None:
+            access = "probe_error"
+        elif 200 <= status_code < 400:
+            access = "public_unauthenticated"
+        elif status_code == 401:
+            access = "private_401"
+        elif status_code == 403:
+            access = "gated_approval"
+        elif status_code in (404, 410):
+            access = "missing_404"
+        else:
+            access = "probe_error"
+        entry: dict[str, Any] = {"url": url, "status": status_code, "access": access}
+        if error_msg:
+            entry["error"] = error_msg
+        results[url] = entry
+    return results
+
+
 class KnowledgeBaseIndex:
     """Read-only index over kb.sqlite for domain-agnostic entity grounding and QC."""
 
@@ -200,6 +391,8 @@ class KnowledgeBaseIndex:
         self.records: dict[str, dict[str, Any]] = {}
         self.links_from: dict[str, list[dict[str, str]]] = collections.defaultdict(list)
         self.aliases: dict[str, str] = {}
+        self.trained_on: dict[str, set[str]] = collections.defaultdict(set)
+        self.upstream_components: dict[str, set[str]] = collections.defaultdict(set)
         self.record_sources: dict[str, set[str]] = collections.defaultdict(set)
         self.source_study: dict[str, str] = {}
 
@@ -215,6 +408,12 @@ class KnowledgeBaseIndex:
                 "status": status or "",
                 "extra": extra,
             }
+            for tr_ds in (extra.get("trained_on") or []) if isinstance(extra.get("trained_on"), list) else ([extra["trained_on"]] if isinstance(extra.get("trained_on"), str) else []):
+                if tr_ds:
+                    self.trained_on[rid].add(str(tr_ds))
+            for up_c in (extra.get("upstream_components") or []) if isinstance(extra.get("upstream_components"), list) else ([extra["upstream_components"]] if isinstance(extra.get("upstream_components"), str) else []):
+                if up_c:
+                    self.upstream_components[rid].add(str(up_c))
 
         for fid, rel, tid in conn.execute(
             "SELECT from_id, relation, to_id FROM link ORDER BY from_id, position"
@@ -222,6 +421,10 @@ class KnowledgeBaseIndex:
             self.links_from[fid].append({"relation": rel, "target_id": tid})
             if rel == "alias_of":
                 self.aliases[fid] = tid
+            elif rel == "trained_on":
+                self.trained_on[fid].add(tid)
+            elif rel == "uses_upstream_component":
+                self.upstream_components[fid].add(tid)
 
         for rid, sid in conn.execute("SELECT record_id, source_id FROM record_source").fetchall():
             self.record_sources[rid].add(sid)
@@ -333,6 +536,7 @@ class KnowledgeBaseIndex:
 
         # Index external study observations from observation_v (deterministic ORDER BY o.id).
         self.other_obs: list[dict[str, Any]] = []
+        self.obs_metric_parameters: dict[str, dict[str, Any]] = {}
         self.obs_by_study_root_metric: dict[tuple[str, str, str], list[dict[str, Any]]] = collections.defaultdict(list)
         self.other_studies_with_root: dict[str, set[str]] = collections.defaultdict(set)
         self.obs_by_root_dataset_metric: dict[tuple[str, str, str], list[dict[str, Any]]] = collections.defaultdict(list)
@@ -357,7 +561,10 @@ class KnowledgeBaseIndex:
             sys_extra = self.records.get(sys_id, {}).get("extra", {})
             eval_rec = self.records.get(eval_id, {})
             obs_rec = self.records.get(oid, {})
-            split_val = str(eval_rec.get("extra", {}).get("split") or "").strip().lower()
+            eval_extra = eval_rec.get("extra", {})
+            obs_extra = obs_rec.get("extra", {})
+            assess_extra = self.records.get(assess_id, {}).get("extra", {})
+            split_val = str(eval_extra.get("split") or "").strip().lower()
             is_concerned = (
                 status in CONCERN_STATUSES
                 or eval_rec.get("status") in CONCERN_STATUSES
@@ -365,14 +572,17 @@ class KnowledgeBaseIndex:
                 or eval_id in self.concerned_target_ids
                 or oid in self.concerned_target_ids
                 or sys_id in self.concerned_target_ids
-                or bool(eval_rec.get("extra", {}).get("evidence_concerns"))
-                or bool(obs_rec.get("extra", {}).get("evidence_concerns"))
+                or bool(eval_extra.get("evidence_concerns"))
+                or bool(obs_extra.get("evidence_concerns"))
             )
             is_control = bool(sys_extra.get("method_role"))
             ds_canon = self.eval_data_canon.get(eval_id, "")
             task_id = self.eval_task.get(eval_id, "")
-            ci = _parse_ci(printed or "", raw_unc if raw_unc is not None else obs_rec.get("extra", {}).get("uncertainty"))
-            obs_unit_detail = str(obs_rec.get("extra", {}).get("unit_detail") or "")
+            ci = _parse_ci(printed or "", raw_unc if raw_unc is not None else obs_extra.get("uncertainty"))
+            obs_unit_detail = str(obs_extra.get("unit_detail") or "")
+            metric_params = _extract_metric_parameters(obs_extra, eval_extra, assess_extra)
+            if metric_params:
+                self.obs_metric_parameters[oid] = metric_params
             entry = {
                 "id": oid,
                 "metric": metric,
@@ -721,8 +931,10 @@ def ground_promoted_batch(
 def run_paper_qc(
     grounded: dict[str, Any],
     index: KnowledgeBaseIndex,
+    *,
+    probe_results: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Run the 10 automated literature QC checks on the grounded paper batch."""
+    """Run automated literature QC checks on the grounded paper batch."""
     findings: list[dict[str, Any]] = []
     linked = grounded["linked_records"]
     by_id = {r["id"]: r for r in linked}
@@ -730,12 +942,40 @@ def run_paper_qc(
     control_roles = grounded["control_roles"]
     ds_to_canon = grounded["ds_to_canon"]
     copied_eval_links = grounded["copied_eval_links"]
+    probe_map = probe_results or {}
 
-    # 1. `point-outside-ci`, 2. `domain-bounds`, 4. `grim-granularity`, & accumulate Top-k / cross-study groups.
+    obs_mp_map = getattr(index, "obs_metric_parameters", None)
+
+    def _ext_mp(e: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(obs_mp_map, dict):
+            return obs_mp_map.get(e["id"], {})
+        obs_ex = index.records.get(e.get("id", ""), {}).get("extra", {})
+        ev_ex = index.records.get(e.get("evaluation_id", ""), {}).get("extra", {})
+        return _extract_metric_parameters(obs_ex, ev_ex, {})
+
+    def _rec_attrs(rid: str) -> dict[str, Any]:
+        if rid in by_id:
+            a = by_id[rid].get("attributes")
+            return a if isinstance(a, dict) else {}
+        if rid in index.records:
+            a = index.records[rid].get("extra")
+            return a if isinstance(a, dict) else {}
+        return {}
+
+    # 1. `point-outside-ci`, 2. `domain-bounds`, 4. `grim-granularity`, & accumulate groups for #605/#606/#609.
     topk_groups: dict[tuple[str, str, str, str], dict[str, list[tuple[int, float, str]]]] = collections.defaultdict(
         lambda: collections.defaultdict(list)
     )
     paper_non_control_cells: list[dict[str, Any]] = []
+    slice_eval_denoms: dict[tuple[str, str, str, str], list[tuple[str, str, int]]] = collections.defaultdict(list)
+    slice_metric_params: dict[tuple[str, str, str, str], list[tuple[str, dict[str, Any]]]] = collections.defaultdict(list)
+    ds_metric_modalities: dict[tuple[str, str], dict[str, list[str]]] = collections.defaultdict(
+        lambda: collections.defaultdict(list)
+    )
+    missing_judge_hits: set[str] = set()
+    mismatched_denom_rows: set[str] = set()
+    precision_mismatch_seen: set[str] = set()
+
     for rec in linked:
         if rec["kind"] != "result":
             continue
@@ -753,11 +993,16 @@ def run_paper_qc(
         sys_id = next((l["target_id"] for l in ev.get("links", []) if l["relation"] == "system"), "")
         pr_id = next((l["target_id"] for l in ev.get("links", []) if l["relation"] == "assessment"), "")
         ds_id = next((l["target_id"] for l in ev.get("links", []) if l["relation"] == "data"), "")
+        pr_attrs = _rec_attrs(pr_id)
+        ds_local_attrs = _rec_attrs(ds_id)
         split_val = str(ev_attrs.get("split") or "").strip().lower()
         root_id = config_to_root.get(sys_id, "")
         ds_canon = ds_to_canon.get(ds_id, "")
+        ds_canon_attrs = _rec_attrs(ds_canon) if ds_canon else {}
+        ds_merged_attrs = {**ds_canon_attrs, **ds_local_attrs}
         is_copied = ev_id in copied_eval_links or ev_attrs.get("origin") == "paper_compilation"
         is_control = sys_id in control_roles
+        metric_params = _extract_metric_parameters(attrs, ev_attrs, pr_attrs)
 
         # Check 1: point-outside-ci
         ci = _parse_ci(printed, attrs.get("uncertainty"))
@@ -842,6 +1087,85 @@ def run_paper_qc(
                                 "details": {"metric": metric, "value": val_f, "unit": unit, "N": n_val, "proportion": prop},
                             })
 
+        # Accumulate Check 11 (#605): modality & judge tracking
+        ev_mod = str(ev_attrs.get("evidence_modality") or pr_attrs.get("evidence_modality") or "").strip().lower()
+        if not ev_mod:
+            ev_links = ev.get("links", []) + by_id.get(pr_id, {}).get("links", [])
+            for lnk in ev_links:
+                if lnk.get("relation") in ("evaluator", "judged_by"):
+                    m_cand = str(_rec_attrs(lnk["target_id"]).get("evidence_modality") or "").strip().lower()
+                    if m_cand in EVIDENCE_MODALITIES:
+                        ev_mod = m_cand
+                        break
+        if ev_mod in EVIDENCE_MODALITIES:
+            ds_key_mod = ds_canon or ds_id
+            if ds_key_mod:
+                ds_metric_modalities[(ds_key_mod, m_lo)][ev_mod].append(rec["id"])
+            if ev_mod == "in_silico_proxy" and m_lo in WET_LAB_ASSAY_METRICS:
+                judge_id = str(ev_attrs.get("judge_evaluator_id") or pr_attrs.get("judge_evaluator_id") or "").strip()
+                if not judge_id:
+                    ev_links = ev.get("links", []) + by_id.get(pr_id, {}).get("links", [])
+                    for lnk in ev_links:
+                        if lnk.get("relation") in ("evaluator", "judged_by"):
+                            j_attrs = _rec_attrs(lnk["target_id"])
+                            cand_j = str(j_attrs.get("judge_evaluator_id") or lnk["target_id"] or "").strip()
+                            if j_attrs.get("judge_evaluator_id") or _rec_attrs(lnk["target_id"]):
+                                judge_id = cand_j
+                                break
+                if not judge_id:
+                    target_rec_id = pr_id or rec["id"]
+                    if target_rec_id not in missing_judge_hits:
+                        missing_judge_hits.add(target_rec_id)
+                        findings.append({
+                            "rule": "in-silico-proxy-missing-judge",
+                            "severity": "medium",
+                            "category": "modality_hygiene",
+                            "summary": (
+                                f"In-silico proxy {target_rec_id} reports wet-lab style metric '{metric}' "
+                                "without specifying judge_evaluator_id."
+                            ),
+                            "record_ids": [target_rec_id, rec["id"]],
+                            "details": {"metric": metric, "evidence_modality": ev_mod},
+                        })
+
+        # Check 12 (#606): per-row denominator tracking and canonical comparison
+        eval_n = _extract_evaluated_n(attrs, ev_attrs)
+        canon_n = _extract_canonical_n(attrs, ev_attrs, ds_merged_attrs)
+        if eval_n is not None:
+            if pr_id or ds_id:
+                slice_eval_denoms[(pr_id, ds_id, m_lo, split_val)].append((rec["id"], sys_id, eval_n))
+            if canon_n is not None and eval_n < canon_n and rec["id"] not in mismatched_denom_rows:
+                mismatched_denom_rows.add(rec["id"])
+                findings.append({
+                    "rule": "mismatched-row-denominator",
+                    "severity": "high",
+                    "category": "mathematical_consistency",
+                    "summary": (
+                        f"Result {rec['id']} ({metric}) evaluates {eval_n} items vs canonical test size "
+                        f"{canon_n} ({canon_n - eval_n} missing)."
+                    ),
+                    "record_ids": [rec["id"]] + ([ds_id] if ds_id else []),
+                    "details": {"metric": metric, "evaluated_n": eval_n, "canonical_test_n": canon_n, "missing_n": canon_n - eval_n},
+                })
+
+        # Accumulate Check 15 (#609): structured metric_parameters
+        if metric_params:
+            if metric_params.get("eval_precision_matches_package_default") is False and rec["id"] not in precision_mismatch_seen:
+                precision_mismatch_seen.add(rec["id"])
+                findings.append({
+                    "rule": "eval-precision-default-mismatch",
+                    "severity": "medium",
+                    "category": "reproducibility_hygiene",
+                    "summary": (
+                        f"Result {rec['id']} ({metric}) ran under eval_precision={metric_params.get('eval_precision')!r} "
+                        "rather than the released package default precision."
+                    ),
+                    "record_ids": [rec["id"]],
+                    "details": dict(metric_params),
+                })
+            if pr_id or ds_id:
+                slice_metric_params[(pr_id, ds_id, m_lo, split_val)].append((rec["id"], metric_params))
+
         if not is_control and root_id:
             paper_non_control_cells.append({
                 "result_id": rec["id"],
@@ -857,6 +1181,7 @@ def run_paper_qc(
                 "split": split_val,
                 "is_copied": is_copied,
                 "ci": ci,
+                "metric_parameters": metric_params,
             })
 
     # Emit Check 3: topk-monotonicity (check all pairs k1 < k2)
@@ -973,6 +1298,9 @@ def run_paper_qc(
         for i in range(len(roots)):
             for j in range(i + 1, len(roots)):
                 ra, rb = roots[i], roots[j]
+                ok_pair, _ = _metric_params_compatible(by_root[ra].get("metric_parameters", {}), by_root[rb].get("metric_parameters", {}))
+                if not ok_pair:
+                    continue
                 va, vb = by_root[ra]["value"], by_root[rb]["value"]
                 if abs(va - vb) <= 1e-6:
                     continue
@@ -1005,6 +1333,9 @@ def run_paper_qc(
                         grouped[gkey][e["root_id"]] = e
             for gkey, rm in grouped.items():
                 if gkey in seen_ext_cmp or ra not in rm or rb not in rm:
+                    continue
+                ok_ext, _ = _metric_params_compatible(_ext_mp(rm[ra]), _ext_mp(rm[rb]))
+                if not ok_ext:
                     continue
                 seen_ext_cmp.add(gkey)
                 va, vb = rm[ra]["value"], rm[rb]["value"]
@@ -1045,6 +1376,9 @@ def run_paper_qc(
             if c["split"] and e["split"] and c["split"] != e["split"]:
                 continue
             if not _units_compatible(c["unit"], e["unit"]):
+                continue
+            ok_mp, _ = _metric_params_compatible(c.get("metric_parameters", {}), _ext_mp(e))
+            if not ok_mp:
                 continue
             v1, v2 = c["value"], e["value"]
             if c["is_x100"] != e["is_x100"] and {_norm_unit(c["unit"]), _norm_unit(e["unit"])} <= {"fraction", "unitless"}:
@@ -1099,6 +1433,355 @@ def run_paper_qc(
         },
     })
 
+    # Check 11 (#605): circular in-silico judge & mixed wet-lab vs in-silico proxy modalities
+    for rec in linked:
+        if rec["kind"] not in ("protocol", "evaluator"):
+            continue
+        attrs = rec.get("attributes") or {}
+        if attrs.get("judge_shares_training_reward") is True:
+            findings.append({
+                "rule": "circular-in-silico-judge",
+                "severity": "high",
+                "category": "modality_hygiene",
+                "summary": (
+                    f"{rec['kind'].capitalize()} {rec['id']} uses an in-silico judge "
+                    f"({attrs.get('judge_evaluator_id') or 'unspecified'}) that shares the training reward signal."
+                ),
+                "record_ids": [rec["id"]],
+                "details": {
+                    "evidence_modality": attrs.get("evidence_modality"),
+                    "judge_evaluator_id": attrs.get("judge_evaluator_id"),
+                    "judge_shares_training_reward": True,
+                },
+            })
+
+    for (ds_key_mod, metric_key), mod_map in sorted(ds_metric_modalities.items()):
+        if "wet_lab_assay" in mod_map and "in_silico_proxy" in mod_map:
+            rec_ids = sorted(set(mod_map["wet_lab_assay"] + mod_map["in_silico_proxy"]))
+            findings.append({
+                "rule": "mixed-evidence-modality",
+                "severity": "medium",
+                "category": "modality_hygiene",
+                "summary": (
+                    f"Dataset {ds_key_mod} ({metric_key}) mixes wet_lab_assay and in_silico_proxy evaluations "
+                    "in the same comparison group."
+                ),
+                "record_ids": rec_ids,
+                "details": {
+                    "dataset": ds_key_mod,
+                    "metric": metric_key,
+                    "wet_lab_assay": sorted(mod_map["wet_lab_assay"]),
+                    "in_silico_proxy": sorted(mod_map["in_silico_proxy"]),
+                },
+            })
+
+    # Check 12 (#606): unequal per-row baseline denominators & unsplit pooled multi-cohort headers
+    for (pr_k, ds_k, met_k, sp_k), items in sorted(slice_eval_denoms.items()):
+        distinct_n = sorted({n for _, _, n in items})
+        if len(distinct_n) > 1:
+            findings.append({
+                "rule": "mismatched-row-denominator",
+                "severity": "high",
+                "category": "mathematical_consistency",
+                "summary": (
+                    f"Rows comparing {met_k} under ({pr_k or ds_k}) evaluate unequal target subsets "
+                    f"({', '.join(str(n) for n in distinct_n)})."
+                ),
+                "record_ids": sorted(rid for rid, _, _ in items),
+                "details": {
+                    "protocol_id": pr_k,
+                    "dataset_id": ds_k,
+                    "metric": met_k,
+                    "denominators": {rid: n for rid, _, n in items},
+                },
+            })
+
+    batch_cohort_tokens: set[str] = set()
+    for rec in linked:
+        if rec["kind"] in ("dataset_subset", "dataset", "protocol"):
+            batch_cohort_tokens.add(rec["id"].lower())
+            name_low = str(rec.get("name") or "").strip().lower()
+            if name_low:
+                batch_cohort_tokens.add(name_low)
+            sub_attr = str((rec.get("attributes") or {}).get("cohort") or (rec.get("attributes") or {}).get("condition") or "").strip().lower()
+            if sub_attr:
+                batch_cohort_tokens.add(sub_attr)
+    for rec in linked:
+        if rec["kind"] not in ("protocol", "dataset", "dataset_subset", "evaluation"):
+            continue
+        attrs = rec.get("attributes") or {}
+        pooled = attrs.get("pooled_cohorts") or attrs.get("sub_cohorts")
+        if isinstance(pooled, list) and len(pooled) >= 2:
+            missing_cohorts = []
+            for coh in pooled:
+                tok = str(coh.get("id") or coh.get("name") or coh) if isinstance(coh, dict) else str(coh)
+                tok_low = tok.strip().lower()
+                if tok_low and not any(tok_low in cand for cand in batch_cohort_tokens if cand != rec["id"].lower()):
+                    missing_cohorts.append(tok)
+            if missing_cohorts:
+                findings.append({
+                    "rule": "pooled-multi-cohort",
+                    "severity": "medium",
+                    "category": "cohort_hygiene",
+                    "summary": (
+                        f"{rec['kind'].capitalize()} {rec['id']} pools {len(pooled)} cohorts "
+                        f"without decomposed sub-cohort records for: {', '.join(missing_cohorts)}."
+                    ),
+                    "record_ids": [rec["id"]],
+                    "details": {"pooled_cohorts": pooled, "missing_sub_cohorts": missing_cohorts},
+                })
+
+    # Check 13 (#607): split code/weights licensing and HTTP artifact availability
+    for rec in linked:
+        if rec["kind"] not in ("model", "configuration", "method", "source"):
+            continue
+        attrs = rec.get("attributes") or {}
+        code_lic = str(attrs.get("code_license") or attrs.get("code_licence") or "").strip()
+        wts_lic = str(attrs.get("weights_license") or attrs.get("weights_licence") or "").strip()
+        wts_acc = str(attrs.get("weights_access") or "").strip()
+        declared_acc = str(attrs.get("access") or "").strip()
+        urls = _collect_artifact_urls(attrs)
+        bad_probes: list[dict[str, Any]] = []
+        for url_key, url_val in urls:
+            pr_info = probe_map.get(url_val)
+            if pr_info and pr_info.get("access") in ("missing_404", "private_401", "gated_approval"):
+                bad_probes.append({**pr_info, "field": url_key})
+
+        high_reasons: list[str] = []
+        med_reasons: list[str] = []
+        if wts_acc in {"private_401", "missing_404", "withheld"}:
+            high_reasons.append(f"weights_access={wts_acc}")
+        elif wts_acc == "gated_approval":
+            med_reasons.append("weights_access=gated_approval")
+
+        for pr_info in bad_probes:
+            acc = pr_info["access"]
+            desc = f"{pr_info['field']} HTTP {pr_info['status']} ({acc})"
+            if acc in ("missing_404", "private_401"):
+                high_reasons.append(desc)
+            else:
+                med_reasons.append(desc)
+
+        if (code_lic.lower() in OPEN_CODE_LICENSES or declared_acc == "open_weights") and (
+            (wts_lic and RESTRICTED_LICENSE_RE.search(wts_lic))
+            or wts_acc in {"private_401", "missing_404", "withheld", "gated_approval"}
+        ):
+            high_reasons.append(
+                f"open code/claim ({code_lic or declared_acc}) conflicts with restricted weights ({wts_lic or wts_acc})"
+            )
+
+        if (code_lic and PENDING_LICENSE_RE.search(code_lic)) or (wts_lic and PENDING_LICENSE_RE.search(wts_lic)):
+            med_reasons.append(f"unresolved license ({code_lic or wts_lic})")
+
+        if high_reasons or med_reasons:
+            sev = "high" if high_reasons else "medium"
+            reasons = high_reasons + med_reasons
+            findings.append({
+                "rule": "artifact-access-or-license-mismatch",
+                "severity": sev,
+                "category": "artifact_availability",
+                "summary": f"{rec['kind'].capitalize()} {rec['id']} has artifact/licensing issues: {'; '.join(reasons)}.",
+                "record_ids": [rec["id"]],
+                "details": {
+                    "code_license": code_lic or None,
+                    "weights_license": wts_lic or None,
+                    "weights_access": wts_acc or None,
+                    "probe_hits": bad_probes,
+                    "reasons": reasons,
+                },
+            })
+
+    # Check 14 (#608): transitive upstream training-set overlap & LLM knowledge cutoffs
+    idx_up = getattr(index, "upstream_components", None)
+    idx_tr = getattr(index, "trained_on", None)
+    combined_upstream: dict[str, set[str]] = collections.defaultdict(set)
+    combined_trained: dict[str, set[str]] = collections.defaultdict(set)
+    if isinstance(idx_up, dict):
+        for k, v in idx_up.items():
+            combined_upstream[k].update(v)
+    if isinstance(idx_tr, dict):
+        for k, v in idx_tr.items():
+            combined_trained[k].update(v)
+    if idx_up is None or idx_tr is None:
+        for fid, lnks in getattr(index, "links_from", {}).items():
+            for lnk in lnks:
+                rel = lnk.get("relation")
+                tid = str(lnk.get("target_id") or "")
+                if not tid:
+                    continue
+                if rel == "uses_upstream_component":
+                    combined_upstream[fid].add(tid)
+                elif rel == "trained_on":
+                    combined_trained[fid].add(tid)
+        for rid, srec in getattr(index, "records", {}).items():
+            s_ex = srec.get("extra") or {}
+            for up_c in (s_ex.get("upstream_components") or []) if isinstance(s_ex.get("upstream_components"), list) else ([s_ex["upstream_components"]] if isinstance(s_ex.get("upstream_components"), str) else []):
+                if up_c:
+                    combined_upstream[rid].add(str(up_c))
+            for tr_ds in (s_ex.get("trained_on") or []) if isinstance(s_ex.get("trained_on"), list) else ([s_ex["trained_on"]] if isinstance(s_ex.get("trained_on"), str) else []):
+                if tr_ds:
+                    combined_trained[rid].add(str(tr_ds))
+    for rec in linked:
+        rid = rec["id"]
+        attrs = rec.get("attributes") or {}
+        for lnk in rec.get("links", []):
+            rel = lnk.get("relation")
+            tid = str(lnk.get("target_id") or "")
+            if not tid:
+                continue
+            if rel == "uses_upstream_component":
+                combined_upstream[rid].add(tid)
+            elif rel == "trained_on":
+                combined_trained[rid].add(tid)
+        for up_c in (attrs.get("upstream_components") or []) if isinstance(attrs.get("upstream_components"), list) else ([attrs["upstream_components"]] if isinstance(attrs.get("upstream_components"), str) else []):
+            if up_c:
+                combined_upstream[rid].add(str(up_c))
+        for tr_ds in (attrs.get("trained_on") or []) if isinstance(attrs.get("trained_on"), list) else ([attrs["trained_on"]] if isinstance(attrs.get("trained_on"), str) else []):
+            if tr_ds:
+                combined_trained[rid].add(str(tr_ds))
+
+    def _resolve_ds(ds_ref: str) -> str:
+        if ds_ref in ds_to_canon:
+            return ds_to_canon[ds_ref]
+        return index.resolve_dataset_canonical(ds_ref) if ds_ref in index.records else ds_ref
+
+    seen_overlap_pairs: set[tuple[str, str]] = set()
+    seen_cutoff_pairs: set[tuple[str, str]] = set()
+    for rec in linked:
+        if rec["kind"] != "evaluation":
+            continue
+        ev_id = rec["id"]
+        sys_id = next((l["target_id"] for l in rec.get("links", []) if l["relation"] == "system"), "")
+        pr_id = next((l["target_id"] for l in rec.get("links", []) if l["relation"] == "assessment"), "")
+        ds_id = next((l["target_id"] for l in rec.get("links", []) if l["relation"] == "data"), "")
+        if not sys_id:
+            continue
+        root_id = config_to_root.get(sys_id, "")
+        target_ds = _resolve_ds(ds_id) if ds_id else ""
+        # BFS over uses_upstream_component from sys_id and root_id
+        queue: collections.deque[tuple[str, list[str]]] = collections.deque()
+        visited_comp: set[str] = set()
+        for start in ([sys_id] + ([root_id] if root_id and root_id != sys_id else [])):
+            queue.append((start, [start]))
+            visited_comp.add(start)
+        upstream_nodes: list[tuple[str, list[str]]] = []
+        while queue:
+            cur, chain = queue.popleft()
+            if len(chain) > 1:
+                upstream_nodes.append((cur, chain))
+            if len(chain) >= 8:
+                continue
+            for nxt in sorted(combined_upstream.get(cur, ())):
+                if nxt not in visited_comp:
+                    visited_comp.add(nxt)
+                    queue.append((nxt, chain + [nxt]))
+
+        if ds_id:
+            target_set = {ds_id, target_ds} - {""}
+            for comp_id, chain in upstream_nodes:
+                tr_raw = combined_trained.get(comp_id, set())
+                tr_resolved = {_resolve_ds(x) for x in tr_raw} | tr_raw
+                hit_ds = sorted(target_set & tr_resolved)
+                if hit_ds and (ev_id, comp_id) not in seen_overlap_pairs:
+                    seen_overlap_pairs.add((ev_id, comp_id))
+                    findings.append({
+                        "rule": "transitive-upstream-overlap",
+                        "severity": "high",
+                        "category": "leakage_hygiene",
+                        "summary": (
+                            f"Evaluation {ev_id} ({sys_id}) depends on upstream component {comp_id} "
+                            f"trained on target dataset {', '.join(hit_ds)}."
+                        ),
+                        "record_ids": [ev_id, comp_id, hit_ds[0]],
+                        "details": {"chain": chain, "overlapping_datasets": hit_ds},
+                    })
+                ov_meta = _rec_attrs(comp_id).get("upstream_overlap")
+                if isinstance(ov_meta, dict) and (
+                    (_to_float(ov_meta.get("exact_overlap_pct")) or 0.0) > 0.0
+                    or (_to_float(ov_meta.get("near_overlap_pct")) or 0.0) > 0.0
+                ) and (ev_id, f"{comp_id}:pct") not in seen_overlap_pairs:
+                    seen_overlap_pairs.add((ev_id, f"{comp_id}:pct"))
+                    findings.append({
+                        "rule": "transitive-upstream-overlap",
+                        "severity": "high",
+                        "category": "leakage_hygiene",
+                        "summary": (
+                            f"Upstream component {comp_id} reports non-zero training/test overlap "
+                            f"against target dataset {ds_id}."
+                        ),
+                        "record_ids": [ev_id, comp_id, ds_id],
+                        "details": {"chain": chain, **ov_meta},
+                    })
+
+        ds_rel_date = _extract_iso_date(
+            _rec_attrs(ds_id).get("benchmark_release_date")
+            or _rec_attrs(ds_id).get("release_date")
+            or _rec_attrs(target_ds).get("benchmark_release_date")
+            or _rec_attrs(target_ds).get("release_date")
+            or _rec_attrs(pr_id).get("benchmark_release_date")
+            or _rec_attrs(pr_id).get("release_date")
+        )
+        if ds_rel_date:
+            for cand_node in [sys_id] + ([root_id] if root_id and root_id != sys_id else []) + [c for c, _ in upstream_nodes]:
+                cutoff = _extract_iso_date(_rec_attrs(cand_node).get("knowledge_cutoff_date"))
+                if cutoff and cutoff > ds_rel_date and (ev_id, cand_node) not in seen_cutoff_pairs:
+                    seen_cutoff_pairs.add((ev_id, cand_node))
+                    findings.append({
+                        "rule": "knowledge-cutoff-postdates-benchmark",
+                        "severity": "high",
+                        "category": "leakage_hygiene",
+                        "summary": (
+                            f"Model/component {cand_node} has knowledge_cutoff_date={cutoff} "
+                            f"after benchmark release {ds_rel_date} ({ds_id or pr_id})."
+                        ),
+                        "record_ids": [ev_id, cand_node] + ([ds_id] if ds_id else []),
+                        "details": {"knowledge_cutoff_date": cutoff, "benchmark_release_date": ds_rel_date},
+                    })
+
+    # Check 15 (#609): mismatched metric_parameters within the same protocol/dataset comparison slice
+    for (pr_k, ds_k, met_k, sp_k), mp_items in sorted(slice_metric_params.items()):
+        if len(mp_items) < 2:
+            continue
+        bad_pairs: list[tuple[str, str, list[str]]] = []
+        for i in range(len(mp_items)):
+            for j in range(i + 1, len(mp_items)):
+                id1, p1 = mp_items[i]
+                id2, p2 = mp_items[j]
+                ok, conflict_keys = _metric_params_compatible(p1, p2)
+                if not ok:
+                    bad_pairs.append((id1, id2, conflict_keys))
+        if bad_pairs:
+            conflict_axes = sorted({k for _, _, ks in bad_pairs for k in ks})
+            findings.append({
+                "rule": "metric-parameter-mismatch",
+                "severity": "medium",
+                "category": "comparability_hygiene",
+                "summary": (
+                    f"Results for {met_k} under ({pr_k or ds_k}) mix incompatible metric_parameters "
+                    f"({', '.join(conflict_axes)})."
+                ),
+                "record_ids": sorted({rid for rid, _ in mp_items}),
+                "details": {"conflict_axes": conflict_axes, "metric": met_k},
+            })
+
+    # Also emit eval-precision-default-mismatch if declared directly on evaluation or protocol without result rows
+    for rec in linked:
+        if rec["kind"] in ("evaluation", "protocol") and rec["id"] not in precision_mismatch_seen:
+            mp = _extract_metric_parameters({}, rec.get("attributes") or {}, {})
+            if mp.get("eval_precision_matches_package_default") is False:
+                precision_mismatch_seen.add(rec["id"])
+                findings.append({
+                    "rule": "eval-precision-default-mismatch",
+                    "severity": "medium",
+                    "category": "reproducibility_hygiene",
+                    "summary": (
+                        f"{rec['kind'].capitalize()} {rec['id']} ran under eval_precision={mp.get('eval_precision')!r} "
+                        "rather than the released package default precision."
+                    ),
+                    "record_ids": [rec["id"]],
+                    "details": dict(mp),
+                })
+
     return findings
 
 
@@ -1143,8 +1826,10 @@ def run_paper_pipeline(
     db_path: Path | None = None,
     date_str: str | None = None,
     store_commit: str = "",
+    probe_urls: bool = False,
+    probe_fetcher: Callable[[str], int] | None = None,
 ) -> dict[str, Any]:
-    """Run ingest (if needed), promote, store grounding, and 10 automated QC checks."""
+    """Run ingest (if needed), promote, store grounding, and automated QC checks."""
     if ingest_dir is not None:
         resolved_ingest = Path(ingest_dir)
         ingest_receipt = json.loads((resolved_ingest / "ingest.json").read_text("utf-8"))
@@ -1180,7 +1865,15 @@ def run_paper_pipeline(
     try:
         index = KnowledgeBaseIndex(conn, ingest_receipt.get("study_key", ""))
         grounded = ground_promoted_batch(batch_records, index, ingest_dir=resolved_ingest, root=root)
-        qc_findings = run_paper_qc(grounded, index)
+        probe_results: dict[str, dict[str, Any]] | None = None
+        if probe_urls or probe_fetcher is not None:
+            candidate_urls: list[str] = []
+            for rec in grounded["linked_records"]:
+                if rec["kind"] in ("model", "configuration", "method", "source"):
+                    for _, url_val in _collect_artifact_urls(rec.get("attributes") or {}):
+                        candidate_urls.append(url_val)
+            probe_results = probe_artifact_urls(candidate_urls, fetcher=probe_fetcher)
+        qc_findings = run_paper_qc(grounded, index, probe_results=probe_results)
     finally:
         conn.close()
         if tmp_dir is not None:
@@ -1248,6 +1941,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db", type=Path, default=None, help="Path to kb.sqlite (built automatically if omitted).")
     parser.add_argument("--date", default=None, help="Retrieval date override (YYYY-MM-DD).")
     parser.add_argument("--store-commit", default="", help="Optional store commit hash forwarded to kb/promote.py.")
+    parser.add_argument("--probe-urls", action="store_true", help="Probe declared code/weights URLs for HTTP 404/401/403 status.")
     parser.add_argument("--json", action="store_true", help="Print full pipeline.json receipt.")
     args = parser.parse_args(argv)
 
@@ -1259,6 +1953,7 @@ def main(argv: list[str] | None = None) -> int:
         db_path=args.db,
         date_str=args.date,
         store_commit=args.store_commit,
+        probe_urls=args.probe_urls,
     )
     if args.json:
         print(json.dumps(receipt, indent=2, sort_keys=True))

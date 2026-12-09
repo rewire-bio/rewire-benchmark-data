@@ -679,6 +679,326 @@ class PaperPipelineTests(unittest.TestCase):
             drift_ids = {f["record_ids"][0] for f in findings if f["rule"] == "cross-study-value-drift"}
             self.assertEqual(drift_ids, {"r-x100-drift"})
 
+    def test_modality_and_circular_judge_qc(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-mod-") as tmp:
+            root = Path(tmp) / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+
+            batch = [
+                {"id": "cfg-a", "kind": "configuration", "name": "HyInv-Proto", "description": "m", "links": [], "attributes": {"reported_name": "HyInv-Proto"}},
+                {"id": "ev-judge", "kind": "evaluator", "name": "ESMFold2 self-consistency", "description": "j", "links": [], "attributes": {"evidence_modality": "in_silico_proxy", "judge_evaluator_id": "esmfold2", "judge_shares_training_reward": True}},
+                {"id": "ds-bind", "kind": "dataset", "name": "CXCR4 Binder Set", "description": "d", "links": [], "attributes": {}},
+                {"id": "pr-proxy", "kind": "protocol", "name": "In-silico refolding hit rate", "description": "p", "links": [{"relation": "evaluator", "target_id": "ev-judge"}], "attributes": {"task_link_exemption": "unlinked", "evidence_modality": "in_silico_proxy", "judge_shares_training_reward": True}},
+                {"id": "pr-proxy-nojudge", "kind": "protocol", "name": "Unattributed refolding yield", "description": "p", "links": [], "attributes": {"task_link_exemption": "unlinked", "evidence_modality": "in_silico_proxy"}},
+                {"id": "pr-wet", "kind": "protocol", "name": "SPR wet-lab hit rate", "description": "p", "links": [], "attributes": {"task_link_exemption": "unlinked", "evidence_modality": "wet_lab_assay"}},
+                {"id": "e1", "kind": "evaluation", "name": "e1", "description": "e", "links": [{"relation": "system", "target_id": "cfg-a"}, {"relation": "assessment", "target_id": "pr-proxy"}, {"relation": "data", "target_id": "ds-bind"}], "attributes": {"origin": "author_reported"}},
+                {"id": "e2", "kind": "evaluation", "name": "e2", "description": "e", "links": [{"relation": "system", "target_id": "cfg-a"}, {"relation": "assessment", "target_id": "pr-proxy-nojudge"}, {"relation": "data", "target_id": "ds-bind"}], "attributes": {"origin": "author_reported"}},
+                {"id": "e3", "kind": "evaluation", "name": "e3", "description": "e", "links": [{"relation": "system", "target_id": "cfg-a"}, {"relation": "assessment", "target_id": "pr-wet"}, {"relation": "data", "target_id": "ds-bind"}], "attributes": {"origin": "author_reported"}},
+                {"id": "r1", "kind": "result", "name": "r1", "description": "r", "links": [{"relation": "evaluation", "target_id": "e1"}], "attributes": {"metric": "hit-rate", "metric_direction": "higher", "numeric_value": "3.43", "printed_value": "3.43%", "unit": "percent"}},
+                {"id": "r2", "kind": "result", "name": "r2", "description": "r", "links": [{"relation": "evaluation", "target_id": "e2"}], "attributes": {"metric": "hit-rate", "metric_direction": "higher", "numeric_value": "1.14", "printed_value": "1.14%", "unit": "percent"}},
+                {"id": "r3", "kind": "result", "name": "r3", "description": "r", "links": [{"relation": "evaluation", "target_id": "e3"}], "attributes": {"metric": "hit-rate", "metric_direction": "higher", "numeric_value": "2.00", "printed_value": "2.00%", "unit": "percent"}},
+            ]
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/modality")
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            findings = kb_paper_pipeline.run_paper_qc(grounded, index)
+            conn.close()
+
+            by_rule = {}
+            for f in findings:
+                by_rule.setdefault(f["rule"], []).append(f)
+            self.assertIn("circular-in-silico-judge", by_rule)
+            self.assertEqual({f["record_ids"][0] for f in by_rule["circular-in-silico-judge"]}, {"ev-judge", "pr-proxy"})
+            self.assertIn("in-silico-proxy-missing-judge", by_rule)
+            self.assertEqual(by_rule["in-silico-proxy-missing-judge"][0]["record_ids"][0], "pr-proxy-nojudge")
+            self.assertIn("mixed-evidence-modality", by_rule)
+            self.assertEqual(by_rule["mixed-evidence-modality"][0]["details"]["dataset"], "ds-bind")
+
+    def test_mismatched_denominator_and_pooled_cohorts_qc(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-denom-") as tmp:
+            root = Path(tmp) / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+
+            batch = [
+                {"id": "c-yang", "kind": "configuration", "name": "Yang-Server", "description": "m", "links": [], "attributes": {"reported_name": "Yang-Server"}},
+                {"id": "c-af3", "kind": "configuration", "name": "AlphaFold 3", "description": "m", "links": [], "attributes": {"reported_name": "AlphaFold 3"}},
+                {"id": "c-colab", "kind": "configuration", "name": "ColabFold", "description": "m", "links": [], "attributes": {"reported_name": "ColabFold"}},
+                {"id": "ds-casp16", "kind": "dataset", "name": "CASP16 Public Domains", "description": "d", "links": [], "attributes": {"canonical_test_n": 75, "pooled_cohorts": ["SAbDab2-88", "Ab-FoldBench-112"]}},
+                {"id": "pr-casp16", "kind": "protocol", "name": "CASP16 Table 1", "description": "p", "links": [], "attributes": {"task_link_exemption": "unlinked"}},
+                {"id": "e-yang", "kind": "evaluation", "name": "ey", "description": "e", "links": [{"relation": "system", "target_id": "c-yang"}, {"relation": "assessment", "target_id": "pr-casp16"}, {"relation": "data", "target_id": "ds-casp16"}], "attributes": {"origin": "author_reported", "split": "test", "evaluated_n": 75}},
+                {"id": "e-af3", "kind": "evaluation", "name": "ea", "description": "e", "links": [{"relation": "system", "target_id": "c-af3"}, {"relation": "assessment", "target_id": "pr-casp16"}, {"relation": "data", "target_id": "ds-casp16"}], "attributes": {"origin": "author_reported", "split": "test", "evaluated_n": 73}},
+                {"id": "e-colab", "kind": "evaluation", "name": "ec", "description": "e", "links": [{"relation": "system", "target_id": "c-colab"}, {"relation": "assessment", "target_id": "pr-casp16"}, {"relation": "data", "target_id": "ds-casp16"}], "attributes": {"origin": "author_reported", "split": "test", "coverage": {"evaluated": 60, "relevant": 75}}},
+                {"id": "ry", "kind": "result", "name": "ry", "description": "r", "links": [{"relation": "evaluation", "target_id": "e-yang"}], "attributes": {"metric": "tm-score", "metric_direction": "higher", "numeric_value": "0.81", "printed_value": "0.81", "unit": "unitless"}},
+                {"id": "ra", "kind": "result", "name": "ra", "description": "r", "links": [{"relation": "evaluation", "target_id": "e-af3"}], "attributes": {"metric": "tm-score", "metric_direction": "higher", "numeric_value": "0.79", "printed_value": "0.79", "unit": "unitless"}},
+                {"id": "rc", "kind": "result", "name": "rc", "description": "r", "links": [{"relation": "evaluation", "target_id": "e-colab"}], "attributes": {"metric": "tm-score", "metric_direction": "higher", "numeric_value": "0.74", "printed_value": "0.74", "unit": "unitless"}},
+            ]
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/denom")
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            findings = kb_paper_pipeline.run_paper_qc(grounded, index)
+            conn.close()
+
+            denom_hits = [f for f in findings if f["rule"] == "mismatched-row-denominator"]
+            self.assertGreaterEqual(len(denom_hits), 3)
+            row_hit_ids = {f["record_ids"][0] for f in denom_hits if "missing_n" in f["details"]}
+            self.assertEqual(row_hit_ids, {"ra", "rc"})
+            pooled_hits = [f for f in findings if f["rule"] == "pooled-multi-cohort"]
+            self.assertEqual(len(pooled_hits), 1)
+            self.assertEqual(pooled_hits[0]["details"]["missing_sub_cohorts"], ["SAbDab2-88", "Ab-FoldBench-112"])
+
+    def test_split_license_and_http_probe_qc(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-lic-") as tmp:
+            root = Path(tmp) / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+
+            batch = [
+                {
+                    "id": "m-regbench",
+                    "kind": "model",
+                    "name": "AlphaGemini",
+                    "description": "Mixed MIT code and 404 repo + non-commercial weights",
+                    "links": [],
+                    "attributes": {
+                        "code_license": "MIT",
+                        "weights_license": "AlphaGenome Non-Commercial",
+                        "weights_access": "public_unauthenticated",
+                        "repo_url": "https://github.com/example/regbench-missing",
+                    },
+                },
+                {
+                    "id": "m-pdlm",
+                    "kind": "model",
+                    "name": "PDLM",
+                    "description": "Private 401 weights and pending license",
+                    "links": [],
+                    "attributes": {
+                        "code_license": "LICENSE_PENDING",
+                        "weights_access": "public_unauthenticated",
+                        "weights_url": "https://huggingface.co/example/pdlm-private",
+                    },
+                },
+                {
+                    "id": "m-zo1",
+                    "kind": "model",
+                    "name": "Zo-1",
+                    "description": "Gated approval form",
+                    "links": [],
+                    "attributes": {
+                        "code_license": "MIT",
+                        "weights_access": "gated_approval",
+                        "weights_url": "https://huggingface.co/example/zo1-gated",
+                    },
+                },
+                {
+                    "id": "m-clean",
+                    "kind": "model",
+                    "name": "OpenModel",
+                    "description": "Clean MIT open weights",
+                    "links": [],
+                    "attributes": {
+                        "code_license": "MIT",
+                        "weights_license": "MIT",
+                        "weights_access": "public_unauthenticated",
+                        "weights_url": "https://huggingface.co/example/open-model",
+                    },
+                },
+            ]
+            status_map = {
+                "https://github.com/example/regbench-missing": 404,
+                "https://huggingface.co/example/pdlm-private": 401,
+                "https://huggingface.co/example/zo1-gated": 403,
+                "https://huggingface.co/example/open-model": 200,
+            }
+            urls = [
+                url
+                for r in batch
+                for _, url in kb_paper_pipeline._collect_artifact_urls(r["attributes"])
+            ]
+            probes = kb_paper_pipeline.probe_artifact_urls(urls, fetcher=lambda u: status_map[u])
+
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/lic")
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            findings = kb_paper_pipeline.run_paper_qc(grounded, index, probe_results=probes)
+            conn.close()
+
+            lic_hits = {f["record_ids"][0]: f for f in findings if f["rule"] == "artifact-access-or-license-mismatch"}
+            self.assertEqual(set(lic_hits), {"m-regbench", "m-pdlm", "m-zo1"})
+            self.assertEqual(lic_hits["m-regbench"]["severity"], "high")
+            self.assertEqual(lic_hits["m-pdlm"]["severity"], "high")
+            self.assertEqual(lic_hits["m-zo1"]["severity"], "high")
+
+    def test_transitive_upstream_overlap_and_knowledge_cutoff_qc(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-up-") as tmp:
+            root = Path(tmp) / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+
+            batch = [
+                {"id": "ds-target", "kind": "dataset", "name": "Spectraverse-CASP17", "description": "t", "links": [], "attributes": {"benchmark_release_date": "2024-06-01"}},
+                {"id": "up-iceberg", "kind": "model", "name": "ICEBERG 2.1", "description": "u", "links": [{"relation": "trained_on", "target_id": "ds-target"}], "attributes": {"upstream_overlap": {"exact_overlap_pct": 36.56}}},
+                {"id": "cfg-rerank", "kind": "configuration", "name": "MS-AGG Reranker", "description": "r", "links": [{"relation": "uses_upstream_component", "target_id": "up-iceberg"}], "attributes": {"reported_name": "MS-AGG Reranker", "knowledge_cutoff_date": "2025-10-01"}},
+                {"id": "pr-up", "kind": "protocol", "name": "Table 2", "description": "p", "links": [], "attributes": {"task_link_exemption": "unlinked"}},
+                {"id": "ev-up", "kind": "evaluation", "name": "MS-AGG eval", "description": "e", "links": [{"relation": "system", "target_id": "cfg-rerank"}, {"relation": "assessment", "target_id": "pr-up"}, {"relation": "data", "target_id": "ds-target"}], "attributes": {"origin": "author_reported", "split": "test"}},
+                {"id": "r-up", "kind": "result", "name": "MS-AGG score", "description": "r", "links": [{"relation": "evaluation", "target_id": "ev-up"}], "attributes": {"metric": "top-1-accuracy", "metric_direction": "higher", "numeric_value": "71.2", "printed_value": "71.2%", "unit": "percent"}},
+            ]
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/upstream")
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            findings = kb_paper_pipeline.run_paper_qc(grounded, index)
+            conn.close()
+
+            rules = {f["rule"] for f in findings}
+            self.assertIn("transitive-upstream-overlap", rules)
+            self.assertIn("knowledge-cutoff-postdates-benchmark", rules)
+
+    def test_structured_metric_parameters_and_cross_study_guard_qc(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="pipe-mp-") as tmp:
+            root = Path(tmp) / "store"
+            _init_temp_git_store(root)
+            _seed_store(root)
+            res_path = root / "data" / "evidence" / "results" / "0.jsonl"
+            prior_rows = [json.loads(l) for l in res_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+            prior_rows.append(
+                {
+                    "id": "res-prior-pearson-unpert",
+                    "kind": "result",
+                    "name": "SynthDNA Pearson unperturbed_control 0.73",
+                    "description": "Prior unperturbed_control Pearson delta.",
+                    "status": "source_checked",
+                    "facets": {},
+                    "source_ids": ["source-11111111111111111111"],
+                    "links": [{"relation": "evaluation", "target_id": "eval-prior-synthdna"}],
+                    "attributes": {
+                        "metric": "pearson-r",
+                        "metric_direction": "higher",
+                        "numeric_value": "0.73",
+                        "printed_value": "0.73",
+                        "unit": "unitless",
+                        "metric_parameters": {"reference_baseline": "unperturbed_control"},
+                    },
+                }
+            )
+            _write_jsonl(res_path, prior_rows)
+
+            conn = sqlite3.connect(":memory:")
+            orig = Path.cwd()
+            try:
+                import os
+                os.chdir(root)
+                kb_migrate.load(conn)
+                kb_migrate.derive(conn)
+                conn.commit()
+            finally:
+                os.chdir(orig)
+
+            batch = [
+                {"id": "cfg-sd", "kind": "configuration", "name": "SynthDNA", "description": "s", "links": [], "attributes": {"reported_name": "SynthDNA"}},
+                {"id": "cfg-base", "kind": "configuration", "name": "GPT-6.1", "description": "g", "links": [], "attributes": {"reported_name": "GPT-6.1"}},
+                {"id": "ds-mp", "kind": "dataset_subset", "name": "PromoterHoldout", "description": "Subset", "links": [], "attributes": {"condition": "PromoterHoldout"}},
+                {"id": "pr-mp", "kind": "protocol", "name": "Table 3", "description": "t", "links": [], "attributes": {"task_link_exemption": "unlinked"}},
+                {"id": "ev-cent", "kind": "evaluation", "name": "centroid eval", "description": "e", "links": [{"relation": "system", "target_id": "cfg-sd"}, {"relation": "assessment", "target_id": "pr-mp"}, {"relation": "data", "target_id": "ds-mp"}], "attributes": {"origin": "author_reported", "split": "test"}},
+                {"id": "ev-k10", "kind": "evaluation", "name": "pass@10 eval", "description": "e", "links": [{"relation": "system", "target_id": "cfg-base"}, {"relation": "assessment", "target_id": "pr-mp"}, {"relation": "data", "target_id": "ds-mp"}], "attributes": {"origin": "author_reported", "split": "test"}},
+                {
+                    "id": "r-cent",
+                    "kind": "result",
+                    "name": "Pearson centroid 0.00",
+                    "description": "r",
+                    "links": [{"relation": "evaluation", "target_id": "ev-cent"}],
+                    "attributes": {
+                        "metric": "pearson-r",
+                        "metric_direction": "higher",
+                        "numeric_value": "0.00",
+                        "printed_value": "0.00",
+                        "unit": "unitless",
+                        "metric_parameters": {
+                            "reference_baseline": "perturbation_centroid",
+                            "eval_precision": "BF16",
+                            "eval_precision_matches_package_default": False,
+                        },
+                    },
+                },
+                {
+                    "id": "r-k1",
+                    "kind": "result",
+                    "name": "Pass@1",
+                    "description": "r",
+                    "links": [{"relation": "evaluation", "target_id": "ev-cent"}],
+                    "attributes": {
+                        "metric": "success-rate",
+                        "metric_direction": "higher",
+                        "numeric_value": "0.19",
+                        "printed_value": "19.0%",
+                        "unit": "fraction",
+                        "metric_parameters": {"attempt_budget_k": 1},
+                    },
+                },
+                {
+                    "id": "r-k10",
+                    "kind": "result",
+                    "name": "Pass@10",
+                    "description": "r",
+                    "links": [{"relation": "evaluation", "target_id": "ev-k10"}],
+                    "attributes": {
+                        "metric": "success-rate",
+                        "metric_direction": "higher",
+                        "numeric_value": "0.66",
+                        "printed_value": "66.0%",
+                        "unit": "fraction",
+                        "metric_parameters": {"attempt_budget_k": 10},
+                    },
+                },
+            ]
+            index = kb_paper_pipeline.KnowledgeBaseIndex(conn, "doi:10.9999/mp")
+            grounded = kb_paper_pipeline.ground_promoted_batch(batch, index)
+            findings = kb_paper_pipeline.run_paper_qc(grounded, index)
+            conn.close()
+
+            rules = {f["rule"] for f in findings}
+            self.assertIn("eval-precision-default-mismatch", rules)
+            self.assertIn("metric-parameter-mismatch", rules)
+            # Incompatible reference_baseline (perturbation_centroid vs unperturbed_control) must NOT trigger cross-study drift.
+            self.assertNotIn("cross-study-value-drift", rules)
+
 
 if __name__ == "__main__":
     unittest.main()
