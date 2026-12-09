@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-09T23:16:47Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #611: intake-611-20261209-method-gaston-vi. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "ccff4a1d7cdb6faf73e7481a96f23880299df7dbb42e6e5e105e1032c82c07b7",
+    "kg.json": "68632ae4811946a0f917768a7a76a6e768d5ea708a4b738e27c8747794a0af41"
+  },
+  "source_artifacts": {
+    "intake-611-20261209-source-github-chitra-lab-gaston-vi-gaston-vi-is-a-variational-infer": "e622aff94fb89e594dbdad79b276a97ebad1d0b64c1bcafb238253ac124218b5",
+    "intake-611-20261209-source-gaston-vi-efficiently-quantifies-spatial-axes-and-molecular": "90b9bab8ca154b2152718c09522c3b0808bd6305dc12a53a1eb17c19f0eabe08"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48428597922"
+}
