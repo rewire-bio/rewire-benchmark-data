@@ -1,0 +1,102 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-08-53815a2be33b",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "ccff4a1d7cdb6faf73e7481a96f23880299df7dbb42e6e5e105e1032c82c07b7",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-08-53815a2be33b",
+    "manifest_sha256": "ed09d79eb3b02ead211ff03be8bb5d6b841d4f9c5f0aa299993dc5df75a77a45",
+    "batch_sha256": "ccff4a1d7cdb6faf73e7481a96f23880299df7dbb42e6e5e105e1032c82c07b7",
+    "added": [
+      {
+        "id": "intake-611-20261209-method-gaston-vi",
+        "kind": "method",
+        "label": "GASTON-VI",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-611-20261209-source-gaston-vi-efficiently-quantifies-spatial-axes-and-molecular",
+            "in": "draft",
+            "kind": "source",
+            "label": "GASTON-VI efficiently quantifies spatial axes and molecular gradients from multi-sample, multi-modal spatial-omics data, Uthsav Chitra, Zhirui Ning, et al. · bioRxiv (Cold Spring Harbor Laboratory) (2",
+            "match": "near name"
+          },
+          {
+            "id": "intake-611-20261209-source-github-chitra-lab-gaston-vi-gaston-vi-is-a-variational-infer",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - chitra-lab/GASTON-VI: GASTON-VI is a variational inference (VI)-based deep learning model that efficiently learns an underlying spatial axis and molecular gradients along this axis from multi",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-611-20261209-source-gaston-vi-efficiently-quantifies-spatial-axes-and-molecular",
+        "kind": "source",
+        "label": "GASTON-VI efficiently quantifies spatial axes and molecular gradients from multi-sample, multi-modal spatial-omics data, Uthsav Chitra, Zhirui Ning, et al. · bioRxiv (Cold Spring Harbor Laboratory) (2",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-611-20261209-method-gaston-vi",
+            "in": "draft",
+            "kind": "method",
+            "label": "GASTON-VI",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-611-20261209-source-github-chitra-lab-gaston-vi-gaston-vi-is-a-variational-infer",
+        "kind": "source",
+        "label": "GitHub - chitra-lab/GASTON-VI: GASTON-VI is a variational inference (VI)-based deep learning model that efficiently learns an underlying spatial axis and molecular gradients along this axis from multi",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-370-20261123-source-github-chitra-lab-saffron-saffron-is-a-mechanistic-interpret",
+            "in": "release",
+            "kind": "source",
+            "label": "GitHub - chitra-lab/SAFFRON: SAFFRON is a mechanistic interpretability framework for identifying and interpreting the spatial variation learned by Spatial Foundation Models. · GitHub",
+            "match": "search"
+          },
+          {
+            "id": "intake-611-20261209-method-gaston-vi",
+            "in": "draft",
+            "kind": "method",
+            "label": "GASTON-VI",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
