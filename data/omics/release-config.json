@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-08T20:50:36.000Z",
-  "source_revision": "30f044d3f75ce21416b7a33d8e901a75afe4b08c",
+  "released_at": "2026-12-09T13:54:09.000Z",
+  "source_revision": "9d976a60f09497268a162130e3de2a17566a547d",
   "changelog": [
-    "Add MS-AGG from #600 (#603)"
+    "Add intake QC checks #605-#609 for modality, denominators, licenses/URLs, upstream overlap, and metric_parameters (#610)"
   ]
 }
