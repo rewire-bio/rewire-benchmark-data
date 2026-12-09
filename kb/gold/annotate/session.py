@@ -138,6 +138,8 @@ def reset_outputs(d: Path) -> None:
 
 def store_session(store: Path, key: str, d: Path, transcript: list, hooks: list, meta: dict) -> Path:
     out = store / key
+    if (out / "annotations.jsonl").is_file() and not (d / "annotations.jsonl").is_file():
+        return out
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     with open(out / "transcript.jsonl", "w") as fh:
