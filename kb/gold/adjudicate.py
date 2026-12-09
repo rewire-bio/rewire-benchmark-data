@@ -209,9 +209,22 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
         image = page_image(sealed, b["file"], int(b["page"])) if b["page"] not in (None, "None") else None
         key = hashlib.sha256(json.dumps([family, MODELS[family], text, hashlib.sha256(image or b"").hexdigest()]).encode()).hexdigest()
         hit = store / f"{key}.json"
+        rec = None
         if hit.is_file():
-            rec = json.loads(hit.read_text())
-        else:
+            try:
+                cand = json.loads(hit.read_text())
+            except Exception:
+                cand = None
+            if cand is not None:
+                cmeta = cand.get("meta") or {}
+                if (
+                    bool((cand.get("reply") or "").strip())
+                    and cmeta.get("returncode", 0) == 0
+                    and cmeta.get("status") != "ERROR"
+                    and not (cmeta.get("audit") or {}).get("invalid")
+                ):
+                    rec = cand
+        if rec is None:
             if family == "gemini":
                 rows = [json.loads(x) for x in ledger.read_text().splitlines() if x.strip()]
                 gold_spent = sum(r.get("usd", 0) for r in rows if str(r.get("label", "")).startswith("gold-"))
@@ -225,6 +238,10 @@ def run_family(merge_dir: Path, sealed: Path, store: Path, family: str, ledger: 
                 reply, meta = ask_agy(text, image, store / "agy-work" / key[:16], MODELS[family])
             else:
                 reply, meta = asyncio.run(ask_claude(text, image, store / "empty", MODELS[family]))
+            if meta.get("returncode", 0) != 0 or meta.get("status") == "ERROR" or not (reply or "").strip():
+                raise SystemExit(
+                    f"adjudicate stop ({family}): {meta.get('error') or 'empty reply / rc=' + str(meta.get('returncode'))}"
+                )
             rec = {"family": family, "model": MODELS[family], "reply": reply, "meta": meta, "seconds": round(time.time() - t0, 1)}
             store.mkdir(parents=True, exist_ok=True)
             hit.write_text(json.dumps(rec, ensure_ascii=False))
