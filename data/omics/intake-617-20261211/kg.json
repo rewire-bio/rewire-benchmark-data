@@ -1,0 +1,218 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "bcba928bf572f9ceb6b2837ad622e254e61ec1099cf478ea91e7aa957354928f",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "batch_sha256": "bcba928bf572f9ceb6b2837ad622e254e61ec1099cf478ea91e7aa957354928f",
+    "added": [
+      {
+        "id": "intake-617-20261211-benchmark-pretzel",
+        "kind": "benchmark",
+        "label": "PRETZEL",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-617-20261211-source-2611-31708v1-pretzel-a-benchmark-for-cyclic-peptide-structur",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2611.31708v1] PRETZEL: A Benchmark for Cyclic Peptide Structure Prediction",
+            "match": "near name"
+          },
+          {
+            "id": "intake-617-20261211-source-github-yongchand-pretzel-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - yongchand/PRETZEL · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-617-20261211-source-pretzel-a-benchmark-for-cyclic-peptide-structure-prediction",
+            "in": "draft",
+            "kind": "source",
+            "label": "PRETZEL: A Benchmark for Cyclic Peptide Structure Prediction",
+            "match": "near name"
+          },
+          {
+            "id": "intake-617-20261211-source-yongchand-pretzel-datasets-at-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "yongchand/PRETZEL · Datasets at Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-617-20261211-source-2611-31708v1-pretzel-a-benchmark-for-cyclic-peptide-structur",
+        "kind": "source",
+        "label": "[2611.31708v1] PRETZEL: A Benchmark for Cyclic Peptide Structure Prediction",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-otheromics-20261011-pepspecbench-source-yang2026",
+            "in": "release",
+            "kind": "source",
+            "label": "PepSpecBench: A Unified Evaluation Benchmark for Peptide Tandem Mass Spectrometry Prediction",
+            "match": "search"
+          },
+          {
+            "id": "intake-617-20261211-benchmark-pretzel",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "PRETZEL",
+            "match": "near name"
+          },
+          {
+            "id": "intake-617-20261211-source-pretzel-a-benchmark-for-cyclic-peptide-structure-prediction",
+            "in": "draft",
+            "kind": "source",
+            "label": "PRETZEL: A Benchmark for Cyclic Peptide Structure Prediction",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-617-20261211-source-github-yongchand-pretzel-github",
+        "kind": "source",
+        "label": "GitHub - yongchand/PRETZEL · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-617-20261211-benchmark-pretzel",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "PRETZEL",
+            "match": "near name"
+          },
+          {
+            "id": "intake-617-20261211-source-yongchand-pretzel-datasets-at-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "yongchand/PRETZEL · Datasets at Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-617-20261211-source-pretzel-a-benchmark-for-cyclic-peptide-structure-prediction",
+        "kind": "source",
+        "label": "PRETZEL: A Benchmark for Cyclic Peptide Structure Prediction",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-otheromics-20261011-pepspecbench-source-yang2026",
+            "in": "release",
+            "kind": "source",
+            "label": "PepSpecBench: A Unified Evaluation Benchmark for Peptide Tandem Mass Spectrometry Prediction",
+            "match": "search"
+          },
+          {
+            "id": "qa-descriptions-20261010-source-aido-rna",
+            "in": "release",
+            "kind": "source",
+            "label": "Abstract: A Large-Scale Foundation Model for RNA Function and Structure Prediction",
+            "match": "search"
+          },
+          {
+            "id": "lit-genomics-20261011-dnalongbench-source-cheng2025",
+            "in": "release",
+            "kind": "source",
+            "label": "DNALONGBENCH: a benchmark suite for long-range DNA prediction tasks",
+            "match": "search"
+          },
+          {
+            "id": "intake-617-20261211-benchmark-pretzel",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "PRETZEL",
+            "match": "near name"
+          },
+          {
+            "id": "intake-617-20261211-source-2611-31708v1-pretzel-a-benchmark-for-cyclic-peptide-structur",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2611.31708v1] PRETZEL: A Benchmark for Cyclic Peptide Structure Prediction",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-617-20261211-source-yongchand-pretzel-datasets-at-hugging-face",
+        "kind": "source",
+        "label": "yongchand/PRETZEL · Datasets at Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "finedna-20261101-source-finedna-card",
+            "in": "release",
+            "kind": "source",
+            "label": "FineDNA dataset card (HuggingFaceBio/FineDNA on Hugging Face)",
+            "match": "search"
+          },
+          {
+            "id": "benchmark-pages-20261127-batch1-traitgym-source-hf",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face dataset API record for songlab/TraitGym at revision 1fde1955",
+            "match": "search"
+          },
+          {
+            "id": "intake-373-20261123-source-yhsure-bend2-datasets-at-hugging-face",
+            "in": "release",
+            "kind": "source",
+            "label": "yhsure/BEND2 · Datasets at Hugging Face",
+            "match": "search"
+          },
+          {
+            "id": "intake-617-20261211-benchmark-pretzel",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "PRETZEL",
+            "match": "near name"
+          },
+          {
+            "id": "intake-617-20261211-source-github-yongchand-pretzel-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - yongchand/PRETZEL · GitHub",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
