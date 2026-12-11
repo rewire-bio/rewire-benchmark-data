@@ -1,0 +1,31 @@
+{
+  "paper_id": "p63932d15bb3e",
+  "source_id": "structural-20261009-source-smorodina2026",
+  "doi": "10.64898/2026.03.02.709004",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_gold",
+  "cohort": "v1",
+  "stratum": "html",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 0,
+    "majority": 0,
+    "settled": 0,
+    "disputes": 0,
+    "ruled": 0,
+    "kept_ruled": 0,
+    "dropped": 0,
+    "unresolved": 0,
+    "final": 0
+  }
+}

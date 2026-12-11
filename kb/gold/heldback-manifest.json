@@ -1,0 +1,43 @@
+{
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "selection_papers_sha256": "fbce71a085f8a3f79519fc82159479dcc75dcfd96cc2552514cbc066b43302c5",
+  "archive": {
+    "r2_object": "rewire-benchmark-sources/private/gold-heldback/gold-ruled-20261211.tgz.age",
+    "plaintext_sha256": "b15e51fba3c4c59be57753ad63be628505dc50fa55aa267307f2c7218298e72f",
+    "plaintext_bytes": 275576644,
+    "encrypted_bytes": 275645567,
+    "verified_roundtrip": true,
+    "timestamp_utc": "2026-12-11T12:18:24Z",
+    "sessions_archived": 40
+  },
+  "aggregate": {
+    "papers": 12,
+    "totals": {
+      "clusters": 20645,
+      "majority": 17580,
+      "settled": 80,
+      "disputes": 2985,
+      "ruled": 1935,
+      "kept_ruled": 1723,
+      "dropped": 212,
+      "unresolved": 1050,
+      "final": 20433
+    },
+    "adjudicator_agreement_pct": {
+      "sonnet": {
+        "astra": 71.7,
+        "carbon": 18.92,
+        "neon": 22.99,
+        "opus": 10.12
+      },
+      "hydrogen": {
+        "astra": 54.85,
+        "carbon": 29.74,
+        "neon": 32.16,
+        "opus": 14.83
+      }
+    }
+  },
+  "privacy_note": "Held-back per-paper IDs, DOIs, source_ids, and per-paper counts are intentionally omitted."
+}

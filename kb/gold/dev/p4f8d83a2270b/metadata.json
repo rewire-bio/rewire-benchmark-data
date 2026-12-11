@@ -1,0 +1,32 @@
+{
+  "paper_id": "p4f8d83a2270b",
+  "source_id": "part2-prokbert-2024",
+  "doi": "10.3389/fmicb.2023.1331233",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "jats_xml",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 243,
+    "majority": 228,
+    "settled": 0,
+    "disputes": 15,
+    "ruled": 12,
+    "kept_ruled": 8,
+    "dropped": 4,
+    "unresolved": 3,
+    "final": 239
+  }
+}

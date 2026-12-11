@@ -1,0 +1,32 @@
+{
+  "paper_id": "p7e19366b0604",
+  "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
+  "doi": "10.1038/s41436-021-01265-z",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "seen_in_development",
+  "cohort": "v1",
+  "stratum": "spreadsheet_or_csv",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 3126,
+    "majority": 2805,
+    "settled": 0,
+    "disputes": 321,
+    "ruled": 183,
+    "kept_ruled": 177,
+    "dropped": 6,
+    "unresolved": 138,
+    "final": 3120
+  }
+}

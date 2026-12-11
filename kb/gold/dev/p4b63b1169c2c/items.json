@@ -1,0 +1,37 @@
+{
+ "fullTextXML.xml#tbl1#0": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#tbl1#1": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#tbl2": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#tbl3": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#text": {
+  "kind": "text",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ }
+}

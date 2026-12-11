@@ -1,0 +1,30 @@
+{
+  "paper_id": "pfe2b5151a77e",
+  "source_id": "lit-microbial-20261011-virobench-source-ye2026",
+  "doi": "10.48550/arXiv.2605.25388",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "pdf_only",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 6801,
+    "majority": 6413,
+    "settled": 6,
+    "disputes": 382,
+    "ruled": 308,
+    "kept_ruled": 305,
+    "dropped": 3,
+    "unresolved": 74,
+    "final": 6798
+  }
+}

@@ -1,0 +1,30 @@
+{
+ "fullTextXML.xml#T1": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#T2": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#T3": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#text": {
+  "kind": "text",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ }
+}

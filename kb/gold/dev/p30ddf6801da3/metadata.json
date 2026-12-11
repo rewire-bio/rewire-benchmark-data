@@ -1,0 +1,31 @@
+{
+  "paper_id": "p30ddf6801da3",
+  "source_id": "regulatory-variant-20261009-source-manzo2025",
+  "doi": "10.3390/genes16101223",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "jats_xml",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 309,
+    "majority": 283,
+    "settled": 0,
+    "disputes": 26,
+    "ruled": 24,
+    "kept_ruled": 22,
+    "dropped": 2,
+    "unresolved": 2,
+    "final": 307
+  }
+}

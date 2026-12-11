@@ -1,0 +1,32 @@
+{
+  "paper_id": "pcb7045c0c7af",
+  "source_id": "model-execution-20261011-source-yu2026-fp8-genomeocean",
+  "doi": "10.64898/2026.08.09.743676",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "pdf_only",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 267,
+    "majority": 203,
+    "settled": 0,
+    "disputes": 64,
+    "ruled": 42,
+    "kept_ruled": 31,
+    "dropped": 11,
+    "unresolved": 22,
+    "final": 256
+  }
+}
