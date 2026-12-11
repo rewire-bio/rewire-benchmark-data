@@ -1,0 +1,31 @@
+{
+  "paper_id": "p6b084e18fc37",
+  "source_id": "somatic-20261009-source-wang2020-tables",
+  "doi": "10.1038/s41598-020-69772-8",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_gold",
+  "cohort": "v2",
+  "stratum": "spreadsheet_or_csv",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 3216,
+    "majority": 3069,
+    "settled": 0,
+    "disputes": 147,
+    "ruled": 124,
+    "kept_ruled": 2,
+    "dropped": 122,
+    "unresolved": 23,
+    "final": 3094
+  }
+}

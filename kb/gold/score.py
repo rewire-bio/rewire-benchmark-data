@@ -12,6 +12,7 @@ sampling; <preds>/<paper>.jsonl holds adapter output. Paper directories are matc
 from __future__ import annotations
 
 import argparse
+import gzip
 import json
 import re
 import sys
@@ -156,13 +157,49 @@ def assign(preds: list[dict], cells: list[GoldCell], taken: set, tau: float, mod
     slots = [(c, s) for c in cells for s in c.slots if (c.cell_id, s) not in taken and not (s == "stored" and (c.cell_id, "point") in taken)]
     if not preds or not slots:
         return []
-    big = 1e6
-    cost = np.full((len(preds), len(slots)), big)
-    how = {}
+    by_val = defaultdict(list)
+    by_stored_str = defaultdict(list)
+    by_stored_float = defaultdict(list)
+    all_markers = set()
+    for j, (c, s) in enumerate(slots):
+        if c.marker:
+            for m in c.marker.split(","):
+                if m:
+                    all_markers.add(m)
+        if s == "stored":
+            st = c.slots["stored"]
+            by_stored_str[st].append(j)
+            if PLAIN_DECIMAL.fullmatch(st):
+                by_stored_float[float(st)].append(j)
+        else:
+            by_val[c.slots[s]].append(j)
+
+    edges = {}
     for i, p in enumerate(preds):
+        raw = (p.get("value") or "").strip()
+        pvs = set()
+        p0 = canonical(raw).point
+        if p0 is not None:
+            pvs.add(p0)
+        for m in all_markers:
+            if raw.endswith(m) and len(raw) > len(m):
+                pm = canonical(raw[:-len(m)]).point
+                if pm is not None:
+                    pvs.add(pm)
+        cand_js = set()
+        for pv in pvs:
+            cand_js.update(by_val.get(pv, ()))
+        if raw:
+            cand_js.update(by_stored_str.get(raw, ()))
+            if PLAIN_DECIMAL.fullmatch(raw):
+                cand_js.update(by_stored_float.get(float(raw), ()))
+        if not cand_js:
+            continue
+
         pt = pred_tokens(p)
         ctx = set(norm(p.get("context") or p.get("labels") or []))
-        for j, (c, s) in enumerate(slots):
+        for j in sorted(cand_js):
+            c, s = slots[j]
             if s not in value_slots(p, c):
                 continue
             if mode == "table":
@@ -190,31 +227,72 @@ def assign(preds: list[dict], cells: list[GoldCell], taken: set, tau: float, mod
                 sim, dice = label_sim(c.tokens, pt)
                 sim, kind = max(sim, 0.5), "figure"
             # Higher similarity first, then Dice, then gold order, then pred order (deterministic).
-            cost[i, j] = -(sim * 1e4 + dice * 10) + j * 1e-7 + i * 1e-9
-            how[(i, j)] = kind
+            edges[(i, j)] = (-(sim * 1e4 + dice * 10) + j * 1e-7 + i * 1e-9, kind)
+
+    if not edges:
+        return []
+    active_rows = sorted({i for i, _ in edges})
+    active_cols = sorted({j for _, j in edges})
+    r_idx = {i: r for r, i in enumerate(active_rows)}
+    c_idx = {j: col for col, j in enumerate(active_cols)}
+    big = 1e6
+    cost = np.full((len(active_rows), len(active_cols)), big)
+    for (i, j), (w, _) in edges.items():
+        cost[r_idx[i], c_idx[j]] = w
     rows, cols = linear_sum_assignment(cost)
     out = []
-    for i, j in zip(rows, cols):
-        if cost[i, j] >= big:
+    for r, col in zip(rows, cols):
+        if cost[r, col] >= big:
             continue
+        i, j = active_rows[r], active_cols[col]
         c, s = slots[j]
-        out.append((preds[i], c, s, -cost[i, j], how[(i, j)]))
+        out.append((preds[i], c, s, -cost[r, col], edges[(i, j)][1]))
         taken.add((c.cell_id, s))
     return out
+
+
+def _oos_index(item: Item):
+    idx = getattr(item, "_oos_index", None)
+    if idx is not None:
+        return idx
+    by_point = defaultdict(list)
+    by_stored_str = defaultdict(list)
+    by_stored_float = defaultdict(list)
+    sampled = item.sampled or set()
+    for g in item.grid:
+        if g["address"] in sampled:
+            continue
+        gt = set(norm(g["row_labels"]) + norm(g["column_headers"]))
+        gv = canonical(g["value"], g.get("marker")).point
+        if gv is not None:
+            by_point[gv].append(gt)
+        st = g.get("stored")
+        if st is not None:
+            by_stored_str[st].append(gt)
+            if PLAIN_DECIMAL.fullmatch(st):
+                by_stored_float[float(st)].append(gt)
+    idx = (by_point, by_stored_str, by_stored_float)
+    item._oos_index = idx
+    return idx
 
 
 def out_of_sample(p: dict, item: Item, tau: float) -> bool:
     if not item.sampled:
         return False
     pv = canonical(p.get("value") or "").point
+    if pv is None:
+        return False
     pt = pred_tokens(p)
-    for g in item.grid:
-        if g["address"] in item.sampled:
-            continue
-        gv = canonical(g["value"], g.get("marker")).point
-        if pv is not None and (pv == gv or stored_equal((p.get("value") or "").strip(), g.get("stored"))):
-            if label_sim(set(norm(g["row_labels"]) + norm(g["column_headers"])), pt)[0] >= tau:
-                return True
+    by_point, by_stored_str, by_stored_float = _oos_index(item)
+    raw = (p.get("value") or "").strip()
+    cands = list(by_point.get(pv, ()))
+    if raw:
+        cands.extend(by_stored_str.get(raw, ()))
+        if PLAIN_DECIMAL.fullmatch(raw):
+            cands.extend(by_stored_float.get(float(raw), ()))
+    for gt in cands:
+        if label_sim(gt, pt)[0] >= tau:
+            return True
     return False
 
 
@@ -406,7 +484,12 @@ def heldback_guard(aggregates: list[tuple[str, int]]) -> None:
 # ------------------------------------------------------------------------------------- I/O
 
 def load_items(path: Path) -> dict[str, Item]:
-    raw = json.loads(path.read_text())
+    if path.is_file():
+        raw = json.loads(path.read_text())
+    else:
+        gz = path.with_suffix(".json.gz")
+        with gzip.open(gz, "rt", encoding="utf-8") as fh:
+            raw = json.load(fh)
     return {k: Item(k, v["kind"], v["status"], set(v["sampled"]) if v.get("sampled") else None,
                     v.get("fraction", 1.0), v.get("grid") or []) for k, v in raw.items()}
 

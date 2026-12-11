@@ -1,0 +1,31 @@
+{
+  "paper_id": "p6a11fb281f6c",
+  "source_id": "cnv-20261009-source-delavega2025",
+  "doi": "10.1093/bioadv/vbaf071",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "jats_xml",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 66,
+    "majority": 45,
+    "settled": 0,
+    "disputes": 21,
+    "ruled": 19,
+    "kept_ruled": 15,
+    "dropped": 4,
+    "unresolved": 2,
+    "final": 62
+  }
+}

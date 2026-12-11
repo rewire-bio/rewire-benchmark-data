@@ -1,0 +1,347 @@
+{
+  "protocol_version": "1.2",
+  "scorer_version": 4,
+  "status": "provisional",
+  "spot_check_requirement": "30 cells, <=1 error overall, 0 errors among adjudicated cells",
+  "papers_count": 18,
+  "totals": {
+    "clusters": 25552,
+    "majority": 22519,
+    "settled": 6,
+    "disputes": 3027,
+    "ruled": 1871,
+    "kept_ruled": 1597,
+    "dropped": 274,
+    "unresolved": 1156,
+    "final": 25278
+  },
+  "adjudicator_agreement_pct": {
+    "sonnet": {
+      "astra": 41.19,
+      "carbon": 29.97,
+      "neon": 42.56,
+      "opus": 22.76
+    },
+    "hydrogen": {
+      "astra": 33.9,
+      "carbon": 42.1,
+      "neon": 40.93,
+      "opus": 25.28
+    }
+  },
+  "papers": {
+    "p4f8d83a2270b": {
+      "source_id": "part2-prokbert-2024",
+      "doi": "10.3389/fmicb.2023.1331233",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "p4f8d83a2270b/gold.jsonl",
+      "gold_sha256": "5f6e713de9fe3af0437388f7917d793e8fc79153f9652bea395d1365176874dc",
+      "items_file": "p4f8d83a2270b/items.json",
+      "items_sha256": "cd53a6dc3c8b21f1d7d4d30580c1a1d7b83200e272b144cdc6dd1712b4715f0d",
+      "items_bytes": 528,
+      "final_cells": 239,
+      "unresolved_cells": 3
+    },
+    "p7efecd939e20": {
+      "source_id": "part2-viral-immune-mimicry-2025",
+      "doi": "10.3390/v17091199",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "p7efecd939e20/gold.jsonl",
+      "gold_sha256": "3a31f5ca3c7b36d2d89f6ed75a04a3f9bf5acacc0cf541ccdafea5fc91e41031",
+      "items_file": "p7efecd939e20/items.json",
+      "items_sha256": "8d0ea0b203d557e71e761d282d624199d387659552ca76ccf33637b790fc4d13",
+      "items_bytes": 874,
+      "final_cells": 206,
+      "unresolved_cells": 5
+    },
+    "pc94d45a30770": {
+      "source_id": "amp-oncology-rna-20261007-source-pmc8642973",
+      "doi": "10.1186/s12864-021-08094-z",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "pc94d45a30770/gold.jsonl",
+      "gold_sha256": "81be4658df249f875ecfee8b22cb87a42789683bc4530e478b31fcc05cf8228b",
+      "items_file": "pc94d45a30770/items.json",
+      "items_sha256": "4d418f9ca121c43f9497e4182f2d000aa0831c2b74fcb4532ec0f821f6af4976",
+      "items_bytes": 399,
+      "final_cells": 292,
+      "unresolved_cells": 36
+    },
+    "p4b63b1169c2c": {
+      "source_id": "uc20260930-source-rhomax-2024",
+      "doi": "10.1021/acs.jcim.4c00467",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "p4b63b1169c2c/gold.jsonl",
+      "gold_sha256": "9b6206647e4ce95da759b1de5d5bb8883d5fc0c2f68ee94b148f0981ad8fcebf",
+      "items_file": "p4b63b1169c2c/items.json",
+      "items_sha256": "2271149f3cbacaff82b50404f8fc5a450d70e3924bcbac68de0395fec12416f9",
+      "items_bytes": 673,
+      "final_cells": 127,
+      "unresolved_cells": 0
+    },
+    "p2889740d0133": {
+      "source_id": "ctdnafrag-20261009-source-wang2026",
+      "doi": "10.1126/sciadv.ady9432",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p2889740d0133/gold.jsonl",
+      "gold_sha256": "4394c9eb1de0a47c3a3c3f6ee96838a10a89b8a024fdc38ba21efafe1f887aa6",
+      "items_file": "p2889740d0133/items.json.gz",
+      "items_sha256": "c4a8d4d3033741b5fc6a563b0fb4f2c9972b08cb3c98f1c1930f1a00fbd0f810",
+      "items_bytes": 9835382,
+      "final_cells": 3228,
+      "unresolved_cells": 10
+    },
+    "p41b4af56c3cd": {
+      "source_id": "rna-fusion-longread-20261011-source-dorney2026",
+      "doi": "10.64898/2026.08.07.743439",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p41b4af56c3cd/gold.jsonl",
+      "gold_sha256": "49e0c50d73f6e115d963615975fd3f8fa36a0d1edcb9d9d207a03650c464620a",
+      "items_file": "p41b4af56c3cd/items.json",
+      "items_sha256": "a90ecb3234854c3e8b7774c610527e2b1ce7e039a27a24d10254cccee411aefc",
+      "items_bytes": 142,
+      "final_cells": 76,
+      "unresolved_cells": 5
+    },
+    "p30ddf6801da3": {
+      "source_id": "regulatory-variant-20261009-source-manzo2025",
+      "doi": "10.3390/genes16101223",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p30ddf6801da3/gold.jsonl",
+      "gold_sha256": "930b89f1a62a9025d55f53cdaccd8acc87c1de6360144c8c1682ac4aaf87c206",
+      "items_file": "p30ddf6801da3/items.json",
+      "items_sha256": "08ec9076b872834ac0793583a79715b8d99227d700a666aef76e32dee60f3814",
+      "items_bytes": 729,
+      "final_cells": 307,
+      "unresolved_cells": 2
+    },
+    "p6a11fb281f6c": {
+      "source_id": "cnv-20261009-source-delavega2025",
+      "doi": "10.1093/bioadv/vbaf071",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p6a11fb281f6c/gold.jsonl",
+      "gold_sha256": "fe2fe9966e0f396141b9c90ec9f483b690cfdf6fc47066bfbb2ab892c5f001b9",
+      "items_file": "p6a11fb281f6c/items.json",
+      "items_sha256": "c0bcd74fe6c62aeda93ea9113a7acb86f6a5b362b84f46ea35b5bb1df7c6c8bd",
+      "items_bytes": 270,
+      "final_cells": 62,
+      "unresolved_cells": 2
+    },
+    "pcb7045c0c7af": {
+      "source_id": "model-execution-20261011-source-yu2026-fp8-genomeocean",
+      "doi": "10.64898/2026.08.09.743676",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "pcb7045c0c7af/gold.jsonl",
+      "gold_sha256": "c14e4e05725fc5fe9ebbd2a49d81505587521dccc9be6ccbfe83bb2089281688",
+      "items_file": "pcb7045c0c7af/items.json",
+      "items_sha256": "c7b00bfb080d89c80cf097c6d5ec54cb998be4181cb92187dfe4a909010b669a",
+      "items_bytes": 1758,
+      "final_cells": 256,
+      "unresolved_cells": 22
+    },
+    "p5ef174d25561": {
+      "source_id": "gfm-guide-20261014-source-evee-v4",
+      "doi": "10.64898/2026.04.10.717844",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "p5ef174d25561/gold.jsonl",
+      "gold_sha256": "c7132df44318f164b76230f1fb16390550f125d78e96cd7a2cde63a625a179f8",
+      "items_file": "p5ef174d25561/items.json",
+      "items_sha256": "1436084f9fc477b12985818c7c2349b1b9f1eff171b46534da641086e52569f3",
+      "items_bytes": 3880,
+      "final_cells": 785,
+      "unresolved_cells": 266
+    },
+    "p367f74d28aae": {
+      "source_id": "ucpheno-20261022-source-edwards2026",
+      "doi": "10.48550/arXiv.2609.11877",
+      "set": "dev_selection",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "p367f74d28aae/gold.jsonl",
+      "gold_sha256": "9dcc6ad8913dba2662f0d22cc4f603c351a55ebae0e398065130a3176faafe67",
+      "items_file": "p367f74d28aae/items.json",
+      "items_sha256": "47a19f6a6c862169c3e9ba4a855a9ac7c21c6c55c6934412e5aaa6b7ffda3e11",
+      "items_bytes": 2856,
+      "final_cells": 2101,
+      "unresolved_cells": 386
+    },
+    "pfe2b5151a77e": {
+      "source_id": "lit-microbial-20261011-virobench-source-ye2026",
+      "doi": "10.48550/arXiv.2605.25388",
+      "set": "dev_selection",
+      "annotators": [
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "pfe2b5151a77e/gold.jsonl",
+      "gold_sha256": "19f47a7dad57e46b501f381389dcee81c909b5d3080159aa252f64c2acbbc75e",
+      "items_file": "pfe2b5151a77e/items.json",
+      "items_sha256": "f691b6e43f64d6b549f1d46fada3a8d5c118280e07015c85f6dd6d10b4f751e5",
+      "items_bytes": 5300,
+      "final_cells": 6798,
+      "unresolved_cells": 74
+    },
+    "p6b084e18fc37": {
+      "source_id": "somatic-20261009-source-wang2020-tables",
+      "doi": "10.1038/s41598-020-69772-8",
+      "set": "dev_gold",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p6b084e18fc37/gold.jsonl",
+      "gold_sha256": "9d0a3f657031c59c0157e058beadfbf10e1cd0b960faef7e88b165b497c3cd03",
+      "items_file": "p6b084e18fc37/items.json",
+      "items_sha256": "f86ddb1266aca5896b33a1a294d1d71a3c6ef2bcb852a92ab58d8ae0ec6de630",
+      "items_bytes": 7444192,
+      "final_cells": 3094,
+      "unresolved_cells": 23
+    },
+    "p3ce36904e8e6": {
+      "source_id": "somatic-oncogenicity-20261009-source-chen2020-additional-file-21",
+      "doi": "10.1186/s13059-020-01954-z",
+      "set": "dev_gold",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p3ce36904e8e6/gold.jsonl",
+      "gold_sha256": "2f28e90cc67201e0261d08f0c48dc64a3cfcd13abcee9bb8ec6b031f9d455fe0",
+      "items_file": "p3ce36904e8e6/items.json",
+      "items_sha256": "ff9faf8f0faa19062b80455a27f54697416a3452b1aee9267aa08a08e549dd5e",
+      "items_bytes": 1927,
+      "final_cells": 872,
+      "unresolved_cells": 27
+    },
+    "p63932d15bb3e": {
+      "source_id": "structural-20261009-source-smorodina2026",
+      "doi": "10.64898/2026.03.02.709004",
+      "set": "dev_gold",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p63932d15bb3e/gold.jsonl",
+      "gold_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "items_file": "p63932d15bb3e/items.json",
+      "items_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "items_bytes": 2,
+      "final_cells": 0,
+      "unresolved_cells": 0
+    },
+    "pdc65886d3093": {
+      "source_id": "somatic-oncogenicity-20261009-source-lee2026",
+      "doi": "10.64898/2026.07.16.739080",
+      "set": "dev_gold",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "pdc65886d3093/gold.jsonl",
+      "gold_sha256": "fae3bc6ca6a08428f50882f999f98682f0cdb5d38629b84415901df2d7936d9b",
+      "items_file": "pdc65886d3093/items.json",
+      "items_sha256": "c321f7750bfe82b4cec70d81eafde86ae14e63844d251542d8ed5e5f0135b2e3",
+      "items_bytes": 143,
+      "final_cells": 181,
+      "unresolved_cells": 2
+    },
+    "p883a321495a0": {
+      "source_id": "somatic-hg008-20261011-source-hasan2026-zenodo",
+      "doi": "10.5281/zenodo.22998005",
+      "set": "seen_in_development",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon"
+      ],
+      "gold_file": "p883a321495a0/gold.jsonl",
+      "gold_sha256": "41ade34b80c21f543e95451613f67bed9302be6fa97b7025c555f8fb344dc6c5",
+      "items_file": "p883a321495a0/items.json",
+      "items_sha256": "592195bb495f73adb343d496c6f20c10d19d90393fa6d7e6b39072601d87f4d9",
+      "items_bytes": 6887,
+      "final_cells": 3534,
+      "unresolved_cells": 155
+    },
+    "p7e19366b0604": {
+      "source_id": "brca-20261009-source-cubuk2021-supplementary-tables",
+      "doi": "10.1038/s41436-021-01265-z",
+      "set": "seen_in_development",
+      "annotators": [
+        "astra",
+        "carbon",
+        "neon",
+        "opus"
+      ],
+      "gold_file": "p7e19366b0604/gold.jsonl",
+      "gold_sha256": "ed411aaa9f7fda5823e0bb0309117c9dc59b4c4343c44c8e93a145173976f0d1",
+      "items_file": "p7e19366b0604/items.json",
+      "items_sha256": "04b88aaca95b053027c37a9cb40173b2f563bada18814f11fca579a20bf07d34",
+      "items_bytes": 4175979,
+      "final_cells": 3120,
+      "unresolved_cells": 138
+    }
+  }
+}
