@@ -1,0 +1,31 @@
+{
+  "paper_id": "pdc65886d3093",
+  "source_id": "somatic-oncogenicity-20261009-source-lee2026",
+  "doi": "10.64898/2026.07.16.739080",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_gold",
+  "cohort": "v2",
+  "stratum": "html",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 183,
+    "majority": 171,
+    "settled": 0,
+    "disputes": 12,
+    "ruled": 10,
+    "kept_ruled": 8,
+    "dropped": 2,
+    "unresolved": 2,
+    "final": 181
+  }
+}

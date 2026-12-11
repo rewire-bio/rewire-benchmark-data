@@ -1,0 +1,125 @@
+{
+ "tau": 0.8,
+ "seed": 20261207,
+ "synthetic_sha256": "36ec24cccc20702ed36bb196162882afc62687cde68eba58ce63b0fffbf6d067",
+ "grid": [
+  {
+   "tau": 0.3,
+   "tp": 432,
+   "fp": 264,
+   "fn": 132,
+   "precision": 0.6207,
+   "recall": 0.766,
+   "f1": 0.6857
+  },
+  {
+   "tau": 0.35,
+   "tp": 428,
+   "fp": 262,
+   "fn": 136,
+   "precision": 0.6203,
+   "recall": 0.7589,
+   "f1": 0.6826
+  },
+  {
+   "tau": 0.4,
+   "tp": 426,
+   "fp": 263,
+   "fn": 138,
+   "precision": 0.6183,
+   "recall": 0.7553,
+   "f1": 0.68
+  },
+  {
+   "tau": 0.45,
+   "tp": 431,
+   "fp": 244,
+   "fn": 133,
+   "precision": 0.6385,
+   "recall": 0.7642,
+   "f1": 0.6957
+  },
+  {
+   "tau": 0.5,
+   "tp": 431,
+   "fp": 244,
+   "fn": 133,
+   "precision": 0.6385,
+   "recall": 0.7642,
+   "f1": 0.6957
+  },
+  {
+   "tau": 0.55,
+   "tp": 451,
+   "fp": 209,
+   "fn": 113,
+   "precision": 0.6833,
+   "recall": 0.7996,
+   "f1": 0.7369
+  },
+  {
+   "tau": 0.6,
+   "tp": 459,
+   "fp": 193,
+   "fn": 105,
+   "precision": 0.704,
+   "recall": 0.8138,
+   "f1": 0.7549
+  },
+  {
+   "tau": 0.65,
+   "tp": 473,
+   "fp": 165,
+   "fn": 91,
+   "precision": 0.7414,
+   "recall": 0.8387,
+   "f1": 0.787
+  },
+  {
+   "tau": 0.7,
+   "tp": 497,
+   "fp": 115,
+   "fn": 67,
+   "precision": 0.8121,
+   "recall": 0.8812,
+   "f1": 0.8452
+  },
+  {
+   "tau": 0.75,
+   "tp": 513,
+   "fp": 85,
+   "fn": 51,
+   "precision": 0.8579,
+   "recall": 0.9096,
+   "f1": 0.883
+  },
+  {
+   "tau": 0.8,
+   "tp": 511,
+   "fp": 72,
+   "fn": 53,
+   "precision": 0.8765,
+   "recall": 0.906,
+   "f1": 0.891
+  },
+  {
+   "tau": 0.85,
+   "tp": 439,
+   "fp": 6,
+   "fn": 125,
+   "precision": 0.9865,
+   "recall": 0.7784,
+   "f1": 0.8702
+  },
+  {
+   "tau": 0.9,
+   "tp": 395,
+   "fp": 0,
+   "fn": 169,
+   "precision": 1.0,
+   "recall": 0.7004,
+   "f1": 0.8238
+  }
+ ],
+ "rule": "highest pairing F1 on the synthetic set, ties to the higher TAU (SCORER.md section 11)"
+}

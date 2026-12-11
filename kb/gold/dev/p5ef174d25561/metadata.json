@@ -1,0 +1,32 @@
+{
+  "paper_id": "p5ef174d25561",
+  "source_id": "gfm-guide-20261014-source-evee-v4",
+  "doi": "10.64898/2026.04.10.717844",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "pdf_only",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 809,
+    "majority": 237,
+    "settled": 0,
+    "disputes": 572,
+    "ruled": 306,
+    "kept_ruled": 282,
+    "dropped": 24,
+    "unresolved": 266,
+    "final": 785
+  }
+}
