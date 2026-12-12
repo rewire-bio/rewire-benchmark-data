@@ -1,0 +1,146 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "256be62c65533c93f3ee6599a0da1c727d7f2c2b674d79844baacbaef93680c3",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "SeqSimFit",
+      "id": "vep-lit-20261014-method-sequence-unet",
+      "label": "Sequence UNET",
+      "kind": "method",
+      "ruling": "distinct",
+      "locator": "Names do not match and no source links the two. Store record not opened; ruling rests on names and absence of links."
+    }
+  ],
+  "rejected_links": [
+    {
+      "entity": "SeqSimFit",
+      "relation": "family",
+      "target": "vep-lit-20261014-method-sequence-unet",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "SeqSimFit",
+      "relation": "variant_of",
+      "target": "vep-lit-20261014-method-sequence-unet",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "SeqSimFit",
+      "relation": "alias_of",
+      "target": "vep-lit-20261014-method-sequence-unet",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "batch_sha256": "256be62c65533c93f3ee6599a0da1c727d7f2c2b674d79844baacbaef93680c3",
+    "added": [
+      {
+        "id": "intake-621-20261212-method-seqsimfit",
+        "kind": "method",
+        "label": "SeqSimFit",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-621-20261212-source-github-kyqiu21-seqsimfit-the-sequence-evolutionary-simulatio",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - KYQiu21/SeqSimFit: The sequence evolutionary simulation framework under the constraints of complex protein models · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-621-20261212-source-github-kyqiu21-seqsimfit-the-sequence-evolutionary-simulatio",
+        "kind": "source",
+        "label": "GitHub - KYQiu21/SeqSimFit: The sequence evolutionary simulation framework under the constraints of complex protein models · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-621-20261212-method-seqsimfit",
+            "in": "draft",
+            "kind": "method",
+            "label": "SeqSimFit",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-621-20261212-source-google-colab",
+        "kind": "source",
+        "label": "Google Colab",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "evidence-official-c3d7a64294dcad7c6405",
+            "in": "release",
+            "kind": "source",
+            "label": "google-deepmind/alphagenome_research: LICENSE",
+            "match": "search"
+          },
+          {
+            "id": "src-discovery-google-deepmind-alphafold3",
+            "in": "release",
+            "kind": "source",
+            "label": "google-deepmind/alphafold3 official source",
+            "match": "search"
+          },
+          {
+            "id": "evidence-official-578439da3f3a3a476b7f",
+            "in": "release",
+            "kind": "source",
+            "label": "google-deepmind/alphagenome_research: README.md",
+            "match": "search"
+          }
+        ]
+      },
+      {
+        "id": "intake-621-20261212-source-simulating-protein-evolution-with-programmable-fitness-objec",
+        "kind": "source",
+        "label": "Simulating protein evolution with programmable fitness objectives derived from modern protein models | Zenodo",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      },
+      {
+        "id": "intake-621-20261212-source-www-biorxiv-org-content-10-64898-2026-10-26-761958v1-full-pd",
+        "kind": "source",
+        "label": "www.biorxiv.org/content/10.64898/2026.10.26.761958v1.full.pdf",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      }
+    ]
+  }
+}
