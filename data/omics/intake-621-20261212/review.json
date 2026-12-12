@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-12T01:25:57Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #621: intake-621-20261212-method-seqsimfit. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "256be62c65533c93f3ee6599a0da1c727d7f2c2b674d79844baacbaef93680c3",
+    "kg.json": "8ca773f34229f45e1b22e9f457b44ef8cb773c8bdfbd4ec55835764d65573efc"
+  },
+  "source_artifacts": {
+    "intake-621-20261212-source-www-biorxiv-org-content-10-64898-2026-10-26-761958v1-full-pd": "8f12f8ef87617996feaf24d9b4982138f6f6c22e9aa9c4bbb5f29d1740d0f606",
+    "intake-621-20261212-source-simulating-protein-evolution-with-programmable-fitness-objec": "393ca40ca7e78613b0e59720d8c854deb1173f4a806fd9c3d3e01bd75afbdf36",
+    "intake-621-20261212-source-github-kyqiu21-seqsimfit-the-sequence-evolutionary-simulatio": "63f07863bccced9f152f95b69c06d127237363a910572b0d82257fa5bc6e2c13",
+    "intake-621-20261212-source-google-colab": "cb7db3263551fad709a8b4f1f7a384ad0421781b491017d2c4c5d5213fbe4ca2"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48912020356"
+}
