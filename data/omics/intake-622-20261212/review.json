@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-12T01:31:26Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #622: intake-622-20261212-model-cellgemma. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "05e5376dc1f2901bff0e34a10ca98668e0fefd2662327bb1c2254ea1928a6b78",
+    "kg.json": "05f5e1729f7c3056613b47d11ebc94bf6cfc410cf6f1d29520eb6068f883db7e"
+  },
+  "source_artifacts": {
+    "intake-622-20261212-source-google-cellgemma-e4b-hugging-face": "17016f804541b91fcf9395400c091ec2f17857cbeb9f8543e62193e356bbd984",
+    "intake-622-20261212-source-cellgemma-predicting-cell-responses-to-help-accelerate-cance": "be94320409430c706eac9f7a7be4904d5a6e2c468501e7c9360dbb7551010162",
+    "intake-622-20261212-source-github-zhaojiec-cellgemma-bench-every-answer-behind-auditing": "3eb3a2f0aa91b20b0ec6133179ecce2fdc28a058efa2cd9154e8bc04eed5c88a"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48912020356"
+}
