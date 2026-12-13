@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "f891b91987103ab01f56ccf3edb13601a9b476a22f3ac7c147c9e857db4f1ce0",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "DEEPNET-LLM",
+      "id": "tgtval-20261009-method-llm-ensemble",
+      "label": "LLM Ensemble",
+      "kind": "method",
+      "ruling": "distinct",
+      "locator": "Stored description is 'Algorithmic ensemble over several language-model rankings' and its only source is the AssayBench paper. DEEPNET-LLM predicts metabolite structures from spectra and has a different source (https://www.biorxiv.org/content/10.64898/2026.10.28.762558v1.full.pdf, Introduction and Results: 'propagation neighbourhood of the GNPS molecular community network')."
+    }
+  ],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "batch_sha256": "f891b91987103ab01f56ccf3edb13601a9b476a22f3ac7c147c9e857db4f1ce0",
+    "added": [
+      {
+        "id": "intake-629-20261213-method-deepnet-llm",
+        "kind": "method",
+        "label": "DEEPNET-LLM",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "tgtval-20261009-method-llm-ensemble",
+            "in": "release",
+            "kind": "method",
+            "label": "LLM Ensemble",
+            "match": "search"
+          }
+        ]
+      },
+      {
+        "id": "intake-629-20261213-source-www-biorxiv-org-content-10-64898-2026-10-28-762558v1-full-pd",
+        "kind": "source",
+        "label": "www.biorxiv.org/content/10.64898/2026.10.28.762558v1.full.pdf",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      }
+    ]
+  }
+}
