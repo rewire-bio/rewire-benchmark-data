@@ -1,6 +1,6 @@
 {
   "command": "npm run spans -- measure",
-  "produced": "2026-12-08",
+  "produced": "2026-12-14",
   "documents": [
     "maintenance/reports/span-resolution-2026-11-18.md",
     "docs/adr/0002-claim-extraction.html"
@@ -8,8 +8,8 @@
   "inputs": [
     {
       "path": "data/entities/sources.jsonl",
-      "sha256": "9b3b05b7b26484110549efa0c170a0ecf47560e83a8ce19a7726536a284c7eaf",
-      "lines": 3490
+      "sha256": "b106da63bb4e48e3f3262e712b1be5da89e7d253301548d66b3add7aad33d84e",
+      "lines": 3491
     },
     {
       "path": "data/evidence/results/0.jsonl",
@@ -93,8 +93,8 @@
     },
     {
       "path": "data/omics/layers/registry.jsonl",
-      "sha256": "55d8555901bf4154e4d0228a15c085abbd1b8ef0503ec1758aa75e70d7bb7e04",
-      "lines": 4815
+      "sha256": "b991549ce9944ead23f82990e4429a76e98d8c10a2c9dc85090931e8be08e1d4",
+      "lines": 4816
     },
     {
       "path": "scripts/omics/spans/cli.ts",
