@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-09T13:54:09.000Z",
-  "source_revision": "9d976a60f09497268a162130e3de2a17566a547d",
+  "released_at": "2026-12-13T23:56:43.000Z",
+  "source_revision": "bf3955b5760eb7da9333edd143a5defd3610fadf",
   "changelog": [
-    "Add intake QC checks #605-#609 for modality, denominators, licenses/URLs, upstream overlap, and metric_parameters (#610)"
+    "Add DEEPNET-LLM from #629 (#632)"
   ]
 }
