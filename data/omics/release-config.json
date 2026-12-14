@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-13T23:56:43.000Z",
-  "source_revision": "bf3955b5760eb7da9333edd143a5defd3610fadf",
+  "released_at": "2026-12-14T15:14:09.000Z",
+  "source_revision": "b9f8122d3c34b64187bda4ff9b92742d47ca7bd9",
   "changelog": [
-    "Add DEEPNET-LLM from #629 (#632)"
+    "Add an exhaustive extraction gold standard and its scorer (#586)"
   ]
 }
