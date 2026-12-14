@@ -231,16 +231,28 @@ def assign(preds: list[dict], cells: list[GoldCell], taken: set, tau: float, mod
 
     if not edges:
         return []
+    big = 1e6
+    out = []
+    if len(preds) * len(slots) <= 500_000:
+        cost = np.full((len(preds), len(slots)), big)
+        for (i, j), (w, _) in edges.items():
+            cost[i, j] = w
+        rows, cols = linear_sum_assignment(cost)
+        for i, j in zip(rows, cols):
+            if cost[i, j] >= big:
+                continue
+            c, s = slots[j]
+            out.append((preds[i], c, s, -cost[i, j], edges[(i, j)][1]))
+            taken.add((c.cell_id, s))
+        return out
     active_rows = sorted({i for i, _ in edges})
     active_cols = sorted({j for _, j in edges})
     r_idx = {i: r for r, i in enumerate(active_rows)}
     c_idx = {j: col for col, j in enumerate(active_cols)}
-    big = 1e6
     cost = np.full((len(active_rows), len(active_cols)), big)
     for (i, j), (w, _) in edges.items():
         cost[r_idx[i], c_idx[j]] = w
     rows, cols = linear_sum_assignment(cost)
-    out = []
     for r, col in zip(rows, cols):
         if cost[r, col] >= big:
             continue
