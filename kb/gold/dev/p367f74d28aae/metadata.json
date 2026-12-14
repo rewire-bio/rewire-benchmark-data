@@ -1,0 +1,32 @@
+{
+  "paper_id": "p367f74d28aae",
+  "source_id": "ucpheno-20261022-source-edwards2026",
+  "doi": "10.48550/arXiv.2609.11877",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "pdf_only",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 2148,
+    "majority": 1211,
+    "settled": 0,
+    "disputes": 937,
+    "ruled": 551,
+    "kept_ruled": 504,
+    "dropped": 47,
+    "unresolved": 386,
+    "final": 2101
+  }
+}

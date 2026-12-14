@@ -1,0 +1,31 @@
+{
+  "paper_id": "p883a321495a0",
+  "source_id": "somatic-hg008-20261011-source-hasan2026-zenodo",
+  "doi": "10.5281/zenodo.22998005",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "seen_in_development",
+  "cohort": "v1",
+  "stratum": "spreadsheet_or_csv",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 3539,
+    "majority": 3275,
+    "settled": 0,
+    "disputes": 264,
+    "ruled": 109,
+    "kept_ruled": 104,
+    "dropped": 5,
+    "unresolved": 155,
+    "final": 3534
+  }
+}

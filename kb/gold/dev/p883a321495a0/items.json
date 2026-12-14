@@ -1,0 +1,240 @@
+{
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/metadata/benchmark_resource_identities.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/metadata/container_digests.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/metadata/software_versions.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/provenance/release_content_matrix.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/source_data/SOURCE_DATA_MANIFEST.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/source_data/figure_data_manifest.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/source_data/figure_sources/Figure1_design_source.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/source_data/manuscript_value_source_map.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/source_data/primary/g6-g7-development-external-comparison.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/source_data/primary/g7-hg008-exact-allele-benchmark.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/source_data/source_data_provenance.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/TABLE_MANIFEST.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/Table1_HG008_primary_metrics.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/Table2_HG008_variant_class_metrics.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/Table3_G6_G7_transportability.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/Table4_HG008_sensitivity_all_region.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/Table5_external_runtime_telemetry.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/Table6_G9_caller_support_patterns.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/Table7_G9_indel_length.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/TableS1_G9_germline_interference.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/TableS2_G9_within50bp_exploratory.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/tables/TableS3_G9_all_region_bootstrap.tsv": {
+  "kind": "spreadsheet",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure5.png#figure 5": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/extended_data/ExtendedData3.pdf#item ED3": {
+  "kind": "pdf_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure3.png#figure 3": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/extended_data/ExtendedData1.pdf#item ED1": {
+  "kind": "pdf_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure4.png#figure 4": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/extended_data/ExtendedData2.pdf#item ED2": {
+  "kind": "pdf_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/extended_data/ExtendedData4.pdf#item ED4": {
+  "kind": "pdf_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure2.png#figure 2": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure1.png#figure 1": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure3.pdf#figure 3": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure4.pdf#figure 4": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "content/P003-T001-publication-data-v1.0.0-DOI-bound/figures/Figure5.pdf#figure 5": {
+  "kind": "figure",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ }
+}

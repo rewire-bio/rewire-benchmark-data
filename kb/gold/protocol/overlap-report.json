@@ -1,0 +1,57 @@
+{
+ "tag": "harness-freeze-20261207",
+ "protocol": "kb/gold/protocol/PROTOCOL.md",
+ "n": 8,
+ "protocol_ngrams": 7817,
+ "files": [
+  {
+   "path": "kb/model_extract/skills/extract-results/SKILL.md",
+   "shared_ngrams": 0,
+   "allowed_from_brief": 0,
+   "blocking_ngrams": [],
+   "shared_decimal_tokens": [
+    "0.81"
+   ]
+  },
+  {
+   "path": ".agents/skills/extract-evaluations/SKILL.md",
+   "shared_ngrams": 0,
+   "allowed_from_brief": 0,
+   "blocking_ngrams": [],
+   "shared_decimal_tokens": []
+  },
+  {
+   "path": "kb/model_extract/convert.py",
+   "shared_ngrams": 0,
+   "allowed_from_brief": 0,
+   "blocking_ngrams": [],
+   "shared_decimal_tokens": []
+  },
+  {
+   "path": "kb/model_extract/prompts.py",
+   "shared_ngrams": 0,
+   "allowed_from_brief": 0,
+   "blocking_ngrams": [],
+   "shared_decimal_tokens": [
+    "0.81"
+   ]
+  },
+  {
+   "path": "kb/model_extract/harness_instructions.md",
+   "shared_ngrams": 0,
+   "allowed_from_brief": 0,
+   "blocking_ngrams": [],
+   "shared_decimal_tokens": [
+    "0.81"
+   ]
+  },
+  {
+   "path": "kb/model_extract/harness_review_instructions.md",
+   "shared_ngrams": 0,
+   "allowed_from_brief": 0,
+   "blocking_ngrams": [],
+   "shared_decimal_tokens": []
+  }
+ ],
+ "result": "pass"
+}

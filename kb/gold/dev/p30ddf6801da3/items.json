@@ -1,0 +1,37 @@
+{
+ "fullTextXML.xml#genes-16-01223-t001": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#genes-16-01223-t002": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#genes-16-01223-t003": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#genes-16-01223-t004": {
+  "kind": "markup_table",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ },
+ "fullTextXML.xml#text": {
+  "kind": "text",
+  "status": "transcribed",
+  "sampled": null,
+  "fraction": 1.0,
+  "grid": []
+ }
+}
