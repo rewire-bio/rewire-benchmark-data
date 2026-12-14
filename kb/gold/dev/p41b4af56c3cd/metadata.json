@@ -1,0 +1,31 @@
+{
+  "paper_id": "p41b4af56c3cd",
+  "source_id": "rna-fusion-longread-20261011-source-dorney2026",
+  "doi": "10.64898/2026.08.07.743439",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "jats_xml",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 78,
+    "majority": 64,
+    "settled": 0,
+    "disputes": 14,
+    "ruled": 9,
+    "kept_ruled": 7,
+    "dropped": 2,
+    "unresolved": 5,
+    "final": 76
+  }
+}

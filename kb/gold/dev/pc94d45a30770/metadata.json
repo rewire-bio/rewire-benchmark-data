@@ -1,0 +1,32 @@
+{
+  "paper_id": "pc94d45a30770",
+  "source_id": "amp-oncology-rna-20261007-source-pmc8642973",
+  "doi": "10.1186/s12864-021-08094-z",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "jats_xml",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 297,
+    "majority": 223,
+    "settled": 0,
+    "disputes": 74,
+    "ruled": 38,
+    "kept_ruled": 33,
+    "dropped": 5,
+    "unresolved": 36,
+    "final": 292
+  }
+}
