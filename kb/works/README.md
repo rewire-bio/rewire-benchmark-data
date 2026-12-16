@@ -43,10 +43,18 @@ URL, not from the bytes, so a file that claims to be an article and is not (one 
 | A file with one copy only | 379 |
 | A source record with no file | 23 |
 
+## Are the stored articles articles
+
+`check_bytes.py` reads the files: a PDF needs 3 pages and 300 words of text layer on its first
+three, an XML 1,500 words in its body, an HTML page 1,500 words outside scripts. On 16 December,
+of the 362 article files on the public mirror, 357 pass. The 5 that do not: one Europe PMC XML with
+a 182-word body (`doi:10.1038/s41467-024-48018-5`), and four PLOS PDFs whose first pages give about
+20 words of text layer, so the PDF readers here cannot use them as they are. The other 338 article
+files are only in the private archive and were not checked; the check runs on them from a machine
+with the object cache.
+
 ## What is still missing
 
-- A check of the bytes: is each `article-*` file the article. Needs the objects, most of which are
-  not on the public mirror.
 - Which version is which. `versions` lists the source records of a work; it does not yet say which
   is the preprint and which the journal article, or which file belongs to which version.
 - Supplements by rule. A supplement is recognised when its URL looks like one. Whether a paper has

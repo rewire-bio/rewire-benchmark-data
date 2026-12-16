@@ -73,3 +73,20 @@ def test_check_detects_a_stale_report(tmp_path, monkeypatch):
     assert build.main() == 0
     (tmp_path / build.SOURCES).write_text(json.dumps(src("d", url="https://github.com/o/z")) + "\n")
     assert build.main() == 1
+
+
+def test_check_bytes_tells_articles_from_thin_files():
+    import check_bytes
+    body = "<p>" + "word " * 1600 + "</p>"
+    assert check_bytes.check_xml(f"<article><front>x</front><body>{body}</body></article>".encode())[0] == "ok"
+    assert check_bytes.check_xml(b"<article><front>" + b"abstract " * 2000 + b"</front></article>") == ("thin", 0)
+    assert check_bytes.check_html(f"<html><script>{'x ' * 3000}</script><p>Sign in</p></html>".encode()) == ("thin", 2)
+    assert check_bytes.check_html(f"<html>{body}</html>".encode())[0] == "ok"
+    assert check_bytes.check_pdf(b"<html>cookies</html>") == ("not-a-pdf", 0)
+    assert check_bytes.check_pdf(b"%PDF-1.4 broken") == ("unreadable", 0)
+    works = [{"work_id": "doi:10.1/a", "kind": "paper", "files": [
+        {"sha256": "x", "role": "article-xml", "origin": "o"}, {"sha256": "y", "role": "article-html", "origin": "o"},
+        {"sha256": "z", "role": "supplement", "origin": "o"}]}]
+    got = check_bytes.run(works, lambda f: b"<body>short</body>" if f["sha256"] == "x" else None)
+    assert got["counts"] == {"article-html not-available": 1, "article-xml thin": 1}
+    assert [p["sha256"] for p in got["problems"]] == ["x"]
