@@ -44,6 +44,18 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 A paid run is quoted to Tim before it starts. The entry records what its answers cost (`cost_usd`)
 and what the run itself paid (`paid_now_usd`, zero when every answer came from the cache).
 
+## Do the PDF rules generalise
+
+`pdf_vs_xml.py` tests a PDF table reader on papers nobody labelled. For a paper stored as both XML
+and PDF, the numeric data cells of the XML tables, with their labels, are the truth for the same
+tables in the PDF. On 16 December only two such papers have both files on the public mirror, and
+one of them has XML tables: `doi:10.1038/s41467-025-64972-0`, not a dev paper. The rules read all
+231 values and named 12 of them (5%) well enough to pass the scorer's label threshold. The misses
+are wrapped row labels, stacked group headers, and row labels that sit in a second column to the
+right of a number. One paper is not a measurement, but it says the 91% on the dev papers should not
+be trusted until this test runs on many more: 13 further papers have both files in the private
+archive, and 363 papers have XML only and need their PDF fetched.
+
 ## Running
 
     python kb/experiments/sources.py --out <dir>      # <dir>/folders and <dir>/prepass
