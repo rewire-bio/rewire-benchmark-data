@@ -1,0 +1,2 @@
+-r ../gold/requirements.txt
+anthropic==2.21.0

@@ -1,0 +1,105 @@
+name: Extraction experiment
+
+# Runs one arm of kb/experiments against the dev gold and uploads the ledger entry.
+# Started by hand only. A model arm spends from ANTHROPIC_API_KEY, up to cap_usd and no further:
+# the run stops before a call that could pass the cap. The entry is added to ledger.jsonl by
+# pull request, not by this workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      arm:
+        description: "Arm module in kb/experiments/arms (for example text_results)"
+        required: true
+        type: string
+      config:
+        description: "Config as space-separated key=value, values in JSON (for example models=[\"claude-opus-5-5\"])"
+        required: false
+        type: string
+        default: ""
+      repeats:
+        description: "Repeats (3 for a model arm, 1 for a no-model arm)"
+        required: true
+        type: string
+        default: "1"
+      cap_usd:
+        description: "Hard stop for paid model calls in this run, in US dollars"
+        required: true
+        type: string
+        default: "0"
+      note:
+        description: "Why this run"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extraction-experiment
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/experiments/requirements.txt
+      - name: Restore paid answers from earlier runs
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/experiments/.cache
+          key: extraction-answers-${{ github.run_id }}
+          restore-keys: extraction-answers-
+      - name: Rebuild the dev sources and pre-pass from pinned hashes
+        run: python kb/experiments/sources.py --out "$RUNNER_TEMP/dev"
+      - name: Run the arm
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ARM: ${{ inputs.arm }}
+          CONFIG: ${{ inputs.config }}
+          REPEATS: ${{ inputs.repeats }}
+          CAP_USD: ${{ inputs.cap_usd }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          [[ "$ARM" =~ ^[a-z_]+$ ]] || { echo "::error::arm must be a module name"; exit 1; }
+          [[ "$REPEATS" =~ ^[1-9]$ ]] || { echo "::error::repeats must be 1 to 9"; exit 1; }
+          [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+          before=$(wc -l < kb/experiments/ledger.jsonl)
+          set -f  # config values are JSON and may hold brackets
+          # shellcheck disable=SC2086
+          python kb/experiments/ledger.py run --arm "$ARM" --folders "$RUNNER_TEMP/dev/folders" \
+            --prepass "$RUNNER_TEMP/dev/prepass" --repeats "$REPEATS" --cap-usd "$CAP_USD" --note "$NOTE" \
+            --config $CONFIG | tee "$RUNNER_TEMP/summary.json"
+          tail -n +"$((before + 1))" kb/experiments/ledger.jsonl > "$RUNNER_TEMP/entry.jsonl"
+          {
+            echo '```json'
+            cat "$RUNNER_TEMP/summary.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep paid answers, also when the run stopped at the cap
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: kb/experiments/.cache
+          key: extraction-answers-${{ github.run_id }}
+      - name: Upload the ledger entry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ledger-entry
+          path: ${{ runner.temp }}/entry.jsonl
+          if-no-files-found: warn
+      - name: Upload the answers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: answers
+          path: kb/experiments/.cache/llm
+          include-hidden-files: true
+          if-no-files-found: ignore
