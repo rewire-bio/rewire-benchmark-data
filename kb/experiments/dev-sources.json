@@ -1,0 +1,312 @@
+{
+ "p2889740d0133": {
+  "paper_key": "10.1126/sciadv.ady9432",
+  "grid_sha256": "742d1905874c65c61cee0f789f2eaa6f49b77d557a8ba513b1b943fc65ad8972",
+  "doi": "10.1126/sciadv.ady9432",
+  "files": [
+   {
+    "sha256": "61464a274501bb9529b2250eb4c112071b8768fa640e87cf13f14d7df9f6fb23",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC13353424/fullTextXML",
+    "path": "fullTextXML.xml"
+   },
+   {
+    "sha256": "d28e1dbf64df93fdefd7dd239ab773088b4f27000807c81dd84b0511c64efe12",
+    "role": "main article",
+    "media_type": "binary/octet-stream",
+    "origin": "https://pmc-oa-opendata.s3.amazonaws.com/PMC13353424.1/sciadv.ady9432_data_files_s1_and_s2.zip",
+    "path": "sciadv.ady9432_data_files_s1_and_s2/",
+    "unpacked_from_zip": true
+   }
+  ]
+ },
+ "p30ddf6801da3": {
+  "paper_key": "10.3390/genes16101223",
+  "grid_sha256": "69b38780593e73f9f37abbd0d0d6dd66318883b39e55a4cb3746639b0245293e",
+  "doi": "10.3390/genes16101223",
+  "files": [
+   {
+    "sha256": "c49e7cef821d7c1a7966db9922b58c2f51d852df13f5cdc3969bf54818e5ed9e",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12562713/fullTextXML",
+    "path": "fullTextXML.xml"
+   }
+  ]
+ },
+ "p367f74d28aae": {
+  "paper_key": "10.48550/arxiv.2609.11877",
+  "grid_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doi": "10.48550/arXiv.2609.11877",
+  "files": [
+   {
+    "sha256": "adcaaa5b7f9bd0e3bc1f91d94d26c8d4924c5c0b3064b6625c01ba92c6eaef28",
+    "role": "main article",
+    "media_type": "application/pdf",
+    "origin": "https://arxiv.org/pdf/2609.11877v1",
+    "path": "2609.11877v1.pdf"
+   }
+  ]
+ },
+ "p3ce36904e8e6": {
+  "paper_key": "10.1186/s13059-020-01954-z",
+  "grid_sha256": "175056e90226f86e4d49f11e3e40a2f4c7c19a7fc21ece1e8736090195263899",
+  "doi": "10.1186/s13059-020-01954-z",
+  "files": [
+   {
+    "sha256": "ee7df2fdc7826f797dc5f31104b01f838bc5d3501665e6c08eb953d77b263d7a",
+    "role": "main article",
+    "media_type": "application/pdf",
+    "origin": "https://link.springer.com/content/pdf/10.1186/s13059-020-01954-z.pdf?error=cookies_not_supported&code=ec7ab213-8512-4856-aa96-f1d5c5713969",
+    "path": "s13059-020-01954-z.pdf"
+   },
+   {
+    "sha256": "483840c2546f42b3517bcbcd583a3af083df45470e35e4955eda260a19152b09",
+    "role": "supplement",
+    "media_type": "application/octet-stream",
+    "origin": "https://static-content.springer.com/esm/art%3A10.1186%2Fs13059-020-01954-z/MediaObjects/13059_2020_1954_MOESM1_ESM.xlsx",
+    "path": "13059_2020_1954_MOESM1_ESM.xlsx"
+   },
+   {
+    "sha256": "b9c41136f45b38533312baa4abfe2923390861c4e49d4d91c6d0275a85222294",
+    "role": "supplement",
+    "media_type": "application/octet-stream",
+    "origin": "https://static-content.springer.com/esm/art%3A10.1186%2Fs13059-020-01954-z/MediaObjects/13059_2020_1954_MOESM10_ESM.xlsx",
+    "path": "13059_2020_1954_MOESM10_ESM.xlsx"
+   },
+   {
+    "sha256": "47c4d461085334b017994d1846ceb06d6e44e7be369ecd2ecfe00620d6a0f7f5",
+    "role": "supplement",
+    "media_type": "application/octet-stream",
+    "origin": "https://static-content.springer.com/esm/art%3A10.1186%2Fs13059-020-01954-z/MediaObjects/13059_2020_1954_MOESM21_ESM.xlsx",
+    "path": "13059_2020_1954_MOESM21_ESM.xlsx"
+   },
+   {
+    "sha256": "21ed28f45eee2149e88dff6b75680c99001c4b6daa9805cc9e473d2300ae117a",
+    "role": "supplement",
+    "media_type": "application/octet-stream",
+    "origin": "https://static-content.springer.com/esm/art%3A10.1186%2Fs13059-020-01954-z/MediaObjects/13059_2020_1954_MOESM22_ESM.xlsx",
+    "path": "13059_2020_1954_MOESM22_ESM.xlsx"
+   },
+   {
+    "sha256": "64b284aefb768c963a5e7079594d3bb7173ef3a5a5e6b0936d0a78126f25440c",
+    "role": "supplement",
+    "media_type": "application/octet-stream",
+    "origin": "https://static-content.springer.com/esm/art%3A10.1186%2Fs13059-020-01954-z/MediaObjects/13059_2020_1954_MOESM9_ESM.xlsx",
+    "path": "13059_2020_1954_MOESM9_ESM.xlsx"
+   }
+  ]
+ },
+ "p41b4af56c3cd": {
+  "paper_key": "10.64898/2026.08.07.743439",
+  "grid_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doi": "10.64898/2026.08.07.743439",
+  "files": [
+   {
+    "sha256": "c665bb407799324bc50ae1792d82574a41ae4a9182befd360973d89a82cbaa5b",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.biorxiv.org/content/biorxiv/early/2026/08/12/2026.08.07.743439.source.xml",
+    "path": "2026.08.07.743439.source.xml"
+   }
+  ]
+ },
+ "p4b63b1169c2c": {
+  "paper_key": "10.1021/acs.jcim.4c00467",
+  "grid_sha256": "2cfa011aa03a446d90a741fbde4f85fa5661a5bbb24a3aac6425e60be1951955",
+  "doi": "10.1021/acs.jcim.4c00467",
+  "files": [
+   {
+    "sha256": "93814dd95c40cb109d592c2917728dc568c0445571e08180b188e726a4bd8f19",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC11200256/fullTextXML",
+    "path": "fullTextXML.xml"
+   }
+  ]
+ },
+ "p4f8d83a2270b": {
+  "paper_key": "10.3389/fmicb.2023.1331233",
+  "grid_sha256": "33dad3e6c059dd7ac80a0fbf8eaba0f19e9f98720dd1a6b20b394f73037443bc",
+  "doi": "10.3389/fmicb.2023.1331233",
+  "files": [
+   {
+    "sha256": "39630912871d657e9ab60cca64ad2414b3843be5c0d7a47015ca1c2528512aa6",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC10810988/fullTextXML",
+    "path": "fullTextXML.xml"
+   }
+  ]
+ },
+ "p5ef174d25561": {
+  "paper_key": "10.64898/2026.04.10.717844",
+  "grid_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doi": "10.64898/2026.04.10.717844",
+  "files": [
+   {
+    "sha256": "d4c6e943d78f146cf145a3118dab0f7325bb5f27ddfeb463e79103cb23ebc880",
+    "role": "main article",
+    "media_type": "application/pdf",
+    "origin": "https://www.biorxiv.org/content/biorxiv/early/2026/07/11/2026.04.10.717844.full.pdf",
+    "path": "2026.04.10.717844.full.pdf"
+   }
+  ]
+ },
+ "p63932d15bb3e": {
+  "paper_key": "10.64898/2026.03.02.709004",
+  "grid_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doi": "10.64898/2026.03.02.709004",
+  "files": [
+   {
+    "sha256": "62232f7d2187649f990f4a49887afeb41a08481847571093516eb0a74a6fde4c",
+    "role": "main article",
+    "media_type": "text/html",
+    "origin": "https://www.biorxiv.org/content/10.64898/2026.03.02.709004v1",
+    "path": "2026.03.02.709004v1.html"
+   }
+  ]
+ },
+ "p6a11fb281f6c": {
+  "paper_key": "10.1093/bioadv/vbaf071",
+  "grid_sha256": "b59e1d2096ffe4e15e580bdaa889a4e05bf9d2d47a6de7edcf2635b619c2ced4",
+  "doi": "10.1093/bioadv/vbaf071",
+  "files": [
+   {
+    "sha256": "ed6492f89d77454416d4fb135bb56bdcd5fb202e8a0ba94b92fa450441b4091f",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12005901/fullTextXML",
+    "path": "fullTextXML.xml"
+   }
+  ]
+ },
+ "p6b084e18fc37": {
+  "paper_key": "10.1038/s41598-020-69772-8",
+  "grid_sha256": "d33b9b59c7fa2ddcd366b1592416026b3827dc34cd9d40ce3773c667f8a32343",
+  "doi": "10.1038/s41598-020-69772-8",
+  "files": [
+   {
+    "sha256": "43b1e43d61c71ddb09f865cee09ab886726485943170f2661beaca0d30f97a59",
+    "role": "main article",
+    "media_type": "application/pdf",
+    "origin": "https://www.nature.com/articles/s41598-020-69772-8.pdf?error=cookies_not_supported&code=b2efac72-e1ad-49a7-a767-1f86e59eee0b",
+    "path": "s41598-020-69772-8.pdf"
+   },
+   {
+    "sha256": "b9b5c68c7f78ff16863f64bb414394fd7b7dcd600795532aab30e39cd8d39c81",
+    "role": "supplement",
+    "media_type": "application/octet-stream",
+    "origin": "https://static-content.springer.com/esm/art%3A10.1038%2Fs41598-020-69772-8/MediaObjects/41598_2020_69772_MOESM3_ESM.xlsx",
+    "path": "41598_2020_69772_MOESM3_ESM.xlsx"
+   }
+  ]
+ },
+ "p7e19366b0604": {
+  "paper_key": "10.1038/s41436-021-01265-z",
+  "grid_sha256": "de734ced9e1afbeeff5746728ccb04a78e694353c3fbd2fcbdff88b6257039ed",
+  "doi": "10.1038/s41436-021-01265-z",
+  "files": [
+   {
+    "sha256": "ea6391e04f5f01353bb611fd45437f21c531848cf3e93b288bdc52494efc90ae",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC8553612/fullTextXML",
+    "path": "fullTextXML.xml"
+   },
+   {
+    "sha256": "02df1b0dbf916d598dd8278ba45091022bf78c5722ac13a07d5b1b70d64dc179",
+    "role": "supplement",
+    "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "origin": "https://static-content.springer.com/esm/art%3A10.1038%2Fs41436-021-01265-z/MediaObjects/41436_2021_1265_MOESM3_ESM.xlsx",
+    "path": "41436_2021_1265_MOESM3_ESM.xlsx"
+   }
+  ]
+ },
+ "p7efecd939e20": {
+  "paper_key": "10.3390/v17091199",
+  "grid_sha256": "76634f30406dcfd6bc9fae9f04456b6d5f16a3773ed38f6211a906a804523654",
+  "doi": "10.3390/v17091199",
+  "files": [
+   {
+    "sha256": "15250af2f75f70e2b6a3725d00bc7e276ed9d2d4a54f0ae9d6eaabf6be13e4a1",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12474240/fullTextXML",
+    "path": "fullTextXML.xml"
+   }
+  ]
+ },
+ "p883a321495a0": {
+  "paper_key": "10.5281/zenodo.22998005",
+  "grid_sha256": "5f12a9854a9c6126d76035befbfa28c350bf67f719f4b0db8db8b61de51b4a53",
+  "doi": "10.5281/zenodo.22998005",
+  "files": [
+   {
+    "sha256": "629921b1198f4a5290d191857d13f98e54a1d132d722caf0ac83805f7e24a40d",
+    "role": "repository archive",
+    "media_type": "application/octet-stream, application/octet-stream",
+    "origin": "https://zenodo.org/api/records/22998005/files/P003-T001-publication-data-v1.0.0-zenodo-final.zip/content",
+    "path": "content/",
+    "unpacked_from_zip": true
+   }
+  ]
+ },
+ "pc94d45a30770": {
+  "paper_key": "10.1186/s12864-021-08094-z",
+  "grid_sha256": "2df00c47974ab9e56f28b64a4c3e290ecda67bf22b318698535aa0f2dd68e557",
+  "doi": "10.1186/s12864-021-08094-z",
+  "files": [
+   {
+    "sha256": "a5fd574d3b186fa29f835aff44491e1d1d0447ea2352f627c21f95ca666e9225",
+    "role": "main article",
+    "media_type": "application/xml",
+    "origin": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC8642973/fullTextXML",
+    "path": "fullTextXML.xml"
+   }
+  ]
+ },
+ "pcb7045c0c7af": {
+  "paper_key": "10.64898/2026.08.09.743676",
+  "grid_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doi": "10.64898/2026.08.09.743676",
+  "files": [
+   {
+    "sha256": "4deed29fe76e1bc9f1e5aaa7e989c74c8bb2780572839aff7c75c1695852dcb8",
+    "role": "main article",
+    "media_type": "application/pdf",
+    "origin": "https://www.biorxiv.org/content/10.64898/2026.08.09.743676v1.full.pdf",
+    "path": "2026.08.09.743676v1.full.pdf"
+   }
+  ]
+ },
+ "pdc65886d3093": {
+  "paper_key": "10.64898/2026.07.16.739080",
+  "grid_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doi": "10.64898/2026.07.16.739080",
+  "files": [
+   {
+    "sha256": "972ec188b8a75fdd5c933ff1ce8158a86916040923b1a74549282ff33b185ccf",
+    "role": "main article",
+    "media_type": "text/html",
+    "origin": "https://www.biorxiv.org/content/10.64898/2026.07.16.739080v1.full",
+    "path": "2026.07.16.739080v1.full.html"
+   }
+  ]
+ },
+ "pfe2b5151a77e": {
+  "paper_key": "10.48550/arxiv.2605.25388",
+  "grid_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "doi": "10.48550/arXiv.2605.25388",
+  "files": [
+   {
+    "sha256": "22ad7d742eeba37dd7f7f407a483776ba15fc38dedfb8c27ec05f5db231f9e42",
+    "role": "main article",
+    "media_type": "application/pdf",
+    "origin": "https://arxiv.org/pdf/2605.25388v1",
+    "path": "2605.25388v1.pdf"
+   }
+  ]
+ }
+}
