@@ -32,6 +32,7 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 |---|---|
 | `llm.py` | The only way an arm calls a model: pinned model ids with their prices, JSON schema output, one cached answer per call and repeat, and a spend cap that refuses a call before it could pass the cap. No fallback model: a refusal is a failed call. |
 | `arms/text_results.py`, `prompts/text_results.md` | Results stated in running text. One call per article; an entry is kept only if its sentence is in the article and its value is in the sentence. |
+| `arms/column_roles.py`, `prompts/column_roles.md` | Which cells of the parser tables are results. One call per table labels its columns; cells of `result` columns are emitted from the grid. On the dev gold a per-column label is right for 98.9% of table cells (a per-row label for 94.9%, a per-table label for 93.3%), so 1,174 column decisions stand in for 20,428 cell decisions. |
 | `sources.py`, `dev-sources.json` | Rebuilds each dev paper's source folder and pre-pass from pinned sha256 hashes, and stops if the grid hash differs from the one the gold was made with. |
 | `.github/workflows/extraction-experiment.yml` | Runs one arm by hand with the repository's `ANTHROPIC_API_KEY`, up to `cap_usd`, and uploads the ledger entry and the answers. The entry joins `ledger.jsonl` by pull request. |
 

@@ -147,3 +147,33 @@ def test_ledger_runs_a_model_arm_and_records_cost(tmp_path):
     again = ledger.run(*args, cap_usd=0.0, client=client)
     assert len(client.requests) == 3 and again["paid_now_usd"] == 0.0 and again["cost_usd"] == pytest.approx(0.042)
     assert again["repeats"] == e["repeats"]
+
+
+def grid_cell(role, value, row, col, kind="markup_table"):
+    loc = ({"kind": "markup_table", "file": "a.xml", "table_id": "t1", "row": row, "col": col} if kind == "markup_table"
+           else {"kind": "spreadsheet", "file": "s.xlsx", "sheet": "S", "cell": f"{col}{row}"})
+    return {"role": role, "value": value, "marker": None, "locator": loc,
+            "row_labels": ["DNABERT"] if role == "data" else [], "column_headers": []}
+
+
+def test_column_roles_emits_only_result_columns(tmp_path):
+    from arms import column_roles
+    cells = [grid_cell("header", "Model", 0, 0), grid_cell("header", "Layers", 0, 1), grid_cell("header", "AUROC", 0, 2),
+             grid_cell("stub", "DNABERT", 1, 0), grid_cell("data", "12", 1, 1), grid_cell("data", "0.91", 1, 2)]
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    (tmp_path / "prepass.json").write_text(json.dumps({"floor": []}))
+    text, data_cols = column_roles.render(cells, column_roles.DEFAULTS)
+    assert data_cols == ["1", "2"] and text.splitlines()[0] == "column ids:\t0\t1\t2"
+    assert text.splitlines()[1:] == ["Model\tLayers\tAUROC", "DNABERT\t12\t0.91"]
+    answer = {"columns": [{"column": "1", "role": "setting", "metric": "", "unit": ""},
+                          {"column": "2", "role": "result", "metric": "AUROC", "unit": ""},
+                          {"column": "9", "role": "result", "metric": "x", "unit": ""}]}
+    s = llm.Session(tmp_path / "cache", 5.0, FakeClient(answer))
+    preds = column_roles.extract(tmp_path, tmp_path, {}, session=s, repeat=0)
+    assert [(p["address"], p["value"], p["metric"]) for p in preds] == [("r1c2", "0.91", "AUROC")]
+
+
+def test_column_roles_orders_sheet_columns(tmp_path):
+    from arms import column_roles
+    cells = [grid_cell("data", "1", 2, c, kind="spreadsheet") for c in ("AA", "B", "Z")]
+    assert column_roles.render(cells, column_roles.DEFAULTS)[1] == ["B", "Z", "AA"]
