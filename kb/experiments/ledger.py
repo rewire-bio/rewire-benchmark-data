@@ -33,6 +33,7 @@ GOLD = HERE.parent / "gold"
 for p in (str(HERE), str(GOLD)):
     if p not in sys.path:
         sys.path.insert(0, p)
+import llm  # noqa: E402
 import score as gold_score  # noqa: E402
 
 LEDGER = HERE / "ledger.jsonl"
@@ -162,7 +163,12 @@ def append_entry(entry: dict, path: Path = LEDGER) -> None:
         fh.write(json.dumps(entry, sort_keys=True, ensure_ascii=False) + "\n")
 
 
-def cached_extract(arm, folder: Path, prepass_dir: Path, config: dict, cache: Path, key: str) -> tuple[list[dict] | None, bool]:
+def cached_extract(arm, folder: Path, prepass_dir: Path, config: dict, cache: Path, key: str,
+                   session=None, repeat: int = 0) -> tuple[list[dict] | None, bool]:
+    """A model arm (one with MODELS) is not cached here: its answers are cached per call in llm.py,
+    so its checks on those answers can change without paying again."""
+    if session is not None:
+        return arm.extract(folder, prepass_dir, config, session=session, repeat=repeat), False
     path = cache / f"{key}.json"
     if path.exists():
         return json.loads(path.read_text()), True
@@ -175,9 +181,11 @@ def cached_extract(arm, folder: Path, prepass_dir: Path, config: dict, cache: Pa
 
 
 def run(arm_name: str, config: dict, folders: Path, prepass: Path, gold_dir: Path, cache: Path,
-        repeats: int, note: str, cost_usd: float = 0.0, today: str | None = None) -> dict:
+        repeats: int, note: str, cap_usd: float = 0.0, today: str | None = None, client=None) -> dict:
     arm = importlib.import_module(f"arms.{arm_name}")
-    prompts = [HERE / p for p in config.get("prompt_files", [])]
+    models = list(config.get("models") or arm.MODELS)
+    session = llm.Session(cache, cap_usd, client) if arm.MODELS else None
+    prompts = [HERE / p for p in [getattr(arm, "PROMPT", None), *config.get("prompt_files", [])] if p]
     fp = fingerprint(Path(arm.__file__), config, prompts)
     tau = json.loads((GOLD / "scorer-threshold.json").read_text())["tau"]
     papers = sorted(p.name for p in gold_dir.iterdir() if (p / "gold.jsonl").is_file())
@@ -190,7 +198,7 @@ def run(arm_name: str, config: dict, folders: Path, prepass: Path, gold_dir: Pat
                 continue  # a paper with no gold cells has nothing to score
             sources[paper] = sources.get(paper) or folder_hash(folders / paper)
             key = sha256_bytes(f"{fp['arm_sha256']}|{sources[paper]}|{rep}".encode())
-            preds, hit = cached_extract(arm, folders / paper, prepass / paper, config, cache, key)
+            preds, hit = cached_extract(arm, folders / paper, prepass / paper, config, cache, key, session, rep)
             if preds is None:
                 continue  # the arm has nothing for this paper (stored runs cover a subset)
             cache_hits += hit
@@ -198,10 +206,13 @@ def run(arm_name: str, config: dict, folders: Path, prepass: Path, gold_dir: Pat
         runs.append(per_paper)
     entry = {
         "arm": config.get("label") or arm.NAME, "module": arm_name, "config": config,
-        "models": list(config.get("models") or arm.MODELS), **fp,
+        "models": models, **fp,
         "gold_manifest_sha256": sha256_bytes((gold_dir / "manifest.json").read_bytes()),
         "scorer_version": gold_score.SPEC_VERSION, "tau": tau,
-        "date": today or datetime.date.today().isoformat(), "note": note, "cost_usd": cost_usd,
+        "date": today or datetime.date.today().isoformat(), "note": note,
+        "cost_usd": round(session.answers_cost, 4) if session else 0.0,
+        "paid_now_usd": round(session.spent, 4) if session else 0.0,
+        "model_calls": dict(session.calls) if session else {},
         "papers": len(runs[0]), "sources_sha256": {p: sources[p] for p in runs[0]}, "cache_hits": cache_hits,
         "repeats": runs, "summary": summarise(runs),
     }
@@ -247,6 +258,7 @@ def main(argv=None) -> int:
     r.add_argument("--repeats", type=int, default=1)
     r.add_argument("--config", nargs="*", default=[])
     r.add_argument("--note", default="")
+    r.add_argument("--cap-usd", type=float, default=0.0, help="hard stop for paid model calls in this run")
     r.add_argument("--dry-run", action="store_true", help="score and print, do not append")
     c = sub.add_parser("compare")
     c.add_argument("a")
@@ -256,7 +268,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "run":
         entry = run(args.arm, parse_config(args.config), args.folders, args.prepass, args.gold, args.cache,
-                    args.repeats, args.note)
+                    args.repeats, args.note, cap_usd=args.cap_usd)
         if not args.dry_run:
             append_entry(entry)
         print(json.dumps({"id": entry["id"], **entry["summary"]}, indent=1))

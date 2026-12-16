@@ -162,3 +162,25 @@ def test_stored_arm_skips_papers_without_predictions(tmp_path):
     e = ledger.run("stored", cfg, tmp_path / "folders", tmp_path / "prepass", gold, tmp_path / "cache", 1, "")
     assert list(e["repeats"][0]) == ["p2"] and e["papers"] == 1 and list(e["sources_sha256"]) == ["p2"]
     assert e["id"].startswith("old-run-") and e["models"] == ["model-x-1"]
+
+
+def test_sources_builds_folder_and_unpacks_zip(tmp_path):
+    import io
+    import zipfile
+
+    import sources
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("data/s1.csv", "a,b\n1,2\n")
+        zf.writestr("../escape.txt", "no")
+    objects = {"aa": b"<article/>", "bb": buf.getvalue()}
+    paper = {"doi": "10.1/x", "files": [{"sha256": "aa", "path": "a.xml", "role": "main article"},
+                                         {"sha256": "bb", "path": "supp/", "unpacked_from_zip": True}]}
+    sources.build_folder(tmp_path / "p1", paper, objects.get)
+    assert (tmp_path / "p1" / "a.xml").read_bytes() == b"<article/>"
+    assert (tmp_path / "p1" / "supp" / "data" / "s1.csv").exists()
+    assert not (tmp_path / "escape.txt").exists() and not (tmp_path / "p1" / "escape.txt").exists()
+    manifest = json.loads((tmp_path / "p1" / "manifest.json").read_text())
+    assert manifest["doi"] == "10.1/x" and manifest["files"][1]["members"] == ["supp/data/s1.csv"]
+    with pytest.raises(SystemExit):
+        sources.build_folder(tmp_path / "p2", {"doi": "d", "files": [{"sha256": "zz", "path": "z"}]}, objects.get)

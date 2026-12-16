@@ -1,0 +1,105 @@
+"""One way to call a model from an arm: pinned id, JSON schema output, answer cache, spend cap.
+
+Every call is keyed by the sha256 of everything that shapes the answer (model id, effort, system
+text, content blocks, schema) plus the repeat number. A key that is in the cache is answered from
+it and costs nothing, so a rerun of an unchanged arm reproduces its entry exactly. A key that is not
+in the cache is a paid call, and is refused once the run's recorded spend plus the worst case for
+this call would pass the cap.
+
+No fallback model is configured. A refusal or a cut-off answer is recorded as a failed call, because
+an answer from another model would make the entry unreproducible.
+
+The Anthropic client is created only when a paid call is made, from the environment
+(ANTHROPIC_API_KEY in the workflow). Tests pass their own client.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+# US dollars per million tokens (input, output), Anthropic API list prices read 16 Dec 2026.
+PRICES = {
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-fable-5-2": (8.00, 40.00),
+}
+# Haiku 5.5 costs five times as much per token on prompts over 100,000 tokens.
+HAIKU_LONG_PROMPT = (100_000, 5.0)
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+def call_key(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int) -> str:
+    body = json.dumps({"model": model, "effort": effort, "system": system, "content": content,
+                       "schema": schema, "repeat": repeat}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(body.encode()).hexdigest()
+
+
+def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
+    price_in, price_out = PRICES[model]
+    if model == "claude-haiku-5-5" and input_tokens > HAIKU_LONG_PROMPT[0]:
+        price_in, price_out = price_in * HAIKU_LONG_PROMPT[1], price_out * HAIKU_LONG_PROMPT[1]
+    return (input_tokens * price_in + output_tokens * price_out) / 1_000_000
+
+
+def rough_tokens(content: list[dict], system: str) -> int:
+    """Upper estimate of input tokens before the call: 1 token per 2.5 characters, 2,500 per image."""
+    chars = len(system) + sum(len(b.get("text", "")) for b in content)
+    images = sum(1 for b in content if b.get("type") == "image")
+    return int(chars / 2.5) + 2500 * images
+
+
+class Session:
+    """Cache and spend for one run. `spent` counts paid calls made through this session only."""
+
+    def __init__(self, cache: Path, cap_usd: float, client=None):
+        self.cache, self.cap_usd, self.client = cache, cap_usd, client
+        self.spent = 0.0  # paid in this run
+        self.answers_cost = 0.0  # what every answer used cost when it was first paid for
+        self.calls = {"cached": 0, "paid": 0, "failed": 0}
+
+    def _client(self):
+        if self.client is None:
+            import anthropic
+            self.client = anthropic.Anthropic()
+        return self.client
+
+    def ask(self, model: str, system: str, content: list[dict], schema: dict, repeat: int,
+            effort: str = "high", max_tokens: int = 64000) -> dict:
+        """Returns {"data": parsed JSON or None, "stop_reason", "usage", "cost_usd", "cached"}."""
+        if model not in PRICES:
+            raise ValueError(f"model {model} has no pinned price; add it to PRICES")
+        key = call_key(model, effort, system, content, schema, repeat)
+        path = self.cache / "llm" / f"{key}.json"
+        if path.exists():
+            self.calls["cached"] += 1
+            record = json.loads(path.read_text())
+            self.answers_cost += record["cost_usd"]
+            return {**record, "cached": True}
+        worst = cost_usd(model, rough_tokens(content, system), max_tokens)
+        if self.spent + worst > self.cap_usd:
+            raise BudgetExceeded(f"spent ${self.spent:.2f}; this call could cost ${worst:.2f}; cap ${self.cap_usd:.2f}")
+        with self._client().messages.stream(
+            model=model, max_tokens=max_tokens, system=system,
+            messages=[{"role": "user", "content": content}],
+            output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+        ) as stream:
+            message = stream.get_final_message()
+        usage = {"input_tokens": message.usage.input_tokens, "output_tokens": message.usage.output_tokens}
+        cost = cost_usd(model, usage["input_tokens"], usage["output_tokens"])
+        self.spent += cost
+        self.answers_cost += cost
+        data = None
+        if message.stop_reason == "end_turn":
+            text = next((b.text for b in message.content if b.type == "text"), None)
+            data = json.loads(text) if text else None
+        record = {"data": data, "stop_reason": message.stop_reason, "model": message.model, "usage": usage,
+                  "cost_usd": cost}
+        self.calls["paid" if data is not None else "failed"] += 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, ensure_ascii=False))
+        return {**record, "cached": False}

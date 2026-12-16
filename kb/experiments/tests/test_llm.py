@@ -1,0 +1,149 @@
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+import ledger  # noqa: E402
+import llm  # noqa: E402
+from arms import text_results  # noqa: E402
+
+
+class FakeClient:
+    """Stands in for anthropic.Anthropic(): returns `answer` as JSON text and counts calls."""
+
+    def __init__(self, answer, stop_reason="end_turn", input_tokens=1000, output_tokens=500):
+        self.answer, self.stop_reason = answer, stop_reason
+        self.input_tokens, self.output_tokens = input_tokens, output_tokens
+        self.requests = []
+        self.messages = self
+
+    def stream(self, **kwargs):
+        self.requests.append(kwargs)
+        message = SimpleNamespace(
+            stop_reason=self.stop_reason, model=kwargs["model"],
+            content=[SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=json.dumps(self.answer))],
+            usage=SimpleNamespace(input_tokens=self.input_tokens, output_tokens=self.output_tokens))
+        outer = self
+
+        class Ctx:
+            def __enter__(self):
+                return SimpleNamespace(get_final_message=lambda: message)
+
+            def __exit__(self, *a):
+                return False
+        return Ctx()
+
+
+SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
+CONTENT = [{"type": "text", "text": "hello"}]
+
+
+def test_cost_uses_pinned_prices():
+    assert llm.cost_usd("claude-opus-5-5", 1_000_000, 1_000_000) == 24.0
+    assert llm.cost_usd("claude-haiku-5-5", 50_000, 0) == pytest.approx(0.005)
+    assert llm.cost_usd("claude-haiku-5-5", 200_000, 0) == pytest.approx(0.1)
+
+
+def test_ask_pays_once_then_reads_the_cache(tmp_path):
+    client = FakeClient({"ok": 1})
+    s = llm.Session(tmp_path, 5.0, client)
+    first = s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    again = s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    assert first["data"] == {"ok": 1} and not first["cached"] and again["cached"] and again["data"] == {"ok": 1}
+    assert len(client.requests) == 1 and s.calls == {"cached": 1, "paid": 1, "failed": 0}
+    assert s.spent == pytest.approx(0.014) and s.answers_cost == pytest.approx(0.028)
+    req = client.requests[0]
+    assert req["model"] == "claude-opus-5-5" and req["output_config"]["effort"] == "high"
+    assert req["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}
+    assert "temperature" not in req and "thinking" not in req and "fallbacks" not in req
+
+
+def test_repeat_model_and_prompt_each_change_the_key(tmp_path):
+    client = FakeClient({})
+    s = llm.Session(tmp_path, 9.0, client)
+    s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 1)
+    s.ask("claude-sonnet-5-5", "sys", CONTENT, SCHEMA, 0)
+    s.ask("claude-opus-5-5", "sys changed", CONTENT, SCHEMA, 0)
+    assert len(client.requests) == 4
+
+
+def test_cap_refuses_before_calling(tmp_path):
+    client = FakeClient({})
+    s = llm.Session(tmp_path, 0.5, client)
+    with pytest.raises(llm.BudgetExceeded):
+        s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)  # worst case 64k output tokens is $1.28
+    assert client.requests == []
+
+
+def test_unknown_model_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        llm.Session(tmp_path, 1.0, FakeClient({})).ask("claude-latest", "s", CONTENT, SCHEMA, 0)
+
+
+def test_refusal_is_a_failed_call_with_no_data(tmp_path):
+    s = llm.Session(tmp_path, 5.0, FakeClient({"x": 1}, stop_reason="refusal"))
+    out = s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    assert out["data"] is None and out["stop_reason"] == "refusal" and s.calls["failed"] == 1
+
+
+ARTICLE = """<article><body><p>We trained on 5,000 genomes.</p>
+<p>DNABERT-2 reached an AUROC of 0.91 on the promoter task.</p>
+<table-wrap><table><tr><td>0.33</td></tr></table></table-wrap></body></article>"""
+
+
+def make_folder(root: Path) -> Path:
+    folder = root / "p1"
+    folder.mkdir(parents=True)
+    (folder / "a.xml").write_text(ARTICLE)
+    (folder / "manifest.json").write_text(json.dumps({"files": [{"path": "a.xml", "role": "main article"}]}))
+    return folder
+
+
+def result(value, sentence):
+    return {"value": value, "sentence": sentence, "system": "DNABERT-2", "metric": "AUROC", "dataset": "promoter task", "unit": ""}
+
+
+def test_article_text_leaves_tables_out(tmp_path):
+    text = text_results.article_text(make_folder(tmp_path) / "a.xml")
+    assert "0.91" in text and "0.33" not in text
+
+
+def test_text_results_keeps_only_grounded_entries(tmp_path):
+    folder = make_folder(tmp_path)
+    answer = {"results": [
+        result("0.91", "DNABERT-2 reached an AUROC of 0.91 on  the promoter task."),
+        result("0.95", "DNABERT-2 reached an AUROC of 0.95 on the promoter task."),
+        result("0.91", "DNABERT-2 was best."),
+    ]}
+    s = llm.Session(tmp_path / "cache", 5.0, FakeClient(answer))
+    preds = text_results.extract(folder, folder, {}, session=s, repeat=0)
+    assert [(p["value"], p["kind"], p["file"]) for p in preds] == [("0.91", "text", "a.xml")]
+    assert preds[0]["context"].startswith("DNABERT-2 reached") and preds[0]["system"] == "DNABERT-2"
+
+
+def test_ledger_runs_a_model_arm_and_records_cost(tmp_path):
+    folder = make_folder(tmp_path / "folders")
+    gold = tmp_path / "gold" / "p1"
+    gold.mkdir(parents=True)
+    cell = {"cell_id": "c1", "item": "a.xml#text", "kind": "text", "address": "x", "locator": {"kind": "text", "file": "a.xml"},
+            "printed_value": "0.91", "marker": None, "category": "result", "semantic": {"unit": "unreported"},
+            "group_id": None, "unresolved": False, "status": "majority", "row_labels": [], "column_headers": [],
+            "context": "DNABERT-2 reached an AUROC of 0.91 on the promoter task.", "stored": None, "caption": None}
+    (gold / "gold.jsonl").write_text(json.dumps(cell) + "\n")
+    (gold / "items.json").write_text(json.dumps({"a.xml#text": {"kind": "text", "status": "transcribed"}}))
+    (tmp_path / "gold" / "manifest.json").write_text("{}")
+    answer = {"results": [result("0.91", "DNABERT-2 reached an AUROC of 0.91 on the promoter task.")]}
+    client = FakeClient(answer)
+    args = ("text_results", {}, tmp_path / "folders", tmp_path / "prepass", tmp_path / "gold", tmp_path / "cache", 3, "t")
+    e = ledger.run(*args, cap_usd=5.0, client=client)
+    assert len(client.requests) == 3 and e["models"] == ["claude-opus-5-5"]
+    assert e["summary"]["f1_primary_macro"] == 1.0 and e["cost_usd"] == pytest.approx(0.042)
+    assert list(e["prompts_sha256"]) == ["text_results.md"] and e["model_calls"] == {"cached": 0, "paid": 3, "failed": 0}
+    again = ledger.run(*args, cap_usd=0.0, client=client)
+    assert len(client.requests) == 3 and again["paid_now_usd"] == 0.0 and again["cost_usd"] == pytest.approx(0.042)
+    assert again["repeats"] == e["repeats"]

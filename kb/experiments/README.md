@@ -26,11 +26,21 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 - The held-back gold is scored once, on the method chosen here, with `kb/gold/score.py --heldback`.
   It is never an input to this ledger.
 
+## Model arms
+
+| File | What it is |
+|---|---|
+| `llm.py` | The only way an arm calls a model: pinned model ids with their prices, JSON schema output, one cached answer per call and repeat, and a spend cap that refuses a call before it could pass the cap. No fallback model: a refusal is a failed call. |
+| `arms/text_results.py`, `prompts/text_results.md` | Results stated in running text. One call per article; an entry is kept only if its sentence is in the article and its value is in the sentence. |
+| `sources.py`, `dev-sources.json` | Rebuilds each dev paper's source folder and pre-pass from pinned sha256 hashes, and stops if the grid hash differs from the one the gold was made with. |
+| `.github/workflows/extraction-experiment.yml` | Runs one arm by hand with the repository's `ANTHROPIC_API_KEY`, up to `cap_usd`, and uploads the ledger entry and the answers. The entry joins `ledger.jsonl` by pull request. |
+
+A paid run is quoted to Tim before it starts. The entry records what its answers cost (`cost_usd`)
+and what the run itself paid (`paid_now_usd`, zero when every answer came from the cache).
+
 ## Running
 
-Source folders come from `kb/model_extract/build_source_folders.py --fetch-release` (branch
-`model-extract`), one folder per paper id; the pre-pass from `kb/gold/grid.py`.
-
+    python kb/experiments/sources.py --out <dir>      # <dir>/folders and <dir>/prepass
     python kb/experiments/ledger.py run --arm no_model --folders <dir> --prepass <dir> --note "why"
     python kb/experiments/ledger.py compare <entry id> <entry id>
     python kb/experiments/ledger.py show
