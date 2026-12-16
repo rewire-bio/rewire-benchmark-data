@@ -44,10 +44,12 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def fingerprint(arm_file: Path, config: dict, prompt_files: list[Path]) -> dict:
-    """Hashes that identify an arm: its code, its config, and each prompt it reads."""
+def fingerprint(arm_file: Path, config: dict, prompt_files: list[Path], part_files: tuple[Path, ...] = ()) -> dict:
+    """Hashes that identify an arm: its code (with the code of the arms it is built from), its
+    config, and each prompt it reads."""
+    code = arm_file.read_bytes() + b"".join(p.read_bytes() for p in part_files)
     parts = {
-        "code_sha256": sha256_bytes(arm_file.read_bytes()),
+        "code_sha256": sha256_bytes(code),
         "config_sha256": sha256_bytes(json.dumps(config, sort_keys=True).encode()),
         "prompts_sha256": {p.name: sha256_bytes(p.read_bytes()) for p in sorted(prompt_files)},
     }
@@ -186,7 +188,7 @@ def run(arm_name: str, config: dict, folders: Path, prepass: Path, gold_dir: Pat
     models = list(config.get("models") or arm.MODELS)
     session = llm.Session(cache, cap_usd, client) if arm.MODELS else None
     prompts = [HERE / p for p in [getattr(arm, "PROMPT", None), *config.get("prompt_files", [])] if p]
-    fp = fingerprint(Path(arm.__file__), config, prompts)
+    fp = fingerprint(Path(arm.__file__), config, prompts, tuple(Path(m.__file__) for m in getattr(arm, "PARTS", ())))
     tau = json.loads((GOLD / "scorer-threshold.json").read_text())["tau"]
     papers = sorted(p.name for p in gold_dir.iterdir() if (p / "gold.jsonl").is_file())
     sources, runs, cache_hits = {}, [], 0

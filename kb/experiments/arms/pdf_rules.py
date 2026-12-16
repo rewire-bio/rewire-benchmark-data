@@ -14,7 +14,8 @@ from pathlib import Path
 
 NAME = "pdf-rules"
 MODELS: list[str] = []
-DEFAULTS = {"x_tolerance": 1.0, "pages": "all", "header_lines": 4, "column_slack": 12, "line_slack": 3, "block_gap": 8}
+DEFAULTS = {"x_tolerance": 1.0, "pages": "all", "header_lines": 5, "column_slack": 12, "line_slack": 3, "block_gap": 8,
+            "spanning_headers": True, "table_headers": True}
 
 NUMERIC = re.compile(r"^[\(\[]?[-−+±]?\d[\d,]*(\.\d+)?%?([±/(\[][-−+\d.,%]+[)\]]?)*[)\]]?[*†‡§¶#a-z]?$")
 CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?Table\s*S?\d+", re.I)
@@ -41,6 +42,63 @@ def is_block_label(line: dict, cfg: dict) -> bool:
     return not line["numeric"] and all(b["x0"] - a["x1"] <= cfg["block_gap"] for a, b in zip(ws, ws[1:]))
 
 
+def phrases(line: dict, cfg: dict) -> list[dict]:
+    """Runs of words with no column gap between them, each with its horizontal centre."""
+    out: list[dict] = []
+    for w in line["words"]:
+        if out and w["x0"] - out[-1]["x1"] <= cfg["block_gap"]:
+            out[-1]["words"].append(w["text"])
+            out[-1]["x1"] = w["x1"]
+        else:
+            out.append({"words": [w["text"]], "x0": w["x0"], "x1": w["x1"]})
+    for ph in out:
+        ph["cx"] = (ph["x0"] + ph["x1"]) / 2
+    return out
+
+
+def spanning_header(line: dict, word: dict, cfg: dict) -> list[str]:
+    """A group header centred over several columns: the nearest phrase of a header line that has at
+    least two, when the cell lies within half the spacing of the phrases from its centre."""
+    ph = [p for p in phrases(line, cfg) if not NUMERIC.match(" ".join(p["words"]))]
+    if len(ph) < 2:
+        return []
+    spacing = min(b["cx"] - a["cx"] for a, b in zip(ph, ph[1:]))
+    cx = (word["x0"] + word["x1"]) / 2
+    best = min(ph, key=lambda p: abs(p["cx"] - cx))
+    return best["words"] if abs(best["cx"] - cx) <= spacing / 2 + cfg["column_slack"] else []
+
+
+def is_data(line: dict) -> bool:
+    return len(line["numeric"]) * 2 >= len(line["words"])
+
+
+def table_context(lines: list[dict], i: int, cfg: dict) -> tuple[list[str], list[dict]]:
+    """The block label and the header lines for data row i.
+
+    Walking up from the row: data rows are passed over; the nearest block label line on the way is
+    the row's block label; the first line that is neither is the bottom of the table header, which
+    is that line and the non-data lines directly above it, up to `header_lines` or a caption.
+    With `table_headers` off, the header is simply the nearest `header_lines` non-data lines.
+    """
+    if not cfg["table_headers"]:
+        headers, k = [], i - 1
+        while k >= 0 and len(headers) < cfg["header_lines"] and not CAPTION.match(lines[k]["text"]):
+            if not is_data(lines[k]):
+                headers.append(lines[k])
+            k -= 1
+        return [], headers
+    block, k = [], i - 1
+    while k >= 0 and (is_data(lines[k]) or is_block_label(lines[k], cfg)) and not CAPTION.match(lines[k]["text"]):
+        if not block and not is_data(lines[k]):
+            block = [w["text"] for w in lines[k]["words"]]
+        k -= 1
+    headers = []
+    while k >= 0 and len(headers) < cfg["header_lines"] and not is_data(lines[k]) and not CAPTION.match(lines[k]["text"]):
+        headers.append(lines[k])
+        k -= 1
+    return block, headers
+
+
 def page_cells(words: list[dict], cfg: dict) -> list[dict]:
     """Cells of one page as {value, row, columns}."""
     lines = lines_of(words, cfg["line_slack"])
@@ -52,18 +110,17 @@ def page_cells(words: list[dict], cfg: dict) -> list[dict]:
             continue
         first = min(line["words"].index(w) for w in line["numeric"])
         row = " ".join(w["text"] for w in line["words"][:first])
-        headers, k = [], i - 1
-        while k >= 0 and len(headers) < cfg["header_lines"] and not CAPTION.match(lines[k]["text"]):
-            if len(lines[k]["numeric"]) * 2 < len(lines[k]["words"]):
-                headers.append(lines[k])
-            k -= 1
+        block, headers = table_context(lines, i, cfg)
         for w in line["numeric"]:
-            cols = []
+            cols = list(block)
             for h in headers:
-                cols += [x["text"] for x in h["words"]
-                         if x["x1"] >= w["x0"] - cfg["column_slack"] and x["x0"] <= w["x1"] + cfg["column_slack"]]
+                over = [x["text"] for x in h["words"]
+                        if x["x1"] >= w["x0"] - cfg["column_slack"] and x["x0"] <= w["x1"] + cfg["column_slack"]]
                 if is_block_label(h, cfg):
-                    cols += [x["text"] for x in h["words"]]
+                    over = [x["text"] for x in h["words"]]
+                elif not over and cfg["spanning_headers"]:
+                    over = spanning_header(h, w, cfg)
+                cols += over
             cells.append({"value": w["text"], "row": row, "columns": " ".join(cols)})
     return cells
 

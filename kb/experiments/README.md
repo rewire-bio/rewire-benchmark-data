@@ -49,26 +49,33 @@ and what the run itself paid (`paid_now_usd`, zero when every answer came from t
 ## Ledger on 16 December 2026
 
 17 dev papers with gold cells; the two agent runs cover 12 of them. Kind columns are micro recall
-on the primary set.
+on the primary set. `python kb/experiments/ledger.py show` prints every entry.
 
 | Entry | Models | F1 | Recall | Precision | Spreadsheet | Markup | PDF table | Text | Figure |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `grid-cells-26e6f3e3f4` | none | 0.461 | 0.494 | 0.743 | 1.000 | 1.000 | 0.030 | 0.015 | 0.000 |
-| `pdf-rules-2ff9acf161` | none | 0.077 | 0.095 | 0.173 | 0.014 | 0.000 | 0.540 | 0.017 | 0.000 |
-| `no-model-23101f22ff` | none | 0.495 | 0.568 | 0.557 | 1.000 | 1.000 | 0.550 | 0.032 | 0.000 |
 | `v2-adk-flash-8d8deced06` | gemini-3.8-flash | 0.515 | 0.422 | 0.763 | 0.110 | 0.868 | 0.321 | 0.297 | 0.000 |
 | `v2-sdk-opus-0786f5f90f` | claude-opus-5-5 | 0.647 | 0.650 | 0.762 | 0.906 | 0.967 | 0.321 | 0.579 | 0.027 |
+| `grid-cells-26e6f3e3f4` | none | 0.461 | 0.494 | 0.743 | 1.000 | 1.000 | 0.030 | 0.015 | 0.000 |
+| `pdf-rules-65194cda4e` (nearest 4 header lines) | none | 0.077 | 0.095 | 0.173 | 0.014 | 0.000 | 0.540 | 0.017 | 0.000 |
+| `pdf-rules-9c18ec77b2` (+ spanning group headers) | none | 0.081 | 0.099 | 0.180 | 0.014 | 0.000 | 0.601 | 0.016 | 0.000 |
+| `pdf-rules-9b467d6b1f` (+ structural table header) | none | 0.102 | 0.123 | 0.223 | 0.010 | 0.000 | 0.906 | 0.034 | 0.000 |
+| `no-model-8ec6ed977e` (grid cells + PDF rules) | none | 0.523 | 0.600 | 0.585 | 1.000 | 1.000 | 0.920 | 0.049 | 0.000 |
 
-On the 12 shared papers the no-model reader is 0.19 F1 below the Opus agent (95% interval -0.38 to
--0.02) and not separable from the Flash agent (-0.06, interval -0.22 to +0.11).
+On the 12 shared papers the no-model reader is not separable from either agent on macro F1: -0.15
+against the Opus agent (95% interval -0.36 to +0.05) and -0.02 against the Flash agent (-0.19 to
++0.17).
 
 What this says:
 
 - Spreadsheets and markup tables need no model to read. The agents lost up to 89% of spreadsheet
   cells doing by hand what the parser does exactly.
-- A first set of geometry rules reads 54% of PDF table cells, against 32% for both agents. The
-  misses are spanning group headers, tables that continue over a page, and non-numeric cells.
-- No rule reads results in running text (3%) or numbers printed inside figures (0%). The Opus agent
+- PDF tables need no model for most cells either. Geometry rules over the text layer read 91% of
+  PDF table results, against 32% for both agents. Two changes carried it from 54%: group headers
+  that span several columns (+6 points), and taking the table header as the block of lines above
+  the first data row, not the lines nearest each row (+31 points). These rules were tuned on the
+  dev papers; the held-back papers will say how much of it holds.
+- No rule reads results in running text (5%) or numbers printed inside figures (0%). The Opus agent
   reads 58% of text results. This is where a model earns its place.
 - The no-model reader's precision is low because it emits every cell, and 27% of gold cells are
-  settings, counts and other values outside the primary set. Saying which cells are results, and what they measure, is the other job for a model.
+  settings, counts and other values outside the primary set. Saying which cells are results, and
+  what they measure, is the other job for a model.

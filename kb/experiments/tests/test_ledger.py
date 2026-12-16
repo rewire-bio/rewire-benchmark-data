@@ -55,6 +55,11 @@ def test_fingerprint_changes_with_code_config_and_prompt(tmp_path):
     assert ledger.fingerprint(arm, {"a": 2}, [prompt])["arm_sha256"] != base["arm_sha256"]
     prompt.write_text("read the table carefully\n")
     assert ledger.fingerprint(arm, {"a": 1}, [prompt])["arm_sha256"] != base["arm_sha256"]
+    part = tmp_path / "part.py"
+    part.write_text("y = 1\n")
+    with_part = ledger.fingerprint(arm, {"a": 1}, [prompt], (part,))
+    part.write_text("y = 2\n")
+    assert ledger.fingerprint(arm, {"a": 1}, [prompt], (part,))["code_sha256"] != with_part["code_sha256"]
     arm.write_text("x = 2\n")
     assert ledger.fingerprint(arm, {"a": 1}, [])["code_sha256"] != base["code_sha256"]
 

@@ -17,6 +17,7 @@ from arms import grid_cells
 NAME = "column-roles"
 MODELS = ["claude-opus-5-5"]
 PROMPT = "prompts/column_roles.md"
+PARTS = (grid_cells,)
 HERE = Path(__file__).resolve().parents[1]
 DEFAULTS = {"sample_rows": 8, "max_cell_chars": 60}
 ROLES = ["result", "setting", "count", "identifier", "other"]
