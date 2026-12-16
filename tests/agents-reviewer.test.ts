@@ -437,7 +437,7 @@ describe("pending batches", () => {
   });
 
   it("refuses changes.jsonl in a pending batch", () => {
-    const tie = tieStoreDiff(storeDiff([]), { batch: [], changes: [{ id: "a" }], pending: true });
+    const tie = tieStoreDiff(storeDiff([]), { batch: [], changes: [{ id: "a", base_sha256: "", sha256: "", record: {} }], pending: true });
     expect(tie.problems.map((p: { text: string }) => p.text)).toEqual([expect.stringMatching(/adds records only/)]);
   });
 
