@@ -1,0 +1,55 @@
+"""PDF pages for the model arms: which pages to send, their image and their text layer."""
+from __future__ import annotations
+
+import base64
+import io
+import logging
+import re
+from pathlib import Path
+
+from arms import pdf_rules
+
+FIGURE_CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?(Figure|Fig\.?)\s*S?\d+", re.I)
+FIGURE_FILE = re.compile(r"fig", re.I)
+
+
+def squash(s: str) -> str:
+    return re.sub(r"\s+", "", str(s)).replace("−", "-")
+
+
+def has_table(lines: list[dict], min_rows: int) -> bool:
+    """A table caption, or at least `min_rows` lines that are mostly numbers with two or more of them.
+    On the dev gold this selects 67 of 180 pages and every page that holds a gold table cell."""
+    if any(pdf_rules.CAPTION.match(l["text"]) for l in lines):
+        return True
+    return sum(1 for l in lines if len(l["numeric"]) >= 2 and pdf_rules.is_data(l)) >= min_rows
+
+
+def has_figure(lines: list[dict], path: Path, page_count: int) -> bool:
+    """A figure caption on the page, or a one-page PDF that is itself a figure file."""
+    if any(FIGURE_CAPTION.match(l["text"]) for l in lines):
+        return True
+    return page_count == 1 and bool(FIGURE_FILE.search(path.name))
+
+
+def png(page, dpi: int) -> bytes:
+    buf = io.BytesIO()
+    page.to_image(resolution=dpi).original.convert("RGB").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def image_block(data: bytes) -> dict:
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                        "data": base64.b64encode(data).decode()}}
+
+
+def walk(folder: Path, x_tolerance: float, line_slack: float):
+    """Yields (relative file name, page number from 1, page count, pdfplumber page, words, lines)."""
+    import pdfplumber
+    logging.getLogger("pdfminer").setLevel(logging.ERROR)
+    for path in sorted(folder.rglob("*.pdf")):
+        rel = path.relative_to(folder).as_posix()
+        with pdfplumber.open(path) as pdf:
+            for number, page in enumerate(pdf.pages, 1):
+                words = page.extract_words(x_tolerance=x_tolerance)
+                yield path, rel, number, len(pdf.pages), page, words, pdf_rules.lines_of(words, line_slack)
