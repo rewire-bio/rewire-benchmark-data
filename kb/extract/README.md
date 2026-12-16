@@ -59,5 +59,5 @@ What this says:
   misses are spanning group headers, tables that continue over a page, and non-numeric cells.
 - No rule reads results in running text (3%) or numbers printed inside figures (0%). The Opus agent
   reads 58% of text results. This is where a model earns its place.
-- The no-model reader's precision is low because it emits every cell and only 61% of gold cells
-  are results. Saying which cells are results, and what they measure, is the other job for a model.
+- The no-model reader's precision is low because it emits every cell, and 27% of gold cells are
+  settings, counts and other values outside the primary set. Saying which cells are results, and what they measure, is the other job for a model.
