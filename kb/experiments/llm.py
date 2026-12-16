@@ -14,6 +14,7 @@ The Anthropic client is created only when a paid call is made, from the environm
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -46,11 +47,17 @@ def cost_usd(model: str, input_tokens: int, output_tokens: int) -> float:
     return (input_tokens * price_in + output_tokens * price_out) / 1_000_000
 
 
+def image_tokens(block: dict) -> int:
+    """Estimate for one PNG image block: its pixels / 750, read from the PNG header, at least 2,500."""
+    head = base64.b64decode(block["source"]["data"][:44])
+    width, height = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    return max(2500, width * height // 750)
+
+
 def rough_tokens(content: list[dict], system: str) -> int:
-    """Upper estimate of input tokens before the call: 1 token per 2.5 characters, 2,500 per image."""
+    """Upper estimate of input tokens before the call: 1 token per 2.5 characters, plus the images."""
     chars = len(system) + sum(len(b.get("text", "")) for b in content)
-    images = sum(1 for b in content if b.get("type") == "image")
-    return int(chars / 2.5) + 2500 * images
+    return int(chars / 2.5) + sum(image_tokens(b) for b in content if b.get("type") == "image")
 
 
 class Session:

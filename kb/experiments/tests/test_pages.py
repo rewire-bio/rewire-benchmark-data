@@ -1,0 +1,116 @@
+import base64
+import io
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(HERE), str(HERE.parent / "gold")]
+import llm  # noqa: E402
+from arms import figure_values, pages, pdf_rules, pdf_table_pages  # noqa: E402
+
+
+def w(text, x0, top):
+    return {"text": text, "x0": x0, "x1": x0 + 6 * len(text), "top": top, "bottom": top + 8}
+
+
+def lines(*rows):
+    words = [w(t, 50 + 80 * i, 100 + 12 * r) for r, row in enumerate(rows) for i, t in enumerate(row)]
+    return words, pdf_rules.lines_of(words, 3)
+
+
+class FakeSession:
+    def __init__(self, data):
+        self.data, self.asked = data, []
+
+    def ask(self, model, system, content, schema, repeat, effort="high", max_tokens=64000):
+        self.asked.append(content)
+        return {"data": self.data}
+
+
+def make_pdf(folder: Path, name: str, rows: list[str]) -> None:
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (600, 400), "white")
+    draw = ImageDraw.Draw(img)
+    for i, row in enumerate(rows):
+        draw.text((20, 20 + 20 * i), row, fill="black")
+    folder.mkdir(parents=True, exist_ok=True)
+    img.save(folder / name, "PDF")
+
+
+def test_has_table_by_caption_or_numeric_rows():
+    _, captioned = lines(["Table", "1", "Scores"], ["text", "only"])
+    _, numeric = lines(["A", "0.1", "0.2"], ["B", "0.3", "0.4"], ["C", "0.5", "0.6"])
+    _, prose = lines(["In", "2020", "we", "found"], ["more", "words", "here"])
+    assert pages.has_table(captioned, 3) and pages.has_table(numeric, 3) and not pages.has_table(prose, 3)
+
+
+def test_has_figure_by_caption_or_figure_file():
+    _, captioned = lines(["Figure", "2", "Results"])
+    _, bare = lines(["0.5", "0.7"])
+    assert pages.has_figure(captioned, Path("paper.pdf"), 12)
+    assert pages.has_figure(bare, Path("Figure3.pdf"), 1)
+    assert not pages.has_figure(bare, Path("Figure3.pdf"), 2) and not pages.has_figure(bare, Path("paper.pdf"), 1)
+
+
+def test_table_cells_pairs_columns_and_keeps_numbers():
+    tables = [{"caption": "Table 1", "columns": ["AUROC", "Notes"],
+               "rows": [{"label": "Zero-shot ModelA", "cells": ["0.91", "best"]}, {"label": "ModelB", "cells": ["", "x"]}]}]
+    cfg = {**pdf_table_pages.DEFAULTS}
+    assert pdf_table_pages.table_cells(tables, cfg) == [
+        {"value": "0.91", "row": "Zero-shot ModelA", "columns": "AUROC", "caption": "Table 1"}]
+    assert len(pdf_table_pages.table_cells(tables, {**cfg, "numeric_only": False})) == 3
+
+
+def test_table_grounding_drops_values_the_page_does_not_hold():
+    words = [w(t, 10 * i, 10) for i, t in enumerate(["0.91", "−0.20"] + ["pad"] * 30)]
+    cells = [{"value": "0.91"}, {"value": "-0.20"}, {"value": "0.77"}]
+    cfg = {**pdf_table_pages.DEFAULTS}
+    assert [c["value"] for c in pdf_table_pages.grounded(cells, words, cfg)] == ["0.91", "-0.20"]
+    assert len(pdf_table_pages.grounded(cells, words[:5], cfg)) == 3  # no text layer to check against
+    assert len(pdf_table_pages.grounded(cells, words, {**cfg, "ground": False})) == 3
+
+
+def test_figure_grounding_applies_only_to_figures_drawn_as_text():
+    values = [{"value": v} for v in ("0.1", "0.2", "0.9")]
+    vector = [w("0.1", 0, 0), w("0.2", 20, 0)]
+    cfg = figure_values.DEFAULTS
+    assert [v["value"] for v in figure_values.grounded(values, vector, cfg)] == ["0.1", "0.2"]
+    assert len(figure_values.grounded(values, [], cfg)) == 3
+    assert figure_values.grounded([], vector, cfg) == []
+
+
+def test_image_tokens_read_the_png_size(tmp_path):
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (1700, 2200), "white").save(buf, format="PNG")
+    block = pages.image_block(buf.getvalue())
+    assert base64.b64decode(block["source"]["data"]) == buf.getvalue()
+    assert llm.image_tokens(block) == 1700 * 2200 // 750
+    assert llm.rough_tokens([block, {"type": "text", "text": "x" * 250}], "") == 1700 * 2200 // 750 + 100
+
+
+def test_figure_arm_sends_figure_files_and_emits_values(tmp_path):
+    make_pdf(tmp_path, "Figure2.pdf", ["heatmap"])
+    make_pdf(tmp_path, "notes.pdf", ["nothing"])
+    session = FakeSession({"figures": [{"figure": "Figure 2", "values": [
+        {"panel": "a", "value": "0.83", "row": "ModelA", "column": "Task1", "metric": "AUROC"},
+        {"panel": "", "value": " ", "row": "", "column": "", "metric": ""}]}]})
+    preds = figure_values.extract(tmp_path, tmp_path, {}, session, 0)
+    assert len(session.asked) == 1 and session.asked[0][0]["type"] == "image"
+    assert [(p["kind"], p["figure_id"], p["panel"], p["value"], p["labels"], p["metric"]) for p in preds] == [
+        ("figure", "Figure 2", "a", "0.83", ["ModelA", "Task1"], "AUROC")]
+
+
+def test_table_arm_falls_back_to_rules_when_the_call_fails(tmp_path, monkeypatch):
+    make_pdf(tmp_path, "paper.pdf", ["blank"])
+    words, page_lines = lines(["Model", "AUROC", "AUPRC"], ["A", "0.1", "0.2"], ["B", "0.3", "0.4"], ["C", "0.5", "0.6"])
+    monkeypatch.setattr(pages, "walk", lambda folder, xt, ls: [(folder / "paper.pdf", "paper.pdf", 1, 1, None, words, page_lines)])
+    monkeypatch.setattr(pages, "png", lambda page, dpi: b"png")
+    answered = FakeSession({"tables": [{"caption": "Table 1", "columns": ["AUROC"], "rows": [{"label": "A", "cells": ["0.1"]}]}]})
+    preds = pdf_table_pages.extract(tmp_path, tmp_path, {"min_text_words": 5}, answered, 0)
+    assert [(p["value"], p["labels"], p["context"]) for p in preds] == [("0.1", ["A", "AUROC"], "Table 1")]
+    assert "Text layer" in answered.asked[0][1]["text"]
+    failed = FakeSession(None)
+    assert len(pdf_table_pages.extract(tmp_path, tmp_path, {}, failed, 0)) == 6
+    assert pdf_table_pages.extract(tmp_path, tmp_path, {"other_pages": "none", "text_layer": False}, failed, 0) == []
+    assert len(failed.asked[-1]) == 1
