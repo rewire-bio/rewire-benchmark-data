@@ -9,6 +9,8 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 | `arms/grid_cells.py` | Every data cell of every spreadsheet, CSV, JATS and HTML table, from the pre-pass grid. No model. |
 | `arms/pdf_rules.py` | PDF tables read from the text layer by geometry. No model. |
 | `arms/no_model.py` | The two above together. |
+| `arms/figure_rules.py` | Numbers in figures that are drawn as text: numeric text-layer tokens above a figure caption. No labels, no model. |
+| `arms/no_model_figures.py` | All three no-model readers together. |
 | `arms/stored.py` | Predictions made elsewhere, so earlier harness runs sit in the same table. |
 
 ## Rules
@@ -33,6 +35,9 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 | `llm.py` | The only way an arm calls a model: pinned model ids with their prices, JSON schema output, one cached answer per call and repeat, and a spend cap that refuses a call before it could pass the cap. No fallback model: a refusal is a failed call. |
 | `arms/text_results.py`, `prompts/text_results.md` | Results stated in running text. One call per article; an entry is kept only if its sentence is in the article and its value is in the sentence. |
 | `arms/column_roles.py`, `prompts/column_roles.md` | Which cells of the parser tables are results. One call per table labels its columns; cells of `result` columns are emitted from the grid. On the dev gold a per-column label is right for 98.9% of table cells (a per-row label for 94.9%, a per-table label for 93.3%), so 1,174 column decisions stand in for 20,428 cell decisions. |
+| `arms/pages.py` | Which PDF pages the two page arms send, the page image and the text layer. |
+| `arms/pdf_table_pages.py`, `prompts/pdf_table_pages.md` | PDF tables transcribed from the page image and the text layer. A page is sent when it has a table caption or three numeric rows (67 of the 180 dev pages, holding every gold PDF table cell). A cell is kept only if its value is in the page's text layer; pages not sent, and failed calls, are read by `pdf_rules`. |
+| `arms/figure_values.py`, `prompts/figure_values.md` | Data values printed inside figures, from the page image. A page is sent when it has a figure caption or is a one-page figure file (66 dev pages). Where a figure is drawn as text, a value missing from the text layer is dropped. |
 | `sources.py`, `dev-sources.json` | Rebuilds each dev paper's source folder and pre-pass from pinned sha256 hashes, and stops if the grid hash differs from the one the gold was made with. |
 | `.github/workflows/extraction-experiment.yml` | Runs one arm by hand with the repository's `ANTHROPIC_API_KEY`, up to `cap_usd`, and uploads the ledger entry and the answers. The entry joins `ledger.jsonl` by pull request. |
 
@@ -60,10 +65,13 @@ on the primary set. `python kb/experiments/ledger.py show` prints every entry.
 | `pdf-rules-9c18ec77b2` (+ spanning group headers) | none | 0.081 | 0.099 | 0.180 | 0.014 | 0.000 | 0.601 | 0.016 | 0.000 |
 | `pdf-rules-9b467d6b1f` (+ structural table header) | none | 0.102 | 0.123 | 0.223 | 0.010 | 0.000 | 0.906 | 0.034 | 0.000 |
 | `no-model-8ec6ed977e` (grid cells + PDF rules) | none | 0.523 | 0.600 | 0.585 | 1.000 | 1.000 | 0.920 | 0.049 | 0.000 |
+| `figure-rules-77dc66bbce` | none | 0.045 | 0.038 | 0.305 | 0.000 | 0.000 | 0.000 | 0.000 | 0.306 |
+| `no-model-figures-f0e42c4dc4` (+ figure rules) | none | 0.532 | 0.634 | 0.586 | 1.000 | 1.000 | 0.920 | 0.049 | 0.306 |
 
-On the 12 shared papers the no-model reader is not separable from either agent on macro F1: -0.15
-against the Opus agent (95% interval -0.36 to +0.05) and -0.02 against the Flash agent (-0.19 to
-+0.17).
+On the 12 shared papers the no-model readers are not separable from either agent on macro F1.
+`no-model-8ec6ed977e` is -0.15 against the Opus agent (95% interval -0.36 to +0.05) and -0.02 against
+the Flash agent (-0.19 to +0.17); with figure rules, `no-model-figures-f0e42c4dc4` is -0.14 against
+the Opus agent (-0.34 to +0.07).
 
 What this says:
 
@@ -74,8 +82,13 @@ What this says:
   that span several columns (+6 points), and taking the table header as the block of lines above
   the first data row, not the lines nearest each row (+31 points). These rules were tuned on the
   dev papers; the held-back papers will say how much of it holds.
-- No rule reads results in running text (5%) or numbers printed inside figures (0%). The Opus agent
-  reads 58% of text results. This is where a model earns its place.
+- Many figures are drawn as text: the audit found 1,661 of the 2,753 gold figure values in the
+  text layer.
+  Taking every number above a figure caption reads 31% of figure results (the Opus agent read 3%),
+  with no labels and without telling axis ticks from data, so its precision is 0.31. The rest
+  are pixels and need a model that sees the page.
+- No rule reads results in running text (5%). The Opus agent reads 58% of them. This is where a
+  model earns its place.
 - The no-model reader's precision is low because it emits every cell, and 27% of gold cells are
   settings, counts and other values outside the primary set. Saying which cells are results, and
   what they measure, is the other job for a model.
