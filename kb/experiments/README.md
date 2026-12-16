@@ -31,9 +31,9 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 Source folders come from `kb/model_extract/build_source_folders.py --fetch-release` (branch
 `model-extract`), one folder per paper id; the pre-pass from `kb/gold/grid.py`.
 
-    python kb/extract/ledger.py run --arm no_model --folders <dir> --prepass <dir> --note "why"
-    python kb/extract/ledger.py compare <entry id> <entry id>
-    python kb/extract/ledger.py show
+    python kb/experiments/ledger.py run --arm no_model --folders <dir> --prepass <dir> --note "why"
+    python kb/experiments/ledger.py compare <entry id> <entry id>
+    python kb/experiments/ledger.py show
 
 ## Ledger on 16 December 2026
 

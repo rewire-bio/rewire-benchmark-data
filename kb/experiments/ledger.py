@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Experiment ledger for extraction arms scored against the dev gold.
 
-An arm is a module in kb/extract/arms with NAME, MODELS (pinned model ids, empty for a no-model
+An arm is a module in kb/experiments/arms with NAME, MODELS (pinned model ids, empty for a no-model
 arm) and extract(folder, prepass_dir, config) -> prediction records (kb/gold/SCORER.md section 1).
 
 `run` extracts every dev paper `repeats` times, scores each repeat with kb/gold/score.py, and
@@ -14,9 +14,9 @@ unchanged arm on unchanged papers costs nothing and returns the same answer.
 Headline measure: per-paper macro F1 on the primary set (kb/gold/AUDIT.md section 4), with recall by
 kind beside it. `compare` gives the paired paper-level bootstrap between two entries.
 
-    python kb/extract/ledger.py run --arm pdf_rules --folders <dir> --prepass <dir> [--config k=v ...]
-    python kb/extract/ledger.py compare <entry id> <entry id>
-    python kb/extract/ledger.py show
+    python kb/experiments/ledger.py run --arm pdf_rules --folders <dir> --prepass <dir> [--config k=v ...]
+    python kb/experiments/ledger.py compare <entry id> <entry id>
+    python kb/experiments/ledger.py show
 """
 from __future__ import annotations
 
