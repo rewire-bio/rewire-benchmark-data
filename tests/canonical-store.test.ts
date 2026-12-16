@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { addBatch, addBatchDetailed, applyChanges, loadRecords, provenanceFileFor, readKind, recordChanges, recordFile, recordSha256, reshardStore, shardOf, storeDigests } from "../scripts/omics/records";
+import { PENDING_FILE, addBatch, addBatchDetailed, applyChanges, applyPending, pendingBatches, loadRecords, provenanceFileFor, readKind, recordChanges, recordFile, recordSha256, reshardStore, shardOf, storeDigests } from "../scripts/omics/records";
 import type { RecordEntry } from "../scripts/omics/schema";
 import { recordsById } from "./helpers/records";
 
@@ -123,6 +123,41 @@ describe("canonical record store", () => {
     expect(addBatch(batch, "data/omics/test-batch-2", root)).toBe(0);
     expect(fs.readFileSync(recordFile(cModel, root))).toEqual(modelBytesBefore);
     expect(fs.readFileSync(provenanceFileFor("c-model", root))).toEqual(provBytesBefore);
+  });
+
+  it("adds every pending batch in folder order, takes the markers away, and changes nothing the second time", () => {
+    const root = store([record("test-source", "source"), record("a-model", "model")]);
+    const batch = (name: string, records: RecordEntry[], pending = true) => {
+      const dir = path.join(root, "data", "omics", name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "batch.jsonl"), records.map((r) => JSON.stringify(r) + "\n").join(""));
+      if (pending) fs.writeFileSync(path.join(dir, PENDING_FILE), "{}\n");
+    };
+    batch("intake-2-20261216", [record("c-model", "model")]);
+    batch("intake-1-20261216", [record("b-model", "model")]);
+    batch("not-pending", [record("d-model", "model")], false);
+    expect(pendingBatches(root)).toEqual(["data/omics/intake-1-20261216", "data/omics/intake-2-20261216"]);
+
+    expect(applyPending(root).map((r) => [r.dir, r.added])).toEqual([
+      ["data/omics/intake-1-20261216", 1],
+      ["data/omics/intake-2-20261216", 1],
+    ]);
+    expect(loadRecords(root).map((r) => r.id)).toEqual(["a-model", "b-model", "c-model", "test-source"]);
+    expect(JSON.parse(fs.readFileSync(provenanceFileFor("b-model", root), "utf8").split("\n").find((l) => l.includes('"b-model"'))!).added_in)
+      .toBe("data/omics/intake-1-20261216");
+
+    const before = fs.readFileSync(recordFile(record("b-model", "model"), root), "utf8");
+    expect(applyPending(root, { removeMarkers: true }).map((r) => r.added)).toEqual([0, 0]);
+    expect(fs.readFileSync(recordFile(record("b-model", "model"), root), "utf8")).toBe(before);
+    expect(pendingBatches(root)).toEqual([]);
+  });
+
+  it("refuses a pending marker without a batch", () => {
+    const root = store([record("test-source", "source")]);
+    const dir = path.join(root, "data", "omics", "intake-3-20261216");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, PENDING_FILE), "{}\n");
+    expect(() => applyPending(root)).toThrow(/has pending.json but no batch.jsonl/);
   });
 
   it("rejects a duplicate ID whose content differs and names the differing fields", () => {

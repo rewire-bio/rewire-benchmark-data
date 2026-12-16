@@ -287,6 +287,38 @@ export function addBatchDetailed(batchFile: string, batchDir: string, root = "."
   return { added: additions.length, skipped, addedIds: additions.map((record) => record.id) };
 }
 
+/** The marker an intake pull request leaves in its batch folder instead of changing the store.
+ * Intake pull requests carry only their batch folder, so two of them never touch the same lines
+ * (every intake ID starts `intake-<issue>-<date>`, so their store lines used to sit side by side
+ * and every merge made the others conflict). The batch is added to the store after the merge by
+ * apply-pending.yml, and by the pull request's own checks in their working tree. */
+export const PENDING_FILE = "pending.json";
+
+/** Batch folders under data/omics that hold a pending marker, in name order. */
+export function pendingBatches(root = "."): string[] {
+  const dir = path.join(root, "data", "omics");
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && fs.existsSync(path.join(dir, entry.name, PENDING_FILE)))
+    .map((entry) => path.posix.join("data/omics", entry.name))
+    .sort();
+}
+
+/** Add every pending batch to the store, oldest folder name first, and optionally take the
+ * markers away. A batch whose records are all in the store already is skipped by records add
+ * itself, so applying twice changes nothing. Returns what each batch added. */
+export function applyPending(root = ".", { removeMarkers = false } = {}): { dir: string; added: number; skipped: number; addedIds: string[] }[] {
+  const out: { dir: string; added: number; skipped: number; addedIds: string[] }[] = [];
+  for (const dir of pendingBatches(root)) {
+    const batch = path.join(root, dir, "batch.jsonl");
+    if (!fs.existsSync(batch)) throw new Error(`${dir} has ${PENDING_FILE} but no batch.jsonl`);
+    const result = addBatchDetailed(batch, dir, root);
+    out.push({ dir, ...result });
+    if (removeMarkers) fs.rmSync(path.join(root, dir, PENDING_FILE));
+  }
+  return out;
+}
+
 /** Append a reviewed batch of new records, returning how many were added. */
 export function addBatch(batchFile: string, batchDir: string, root = "."): number {
   return addBatchDetailed(batchFile, batchDir, root).added;
@@ -415,7 +447,7 @@ if (process.argv[1]?.endsWith("records.ts")) {
     }
   }
   const checkShapes = root === "." || forceShapes;
-  const usage = "Usage: npm run records -- check | descriptions [--json] | add <batch.jsonl> <batch-dir> | change <review-path> <batch-dir> <id>... | change <review-path> <batch-dir> --changes <changes.jsonl> | reshard";
+  const usage = "Usage: npm run records -- check | descriptions [--json] | add <batch.jsonl> <batch-dir> | change <review-path> <batch-dir> <id>... | change <review-path> <batch-dir> --changes <changes.jsonl> | apply-pending [--remove-markers] [--skip-shapes] | reshard";
   if (command === "check") console.log(`${loadRecords(root).length} records match their provenance.`);
   else if (command === "descriptions") {
     // Every description the check rejects, with counts by kind and rule (issue #88).
@@ -475,6 +507,21 @@ if (process.argv[1]?.endsWith("records.ts")) {
       recordChanges(args.slice(2), args[1], args[0], root);
     }
     console.log(`Recorded changes to ${args.length - 2} records.`);
+  } else if (command === "apply-pending" && args.every((a) => a === "--remove-markers" || a === "--skip-shapes")) {
+    const removeMarkers = args.includes("--remove-markers");
+    let results: ReturnType<typeof applyPending> = [];
+    if (checkShapes && !args.includes("--skip-shapes")) {
+      writeCheckedAgainstShapes(
+        () => results.flatMap((r) => r.addedIds),
+        () => { results = applyPending(root, { removeMarkers }); },
+        "The pending batches",
+        root,
+      );
+    } else {
+      results = applyPending(root, { removeMarkers });
+    }
+    for (const r of results) console.log(`${r.dir}: added ${r.added} records${r.skipped ? `, skipped ${r.skipped} already present` : ""}.`);
+    console.log(`${results.length} pending batches, ${results.reduce((n, r) => n + r.added, 0)} records added.`);
   } else if (command === "reshard" && !args.length) {
     console.log(`Placed ${reshardStore()} records in their shard files.`);
   } else {
