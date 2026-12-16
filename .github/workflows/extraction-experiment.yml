@@ -77,6 +77,9 @@ jobs:
             --prepass "$RUNNER_TEMP/dev/prepass" --repeats "$REPEATS" --cap-usd "$CAP_USD" --note "$NOTE" \
             --config $CONFIG | tee "$RUNNER_TEMP/summary.json"
           tail -n +"$((before + 1))" kb/experiments/ledger.jsonl > "$RUNNER_TEMP/entry.jsonl"
+          echo "::group::ledger entry"
+          cat "$RUNNER_TEMP/entry.jsonl"
+          echo "::endgroup::"
           {
             echo '```json'
             cat "$RUNNER_TEMP/summary.json"
