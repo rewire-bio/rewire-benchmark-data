@@ -58,13 +58,26 @@ workbooks the gold only samples, files the gold does not include, and the paper 
 
 `pdf_vs_xml.py` tests a PDF table reader on papers nobody labelled. For a paper stored as both XML
 and PDF, the numeric data cells of the XML tables, with their labels, are the truth for the same
-tables in the PDF. On 16 December only two such papers have both files on the public mirror, and
-one of them has XML tables: `doi:10.1038/s41467-025-64972-0`, not a dev paper. The rules read all
-231 values and named 12 of them (5%) well enough to pass the scorer's label threshold. The misses
-are wrapped row labels, stacked group headers, and row labels that sit in a second column to the
-right of a number. One paper is not a measurement, but it says the 91% on the dev papers should not
-be trusted until this test runs on many more: 13 further papers have both files in the private
-archive, and 363 papers have XML only and need their PDF fetched.
+tables in the PDF.
+
+Run of 16 December over the whole archive (`.github/workflows/pdf-vs-xml.yml`, run 49855096142):
+15 papers are stored as both, 5 of them have numeric XML tables, none is a dev paper.
+
+| Paper | Cells | Value read | Value and labels |
+|---|---:|---:|---:|
+| `doi:10.1038/s41467-022-32007-7` | 10 | 10 | 4 |
+| `doi:10.1038/s41467-025-64972-0` | 231 | 231 | 12 |
+| `doi:10.1038/s41467-025-65077-4` | 152 | 152 | 27 |
+| `doi:10.1038/s42004-023-01019-9` | 22 | 22 | 11 |
+| `doi:10.1371/journal.pcbi.1014290` | 188 | 188 | 42 |
+| All | 603 | 603 | 96 |
+
+The rules read every value and name 16% of them well enough to pass the scorer's label threshold
+(27% as a mean over papers), against 91% on the dev papers they were tuned on. The label rules do
+not generalise. The misses seen are wrapped row labels, stacked group headers, and label columns
+that sit to the right of a number. This truth is somewhat stricter than the gold, because the XML
+counts every label column of a row; that does not explain a gap this size. Five papers is still a
+small set: 363 papers have XML only and would join this test once their PDF is fetched.
 
 ## Running
 
