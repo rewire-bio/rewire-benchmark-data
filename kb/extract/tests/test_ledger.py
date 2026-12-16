@@ -1,0 +1,164 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+import ledger  # noqa: E402
+from arms import grid_cells, pdf_rules  # noqa: E402
+
+
+def gold_cell(cid, value, row, col, category="result", kind="markup_table"):
+    return {"cell_id": cid, "item": "a.xml#t1", "kind": kind, "address": f"r{cid}c1",
+            "locator": {"kind": kind, "file": "a.xml", "table_id": "t1", "row": int(cid), "col": 1},
+            "printed_value": value, "marker": None, "category": category,
+            "semantic": {"metric_printed": col, "system_printed": row, "unit": "unreported", "metric_concept": None},
+            "group_id": None, "unresolved": False, "status": "majority", "row_labels": [row],
+            "column_headers": [col], "stored": None, "caption": "Table 1"}
+
+
+def pred(pid, value, row, col):
+    return {"pred_id": pid, "kind": "table", "file": "a.xml", "table_ref": "a.xml#t1", "address": None,
+            "value": value, "labels": [row, col], "context": None, "figure_id": None, "panel": None,
+            "metric": None, "system": None, "unit": None, "metric_concept": None}
+
+
+def make_paper(root: Path, name: str, cells: list[dict]):
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    (d / "items.json").write_text(json.dumps({"a.xml#t1": {"kind": "markup_table", "status": "transcribed"}}))
+
+
+GOLD = [gold_cell("1", "0.91", "DNABERT", "AUROC"), gold_cell("2", "0.80", "HyenaDNA", "AUROC"),
+        gold_cell("3", "512", "DNABERT", "Hidden size", category="parameter-or-setting")]
+
+
+def test_paper_scores_counts_primary_only():
+    items = ledger.gold_score.load_items(Path("/nonexistent/items.json")) if False else {
+        "a.xml#t1": ledger.gold_score.Item("a.xml#t1", "markup_table", "transcribed", None, 1.0, [])}
+    s = ledger.paper_scores(GOLD, items, [pred("a", "0.91", "DNABERT", "AUROC"), pred("b", "0.5", "x", "y")], 0.8)
+    assert s["recall_primary"] == 0.5
+    assert s["precision_primary"] == 0.5
+    assert s["f1_primary"] == 0.5
+    assert s["recall_by_kind"] == {"markup_table": {"hit": 1, "units": 2}}
+
+
+def test_fingerprint_changes_with_code_config_and_prompt(tmp_path):
+    arm, prompt = tmp_path / "arm.py", tmp_path / "p.md"
+    arm.write_text("x = 1\n")
+    prompt.write_text("read the table\n")
+    base = ledger.fingerprint(arm, {"a": 1}, [prompt])
+    assert ledger.fingerprint(arm, {"a": 1}, [prompt]) == base
+    assert ledger.fingerprint(arm, {"a": 2}, [prompt])["arm_sha256"] != base["arm_sha256"]
+    prompt.write_text("read the table carefully\n")
+    assert ledger.fingerprint(arm, {"a": 1}, [prompt])["arm_sha256"] != base["arm_sha256"]
+    arm.write_text("x = 2\n")
+    assert ledger.fingerprint(arm, {"a": 1}, [])["code_sha256"] != base["code_sha256"]
+
+
+def test_folder_hash_ignores_manifest_and_sees_content(tmp_path):
+    (tmp_path / "a.txt").write_text("one")
+    h = ledger.folder_hash(tmp_path)
+    (tmp_path / "manifest.json").write_text("{}")
+    assert ledger.folder_hash(tmp_path) == h
+    (tmp_path / "a.txt").write_text("two")
+    assert ledger.folder_hash(tmp_path) != h
+
+
+def entry(eid, scores):
+    return {"id": eid, "repeats": [{p: {"f1_primary": v} for p, v in rep.items()} for rep in scores]}
+
+
+def test_compare_is_paired_over_repeat_means():
+    papers = [f"p{i}" for i in range(8)]
+    a = entry("a", [{p: 0.8 for p in papers}, {p: 0.9 for p in papers}])
+    b = entry("b", [{p: 0.5 for p in papers}])
+    c = ledger.compare(a, b)
+    assert c["diff"] == pytest.approx(0.35) and c["separated"] and c["papers"] == 8
+    assert not ledger.compare(b, b)["separated"]
+
+
+def test_append_refuses_to_rewrite(tmp_path):
+    path = tmp_path / "ledger.jsonl"
+    ledger.append_entry({"id": "x-1", "v": 1}, path)
+    with pytest.raises(SystemExit):
+        ledger.append_entry({"id": "x-1", "v": 2}, path)
+    assert ledger.read_ledger(path) == [{"id": "x-1", "v": 1}]
+
+
+def test_run_scores_caches_and_summarises(tmp_path, monkeypatch):
+    gold = tmp_path / "gold"
+    make_paper(gold, "p1", GOLD)
+    make_paper(gold, "p0", [])
+    (gold / "manifest.json").write_text("{}")
+    folders, prepass = tmp_path / "folders", tmp_path / "prepass"
+    for d in (folders / "p1", prepass / "p1"):
+        d.mkdir(parents=True)
+    (folders / "p1" / "a.xml").write_text("<x/>")
+    grid = [{"role": "data", "value": "0.91", "marker": None, "row_labels": ["DNABERT"], "column_headers": ["AUROC"],
+             "locator": {"kind": "markup_table", "file": "a.xml", "table_id": "t1", "row": 1, "col": 1}},
+            {"role": "header", "value": "AUROC", "marker": None, "row_labels": [], "column_headers": [],
+             "locator": {"kind": "markup_table", "file": "a.xml", "table_id": "t1", "row": 0, "col": 1}}]
+    (prepass / "p1" / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in grid))
+    (prepass / "p1" / "prepass.json").write_text(json.dumps({"floor": []}))
+    cache = tmp_path / "cache"
+    e = ledger.run("grid_cells", {}, folders, prepass, gold, cache, 2, "test", today="2026-12-16")
+    assert e["papers"] == 1 and e["cache_hits"] == 0 and len(e["repeats"]) == 2
+    assert e["summary"]["recall_primary_macro"] == 0.5 and e["summary"]["precision_primary_macro"] == 1.0
+    assert e["id"].startswith("grid-cells-") and e["models"] == []
+    again = ledger.run("grid_cells", {}, folders, prepass, gold, cache, 2, "test", today="2026-12-16")
+    assert again["cache_hits"] == 2 and again["repeats"] == e["repeats"] and again["id"] == e["id"]
+    assert "grid-cells-" in ledger.show([e])
+
+
+def test_grid_cells_emits_only_the_prepass_sample(tmp_path):
+    cells = [{"role": "data", "value": str(i), "marker": None, "row_labels": [], "column_headers": [],
+              "locator": {"kind": "spreadsheet", "file": "s.xlsx", "sheet": "S", "cell": f"B{i}"}} for i in (2, 3, 4)]
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    (tmp_path / "prepass.json").write_text(json.dumps({"floor": [
+        {"table_locator": "s.xlsx!S", "sampled_addresses": ["S!B3"]}]}))
+    out = grid_cells.extract(tmp_path, tmp_path, {})
+    assert [(p["table_ref"], p["address"], p["value"]) for p in out] == [("s.xlsx!S", "B3", "3")]
+
+
+def w(text, x0, top):
+    return {"text": text, "x0": x0, "x1": x0 + 6 * len(text), "top": top, "bottom": top + 8}
+
+
+def test_pdf_rules_reads_rows_and_headers():
+    words = [w("Table", 10, 50), w("1:", 45, 50), w("Results", 60, 50),
+             w("Model", 10, 80), w("AUROC", 100, 80), w("F1", 160, 80),
+             w("DNABERT-2", 10, 100), w("0.91", 100, 100), w("0.85", 160, 100),
+             w("HyenaDNA", 10, 120), w("0.80(0.02)", 100, 120), w("71.5%", 160, 120)]
+    cells = pdf_rules.page_cells(words, pdf_rules.DEFAULTS)
+    got = {(c["row"], c["value"]): c["columns"] for c in cells}
+    assert set(got) == {("DNABERT-2", "0.91"), ("DNABERT-2", "0.85"), ("HyenaDNA", "0.80(0.02)"), ("HyenaDNA", "71.5%")}
+    assert "AUROC" in got[("DNABERT-2", "0.91")] and "F1" not in got[("DNABERT-2", "0.91")].split()
+    assert "F1" in got[("HyenaDNA", "71.5%")]
+
+
+def test_pdf_rules_captioned_pages_only():
+    words = [w("Model", 10, 80), w("0.91", 100, 80)]
+    assert pdf_rules.page_cells(words, {**pdf_rules.DEFAULTS, "pages": "captioned"}) == []
+    assert len(pdf_rules.page_cells(words, pdf_rules.DEFAULTS)) == 1
+
+
+def test_parse_config():
+    assert ledger.parse_config(["x_tolerance=0.7", "pages=all", "n=3"]) == {"x_tolerance": 0.7, "pages": "all", "n": 3}
+
+
+def test_stored_arm_skips_papers_without_predictions(tmp_path):
+    gold = tmp_path / "gold"
+    make_paper(gold, "p1", GOLD)
+    make_paper(gold, "p2", GOLD)
+    (gold / "manifest.json").write_text("{}")
+    for d in ("folders/p1", "folders/p2", "preds"):
+        (tmp_path / d).mkdir(parents=True)
+    (tmp_path / "preds" / "p2.jsonl").write_text(json.dumps(pred("a", "0.80", "HyenaDNA", "AUROC")) + "\n")
+    cfg = {"dir": str(tmp_path / "preds"), "label": "old-run", "models": ["model-x-1"]}
+    e = ledger.run("stored", cfg, tmp_path / "folders", tmp_path / "prepass", gold, tmp_path / "cache", 1, "")
+    assert list(e["repeats"][0]) == ["p2"] and e["papers"] == 1 and list(e["sources_sha256"]) == ["p2"]
+    assert e["id"].startswith("old-run-") and e["models"] == ["model-x-1"]

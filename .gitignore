@@ -23,3 +23,4 @@ __pycache__/
 # data/archive/objects/<0-f>.jsonl, is text only.
 /data/archive/cache/
 kb/build/
+kb/extract/.cache/
