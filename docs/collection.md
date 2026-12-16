@@ -133,6 +133,16 @@ A record's shard is the first hex digit of the SHA-256 of its ID (UTF-8). For ex
 
 If a shard approaches 50 MB, raise `shardDigits` in `scripts/omics/records.ts` (2 gives 256 shards) or add the kind to `shardedKinds`, run `npm run records -- reshard`, which moves every line unchanged to its new file, and commit the result. Release receipts list the store as one logical file per kind (`data/evidence/results.jsonl`, `data/provenance/records.jsonl`) with the SHA-256 of its lines in ID order, so changing the shard layout does not change a release ID.
 
+#### Pending batches: intake pull requests do not touch the store
+
+Every intake ID starts `intake-<issue>-<date>`, so the store lines of two intake pull requests sit side by side in the same files, and each merge used to make every other open intake pull request conflict. An intake pull request therefore carries its batch folder alone, with a `pending.json` marker beside `batch.jsonl`. The intake agent still runs `records -- add` and `records -- check` on the store as checks, then puts the store back before it commits.
+
+- The pull request checks (`data.yml`) run `npm run records -- apply-pending --skip-shapes` and commit the result locally, so every check sees the store as it will be; the shape check of the changed records covers the batch.
+- The reviewer agent passes a pending batch whose pull request changes no store line, and fails one that also changes the store.
+- After the merge, `apply-pending.yml` runs `npm run records -- apply-pending --remove-markers` (with the shape check), `records -- check`, and pushes one commit to main with the added records and the markers removed. That push starts the checks and the release.
+
+`records -- apply-pending` adds every marked batch in folder-name order and skips records already present, so running it twice changes nothing. Updates to existing records (`changes.jsonl`) and hand-made pull requests still change the store directly.
+
 The build reads only this store. A record whose bytes no longer match its provenance hash fails the build until the change is recorded (step 6).
 
 ### The batch folder

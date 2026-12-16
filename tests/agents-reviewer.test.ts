@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BOT_LOGIN, buildTable, changedRecords, worktreePull, main, mechanicalProblems, overallVerdict, renderReview, reviewInput, reviewSchema, storeDiff, storeLine, tieStoreDiff } from "../scripts/agents/reviewer.mjs";
+import { BOT_LOGIN, buildTable, changedRecords, worktreePull, main, mechanicalProblems, overallVerdict, renderReview, reviewInput, reviewSchema, storeDiff, storeDiffRows, storeLine, tieStoreDiff } from "../scripts/agents/reviewer.mjs";
 import { recordSchema } from "../scripts/omics/schema";
 import { Usage } from "../scripts/agents/discovery.mjs";
 import { createHash } from "node:crypto";
@@ -414,5 +414,35 @@ describe("the working tree as a pull request", () => {
     ]);
     const diff = storeDiff(pull.files);
     expect([...diff.records.keys()]).toEqual(["m"]);
+  });
+});
+
+// A pending batch (pending.json beside batch.jsonl) is added to the store after the merge, so the
+// pull request must leave the store alone, and the reviewer does not ask GitHub for its diff.
+describe("pending batches", () => {
+  const record = { id: "intake-9-20261216-model-x", kind: "model", name: "X" };
+  const storeFile = (patch?: string) => ({ filename: "data/entities/models.jsonl", status: "modified", ...(patch === undefined ? {} : { patch }) });
+
+  it("passes a pending batch that changes no store file", () => {
+    const tie = tieStoreDiff(storeDiff([]), { batch: [record], changes: [], pending: true });
+    expect(tie.problems).toEqual([]);
+    expect(storeDiffRows(tie, { lines: 0, pending: true })).toEqual([expect.objectContaining({ verdict: "pass", value: "pending batch" })]);
+  });
+
+  it("fails a pending batch whose pull request also changes the store", () => {
+    const added = tieStoreDiff(storeDiff([storeFile(`@@ -0,0 +1 @@\n+${JSON.stringify(record)}`)]), { batch: [record], changes: [], pending: true });
+    expect(added.problems.map((p: { text: string }) => p.text)).toEqual([expect.stringMatching(/must not change the store, but it adds intake-9/)]);
+    const noPatch = tieStoreDiff(storeDiff([storeFile()]), { batch: [record], changes: [], pending: true });
+    expect(noPatch.problems).toHaveLength(1);
+  });
+
+  it("refuses changes.jsonl in a pending batch", () => {
+    const tie = tieStoreDiff(storeDiff([]), { batch: [], changes: [{ id: "a" }], pending: true });
+    expect(tie.problems.map((p: { text: string }) => p.text)).toEqual([expect.stringMatching(/adds records only/)]);
+  });
+
+  it("still requires the store lines of a batch that is not pending", () => {
+    const tie = tieStoreDiff(storeDiff([]), { batch: [record], changes: [] });
+    expect(tie.problems.map((p: { text: string }) => p.text)).toEqual([expect.stringMatching(/store diff adds it 0 times/)]);
   });
 });

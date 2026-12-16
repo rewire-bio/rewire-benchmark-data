@@ -94,6 +94,8 @@ const STORE_DIR = /^data\/(entities|evidence|provenance)\//;
 /** Top-level fields of a store record in the order `records add` writes them (recordSchema, scripts/omics/schema.ts). */
 export const RECORD_FIELDS = ['id', 'kind', 'name', 'description', 'status', 'facets', 'source_ids', 'links', 'attributes'];
 /** The row that carries the tie between the store diff and the reviewed files. */
+/** The pending marker of a batch folder (records.ts PENDING_FILE). */
+export const PENDING_FILE = 'pending.json';
 export const STORE_DIFF_ROW = { id: '(store diff)', kind: 'pull request', field: 'store diff' };
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 
@@ -296,7 +298,16 @@ export function keepOrder(base, changed) {
  * digest, every key the change did not touch in its committed place); every provenance line too.
  * Returns problems as { id, text }, and for each change the committed record it replaced.
  */
-export function tieStoreDiff(diff, { batch, changes }) {
+export function tieStoreDiff(diff, { batch, changes, pending = false }) {
+  // A pending batch (pending.json beside batch.jsonl) is added to the store after the merge, so its
+  // pull request must change no store line at all; the checks add it in their working tree.
+  if (pending) {
+    const problems = diff.problems.map((text) => ({ id: STORE_DIFF_ROW.id, text }));
+    for (const [id, e] of diff.records) problems.push({ id, text: `the batch is pending (pending.json), so the pull request must not change the store, but it ${e.removed.length && e.added.length ? 'changes' : e.removed.length ? 'removes' : 'adds'} ${id} (${[...e.files].join(', ')})` });
+    for (const id of diff.provenance) problems.push({ id, text: `the batch is pending (pending.json), so the pull request must not change the store, but it changes the provenance of ${id}` });
+    if (changes.length) problems.push({ id: STORE_DIFF_ROW.id, text: 'a pending batch adds records only; changes.jsonl belongs in a pull request that changes the store' });
+    return { problems, before: new Map() };
+  }
   const problems = diff.problems.map((text) => ({ id: STORE_DIFF_ROW.id, text }));
   const batchIds = batch.map((r) => r.id);
   const before = new Map();
@@ -390,7 +401,8 @@ export function changeProblems(changed, { batchSourceIds, storeSourceIds }) {
 }
 
 /** Rows for the store diff: one failing row per problem, or one passing row when everything ties. */
-export function storeDiffRows(tie, { lines }) {
+export function storeDiffRows(tie, { lines, pending = false }) {
+  if (!tie.problems.length && pending) return [{ ...STORE_DIFF_ROW, value: 'pending batch', sources: '', verdict: 'pass', note: 'the batch is pending (pending.json): the pull request changes no store line, and the batch is added to the store after the merge exactly as records add writes it' }];
   if (!tie.problems.length) return [{ ...STORE_DIFF_ROW, value: `${lines} record lines`, sources: '', verdict: 'pass', note: 'every record line the pull request adds or removes belongs to a record in batch.jsonl or changes.jsonl, as the file says' }];
   return tie.problems.map((p) => ({ ...STORE_DIFF_ROW, value: p.id, sources: '', verdict: 'fail', note: p.text }));
 }
@@ -1054,7 +1066,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
     const ids = new Set([...stored.map((r) => r.id), ...changeLines.map((c) => c.id)]);
     // The store diff must touch exactly the records under review.
     const diff = storeDiff(files);
-    const tie = tieStoreDiff(diff, { batch: stored, changes: changeLines });
+    const pending = batches.some((f) => f.endsWith('/batch.jsonl') && names.includes(`${dirname(f)}/${PENDING_FILE}`));
+    const tie = tieStoreDiff(diff, { batch: stored, changes: changeLines, pending });
     const changed = changedRecords(changeLines, tie.before);
     // kg.json beside the batch: the intake's links, duplicate rulings and draft overlay diff.
     const receiptFile = args.dryRun ? join(fixtures, 'kg.json') : batches.map((f) => join(args.root, dirname(f), 'kg.json')).find((f) => existsSync(f));
@@ -1153,7 +1166,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
     state.rows = [
       ...buildTable(records, review, mechanical, extra, scope),
       ...changeRows(changed, review, changeMechanical),
-      ...storeDiffRows(tie, { lines: [...diff.records.values()].reduce((n, e) => n + e.added.length + e.removed.length, 0) }),
+      ...storeDiffRows(tie, { pending, lines: [...diff.records.values()].reduce((n, e) => n + e.added.length + e.removed.length, 0) }),
     ];
     const overruled = state.rows.filter((r) => r.note.startsWith(CARRIED_NOTE) && r.note.includes('This review objects'));
     if (overruled.length) notes.push(`This review objected to ${overruled.length} carried-over fields without quoting a source passage that contradicts them, so they pass (${overruled.map((r) => `\`${r.id}\` ${r.field}`).join(', ')}). The objections are in the table.`);
