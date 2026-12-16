@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-14T15:14:09.000Z",
-  "source_revision": "b9f8122d3c34b64187bda4ff9b92742d47ca7bd9",
+  "released_at": "2026-12-16T03:51:15.000Z",
+  "source_revision": "51fce5cfb66584b5427dff79e18534b496436f55",
   "changelog": [
-    "Add an exhaustive extraction gold standard and its scorer (#586)"
+    "Add KiPERT from #641 (#644)"
   ]
 }
