@@ -11,6 +11,7 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 | `arms/no_model.py` | The two above together. |
 | `arms/figure_rules.py` | Numbers in figures that are drawn as text: numeric text-layer tokens above a figure caption. No labels, no model. |
 | `arms/no_model_figures.py` | All three no-model readers together. |
+| `arms/store_results.py` | What the curated store already holds for each dev paper: its result records as predictions. No model. |
 | `arms/stored.py` | Predictions made elsewhere, so earlier harness runs sit in the same table. |
 
 ## Rules
@@ -43,6 +44,15 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 
 A paid run is quoted to Tim before it starts. The entry records what its answers cost (`cost_usd`)
 and what the run itself paid (`paid_now_usd`, zero when every answer came from the cache).
+
+## The curated store against the gold
+
+`store-results-fb07441c0a` scores the database as it is: macro F1 0.220, recall 0.164, precision
+0.517 on the 18 dev papers (4,607 result records). Recall by kind: spreadsheet 7%, markup table 31%,
+PDF table 10%, text 0%, figure 0%. The store was curated to hold chosen results, so low recall is
+coverage, not error. Its precision here understates it: 68% of its values appear somewhere in the
+paper's gold, and on 11 of the papers nearly all do (2,070 of 2,073). The other 7 papers include
+workbooks the gold only samples, files the gold does not include, and the paper with empty gold.
 
 ## Do the PDF rules generalise
 

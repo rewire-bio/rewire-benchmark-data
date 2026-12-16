@@ -1,4 +1,5 @@
 import base64
+import json
 import io
 import sys
 from pathlib import Path
@@ -114,3 +115,23 @@ def test_table_arm_falls_back_to_rules_when_the_call_fails(tmp_path, monkeypatch
     assert len(pdf_table_pages.extract(tmp_path, tmp_path, {}, failed, 0)) == 6
     assert pdf_table_pages.extract(tmp_path, tmp_path, {"other_pages": "none", "text_layer": False}, failed, 0) == []
     assert len(failed.asked[-1]) == 1
+
+
+def test_store_results_turns_records_into_predictions(tmp_path):
+    from arms import store_results
+    (tmp_path / "gold/p1").mkdir(parents=True)
+    (tmp_path / "gold/p1/metadata.json").write_text('{"source_id": "s1"}')
+    (tmp_path / "results").mkdir()
+    rec = lambda rid, sids, locator: {"id": rid, "name": f"name {rid}", "source_ids": sids,
+                                      "attributes": {"printed_value": "0.91", "metric": "auroc", "source_locator": locator}}
+    rows = [rec("b", ["s1", "s2"], "Table 2, row 'A', column 'AUROC'"), rec("a", ["s1"], "Figure 3b, bar label"), rec("c", ["s9"], "x")]
+    (tmp_path / "results/0.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    cfg = {"gold": str(tmp_path / "gold"), "results": str(tmp_path / "results")}
+    preds = store_results.extract(tmp_path / "folders/p1", tmp_path, cfg)
+    assert [(p["pred_id"], p["kind"], p["figure_id"], p["panel"], p["value"]) for p in preds] == [
+        ("a", "figure", "Figure 3", "b", "0.91"), ("b", "table", None, None, "0.91")]
+    assert preds[1]["labels"] == ["Table 2, row 'A', column 'AUROC'", "name b"] and preds[1]["metric"] == "auroc"
+    assert store_results.extract(tmp_path / "folders/p2", tmp_path, cfg) is None
+    (tmp_path / "gold/p3").mkdir()
+    (tmp_path / "gold/p3/metadata.json").write_text('{"source_id": "none"}')
+    assert store_results.extract(tmp_path / "folders/p3", tmp_path, cfg) is None
