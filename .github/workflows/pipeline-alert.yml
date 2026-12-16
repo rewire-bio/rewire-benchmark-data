@@ -20,6 +20,7 @@ on:
       - "Cut and publish a release"
       - "Build and publish a knowledge-graph bundle"
       - "Archive upload"
+      - "Apply pending batches"
       - "Benchmark data checks"
       - "Discovery scan"
       - "Intake agent"

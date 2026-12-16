@@ -131,3 +131,7 @@ export function tieToBatch(lines: { added: string[]; removed: string[] }, record
 export function renderRefreshComment(input: { kind: "refreshed" | "handed over" | "failed once" | "refused"; reason?: string; detail?: string; step?: string; pull?: { base_ref?: string; head_sha?: string }; base?: string; lines?: number; n?: number; runUrl?: string }): string;
 export function main(argv?: string[], env?: Record<string, string | undefined>, deps?: Record<string, any>): Promise<any>;
 export function exitCodeFor(outcome: string | undefined): 0 | 1;
+
+export const PENDING_FILE: string;
+export function pendingMarker(opts?: { issue?: number; pull?: number }): string;
+export function pendingStageSteps(batchDir: string): [string, string[]][];

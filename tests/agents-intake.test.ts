@@ -372,9 +372,15 @@ describe("live run with fakes", () => {
       "npx tsx scripts/agents/intake-check.ts data/omics/intake-9999-20261119/batch.jsonl",
       "npm run -s records -- add",
       "npm run -s records -- check",
+      // records add ran on the store as a check; the pull request carries the batch folder alone,
+      // with pending.json, and the store goes back as the base branch has it.
+      "git restore --staged --worktree --source HEAD -- data/entities data/provenance",
+      "git clean -fdq -- data/entities data/provenance",
       "git ls-remote --exit-code --heads origin refs/heads/intake/issue-9999",
       "git checkout -B intake/issue-9999",
-      "git add -- data/omics/intake-9999-20261119 data/entities data/provenance",
+      "git restore --staged --worktree --source HEAD -- data/entities data/provenance",
+      "git clean -fdq -- data/entities data/provenance",
+      "git add -- data/omics/intake-9999-20261119",
       expect.stringMatching(/^git commit -m Add Helixgram fixture/),
       // The fake finds an old branch on the remote, so it is deleted before the push.
       "git push origin --delete refs/heads/intake/issue-9999",
@@ -385,6 +391,7 @@ describe("live run with fakes", () => {
     expect(String(f.created[0].body)).toContain("Refs #9999");
     expect(String(f.created[0].body)).not.toContain("Closes #9999");
     expect(String(f.created[0].body)).toContain("actions/runs/42");
+    expect(String(f.created[0].body)).toContain("This pull request changes no store file");
     expect(f.comments).toHaveLength(1);
     expect(f.comments[0]).toContain("pull/1");
     expect(result.outcome).toBe("opened");
