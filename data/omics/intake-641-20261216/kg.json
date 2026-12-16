@@ -1,0 +1,109 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-14-54879934c277",
+    "statements": 2896491,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "27afdb8fb1f27afa40f2eef729d69266accb35e7a2488e0ab51e005b45cc4c01",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-14-54879934c277",
+    "manifest_sha256": "72403d8e3a6f88bcab8a3a539fa5e9025a072468f902a72fd3fd2d0076b59e0f",
+    "batch_sha256": "27afdb8fb1f27afa40f2eef729d69266accb35e7a2488e0ab51e005b45cc4c01",
+    "added": [
+      {
+        "id": "intake-641-20261216-method-kipert",
+        "kind": "method",
+        "label": "KiPERT",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-641-20261216-source-github-qlyu1-kipert-kipert-predicts-gene-expression-response",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - qlyu1/KiPERT: KiPERT predicts gene expression responses to single- and double-gene perturbations and transfers measured perturbation effects across cell lines. · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-641-20261216-source-kipert-predicts-responses-to-single-and-double-gene-perturba",
+            "in": "draft",
+            "kind": "source",
+            "label": "KiPERT predicts responses to single- and double-gene perturbations and transfers perturbation effects across cell lines | bioRxiv",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-641-20261216-source-github-qlyu1-kipert-kipert-predicts-gene-expression-response",
+        "kind": "source",
+        "label": "GitHub - qlyu1/KiPERT: KiPERT predicts gene expression responses to single- and double-gene perturbations and transfers measured perturbation effects across cell lines. · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-641-20261216-method-kipert",
+            "in": "draft",
+            "kind": "method",
+            "label": "KiPERT",
+            "match": "near name"
+          },
+          {
+            "id": "intake-641-20261216-source-kipert-predicts-responses-to-single-and-double-gene-perturba",
+            "in": "draft",
+            "kind": "source",
+            "label": "KiPERT predicts responses to single- and double-gene perturbations and transfers perturbation effects across cell lines | bioRxiv",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-641-20261216-source-kipert-predicts-responses-to-single-and-double-gene-perturba",
+        "kind": "source",
+        "label": "KiPERT predicts responses to single- and double-gene perturbations and transfers perturbation effects across cell lines | bioRxiv",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-641-20261216-method-kipert",
+            "in": "draft",
+            "kind": "method",
+            "label": "KiPERT",
+            "match": "near name"
+          },
+          {
+            "id": "intake-641-20261216-source-github-qlyu1-kipert-kipert-predicts-gene-expression-response",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - qlyu1/KiPERT: KiPERT predicts gene expression responses to single- and double-gene perturbations and transfers measured perturbation effects across cell lines. · GitHub",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
