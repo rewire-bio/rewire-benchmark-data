@@ -1,0 +1,46 @@
+name: PDF reader against XML tables
+
+# Tests the no-model PDF table reader on every paper the archive holds as both XML and PDF, using
+# the XML tables as the truth (kb/experiments/pdf_vs_xml.py). Started by hand. No model is called.
+# Restricted papers are pulled into the runner's cache and only counts leave it.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: pip install -r kb/experiments/requirements.txt
+      - name: Group the archive into works and list the papers with both files
+        run: |
+          python kb/works/build.py > /dev/null
+          python kb/experiments/pdf_vs_xml.py --out "$RUNNER_TEMP/pvx" --any-copy --list-sources "$RUNNER_TEMP/sources.txt"
+      - name: Pull the public objects
+        run: npx tsx scripts/archive/cli.ts pull --from release --sources-from "$RUNNER_TEMP/sources.txt" --quiet
+      - name: Pull the restricted objects
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: npx tsx scripts/archive/cli.ts pull --from r2 --sources-from "$RUNNER_TEMP/sources.txt" --quiet
+      - name: Compare
+        run: python kb/experiments/pdf_vs_xml.py --out "$RUNNER_TEMP/pvx" --any-copy | tee "$RUNNER_TEMP/pdf-vs-xml.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pdf-vs-xml
+          path: ${{ runner.temp }}/pdf-vs-xml.json

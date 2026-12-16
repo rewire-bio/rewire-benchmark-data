@@ -16,7 +16,7 @@ def pred(value, row, cols):
 
 
 def test_candidates_need_both_files_on_the_mirror():
-    f = lambda role, copies: {"role": role, "copies": copies, "sha256": role, "media_type": "x"}
+    f = lambda role, copies: {"role": role, "copies": copies, "sha256": role, "media_type": "x", "source_ids": ["s-" + role]}
     works = [
         {"work_id": "doi:10.1/a", "kind": "paper", "files": [f("article-pdf", ["r2", "github-release"]), f("article-xml", ["r2", "github-release"])]},
         {"work_id": "doi:10.1/b", "kind": "paper", "files": [f("article-pdf", ["r2"]), f("article-xml", ["r2", "github-release"])]},
@@ -24,6 +24,8 @@ def test_candidates_need_both_files_on_the_mirror():
     ]
     got = pdf_vs_xml.candidates(works)
     assert [c["doi"] for c in got] == ["10.1/a"] and sorted(x["path"][-3:] for x in got[0]["files"]) == ["pdf", "xml"]
+    assert got[0]["source_ids"] == ["s-article-pdf", "s-article-xml"]
+    assert [c["doi"] for c in pdf_vs_xml.candidates(works, any_copy=True)] == ["10.1/a", "10.1/b"]
 
 
 def test_truth_is_numeric_data_cells_of_markup_tables():
