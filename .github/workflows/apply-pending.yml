@@ -1,0 +1,85 @@
+name: Apply pending batches
+# An intake pull request carries its batch folder alone, with pending.json beside batch.jsonl
+# (scripts/omics/records.ts, PENDING_FILE). It changes no store file, so two intake pull requests
+# never conflict. After the merge, this workflow adds every pending batch to the store with
+# records add (the same command and checks the intake agent ran), takes the markers away and
+# pushes one commit to main. That push starts the data checks and the release like any merge.
+#
+# A batch that records add refuses (a record already in the store with other content, a failed
+# shape check) stops the run before anything is pushed; the pipeline alert reports the failure and
+# the marker stays, so the next merge or a manual run tries again.
+on:
+  push:
+    branches: [main]
+    paths: [data/omics/*/pending.json]
+  workflow_dispatch:
+
+# One at a time, queued: each run applies everything pending on main when it starts.
+concurrency:
+  group: apply-pending
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Start from the tip of main: an earlier queued run may already have applied a batch.
+          ref: main
+          # The push below goes out as rewire-bot with the app token, not as github-actions[bot],
+          # which main's rules refuse (archive-upload.yml says why this must be false).
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # records add checks the added records against the SHACL shapes, which needs uv.
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - name: Add the pending batches to the store
+        run: |
+          npm run -s records -- apply-pending --remove-markers
+          npm run -s records -- check
+      - name: Token for the rewire-bot app
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Push the store
+        env:
+          TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          if [ -z "$(git status --porcelain -- data)" ]; then echo "Nothing was pending."; exit 0; fi
+          unexpected=$(git status --porcelain -- . | grep -vE '^( M|\?\?|A ) (data/entities/|data/evidence/|data/provenance/)|^ D data/omics/[^/]+/pending\.json$' || true)
+          if [ -n "$unexpected" ]; then echo "::error::Applying the pending batches changed more than the store and the markers:"; echo "$unexpected"; exit 1; fi
+          git config user.name "rewire-release-bot"
+          git config user.email "rewire-release-bot@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY"
+          batches=$(git status --porcelain -- 'data/omics/*/pending.json' | awk '{print $2}' | xargs -n1 dirname | xargs -n1 basename | paste -sd, -)
+          git add -A -- data/entities data/evidence data/provenance data/omics
+          git commit -q -m "Add the records of merged intake batches to the store" -m "Batches: ${batches}"
+          # A merge while this ran moves main on. The store lines of different batches can sit side
+          # by side, so a rebase can conflict; then the run starts over from the new tip.
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:main; then exit 0; fi
+            [ "$attempt" = 5 ] && break
+            sleep $((attempt * 5))
+            git fetch -q origin main
+            git reset -q --hard origin/main
+            npm run -s records -- apply-pending --remove-markers
+            if [ -z "$(git status --porcelain -- data)" ]; then echo "Another run applied everything."; exit 0; fi
+            git add -A -- data/entities data/evidence data/provenance data/omics
+            git commit -q -m "Add the records of merged intake batches to the store" -m "Batches: ${batches}"
+          done
+          echo "::error::Could not push the store after 5 attempts."
+          exit 1

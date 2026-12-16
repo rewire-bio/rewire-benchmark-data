@@ -1163,6 +1163,8 @@ export function renderPullBody({ issue, entities, dropped, sourceNotes, usage, s
     '',
     '**Checks.** The agent ran `npm run records -- add` (including the SHACL subset check), `npm run records -- check`, and a check that `normalizeAttributes` leaves every record unchanged and that each depth tier matches the rule in docs/tiers.md. The source bytes are hashed but not yet in the archive object store.',
     '',
+    '**Store.** This pull request changes no store file. Its batch folder holds `pending.json`, so the checks add the batch to the store in their working tree, and apply-pending.yml adds it to main after the merge.',
+    '',
     `**Cost.** Estimated $${usage.total().toFixed(4)}; ${usage.calls} model calls; wall-clock ${seconds} s.${runUrl ? ` Run: ${runUrl}` : ''}`,
     '',
     usage.table(),
@@ -2792,7 +2794,21 @@ async function revise(args, env, deps) {
     // The first batch on the base branch, before any model call: the same rebuild a refresh does.
     // It shows the batch still passes the store checks there and that the store lines the pull
     // request held are the batch and nothing else. It is left staged; step 6 commits it.
-    if (storeChecks) {
+    // A pending batch (pending.json) held no store lines, so there is nothing to compare: the
+    // checks run on the base branch and the batch folder alone is staged.
+    const pendingPr = storeChecks && existsSync(join(folder, PENDING_FILE));
+    if (pendingPr) {
+      for (const [name, cmd, cmdArgs] of [
+        ['intake-check', 'npx', ['tsx', 'scripts/agents/intake-check.ts', `${batchDir}/batch.jsonl`]],
+        ['records add', 'npm', ['run', '-s', 'records', '--', 'add', `${batchDir}/batch.jsonl`, batchDir]],
+        ['records check', 'npm', ['run', '-s', 'records', '--', 'check']],
+        ...pendingStageSteps(batchDir).map(([cmd, cmdArgs]) => [`${cmd} ${cmdArgs[0]}`, cmd, cmdArgs]),
+      ]) {
+        log(`Running ${name}`);
+        const r = run(cmd, cmdArgs);
+        if (!r.ok) return await handOver(`\`${name}\` failed on the batch added to the base branch as it is now`, { failed: name, detail: clean(r.output).slice(-1500) });
+      }
+    } else if (storeChecks) {
       const first = readdBatch({ batchDir, tree, records: original, run, log });
       if (first.error) return await handOver(first.error, { failed: first.failed ?? 'rebuild', detail: first.detail });
     }
@@ -2957,8 +2973,11 @@ async function revise(args, env, deps) {
       return result();
     }
     const title = `Revise ${String(pull.title ?? '').replace(/^Add /, '')} after review`.slice(0, 200);
+    // A pending batch goes back as pending: the batch folder alone, added to the store after the
+    // merge. Any other batch commits its store lines, as before.
+    const pending = pendingPr;
     for (const [cmd, cmdArgs] of [
-      ['git', ['add', '--', batchDir, 'data/entities', 'data/provenance']],
+      ...(pending ? pendingStageSteps(batchDir) : [['git', ['add', '--', batchDir, 'data/entities', 'data/provenance']]]),
       ['git', ['commit', '-m', title, '-m', `One revision after the reviewer agent requested changes on #${pull.number}: ${applied.fields.map((f) => `${f.field} (${f.action})`).join(', ') || 'depth tier'}. Only the fields the review did not pass were changed.`]],
     ]) {
       const r = run(cmd, cmdArgs);
@@ -3061,6 +3080,24 @@ export function refreshMarks(comments) {
 export const REFRESH_FIXTURES = 'tests/agents-intake-refresh-fixtures';
 /** The store files a batch is added to. Shards and kind files, so every intake pull request touches the same few. */
 const STORE_PATHS = ['data/entities', 'data/provenance'];
+/** The marker that makes a batch pending (records.ts PENDING_FILE): the pull request carries the
+ * batch folder alone and apply-pending.yml adds it to the store after the merge. Only new-entity
+ * batches are pending; an update still changes the store in its pull request. */
+export const PENDING_FILE = 'pending.json';
+export const pendingMarker = ({ issue, pull } = {}) => `${JSON.stringify({
+  note: 'This batch is added to the store after the merge (npm run records -- apply-pending, run by apply-pending.yml), so the pull request changes no store file and cannot conflict with another. The pull request checks add it in their working tree first.',
+  apply: 'records add',
+  batch: 'batch.jsonl',
+  ...(issue ? { issue } : {}),
+  ...(pull ? { pull } : {}),
+}, null, 2)}\n`;
+/** git steps that put the store back as HEAD has it and stage the batch folder alone, with its
+ * pending marker. records add has already run on the store as a check. */
+export const pendingStageSteps = (batchDir) => [
+  ['git', ['restore', '--staged', '--worktree', '--source', 'HEAD', '--', ...STORE_PATHS]],
+  ['git', ['clean', '-fdq', '--', ...STORE_PATHS]],
+  ['git', ['add', '--', batchDir]],
+];
 const WORKFLOW_REFUSAL = 'GitHub refused the push because the base branch changed a workflow file since the pull request was opened, and the rewire-bot app token may not write workflows';
 
 /** git's message when a push with a lease finds the branch is no longer at the commit named. */
@@ -3732,8 +3769,23 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
 
 
   /** Commit the batch on the issue branch, push, open the pull request and comment. Not in dry-run or report-only. */
-  async function ship({ title, body, batchDir, commitBody, done }) {
+  async function ship({ title, body, batchDir, commitBody, done, pending: asked = false }) {
+    // Pending only when records add ran on the store as a check (not with --no-store-checks).
+    const pending = asked && args.storeChecks;
     state.pull = { title, body, branch };
+    // Report-only leaves the store as records add wrote it, so a worktree review sees the batch
+    // the old way, and runs no git.
+    if (pending && write) {
+      // records add ran on the store as a check; the pull request carries the batch alone.
+      writeFileSync(join(args.root, batchDir, PENDING_FILE), pendingMarker({ issue: issue?.number }));
+      for (const [cmd, cmdArgs] of pendingStageSteps(batchDir).slice(0, 2)) {
+        const r = run(cmd, cmdArgs);
+        if (!r.ok) {
+          await finish(`failed: ${cmd} ${cmdArgs[0]}`, renderFailureComment({ step: `${cmd} ${cmdArgs[0]}`, output: r.output, runUrl, usage }));
+          return result();
+        }
+      }
+    }
     if (!write) {
       await finish('ready: pull request not opened in this mode', null);
       return result();
@@ -3745,7 +3797,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
     const stale = run('git', ['ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${branch}`]).ok;
     for (const [cmd, cmdArgs] of [
       ['git', ['checkout', '-B', branch]],
-      ['git', ['add', '--', batchDir, 'data/entities', 'data/provenance']],
+      ...(pending ? pendingStageSteps(batchDir) : [['git', ['add', '--', batchDir, 'data/entities', 'data/provenance']]]),
       ['git', ['commit', '-m', title, '-m', commitBody]],
       ...(stale ? [['git', ['push', 'origin', '--delete', `refs/heads/${branch}`]]] : []),
       ['git', ['push', '--force', 'origin', `HEAD:refs/heads/${branch}`]],
@@ -4230,7 +4282,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
     // A sweep's new-checkpoint issue asks for entities only, so its pull request closes it, like tier 3.
     const closes = (issue.labels ?? []).includes('tier-3') || (issue.labels ?? []).includes(UPDATE_LABEL);
     const body = renderPullBody({ closes, issue: issue.number, entities: built.entities, dropped: state.dropped, sourceNotes: state.sourceNotes, usage, seconds, runUrl, batchDir, kgLog: built.kgLog, kgState: state.kg });
-    return await ship({ title, body, batchDir, commitBody: `Entity records requested in #${issue.number}, added by the intake agent. Metadata only; no evaluation or result.`, done: `${built.entities.length} record${built.entities.length === 1 ? '' : 's'}` });
+    return await ship({ title, body, batchDir, commitBody: `Entity records requested in #${issue.number}, added by the intake agent. Metadata only; no evaluation or result.`, done: `${built.entities.length} record${built.entities.length === 1 ? '' : 's'}`, pending: true });
   } catch (e) {
     notes.push(`The run failed: ${errorText(e)}`);
     state.outcome = 'error';
