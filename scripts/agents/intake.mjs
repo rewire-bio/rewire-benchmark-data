@@ -3773,7 +3773,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
     // Pending only when records add ran on the store as a check (not with --no-store-checks).
     const pending = asked && args.storeChecks;
     state.pull = { title, body, branch };
-    if (pending) {
+    // Report-only leaves the store as records add wrote it, so a worktree review sees the batch
+    // the old way, and runs no git.
+    if (pending && write) {
       // records add ran on the store as a check; the pull request carries the batch alone.
       writeFileSync(join(args.root, batchDir, PENDING_FILE), pendingMarker({ issue: issue?.number }));
       for (const [cmd, cmdArgs] of pendingStageSteps(batchDir).slice(0, 2)) {
