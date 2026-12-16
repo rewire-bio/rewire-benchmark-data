@@ -5,6 +5,7 @@ on:
     paths:
       - "kb/gold/**"
       - "kb/experiments/**"
+      - "kb/works/**"
       - ".github/workflows/gold.yml"
   push:
     branches:
@@ -12,6 +13,7 @@ on:
     paths:
       - "kb/gold/**"
       - "kb/experiments/**"
+      - "kb/works/**"
       - ".github/workflows/gold.yml"
 
 permissions:
@@ -32,7 +34,7 @@ jobs:
       - name: Synthetic tests for the equivalence table, pre-pass and scorer
         run: python -m pytest -q kb/gold/tests -p no:cacheprovider
       - name: Tests for the experiment ledger and the no-model arms
-        run: python -m pytest -q kb/experiments/tests -p no:cacheprovider
+        run: python -m pytest -q kb/experiments/tests kb/works/tests -p no:cacheprovider
       - name: Protocol shares no rule text with the extraction skill
         run: python kb/gold/protocol/overlap_check.py
       - name: Threshold reproduces from the synthetic set
