@@ -45,7 +45,8 @@ def table_cells(tables: list[dict], cfg: dict) -> list[dict]:
         for row in t["rows"]:
             for column, value in zip(t["columns"], row["cells"]):
                 value = value.strip()
-                if not value or (cfg["numeric_only"] and not pdf_rules.NUMERIC.match(value)):
+                # "613,371 ± 22,439" is one number: the pattern is written for values without spaces
+                if not value or (cfg["numeric_only"] and not pdf_rules.NUMERIC.match("".join(value.split()))):
                     continue
                 cells.append({"value": value, "row": row["label"], "columns": column, "caption": t["caption"]})
     return cells

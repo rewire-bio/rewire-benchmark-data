@@ -145,3 +145,10 @@ def test_pipeline_runs_every_step_and_names_its_predictions(tmp_path, monkeypatc
     preds = pipeline.extract(tmp_path, tmp_path, {}, None, 0)
     assert [p["pred_id"] for p in preds] == ["column-roles:p1", "pdf-table-pages:p1", "figure-values:p1", "text-results:p1"]
     assert len(pipeline.PROMPTS) == 4 and all((pipeline.HERE / p).is_file() for p in pipeline.PROMPTS)
+
+
+def test_table_cells_keeps_a_value_printed_with_spaces_around_its_spread():
+    tables = [{"caption": "Table 2", "columns": ["Throughput", "Note"],
+               "rows": [{"label": "100M", "cells": ["613,371 ± 22,439", "see text"]}]}]
+    cells = pdf_table_pages.table_cells(tables, {**pdf_table_pages.DEFAULTS})
+    assert [c["value"] for c in cells] == ["613,371 ± 22,439"]

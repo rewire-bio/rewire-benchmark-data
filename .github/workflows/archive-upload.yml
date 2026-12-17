@@ -40,7 +40,7 @@ on:
         type: string
       collect_pdfs:
         description: >-
-          Also fetch the PDF of this many papers held only as Europe PMC XML, and store each under
+          Also fetch the PDF of this many papers held only as PMC XML, from the PMC Open Access bucket, and store each under
           the paper's existing source record (kb/works/collect_pdfs.py). Empty fetches none.
         required: false
         type: string

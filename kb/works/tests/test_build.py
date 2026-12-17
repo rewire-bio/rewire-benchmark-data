@@ -105,11 +105,22 @@ def test_collect_pdfs_lists_xml_only_papers_and_stores_real_pdfs(tmp_path):
              {"work_id": "d", "kind": "repository", "files": [xml]}]
     papers = collect_pdfs.candidates(works)
     assert [(p["work_id"], p["pmcid"], p["source_id"]) for p in papers] == [("a", "PMC12", "s1")]
-    assert papers[0]["url"].endswith("accid=PMC12&blobtype=pdf")
-    two = papers + [{**papers[0], "work_id": "e", "pmcid": "PMC99", "url": "https://europepmc.org/x?accid=PMC99"}]
+    listing = lambda *keys: "".join(f"<Key>{k}</Key>" for k in keys).encode()
+
+    def fetch(url):
+        if "prefix=PMC12." in url:  # two versions: the later one is taken
+            return 200, "application/xml", listing("PMC12.1/PMC12.1.pdf", "PMC12.2/PMC12.2.pdf", "PMC12.2/s1.pdf")
+        if "prefix=PMC99." in url:
+            return 200, "application/xml", listing("PMC99.1/PMC99.1.pdf")
+        if "prefix=" in url:
+            return 200, "application/xml", listing()
+        return (200, "application/pdf", b"%PDF-1.7 x") if "PMC12" in url else (200, "text/html", b"<html>")
+
+    assert collect_pdfs.pdf_url("PMC12", fetch).endswith("/PMC12.2/PMC12.2.pdf")
+    three = papers + [{**papers[0], "work_id": "e", "pmcid": "PMC99"}, {**papers[0], "work_id": "g", "pmcid": "PMC7"}]
     stored = []
-    fetch = lambda url: (200, "application/pdf", b"%PDF-1.7 x") if "PMC12" in url else (200, "text/html", b"<html>")
-    store = lambda path, paper, status, root: stored.append(path.name) or True
-    counts = collect_pdfs.collect(two, tmp_path / "out", fetch=fetch, store=store, delay=0)
-    assert counts == {"papers": 2, "stored": 1, "not_a_pdf": 1, "adopt_failed": 0} and stored == ["PMC12.pdf"]
+    store = lambda path, paper, status, root: stored.append((path.name, paper["url"])) or True
+    counts = collect_pdfs.collect(three, tmp_path / "out", fetch=fetch, store=store, delay=0)
+    assert counts == {"papers": 3, "stored": 1, "not_in_bucket": 1, "not_a_pdf": 1, "adopt_failed": 0}
+    assert stored == [("PMC12.pdf", collect_pdfs.BUCKET + "/PMC12.2/PMC12.2.pdf")]
     assert collect_pdfs.collect(papers, tmp_path / "out", fetch=fetch, store=lambda *a: False, delay=0)["adopt_failed"] == 1
