@@ -1,8 +1,13 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-16T03:51:15.000Z",
-  "source_revision": "51fce5cfb66584b5427dff79e18534b496436f55",
+  "released_at": "2026-12-17T15:37:52.000Z",
+  "source_revision": "782dfd01cfcc98b5f683d5df7266e9a7bbfdfa11",
   "changelog": [
-    "Add KiPERT from #641 (#644)"
+    "Keep intake pull requests to their batch folder and add the batch to the store after merge (#646)",
+    "Audit the dev gold and add the extraction experiment ledger (#647)",
+    "Add the page arms, a no-model figure reader and per-work archive manifests (#648)",
+    "Score the curated store and record the PDF against XML run (#649)",
+    "Print the ledger entry in the experiment run's log (#650)",
+    "Add the extractor and bucket runner, record the first paid round, collect PDFs (#656)"
   ]
 }
