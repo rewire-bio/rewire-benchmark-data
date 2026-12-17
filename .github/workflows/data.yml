@@ -373,8 +373,13 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: npm ci
       - name: Fetch the archived paper the check promotes, and build the database
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
-          npx tsx scripts/archive/cli.ts pull --from release \
+          npx tsx scripts/archive/cli.ts pull --from r2 \
             --key 54fe4db6f35c03d0d4f3ef4da720eb26a832199372c56d0956609ff07af750ee
           python3 kb/migrate.py --out "$RUNNER_TEMP/kb.sqlite"
       - name: Verify ingest, promote, intake-check, and records add on fixture and real paper
