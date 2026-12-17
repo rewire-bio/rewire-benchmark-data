@@ -187,7 +187,7 @@ def run(arm_name: str, config: dict, folders: Path, prepass: Path, gold_dir: Pat
     arm = importlib.import_module(f"arms.{arm_name}")
     models = list(config.get("models") or arm.MODELS)
     session = llm.Session(cache, cap_usd, client) if arm.MODELS else None
-    prompts = [HERE / p for p in [getattr(arm, "PROMPT", None), *config.get("prompt_files", [])] if p]
+    prompts = [HERE / p for p in [getattr(arm, "PROMPT", None), *getattr(arm, "PROMPTS", ()), *config.get("prompt_files", [])] if p]
     fp = fingerprint(Path(arm.__file__), config, prompts, tuple(Path(m.__file__) for m in getattr(arm, "PARTS", ())))
     tau = json.loads((GOLD / "scorer-threshold.json").read_text())["tau"]
     papers = sorted(p.name for p in gold_dir.iterdir() if (p / "gold.jsonl").is_file())
