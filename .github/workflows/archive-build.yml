@@ -1,0 +1,117 @@
+name: Build the archive
+
+# Builds the bucket's archive/ (one OCFL object per work, with RO-Crate metadata; kb/archive/README.md)
+# and its index/ from the flat <sha256>.gz store and the archive index in this repository.
+#
+# A work already in archive/ gets a new version only when its files or metadata changed; nothing in
+# an existing version folder is rewritten, and nothing is ever deleted (no --delete anywhere). The
+# flat store at the bucket root is read, never changed. After an upload, the whole of archive/ is
+# downloaded again and every object and digest is validated with ocfl-py.
+#
+# dry_run builds and validates in the runner and uploads nothing. The log holds counts only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and validate only; upload nothing"
+        required: true
+        type: boolean
+        default: true
+      allow_missing:
+        description: "Go on when some works' bytes are not in the bucket (they are listed in index/report.json)"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-build
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ocfl-py==2.1.0 pytest
+      - run: python -m pytest -q kb/archive/tests -p no:cacheprovider
+      - name: Download the flat store and the archive's inventories
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          echo "ENDPOINT=$endpoint" >> "$GITHUB_ENV"
+          aws s3 sync "s3://$R2_BUCKET/" "$RUNNER_TEMP/objects" --endpoint-url "$endpoint" --only-show-errors \
+            --exclude "*" --include "*.gz" --exclude "*/*"
+          aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/existing" --endpoint-url "$endpoint" --only-show-errors \
+            --exclude "*" --include "0=ocfl_1.1" --include "*/inventory.json"
+          echo "flat store: $(find "$RUNNER_TEMP/objects" -name '*.gz' | wc -l) objects;" \
+            "archive: $(find "$RUNNER_TEMP/existing" -name inventory.json -not -path '*/v[0-9]*' | wc -l) inventories"
+      - name: Build
+        env:
+          ALLOW_MISSING: ${{ inputs.allow_missing && '--allow-missing' || '' }}
+        run: |
+          python kb/archive/migrate.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
+            --out "$RUNNER_TEMP/out" $ALLOW_MISSING | tee "$RUNNER_TEMP/summary.json"
+          { echo '### Archive build'; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Validate what was built (complete on a first build)
+        run: |
+          if [ -f "$RUNNER_TEMP/out/archive/0=ocfl_1.1" ]; then
+            python kb/archive/validate.py "$RUNNER_TEMP/out/archive"
+          else
+            echo "Adding to an existing archive: validated after upload."
+          fi
+      - name: Upload, contents first and inventories last
+        if: ${{ !inputs.dry_run }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          # Three stages, so an interrupted upload never leaves an inventory that lists a missing file:
+          # content files and declarations, then version inventories, then the objects' root inventories.
+          python - "$out" <<'PY'
+          import json, pathlib, sys
+          out = pathlib.Path(sys.argv[1])
+          roots = {json.loads(x)["path"].removeprefix("archive/") for x in open(out / "index/works.jsonl")}
+          for path in sorted((out / "archive").rglob("*")) if (out / "archive").is_dir() else []:
+              if not path.is_file():
+                  continue
+              rel = path.relative_to(out / "archive")
+              stage = "1"
+              if path.name.startswith("inventory.json"):
+                  stage = "3" if rel.parent.as_posix() in roots else "2"
+              target = out / f"stage{stage}" / rel
+              target.parent.mkdir(parents=True, exist_ok=True)
+              path.rename(target)
+          PY
+          for stage in 1 2 3; do
+            [ -d "$out/stage$stage" ] || continue
+            aws s3 cp "$out/stage$stage" "s3://$R2_BUCKET/archive" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
+            echo "stage $stage: $(find "$out/stage$stage" -type f | wc -l) files"
+          done
+          aws s3 cp "$out/index" "s3://$R2_BUCKET/index" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
+      - name: Download the whole archive again and validate every object
+        if: ${{ !inputs.dry_run }}
+        run: |
+          aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/verify" --endpoint-url "$ENDPOINT" --only-show-errors
+          python kb/archive/validate.py "$RUNNER_TEMP/verify" | tee -a "$GITHUB_STEP_SUMMARY"
+          python - "$RUNNER_TEMP/verify" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          rows = [json.loads(x) for x in open(sys.argv[2])]
+          missing = [r["path"] for r in rows if not (root / r["path"].removeprefix("archive/")).is_file()]
+          print(f"{len(rows) - len(missing)} of {len(rows)} indexed files present in the bucket")
+          sys.exit(1 if missing else 0)
+          PY

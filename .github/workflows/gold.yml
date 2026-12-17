@@ -7,6 +7,7 @@ on:
       - "kb/experiments/**"
       - "kb/works/**"
       - "kb/extractor/**"
+      - "kb/archive/**"
       - ".github/workflows/gold.yml"
   push:
     branches:
@@ -16,6 +17,7 @@ on:
       - "kb/experiments/**"
       - "kb/works/**"
       - "kb/extractor/**"
+      - "kb/archive/**"
       - ".github/workflows/gold.yml"
 
 permissions:
@@ -37,6 +39,8 @@ jobs:
         run: python -m pytest -q kb/gold/tests -p no:cacheprovider
       - name: Tests for the experiment ledger and the no-model arms
         run: python -m pytest -q kb/experiments/tests kb/works/tests kb/extractor/tests -p no:cacheprovider
+      - name: Tests for the archive writer, metadata and index, validated with ocfl-py
+        run: pip install ocfl-py==2.1.0 && python -m pytest -q kb/archive/tests -p no:cacheprovider
       - name: Protocol shares no rule text with the extraction skill
         run: python kb/gold/protocol/overlap_check.py
       - name: Threshold reproduces from the synthetic set
