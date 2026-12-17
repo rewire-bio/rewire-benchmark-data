@@ -71,6 +71,32 @@ class TestResolve(unittest.TestCase):
         self.assertIsNone(resolve.choose("Splicing models", close, FakeLLM([{"choice": None}]))[0])
         self.assertIsNone(resolve.choose("Splicing models", close)[0])
 
+    def test_pmc_id(self):
+        self.assertEqual(resolve.pmc_id("13128491"), "PMC13128491")
+        self.assertEqual(resolve.pmc_id("https://www.ncbi.nlm.nih.gov/pmc/articles/123456"), "PMC123456")
+        self.assertEqual(resolve.pmc_id("pmc9848389"), "PMC9848389")
+        self.assertIsNone(resolve.pmc_id(None))
+
+    def test_shared_browser_starts_once(self):
+        started = []
+
+        class B:
+            def __enter__(self):
+                started.append(1)
+                return self
+
+            def __exit__(self, *e):
+                started.append(-1)
+
+            def new_paper(self):
+                started.append(0)
+        sb = browser.SharedBrowser(B)
+        for _ in range(3):
+            with sb() as b:
+                self.assertIsInstance(b, B)
+        sb.close()
+        self.assertEqual(started, [1, 0, 0, -1])
+
     def test_lookup_ids_fills_the_pmcid(self):
         def gj(url):
             return {"resultList": {"result": [{"title": "T", "doi": "10.1234/x", "pmcid": "PMC1", "pubYear": "2025"}]}}
@@ -103,6 +129,7 @@ class TestCheck(unittest.TestCase):
         self.assertFalse(check.verdict(LANDING, "supplement")[0])
         self.assertFalse(check.verdict(LANDING, "other")[0])
         self.assertTrue(check.verdict(b"PK\x03\x04rest", "supplement")[0])
+        self.assertFalse(check.verdict(b"<?xml version='1.0'?><error>none</error>", "supplement")[0])
         self.assertFalse(check.verdict(b"", "other")[0])
 
     def test_file_names(self):

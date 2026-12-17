@@ -7,6 +7,7 @@ bytes. The model may not type into forms, sign in or get past a captcha: it has 
 from __future__ import annotations
 
 import json
+import os
 import re
 
 from .check import verdict
@@ -111,7 +112,8 @@ class PlaywrightBrowser:
     def __enter__(self):
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch()
+        # ARCHIVE_AGENT_CHROMIUM points at a Chromium already on the machine (local runs).
+        self._browser = self._pw.chromium.launch(executable_path=os.environ.get("ARCHIVE_AGENT_CHROMIUM") or None)
         self._ctx = self._browser.new_context(accept_downloads=True, locale="en-GB")
         self._page = self._ctx.new_page()
         return self
@@ -119,6 +121,12 @@ class PlaywrightBrowser:
     def __exit__(self, *exc):
         self._browser.close()
         self._pw.stop()
+
+    def new_paper(self) -> None:
+        """A fresh context per paper, so one paper's cookies do not follow the next."""
+        self._ctx.close()
+        self._ctx = self._browser.new_context(accept_downloads=True, locale="en-GB")
+        self._page = self._ctx.new_page()
 
     def open(self, url: str) -> dict:
         try:
@@ -139,3 +147,29 @@ class PlaywrightBrowser:
             return resp.status, resp.headers.get("content-type"), resp.body()
         except Exception:
             return None, None, b""
+
+
+class SharedBrowser:
+    """One Chromium for the whole run. Playwright's sync API cannot be started twice in a process,
+    so each paper gets a new context in the same browser, not a new browser."""
+
+    def __init__(self, factory=PlaywrightBrowser):
+        self._factory, self._browser = factory, None
+
+    def __call__(self):
+        return self
+
+    def __enter__(self):
+        if self._browser is None:
+            self._browser = self._factory().__enter__()
+        else:
+            self._browser.new_paper()
+        return self._browser
+
+    def __exit__(self, *exc):
+        return False
+
+    def close(self):
+        if self._browser is not None:
+            self._browser.__exit__(None, None, None)
+            self._browser = None
