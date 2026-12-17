@@ -46,8 +46,8 @@ def verdict(raw: bytes, role_hint: str) -> tuple[bool, str, str]:
             return False, role_hint, f"not an article ({kind})"
         return v == "ok", role, f"{kind} {v}, {n} words"
     if role_hint == "supplement":
-        if kind == "html":
-            return False, role_hint, "html page, not a supplement"
+        if kind in ("html", "xml") and len(raw) < 20000:
+            return False, role_hint, f"small {kind} page ({len(raw)} bytes), not a supplement"
         return True, role_hint, f"{kind}, {len(raw)} bytes"
     if kind == "html" and re.search(rb"captcha|cf-chl|just a moment|access denied", raw[:20000], re.I):
         return False, role_hint, "bot check page"

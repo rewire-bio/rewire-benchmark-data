@@ -138,7 +138,7 @@ def cmd_fetch(a) -> int:
     llm = LLM(cap_usd=a.cap_usd)
     archived = archived_with_full_text(Path(a.works) if a.works else None)
     day = dt.date.today().isoformat()
-    factory = None if a.no_browser else browser_tier.PlaywrightBrowser
+    factory = None if a.no_browser else browser_tier.SharedBrowser()
     print(f"{len(lines)} requests; model {llm.model if llm.available else 'none (no OPENROUTER_API_KEY)'}; "
           f"cap {a.cap_usd} USD per run, {a.paper_cap_usd} per paper; {len(archived)} works already archived")
     results, n = [], 0
@@ -164,6 +164,8 @@ def cmd_fetch(a) -> int:
             res.flush()
             results.append(row)
             print(f"- {row['status']:9} {row['work_id'] or '':40} {request[:70]}  {row.get('roles') or row.get('reason') or ''}")
+    if factory is not None:
+        factory.close()
     if llm.disabled_reason:
         print(f"::warning::{llm.disabled_reason}; titles were matched without the model and the browser tier did not run")
     summary = summarise(results, llm)
