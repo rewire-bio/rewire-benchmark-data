@@ -293,8 +293,13 @@ class TestBench(unittest.TestCase):
     def test_sample_and_score(self):
         works = [{"work_id": f"doi:10.1234/{i}", "kind": "paper", "files": [{"role": "article-xml", "sha256": check.sha256(XML_ARTICLE)}]}
                  for i in range(5)] + [{"work_id": "doi:10.1234/none", "kind": "paper", "files": [{"role": "landing-page", "sha256": "x"}]}]
+        works[1]["files"].append({"role": "supplement", "sha256": "s1"})
         picked = bench.sample(works, 3)
         self.assertEqual(len(picked), 3)
+        self.assertEqual(picked[0]["work_id"], "doi:10.1234/1")
+        row_s = bench.score(works[1], {"status": "archived", "rec": {"work_id": "doi:10.1234/1"},
+                                       "files": [{"role": "supplement", "raw": b"PK"}], "log": []})
+        self.assertEqual((row_s["archive_supplements"], row_s["agent_supplements"], row_s["identical_supplements"]), (1, 1, 0))
         self.assertEqual(picked, bench.sample(works, 3))
         self.assertNotIn("doi:10.1234/none", [w["work_id"] for w in picked])
         w = works[0]

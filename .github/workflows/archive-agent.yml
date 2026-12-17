@@ -32,6 +32,11 @@ on:
           each title only, and what it finds is compared with the archive. Nothing is uploaded.
         required: false
         type: string
+      refetch:
+        description: Fetch even works the archive already holds with a full text (to replace thin files).
+        required: false
+        type: boolean
+        default: false
       no_browser:
         description: Open sources only; no model-driven browser.
         required: false
@@ -79,6 +84,7 @@ jobs:
           IN_PAPERS: ${{ inputs.papers }}
           IN_NOTIFY: ${{ inputs.notify_url }}
           IN_CAP: ${{ inputs.cap_usd }}
+          IN_REFETCH: ${{ inputs.refetch }}
           DISPATCH: ${{ toJSON(github.event.client_payload) }}
           ISSUE_BODY: ${{ github.event.issue.body }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -88,6 +94,7 @@ jobs:
           import json, os, re
           ev = os.environ["EVENT"]
           papers, notify, by, cap = [], "", os.environ["ACTOR"], os.environ.get("IN_CAP") or "1"
+          refetch = os.environ.get("IN_REFETCH") == "true"
           if ev == "workflow_dispatch":
               papers = os.environ["IN_PAPERS"].splitlines()
               notify = os.environ.get("IN_NOTIFY") or ""
@@ -97,6 +104,7 @@ jobs:
               notify = str(p.get("notify_url") or "")
               by = str(p.get("requested_by") or "repository_dispatch")
               cap = str(p.get("cap_usd") or "1")
+              refetch = p.get("refetch") is True
           else:
               papers = [re.sub(r"^\s*[-*\d.)]+\s+", "", l) for l in (os.environ.get("ISSUE_BODY") or "").splitlines()]
               by = f"issue #{os.environ['ISSUE_NUMBER']}"
@@ -107,7 +115,7 @@ jobs:
               raise SystemExit("notify_url must be https")
           open(os.environ["RUNNER_TEMP"] + "/papers.txt", "w").write("\n".join(papers) + "\n")
           with open(os.environ["GITHUB_ENV"], "a") as env:
-              env.write(f"NOTIFY_URL={notify}\nREQUESTED_BY={by}\nCAP_USD={cap}\n")
+              env.write(f"NOTIFY_URL={notify}\nREQUESTED_BY={by}\nCAP_USD={cap}\nREFETCH={'true' if refetch else ''}\n")
           print(f"{len(papers)} requests from {ev}, cap {cap} USD")
           PY
 
@@ -141,8 +149,11 @@ jobs:
           [ -n "$OPENROUTER_API_KEY" ] || echo "::warning::OPENROUTER_API_KEY is not set: no tie-breaks and no browser tier."
           browser=""
           [ "$NO_BROWSER" = "true" ] && browser="--no-browser"
+          # Refetch asks for papers the archive holds with a thin "full text", so nothing is skipped.
+          works="--works data/archive/works.jsonl"
+          [ "$REFETCH" = "true" ] && works=""
           python kb/archive_agent/agent.py fetch --papers "$RUNNER_TEMP/papers.txt" --out "$RUNNER_TEMP/out" \
-            --works data/archive/works.jsonl --cap-usd "$CAP_USD" --requested-by "$REQUESTED_BY" \
+            $works --cap-usd "$CAP_USD" --requested-by "$REQUESTED_BY" \
             ${NOTIFY_URL:+--notify-url "$NOTIFY_URL"} $browser
           cat "$RUNNER_TEMP/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
 

@@ -30,10 +30,18 @@ from .llm import LLM  # noqa: E402
 FULL = {"article-pdf", "article-xml", "article-html"}
 
 
-def sample(works: list[dict], n: int, seed: str = "bench-1") -> list[dict]:
-    """Papers with a full text, in a fixed pseudo-random order, the same kinds of id as the archive."""
+def has_supplement(w: dict) -> bool:
+    return any(f["role"] == "supplement" for f in w["files"])
+
+
+def sample(works: list[dict], n: int, seed: str = "bench-1", with_supplements: float = 0.5) -> list[dict]:
+    """Papers with a full text, in a fixed pseudo-random order. About with_supplements of them are
+    papers the archive holds supplements for, so the benchmark scores supplements as well."""
     papers = [w for w in works if w["kind"] == "paper" and {f["role"] for f in w["files"]} & FULL]
-    return sorted(papers, key=lambda w: hashlib.sha256(f"{seed}:{w['work_id']}".encode()).hexdigest())[:n]
+    order = sorted(papers, key=lambda w: hashlib.sha256(f"{seed}:{w['work_id']}".encode()).hexdigest())
+    supp = [w for w in order if has_supplement(w)][: round(n * with_supplements)]
+    rest = [w for w in order if not has_supplement(w)][: n - len(supp)]
+    return supp + rest
 
 
 def true_title(work: dict, get_json=net.get_json) -> str:
@@ -51,7 +59,11 @@ def score(work: dict, result: dict) -> dict:
     rec = result.get("rec") or {}
     same = found == work["work_id"] or any(
         work["work_id"] == f"{k}:{rec.get(v)}" for k, v in (("pmc", "pmcid"), ("arxiv", "arxiv")) if rec.get(v))
-    return {"work_id": work["work_id"], "found_work_id": found, "same_work": same, "status": result["status"],
+    arch_supp = {f["sha256"] for f in work["files"] if f["role"] == "supplement"}
+    got_supp = [f for f in files if f["role"] == "supplement"]
+    return {"work_id": work["work_id"], "found_work_id": found,
+            "archive_supplements": len(arch_supp), "agent_supplements": len(got_supp),
+            "identical_supplements": len(arch_supp & {sha256(f["raw"]) for f in got_supp}), "same_work": same, "status": result["status"],
             "reason": result.get("reason"), "resolved_by": result.get("resolved_by"),
             "archive_roles": sorted(archive_roles & (FULL | {"supplement"})), "agent_roles": sorted(got_roles),
             "full_text": bool(got_roles & FULL), "roles_matched": sorted(archive_roles & got_roles & (FULL | {"supplement"})),
@@ -72,13 +84,21 @@ def summarise(rows: list[dict], llm) -> str:
              f"- Found the same paper: {same} of {len(rows)} ({same / n:.0%})",
              f"- Got a full text of it: {ft} of {len(rows)} ({ft / n:.0%})",
              f"- Byte-identical to an archived file: {sum(r['identical_files'] > 0 for r in rows)} papers",
+             f"- Supplements: the archive holds {sum(r['archive_supplements'] for r in rows)} files for "
+             f"{sum(r['archive_supplements'] > 0 for r in rows)} of these papers; the agent got supplements for "
+             f"{sum(r['archive_supplements'] > 0 and r['agent_supplements'] > 0 for r in rows)} of them "
+             f"({sum(r['agent_supplements'] for r in rows if r['archive_supplements'])} files, "
+             f"{sum(r['identical_supplements'] for r in rows)} byte-identical to the archive's), and for "
+             f"{sum(not r['archive_supplements'] and r['agent_supplements'] > 0 for r in rows)} papers the archive holds none for",
              f"- Model calls {llm.calls}, spend {llm.spent_usd:.4f} USD", "",
              "| Archive role | Papers that have it | Agent got it |", "| --- | ---: | ---: |"]
     lines += [f"| {k} | {role_have[k]} | {role_got[k]} |" for k in sorted(role_have)]
-    lines += ["", "| Work | Found | Archive | Agent | Detail |", "| --- | --- | --- | --- | --- |"]
+    lines += ["", "| Work | Found | Archive | Agent | Supplements archive / agent / identical | Detail |",
+              "| --- | --- | --- | --- | --- | --- |"]
     for r in rows:
         lines.append(f"| {r['work_id']} | {'same' if r['same_work'] else (r['found_work_id'] or 'none')} | "
-                     f"{', '.join(r['archive_roles'])} | {', '.join(r['agent_roles'])} | {(r['reason'] or r['resolved_by'] or '')[:90]} |")
+                     f"{', '.join(r['archive_roles'])} | {', '.join(r['agent_roles'])} | "
+                     f"{r['archive_supplements']} / {r['agent_supplements']} / {r['identical_supplements']} | {(r['reason'] or r['resolved_by'] or '')[:90]} |")
     return "\n".join(lines) + "\n"
 
 

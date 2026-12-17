@@ -113,7 +113,8 @@ def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool
     files, log = open_sources(rec, get=get, get_json=get_json)
     have = {f["role"] for f in files}
     url = start_url(rec)
-    if use_browser and "article-pdf" not in have and url and llm.available and browser_factory:
+    # The browser looks for what the open sources did not give: the article PDF or any supplement.
+    if use_browser and not {"article-pdf", "supplement"} <= have and url and llm.available and browser_factory:
         try:
             with browser_factory() as b:
                 more, blog = browser_tier.run(rec, url, set(have), llm, b, cap_usd=paper_cap)
