@@ -1,0 +1,91 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-16-156c3875b698",
+    "statements": 2896543,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "de42ca79683692db61fb3bcd41ac22a1a097d9277e942c4a1945418fa6c944dc",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [
+    {
+      "entity": "H2O",
+      "relation": "family",
+      "target": "e1",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "H2O",
+      "relation": "variant_of",
+      "target": "e1",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "H2O",
+      "relation": "alias_of",
+      "target": "e1",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-16-156c3875b698",
+    "manifest_sha256": "677c7e943f3de11b6fad3958ec37d4c9699deef7dbaccc407937ffb150f2f997",
+    "batch_sha256": "de42ca79683692db61fb3bcd41ac22a1a097d9277e942c4a1945418fa6c944dc",
+    "added": [
+      {
+        "id": "intake-652-20261217-model-h2o",
+        "kind": "model",
+        "label": "H2O",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-652-20261217-source-h2o-a-foundation-model-bridging-histopathology-to-spatial-mu",
+            "in": "draft",
+            "kind": "source",
+            "label": "H2O: A Foundation Model Bridging Histopathology to Spatial Multi-Omics Profiling | bioRxiv",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-652-20261217-source-h2o-a-foundation-model-bridging-histopathology-to-spatial-mu",
+        "kind": "source",
+        "label": "H2O: A Foundation Model Bridging Histopathology to Spatial Multi-Omics Profiling | bioRxiv",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-652-20261217-model-h2o",
+            "in": "draft",
+            "kind": "model",
+            "label": "H2O",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
