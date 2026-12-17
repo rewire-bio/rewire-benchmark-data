@@ -115,7 +115,7 @@ version is in `inventory.json` under `versions`.
 | `rw:sourceRecords` | work | The source records (`data/entities/sources.jsonl`) the work was built from |
 | `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `preprint`, `other`, `file`, `unidentified` |
 | `rw:licenceStatement` | file | The licence as recorded, word for word |
-| `rw:tier`, `rw:visibility` | file | Publication tier `t0-public` to `t4-private`, and what may be mirrored publicly |
+| `rw:tier`, `rw:visibility` | file | The publication tier recorded before 2026-12-17. Kept as history; it no longer decides anything and will be dropped from new metadata |
 | `rw:licenceEvidence` | file | How the licence was found, when the uploader said |
 | `rw:identifiedBy`, `rw:doiSeen` | file | How the file was tied to its work (`inbox:<upload>`, `doi-in-first-4kb`, `none`); the first DOI seen in its bytes |
 | `rw:checkResult` | file | The byte check of a file offered as the article: verdict and words |
@@ -180,8 +180,10 @@ missing, under a per-paper spend cap. It writes only to `inbox/`.
 - **Validated after every build.** `archive-build.yml` downloads the whole of `archive/` and validates
   every object and digest with ocfl-py.
 - **Fixity.** A monthly re-validation of the whole archive. A mismatch is reported, not repaired.
-- **Tiers.** The bucket is private. Tier and visibility decide what may be copied to a public
-  mirror; t3 and t4 files never leave private storage.
+- **Everything private.** Every archived file stays in the private bucket, whatever its licence. What is
+  published is the metadata only: `index/` and each work's `ro-crate-metadata.json`, whose
+  `contentUrl` links every file to the place it was fetched from. The licence is recorded as
+  metadata and no longer decides whether bytes are published (decision of 2026-12-17, below).
 
 ## Code
 
@@ -203,11 +205,16 @@ missing, under a per-paper spend cap. It writes only to `inbox/`.
 | 2026-12-17 | Papers, repositories and web pages all go in the archive |
 | 2026-12-17 | The old flat store and the git index (`data/archive/objects`, `sources.jsonl`) stay until Tim agrees to retire them; nothing is deleted |
 | 2026-12-17 | No second copy with another provider yet: it needs an account and a key from Tim |
+| 2026-12-17 | No public/private split: all files stay private and only the metadata is published, linking to the originals (Tim, 19:22 UTC). Licences are recorded, not used to gate publication. No new objects go to the GitHub release mirror; the 1,822 objects already there stay until a private second copy exists, and removing them is Tim's call |
 | 2026-12-17 | Extraction results go to `derived/extractions/`; the 25 trial results at `extractions/2f6ceabd7d7c/` stay where they are |
 
 ## Open
 
-- A second copy of `archive/` with another provider.
+- A second copy of `archive/` with another provider. This matters more now: the public GitHub release
+  mirror is today the only second copy, and only for public-tier objects.
+- Whether to take the existing release assets down once that private copy exists.
+- How the metadata is published (for example a public read-only copy of `index/` and the RO-Crate files,
+  or a release of them).
 - When the flat store and the git index may be retired.
 - The 99 papers whose files sat unlisted in the flat store are being fetched whole by the archival
   agent; until then those files are `unidentified` works or `other` files on known works.
