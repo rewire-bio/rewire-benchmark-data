@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Benchmark the archival agent on papers the archive already holds.
+
+For each sampled paper the agent gets the title only, never the id. Its answer is compared with the
+archive: did it find the same work, did it get a full text, which of the archive's file roles did it
+get, and are any of its files byte-identical to the archived ones. Nothing is written to the bucket.
+
+    python kb/works/build.py > /dev/null
+    python kb/archive_agent/bench.py --works data/archive/works.jsonl --sample 30 --out <dir> [--cap-usd 1]
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    __package__ = "kb.archive_agent"
+
+from . import agent, net, resolve  # noqa: E402
+from .browser import PlaywrightBrowser  # noqa: E402
+from .check import sha256  # noqa: E402
+from .ids import parse_request  # noqa: E402
+from .llm import LLM  # noqa: E402
+
+FULL = {"article-pdf", "article-xml", "article-html"}
+
+
+def sample(works: list[dict], n: int, seed: str = "bench-1") -> list[dict]:
+    """Papers with a full text, in a fixed pseudo-random order, the same kinds of id as the archive."""
+    papers = [w for w in works if w["kind"] == "paper" and {f["role"] for f in w["files"]} & FULL]
+    return sorted(papers, key=lambda w: hashlib.sha256(f"{seed}:{w['work_id']}".encode()).hexdigest())[:n]
+
+
+def true_title(work: dict, get_json=net.get_json) -> str:
+    """The paper's published title, from Europe PMC or Crossref: the archive's names are descriptions."""
+    return resolve.lookup_ids(parse_request(work["work_id"].split(":", 1)[1]), get_json).get("title") or ""
+
+
+def score(work: dict, result: dict) -> dict:
+    archive_roles = {"article-pdf" if f["role"] == "preprint" else f["role"] for f in work["files"]}
+    archive_sha = {f["sha256"] for f in work["files"]}
+    files = result.get("files") or []
+    got_roles = {"article-pdf" if f["role"] == "preprint" else f["role"] for f in files}
+    got_sha = {sha256(f["raw"]) for f in files}
+    found = (result.get("rec") or {}).get("work_id")
+    rec = result.get("rec") or {}
+    same = found == work["work_id"] or any(
+        work["work_id"] == f"{k}:{rec.get(v)}" for k, v in (("pmc", "pmcid"), ("arxiv", "arxiv")) if rec.get(v))
+    return {"work_id": work["work_id"], "found_work_id": found, "same_work": same, "status": result["status"],
+            "reason": result.get("reason"), "resolved_by": result.get("resolved_by"),
+            "archive_roles": sorted(archive_roles & (FULL | {"supplement"})), "agent_roles": sorted(got_roles),
+            "full_text": bool(got_roles & FULL), "roles_matched": sorted(archive_roles & got_roles & (FULL | {"supplement"})),
+            "identical_files": len(archive_sha & got_sha), "agent_files": len(files),
+            "steps": [{k: v for k, v in s.items() if k != "raw"} for s in result.get("log") or []]}
+
+
+def summarise(rows: list[dict], llm) -> str:
+    n = len(rows) or 1
+    same = sum(r["same_work"] for r in rows)
+    ft = sum(r["full_text"] and r["same_work"] for r in rows)
+    role_have, role_got = Counter(), Counter()
+    for r in rows:
+        if r["same_work"]:
+            role_have.update(r["archive_roles"])
+            role_got.update(r["roles_matched"])
+    lines = [f"## Archival agent benchmark: {len(rows)} archived papers, title only", "",
+             f"- Found the same paper: {same} of {len(rows)} ({same / n:.0%})",
+             f"- Got a full text of it: {ft} of {len(rows)} ({ft / n:.0%})",
+             f"- Byte-identical to an archived file: {sum(r['identical_files'] > 0 for r in rows)} papers",
+             f"- Model calls {llm.calls}, spend {llm.spent_usd:.4f} USD", "",
+             "| Archive role | Papers that have it | Agent got it |", "| --- | ---: | ---: |"]
+    lines += [f"| {k} | {role_have[k]} | {role_got[k]} |" for k in sorted(role_have)]
+    lines += ["", "| Work | Found | Archive | Agent | Detail |", "| --- | --- | --- | --- | --- |"]
+    for r in rows:
+        lines.append(f"| {r['work_id']} | {'same' if r['same_work'] else (r['found_work_id'] or 'none')} | "
+                     f"{', '.join(r['archive_roles'])} | {', '.join(r['agent_roles'])} | {(r['reason'] or r['resolved_by'] or '')[:90]} |")
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--works", required=True)
+    p.add_argument("--sample", type=int, default=30)
+    p.add_argument("--out", required=True)
+    p.add_argument("--cap-usd", type=float, default=1.0)
+    p.add_argument("--paper-cap-usd", type=float, default=0.10)
+    p.add_argument("--no-browser", action="store_true")
+    a = p.parse_args(argv)
+    works = [json.loads(x) for x in Path(a.works).read_text().splitlines() if x.strip()]
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    llm = LLM(cap_usd=a.cap_usd)
+    rows = []
+    with open(out / "bench.jsonl", "w") as fh:
+        for w in sample(works, a.sample):
+            title = true_title(w)
+            if not title:
+                print(f"- no title found for {w['work_id']}, left out")
+                continue
+            result = agent.archive_one(title, llm=llm, archived=set(), use_browser=not a.no_browser,
+                                       paper_cap=a.paper_cap_usd,
+                                       browser_factory=None if a.no_browser else PlaywrightBrowser)
+            row = {"title": title, **score(w, result)}
+            fh.write(json.dumps(row) + "\n")
+            fh.flush()
+            rows.append(row)
+            print(f"- {'same' if row['same_work'] else 'DIFF':4} {w['work_id']:42} archive {row['archive_roles']} agent {row['agent_roles']}")
+    text = summarise(rows, llm)
+    (out / "summary.md").write_text(text)
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
@@ -23,6 +24,10 @@ class SpendCapReached(RuntimeError):
     pass
 
 
+class ModelUnavailable(RuntimeError):
+    """The provider refused the call (no credit, bad key, outage). The run carries on without a model."""
+
+
 class LLM:
     def __init__(self, cap_usd: float, model: str | None = None, api_key: str | None = None, post=None):
         self.cap_usd = cap_usd
@@ -30,11 +35,18 @@ class LLM:
         self.api_key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
         self.spent_usd = 0.0
         self.calls = 0
+        self.disabled_reason: str | None = None
         self._post = post or self._http_post
 
     @property
     def available(self) -> bool:
-        return bool(self.api_key)
+        return bool(self.api_key) and not self.disabled_reason
+
+    def _call(self, payload: dict) -> dict:
+        reply = self._post(payload)
+        if "choices" not in reply:
+            raise ValueError(f"no choices in reply: {str(reply.get('error') or reply)[:150]}")
+        return reply
 
     def _http_post(self, payload: dict) -> dict:
         req = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(), method="POST", headers={
@@ -46,12 +58,19 @@ class LLM:
     def ask_json(self, system: str, user: str, max_tokens: int = 600) -> dict:
         """One call; the reply must be a JSON object. Raises SpendCapReached before a call over the cap."""
         if not self.available:
-            raise RuntimeError("OPENROUTER_API_KEY is not set")
+            raise ModelUnavailable(self.disabled_reason or "OPENROUTER_API_KEY is not set")
         if self.spent_usd >= self.cap_usd:
             raise SpendCapReached(f"spent {self.spent_usd:.4f} of {self.cap_usd} USD")
-        reply = self._post({"model": self.model, "temperature": 0, "max_tokens": max_tokens,
+        try:
+            reply = self._call({"model": self.model, "temperature": 0, "max_tokens": max_tokens,
                             "usage": {"include": True},
-                            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+                                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 402, 403):
+                self.disabled_reason = f"model provider refused: HTTP {exc.code} ({'no credit' if exc.code == 402 else 'key refused'})"
+            raise ModelUnavailable(f"HTTP {exc.code}") from exc
+        except (urllib.error.URLError, TimeoutError, KeyError, ValueError) as exc:
+            raise ModelUnavailable(f"{type(exc).__name__}: {exc}"[:200]) from exc
         self.calls += 1
         usage = reply.get("usage") or {}
         cost = usage.get("cost")
