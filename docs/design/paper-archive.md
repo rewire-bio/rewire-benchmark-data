@@ -208,12 +208,12 @@ missing, under a per-paper spend cap. It writes only to `inbox/`.
 | 2026-12-17 | No public/private split: all files stay private and only the metadata is published, linking to the originals (Tim, 19:22 UTC). Licences are recorded, not used to gate publication. No new objects go to the GitHub release mirror; the 1,822 objects already there stay until a private second copy exists, and removing them is Tim's call |
 | 2026-12-17 | A second copy with another provider is deferred: Tim does not need a backup now (19:25 UTC). The GitHub release mirror stays as it is meanwhile |
 | 2026-12-17 | Extraction results go to `derived/extractions/`; the 25 trial results at `extractions/2f6ceabd7d7c/` stay where they are |
+| 2026-12-17 | The GitHub release mirror is retired (Tim, 19:24 UTC, with no second copy for now). Workflow `archive-mirror-retire.yml` (run 50154300012, 21:03 UTC) found all 871 mirrored files in R2 with the same name and size, then deleted the 16 releases and tags `archive/objects-0` to `archive/objects-f`. The manifest rows have `mirrors: []` (PR 672) and `npm run archive -- publish` refuses to run except as a dry run. R2 is now the only copy, and only workflows with the R2 secrets can read archived bytes |
 
 ## Open
 
-- A second copy of `archive/` with another provider (deferred by Tim, 2026-12-17). This matters more now: the public GitHub release
-  mirror is today the only second copy, and only for public-tier objects.
-- Whether to take the existing release assets down once that private copy exists.
+- A second copy of `archive/` with another provider (deferred by Tim, 2026-12-17). Since the release mirror was retired,
+  R2 is the only copy of every file.
 - How the metadata is published (for example a public read-only copy of `index/` and the RO-Crate files,
   or a release of them).
 - When the flat store and the git index may be retired.

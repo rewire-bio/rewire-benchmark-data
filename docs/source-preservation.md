@@ -1,5 +1,8 @@
 # Preserving source bytes
 
+> Since 17 Dec 2026 the GitHub release mirror is retired and every file stays private in R2; `archive publish`
+> runs only as a dry run. The archive design in force is [docs/design/paper-archive.md](design/paper-archive.md).
+
 Every claim in this store rests on a primary source. 45.2 percent of the evidence citations rest on
 bytes nobody holds: 47,081 of 104,243, measured in ADR 0003 over this store. This document says how
 a source is fetched and kept, what may be published from it, and how a licence decision is recorded
