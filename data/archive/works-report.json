@@ -11,12 +11,12 @@
    "works": 177
   },
   "paper": {
-   "files": 963,
+   "files": 968,
    "flags": {
     "landing-page-stored": 59,
-    "licence-missing": 209,
+    "licence-missing": 210,
     "no-full-text": 134,
-    "single-copy": 379,
+    "single-copy": 383,
     "source-record-without-file": 23
    },
    "source_records": 1145,
@@ -33,14 +33,14 @@
    "works": 645
   }
  },
- "inputs_sha256": "7493866fa7dc2defe66684eda2bf71f004500ba357a91dcd40e0cf833b14262a",
+ "inputs_sha256": "05f29c4e7f9a8dccfd0480f351e06a671c1d67a41da5912a38d2ee94e637312f",
  "paper_full_text": {
   "article-html": 36,
   "article-html+article-pdf": 16,
   "article-html+article-xml": 5,
   "article-pdf": 150,
-  "article-pdf+article-xml": 15,
-  "article-xml": 363,
+  "article-pdf+article-xml": 20,
+  "article-xml": 358,
   "none": 134
  },
  "papers_with_several_source_records": 292,
