@@ -90,3 +90,26 @@ def test_check_bytes_tells_articles_from_thin_files():
     got = check_bytes.run(works, lambda f: b"<body>short</body>" if f["sha256"] == "x" else None)
     assert got["counts"] == {"article-html not-available": 1, "article-xml thin": 1}
     assert [p["sha256"] for p in got["problems"]] == ["x"]
+
+
+def test_collect_pdfs_lists_xml_only_papers_and_stores_real_pdfs(tmp_path):
+    import collect_pdfs
+    assert collect_pdfs.pmcid_of("https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12/fullTextXML") == "PMC12"
+    assert collect_pdfs.pmcid_of("https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=345&rettype=xml") == "PMC345"
+    assert collect_pdfs.pmcid_of("https://www.biorxiv.org/content/x.xml") is None
+    f = lambda role, origin: {"role": role, "origin": origin, "sha256": role + origin, "source_ids": ["s1"]}
+    xml = f("article-xml", "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC12/fullTextXML")
+    works = [{"work_id": "a", "kind": "paper", "files": [xml]},
+             {"work_id": "b", "kind": "paper", "files": [xml, f("article-pdf", "https://x/y.pdf")]},
+             {"work_id": "c", "kind": "paper", "files": [f("article-xml", "https://www.biorxiv.org/content/x.xml")]},
+             {"work_id": "d", "kind": "repository", "files": [xml]}]
+    papers = collect_pdfs.candidates(works)
+    assert [(p["work_id"], p["pmcid"], p["source_id"]) for p in papers] == [("a", "PMC12", "s1")]
+    assert papers[0]["url"].endswith("accid=PMC12&blobtype=pdf")
+    two = papers + [{**papers[0], "work_id": "e", "pmcid": "PMC99", "url": "https://europepmc.org/x?accid=PMC99"}]
+    stored = []
+    fetch = lambda url: (200, "application/pdf", b"%PDF-1.7 x") if "PMC12" in url else (200, "text/html", b"<html>")
+    store = lambda path, paper, status, root: stored.append(path.name) or True
+    counts = collect_pdfs.collect(two, tmp_path / "out", fetch=fetch, store=store, delay=0)
+    assert counts == {"papers": 2, "stored": 1, "not_a_pdf": 1, "adopt_failed": 0} and stored == ["PMC12.pdf"]
+    assert collect_pdfs.collect(papers, tmp_path / "out", fetch=fetch, store=lambda *a: False, delay=0)["adopt_failed"] == 1
