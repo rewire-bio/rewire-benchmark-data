@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-17T15:02:19Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #651: intake-651-20261217-model-synteract. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "98a29e517e9fabc154c89a970a832fa7be899c1f13e3c8de06c6bf83d542c3bb",
+    "kg.json": "ce47a63c72082f289f8205986ee543fa9b06a7dfad7e689631693de4c3912f8d"
+  },
+  "source_artifacts": {
+    "intake-651-20261217-source-synteract-synthyra-research": "09bc61c1f876cf02bbe17c81db6e5122efa9c16b71510acb0e1a0b65fe2434b4"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/50082594498"
+}
