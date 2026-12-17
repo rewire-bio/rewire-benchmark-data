@@ -1,0 +1,64 @@
+"""Downloads with per-host pacing, retries and a browser-like client.
+
+A model never fetches anything: this module does, so a model's own refusals never matter.
+"""
+from __future__ import annotations
+
+import json
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0 Safari/537.36 rewire-archive-agent/1.0")
+HOST_DELAY_S = 2.5
+MAX_BYTES = 200 * 1024 * 1024
+
+_last: dict[str, float] = {}
+_lock = threading.Lock()
+
+
+def _pace(url: str, delay: float) -> None:
+    host = urllib.parse.urlsplit(url).netloc
+    with _lock:
+        wait = _last.get(host, 0) + delay - time.monotonic()
+        _last[host] = max(time.monotonic(), _last.get(host, 0) + delay)
+    if wait > 0:
+        time.sleep(wait)
+
+
+def get(url: str, *, accept: str = "*/*", timeout: int = 60, retries: int = 2,
+        delay: float = HOST_DELAY_S, headers: dict | None = None) -> tuple[int | None, str | None, bytes, str]:
+    """(status, content type, body, final url). Never raises: a failed fetch is (code or None, None, b'', url)."""
+    hdrs = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Language": "en"}
+    hdrs.update(headers or {})
+    for attempt in range(retries + 1):
+        _pace(url, delay)
+        req = urllib.request.Request(url, headers=hdrs)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read(MAX_BYTES + 1)[:MAX_BYTES]
+                return resp.status, resp.headers.get("Content-Type"), body, resp.geturl()
+        except urllib.error.HTTPError as exc:
+            if exc.code in (429, 500, 502, 503, 504) and attempt < retries:
+                time.sleep(5 * (attempt + 1))
+                continue
+            return exc.code, None, b"", url
+        except Exception:
+            if attempt < retries:
+                time.sleep(5 * (attempt + 1))
+                continue
+            return None, None, b"", url
+    return None, None, b"", url  # pragma: no cover
+
+
+def get_json(url: str, **kw) -> dict | list | None:
+    status, _, body, _ = get(url, accept="application/json", **kw)
+    if status != 200 or not body:
+        return None
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None

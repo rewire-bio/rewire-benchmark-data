@@ -1,0 +1,219 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from kb.archive_agent import agent, browser, check, ids, llm, resolve, sources  # noqa: E402
+
+XML_ARTICLE = ("<?xml version='1.0'?><article><front><article-title>Gene models</article-title></front><body>"
+               + "word " * 1600 + "</body></article>").encode()
+LANDING = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>cf-chl captcha</body></html>"
+
+
+class FakeLLM:
+    def __init__(self, replies):
+        self.replies, self.spent_usd, self.calls, self.available, self.model = list(replies), 0.0, 0, True, "fake"
+
+    def ask_json(self, system, user):
+        self.calls += 1
+        self.spent_usd += 0.001
+        return self.replies.pop(0) if self.replies else {"action": "done"}
+
+
+class TestIds(unittest.TestCase):
+    def test_parse_request(self):
+        p = ids.parse_request
+        self.assertEqual(p("https://doi.org/10.1038/S41586-026-1.")["work_id"], "doi:10.1038/s41586-026-1")
+        self.assertEqual(p("10.1101/2024.01.02.123456v2")["work_id"], "doi:10.1101/2024.01.02.123456")
+        self.assertEqual(p("https://www.biorxiv.org/content/10.64898/2026.10.08.757673v1.full.pdf")["work_id"],
+                         "doi:10.64898/2026.10.08.757673")
+        self.assertEqual(p("10.48550/arXiv.2401.01234")["work_id"], "arxiv:2401.01234")
+        self.assertEqual(p("arXiv:2401.01234v3")["work_id"], "arxiv:2401.01234")
+        self.assertEqual(p("2401.01234")["work_id"], "arxiv:2401.01234")
+        self.assertEqual(p("pmc12345678")["work_id"], "pmc:PMC12345678")
+        self.assertEqual(p("Evo 2: genome modelling across all domains of life")["kind"], "title")
+
+    def test_title_similarity(self):
+        self.assertEqual(ids.title_similarity("The <i>Evo</i> model!", "the evo model"), 1.0)
+        self.assertEqual(ids.title_similarity("", "x"), 0.0)
+
+
+class TestResolve(unittest.TestCase):
+    hits = [
+        {"title": "Genome language models for splicing", "doi": "10.1101/2025.01.01.111111", "via": "crossref"},
+        {"title": "Genome Language Models for Splicing.", "arxiv": "2501.01234", "doi": "10.48550/arxiv.2501.01234", "via": "arxiv"},
+        {"title": "Genome language models for splicing", "pmcid": "PMC999", "via": "europepmc"},
+        {"title": "Protein language models for folding", "doi": "10.1/other", "via": "crossref"},
+    ]
+
+    def test_merge_pools_ids_and_prefers_the_journal_doi(self):
+        recs = resolve.merge(self.hits)
+        self.assertEqual(len(recs), 2)
+        r = recs[0]
+        self.assertEqual((r["doi"], r["arxiv"], r["pmcid"]), ("10.1101/2025.01.01.111111", "2501.01234", "PMC999"))
+        self.assertEqual(r["work_id"], "doi:10.1101/2025.01.01.111111")
+
+    def test_choose(self):
+        recs = resolve.merge(self.hits)
+        rec, how = resolve.choose("Genome language models for splicing", recs)
+        self.assertEqual(rec["work_id"], "doi:10.1101/2025.01.01.111111")
+        self.assertIn("title match", how)
+        self.assertIsNone(resolve.choose("Something unrelated entirely", recs)[0])
+        close = [{"title": "Splicing models A", "work_id": "doi:a"}, {"title": "Splicing models B", "work_id": "doi:b"}]
+        rec, how = resolve.choose("Splicing models", close, FakeLLM([{"choice": 1, "why": "authors"}]))
+        self.assertEqual(rec["work_id"], "doi:b")
+        self.assertIsNone(resolve.choose("Splicing models", close, FakeLLM([{"choice": None}]))[0])
+        self.assertIsNone(resolve.choose("Splicing models", close)[0])
+
+    def test_lookup_ids_fills_the_pmcid(self):
+        def gj(url):
+            return {"resultList": {"result": [{"title": "T", "doi": "10.1234/x", "pmcid": "PMC1", "pubYear": "2025"}]}}
+        rec, how = resolve.resolve("doi:10.1234/X", get_json=gj)
+        self.assertEqual((rec["work_id"], rec["pmcid"], rec["title"]), ("doi:10.1234/x", "PMC1", "T"))
+
+
+class TestSources(unittest.TestCase):
+    def test_candidates_in_order(self):
+        def gj(url):
+            if "europepmc" in url:
+                return {"resultList": {"result": [{"pmcid": "PMC7", "license": "cc by"}]}}
+            if "api.biorxiv.org/details/biorxiv" in url:
+                return {"collection": [{"version": "1"}, {"version": "2", "license": "cc_by", "jatsxml": "https://x/j.xml"}]}
+            return None
+        c = sources.candidates({"doi": "10.1101/2025.01.01.111111", "work_id": "doi:10.1101/2025.01.01.111111"}, get_json=gj)
+        self.assertEqual([x["via"] for x in c], ["europepmc"] * 3 + ["biorxiv"] * 2)
+        self.assertTrue(c[4]["url"].endswith("10.1101/2025.01.01.111111v2.full.pdf"))
+        self.assertEqual(sources.arxiv({"arxiv": "2501.1", "work_id": "doi:10.1234/x"})[0]["role_hint"], "preprint")
+
+    def test_zenodo(self):
+        gj = lambda url: {"metadata": {"license": {"id": "cc-by-4.0"}}, "files": [{"key": "p.pdf", "links": {"self": "https://z/p.pdf"}}]}
+        self.assertEqual(sources.zenodo({"doi": "10.5281/zenodo.5"}, get_json=gj)[0]["role_hint"], "article-pdf")
+
+
+class TestCheck(unittest.TestCase):
+    def test_verdicts(self):
+        self.assertEqual(check.verdict(XML_ARTICLE, "article-pdf")[:2], (True, "article-xml"))
+        self.assertFalse(check.verdict(LANDING, "article-pdf")[0])
+        self.assertFalse(check.verdict(LANDING, "supplement")[0])
+        self.assertFalse(check.verdict(LANDING, "other")[0])
+        self.assertTrue(check.verdict(b"PK\x03\x04rest", "supplement")[0])
+        self.assertFalse(check.verdict(b"", "other")[0])
+
+    def test_file_names(self):
+        taken = set()
+        self.assertEqual(check.file_name(b"PK\x03\x04", "supplement", "u", taken), "supplement.zip")
+        self.assertEqual(check.file_name(b"PK\x03\x04", "supplement", "u", taken), "supplement-2.zip")
+        self.assertEqual(check.file_name(b"a,b", "other", "https://z/t.CSV?download=1", taken), "file.csv")
+
+
+class TestLLM(unittest.TestCase):
+    def test_parse_json_object(self):
+        self.assertEqual(llm.parse_json_object('Sure. ```json\n{"a": {"b": 1}}\n```'), {"a": {"b": 1}})
+        self.assertEqual(llm.parse_json_object("no json {broken"), {})
+
+    def test_spend_cap(self):
+        replies = iter([{"choices": [{"message": {"content": '{"x": 1}'}}], "usage": {"cost": 0.6}},
+                        {"choices": [{"message": {"content": '{"x": 2}'}}], "usage": {"prompt_tokens": 1000000}}])
+        m = llm.LLM(cap_usd=1.0, api_key="k", post=lambda payload: next(replies))
+        self.assertEqual(m.ask_json("s", "u"), {"x": 1})
+        self.assertEqual(m.ask_json("s", "u"), {"x": 2})
+        self.assertAlmostEqual(m.spent_usd, 1.2)
+        with self.assertRaises(llm.SpendCapReached):
+            m.ask_json("s", "u")
+        self.assertFalse(llm.LLM(cap_usd=1, api_key="").available)
+
+
+class FakeBrowser:
+    def __init__(self, pages, files):
+        self.pages, self.files, self.opened = pages, files, []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def open(self, url):
+        self.opened.append(url)
+        return self.pages.get(url, {"url": url, "status": 404, "links": []})
+
+    def fetch(self, url):
+        raw = self.files.get(url, b"")
+        return (200 if raw else 404), None, raw
+
+
+class TestArchiveOne(unittest.TestCase):
+    def test_open_sources_then_browser_then_upload(self):
+        def gj(url):
+            if "europepmc" in url:
+                return {"resultList": {"result": [{"title": "Gene models", "doi": "10.1234/x", "pmcid": "PMC1"}]}}
+            return None
+
+        def get(url, **kw):
+            if url.endswith("fullTextXML"):
+                return 200, "text/xml", XML_ARTICLE, url
+            return 200, "text/html", LANDING, url
+
+        landing = {"url": "https://doi.org/10.1234/x", "status": 200, "title": "Gene models", "text": "Article",
+                   "links": [{"text": "Download PDF", "href": "https://pub/x.pdf"},
+                             {"text": "Supplementary data", "href": "https://pub/s1.zip"}]}
+        fb = FakeBrowser({"https://doi.org/10.1234/x": landing}, {"https://pub/x.pdf": LANDING, "https://pub/s1.zip": b"PK\x03\x04zz"})
+        model = FakeLLM([{"action": "download", "link": 0, "role": "article-pdf"},
+                         {"action": "download", "link": 1, "role": "supplement"},
+                         {"action": "follow", "link": 99}, {"action": "done", "why": "no free PDF"}])
+        r = agent.archive_one("10.1234/X", llm=model, archived=set(), use_browser=True, paper_cap=1.0,
+                              browser_factory=lambda: fb, get=get, get_json=gj)
+        self.assertEqual(r["status"], "archived")
+        self.assertEqual(sorted(f["role"] for f in r["files"]), ["article-xml", "supplement"])
+        tier3 = [e for e in r["log"] if e.get("tier") == 3]
+        self.assertEqual([e["action"] for e in tier3], ["open", "download", "download", "follow", "done"])
+        self.assertFalse(tier3[1]["ok"])
+        with tempfile.TemporaryDirectory() as tmp:
+            d = agent.write_upload(Path(tmp), "2026-12-17", "gha-1-1", r["rec"], "10.1234/X", r["files"], r["log"],
+                                   "test", None, r["resolved_by"])
+            up = json.loads((d / "upload.json").read_text())
+            self.assertEqual(up["work_id"], "doi:10.1234/x")
+            self.assertEqual(sorted(f["name"] for f in up["files"]), ["article.xml", "supplement.zip"])
+            self.assertTrue((d / "article.xml").exists() and (d / "agent-log.json").exists())
+
+    def test_skipped_and_not_found(self):
+        gj = lambda url: None
+        get = lambda url, **kw: (404, None, b"", url)
+        r = agent.archive_one("10.1234/x", llm=FakeLLM([]), archived={"doi:10.1234/x"}, use_browser=False, paper_cap=0.1, get=get, get_json=gj)
+        self.assertEqual(r["status"], "skipped")
+        r = agent.archive_one("10.1234/y", llm=FakeLLM([]), archived=set(), use_browser=False, paper_cap=0.1, get=get, get_json=gj)
+        self.assertEqual(r["status"], "not_found")
+
+    def test_browser_stops_at_the_paper_cap(self):
+        fb = FakeBrowser({}, {})
+        model = FakeLLM([{"action": "follow", "link": 0}] * 50)
+        files, log = browser.run({"work_id": "doi:x"}, "https://doi.org/x", set(), model, fb, max_steps=40, cap_usd=0.0035)
+        self.assertEqual(files, [])
+        self.assertEqual(log[-1]["why"], "paper spend cap")
+        self.assertEqual(model.calls, 4)
+
+
+class TestNotify(unittest.TestCase):
+    def test_callback_and_dispatch(self):
+        sent = []
+        with tempfile.TemporaryDirectory() as tmp:
+            res = Path(tmp) / "results.jsonl"
+            res.write_text(json.dumps({"request": "x", "status": "archived", "upload": "inbox/d/u/"}) + "\n")
+            import os
+            os.environ.update({"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r"})
+            try:
+                rc = agent.main.__globals__["cmd_notify"](
+                    type("A", (), {"results": str(res), "notify_url": "https://cb", "run_url": "u", "spend_usd": 0.1,
+                                   "dispatch": "archive-inbox"})(),
+                    post=lambda url, payload, headers: sent.append((url, payload)) or 204)
+            finally:
+                del os.environ["GITHUB_TOKEN"], os.environ["GITHUB_REPOSITORY"]
+        self.assertEqual(rc, 0)
+        self.assertEqual(sent[0][0], "https://cb")
+        self.assertEqual(sent[1][1]["client_payload"]["uploads"], ["inbox/d/u/"])
+
+
+if __name__ == "__main__":
+    unittest.main()
