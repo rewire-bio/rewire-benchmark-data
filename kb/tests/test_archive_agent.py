@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from kb.archive_agent import agent, browser, check, ids, llm, resolve, sources  # noqa: E402
+from kb.archive_agent import agent, bench, net, browser, check, ids, llm, resolve, sources  # noqa: E402
 
 XML_ARTICLE = ("<?xml version='1.0'?><article><front><article-title>Gene models</article-title></front><body>"
                + "word " * 1600 + "</body></article>").encode()
@@ -15,6 +15,7 @@ LANDING = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head><bo
 class FakeLLM:
     def __init__(self, replies):
         self.replies, self.spent_usd, self.calls, self.available, self.model = list(replies), 0.0, 0, True, "fake"
+        self.disabled_reason = None
 
     def ask_json(self, system, user):
         self.calls += 1
@@ -38,6 +39,9 @@ class TestIds(unittest.TestCase):
     def test_title_similarity(self):
         self.assertEqual(ids.title_similarity("The <i>Evo</i> model!", "the evo model"), 1.0)
         self.assertEqual(ids.title_similarity("", "x"), 0.0)
+        self.assertGreater(ids.title_similarity("Evo 2: genome modeling and design across all domains of life",
+                                                "Genome modelling and design across all domains of life with Evo 2"), 0.9)
+        self.assertEqual(ids.title_similarity("Optimising tumour colour", "optimizing tumor color"), 1.0)
 
 
 class TestResolve(unittest.TestCase):
@@ -123,6 +127,24 @@ class TestLLM(unittest.TestCase):
         with self.assertRaises(llm.SpendCapReached):
             m.ask_json("s", "u")
         self.assertFalse(llm.LLM(cap_usd=1, api_key="").available)
+
+    def test_no_credit_turns_the_model_off(self):
+        import urllib.error
+
+        def refuse(payload):
+            raise urllib.error.HTTPError("u", 402, "Payment Required", {}, None)
+        m = llm.LLM(cap_usd=1.0, api_key="k", post=refuse)
+        with self.assertRaises(llm.ModelUnavailable):
+            m.ask_json("s", "u")
+        self.assertFalse(m.available)
+        self.assertIn("402", m.disabled_reason)
+        close = [{"title": "Splicing models for genomes", "work_id": "doi:a"}, {"title": "Splicing models for genomes.", "work_id": "doi:b"}]
+        rec, how = resolve.choose("Splicing models for genomes", close, llm.LLM(cap_usd=1.0, api_key="k", post=refuse))
+        self.assertEqual(rec["work_id"], "doi:a")
+        self.assertIn("model not used", how)
+        bad = llm.LLM(cap_usd=1.0, api_key="k", post=lambda p: {"error": {"message": "x"}})
+        with self.assertRaises(llm.ModelUnavailable):
+            bad.ask_json("s", "u")
 
 
 class FakeBrowser:
@@ -213,6 +235,43 @@ class TestNotify(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(sent[0][0], "https://cb")
         self.assertEqual(sent[1][1]["client_payload"]["uploads"], ["inbox/d/u/"])
+
+
+class TestNet(unittest.TestCase):
+    def test_a_host_that_keeps_failing_is_skipped(self):
+        import urllib.request
+        calls = []
+
+        def boom(req, timeout):
+            calls.append(req.full_url)
+            raise TimeoutError("slow")
+        orig, net.urllib.request.urlopen = net.urllib.request.urlopen, boom
+        try:
+            for i in range(5):
+                self.assertEqual(net.get(f"https://dead.example/{i}", delay=0)[0], None)
+        finally:
+            net.urllib.request.urlopen = orig
+            net._dead.clear()
+        self.assertEqual(len(calls), net.DEAD_AFTER)
+
+
+class TestBench(unittest.TestCase):
+    def test_sample_and_score(self):
+        works = [{"work_id": f"doi:10.1234/{i}", "kind": "paper", "files": [{"role": "article-xml", "sha256": check.sha256(XML_ARTICLE)}]}
+                 for i in range(5)] + [{"work_id": "doi:10.1234/none", "kind": "paper", "files": [{"role": "landing-page", "sha256": "x"}]}]
+        picked = bench.sample(works, 3)
+        self.assertEqual(len(picked), 3)
+        self.assertEqual(picked, bench.sample(works, 3))
+        self.assertNotIn("doi:10.1234/none", [w["work_id"] for w in picked])
+        w = works[0]
+        row = bench.score(w, {"status": "archived", "rec": {"work_id": "doi:10.1234/0"},
+                              "files": [{"role": "article-xml", "raw": XML_ARTICLE}], "log": []})
+        self.assertTrue(row["same_work"] and row["full_text"])
+        self.assertEqual((row["roles_matched"], row["identical_files"]), (["article-xml"], 1))
+        row2 = bench.score({"work_id": "pmc:PMC5", "files": []}, {"status": "archived", "rec": {"work_id": "doi:10.1/z", "pmcid": "PMC5"}})
+        self.assertTrue(row2["same_work"])
+        text = bench.summarise([row, row2], FakeLLM([]))
+        self.assertIn("Found the same paper: 2 of 2", text)
 
 
 if __name__ == "__main__":

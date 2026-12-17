@@ -17,6 +17,8 @@ HOST_DELAY_S = 2.5
 MAX_BYTES = 200 * 1024 * 1024
 
 _last: dict[str, float] = {}
+_dead: dict[str, int] = {}  # host -> connection failures this run; a host that fails 3 times is skipped
+DEAD_AFTER = 3
 _lock = threading.Lock()
 
 
@@ -29,9 +31,12 @@ def _pace(url: str, delay: float) -> None:
         time.sleep(wait)
 
 
-def get(url: str, *, accept: str = "*/*", timeout: int = 60, retries: int = 2,
+def get(url: str, *, accept: str = "*/*", timeout: int = 30, retries: int = 2,
         delay: float = HOST_DELAY_S, headers: dict | None = None) -> tuple[int | None, str | None, bytes, str]:
     """(status, content type, body, final url). Never raises: a failed fetch is (code or None, None, b'', url)."""
+    host = urllib.parse.urlsplit(url).netloc
+    if _dead.get(host, 0) >= DEAD_AFTER:
+        return None, None, b"", url
     hdrs = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Language": "en"}
     hdrs.update(headers or {})
     for attempt in range(retries + 1):
@@ -40,6 +45,7 @@ def get(url: str, *, accept: str = "*/*", timeout: int = 60, retries: int = 2,
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 body = resp.read(MAX_BYTES + 1)[:MAX_BYTES]
+                _dead.pop(host, None)
                 return resp.status, resp.headers.get("Content-Type"), body, resp.geturl()
         except urllib.error.HTTPError as exc:
             if exc.code in (429, 500, 502, 503, 504) and attempt < retries:
@@ -47,9 +53,10 @@ def get(url: str, *, accept: str = "*/*", timeout: int = 60, retries: int = 2,
                 continue
             return exc.code, None, b"", url
         except Exception:
-            if attempt < retries:
-                time.sleep(5 * (attempt + 1))
-                continue
+            # A connection that fails or times out is not retried: on a dead or blocking host a
+            # retry only multiplies the wait. Its count marks the host dead for the rest of the run.
+            with _lock:
+                _dead[host] = _dead.get(host, 0) + 1
             return None, None, b"", url
     return None, None, b"", url  # pragma: no cover
 

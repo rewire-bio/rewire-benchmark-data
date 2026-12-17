@@ -164,6 +164,8 @@ def cmd_fetch(a) -> int:
             res.flush()
             results.append(row)
             print(f"- {row['status']:9} {row['work_id'] or '':40} {request[:70]}  {row.get('roles') or row.get('reason') or ''}")
+    if llm.disabled_reason:
+        print(f"::warning::{llm.disabled_reason}; titles were matched without the model and the browser tier did not run")
     summary = summarise(results, llm)
     (out / "summary.md").write_text(summary)
     print(summary)
@@ -175,7 +177,8 @@ def summarise(results: list[dict], llm: LLM) -> str:
     c = Counter(r["status"] for r in results)
     lines = [f"## Archival agent: {len(results)} requests", "",
              f"archived {c['archived']}, skipped {c['skipped']}, not found {c['not_found']}, errors {c['error']}; "
-             f"model calls {llm.calls}, spend {llm.spent_usd:.4f} USD", "",
+             f"model calls {llm.calls}, spend {llm.spent_usd:.4f} USD"
+             + (f"; model off: {llm.disabled_reason}" if llm.disabled_reason else ""), "",
              "| Status | Work | Request | Detail |", "| --- | --- | --- | --- |"]
     for r in results:
         detail = ", ".join(r.get("roles") or []) or (r.get("reason") or "")
