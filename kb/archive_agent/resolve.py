@@ -24,6 +24,12 @@ def _year(v) -> int | None:
     return int(m.group(0)) if m else None
 
 
+def pmc_id(value) -> str | None:
+    """'PMC123' from 'PMC123', '123' or 'https://www.ncbi.nlm.nih.gov/pmc/articles/123'."""
+    m = re.search(r"(?:PMC)?(\d+)/?$", str(value or "").strip(), re.I)
+    return f"PMC{m.group(1)}" if m else None
+
+
 def _surname(name: str | None) -> str:
     parts = (name or "").split()
     return parts[-1] if parts else ""
@@ -48,7 +54,7 @@ def openalex_search(title: str, get_json=net.get_json) -> list[dict]:
     for it in data.get("results", []):
         doi = (it.get("doi") or "").removeprefix("https://doi.org/").lower() or None
         ids = it.get("ids") or {}
-        pmcid = (ids.get("pmcid") or "").rsplit("/", 1)[-1].upper() or None
+        pmcid = pmc_id(ids.get("pmcid"))
         out.append({"title": it.get("title") or "", "doi": doi, "pmcid": pmcid, "year": it.get("publication_year"),
                     "authors": [_surname((a.get("author") or {}).get("display_name")) for a in it.get("authorships", [])][:5],
                     "venue": ((it.get("primary_location") or {}).get("source") or {}).get("display_name"), "via": "openalex"})
@@ -62,7 +68,7 @@ def europepmc_search(query: str, get_json=net.get_json) -> list[dict]:
     out = []
     for it in (data.get("resultList") or {}).get("result", []):
         out.append({"title": it.get("title") or "", "doi": (it.get("doi") or "").lower() or None,
-                    "pmcid": it.get("pmcid"), "year": _year(it.get("pubYear")),
+                    "pmcid": pmc_id(it.get("pmcid")), "year": _year(it.get("pubYear")),
                     "authors": [a.strip().split(" ")[0] for a in (it.get("authorString") or "").split(",")][:5],
                     "venue": it.get("journalTitle") or it.get("bookOrReportDetails", {}).get("publisher"),
                     "via": "europepmc"})
@@ -185,7 +191,7 @@ def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
         rec["year"] = h.get("year")
         for k in ("doi", "pmcid"):
             if h.get(k) and not rec.get(k):
-                rec[k] = h[k]
+                rec[k] = pmc_id(h[k]) if k == "pmcid" else h[k]
     if not rec["title"] and rec.get("doi"):
         data = get_json(f"https://api.crossref.org/works/{Q(rec['doi'], safe='/')}") or {}
         msg = data.get("message") or {}

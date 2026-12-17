@@ -22,7 +22,7 @@ if __package__ in (None, ""):
     __package__ = "kb.archive_agent"
 
 from . import agent, net, resolve  # noqa: E402
-from .browser import PlaywrightBrowser  # noqa: E402
+from .browser import SharedBrowser  # noqa: E402
 from .check import sha256  # noqa: E402
 from .ids import parse_request  # noqa: E402
 from .llm import LLM  # noqa: E402
@@ -96,6 +96,7 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     llm = LLM(cap_usd=a.cap_usd)
     rows = []
+    shared = None if a.no_browser else SharedBrowser()
     with open(out / "bench.jsonl", "w") as fh:
         for w in sample(works, a.sample):
             title = true_title(w)
@@ -104,12 +105,14 @@ def main(argv=None) -> int:
                 continue
             result = agent.archive_one(title, llm=llm, archived=set(), use_browser=not a.no_browser,
                                        paper_cap=a.paper_cap_usd,
-                                       browser_factory=None if a.no_browser else PlaywrightBrowser)
+                                       browser_factory=shared)
             row = {"title": title, **score(w, result)}
             fh.write(json.dumps(row) + "\n")
             fh.flush()
             rows.append(row)
             print(f"- {'same' if row['same_work'] else 'DIFF':4} {w['work_id']:42} archive {row['archive_roles']} agent {row['agent_roles']}")
+    if shared is not None:
+        shared.close()
     text = summarise(rows, llm)
     (out / "summary.md").write_text(text)
     print(text)
