@@ -1,0 +1,113 @@
+name: Extract the bucket
+
+# Reads every paper in the archive bucket with one pinned extractor (kb/extractor/run.py) and stores
+# the results beside the papers:
+#
+#   works/<paper>/manifest.json           the paper and its files
+#   extractions/<version>/<paper>.json    what extractor <version> read from it
+#
+# Each run takes the papers that have no extraction at the current extractor version, so a paper
+# added to the bucket is picked up by the next run, and a changed extractor redoes every paper.
+# Model calls spend from ANTHROPIC_API_KEY, up to cap_usd and no further. Started by hand, or by a
+# repository_dispatch event of type paper-added (the hook for a bucket upload notification).
+# Restricted papers stay in the runner and the bucket: the log holds counts only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Most papers to extract in this run"
+        required: true
+        type: string
+        default: "25"
+      cap_usd:
+        description: "Hard stop for paid model calls in this run, in US dollars"
+        required: true
+        type: string
+        default: "0"
+  repository_dispatch:
+    types: [paper-added]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: extract-bucket
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  # A paper-added event extracts a few papers within a small fixed budget.
+  LIMIT: ${{ inputs.limit || '5' }}
+  CAP_USD: ${{ inputs.cap_usd || '5' }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: pip install -r kb/experiments/requirements.txt
+      - name: Check the inputs
+        run: |
+          [[ "$LIMIT" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "::error::limit must be 1 to 9999"; exit 1; }
+          [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+      - name: Restore paid answers from earlier runs
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/experiments/.cache
+          key: bucket-answers-${{ github.run_id }}
+          restore-keys: bucket-answers-
+      - name: Write the paper manifests and list what this extractor version has done
+        run: |
+          python kb/works/build.py > /dev/null
+          version=$(python kb/extractor/run.py --version)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          python kb/extractor/run.py --manifests "$RUNNER_TEMP/works"
+          aws s3 sync "$RUNNER_TEMP/works" "s3://$R2_BUCKET/works" --endpoint-url "$endpoint" --only-show-errors
+          aws s3 ls "s3://$R2_BUCKET/extractions/$version/" --endpoint-url "$endpoint" \
+            | awk '{print $4}' | sed 's/\.json$//' > "$RUNNER_TEMP/done.txt" || true
+          echo "extractor $version, $(wc -l < "$RUNNER_TEMP/done.txt") papers already done"
+          python kb/extractor/run.py --out "$RUNNER_TEMP/out" --done "$RUNNER_TEMP/done.txt" \
+            --limit "$LIMIT" --list-sources "$RUNNER_TEMP/sources.txt"
+      - name: Pull the papers' files
+        run: |
+          npx tsx scripts/archive/cli.ts pull --from release --sources-from "$RUNNER_TEMP/sources.txt" --quiet
+          npx tsx scripts/archive/cli.ts pull --from r2 --sources-from "$RUNNER_TEMP/sources.txt" --quiet
+      - name: Extract
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          python kb/extractor/run.py --out "$RUNNER_TEMP/out" --done "$RUNNER_TEMP/done.txt" \
+            --limit "$LIMIT" --cap-usd "$CAP_USD"
+      - name: Store the extractions in the bucket
+        if: always()
+        run: |
+          [ -d "$RUNNER_TEMP/out/$VERSION" ] || exit 0
+          aws s3 cp "$RUNNER_TEMP/out/$VERSION" "s3://$R2_BUCKET/extractions/$VERSION" --recursive \
+            --exclude "*" --include "*.json" --endpoint-url "$ENDPOINT" --only-show-errors
+          echo "stored $(find "$RUNNER_TEMP/out/$VERSION" -name '*.json' | wc -l) extractions under extractions/$VERSION/"
+      - name: Keep the paid answers for later runs
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: kb/experiments/.cache
+          key: bucket-answers-${{ github.run_id }}

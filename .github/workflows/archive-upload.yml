@@ -38,6 +38,12 @@ on:
           the same first N objects rather than carrying on from the last.
         required: false
         type: string
+      collect_pdfs:
+        description: >-
+          Also fetch the PDF of this many papers held only as Europe PMC XML, and store each under
+          the paper's existing source record (kb/works/collect_pdfs.py). Empty fetches none.
+        required: false
+        type: string
       dry_run:
         description: Select and report, transfer nothing, write nothing.
         required: false
@@ -127,6 +133,18 @@ jobs:
         run: |
           npm run -s archive -- fetch --concurrency 4 --delay-ms 2500 | tail -40
           npm run -s archive -- status | tee "$RUNNER_TEMP/status.txt"
+
+      # Asked for by hand only. A paper held as both XML and PDF tests a PDF reader with no labelling,
+      # so this adds the PDF beside the XML the archive already holds. The upload step below sends
+      # the new objects to the bucket like any other.
+      - name: Collect the PDF of papers held only as XML
+        if: ${{ !inputs.dry_run && inputs.collect_pdfs }}
+        env:
+          COLLECT: ${{ inputs.collect_pdfs }}
+        run: |
+          [[ "$COLLECT" =~ ^[0-9]+$ ]] || { echo "::error::collect_pdfs must be a whole number"; exit 1; }
+          python3 kb/works/build.py > /dev/null
+          python3 kb/works/collect_pdfs.py --out "$RUNNER_TEMP/pdfs" --limit "$COLLECT"
 
       - name: Upload to the bucket and mark the manifest
         env:

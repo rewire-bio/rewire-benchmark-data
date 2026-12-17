@@ -39,11 +39,39 @@ One place to try extraction methods against the dev gold (`kb/gold/dev`) and kee
 | `arms/pages.py` | Which PDF pages the two page arms send, the page image and the text layer. |
 | `arms/pdf_table_pages.py`, `prompts/pdf_table_pages.md` | PDF tables transcribed from the page image and the text layer. A page is sent when it has a table caption or three numeric rows (67 of the 180 dev pages, holding every gold PDF table cell). A cell is kept only if its value is in the page's text layer; pages not sent, and failed calls, are read by `pdf_rules`. |
 | `arms/figure_values.py`, `prompts/figure_values.md` | Data values printed inside figures, from the page image. A page is sent when it has a figure caption or is a one-page figure file (66 dev pages). Where a figure is drawn as text, a value missing from the text layer is dropped. |
+| `arms/pipeline.py` | The four model steps together, each unchanged, so it runs from their stored answers at no cost. |
 | `sources.py`, `dev-sources.json` | Rebuilds each dev paper's source folder and pre-pass from pinned sha256 hashes, and stops if the grid hash differs from the one the gold was made with. |
 | `.github/workflows/extraction-experiment.yml` | Runs one arm by hand with the repository's `ANTHROPIC_API_KEY`, up to `cap_usd`, and uploads the ledger entry and the answers. The entry joins `ledger.jsonl` by pull request. |
 
 A paid run is quoted to Tim before it starts. The entry records what its answers cost (`cost_usd`)
 and what the run itself paid (`paid_now_usd`, zero when every answer came from the cache).
+
+## First paid round, 17 December 2026
+
+One run of each model step on the dev papers, Opus 5.5 (`claude-opus-5-5`), effort high, through
+`extraction-experiment.yml`. Total spend $13.85 against a cap of $35.
+
+| Entry | Step | Calls | Cost | What it reads | Recall of that kind | Precision (primary) |
+|---|---|---:|---:|---|---:|---:|
+| `column-roles-624263a5bc` | Which columns are results | 86 | $1.14 | spreadsheet, markup tables | 0.975, 1.000 | 0.984 |
+| `pdf-table-pages-9382acf69e` | PDF tables from the page image | 67 | $3.49 | PDF tables | 0.692 | 0.277 |
+| `figure-values-26feaeea99` | Numbers printed in figures | 66, 1 failed | $3.46 | figures | 0.507 | 0.885 |
+| `text-results-e1f336ce1f` | Results in running text | 16, 1 failed | $5.76 | text | 0.528 | 0.735 |
+
+What this says, on one repeat each:
+
+- Labelling columns works. Keeping only the cells of columns the model calls results holds 97.5% of
+  spreadsheet results and every markup-table result, and raises precision from 0.743
+  (`grid-cells`) to 0.984.
+- Figures: half of the figure results at 0.885 precision. The agents read 3%, the text-layer rule
+  31% at 0.31 precision.
+- Running text: 53% at 0.735 precision, close to the Opus agent's 58%.
+- PDF tables: 69%, below the rules' 91% on these papers. Two of the five papers score near zero
+  (`p5ef174d25561` 0 of 39, `pcb7045c0c7af` 3 of 33, where the rules read 27 and 32), which is a
+  fault to find, not a ceiling. The rules' 91% does not hold on unseen papers (16%, see below); this
+  step has not been run on those yet.
+- The low overall F1 of each entry is expected: each step reads one kind of source.
+  `arms/pipeline.py` runs the four together from the same stored answers.
 
 ## The curated store against the gold
 
