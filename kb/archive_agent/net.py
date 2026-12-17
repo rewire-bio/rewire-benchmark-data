@@ -19,6 +19,9 @@ MAX_BYTES = 200 * 1024 * 1024
 _last: dict[str, float] = {}
 _dead: dict[str, int] = {}  # host -> connection failures this run; a host that fails 3 times is skipped
 DEAD_AFTER = 3
+# The open APIs every paper goes through: a slow answer from one of them is not a dead host.
+NEVER_DEAD = {"www.ebi.ac.uk", "europepmc.org", "api.crossref.org", "api.openalex.org", "api.biorxiv.org",
+              "export.arxiv.org", "arxiv.org", "api.unpaywall.org", "zenodo.org"}
 _lock = threading.Lock()
 
 
@@ -35,7 +38,7 @@ def get(url: str, *, accept: str = "*/*", timeout: int = 30, retries: int = 2,
         delay: float = HOST_DELAY_S, headers: dict | None = None) -> tuple[int | None, str | None, bytes, str]:
     """(status, content type, body, final url). Never raises: a failed fetch is (code or None, None, b'', url)."""
     host = urllib.parse.urlsplit(url).netloc
-    if _dead.get(host, 0) >= DEAD_AFTER:
+    if host not in NEVER_DEAD and _dead.get(host, 0) >= DEAD_AFTER:
         return None, None, b"", url
     hdrs = {"User-Agent": USER_AGENT, "Accept": accept, "Accept-Language": "en"}
     hdrs.update(headers or {})
