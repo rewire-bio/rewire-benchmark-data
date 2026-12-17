@@ -110,12 +110,15 @@ version is in `inventory.json` under `versions`.
 | `hasPart` | work | Every file |
 | `encodingFormat`, `contentSize`, `sha256` | file | Media type, bytes, checksum |
 | `contentUrl`, `sdDatePublished` | file | Where the file was fetched and when it was first stored |
-| `rw:kind` | work | `paper`, `repository`, `other` |
-| `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file` |
+| `rw:kind` | work | `paper`, `repository`, `other`, `unidentified` |
+| `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file`, `origin-unknown` |
 | `rw:sourceRecords` | work | The source records (`data/entities/sources.jsonl`) the work was built from |
-| `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `other`, `file` |
+| `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `preprint`, `other`, `file`, `unidentified` |
 | `rw:licenceStatement` | file | The licence as recorded, word for word |
 | `rw:tier`, `rw:visibility` | file | Publication tier `t0-public` to `t4-private`, and what may be mirrored publicly |
+| `rw:licenceEvidence` | file | How the licence was found, when the uploader said |
+| `rw:identifiedBy`, `rw:doiSeen` | file | How the file was tied to its work (`inbox:<upload>`, `doi-in-first-4kb`, `none`); the first DOI seen in its bytes |
+| `rw:checkResult` | file | The byte check of a file offered as the article: verdict and words |
 | `rw:copies`, `rw:sourceIds` | file | Where else a copy is kept; which source records the file was stored for |
 
 `rw:` is `https://rewire.it/ns/archive#`. The OCFL inventory records who made each version, when,
@@ -138,17 +141,29 @@ files them.
    `role_hint` is `article-pdf`, `article-xml`, `article-html`, `preprint`, `supplement` or
    `other`. `work_id` follows `work_key`.
 2. **Trigger.** The archival agent sends `repository_dispatch` type `archive-inbox` with
-   `client_payload.uploads`. An R2 event notification on `inbox/` can send the same once Tim sets the
-   Cloudflare rule. An hourly run picks up anything missed.
+   `client_payload.uploads`, which starts `archive-build.yml`. An hourly run of the same workflow
+   picks up anything missed and stops at once when no upload is waiting. An R2 event notification on
+   `inbox/` can send the same dispatch once Tim sets the Cloudflare rule.
 3. **Identify.** The work id from `upload.json`, else a DOI or arXiv id in the file, checked against
    Crossref or Europe PMC.
 4. **Check.** `kb/works/check_bytes.py`: a PDF needs 3 pages and 300 words of text layer, an XML or
    HTML 1,500 words. A file that fails is filed as `landing-page` or `other`, never as an article.
 5. **File.** A new work becomes a new object; a known work gets a new version. Unchanged files are
    not copied again.
-6. **Refuse.** What cannot be identified stays in `inbox/` with an `ingest-report.json`.
-7. **After.** Rebuild `index/`, then start extraction for the new or changed works at the pinned
-   extractor version.
+6. **Refuse.** What cannot be identified stays in `inbox/` with an `ingest-report.json` saying why.
+   A filed upload gets one too; an upload with a report is never read again. Uploads are not deleted.
+7. **After.** Rebuild `index/`. Extraction of new or changed works at the pinned extractor version is
+   started separately while extraction is paused.
+
+The same job files any flat-store object that no work lists. One whose first 4 KB name the DOI of a
+known work is added to that work as an `other` file (`rw:identifiedBy` `doi-in-first-4kb`). The rest
+become `unidentified` works at `unidentified/sha256/<hex>`, flagged `origin-unknown`, with any DOI seen
+recorded as `rw:doiSeen`, so no stored byte is outside the archive. Filing one properly later is a new
+version of the right work.
+
+**Add-only.** A build starts from what the archive already holds (each object's head
+`ro-crate-metadata.json`) and adds the index's works and what is waiting. A file once archived keeps
+its name and is never dropped from a later version, even when the git index no longer lists it.
 
 The archival agent that finds and downloads papers into the inbox is designed in
 [its own doc](https://claude.ai/artifact/CgBy74QCS4iTr4rip8KGAx) and lives in `kb/archive_agent/`:
@@ -175,6 +190,7 @@ missing, under a per-paper spend cap. It writes only to `inbox/`.
 | `kb/archive/ocfl_store.py` | Plans and writes OCFL versions (forward deltas), checks an object |
 | `kb/archive/crate.py` | Folder from work id, file names by role, licence URLs, the RO-Crate document |
 | `kb/archive/migrate.py` | Builds every work against the flat store, adds versions where a work changed, writes `index/` |
+| `kb/archive/ingest.py` | Files inbox uploads (byte check, role, work id) and unlisted flat-store objects as works for the build |
 | `kb/archive/validate.py` | Validates a storage root with ocfl-py |
 | `.github/workflows/archive-build.yml` | Runs the build in Actions (dry run by default), uploads, re-validates from the bucket |
 
@@ -192,6 +208,6 @@ missing, under a per-paper spend cap. It writes only to `inbox/`.
 ## Open
 
 - A second copy of `archive/` with another provider.
-- The ingest job (`inbox/` to `archive/`).
 - When the flat store and the git index may be retired.
-- 708 objects in the flat store that no work describes (`index/unindexed.jsonl`).
+- The 99 papers whose files sat unlisted in the flat store are being fetched whole by the archival
+  agent; until then those files are `unidentified` works or `other` files on known works.
