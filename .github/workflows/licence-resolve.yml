@@ -1,0 +1,43 @@
+name: Licence resolve
+
+# Asks the services that state a licence (Crossref, GitHub, Hugging Face, the preprint servers,
+# Europe PMC) for the licence of every source record and writes the answers as candidates
+# (scripts/licence/resolve.ts). It writes no source record. The result is pushed to the branch
+# bot/licence-resolve for a pull request, never to main. Started by hand. No model is called.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: licence-resolve
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Resolve
+        env:
+          GH_TOKEN: ${{ github.token }}  # read through `gh auth token`; the unauthenticated limit is 60 an hour
+        # The resolver exits non-zero while any served string has no row in the licence map. The
+        # candidates and the report are still written, and the report lists those strings.
+        run: npm run -s licence:resolve -- --cache "$RUNNER_TEMP/licence" || echo "::warning::resolver exit $?"
+      - name: Push the candidates to a branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/archive/licence-candidates.jsonl data/omics/audits maintenance/reports
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -q -m "Resolve licence candidates for every source record"
+          git push --force origin HEAD:refs/heads/bot/licence-resolve
+          git show --stat --format= HEAD | tail -5
