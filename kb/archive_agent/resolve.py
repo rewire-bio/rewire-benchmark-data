@@ -113,8 +113,17 @@ def work_id(rec: dict) -> str | None:
     return None
 
 
+PREPRINT_DOI = re.compile(r"^10\.(1101|64898|48550|21203|26434|20944|31219|22541)/")
+COMPONENT_DOI = re.compile(r"\.s\d{3}$|/supp|\.sup-?\d", re.I)
+
+
+def doi_rank(doi: str) -> int:
+    """Lower is better: a journal DOI, then a preprint DOI. Supplement DOIs are never used."""
+    return 1 if PREPRINT_DOI.match(doi) else 0
+
+
 def merge(hits: list[dict]) -> list[dict]:
-    """One record per normalised title, ids and sources pooled. A journal DOI beats an arXiv DOI."""
+    """One record per normalised title, ids and sources pooled. A journal DOI beats a preprint DOI."""
     by_title: dict[str, dict] = {}
     for h in hits:
         key = norm_title(h.get("title", ""))
@@ -127,8 +136,9 @@ def merge(hits: list[dict]) -> list[dict]:
             if h.get(k) and not rec.get(k):
                 rec[k] = h[k]
         d = h.get("doi")
-        if d and (not rec.get("doi") or rec["doi"].startswith("10.48550/")) and not (
-                rec.get("doi") and d.startswith("10.48550/")):
+        if d and COMPONENT_DOI.search(d):
+            d = None
+        if d and (not rec.get("doi") or doi_rank(d) < doi_rank(rec["doi"])):
             rec["doi"] = d
         if d and d.startswith("10.48550/arxiv.") and not rec.get("arxiv"):
             rec["arxiv"] = d.split("arxiv.", 1)[1]
@@ -186,7 +196,7 @@ def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
     else:
         rec["arxiv"] = req["value"]
         hits = europepmc_search(f'DOI:"10.48550/arxiv.{req["value"]}"', get_json)
-    for h in hits[:1]:
+    for h in [h for h in hits if not COMPONENT_DOI.search(h.get("doi") or "")][:1]:
         rec["title"] = h.get("title") or rec["title"]
         rec["year"] = h.get("year")
         for k in ("doi", "pmcid"):
