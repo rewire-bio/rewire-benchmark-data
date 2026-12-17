@@ -247,6 +247,13 @@ function status(): void {
  * the manifest, which is what a run beside a fetch has to do, because the
  * fetch owns the shard files while it is running. */
 async function publish(): Promise<number> {
+  if (!(values["dry-run"] ?? false)) {
+    console.error(
+      "archive publish is retired: the GitHub release mirror was removed on 2026-12-17 and every file stays private " +
+        "(docs/design/paper-archive.md). Only --dry-run still runs.",
+    );
+    return 1;
+  }
   const summary = await publishObjects({
     root,
     limit: number("limit"),
