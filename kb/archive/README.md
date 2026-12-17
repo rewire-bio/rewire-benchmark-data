@@ -1,0 +1,85 @@
+# The rewire-bio paper archive
+
+This folder is an [OCFL 1.1](https://ocfl.io/1.1/spec/) storage root. Every paper, repository
+and web page the database cites is one OCFL object here, with its files and a metadata file that
+says what each one is. Everything is plain files in folders: no software from rewire-bio is
+needed to read it.
+
+Design: https://claude.ai/artifact/NXFixqHYdQ2EAm9atoxrNB. Code: `kb/archive/` in
+rewire-bio/rewire-benchmark-data.
+
+## Where a work is
+
+The folder comes from the work id (`kb/works/build.py`, `work_key`):
+
+| Work id | Folder |
+| --- | --- |
+| `doi:10.1038/s41467-025-64972-0` | `papers/doi/10.1038_s41467-025-64972-0/` |
+| `arxiv:2401.01234` | `papers/arxiv/2401.01234/` |
+| `pmc:PMC1234567` | `papers/pmc/PMC1234567/` |
+| `github:owner/name` | `repositories/github/owner_name/` |
+| `huggingface:datasets/a/b` | `repositories/huggingface/datasets_a_b/` |
+| `url:example.org/board` | `pages/url/example.org_board/` |
+
+The kind is the first folder, the scheme the second, and the rest of the id is one folder name:
+characters other than letters, digits, `.`, `_` and `-` become `_`, and a name over 120
+characters keeps its first 107 and a `-` and the first 12 hex digits of the sha256 of the id.
+The real id is in each object's `inventory.json` (`id`), so the folder name never needs parsing.
+No two works share a folder: the build refuses if they would.
+
+## Inside a work
+
+```
+papers/doi/10.1038_s41467-025-64972-0/
+  0=ocfl_object_1.1
+  inventory.json, inventory.json.sha256   every version and every file, by sha256
+  v1/
+    inventory.json, inventory.json.sha256
+    content/
+      ro-crate-metadata.json              what the work and each file is
+      article.pdf, article.xml, article.html, landing-page.html, abstract.xml
+      supplements/<name from its URL>
+      metadata/<name>, other/<name>       (papers)
+      files/<path from its URL>           (repositories and pages)
+  v2/content/...                          only files that changed or were added
+```
+
+A version folder holds only the files that version added. The state of any version (which file
+is at which name) is in `inventory.json` under `versions`. Nothing in a version folder is ever
+rewritten: a correction, a new file or a licence fix is a new version. A second file that would
+take a name already used gets `-2`, `-3` before its extension, oldest first.
+
+Files are stored exactly as fetched, uncompressed: the sha256 in the inventory is the sha256 of
+the file in the bucket and of the original download.
+
+## The metadata file
+
+`ro-crate-metadata.json` is an [RO-Crate 1.2](https://www.researchobject.org/ro-crate/) metadata
+document: JSON-LD with schema.org terms. The root entity `./` is the work; there is one `File`
+entity per file.
+
+| Term | On | Meaning |
+| --- | --- | --- |
+| `identifier` | work | The work id |
+| `name`, `datePublished` | work | Title and year as recorded on the source records |
+| `license` | work, file | The licence as a URL, when the statement names one licence plainly |
+| `hasPart` | work | Every file |
+| `encodingFormat`, `contentSize`, `sha256` | file | Media type, bytes, checksum |
+| `contentUrl`, `sdDatePublished` | file | Where the file was fetched from and when it was first stored |
+| `rw:kind` | work | `paper`, `repository` or `other` |
+| `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file` |
+| `rw:sourceRecords` | work | The source records (`data/entities/sources.jsonl`) the work was built from |
+| `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `other`, `file` |
+| `rw:licenceStatement` | file | The licence as it was recorded, word for word |
+| `rw:tier`, `rw:visibility` | file | Publication tier `t0-public` to `t4-private`; what may be mirrored publicly |
+| `rw:copies` | file | Where else a copy is kept (`r2`, `github-release`) |
+| `rw:sourceIds` | file | The source records this file was stored for |
+
+`rw:` is `https://rewire.it/ns/archive#`.
+
+## Next to this folder
+
+The bucket also holds `index/` (rebuilt after every change, never edited: `works.jsonl`,
+`files.jsonl`, `report.json`), `inbox/` (uploads waiting to be filed), `derived/` (extractions
+and other outputs, by tool version), and, until it is retired, the old flat store of
+`<sha256>.gz` objects at the bucket root.
