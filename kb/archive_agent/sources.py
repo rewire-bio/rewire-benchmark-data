@@ -1,0 +1,121 @@
+"""Where a paper's files can be had without a browser: open APIs, in order of how reliable they are.
+
+Each function returns candidate downloads, not bytes: {url, role_hint, licence, licence_evidence, via}.
+The agent fetches them in order and keeps what passes the byte check.
+"""
+from __future__ import annotations
+
+import os
+import re
+import urllib.parse
+
+from . import net
+
+EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+Q = urllib.parse.quote
+
+
+def cand(url, role, via, licence=None, evidence=None) -> dict:
+    return {"url": url, "role_hint": role, "via": via, "licence": licence, "licence_evidence": evidence}
+
+
+def europepmc(rec: dict, get_json=net.get_json) -> list[dict]:
+    pmcid, licence = rec.get("pmcid"), None
+    if rec.get("doi"):
+        data = get_json(f"{EPMC}/search?format=json&resultType=core&pageSize=1&query=" + Q(f'DOI:"{rec["doi"]}"')) or {}
+        hits = (data.get("resultList") or {}).get("result", [])
+        if hits:
+            pmcid = pmcid or hits[0].get("pmcid")
+            licence = hits[0].get("license")
+    if not pmcid:
+        return []
+    ev = f"Europe PMC record {pmcid}" + (f" licence {licence}" if licence else "")
+    return [cand(f"{EPMC}/{pmcid}/fullTextXML", "article-xml", "europepmc", licence, ev),
+            cand(f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmcid}&blobtype=pdf", "article-pdf",
+                 "europepmc", licence, ev),
+            cand(f"{EPMC}/{pmcid}/supplementaryFiles", "supplement", "europepmc", licence, ev)]
+
+
+def arxiv(rec: dict, **_) -> list[dict]:
+    if not rec.get("arxiv"):
+        return []
+    role = "article-pdf" if (rec.get("work_id") or "").startswith("arxiv:") else "preprint"
+    return [cand(f"https://arxiv.org/pdf/{rec['arxiv']}", role, "arxiv", None,
+                 f"arXiv {rec['arxiv']}; licence on https://arxiv.org/abs/{rec['arxiv']}")]
+
+
+def biorxiv(rec: dict, get_json=net.get_json) -> list[dict]:
+    doi = rec.get("doi") or ""
+    if not doi.startswith(("10.1101/", "10.64898/")):
+        return []
+    for server, host in (("biorxiv", "www.biorxiv.org"), ("medrxiv", "www.medrxiv.org")):
+        data = get_json(f"https://api.biorxiv.org/details/{server}/{doi}") or {}
+        coll = data.get("collection") or []
+        if not coll:
+            continue
+        last = coll[-1]
+        v, lic = last.get("version", "1"), last.get("license")
+        ev = f"{server} API, version {v}" + (f", licence {lic}" if lic else "")
+        out = [cand(f"https://{host}/content/{doi}v{v}.full.pdf", "article-pdf", server, lic, ev)]
+        if last.get("jatsxml"):
+            out.insert(0, cand(last["jatsxml"], "article-xml", server, lic, ev))
+        return out
+    return []
+
+
+def unpaywall(rec: dict, get_json=net.get_json) -> list[dict]:
+    email = os.environ.get("UNPAYWALL_EMAIL")
+    if not rec.get("doi") or not email:
+        return []
+    data = get_json(f"https://api.unpaywall.org/v2/{Q(rec['doi'], safe='/')}?email={Q(email)}") or {}
+    out = []
+    for loc in data.get("oa_locations") or []:
+        ev = f"Unpaywall {loc.get('host_type')} location, version {loc.get('version')}"
+        if loc.get("url_for_pdf"):
+            out.append(cand(loc["url_for_pdf"], "article-pdf", "unpaywall", loc.get("license"), ev))
+    return out
+
+
+def openalex(rec: dict, get_json=net.get_json) -> list[dict]:
+    if not rec.get("doi"):
+        return []
+    data = get_json(f"https://api.openalex.org/works/doi:{Q(rec['doi'], safe='/')}") or {}
+    out = []
+    for loc in data.get("locations") or []:
+        if loc.get("pdf_url"):
+            out.append(cand(loc["pdf_url"], "article-pdf", "openalex", loc.get("license"),
+                            f"OpenAlex location {((loc.get('source') or {}).get('display_name'))}"))
+    return out
+
+
+def zenodo(rec: dict, get_json=net.get_json) -> list[dict]:
+    m = re.match(r"10\.5281/zenodo\.(\d+)$", rec.get("doi") or "")
+    if not m:
+        return []
+    data = get_json(f"https://zenodo.org/api/records/{m.group(1)}") or {}
+    lic = ((data.get("metadata") or {}).get("license") or {}).get("id")
+    out = []
+    for f in data.get("files") or []:
+        url = (f.get("links") or {}).get("self")
+        if url:
+            role = "article-pdf" if f.get("key", "").lower().endswith(".pdf") else "other"
+            out.append(cand(url, role, "zenodo", lic, f"Zenodo record {m.group(1)}"))
+    return out
+
+
+ORDER = (europepmc, biorxiv, arxiv, unpaywall, openalex, zenodo)
+
+
+def candidates(rec: dict, get_json=net.get_json) -> list[dict]:
+    seen, out = set(), []
+    for fn in ORDER:
+        try:
+            found = fn(rec, get_json=get_json)
+        except Exception as exc:  # one dead API must not stop the others
+            found = []
+            print(f"  {fn.__name__}: {type(exc).__name__}: {exc}")
+        for c in found:
+            if c["url"] not in seen:
+                seen.add(c["url"])
+                out.append(c)
+    return out

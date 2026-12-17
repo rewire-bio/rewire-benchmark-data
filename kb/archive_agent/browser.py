@@ -1,0 +1,141 @@
+"""Tier 3: a model drives a headless browser to find the files no open API lists.
+
+The model sees the page as text plus a numbered list of links, and answers with one action. The
+harness does every click and every download, in a real Chromium with normal headers, and checks the
+bytes. The model may not type into forms, sign in or get past a captcha: it has no action for that.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+from .check import verdict
+from .llm import SpendCapReached
+
+KEYWORDS = re.compile(r"pdf|download|full.?text|supplement|supporting|additional|appendix|data|xml|view|article", re.I)
+MAX_LINKS, MAX_TEXT = 60, 3500
+
+SYSTEM = """You help archive one scientific paper. You see one web page at a time: its text and a numbered
+list of its links. Get the paper's full text (PDF preferred, also XML or a full-text HTML page) and its
+supplementary files. Reply with exactly one JSON object, one of:
+{"action": "follow", "link": <n>, "why": "..."}                       open link n
+{"action": "download", "link": <n>, "role": "<role>", "why": "..."}   save the file behind link n
+{"action": "save_page", "role": "article-html", "why": "..."}          save this page: it is the full text
+{"action": "done", "why": "..."}                                      nothing more to get, or blocked
+role is one of article-pdf, article-xml, article-html, supplement.
+Only take files of this paper, not of related or cited papers. If the page is a bot check, a login
+or a paywall with no free copy, answer done. Do not repeat an action that already failed."""
+
+
+def ranked_links(links: list[dict]) -> list[dict]:
+    seen, out = set(), []
+    for ln in sorted(links, key=lambda ln: 0 if KEYWORDS.search(f"{ln['text']} {ln['href']}") else 1):
+        if ln["href"].startswith("http") and ln["href"] not in seen:
+            seen.add(ln["href"])
+            out.append(ln)
+    return out[:MAX_LINKS]
+
+
+def describe(page: dict, rec: dict, have: set[str], history: list[str]) -> tuple[str, list[dict]]:
+    links = ranked_links(page.get("links") or [])
+    need = [r for r in ("article-pdf", "article-xml", "supplement") if r not in have]
+    lines = [f"Paper: {rec.get('title') or '(title unknown)'} | DOI {rec.get('doi')} | {rec.get('work_id')}",
+             f"Already have: {', '.join(sorted(have)) or 'nothing'}. Still useful: {', '.join(need)}.",
+             f"Page: {page.get('url')} | {page.get('title', '')}",
+             "Text:", (page.get("text") or "")[:MAX_TEXT], "Links:"]
+    lines += [f"[{i}] {ln['text'][:80]} -> {ln['href'][:160]}" for i, ln in enumerate(links)]
+    if history:
+        lines += ["Steps so far:", *history[-12:]]
+    return "\n".join(lines), links
+
+
+def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int = 25,
+        cap_usd: float = 0.10) -> tuple[list[dict], list[dict]]:
+    """(files, log). files: {raw, role, url, why}. Stops at max_steps, at done, or when this
+    paper's spend reaches cap_usd."""
+    files, log, history = [], [], []
+    spent_at_start = llm.spent_usd
+    page = browser.open(start_url)
+    log.append({"step": 0, "action": "open", "url": start_url, "status": page.get("status")})
+    for step in range(1, max_steps + 1):
+        if llm.spent_usd - spent_at_start >= cap_usd:
+            log.append({"step": step, "action": "stop", "why": "paper spend cap"})
+            break
+        prompt, links = describe(page, rec, have, history)
+        try:
+            act = llm.ask_json(SYSTEM, prompt)
+        except SpendCapReached as exc:
+            log.append({"step": step, "action": "stop", "why": str(exc)})
+            break
+        kind = act.get("action")
+        entry = {"step": step, "action": kind, "why": str(act.get("why", ""))[:200]}
+        n = act.get("link")
+        link = links[n] if isinstance(n, int) and 0 <= n < len(links) else None
+        if kind == "done":
+            log.append(entry)
+            break
+        if kind == "follow" and link:
+            page = browser.open(link["href"])
+            entry |= {"url": link["href"], "status": page.get("status")}
+            history.append(f"{step}. opened {link['href']} (status {page.get('status')})")
+        elif kind == "download" and link:
+            role = act.get("role") if act.get("role") in ("article-pdf", "article-xml", "article-html", "supplement") else "supplement"
+            status, _, raw = browser.fetch(link["href"])
+            ok, role, why = verdict(raw, role)
+            entry |= {"url": link["href"], "status": status, "role": role, "ok": ok, "check": why}
+            history.append(f"{step}. download {link['href']} as {role}: {'kept' if ok else 'refused'} ({why})")
+            if ok:
+                files.append({"raw": raw, "role": role, "url": link["href"], "why": entry["why"]})
+                have.add("article-pdf" if role == "preprint" else role)
+        elif kind == "save_page":
+            raw = (page.get("html") or "").encode()
+            ok, role, why = verdict(raw, "article-html")
+            entry |= {"url": page.get("url"), "role": role, "ok": ok, "check": why}
+            history.append(f"{step}. saved page as article-html: {'kept' if ok else 'refused'} ({why})")
+            if ok:
+                files.append({"raw": raw, "role": role, "url": page.get("url"), "why": entry["why"]})
+                have.add(role)
+        else:
+            entry["error"] = "unknown action or link"
+            history.append(f"{step}. invalid reply {json.dumps(act)[:120]}")
+        log.append(entry)
+    return files, log
+
+
+class PlaywrightBrowser:
+    """Headless Chromium. Downloads go through the browser context, so they carry its cookies."""
+
+    def __init__(self, timeout_ms: int = 45000):
+        self.timeout_ms = timeout_ms
+
+    def __enter__(self):
+        from playwright.sync_api import sync_playwright
+        self._pw = sync_playwright().start()
+        self._browser = self._pw.chromium.launch()
+        self._ctx = self._browser.new_context(accept_downloads=True, locale="en-GB")
+        self._page = self._ctx.new_page()
+        return self
+
+    def __exit__(self, *exc):
+        self._browser.close()
+        self._pw.stop()
+
+    def open(self, url: str) -> dict:
+        try:
+            resp = self._page.goto(url, timeout=self.timeout_ms, wait_until="domcontentloaded")
+            self._page.wait_for_timeout(2500)
+        except Exception as exc:  # a PDF link starts a download instead of a page
+            return {"url": url, "status": None, "title": "", "text": f"(could not open as a page: {str(exc)[:200]}; "
+                    "it may be a file: try downloading it)", "links": [{"text": "this file", "href": url}], "html": ""}
+        links = self._page.eval_on_selector_all(
+            "a[href]", "els => els.map(e => ({text: (e.innerText || e.title || '').trim().slice(0, 120), href: e.href}))")
+        return {"url": self._page.url, "status": resp.status if resp else None, "title": self._page.title(),
+                "text": self._page.inner_text("body")[:20000] if self._page.query_selector("body") else "",
+                "links": links, "html": self._page.content()}
+
+    def fetch(self, url: str) -> tuple[int | None, str | None, bytes]:
+        try:
+            resp = self._ctx.request.get(url, timeout=self.timeout_ms)
+            return resp.status, resp.headers.get("content-type"), resp.body()
+        except Exception:
+            return None, None, b""
