@@ -67,6 +67,9 @@ jobs:
         run: |
           python kb/archive/migrate.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
             --out "$RUNNER_TEMP/out" $ALLOW_MISSING | tee "$RUNNER_TEMP/summary.json"
+          # Unindexed objects: key, size, media type and DOI only, never content, so they can be identified.
+          echo "unindexed objects (sha256, bytes, media type, DOI seen):"
+          python -c "import json,sys; [print(r['sha256'], r['bytes'], r['media_type'], r['doi_seen'] or '-') for r in map(json.loads, open(sys.argv[1]))]" "$RUNNER_TEMP/out/index/unindexed.jsonl"
           { echo '### Archive build'; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Validate what was built (complete on a first build)
         run: |
