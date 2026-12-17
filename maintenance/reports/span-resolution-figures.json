@@ -1,6 +1,6 @@
 {
   "command": "npm run spans -- measure",
-  "produced": "2026-12-16",
+  "produced": "2026-12-17",
   "documents": [
     "maintenance/reports/span-resolution-2026-11-18.md",
     "docs/adr/0002-claim-extraction.html"
@@ -93,8 +93,8 @@
     },
     {
       "path": "data/omics/layers/registry.jsonl",
-      "sha256": "3e708cfea4739ab8eb54f955972d03436269850fa65d426514248ee691b8acb4",
-      "lines": 4818
+      "sha256": "821a102ea476554701eb0eb165097a3d6f5244a2b6b378b1acfdb4d616ed68b5",
+      "lines": 4823
     },
     {
       "path": "scripts/omics/spans/cli.ts",
@@ -278,11 +278,11 @@
     "value_in_image": 3,
     "wrong_commits": 2,
     "wider_than_value": 1536,
-    "layers_read": 438,
-    "layers_astral": 30,
-    "astral_points": 2813,
+    "layers_read": 442,
+    "layers_astral": 31,
+    "astral_points": 2830,
     "grids_read": 178,
-    "later_layer": 2202,
+    "later_layer": 2205,
     "reason.no_column_geometry": 4216,
     "reason.no_column_geometry.pct": 7.9,
     "reason.no_capture": 448,
@@ -335,14 +335,14 @@
     "kind.sheet_cell.value_present": 7257,
     "kind.sheet_cell.value_in_image": 0,
     "kind.sheet_cell.no_value": 0,
-    "kind.table_cell.spans": 1715,
-    "kind.table_cell.value_exact": 1627,
-    "kind.table_cell.value_present": 1715,
+    "kind.table_cell.spans": 2053,
+    "kind.table_cell.value_exact": 1965,
+    "kind.table_cell.value_present": 2053,
     "kind.table_cell.value_in_image": 0,
     "kind.table_cell.no_value": 0,
-    "kind.grid_cell.spans": 3775,
-    "kind.grid_cell.value_exact": 3551,
-    "kind.grid_cell.value_present": 3775,
+    "kind.grid_cell.spans": 3437,
+    "kind.grid_cell.value_exact": 3213,
+    "kind.grid_cell.value_present": 3437,
     "kind.grid_cell.value_in_image": 0,
     "kind.grid_cell.no_value": 0,
     "kind.json_value.spans": 1845,
