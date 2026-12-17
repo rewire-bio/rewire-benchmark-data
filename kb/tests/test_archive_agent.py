@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from kb.archive_agent import agent, browser, check, ids, llm, resolve, sources  # noqa: E402
+from kb.archive_agent import agent, bench, browser, check, ids, llm, resolve, sources  # noqa: E402
 
 XML_ARTICLE = ("<?xml version='1.0'?><article><front><article-title>Gene models</article-title></front><body>"
                + "word " * 1600 + "</body></article>").encode()
@@ -213,6 +213,25 @@ class TestNotify(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(sent[0][0], "https://cb")
         self.assertEqual(sent[1][1]["client_payload"]["uploads"], ["inbox/d/u/"])
+
+
+class TestBench(unittest.TestCase):
+    def test_sample_and_score(self):
+        works = [{"work_id": f"doi:10.1234/{i}", "kind": "paper", "files": [{"role": "article-xml", "sha256": check.sha256(XML_ARTICLE)}]}
+                 for i in range(5)] + [{"work_id": "doi:10.1234/none", "kind": "paper", "files": [{"role": "landing-page", "sha256": "x"}]}]
+        picked = bench.sample(works, 3)
+        self.assertEqual(len(picked), 3)
+        self.assertEqual(picked, bench.sample(works, 3))
+        self.assertNotIn("doi:10.1234/none", [w["work_id"] for w in picked])
+        w = works[0]
+        row = bench.score(w, {"status": "archived", "rec": {"work_id": "doi:10.1234/0"},
+                              "files": [{"role": "article-xml", "raw": XML_ARTICLE}], "log": []})
+        self.assertTrue(row["same_work"] and row["full_text"])
+        self.assertEqual((row["roles_matched"], row["identical_files"]), (["article-xml"], 1))
+        row2 = bench.score({"work_id": "pmc:PMC5", "files": []}, {"status": "archived", "rec": {"work_id": "doi:10.1/z", "pmcid": "PMC5"}})
+        self.assertTrue(row2["same_work"])
+        text = bench.summarise([row, row2], FakeLLM([]))
+        self.assertIn("Found the same paper: 2 of 2", text)
 
 
 if __name__ == "__main__":

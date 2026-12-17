@@ -71,8 +71,9 @@ def europepmc_search(query: str, get_json=net.get_json) -> list[dict]:
 ATOM = "{http://www.w3.org/2005/Atom}"
 
 
-def arxiv_search(query: str, get=net.get) -> list[dict]:
-    status, _, body, _ = get(f"https://export.arxiv.org/api/query?max_results=5&search_query={Q(query)}",
+def arxiv_search(query: str, get=net.get, id_list: str | None = None) -> list[dict]:
+    q = f"id_list={Q(id_list)}" if id_list else f"max_results=5&search_query={Q(query)}"
+    status, _, body, _ = get(f"https://export.arxiv.org/api/query?{q}",
                              accept="application/atom+xml", delay=3.0)
     if status != 200 or not body:
         return []
@@ -158,7 +159,7 @@ def choose(request: str, recs: list[dict], llm=None) -> tuple[dict | None, str]:
     return None, f"none: best title match {best[0]:.2f} and no model to decide"
 
 
-def lookup_ids(req: dict, get_json=net.get_json) -> dict:
+def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
     """Metadata for a request that names an id. Always returns a record with the work_id."""
     rec = {"title": "", "work_id": req["work_id"], "via": ["request"]}
     if req["kind"] == "doi":
@@ -180,13 +181,16 @@ def lookup_ids(req: dict, get_json=net.get_json) -> dict:
         data = get_json(f"https://api.crossref.org/works/{Q(rec['doi'], safe='/')}") or {}
         msg = data.get("message") or {}
         rec["title"] = " ".join(msg.get("title") or [])
+    if not rec["title"] and rec.get("arxiv"):
+        hits = arxiv_search("", get, id_list=rec["arxiv"])
+        rec["title"] = hits[0]["title"] if hits else ""
     return rec
 
 
 def resolve(line: str, llm=None, get_json=net.get_json, get=net.get) -> tuple[dict | None, str]:
     req = parse_request(line)
     if req["kind"] != "title":
-        return lookup_ids(req, get_json), f"id given ({req['kind']})"
+        return lookup_ids(req, get_json, get), f"id given ({req['kind']})"
     title = req["value"]
     hits = crossref_search(title, get_json) + openalex_search(title, get_json)
     hits += europepmc_search(f'TITLE:"{title}"', get_json)

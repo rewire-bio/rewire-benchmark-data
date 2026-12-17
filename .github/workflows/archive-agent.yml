@@ -15,7 +15,7 @@ on:
     inputs:
       papers:
         description: One title, DOI, arXiv id or PMC id per line.
-        required: true
+        required: false
         type: string
       notify_url:
         description: URL to POST the results to when the run ends (optional).
@@ -26,6 +26,12 @@ on:
         required: false
         type: string
         default: "1"
+      benchmark:
+        description: >-
+          Instead of papers, benchmark the agent on this many papers the archive already holds: it gets
+          each title only, and what it finds is compared with the archive. Nothing is uploaded.
+        required: false
+        type: string
       no_browser:
         description: Open sources only; no model-driven browser.
         required: false
@@ -108,7 +114,24 @@ jobs:
       - name: List the works already archived
         run: python kb/works/build.py > /dev/null
 
+      - name: Benchmark on archived papers
+        if: ${{ inputs.benchmark }}
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
+          ARCHIVE_AGENT_MODEL: ${{ vars.ARCHIVE_AGENT_MODEL }}
+          SAMPLE: ${{ inputs.benchmark }}
+          NO_BROWSER: ${{ inputs.no_browser }}
+        run: |
+          [[ "$SAMPLE" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "::error::benchmark must be 1 to 999"; exit 1; }
+          browser=""
+          [ "$NO_BROWSER" = "true" ] && browser="--no-browser"
+          python kb/archive_agent/bench.py --works data/archive/works.jsonl --sample "$SAMPLE" \
+            --out "$RUNNER_TEMP/bench" --cap-usd "$CAP_USD" $browser
+          cat "$RUNNER_TEMP/bench/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Find and download the papers
+        if: ${{ !inputs.benchmark }}
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
@@ -169,4 +192,5 @@ jobs:
             ${{ runner.temp }}/out/results.jsonl
             ${{ runner.temp }}/out/summary.md
             ${{ runner.temp }}/out/not-found/
+            ${{ runner.temp }}/bench/
           if-no-files-found: ignore

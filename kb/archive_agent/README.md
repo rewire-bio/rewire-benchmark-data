@@ -52,3 +52,10 @@ cost, and a reply without one is priced high so the cap still holds.
 ## Secrets
 
 `R2_*` (set), `OPENROUTER_API_KEY`, `UNPAYWALL_EMAIL`, optional `ARCHIVE_NOTIFY_TOKEN`.
+
+## Benchmark
+
+`bench.py` (or the workflow's `benchmark` input) samples papers the archive already holds with a full
+text, looks up each one's published title, and gives the agent the title only. It reports how often
+the agent found the same work, got a full text, got each of the archive's file roles, and fetched a
+byte-identical file. Nothing is uploaded.
