@@ -1,0 +1,67 @@
+name: Archive mirror retire
+
+# Removes the public copy of archived files: the release tags archive/objects-<0-f> on this
+# repository. The bucket is the one home of every file (docs/design/paper-archive.md), and only
+# metadata is published. Before a tag is deleted, every file on it is looked up in the bucket by
+# name and size, and one missing file stops the run with nothing deleted. The bucket is only read.
+# Started by hand. A dry run, the default, checks and deletes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check every file is in the bucket and delete nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive-mirror-retire
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+    steps:
+      - name: List the files on the mirror
+        run: |
+          for shard in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do
+            tag="archive/objects-$shard"
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .id 2>/dev/null) || continue
+            page=1
+            while :; do
+              rows=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets?per_page=100&page=$page" --jq '.[] | [.name, .size] | @tsv')
+              [ -n "$rows" ] || break
+              printf '%s\n' "$rows" | sed "s|^|$tag\t|" >> "$RUNNER_TEMP/assets.tsv"
+              page=$((page + 1))
+            done
+          done
+          touch "$RUNNER_TEMP/assets.tsv"
+          echo "$(wc -l < "$RUNNER_TEMP/assets.tsv") files on $(cut -f1 "$RUNNER_TEMP/assets.tsv" | sort -u | wc -l) tags"
+      - name: Check every file is in the bucket
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          missing=0
+          while IFS=$'\t' read -r tag name size; do
+            held=$(aws s3api head-object --bucket "$R2_BUCKET" --key "$name" --endpoint-url "$endpoint" --query ContentLength --output text 2>/dev/null || echo none)
+            if [ "$held" != "$size" ]; then echo "not in the bucket as on the mirror: $name ($size bytes on the mirror, $held in the bucket)"; missing=$((missing + 1)); fi
+          done < "$RUNNER_TEMP/assets.tsv"
+          echo "$missing of $(wc -l < "$RUNNER_TEMP/assets.tsv") files differ or are missing"
+          if [ "$missing" != 0 ]; then echo "::error::The bucket does not hold every mirrored file. Nothing was deleted."; exit 1; fi
+      - name: Delete the mirror's tags
+        if: ${{ !inputs.dry_run }}
+        run: |
+          for tag in $(cut -f1 "$RUNNER_TEMP/assets.tsv" | sort -u); do
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            echo "deleted $tag"
+          done
