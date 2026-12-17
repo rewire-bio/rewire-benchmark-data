@@ -1,6 +1,18 @@
-# Scheduled agents
+# The agent team
 
-Agents that run from GitHub Actions and call the Claude API. They are paid from the API credits linked to the owner's Claude plan (#253). The whole fleet should stay under about $100 a month, so each run writes its token use and estimated cost to the job summary.
+The agents and pipelines that keep the database, all run from GitHub Actions. Three agents use a model to make choices; everything after a paper is in the bucket is a pipeline with no agent in it.
+
+| Role | What it does | Workflow | Model |
+| --- | --- | --- | --- |
+| [Discovery](#discovery-scan) | Finds models, methods, benchmarks and datasets the database lacks, and files an issue for each | `discovery.yml`, daily | Claude (Haiku 5.5, Sonnet 5.5) |
+| [Archival](#archival-agent) | Takes a paper title or id, finds the paper and puts its files in the bucket's `inbox/` | `archive-agent.yml`, on request | DeepSeek through OpenRouter |
+| [Ingestion](ingestion.md#the-ingestion-pipeline) | A pipeline, not an agent: runs after archival, files each inbox upload into the archive and reads it with the pinned extractor | Being wired: [what is built](ingestion.md#what-is-built-and-what-is-not) | Only inside the pinned extractor |
+| [Intake](#intake-agent) and [reviewer](#reviewer-agent) | Turn an `entity-request` issue into a pull request of entity records, and review it | `intake.yml`, `reviewer.yml` | Claude |
+| [Watcher](#disagreement-watcher), [digest](#weekly-digest), [sweep](#monthly-entity-sweep) | Lead issues from new discrepancies, the weekly digest, the monthly check of stored entities | `watcher.yml`, `digest.yml`, `sweep.yml` | Claude (watcher, sweep) or none (digest) |
+
+The order a paper goes through: discovery (or a person, or an issue) names it, the archival agent fetches it into `inbox/`, and the ingestion pipeline does the rest. The bucket is the one source the database is derived from, so nothing downstream fetches a paper itself.
+
+The Claude agents are paid from the API credits linked to the owner's Claude plan (#253). The whole fleet should stay under about $100 a month, so each run writes its token use and estimated cost to the job summary. The archival agent is paid from the OpenRouter key and capped per run and per paper.
 
 ## Discovery scan
 
@@ -179,6 +191,25 @@ A Sonnet 5.5 request about biology can be refused (refusal category `bio`). Judg
 - A candidate whose name or alias is a common word in some issue title ("Atlas", "Evo", "State", "Cell") is dropped as known. The summary lists it under Skipped with the issue it matched, so it can be filed by hand. Title matching was left strict for the first live runs.
 - The rejected-candidate cache has not run in Actions yet. The script side is tested; the restore and save steps first run on the first scheduled or manual run after #339.
 - A resource stored under a different name, not just another spelling or version, is not recognised by the script. The judge and the intake agent's duplicate check are what catch it.
+
+## Archival agent
+
+`.github/workflows/archive-agent.yml` runs `kb/archive_agent/agent.py`. Give it a paper's title, DOI, arXiv id or PMC id; it finds the paper, downloads its files and writes them to the bucket's `inbox/`. It is the only member of the team that fetches papers. How it works, its inbox contract and its secrets are in [kb/archive_agent/README.md](../kb/archive_agent/README.md); the design is https://claude.ai/artifact/CgBy74QCS4iTr4rip8KGAx.
+
+How to ask: run the workflow by hand with one request per line, send a `repository_dispatch` of type `archive-paper`, or label an issue `archive-paper` (each line of its body is a request, and the run comments back).
+
+What it does, in short:
+
+1. Resolves each request to a work id through Crossref, OpenAlex, Europe PMC and arXiv. The model only breaks a tie between close title matches.
+2. Skips a work the archive already holds with a full text.
+3. Downloads from open sources by code (Europe PMC, bioRxiv and medRxiv, arXiv, Unpaywall, OpenAlex, Zenodo). Only when there is still no article PDF does the model drive a headless browser from the DOI page: at most 25 steps and $0.10 a paper. It cannot type, sign in or pass a captcha.
+4. Checks every file with `kb/works/check_bytes.py`, so a landing page or bot check never counts as the article.
+5. Writes `inbox/<yyyy-mm-dd>/gha-<run_id>-<n>/`: the files, `agent-log.json`, then `upload.json` last.
+6. Posts the results to `notify_url` if one was given, and sends a `repository_dispatch` of type `archive-inbox` listing the uploads. That event is what starts the ingestion pipeline.
+
+The model is DeepSeek through OpenRouter (`deepseek/deepseek-chat`, or the repository variable `ARCHIVE_AGENT_MODEL`), because publisher sites block or are refused by Claude. The model only chooses; the harness fetches every byte. Spend is capped per run (`cap_usd`, default $1) and per paper.
+
+It never writes to `archive/`, `index/` or the database, and it starts no extraction: it sends `archive-inbox`, not `paper-added`, because `paper-added` starts paid extraction.
 
 ## Intake agent
 

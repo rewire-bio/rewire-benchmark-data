@@ -1,6 +1,36 @@
 # Paper ingestion
 
-This document explains how a paper moves from a link, DOI, or local file into archived bytes, text layers, and candidate table rows, and which parts of the collection path are not automated yet.
+This document explains what happens to a paper after the archival agent has put it in the bucket, how the older per-paper path turns a link, DOI, or local file into archived bytes, text layers, and candidate table rows, and which parts are not automated yet.
+
+## The ingestion pipeline
+
+Ingestion is a pipeline, not an agent. It starts after the [archival agent](agents.md#archival-agent) has put a paper's files in the bucket's `inbox/`, and it makes no choices a model would make: the only model calls are inside the pinned extractor, whose version is fixed by its fingerprint. It never fetches a paper; a paper that is not in the bucket is a request to the archival agent.
+
+```
+archival agent  ->  inbox/<date>/<upload>/upload.json
+                    repository_dispatch archive-inbox
+ingestion       ->  1. file: the upload becomes a new version of its work in archive/ (OCFL + RO-Crate), index/ rebuilt
+                    2. extract: kb/extractor/run.py at the pinned version, results under derived/
+                    3. records: extractions become needs_review records in the store
+```
+
+1. **File.** Each upload whose `upload.json` is complete is checked again with `kb/works/check_bytes.py` and added to its work's OCFL object in `archive/` (a new version; nothing earlier is rewritten), with the RO-Crate metadata of each file. `index/` is rebuilt. The upload is then removed from `inbox/`. An upload that fails the check stays in `inbox/` with a reason. The archive layout is in [kb/archive/README.md](../kb/archive/README.md).
+2. **Extract.** `extract-bucket.yml` reads each work that has no extraction at the current extractor version, with a spend cap. A changed extractor version redoes every work, so all results come from one version.
+3. **Records.** The extractions are matched to entities in the store and written as `needs_review` records, as `kb/promote.py` does for table candidates below.
+
+A run is the same whether it starts from the archival agent, from a manual dispatch or on a schedule: it takes what is in `inbox/` and what lacks an extraction, so a missed event is picked up by the next run.
+
+### What is built and what is not
+
+| Step | Status (17 December 2026) |
+| --- | --- |
+| Archival agent writes `inbox/` and sends `archive-inbox` | Built (`archive-agent.yml`) |
+| A workflow that listens for `archive-inbox` | Not built. Nothing starts on the event yet |
+| File an inbox upload into `archive/` | Not built. `archive-build.yml` builds `archive/` from the old flat store and the repository index, not from `inbox/` |
+| Extract with the pinned version | Built (`extract-bucket.yml`), started by hand or by `paper-added`. Paused: no extraction spend until Tim restarts it. Until then the pipeline must stop after filing, or run extraction with `cap_usd` 0 |
+| Extractions to store records | Not built (entity matching) |
+
+The per-paper path below (`kb/ingest.py`, `ingest.yml`) is the older one. It fetches a paper itself from a `paper` issue or a file committed under the repository's `inbox/`. Its fetching is the archival agent's job now, and its table reading is the extractor's; its record promotion and grounding are what step 3 will reuse.
 
 ## How a paper is ingested
 
