@@ -3,7 +3,8 @@
 
 A paper held as both XML and PDF tests a PDF reader for free: its XML tables are the truth for the
 same tables in the PDF (kb/experiments/pdf_vs_xml.py). Most papers are held as XML only. This lists
-them from data/archive/works.jsonl, downloads each PDF from Europe PMC, checks that the bytes are a
+them from data/archive/works.jsonl, downloads each PDF from the PMC Open Access bucket that NCBI
+publishes on AWS (the Europe PMC render endpoint refuses scripted requests), checks that the bytes are a
 PDF, and hands the file to `archive adopt`, which stores it under the paper's existing source
 record with a fetch receipt. No source record is added and nothing already stored is changed.
 It runs as a step of .github/workflows/archive-upload.yml, which then uploads and records the rows.
@@ -23,7 +24,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PDF_URL = "https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmcid}&blobtype=pdf"
+BUCKET = "https://pmc-oa-opendata.s3.amazonaws.com"
 USER_AGENT = "rewire-benchmark-data/1.0"
 
 
@@ -45,10 +46,16 @@ def candidates(works: list[dict]) -> list[dict]:
         for f in sorted(w["files"], key=lambda f: f["sha256"]):
             pmcid = pmcid_of(f["origin"]) if f["role"] == "article-xml" else None
             if pmcid and f["source_ids"]:
-                out.append({"work_id": w["work_id"], "pmcid": pmcid, "source_id": f["source_ids"][0],
-                            "url": PDF_URL.format(pmcid=pmcid)})
+                out.append({"work_id": w["work_id"], "pmcid": pmcid, "source_id": f["source_ids"][0]})
                 break
     return out
+
+
+def pdf_url(pmcid: str, fetch) -> str | None:
+    """The article PDF of the paper's latest version in the bucket: <PMCID>.<n>/<PMCID>.<n>.pdf."""
+    _, _, listing = fetch(f"{BUCKET}/?list-type=2&prefix={pmcid}.")
+    versions = [int(n) for n in re.findall(rf"<Key>{pmcid}\.(\d+)/{pmcid}\.\1\.pdf</Key>", listing.decode("utf-8", "replace"))]
+    return f"{BUCKET}/{pmcid}.{max(versions)}/{pmcid}.{max(versions)}.pdf" if versions else None
 
 
 def download(url: str, timeout: int = 60) -> tuple[int | None, str | None, bytes]:
@@ -67,13 +74,18 @@ def adopt(path: Path, paper: dict, status: int | None, root: Path) -> bool:
     return subprocess.run(cmd, cwd=root, stdout=subprocess.DEVNULL).returncode == 0
 
 
-def collect(papers: list[dict], out: Path, fetch=download, store=adopt, delay: float = 2.0, root: Path = ROOT) -> dict:
+def collect(papers: list[dict], out: Path, fetch=download, store=adopt, delay: float = 0.2, root: Path = ROOT) -> dict:
     out.mkdir(parents=True, exist_ok=True)
-    counts = {"papers": len(papers), "stored": 0, "not_a_pdf": 0, "adopt_failed": 0}
+    counts = {"papers": len(papers), "stored": 0, "not_in_bucket": 0, "not_a_pdf": 0, "adopt_failed": 0}
     for i, paper in enumerate(papers):
         if i:
             time.sleep(delay)
-        status, _, raw = fetch(paper["url"])
+        url = pdf_url(paper["pmcid"], fetch)
+        if url is None:  # not in the open access subset
+            counts["not_in_bucket"] += 1
+            continue
+        paper = {**paper, "url": url}
+        status, _, raw = fetch(url)
         if not raw.startswith(b"%PDF"):
             counts["not_a_pdf"] += 1
             print(f"no PDF for {paper['work_id']} ({paper['pmcid']}): status {status}, {len(raw)} bytes")
