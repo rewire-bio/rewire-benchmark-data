@@ -156,3 +156,61 @@ def test_clashing_folders_are_refused(tmp_path):
     works = [work("url:a/b", "other", [], []), work("url:a_b", "other", [], [])]
     with pytest.raises(ValueError):
         migrate.migrate(works, tmp_path, None, tmp_path / "out", CREATED, "x")
+
+
+def test_a_build_never_drops_what_the_archive_holds(tmp_path):
+    pdf, extra = b"%PDF article", b"extra file"
+    objects = store(tmp_path, [pdf, extra])
+    w = work("doi:10.1/x", "paper", [pdf], [("article-pdf", "application/pdf", "https://x.org/x.pdf")])
+    added = work("doi:10.1/x", "paper", [extra], [("other", "text/plain", "")])
+    added["files"][0]["origin"] = None
+    migrate.migrate([w], objects, None, tmp_path / "a", CREATED, "first", [added])
+    # The extra file came from the inbox: the next build has only the index's works, and no bytes for it.
+    (objects / f"{ocfl.sha256(extra)}.gz").unlink()
+    rep = migrate.migrate([w], objects, tmp_path / "a/archive", tmp_path / "b", CREATED, "second")
+    assert rep["outcome"] == {"unchanged": 1}
+    rows = [json.loads(x) for x in (tmp_path / "b/index/files.jsonl").read_text().splitlines()]
+    assert sorted(r["name"] for r in rows) == ["article.pdf", f"other/{ocfl.sha256(extra)[:12]}.txt"]
+    # A work held only in the archive (not in the index's works) stays indexed too.
+    rep = migrate.migrate([], objects, tmp_path / "a/archive", tmp_path / "c", CREATED, "third")
+    assert rep["outcome"] == {"unchanged": 1} and rep["indexed_works"] == 1
+
+
+def test_ingest_files_uploads_and_unindexed_objects(tmp_path, monkeypatch):
+    import ingest
+    monkeypatch.setattr(ingest, "check", lambda data, media: ("ok", 5000) if b"good" in data else ("thin", 3))
+    known_pdf = b"%PDF known"
+    objects = store(tmp_path, [known_pdf, b"%PDF-1.4 doi:10.1234/x supplement copy", b"loose bytes"])
+    known = work("doi:10.1234/x", "paper", [known_pdf], [("article-pdf", "application/pdf", "https://x.org/x.pdf")])
+    inbox = tmp_path / "inbox"
+    up = inbox / "2026-12-17/u1"
+    up.mkdir(parents=True)
+    (up / "paper.pdf").write_bytes(b"%PDF good article")
+    (up / "page.html").write_bytes(b"<html>thin landing page</html>")
+    (up / "upload.json").write_text(json.dumps({"work_id": "doi:10.2/Y", "title": "Y", "files": [
+        {"name": "paper.pdf", "url": "https://y.org/y.pdf", "role_hint": "article-pdf", "licence": "CC BY 4.0"},
+        {"name": "page.html", "url": "https://y.org/y", "role_hint": "article-html"}]}))
+    bad = inbox / "2026-12-17/u2"
+    bad.mkdir(parents=True)
+    (bad / "x.txt").write_bytes(b"no id here")
+    (bad / "upload.json").write_text(json.dumps({"files": [{"name": "x.txt", "role_hint": "other"}]}))
+    done = inbox / "2026-12-16/u0"
+    done.mkdir(parents=True)
+    (done / "upload.json").write_text("{}")
+    (done / "ingest-report.json").write_text("{}")
+    reports = tmp_path / "reports"
+    extras = ingest.run([known], inbox, objects, None, reports, CREATED)
+    by_id = {w["work_id"]: w for w in extras}
+    assert {f["role"] for f in by_id["doi:10.2/y"]["files"]} == {"article-pdf", "landing-page"}
+    assert json.loads((reports / "2026-12-17/u2/ingest-report.json").read_text())["status"] == "refused"
+    assert not (reports / "2026-12-16").exists()
+    assert [f["role"] for f in by_id["doi:10.1234/x"]["files"]] == ["other"]
+    loose = [w for w in extras if w["kind"] == "unidentified"]
+    assert len(loose) == 1 and loose[0]["work_id"].startswith("sha256:")
+    rep = migrate.migrate([known], objects, None, tmp_path / "out", CREATED, "ingest", extras)
+    assert rep["unindexed"] == [] and rep["outcome"] == {"new": 3}
+    assert (tmp_path / f"out/archive/unidentified/sha256/{loose[0]['work_id'][7:]}/v1/content/object.txt").is_file()
+    if importlib.util.find_spec("ocfl"):
+        assert validate.validate(str(tmp_path / "out/archive")) == (True, 3, 3)
+    assert ingest.normalise("arxiv:2401.01234v2") == "arxiv:2401.01234"
+    assert ingest.normalise("doi:10.1101/2024.01.02.123456v2") == "doi:10.1101/2024.01.02.123456"

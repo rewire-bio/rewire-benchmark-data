@@ -90,8 +90,57 @@ def commit(root: Path) -> str:
         return "unknown"
 
 
-def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, created: str, message: str) -> dict:
-    paths = {w["work_id"]: crate.object_path(w["work_id"], w["kind"]) for w in works}
+VERSION_DIR = re.compile(r"^v\d+$")
+
+
+def load_archive(existing: Path | None) -> dict[str, dict]:
+    """What the archive already holds, per work id: its folder, root inventory, and the work, files
+    and file names read back from its head ro-crate-metadata.json. Needs the root inventories and
+    the metadata files only, not the content."""
+    found: dict[str, dict] = {}
+    if not existing or not existing.is_dir():
+        return found
+    for inv_path in sorted(existing.rglob("inventory.json")):
+        if VERSION_DIR.match(inv_path.parent.name):
+            continue
+        inventory = json.loads(inv_path.read_text())
+        rel = inv_path.parent.relative_to(existing).as_posix()
+        state = inventory["versions"][inventory["head"]]["state"]
+        digest = next(d for d, ps in state.items() if crate.METADATA in ps)
+        doc_path = inv_path.parent / inventory["manifest"][digest][0]
+        if not doc_path.is_file():
+            raise ValueError(f"{rel}: head metadata {inventory['manifest'][digest][0]} not downloaded")
+        work, files, names = crate.files_from_crate(json.loads(doc_path.read_text()))
+        found[inventory["id"]] = {"path": rel, "inventory": inventory, "work": work, "names": names}
+    return found
+
+
+def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> list[dict]:
+    """One list of works: the index's works, then files filed from the inbox or the flat store
+    (extras), then everything the archive already holds. Nothing the archive holds is dropped."""
+    merged: dict[str, dict] = {}
+    for w in works:
+        merged[w["work_id"]] = {**w, "files": list(w["files"])}
+    for source in (extras, [a["work"] for a in archived.values()]):
+        for w in source:
+            if w["work_id"] not in merged:
+                merged[w["work_id"]] = {**w, "files": list(w["files"])}
+                continue
+            target = merged[w["work_id"]]
+            have = {f["sha256"] for f in target["files"]}
+            target["files"] += [f for f in w["files"] if f["sha256"] not in have]
+            target["flags"] = sorted(set(target.get("flags") or []) | set(w.get("flags") or []))
+            for key in ("title", "year"):
+                target[key] = target.get(key) or w.get(key)
+    return [merged[k] for k in sorted(merged)]
+
+
+def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, created: str, message: str,
+            extras: list[dict] = ()) -> dict:
+    archived = load_archive(existing)
+    all_works = merge(works, list(extras), archived)
+    paths = {w["work_id"]: archived[w["work_id"]]["path"] if w["work_id"] in archived
+             else crate.object_path(w["work_id"], w["kind"]) for w in all_works}
     clash = [p for p, n in collections.Counter(p.lower() for p in paths.values()).items() if n > 1]
     if clash:
         raise ValueError(f"works share a folder: {clash[:5]}")
@@ -103,11 +152,15 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     outcome = collections.Counter()
     missing: dict[str, list[str]] = {}
     work_rows, file_rows = [], []
-    for w in works:
-        names = crate.file_names(w["files"])
+    for w in all_works:
+        held = archived.get(w["work_id"])
+        previous = held["inventory"] if held else None
+        names = crate.file_names(w["files"], held["names"] if held else None)
         state, absent = {}, []
         for f in w["files"]:
             data = read_object(objects, f["sha256"])
+            if data is None and previous and f["sha256"] in previous["manifest"]:
+                data = f["sha256"]
             if data is None:
                 absent.append(f["sha256"])
             else:
@@ -118,10 +171,6 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             continue
         doc = crate.crate(w, names)
         state[crate.METADATA] = (json.dumps(doc, indent=1, ensure_ascii=False) + "\n").encode()
-        previous = None
-        inv_path = existing / paths[w["work_id"]] / "inventory.json" if existing else None
-        if inv_path and inv_path.is_file():
-            previous = json.loads(inv_path.read_text())
         plan = ocfl.plan_version(w["work_id"], state, previous, created, message, USER)
         if plan is None:
             inventory = previous
@@ -144,7 +193,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             file_rows.append({
                 "sha256": f["sha256"], "work_id": w["work_id"], "name": names[f["sha256"]],
                 "path": f"{base}/{inventory['manifest'][f['sha256']][0]}", "role": f["role"],
-                "media_type": f["media_type"], "bytes": f["bytes"], "origin": f["origin"],
+                "media_type": f["media_type"], "bytes": f["bytes"], "origin": f.get("origin"),
                 "licence": f.get("licence"), "tier": f.get("tier"), "visibility": f.get("visibility"),
             })
     work_rows.sort(key=lambda r: r["work_id"])
@@ -153,13 +202,13 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     (index / "files.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in file_rows))
     report = {
         "built_at": created, "message": message, "first_run": first,
-        "works": len(works), "indexed_works": len(work_rows), "outcome": dict(sorted(outcome.items())),
+        "works": len(all_works), "indexed_works": len(work_rows), "outcome": dict(sorted(outcome.items())),
         "by_kind": dict(sorted(collections.Counter(r["kind"] for r in work_rows).items())),
         "files": len(file_rows), "distinct_files": len({r["sha256"] for r in file_rows}),
         "bytes": sum(r["bytes"] for r in {r["sha256"]: r for r in file_rows}.values()),
         "flags": dict(sorted(collections.Counter(f for r in work_rows for f in r["flags"]).items())),
         "missing_bytes": missing,
-        "unindexed": unindexed(objects, {f["sha256"] for w in works for f in w["files"]}),
+        "unindexed": unindexed(objects, {f["sha256"] for w in all_works for f in w["files"]}),
     }
     report["unindexed_by_type"] = dict(sorted(collections.Counter(r["media_type"] for r in report["unindexed"]).items()))
     (index / "unindexed.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in report["unindexed"]))
@@ -175,11 +224,13 @@ def main() -> int:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--created", default=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     ap.add_argument("--message")
+    ap.add_argument("--extras", type=Path, help="works to file beside the index's (kb/archive/ingest.py)")
     ap.add_argument("--allow-missing", action="store_true", help="exit 0 even when some works' bytes are missing")
     args = ap.parse_args()
     works = works_build.build(*works_build.load(args.root))
     message = args.message or f"Built from the archive index at rewire-benchmark-data {commit(args.root)[:12]}"
-    report = migrate(works, args.objects, args.existing, args.out, args.created, message)
+    extras = [json.loads(x) for x in args.extras.read_text().splitlines() if x.strip()] if args.extras else []
+    report = migrate(works, args.objects, args.existing, args.out, args.created, message, extras)
     summary = {k: v for k, v in report.items() if k not in ("missing_bytes", "unindexed")}
     summary["works_missing_bytes"] = len(report["missing_bytes"])
     summary["unindexed"] = len(report["unindexed"])

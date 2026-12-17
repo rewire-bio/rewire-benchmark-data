@@ -20,6 +20,7 @@ The folder comes from the work id (`kb/works/build.py`, `work_key`):
 | `github:owner/name` | `repositories/github/owner_name/` |
 | `huggingface:datasets/a/b` | `repositories/huggingface/datasets_a_b/` |
 | `url:example.org/board` | `pages/url/example.org_board/` |
+| `sha256:<hex>` (a stored object nobody has identified yet) | `unidentified/sha256/<hex>/` |
 
 The kind is the first folder, the scheme the second, and the rest of the id is one folder name:
 characters other than letters, digits, `.`, `_` and `-` become `_`, and a name over 120
@@ -66,12 +67,15 @@ entity per file.
 | `hasPart` | work | Every file |
 | `encodingFormat`, `contentSize`, `sha256` | file | Media type, bytes, checksum |
 | `contentUrl`, `sdDatePublished` | file | Where the file was fetched from and when it was first stored |
-| `rw:kind` | work | `paper`, `repository` or `other` |
-| `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file` |
+| `rw:kind` | work | `paper`, `repository`, `other` or `unidentified` |
+| `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file`, `origin-unknown` |
 | `rw:sourceRecords` | work | The source records (`data/entities/sources.jsonl`) the work was built from |
-| `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `other`, `file` |
+| `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `preprint`, `other`, `file`, `unidentified` |
 | `rw:licenceStatement` | file | The licence as it was recorded, word for word |
 | `rw:tier`, `rw:visibility` | file | Publication tier `t0-public` to `t4-private`; what may be mirrored publicly |
+| `rw:licenceEvidence` | file | How the licence was found, when the uploader said |
+| `rw:identifiedBy`, `rw:doiSeen` | file | How the file was tied to its work (`inbox:<upload>`, `doi-in-first-4kb`, `none`); the first DOI seen in its bytes |
+| `rw:checkResult` | file | The byte check of a file offered as the article: verdict and words |
 | `rw:copies` | file | Where else a copy is kept (`r2`, `github-release`) |
 | `rw:sourceIds` | file | The source records this file was stored for |
 

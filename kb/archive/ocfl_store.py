@@ -36,14 +36,16 @@ def init_root(root: Path, readme: str) -> None:
     (root / "README.md").write_text(readme)
 
 
-def plan_version(object_id: str, state: dict[str, bytes], previous: dict | None,
+def plan_version(object_id: str, state: dict[str, bytes | str], previous: dict | None,
                  created: str, message: str, user: dict) -> tuple[dict, dict[str, bytes]] | None:
     """The new inventory and the files to write for a version whose state is `state`
     (logical path -> bytes), or None when `state` is what the head version already holds.
 
+    A value may be a sha256 hex digest instead of bytes, for a file the object already holds:
+    its bytes are not needed, because nothing is written for content already in the manifest.
     `previous` is the object's current root inventory, None for a new object.
     """
-    digests = {path: sha256(data) for path, data in state.items()}
+    digests = {path: data if isinstance(data, str) else sha256(data) for path, data in state.items()}
     new_state: dict[str, list[str]] = {}
     for path, digest in sorted(digests.items()):
         new_state.setdefault(digest, []).append(path)
@@ -64,8 +66,11 @@ def plan_version(object_id: str, state: dict[str, bytes], previous: dict | None,
         if digest in manifest:
             continue
         content_path = f"{head}/content/{paths[0]}"
+        data = state[paths[0]]
+        if isinstance(data, str):
+            raise ValueError(f"{object_id}: no bytes for {paths[0]}, which the object does not hold yet")
         manifest[digest] = [content_path]
-        writes[content_path] = state[paths[0]]
+        writes[content_path] = data
     versions[head] = {"created": created, "message": message, "user": user, "state": new_state}
     inventory = {"id": object_id, "type": INVENTORY_TYPE, "digestAlgorithm": DIGEST, "head": head,
                  "contentDirectory": "content", "manifest": dict(sorted(manifest.items())),
