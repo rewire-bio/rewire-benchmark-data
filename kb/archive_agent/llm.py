@@ -1,0 +1,84 @@
+"""The one model the agent uses, through OpenRouter's OpenAI-compatible API.
+
+The model only chooses: which search hit is the paper, which link on a page to follow or save.
+It never downloads and never writes to the bucket. Default model: DeepSeek, because it is cheap per
+step and does not decline to handle publisher pages. Change it with ARCHIVE_AGENT_MODEL.
+
+Spend is capped per run. OpenRouter reports each call's cost when asked (usage.include); if a
+reply carries no cost, the tokens are priced at FALLBACK_USD_PER_MTOK so the cap still holds.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.request
+
+ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+DEFAULT_MODEL = "deepseek/deepseek-chat"
+FALLBACK_USD_PER_MTOK = {"prompt": 0.60, "completion": 2.00}  # deliberately above DeepSeek's list price
+
+
+class SpendCapReached(RuntimeError):
+    pass
+
+
+class LLM:
+    def __init__(self, cap_usd: float, model: str | None = None, api_key: str | None = None, post=None):
+        self.cap_usd = cap_usd
+        self.model = model or os.environ.get("ARCHIVE_AGENT_MODEL") or DEFAULT_MODEL
+        self.api_key = api_key if api_key is not None else os.environ.get("OPENROUTER_API_KEY", "")
+        self.spent_usd = 0.0
+        self.calls = 0
+        self._post = post or self._http_post
+
+    @property
+    def available(self) -> bool:
+        return bool(self.api_key)
+
+    def _http_post(self, payload: dict) -> dict:
+        req = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(), method="POST", headers={
+            "Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/rewire-bio/rewire-benchmark-data", "X-Title": "rewire archive agent"})
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return json.loads(resp.read())
+
+    def ask_json(self, system: str, user: str, max_tokens: int = 600) -> dict:
+        """One call; the reply must be a JSON object. Raises SpendCapReached before a call over the cap."""
+        if not self.available:
+            raise RuntimeError("OPENROUTER_API_KEY is not set")
+        if self.spent_usd >= self.cap_usd:
+            raise SpendCapReached(f"spent {self.spent_usd:.4f} of {self.cap_usd} USD")
+        reply = self._post({"model": self.model, "temperature": 0, "max_tokens": max_tokens,
+                            "usage": {"include": True},
+                            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        self.calls += 1
+        usage = reply.get("usage") or {}
+        cost = usage.get("cost")
+        if cost is None:
+            cost = (usage.get("prompt_tokens", 0) * FALLBACK_USD_PER_MTOK["prompt"]
+                    + usage.get("completion_tokens", 0) * FALLBACK_USD_PER_MTOK["completion"]) / 1e6
+        self.spent_usd += float(cost)
+        text = reply["choices"][0]["message"].get("content") or ""
+        return parse_json_object(text)
+
+
+def parse_json_object(text: str) -> dict:
+    """The first JSON object in a reply, fences and prose around it ignored; {} if there is none."""
+    text = re.sub(r"```(?:json)?", "", text)
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        for i in range(start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        value = json.loads(text[start:i + 1])
+                        return value if isinstance(value, dict) else {}
+                    except ValueError:
+                        break
+        start = text.find("{", start + 1)
+    return {}
