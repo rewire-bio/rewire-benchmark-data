@@ -144,6 +144,8 @@ jobs:
         run: |
           [[ "$COLLECT" =~ ^[0-9]+$ ]] || { echo "::error::collect_pdfs must be a whole number"; exit 1; }
           python3 kb/works/build.py > /dev/null
+          # build.py also rewrites the committed report. The push below takes manifest rows only.
+          git checkout -- data/archive/works-report.json
           python3 kb/works/collect_pdfs.py --out "$RUNNER_TEMP/pdfs" --limit "$COLLECT"
 
       - name: Upload to the bucket and mark the manifest
