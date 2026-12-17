@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from kb.archive_agent import agent, bench, browser, check, ids, llm, resolve, sources  # noqa: E402
+from kb.archive_agent import agent, bench, net, browser, check, ids, llm, resolve, sources  # noqa: E402
 
 XML_ARTICLE = ("<?xml version='1.0'?><article><front><article-title>Gene models</article-title></front><body>"
                + "word " * 1600 + "</body></article>").encode()
@@ -235,6 +235,24 @@ class TestNotify(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(sent[0][0], "https://cb")
         self.assertEqual(sent[1][1]["client_payload"]["uploads"], ["inbox/d/u/"])
+
+
+class TestNet(unittest.TestCase):
+    def test_a_host_that_keeps_failing_is_skipped(self):
+        import urllib.request
+        calls = []
+
+        def boom(req, timeout):
+            calls.append(req.full_url)
+            raise TimeoutError("slow")
+        orig, net.urllib.request.urlopen = net.urllib.request.urlopen, boom
+        try:
+            for i in range(5):
+                self.assertEqual(net.get(f"https://dead.example/{i}", delay=0)[0], None)
+        finally:
+            net.urllib.request.urlopen = orig
+            net._dead.clear()
+        self.assertEqual(len(calls), net.DEAD_AFTER)
 
 
 class TestBench(unittest.TestCase):
