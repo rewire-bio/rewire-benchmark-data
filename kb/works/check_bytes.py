@@ -4,10 +4,11 @@
 A PDF passes with at least 3 pages and 300 words of text layer on its first three. A JATS XML passes
 with 1,500 words inside <body>. An HTML page passes with 1,500 words outside scripts and styles.
 Anything else is `thin`: a landing page, an abstract, a cookie wall, or a PDF whose text layer this
-reader cannot get. Only files in the object cache or on the public release mirror are checked; the
-rest are counted as `not-available`.
+reader cannot get. Only files in the object cache are checked; the rest are counted as
+`not-available`. The cache is filled from the bucket (.github/workflows/archive-check-bytes.yml).
 
     python kb/works/build.py && python kb/works/check_bytes.py     # prints counts and the thin files
+    python kb/works/check_bytes.py --list-keys                      # the files it would read
 """
 from __future__ import annotations
 
@@ -73,16 +74,17 @@ def run(works: list[dict], read_object) -> dict:
     return {"counts": dict(sorted(counts.items())), "problems": problems}
 
 
-def cached_or_mirrored(f: dict) -> bytes | None:
+def cached(f: dict) -> bytes | None:
     import common
-    if "github-release" in f["copies"]:
-        common.fetch_public_release_object(f["sha256"])
     return common.read_archive_bytes(f["sha256"])
 
 
 def main() -> int:
     works = [json.loads(x) for x in (ROOT / "data/archive/works.jsonl").read_text().splitlines() if x.strip()]
-    print(json.dumps(run(works, cached_or_mirrored), indent=1))
+    if "--list-keys" in sys.argv[1:]:
+        print("\n".join(sorted({f["sha256"] for w in works if w["kind"] == "paper" for f in w["files"] if f["role"] in CHECKS})))
+        return 0
+    print(json.dumps(run(works, cached), indent=1))
     return 0
 
 
