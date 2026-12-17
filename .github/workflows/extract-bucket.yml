@@ -3,8 +3,8 @@ name: Extract the bucket
 # Reads every paper in the archive bucket with one pinned extractor (kb/extractor/run.py) and stores
 # the results beside the papers:
 #
-#   works/<paper>/manifest.json           the paper and its files
-#   extractions/<version>/<paper>.json    what extractor <version> read from it
+#   archive/, index/                              the papers and their files (archive-build workflow)
+#   derived/extractions/<version>/<paper>.json    what extractor <version> read from it
 #
 # Each run takes the papers that have no extraction at the current extractor version, so a paper
 # added to the bucket is picked up by the next run, and a changed extractor redoes every paper.
@@ -74,17 +74,17 @@ jobs:
           path: kb/experiments/.cache
           key: bucket-answers-${{ github.run_id }}
           restore-keys: bucket-answers-
-      - name: Write the paper manifests and list what this extractor version has done
+      - name: List what this extractor version has done
         run: |
           python kb/works/build.py > /dev/null
           version=$(python kb/extractor/run.py --version)
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
           endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
-          python kb/extractor/run.py --manifests "$RUNNER_TEMP/works"
-          aws s3 sync "$RUNNER_TEMP/works" "s3://$R2_BUCKET/works" --endpoint-url "$endpoint" --only-show-errors
-          aws s3 ls "s3://$R2_BUCKET/extractions/$version/" --endpoint-url "$endpoint" \
-            | awk '{print $4}' | sed 's/\.json$//' > "$RUNNER_TEMP/done.txt" || true
+          # The first trial wrote to extractions/, before the archive layout named derived/.
+          for prefix in derived/extractions extractions; do
+            aws s3 ls "s3://$R2_BUCKET/$prefix/$version/" --endpoint-url "$endpoint" || true
+          done | awk '{print $4}' | sed 's/\.json$//' | sort -u > "$RUNNER_TEMP/done.txt"
           echo "extractor $version, $(wc -l < "$RUNNER_TEMP/done.txt") papers already done"
           python kb/extractor/run.py --out "$RUNNER_TEMP/out" --done "$RUNNER_TEMP/done.txt" \
             --limit "$LIMIT" --list-sources "$RUNNER_TEMP/sources.txt"
@@ -102,9 +102,9 @@ jobs:
         if: always()
         run: |
           [ -d "$RUNNER_TEMP/out/$VERSION" ] || exit 0
-          aws s3 cp "$RUNNER_TEMP/out/$VERSION" "s3://$R2_BUCKET/extractions/$VERSION" --recursive \
+          aws s3 cp "$RUNNER_TEMP/out/$VERSION" "s3://$R2_BUCKET/derived/extractions/$VERSION" --recursive \
             --exclude "*" --include "*.json" --endpoint-url "$ENDPOINT" --only-show-errors
-          echo "stored $(find "$RUNNER_TEMP/out/$VERSION" -name '*.json' | wc -l) extractions under extractions/$VERSION/"
+          echo "stored $(find "$RUNNER_TEMP/out/$VERSION" -name '*.json' | wc -l) extractions under derived/extractions/$VERSION/"
       - name: Keep the paid answers for later runs
         if: always()
         uses: actions/cache/save@v4

@@ -20,9 +20,8 @@ them is a new version, and the bucket runner then redoes every paper.
 
 In the bucket (.github/workflows/extract-bucket.yml):
 
-    objects by sha256                       the exact bytes of every stored file (scripts/archive)
-    works/<paper>/manifest.json             the paper: identifiers, versions, files with role, sha256, licence
-    extractions/<version>/<paper>.json      what this extractor version read from the paper
+    archive/, index/                                the papers and their files (docs/design/paper-archive.md)
+    derived/extractions/<version>/<paper>.json      what this extractor version read from the paper
 """
 from __future__ import annotations
 
