@@ -15,7 +15,7 @@ RW = "https://rewire.it/ns/archive#"
 METADATA = "ro-crate-metadata.json"
 MAX_SLUG = 120
 
-KIND_FOLDER = {"paper": "papers", "repository": "repositories", "other": "pages"}
+KIND_FOLDER = {"paper": "papers", "repository": "repositories", "other": "pages", "unidentified": "unidentified"}
 EXTENSIONS = {
     "application/pdf": "pdf", "application/xml": "xml", "text/xml": "xml", "text/html": "html",
     "application/json": "json", "text/plain": "txt", "text/csv": "csv", "text/tab-separated-values": "tsv",
@@ -27,10 +27,10 @@ EXTENSIONS = {
     "application/msword": "doc", "image/png": "png", "image/jpeg": "jpg", "image/svg+xml": "svg",
 }
 ROLE_NAME = {"article-pdf": "article", "article-xml": "article", "article-html": "article",
-             "landing-page": "landing-page", "abstract": "abstract"}
+             "landing-page": "landing-page", "abstract": "abstract", "preprint": "preprint", "unidentified": "object"}
 ROLE_FOLDER = {"supplement": "supplements", "metadata": "metadata", "other": "other", "file": "files"}
 TYPES = {"paper": ["Dataset", "ScholarlyArticle"], "repository": ["Dataset", "SoftwareSourceCode"],
-         "other": ["Dataset", "WebPage"]}
+         "other": ["Dataset", "WebPage"], "unidentified": ["Dataset"]}
 
 
 def slug(text: str) -> str:
@@ -69,16 +69,20 @@ def with_extension(name: str, media_type: str) -> str:
     return name if ("." in base or ext == "bin") else f"{name}.{ext}"
 
 
-def file_names(files: list[dict]) -> dict[str, str]:
-    """sha256 -> logical path inside the object, unique, stable for the same files."""
-    names: dict[str, str] = {}
-    taken: set[str] = set()
+def file_names(files: list[dict], fixed: dict[str, str] | None = None) -> dict[str, str]:
+    """sha256 -> logical path inside the object, unique, stable for the same files. `fixed` holds
+    names already given in the archive: they are kept, and new files are named around them."""
+    names: dict[str, str] = dict(fixed or {})
+    taken: set[str] = {n.lower() for n in names.values()}
     for f in sorted(files, key=lambda f: (f.get("first_seen_at") or "", f["sha256"])):
+        if f["sha256"] in names:
+            continue
         role = f["role"]
         if role in ROLE_NAME:
             name = f"{ROLE_NAME[role]}.{extension(f['media_type'])}"
         else:
-            name = f"{ROLE_FOLDER.get(role, 'other')}/{with_extension(origin_name(f['origin']), f['media_type'])}"
+            base = f.get("name_hint") or (origin_name(f["origin"]) if f.get("origin") else f["sha256"][:12])
+            name = f"{ROLE_FOLDER.get(role, 'other')}/{with_extension(base, f['media_type'])}"
         stem, dot, ext = name.rpartition(".") if "." in name.rsplit("/", 1)[-1] else (name, "", "")
         n, candidate = 1, name
         while candidate.lower() in taken or candidate == METADATA:
@@ -120,10 +124,12 @@ def crate(work: dict, names: dict[str, str]) -> dict:
     for f in files:
         e = {"@id": names[f["sha256"]], "@type": "File", "name": names[f["sha256"]].rsplit("/", 1)[-1],
              "encodingFormat": f["media_type"], "contentSize": str(f["bytes"]), "sha256": f["sha256"],
-             "contentUrl": f["origin"], "sdDatePublished": f.get("first_seen_at"),
+             "contentUrl": f.get("origin") or None, "sdDatePublished": f.get("first_seen_at"),
              "rw:role": f["role"], "rw:tier": f.get("tier"), "rw:visibility": f.get("visibility"),
              "rw:copies": f.get("copies") or [], "rw:sourceIds": f.get("source_ids") or [],
-             "rw:licenceStatement": f.get("licence")}
+             "rw:licenceStatement": f.get("licence"),
+             "rw:licenceEvidence": f.get("licence_evidence"), "rw:identifiedBy": f.get("identified_by"),
+             "rw:doiSeen": f.get("doi_seen"), "rw:checkResult": f.get("check")}
         url = licence_url(f.get("licence"))
         if url:
             e["license"] = {"@id": url}
@@ -139,3 +145,26 @@ def crate(work: dict, names: dict[str, str]) -> dict:
         root["license"] = {"@id": licences.pop()}
     descriptor = {"@id": METADATA, "@type": "CreativeWork", "conformsTo": {"@id": RO_CRATE}, "about": {"@id": "./"}}
     return {"@context": [f"{RO_CRATE}/context", {"rw": RW}], "@graph": [descriptor, root, *entities]}
+
+
+def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
+    """The work, its files and their names, read back from a RO-Crate document this module wrote.
+    Used to carry forward what the archive already holds, so a build never drops a file."""
+    graph = doc["@graph"]
+    root = next(e for e in graph if e.get("@id") == "./")
+    files, names = [], {}
+    for e in graph:
+        if e.get("@type") != "File":
+            continue
+        names[e["sha256"]] = e["@id"]
+        files.append({k: v for k, v in {
+            "sha256": e["sha256"], "role": e.get("rw:role", "other"), "media_type": e.get("encodingFormat", ""),
+            "bytes": int(e.get("contentSize", 0)), "origin": e.get("contentUrl"),
+            "first_seen_at": e.get("sdDatePublished"), "licence": e.get("rw:licenceStatement"),
+            "licence_evidence": e.get("rw:licenceEvidence"), "tier": e.get("rw:tier"), "visibility": e.get("rw:visibility"), "copies": e.get("rw:copies", []),
+            "source_ids": e.get("rw:sourceIds", []), "identified_by": e.get("rw:identifiedBy"),
+            "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult")}.items() if v is not None})
+    work = {"work_id": root["identifier"], "kind": root.get("rw:kind", "other"), "title": root.get("name"),
+            "year": root.get("datePublished"), "flags": root.get("rw:flags", []),
+            "versions": root.get("rw:sourceRecords", []), "files": files}
+    return work, files, names
