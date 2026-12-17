@@ -19,6 +19,7 @@ import collections
 import datetime as dt
 import gzip
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -45,6 +46,40 @@ def read_object(objects: Path, sha: str) -> bytes | None:
                 raise ValueError(f"{path} does not hash to its key")
             return data
     return None
+
+
+SNIFF = [(b"%PDF", "application/pdf"), (b"age-encryption.org/", "application/age-encrypted"),
+         (b"PK\x03\x04", "application/zip"), (b"\x1f\x8b", "application/gzip"), (b"<?xml", "application/xml"),
+         (b"{", "application/json"), (b"[", "application/json")]
+
+
+def sniff(data: bytes) -> str:
+    head = data[:2048].lstrip()
+    for magic, media in SNIFF:
+        if head.startswith(magic):
+            return media
+    low = head[:512].lower()
+    if b"<html" in low or b"<!doctype html" in low:
+        return "text/html"
+    try:
+        data[:4096].decode("utf-8")
+        return "text/plain"
+    except UnicodeDecodeError:
+        return "application/octet-stream"
+
+
+def unindexed(objects: Path, indexed: set[str]) -> list[dict]:
+    """Keys in the flat store that no work lists, with size and a media type read from the bytes."""
+    keys = sorted({p.name.removesuffix(".gz") for p in objects.rglob("*.gz")})
+    out = []
+    for key in keys:
+        if len(key) != 64 or key in indexed:
+            continue
+        data = read_object(objects, key)
+        doi = re.search(rb"\b10\.\d{4,9}/[^\s\"'<>)\]]+", data[:200000]) if data else None
+        out.append({"sha256": key, "bytes": len(data or b""), "media_type": sniff(data or b""),
+                    "doi_seen": doi.group(0).decode("utf-8", "replace").rstrip(".,;") if doi else None})
+    return out
 
 
 def commit(root: Path) -> str:
@@ -124,7 +159,10 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "bytes": sum(r["bytes"] for r in {r["sha256"]: r for r in file_rows}.values()),
         "flags": dict(sorted(collections.Counter(f for r in work_rows for f in r["flags"]).items())),
         "missing_bytes": missing,
+        "unindexed": unindexed(objects, {f["sha256"] for w in works for f in w["files"]}),
     }
+    report["unindexed_by_type"] = dict(sorted(collections.Counter(r["media_type"] for r in report["unindexed"]).items()))
+    (index / "unindexed.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in report["unindexed"]))
     (index / "report.json").write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")
     return report
 
@@ -142,8 +180,9 @@ def main() -> int:
     works = works_build.build(*works_build.load(args.root))
     message = args.message or f"Built from the archive index at rewire-benchmark-data {commit(args.root)[:12]}"
     report = migrate(works, args.objects, args.existing, args.out, args.created, message)
-    summary = {k: v for k, v in report.items() if k != "missing_bytes"}
+    summary = {k: v for k, v in report.items() if k not in ("missing_bytes", "unindexed")}
     summary["works_missing_bytes"] = len(report["missing_bytes"])
+    summary["unindexed"] = len(report["unindexed"])
     print(json.dumps(summary, indent=1, sort_keys=True))
     return 0 if args.allow_missing or not report["missing_bytes"] else 1
 

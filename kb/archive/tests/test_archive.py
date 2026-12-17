@@ -101,6 +101,12 @@ def test_migrate_builds_objects_index_and_versions(tmp_path):
     rep = migrate.migrate(works, objects, None, tmp_path / "out", CREATED, "test")
     assert rep["outcome"] == {"new": 2, "skipped-missing-bytes": 1}
     assert list(rep["missing_bytes"]) == ["doi:10.1/missing"]
+    stray = b"not in any work"
+    store(tmp_path, [stray])
+    assert migrate.unindexed(objects, {f["sha256"] for w in works for f in w["files"]}) == [
+        {"sha256": ocfl.sha256(stray), "bytes": len(stray), "media_type": "text/plain", "doi_seen": None}]
+    assert migrate.sniff(b"%PDF-1.7 doi 10.1/x") == "application/pdf"
+    assert migrate.sniff(b"  <!DOCTYPE html><html>") == "text/html"
     root = tmp_path / "out/archive"
     paper = root / "papers/doi/10.1_x"
     assert (root / ocfl.ROOT_DECLARATION).read_text() == "ocfl_1.1\n"

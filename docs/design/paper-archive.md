@@ -1,0 +1,197 @@
+# The paper archive: bucket layout, metadata and intake
+
+Decision: [ADR 0006](../adr/0006-paper-archive.html). Accepted by Tim on 2026-12-17 ("Looks great,
+do it, please migrate everything to the new format and index"). This page is the design in force.
+Change it in the same pull request as any code that departs from it, so the code and the record do
+not drift.
+
+Every paper, repository and web page the database cites is one folder in the R2 bucket. The folder
+is an [OCFL 1.1](https://ocfl.io/1.1/spec/) object, and beside the files is one
+[RO-Crate](https://www.researchobject.org/ro-crate/) metadata file. Both are open standards with
+validators, and both are plain files in folders, so the bucket can be read with no software from
+this repository.
+
+## Goals
+
+- **One place.** The bucket holds every original file and what is needed to understand it.
+- **Readable folders.** `papers/doi/10.1038_s41467-025-64972-0/` holds `article.pdf`,
+  `article.xml`, the supplements and one metadata file.
+- **Never overwrite.** A corrected file or a metadata fix is a new version of the folder. The old
+  bytes stay and are listed.
+- **Checkable.** Every file is listed with its sha256, so any copy of the bucket can be verified.
+- **One source for the database.** Extraction reads from the archive and writes beside it, keyed by
+  extractor version.
+
+Out of scope here: the extraction pipeline, entity matching, the public website mirror.
+
+## Standards
+
+| Standard | Used for | Why |
+| --- | --- | --- |
+| OCFL 1.1 | How files sit in folders | Versions that never overwrite, an inventory of every file by digest, dedup within an object, validators (ocfl-py) |
+| RO-Crate 1.2 | What the files are | One JSON-LD file in schema.org terms, readable as plain JSON |
+| BagIt (RFC 8493) | Not used for storage | No versions. Use it only to hand a subset to someone else |
+| JATS XML | Not our metadata | It is the content of `article.xml`, kept as found |
+| DataCite, Dublin Core | Not used | We mint no identifiers; RO-Crate maps to them if needed |
+
+Digests are sha256, not the sha512 OCFL prefers (validator warning W004): sha256 is the key the
+archive has always used. Files are stored uncompressed, because OCFL digests the bytes as stored.
+
+## Bucket layout
+
+```text
+r2://<bucket>/
+├── archive/                         OCFL storage root: the record, never overwritten
+│   ├── 0=ocfl_1.1                   conformance declaration
+│   ├── README.md                    this layout and the rw: vocabulary (kb/archive/README.md)
+│   ├── papers/<scheme>/<slug>/      one paper = one OCFL object (doi, arxiv, pmc)
+│   ├── repositories/<host>/<slug>/  github, huggingface
+│   └── pages/url/<slug>/            anything else: docs pages, leaderboards
+├── index/                           rebuilt after every change, never edited by hand
+│   ├── works.jsonl                  one line per work: id, kind, title, year, path, head, roles, licences, tiers, flags
+│   ├── files.jsonl                  one line per file: sha256, work, name, bucket key, role, media type, size, origin, licence, tier
+│   ├── unindexed.jsonl              bucket objects no work describes yet
+│   └── report.json                  counts, flags, what the last build did
+├── inbox/<yyyy-mm-dd>/<upload-id>/  uploads waiting to be filed (see Intake)
+├── derived/extractions/<extractor-version>/<work-slug>.json
+└── <sha256>.gz                      the old flat store, read only until retired
+```
+
+There is no `ocfl_layout.json`: OCFL requires its `extension` to be a registered extension name, and
+this layout is local. It is documented in the storage root's `README.md` instead (OCFL 4.1 allows
+other files in the root).
+
+### Folder names
+
+The folder comes from the work id (`work_key` in `kb/works/build.py`): kind folder, then the scheme,
+then the rest of the id as one folder name. Characters other than letters, digits, `.`, `_` and `-`
+become `_`. A name over 120 characters keeps its first 107, then `-` and the first 12 hex digits of
+the sha256 of the id. The real id is in the object's `inventory.json` (`id`), so a folder name is
+never parsed. The build refuses two works that would share a folder.
+
+| Work id | Folder |
+| --- | --- |
+| `doi:10.1038/s41467-025-64972-0` | `papers/doi/10.1038_s41467-025-64972-0` |
+| `arxiv:2401.01234` | `papers/arxiv/2401.01234` |
+| `github:owner/name` | `repositories/github/owner_name` |
+| `huggingface:datasets/a/b` | `repositories/huggingface/datasets_a_b` |
+| `url:example.org/board` | `pages/url/example.org_board` |
+
+### Inside an object
+
+```text
+papers/doi/10.1038_s41467-025-64972-0/
+├── 0=ocfl_object_1.1
+├── inventory.json, inventory.json.sha256    every version, every file, by sha256
+├── v1/
+│   ├── inventory.json, inventory.json.sha256
+│   └── content/
+│       ├── ro-crate-metadata.json
+│       ├── article.pdf, article.xml, article.html, landing-page.html, abstract.xml
+│       ├── supplements/<name from its URL>
+│       ├── metadata/<name>, other/<name>     (papers)
+│       └── files/<path from its URL>         (repositories and pages)
+└── v2/content/...                            only what v2 added or changed
+```
+
+Files are named by role. A second file that would take a used name gets `-2`, `-3` before its
+extension, oldest first. A version folder holds only the files that version added; the state of each
+version is in `inventory.json` under `versions`.
+
+## Metadata
+
+`ro-crate-metadata.json` has the root entity `./` (the work) and one `File` entity per file.
+
+| Term | On | Meaning |
+| --- | --- | --- |
+| `identifier` | work | The work id |
+| `name`, `datePublished` | work | Title and year from the source records |
+| `license` | work, file | Licence URL, when the statement names one licence plainly (Creative Commons with a version, or an SPDX id); the work has one only when every file agrees |
+| `hasPart` | work | Every file |
+| `encodingFormat`, `contentSize`, `sha256` | file | Media type, bytes, checksum |
+| `contentUrl`, `sdDatePublished` | file | Where the file was fetched and when it was first stored |
+| `rw:kind` | work | `paper`, `repository`, `other` |
+| `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file` |
+| `rw:sourceRecords` | work | The source records (`data/entities/sources.jsonl`) the work was built from |
+| `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `other`, `file` |
+| `rw:licenceStatement` | file | The licence as recorded, word for word |
+| `rw:tier`, `rw:visibility` | file | Publication tier `t0-public` to `t4-private`, and what may be mirrored publicly |
+| `rw:copies`, `rw:sourceIds` | file | Where else a copy is kept; which source records the file was stored for |
+
+`rw:` is `https://rewire.it/ns/archive#`. The OCFL inventory records who made each version, when,
+and why (`user`, `created`, `message`).
+
+## Reading the archive
+
+A reader never lists folders. It reads `index/files.jsonl`, takes the rows for a `work_id` and a
+`role`, and fetches each row's `path`, which is the bucket key of the file in the head version. For
+the full history of one work, read its `inventory.json`.
+
+## Intake
+
+Nothing is written into `archive/` by hand. Uploads go to `inbox/`; one ingest job checks them and
+files them.
+
+1. **Upload.** `inbox/<yyyy-mm-dd>/<upload-id>/` with the files exactly as downloaded, then
+   `upload.json` written last, which marks the upload complete:
+   `{"work_id", "title", "requested_by", "notify_url", "files": [{"name", "url", "retrieved_at", "role_hint", "licence", "licence_evidence"}]}`.
+   `role_hint` is `article-pdf`, `article-xml`, `article-html`, `preprint`, `supplement` or
+   `other`. `work_id` follows `work_key`.
+2. **Trigger.** The archival agent sends `repository_dispatch` type `archive-inbox` with
+   `client_payload.uploads`. An R2 event notification on `inbox/` can send the same once Tim sets the
+   Cloudflare rule. An hourly run picks up anything missed.
+3. **Identify.** The work id from `upload.json`, else a DOI or arXiv id in the file, checked against
+   Crossref or Europe PMC.
+4. **Check.** `kb/works/check_bytes.py`: a PDF needs 3 pages and 300 words of text layer, an XML or
+   HTML 1,500 words. A file that fails is filed as `landing-page` or `other`, never as an article.
+5. **File.** A new work becomes a new object; a known work gets a new version. Unchanged files are
+   not copied again.
+6. **Refuse.** What cannot be identified stays in `inbox/` with an `ingest-report.json`.
+7. **After.** Rebuild `index/`, then start extraction for the new or changed works at the pinned
+   extractor version.
+
+The archival agent that finds and downloads papers into the inbox is designed in
+[its own doc](https://claude.ai/artifact/CgBy74QCS4iTr4rip8KGAx) and lives in `kb/archive_agent/`:
+resolve the paper with open APIs (Crossref, OpenAlex, Europe PMC, arXiv), fetch from known open
+sources with code, and only then let a DeepSeek-driven headless browser look for what is still
+missing, under a per-paper spend cap. It writes only to `inbox/`.
+
+## Integrity
+
+- **Never overwrite, never delete.** Uploads are contents first, then version inventories, then root
+  inventories, so an interrupted upload never leaves an inventory that names a missing file. No step
+  uses `--delete`. Removing a work (a takedown) is the one manual step and is recorded in the object's
+  `logs/`.
+- **Validated after every build.** `archive-build.yml` downloads the whole of `archive/` and validates
+  every object and digest with ocfl-py.
+- **Fixity.** A monthly re-validation of the whole archive. A mismatch is reported, not repaired.
+- **Tiers.** The bucket is private. Tier and visibility decide what may be copied to a public
+  mirror; t3 and t4 files never leave private storage.
+
+## Code
+
+| Path | What it does |
+| --- | --- |
+| `kb/archive/ocfl_store.py` | Plans and writes OCFL versions (forward deltas), checks an object |
+| `kb/archive/crate.py` | Folder from work id, file names by role, licence URLs, the RO-Crate document |
+| `kb/archive/migrate.py` | Builds every work against the flat store, adds versions where a work changed, writes `index/` |
+| `kb/archive/validate.py` | Validates a storage root with ocfl-py |
+| `.github/workflows/archive-build.yml` | Runs the build in Actions (dry run by default), uploads, re-validates from the bucket |
+
+## Decisions
+
+| Date | Decision |
+| --- | --- |
+| 2026-12-17 | OCFL objects with RO-Crate metadata, as above (Tim accepted the design) |
+| 2026-12-17 | Files keep OCFL's `v1/content/` nesting, for standard versioning |
+| 2026-12-17 | Papers, repositories and web pages all go in the archive |
+| 2026-12-17 | The old flat store and the git index (`data/archive/objects`, `sources.jsonl`) stay until Tim agrees to retire them; nothing is deleted |
+| 2026-12-17 | No second copy with another provider yet: it needs an account and a key from Tim |
+| 2026-12-17 | Extraction results go to `derived/extractions/`; the 25 trial results at `extractions/2f6ceabd7d7c/` stay where they are |
+
+## Open
+
+- A second copy of `archive/` with another provider.
+- The ingest job (`inbox/` to `archive/`).
+- When the flat store and the git index may be retired.
+- 708 objects in the flat store that no work describes (`index/unindexed.jsonl`).
