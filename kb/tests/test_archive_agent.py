@@ -71,6 +71,13 @@ class TestResolve(unittest.TestCase):
         self.assertIsNone(resolve.choose("Splicing models", close, FakeLLM([{"choice": None}]))[0])
         self.assertIsNone(resolve.choose("Splicing models", close)[0])
 
+    def test_journal_doi_beats_preprint_and_supplement_dois_are_dropped(self):
+        recs = resolve.merge([
+            {"title": "Design of antibodies", "doi": "10.1101/2024.03.14.585103", "via": "crossref"},
+            {"title": "Design of antibodies", "doi": "10.1038/s41586-025-09721-5", "via": "openalex"},
+            {"title": "Screening benchmarks", "doi": "10.1021/acs.jcim.2c01569.s001", "pmcid": "PMC1", "via": "openalex"}])
+        self.assertEqual([r["work_id"] for r in recs], ["doi:10.1038/s41586-025-09721-5", "pmc:PMC1"])
+
     def test_pmc_id(self):
         self.assertEqual(resolve.pmc_id("13128491"), "PMC13128491")
         self.assertEqual(resolve.pmc_id("https://www.ncbi.nlm.nih.gov/pmc/articles/123456"), "PMC123456")
