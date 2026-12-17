@@ -135,3 +135,13 @@ def test_store_results_turns_records_into_predictions(tmp_path):
     (tmp_path / "gold/p3").mkdir()
     (tmp_path / "gold/p3/metadata.json").write_text('{"source_id": "none"}')
     assert store_results.extract(tmp_path / "folders/p3", tmp_path, cfg) is None
+
+
+def test_pipeline_runs_every_step_and_names_its_predictions(tmp_path, monkeypatch):
+    from arms import pipeline
+    for step in pipeline.STEPS:
+        monkeypatch.setattr(step, "extract", lambda folder, prepass, config, session, repeat, name=step.NAME: [
+            {"pred_id": "p1", "value": name}])
+    preds = pipeline.extract(tmp_path, tmp_path, {}, None, 0)
+    assert [p["pred_id"] for p in preds] == ["column-roles:p1", "pdf-table-pages:p1", "figure-values:p1", "text-results:p1"]
+    assert len(pipeline.PROMPTS) == 4 and all((pipeline.HERE / p).is_file() for p in pipeline.PROMPTS)
