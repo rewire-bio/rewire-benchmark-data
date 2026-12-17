@@ -12,6 +12,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 from . import net
+from .llm import ModelUnavailable, SpendCapReached
 from .ids import norm_title, parse_request, title_similarity, work_id_for_doi
 
 ACCEPT, MARGIN, FLOOR = 0.90, 0.10, 0.60
@@ -149,7 +150,15 @@ def choose(request: str, recs: list[dict], llm=None) -> tuple[dict | None, str]:
     if llm is not None and llm.available:
         lines = [f"[{i}] {r['title']} | {', '.join(a for a in r.get('authors') or [] if a)} | {r.get('year')} | {r.get('venue')} | {r['work_id']}"
                  for i, r in enumerate(close)]
-        answer = llm.ask_json(TIE_SYSTEM, f"Requested: {request}\n\nRecords:\n" + "\n".join(lines))
+        try:
+            answer = llm.ask_json(TIE_SYSTEM, f"Requested: {request}\n\nRecords:\n" + "\n".join(lines))
+        except (ModelUnavailable, SpendCapReached) as exc:
+            answer = None
+            why = str(exc)
+        if answer is None:
+            if best[0] >= ACCEPT:
+                return best[2], f"title match {best[0]:.2f}, runner-up {runner:.2f}, model not used ({why})"[:300]
+            return None, f"none: best title match {best[0]:.2f}, model not used ({why})"[:300]
         c = answer.get("choice")
         if isinstance(c, int) and 0 <= c < len(close):
             return close[c], f"model: {answer.get('why', '')}"[:300]

@@ -59,9 +59,17 @@ def norm_title(title: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
 
 
+def spelling(token: str) -> str:
+    """One spelling for British and American variants: modelling/modeling, optimise/optimize, tumour/tumor."""
+    token = re.sub(r"([bcdfgklmnprstvz])\1(ing|ed|er)$", r"\1\2", token)
+    token = re.sub(r"isation(s?)$", r"ization\1", token)
+    token = re.sub(r"is(e|es|ed|ing)$", r"iz\1", token) if len(token) > 5 else token
+    return re.sub(r"our(s?)$", r"or\1", token) if len(token) > 4 else token
+
+
 def title_similarity(a: str, b: str) -> float:
     """Token Jaccard on normalised titles, 0 to 1."""
-    x, y = set(norm_title(a).split()), set(norm_title(b).split())
+    x, y = {spelling(t) for t in norm_title(a).split()}, {spelling(t) for t in norm_title(b).split()}
     if not x or not y:
         return 0.0
     return len(x & y) / len(x | y)

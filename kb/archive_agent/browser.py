@@ -10,7 +10,7 @@ import json
 import re
 
 from .check import verdict
-from .llm import SpendCapReached
+from .llm import ModelUnavailable, SpendCapReached
 
 KEYWORDS = re.compile(r"pdf|download|full.?text|supplement|supporting|additional|appendix|data|xml|view|article", re.I)
 MAX_LINKS, MAX_TEXT = 60, 3500
@@ -64,7 +64,7 @@ def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int 
         prompt, links = describe(page, rec, have, history)
         try:
             act = llm.ask_json(SYSTEM, prompt)
-        except SpendCapReached as exc:
+        except (SpendCapReached, ModelUnavailable) as exc:
             log.append({"step": step, "action": "stop", "why": str(exc)})
             break
         kind = act.get("action")

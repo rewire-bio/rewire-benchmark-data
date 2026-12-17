@@ -15,6 +15,7 @@ LANDING = b"<!DOCTYPE html><html><head><title>Just a moment...</title></head><bo
 class FakeLLM:
     def __init__(self, replies):
         self.replies, self.spent_usd, self.calls, self.available, self.model = list(replies), 0.0, 0, True, "fake"
+        self.disabled_reason = None
 
     def ask_json(self, system, user):
         self.calls += 1
@@ -38,6 +39,9 @@ class TestIds(unittest.TestCase):
     def test_title_similarity(self):
         self.assertEqual(ids.title_similarity("The <i>Evo</i> model!", "the evo model"), 1.0)
         self.assertEqual(ids.title_similarity("", "x"), 0.0)
+        self.assertGreater(ids.title_similarity("Evo 2: genome modeling and design across all domains of life",
+                                                "Genome modelling and design across all domains of life with Evo 2"), 0.9)
+        self.assertEqual(ids.title_similarity("Optimising tumour colour", "optimizing tumor color"), 1.0)
 
 
 class TestResolve(unittest.TestCase):
@@ -123,6 +127,24 @@ class TestLLM(unittest.TestCase):
         with self.assertRaises(llm.SpendCapReached):
             m.ask_json("s", "u")
         self.assertFalse(llm.LLM(cap_usd=1, api_key="").available)
+
+    def test_no_credit_turns_the_model_off(self):
+        import urllib.error
+
+        def refuse(payload):
+            raise urllib.error.HTTPError("u", 402, "Payment Required", {}, None)
+        m = llm.LLM(cap_usd=1.0, api_key="k", post=refuse)
+        with self.assertRaises(llm.ModelUnavailable):
+            m.ask_json("s", "u")
+        self.assertFalse(m.available)
+        self.assertIn("402", m.disabled_reason)
+        close = [{"title": "Splicing models for genomes", "work_id": "doi:a"}, {"title": "Splicing models for genomes.", "work_id": "doi:b"}]
+        rec, how = resolve.choose("Splicing models for genomes", close, llm.LLM(cap_usd=1.0, api_key="k", post=refuse))
+        self.assertEqual(rec["work_id"], "doi:a")
+        self.assertIn("model not used", how)
+        bad = llm.LLM(cap_usd=1.0, api_key="k", post=lambda p: {"error": {"message": "x"}})
+        with self.assertRaises(llm.ModelUnavailable):
+            bad.ask_json("s", "u")
 
 
 class FakeBrowser:
