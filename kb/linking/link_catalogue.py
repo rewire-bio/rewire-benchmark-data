@@ -7,6 +7,7 @@ one other paper or source supplies.
 """
 from __future__ import annotations
 
+import re
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -15,6 +16,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from link_store import SLOT_OF_KIND, SYSTEM_KINDS, Store, norm, tokens  # noqa: E402,F401
 
 SLOT_KINDS = {"system": SYSTEM_KINDS, "benchmark": {"benchmark"}, "dataset": {"dataset"}}
+BRACKETED = re.compile(r"\(([A-Za-z][A-Za-z0-9-]{1,11})\)")
+
+
+def short_forms(name: str) -> set[str]:
+    """Abbreviations a paper may print in place of a name: one given in brackets ("Activity-by-Contact
+    (ABC)" gives "abc") and the capitals and digits of the name ("AlphaFold 3" gives "af3")."""
+    out = {m.lower().replace("-", "") for m in BRACKETED.findall(name)}
+    initials = "".join(re.findall(r"[A-Z0-9]", name)).lower()
+    if 2 <= len(initials) <= 8 and not initials.isdigit():
+        out.add(initials)
+    return {x for x in out if len(x) >= 2}
 
 
 class Catalogue:
@@ -50,6 +62,13 @@ class Catalogue:
                     continue
                 if len(key) >= 2:
                     self.names[slot][key][entity] |= papers
+        # slot -> short form -> entity id -> papers; read only by `lookup_short`, so the exact matchers do not change
+        self.short: dict[str, dict[str, dict[str, set[str]]]] = {s: defaultdict(lambda: defaultdict(set)) for s in SLOT_KINDS}
+        for slot, names in self.names.items():
+            for entities in names.values():
+                for entity, papers in entities.items():
+                    for form in short_forms(store.records[entity].get("name") or ""):
+                        self.short[slot][form][entity] |= papers
         self.squashed = {s: defaultdict(set) for s in SLOT_KINDS}
         for slot, names in self.names.items():
             for key in names:
@@ -66,4 +85,16 @@ class Catalogue:
         out: dict[str, int] = {}
         for key in self.squashed[slot].get(name.replace(" ", ""), ()):
             out.update(self.lookup(slot, key, paper))
+        return out
+
+    def lookup_short(self, slot: str, word: str, paper: str) -> dict[str, int]:
+        """Entities whose name abbreviates to this word, or to it with one character left out
+        ("rf2na" for "RosettaFoldNA"), again only where another paper supplies the name."""
+        word = word.lower()
+        forms = {word} | ({word[:i] + word[i + 1:] for i in range(len(word))} if len(word) >= 5 else set())
+        out: dict[str, int] = {}
+        for form in forms:
+            for entity, papers in self.short[slot].get(form, {}).items():
+                if papers - {paper}:
+                    out[entity] = len(self.reach.get(entity, set()) - {paper})
         return out

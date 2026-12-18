@@ -223,3 +223,25 @@ def test_the_score_command_prints_a_table_mistakes_and_a_ledger_entry(tmp_path, 
     assert set(entry["summary"]) == {"system", "benchmark", "dataset"}
     items = benchmark.load("gold")
     assert score.first_papers(items, None) == items and len({i["paper"] for i in score.first_papers(items, 2)}) == 2
+
+
+def test_short_forms_come_from_brackets_and_capitals():
+    from link_catalogue import short_forms
+    assert short_forms("Activity-by-Contact (ABC)") >= {"abc"}
+    assert "af3" in short_forms("AlphaFold 3")
+    assert short_forms("2024") == set() and short_forms("plain") == set()
+
+
+def test_loose_candidates_cover_abbreviations_versions_and_the_title():
+    store = Store()
+    catalogue = Catalogue(store, store.reach())
+    names = lambda found: {store.records[e]["name"] for _, e, _ in found}  # noqa: E731
+    item = {"paper": "p-none", "paper_title": "A study of nothing in particular", "locator": "", "labels": ["AF3", "TM-score"]}
+    assert "AlphaFold 3" in names(match.loose(item, catalogue, "system", limit=10))
+    assert match.ranked(item, catalogue)["system"] is None or "AlphaFold 3" not in names(match.candidates(item, catalogue, "system")[:1])
+    item = {**item, "labels": ["MetaPhlAn3", "F0.5"]}
+    assert "MetaPhlAn" in names(match.loose(item, catalogue, "system", limit=10))
+    item = {**item, "labels": ["51 mammals", "max"], "paper_title": "GPN-MSA: an alignment-based DNA language model"}
+    found = match.loose(item, catalogue, "system", limit=10)
+    assert "GPN-MSA" in names(found) and all(rank[0] == -4 for rank, _, _ in found)
+    assert catalogue.lookup_short("system", "rf2na", "p-none")

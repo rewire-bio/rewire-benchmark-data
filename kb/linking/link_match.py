@@ -88,6 +88,37 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
     return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)
 
 
+def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 4) -> list[tuple[tuple, str, str]]:
+    """Weaker candidates for a reader that can judge them, ranked below every candidate of
+    `candidates` and never used by a no-model matcher. In order: an entity whose name abbreviates
+    to a word of a label (-2), one named by a label word without its trailing version digits, as
+    "MetaPhlAn3" names MetaPhlAn (-3), and one named in the paper's title, since a paper's tables
+    often leave its own method unnamed (-4)."""
+    found: dict[str, tuple[tuple, str]] = {}
+
+    def offer(hits: dict[str, int], place: int, size: int, text: str) -> None:
+        for entity, support in hits.items():
+            rank = (place, size, support)
+            if entity not in found or rank > found[entity][0]:
+                found[entity] = (rank, text)
+
+    for label in item["labels"]:
+        for word in tokens(label):
+            if len(word) < 2 or word in STOP or word.isdigit():
+                continue
+            offer(catalogue.lookup_short(slot, word, item["paper"]), -2, len(word), label)
+            stem = word.rstrip("0123456789")
+            if stem != word and len(stem) >= 5:
+                offer(catalogue.lookup(slot, stem, item["paper"]), -3, len(stem), label)
+    words = tokens(item["paper_title"])
+    for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
+        for start in range(len(words) - size + 1):
+            name = " ".join(words[start:start + size])
+            if len(name) >= 3 and name not in STOP and not name.isdigit():
+                offer(catalogue.lookup(slot, name, item["paper"]), -4, size, item["paper_title"])
+    return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)[:limit]
+
+
 def ranked(item: dict, catalogue: Catalogue, least: int = -1) -> dict:
     """The best candidate for each slot. `least` is the weakest place a system may be taken from."""
     out = {}

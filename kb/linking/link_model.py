@@ -19,13 +19,15 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "experiments"))
 import llm  # noqa: E402
 from link_catalogue import Catalogue  # noqa: E402
-from link_match import candidates, ranked  # noqa: E402
+from link_match import candidates, loose, ranked  # noqa: E402
 
 MODEL = "claude-opus-5-5"
 EFFORT = "medium"
 MAX_TOKENS = 6000
 MAX_CANDIDATES = 6
 QUESTIONS_PER_CALL = 30
+WHY = {0: "named in the file locator", -2: "abbreviation of a label word", -3: "label word without its version number",
+       -4: "named in the paper's title"}
 PROMPT = (HERE / "prompts/pick_system.md")
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["answers"],
@@ -45,11 +47,13 @@ def questions(items: list[dict], catalogue: Catalogue) -> tuple[list[dict], dict
     of_item: dict[str, int | None] = {}
     for item in items:
         found = candidates(item, catalogue, "system")[:MAX_CANDIDATES]
+        found += [c for c in loose(item, catalogue, "system") if c[1] not in {e for _, e, _ in found}]
         if not found:
             of_item[item["id"]] = None
             continue
         key = tuple(sorted((entity, text) for _, entity, text in found))
-        q = asked.setdefault(key, {"number": len(asked) + 1, "candidates": [e for _, e, _ in found], "examples": []})
+        q = asked.setdefault(key, {"number": len(asked) + 1, "candidates": [e for _, e, _ in found],
+                                    "why": [WHY.get(rank[0], "named in the labels") for rank, _, _ in found], "examples": []})
         if len(q["examples"]) < 3 and shown(item) not in q["examples"]:
             q["examples"].append(shown(item))
         of_item[item["id"]] = q["number"]
@@ -63,7 +67,7 @@ def render(title: str, batch: list[dict], records: dict) -> str:
         lines += [f"  result located by: {e}" for e in q["examples"]]
         for n, entity in enumerate(q["candidates"], 1):
             rec = records[entity]
-            lines.append(f"  c{n}: {rec['name']} ({rec['kind']}). {(rec.get('description') or '')[:220]}")
+            lines.append(f"  c{n} [{q['why'][n - 1]}]: {rec['name']} ({rec['kind']}). {(rec.get('description') or '')[:220]}")
         lines.append("")
     return "\n".join(lines)
 
