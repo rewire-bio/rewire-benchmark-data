@@ -34,8 +34,22 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+# Page images rendered on different machines differ in their bytes (fonts, PNG encoder), so an
+# image registered here is keyed by what it shows: its file's sha256, page number and resolution.
+IMAGE_IDS: dict[str, str] = {}
+
+
+def keyed_content(content: list[dict]) -> list[dict]:
+    out = []
+    for b in content:
+        data = b.get("source", {}).get("data") if b.get("type") == "image" else None
+        ident = IMAGE_IDS.get(hashlib.sha256(data.encode()).hexdigest()) if data else None
+        out.append({"type": "image", "image_id": ident} if ident else b)
+    return out
+
+
 def call_key(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int) -> str:
-    body = json.dumps({"model": model, "effort": effort, "system": system, "content": content,
+    body = json.dumps({"model": model, "effort": effort, "system": system, "content": keyed_content(content),
                        "schema": schema, "repeat": repeat}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(body.encode()).hexdigest()
 

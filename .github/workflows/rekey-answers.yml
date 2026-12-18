@@ -1,0 +1,45 @@
+name: Rekey page-image answers (one-off)
+on:
+  pull_request:
+    paths: [".github/workflows/rekey-answers.yml"]
+permissions:
+  contents: read
+jobs:
+  rekey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/experiments/requirements.txt
+      - name: Restore paid answers from earlier runs
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/experiments/.cache
+          key: extraction-answers-${{ github.run_id }}
+          restore-keys: extraction-answers-
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - name: Pull the dev papers' files from the bucket
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          mapfile -t keys < <(python -c "import json; print('\n'.join(sorted({f['sha256'] for p in json.load(open('kb/experiments/dev-sources.json')).values() for f in p['files']})))")
+          args=(); for k in "${keys[@]}"; do args+=(--key "$k"); done
+          npx tsx scripts/archive/cli.ts pull --from r2 "${args[@]}" --quiet
+      - name: Rebuild the dev sources and pre-pass from pinned hashes
+        run: python kb/experiments/sources.py --out "$RUNNER_TEMP/dev"
+      - run: python kb/experiments/rekey.py --folders "$RUNNER_TEMP/dev/folders" --prepass "$RUNNER_TEMP/dev/prepass"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: answers-rekeyed
+          path: kb/experiments/.cache/llm
+          include-hidden-files: true

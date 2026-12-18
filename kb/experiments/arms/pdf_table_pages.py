@@ -64,10 +64,10 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     model = (config.get("models") or MODELS)[0]
     system = (HERE / PROMPT).read_text()
     preds = []
-    for _, rel, number, _, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"]):
+    for path, rel, number, _, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"]):
         cells = None
         if pages.has_table(lines, cfg["min_rows"]):
-            content = [pages.image_block(pages.png(page, cfg["dpi"]))]
+            content = [pages.page_image(path, number, page, cfg["dpi"])]
             if cfg["text_layer"]:
                 content.append({"type": "text", "text": "Text layer of this page, one line per printed line:\n"
                                 + "\n".join(l["text"] for l in lines)})

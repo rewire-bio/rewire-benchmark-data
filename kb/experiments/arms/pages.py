@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import logging
 import re
@@ -41,6 +42,20 @@ def png(page, dpi: int) -> bytes:
 def image_block(data: bytes) -> dict:
     return {"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                         "data": base64.b64encode(data).decode()}}
+
+
+_FILE_SHA: dict[Path, str] = {}
+
+
+def page_image(path: Path, number: int, page, dpi: int) -> dict:
+    """The page as an image block, registered so its answer is cached by file, page and resolution."""
+    import llm
+    if path not in _FILE_SHA:
+        _FILE_SHA[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+    block = image_block(png(page, dpi))
+    data = block["source"]["data"]
+    llm.IMAGE_IDS[hashlib.sha256(data.encode()).hexdigest()] = f"pdf-page:{_FILE_SHA[path]}:{number}:{dpi}"
+    return block
 
 
 def walk(folder: Path, x_tolerance: float, line_slack: float):
