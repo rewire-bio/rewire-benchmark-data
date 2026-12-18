@@ -6,8 +6,9 @@ it and costs nothing, so a rerun of an unchanged arm reproduces its entry exactl
 in the cache is a paid call, and is refused once the run's recorded spend plus the worst case for
 this call would pass the cap.
 
-No fallback model is configured. A refusal or a cut-off answer is recorded as a failed call, because
-an answer from another model would make the entry unreproducible.
+A cut-off answer is recorded as a failed call. A refusal is counted on its own and never cached, so
+a later run asks again; with `fallback` set, a refused call is asked once more of that model, and
+the stored answer names the model that gave it.
 
 The Anthropic client is created only when a paid call is made, from the environment
 (ANTHROPIC_API_KEY in the workflow). Tests pass their own client.
@@ -27,6 +28,9 @@ PRICES = {
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-fable-5-2": (8.00, 40.00),
 }
+# Asked when the pinned model refuses a call, in runs that build the knowledge base. Experiments
+# that compare models leave it off.
+FALLBACK = "claude-sonnet-5-5"
 # Haiku 5.5 costs five times as much per token on prompts over 100,000 tokens.
 HAIKU_LONG_PROMPT = (100_000, 5.0)
 
@@ -111,11 +115,11 @@ def rough_tokens(content: list[dict], system: str) -> int:
 class Session:
     """Cache and spend for one run. `spent` counts paid calls made through this session only."""
 
-    def __init__(self, cache: Path, cap_usd: float, client=None):
-        self.cache, self.cap_usd, self.client = cache, cap_usd, client
+    def __init__(self, cache: Path, cap_usd: float, client=None, fallback: str | None = None):
+        self.cache, self.cap_usd, self.client, self.fallback = cache, cap_usd, client, fallback
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
-        self.calls = {"cached": 0, "paid": 0, "failed": 0}
+        self.calls = {"cached": 0, "paid": 0, "failed": 0, "refused": 0, "fallback": 0}
 
     def _client(self):
         if self.client is None:
@@ -137,12 +141,41 @@ class Session:
                 if legacy != path and legacy.exists():
                     shutil.copyfile(legacy, path)
                     break
-        if path.exists():
+        stored = json.loads(path.read_text()) if path.exists() else None
+        if stored and stored["stop_reason"] == "refusal":
+            # A refusal stored by an earlier version is asked again when the cap allows it.
+            if self.spent + self._worst(model, system, content, max_tokens) > self.cap_usd:
+                self.calls["refused"] += 1
+                return {**stored, "cached": True}
+            stored = None
+        if stored:
             self.calls["cached"] += 1
-            record = json.loads(path.read_text())
-            self.answers_cost += record["cost_usd"]
-            return {**record, "cached": True}
-        worst = cost_usd(model, rough_tokens(content, system), max_tokens)
+            self.answers_cost += stored["cost_usd"]
+            return {**stored, "cached": True}
+        record = self._paid(model, system, content, schema, effort, max_tokens)
+        if record["stop_reason"] == "refusal":
+            self.calls["refused"] += 1
+            if not self.fallback or self.fallback == model:
+                return {**record, "cached": False}
+            again = self._paid(self.fallback, system, content, schema, effort, max_tokens)
+            again["cost_usd"] += record["cost_usd"]
+            again["refused_by"] = model
+            record = again
+            if record["stop_reason"] == "refusal":
+                return {**record, "cached": False}
+            self.calls["fallback"] += 1
+        self.calls["paid" if record["data"] is not None else "failed"] += 1
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, ensure_ascii=False))
+        return {**record, "cached": False}
+
+    def _worst(self, model: str, system: str, content: list[dict], max_tokens: int) -> float:
+        return cost_usd(model, rough_tokens(content, system), max_tokens)
+
+    def _paid(self, model: str, system: str, content: list[dict], schema: dict, effort: str, max_tokens: int) -> dict:
+        if model not in PRICES:
+            raise ValueError(f"model {model} has no pinned price; add it to PRICES")
+        worst = self._worst(model, system, content, max_tokens)
         if self.spent + worst > self.cap_usd:
             raise BudgetExceeded(f"spent ${self.spent:.2f}; this call could cost ${worst:.2f}; cap ${self.cap_usd:.2f}")
         with self._client().messages.stream(
@@ -159,9 +192,4 @@ class Session:
         if message.stop_reason == "end_turn":
             text = next((b.text for b in message.content if b.type == "text"), None)
             data = json.loads(text) if text else None
-        record = {"data": data, "stop_reason": message.stop_reason, "model": message.model, "usage": usage,
-                  "cost_usd": cost}
-        self.calls["paid" if data is not None else "failed"] += 1
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(record, ensure_ascii=False))
-        return {**record, "cached": False}
+        return {"data": data, "stop_reason": message.stop_reason, "model": message.model, "usage": usage, "cost_usd": cost}

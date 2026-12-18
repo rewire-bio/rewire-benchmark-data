@@ -63,7 +63,7 @@ def test_fresh_extraction_missing_files_and_the_cap(tmp_path, monkeypatch, capsy
     class Session:
         spent = 1.234
 
-        def __init__(self, cache, cap):
+        def __init__(self, cache, cap, fallback=None):
             self.cap = cap
 
     def extract(w, workdir, session):

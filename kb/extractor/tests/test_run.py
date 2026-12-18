@@ -124,7 +124,7 @@ def test_command_extracts_pending_papers_and_stops_at_the_cap(tmp_path, monkeypa
     works.write_text(json.dumps(work([f("article-xml")])) + "\n" + json.dumps(missing) + "\n")
     session = Session()
     session.spent = 0.0
-    monkeypatch.setattr(run.llm, "Session", lambda cache, cap: session)
+    monkeypatch.setattr(run.llm, "Session", lambda cache, cap, fallback=None: session)
     monkeypatch.setattr(run.sources, "release_object", lambda sha: XML if sha == SHA else None)
     monkeypatch.setattr(run.extract, "__defaults__", (run.sources.release_object,))
     assert run.main(["--works", str(works), "--out", str(tmp_path / "out"), "--list-sources", str(tmp_path / "ids")]) == 0
