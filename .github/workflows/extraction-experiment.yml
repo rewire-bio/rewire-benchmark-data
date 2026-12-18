@@ -71,6 +71,13 @@ jobs:
           mapfile -t keys < <(python -c "import json; print('\n'.join(sorted({f['sha256'] for p in json.load(open('kb/experiments/dev-sources.json')).values() for f in p['files']})))")
           args=(); for k in "${keys[@]}"; do args+=(--key "$k"); done
           npx tsx scripts/archive/cli.ts pull --from r2 "${args[@]}" --quiet
+      - name: Add the answers stored in the bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: scripts/ops/answers-sync.sh pull
       - name: Rebuild the dev sources and pre-pass from pinned hashes
         run: python kb/experiments/sources.py --out "$RUNNER_TEMP/dev"
       - name: Move cached page-image answers to their machine-independent keys
@@ -102,6 +109,14 @@ jobs:
             cat "$RUNNER_TEMP/summary.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Store new answers in the bucket
+        if: always()
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: scripts/ops/answers-sync.sh push
       - name: Keep paid answers, also when the run stopped at the cap
         if: always()
         uses: actions/cache/save@v4
