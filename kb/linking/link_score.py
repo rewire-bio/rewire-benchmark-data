@@ -96,7 +96,27 @@ def predict(matcher: str, items: list[dict], catalogue: Catalogue, store=None, s
     if matcher == "model":
         import link_model
         return link_model.match_all([blind(i) for i in items], catalogue, store.records, session)
+    if matcher == "ceiling":
+        return ceiling(items, catalogue)
     return {i["id"]: MATCHERS[matcher](blind(i), catalogue) for i in items}
+
+
+def ceiling(items: list[dict], catalogue: Catalogue) -> dict[str, dict]:
+    """What a reader that never erred would score on the candidates the model step is shown: the
+    true system when it is among them, otherwise a new record. It reads the answer key, so it is a
+    bound on the model step and a measure of the candidate search, never a matcher to use."""
+    import link_model
+    by_paper = defaultdict(list)
+    for item in items:
+        by_paper[item["paper"]].append(item)
+    out = {}
+    for group in by_paper.values():
+        shown = link_model.offered([blind(i) for i in group], catalogue)
+        for item in group:
+            truth = item["truth"]["system"]
+            out[item["id"]] = {**MATCHERS["ranked"](blind(item), catalogue),
+                               "system": truth if truth in {e for e, _, _ in shown[item["id"]]} else None}
+    return out
 
 
 def run(matcher: str, items: list[dict], catalogue: Catalogue, related=None) -> dict:
@@ -144,16 +164,20 @@ def table(summary: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--matcher", choices=sorted(MATCHERS) + ["model"], required=True)
+    ap.add_argument("--matcher", choices=sorted(MATCHERS) + ["model", "ceiling"], required=True)
     ap.add_argument("--papers", type=int, help="score only the first N papers of the set")
     ap.add_argument("--cap-usd", type=float, default=0.0, help="hard stop for paid calls of the model matcher")
     ap.add_argument("--cache", type=Path, default=HERE / ".cache")
     ap.add_argument("--show-errors", type=int, default=0, metavar="N", help="print up to N mistakes of each kind")
     ap.add_argument("--set", choices=("dev", "test", "gold"), default="dev")
+    ap.add_argument("--items", type=Path, help="score this items file (link_items.py) instead of a committed set")
     ap.add_argument("--record", metavar="NOTE", help="append the score to ledger.jsonl with this note")
     args = ap.parse_args(argv)
     store = Store()
-    items = first_papers(benchmark.load(args.set), args.papers)
+    loaded = benchmark.load(args.items.name.removesuffix(".jsonl.gz"), args.items.parent) if args.items else benchmark.load(args.set)
+    if args.items:
+        loaded = [i for i in loaded if i["split"] == args.set] if args.set != "gold" else loaded
+    items = first_papers(loaded, args.papers)
     catalogue = Catalogue(store, store.reach())
     session = None
     if args.matcher == "model":
@@ -164,14 +188,17 @@ def main(argv=None) -> int:
     finally:
         if session:
             print(f"spend: paid ${session.spent:.2f} this run, answers worth ${session.answers_cost:.2f}, calls {session.calls}")
+    asked = len({i["paper"] for i in items})
+    items = [i for i in items if i["id"] in predictions]  # a model run stopped at its cap answers only some papers
     summary = summarise(per_paper(items, predictions, store.related))
     print(table(summary))
     if args.show_errors:
         print("\n".join(errors(items, predictions, store.records, "system", args.show_errors)))
     if args.record:
-        manifest = json.loads((benchmark.OUT / "manifest.json").read_text())[args.set]
-        entry = {"matcher": args.matcher, "code": code_version(), "set": args.set, "set_sha256": manifest["sha256"],
-                 "note": args.record, "summary": summary, "papers": len({i["paper"] for i in items})}
+        digest = (hashlib.sha256(args.items.read_bytes()).hexdigest() if args.items
+                  else json.loads((benchmark.OUT / "manifest.json").read_text())[args.set]["sha256"])
+        entry = {"matcher": args.matcher, "code": code_version(), "set": ("v2-" if args.items else "") + args.set, "set_sha256": digest,
+                 "note": args.record, "summary": summary, "papers": len({i["paper"] for i in items}), "papers_asked": asked}
         if session:
             entry.update(cost_usd=round(session.answers_cost, 4), calls=session.calls)
         print("LEDGER " + json.dumps(entry, sort_keys=True))

@@ -14,6 +14,11 @@ on:
         required: true
         type: string
         default: "model"
+      what:
+        description: "system (results to models, link_score.py) or usecase (protocols to use cases, link_usecase.py)"
+        required: true
+        type: string
+        default: "system"
       set:
         description: "dev, test or gold"
         required: true
@@ -62,17 +67,25 @@ jobs:
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MATCHER: ${{ inputs.matcher }}
+          WHAT: ${{ inputs.what }}
           SET: ${{ inputs.set }}
           PAPERS: ${{ inputs.papers }}
           CAP_USD: ${{ inputs.cap_usd }}
           NOTE: ${{ inputs.note }}
         run: |
+          set -o pipefail
           [[ "$MATCHER" =~ ^[a-z-]+$ ]] || { echo "::error::matcher must be a matcher name"; exit 1; }
           [[ "$SET" =~ ^(dev|test|gold)$ ]] || { echo "::error::set must be dev, test or gold"; exit 1; }
           [[ "$PAPERS" =~ ^[0-9]+$ ]] || { echo "::error::papers must be a whole number"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
-          python kb/linking/link_score.py --matcher "$MATCHER" --set "$SET" --papers "$PAPERS" \
-            --cap-usd "$CAP_USD" --show-errors 40 --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+          [[ "$WHAT" =~ ^(system|usecase)$ ]] || { echo "::error::what must be system or usecase"; exit 1; }
+          if [ "$WHAT" = usecase ]; then
+            python kb/linking/link_usecase.py --matcher "$MATCHER" --set "$SET" --papers "$PAPERS" \
+              --cap-usd "$CAP_USD" --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+          else
+            python kb/linking/link_score.py --matcher "$MATCHER" --set "$SET" --papers "$PAPERS" \
+              --cap-usd "$CAP_USD" --show-errors 40 --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+          fi
           {
             echo '```'
             grep -v '^LEDGER ' "$RUNNER_TEMP/out.txt" | head -60
