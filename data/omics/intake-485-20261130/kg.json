@@ -1,0 +1,95 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "statements": 2853068,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "199b56be22821acb724a7c9ebfbb8e76d19c025ab491d4b362bce015d07180dd",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "manifest_sha256": "5e78fdf6e48f1c2831abc9333a0172c0b31f853d73604f18df9518910d412d2c",
+    "batch_sha256": "199b56be22821acb724a7c9ebfbb8e76d19c025ab491d4b362bce015d07180dd",
+    "added": [
+      {
+        "id": "intake-485-20261130-method-whatres",
+        "kind": "method",
+        "label": "WhatRes",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-485-20261130-source-github-schymkowitz-whatres-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - Schymkowitz/WhatRes · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-485-20261130-source-whatres-apparent-resolution-and-realism-of-protein-structure",
+            "in": "draft",
+            "kind": "source",
+            "label": "WhatRes: apparent resolution and realism of protein structures from coordinates | Zenodo",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-485-20261130-source-github-schymkowitz-whatres-github",
+        "kind": "source",
+        "label": "GitHub - Schymkowitz/WhatRes · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-485-20261130-method-whatres",
+            "in": "draft",
+            "kind": "method",
+            "label": "WhatRes",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-485-20261130-source-whatres-apparent-resolution-and-realism-of-protein-structure",
+        "kind": "source",
+        "label": "WhatRes: apparent resolution and realism of protein structures from coordinates | Zenodo",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-485-20261130-method-whatres",
+            "in": "draft",
+            "kind": "method",
+            "label": "WhatRes",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
