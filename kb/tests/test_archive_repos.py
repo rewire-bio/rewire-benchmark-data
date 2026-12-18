@@ -142,6 +142,18 @@ class TestRoleCheck(unittest.TestCase):
         self.assertEqual(out["mislabelled"], [{"work_id": "w", "name": "s2.zip", "role": "other"}])
         self.assertIsNone(ev.role_check([], ref)["labelled_as_supplement"])
 
+    def test_full_text_and_landing_pages(self):
+        works = [{"work_id": "p", "files": [{"sha256": "x", "role": "landing-page"}]},
+                 {"work_id": "q", "roles": ["article-pdf", "landing-page"], "files": 2}]
+        out = ev.role_check(works, {}, [{"work_id": "p"}, {"work_id": "q"}, {"work_id": "r"}])
+        self.assertEqual(out["eval_papers_without_full_text"], ["p"])
+        self.assertEqual(out["landing_page_only"], ["p"])
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            Path(tmp, "w.jsonl").write_text("".join(json.dumps(w) + "\n" for w in works))
+            with mock.patch.object(ev, "load", side_effect=lambda p: [json.loads(x) for x in Path(p).read_text().splitlines()]
+                                   if str(p).startswith(tmp) else [{"work_id": "p"}]):
+                self.assertEqual(ev.main(["roles", "--works", str(Path(tmp, "w.jsonl"))]), 1)
+
     def test_roles_command(self):
         with mock.patch.object(ev, "index_works", return_value=[]), mock.patch("sys.stdout"):
             self.assertEqual(ev.main(["roles"]), 0)

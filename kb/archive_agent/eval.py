@@ -198,11 +198,17 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
     return done
 
 
-def role_check(works: list[dict], reference: dict[str, dict]) -> dict:
-    """Every verified supplement the archive index holds must carry the role supplement: extraction reads
-    only those. Returns the count checked and the ones labelled otherwise."""
-    roles = {(w["work_id"], f["sha256"]): f["role"] for w in works for f in w["files"]}
-    held = {f["sha256"]: f["role"] for w in works for f in w["files"]}
+FULL_ROLES = {"article-pdf", "article-xml", "article-html", "preprint"}
+
+
+def role_check(works: list[dict], reference: dict[str, dict], papers: list[dict] = ()) -> dict:
+    """Every verified supplement the archive index holds must carry the role supplement, and every eval
+    paper must hold a full text, not only a landing page: extraction reads only those roles. Also lists
+    every paper in the index that holds a landing page and no full text, for the agent to fetch."""
+    # The bucket's index/works.jsonl gives a count and the roles, not each file.
+    listed = [w for w in works if isinstance(w.get("files"), list)]
+    roles = {(w["work_id"], f["sha256"]): f["role"] for w in listed for f in w["files"]}
+    held = {f["sha256"]: f["role"] for w in listed for f in w["files"]}
     checked, wrong = 0, []
     for wid, ref in reference.items():
         for s in ref.get("supplements") or []:
@@ -212,8 +218,13 @@ def role_check(works: list[dict], reference: dict[str, dict]) -> dict:
             checked += 1
             if role != "supplement":
                 wrong.append({"work_id": wid, "name": s["name"], "role": role})
+    by_id = {w["work_id"]: {f["role"] for f in w["files"]} if isinstance(w.get("files"), list) else set(w.get("roles") or [])
+             for w in works}
+    landing_only = sorted(w for w, r in by_id.items() if "landing-page" in r and not r & FULL_ROLES)
+    no_full = [p["work_id"] for p in papers if p["work_id"] in by_id and not by_id[p["work_id"]] & FULL_ROLES]
     return {"supplements_in_index": checked, "mislabelled": wrong,
-            "labelled_as_supplement": round(1 - len(wrong) / checked, 3) if checked else None}
+            "labelled_as_supplement": round(1 - len(wrong) / checked, 3) if checked else None,
+            "eval_papers_without_full_text": no_full, "landing_page_only": landing_only}
 
 
 def index_works(root: Path) -> list[dict]:
@@ -261,6 +272,7 @@ def main(argv=None) -> int:
     r.add_argument("--shard", help=argparse.SUPPRESS)
     rc = sub.add_parser("roles", help="check every verified supplement in the archive index is labelled one")
     rc.add_argument("--root", default=str(HERE.parents[1]))
+    rc.add_argument("--works", help="a works.jsonl to check instead of building the index from --root")
     c = sub.add_parser("compare")
     c.add_argument("--results", required=True)
     c.add_argument("--baseline", required=True)
@@ -294,9 +306,12 @@ def main(argv=None) -> int:
         (out / "metrics.json").write_text(json.dumps({"version": agent_version(), **by_split(rows)}, indent=1) + "\n")
         print(text)
     elif a.cmd == "roles":
-        out = role_check(index_works(Path(a.root)), supplement_truth.load_reference())
-        print(json.dumps(out, indent=1))
-        return 1 if out["mislabelled"] else 0
+        works = load(Path(a.works)) if a.works else index_works(Path(a.root))
+        out = role_check(works, supplement_truth.load_reference(), load(PAPERS))
+        print(json.dumps({**out, "landing_page_only": len(out["landing_page_only"])}, indent=1))
+        for w in out["landing_page_only"]:
+            print("landing page only:", w, file=sys.stderr)
+        return 1 if out["mislabelled"] or out["eval_papers_without_full_text"] else 0
     else:
         print(compare(load(Path(a.results)), load(Path(a.baseline))))
     return 0
