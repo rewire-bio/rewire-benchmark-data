@@ -182,7 +182,7 @@ def main(argv=None) -> int:
     session = None
     if args.matcher == "model":
         import link_model
-        session = link_model.llm.Session(args.cache, args.cap_usd)
+        session = link_model.llm.Session(args.cache, args.cap_usd, fallback=link_model.llm.FALLBACK)
     try:
         predictions = predict(args.matcher, items, catalogue, store, session)
     finally:
