@@ -232,6 +232,42 @@ class TestAliasSupplements(unittest.TestCase):
         self.assertIn("medrxiv/early/2026/01/30/2026.01.27.1/DC1/embed/media-1.xlsx", files[0]["url"])
 
 
+class TestRound5(unittest.TestCase):
+    def test_supplement_images_are_kept_and_page_figures_dropped(self):
+        meta = {"version": 1, "pdf_url": "s3://pmc-oa-opendata/PMC1.1/a.pdf", "media_urls": [
+            "s3://pmc-oa-opendata/PMC1.1/EMS1-supplement-3.jpg", "s3://pmc-oa-opendata/PMC1.1/figs1_bbae697.jpeg",
+            "s3://pmc-oa-opendata/PMC1.1/x_Fig1_HTML.webp", "s3://pmc-oa-opendata/PMC1.1/x_Fig10_ESM.webp",
+            "s3://pmc-oa-opendata/PMC1.1/gr1.jpg", "s3://pmc-oa-opendata/PMC1.1/t1.xlsx"]}
+        got = sources.pmc_oa("PMC1", lambda u: meta if u.endswith("PMC1.1.json") else None)
+        self.assertEqual([c["url"].rsplit("/", 1)[-1] for c in got if c["role_hint"] == "supplement"],
+                         ["EMS1-supplement-3.jpg", "figs1_bbae697.jpeg", "t1.xlsx"])
+
+    def test_earliest_journal_article_leads_and_an_exact_title_survives_a_doubting_model(self):
+        t = "Evaluation of gene prioritization methods"
+        recs = resolve.merge([
+            {"title": t, "doi": "10.1093/bib/bbac188", "type": "journal-article", "year": 2022, "date": "2022-05-20", "via": "crossref"},
+            {"title": t, "doi": "10.1093/bib/bbac019", "type": "journal-article", "year": 2022, "date": "2022-02-04", "via": "crossref"}])
+        self.assertEqual(recs[0]["doi"], "10.1093/bib/bbac019")
+        rec, how = resolve.choose(t, recs, FakeLLM([{"choice": None, "why": "two records"}]))
+        self.assertEqual(rec["doi"], "10.1093/bib/bbac019")
+        self.assertIn("model declined", how)
+
+    def test_europepmc_bundle_skipped_when_the_bucket_gave_supplements(self):
+        rec = {"work_id": "pmc:PMC1", "pmcid": "PMC1"}
+        meta = {"version": 1, "xml_url": "s3://pmc-oa-opendata/PMC1.1/a.xml", "media_urls": ["s3://pmc-oa-opendata/PMC1.1/t1.xlsx"]}
+
+        def gj(url):
+            return meta if url.endswith("PMC1.1.json") else None
+
+        def get(url, **kw):
+            if url.endswith("a.xml"):
+                return 200, "text/xml", XML_ARTICLE, url
+            return 200, "application/zip", b"PK\x03\x04" + url.encode() + b"z" * 2000, url
+        files, log = agent.open_sources(rec, get=get, get_json=gj)
+        self.assertEqual([f["via"] for f in files if f["role"] == "supplement"], ["pmc-oa"])
+        self.assertFalse(any("supplementaryFiles" in e["url"] for e in log))
+
+
 class TestCheck(unittest.TestCase):
     def test_verdicts(self):
         self.assertEqual(check.verdict(XML_ARTICLE, "article-pdf")[:2], (True, "article-xml"))

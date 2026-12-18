@@ -68,19 +68,25 @@ def open_sources(rec: dict, get=net.get, get_json=net.get_json) -> tuple[list[di
         role = c["role_hint"]
         if role in have and role != "supplement" and role != "other":
             continue
+        # Europe PMC's zip bundles the same files the PMC bucket gave one by one.
+        if c["via"] == "europepmc" and role == "supplement" and any(f["via"] == "pmc-oa" and f["role"] == "supplement" for f in files):
+            continue
         status, _, raw, final = get(c["url"])
         ok, role, why = verdict(raw, role)
         log.append({"tier": 2, "via": c["via"], "url": c["url"], "status": status, "role": role, "ok": ok, "check": why})
-        if ok:
+        if ok and sha256(raw) not in {sha256(f["raw"]) for f in files}:
             files.append({**c, "raw": raw, "role": role, "url": c["url"], "final_url": final, "retrieved_at": now()})
             have.add(role)
             if role == "article-xml" and c["via"] in ("biorxiv", "medrxiv"):
                 _preprint_supplements(raw, c, files, log, have, get)
-    # A journal or Research Square version without supplements: its bioRxiv or medRxiv copy may have them.
-    for alias in [a for a in rec.get("aliases") or [] if a.startswith(("doi:10.1101/", "doi:10.64898/"))]:
-        if "supplement" in have:
-            break
+    # The bioRxiv or medRxiv copy lists every supplement in its JATS XML; PMC's copy of a preprint often
+    # lacks some, and a journal or Research Square version may have none.
+    done = {c["url"] for c in files if c["via"] in ("biorxiv", "medrxiv")}
+    for alias in [a for a in [rec.get("work_id") or "", *(rec.get("aliases") or [])]
+                  if a.startswith(("doi:10.1101/", "doi:10.64898/"))]:
         for c in sources.biorxiv({"doi": alias.removeprefix("doi:")}, get_json=get_json):
+            if c["url"] in done:
+                continue
             if c["role_hint"] == "article-xml":
                 status, _, raw, _ = get(c["url"])
                 ok, _, why = verdict(raw, "article-xml")
@@ -96,7 +102,7 @@ def _preprint_supplements(xml: bytes, c: dict, files: list, log: list, have: set
         status, _, raw, final = get(s["url"])
         ok, role, why = verdict(raw, "supplement")
         log.append({"tier": 2, "via": s["via"], "url": s["url"], "status": status, "role": role, "ok": ok, "check": why})
-        if ok:
+        if ok and sha256(raw) not in {sha256(f["raw"]) for f in files}:
             files.append({**s, "raw": raw, "role": role, "final_url": final, "retrieved_at": now()})
             have.add(role)
 
@@ -137,11 +143,17 @@ def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool
     files, log = open_sources(rec, get=get, get_json=get_json)
     have = {f["role"] for f in files}
     url = start_url(rec)
-    # The browser looks for what the open sources did not give: the article PDF or any supplement.
-    if use_browser and not {"article-pdf", "supplement"} <= have and url and llm.available and browser_factory:
+    # The browser looks for what the open sources did not give: the article PDF or any supplement. With
+    # both in hand it still takes the supplement links on the publisher's page, by code and without the
+    # model: an author manuscript in PMC often carries fewer supplements than the journal.
+    complete = {"article-pdf", "supplement"} <= have
+    if use_browser and url and browser_factory and (complete or llm.available):
         try:
             with browser_factory() as b:
-                more, blog = browser_tier.run(rec, url, set(have), llm, b, cap_usd=paper_cap)
+                more, blog = browser_tier.run(rec, url, set(have), llm, b, cap_usd=paper_cap,
+                                              max_steps=0 if complete else 25)
+            seen = {sha256(f["raw"]) for f in files}
+            more = [f for f in more if sha256(f["raw"]) not in seen]
             for f in more:
                 f.update({"retrieved_at": now(), "via": "browser", "licence": None,
                           "licence_evidence": f"found by the browser agent from {url}"})

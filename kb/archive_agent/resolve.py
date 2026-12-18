@@ -43,6 +43,7 @@ def crossref_search(title: str, get_json=net.get_json) -> list[dict]:
         if t and it.get("DOI"):
             date = (it.get("issued") or {}).get("date-parts") or [[None]]
             out.append({"title": t, "doi": it["DOI"].lower(), "year": date[0][0],
+                        "date": "-".join(f"{x:02d}" for x in date[0] if isinstance(x, int)) or None,
                         "authors": [a.get("family", "") for a in it.get("author", [])][:5],
                         "venue": " ".join(it.get("container-title") or []) or it.get("publisher"),
                         "type": it.get("subtype") or it.get("type"), "via": "crossref"})
@@ -157,6 +158,8 @@ def _records(hits: list[dict]) -> list[dict]:
                 r[k] = v
         if h.get("year") and (not r.get("year") or h["year"] < r["year"]):
             r["year"] = h["year"]
+        if h.get("date") and (not r.get("date") or h["date"] < r["date"]):
+            r["date"] = h["date"]
         r["venue"] = r.get("venue") or h.get("venue")
     out = [r for r in recs.values() if r["titles"]]
     for r in out:
@@ -183,12 +186,13 @@ def merge(hits: list[dict]) -> list[dict]:
             groups.append([r])
     out = []
     for g in groups:
-        heads = sorted(g, key=lambda r: (r["rank"], not r.get("doi"), r.get("year") or 9999))
+        # The earliest of two journal articles with one title is the original; a later one is usually a
+        # correction or notice that repeats the title.
+        heads = sorted(g, key=lambda r: (r["rank"], not r.get("doi"), r.get("date") or str(r.get("year") or 9999)))
         journals = [r for r in heads if r["rank"] == 0 and r.get("doi")]
-        for i, head in enumerate(journals[1:] if len(journals) > 1 else []):
-            out.append(_joined(head, [head]))
         lead = journals[0] if journals else heads[0]
         out.append(_joined(lead, [r for r in g if r not in journals[1:]]))
+        out += [_joined(head, [head]) for head in journals[1:]]
     return [r for r in out if r["work_id"]]
 
 
@@ -242,6 +246,8 @@ def choose(request: str, recs: list[dict], llm=None) -> tuple[dict | None, str]:
         c = answer.get("choice")
         if isinstance(c, int) and 0 <= c < len(close):
             return close[c], f"model: {answer.get('why', '')}"[:300]
+        if best[0] >= 0.99:  # the exact title is there; the model only doubted which of two to take
+            return best[2], f"title match {best[0]:.2f}, model declined ({answer.get('why', '')})"[:300]
         return None, f"none: model found no match ({answer.get('why', '')})"[:300]
     if best[0] >= ACCEPT:
         return best[2], f"title match {best[0]:.2f}, runner-up {runner:.2f}, no model"

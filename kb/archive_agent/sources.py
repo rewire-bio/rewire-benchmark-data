@@ -15,7 +15,10 @@ EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 # NCBI's PMC Open Access bucket: article PDF, JATS XML and every supplement of each open-access PMC article,
 # with a JSON record per version. Europe PMC's own fullTextXML and PDF render often fail (500, 403).
 PMC_OA = "https://pmc-oa-opendata.s3.amazonaws.com"
+# The bucket lists the article's own figures with its media. An image is kept only when its name marks it
+# as a supplement (supplementary figures are often images); webp files are always page renderings.
 FIGURE = re.compile(r"\.(jpe?g|gif|png|tiff?|webp)$", re.I)
+SUPP_IMAGE = re.compile(r"supp|figs\d|\.s\d{3}\.|[_-]esm\.(?!webp)|media-\d", re.I)
 Q = urllib.parse.quote
 
 
@@ -60,7 +63,7 @@ def pmc_oa(pmcid: str, get_json=net.get_json) -> list[dict]:
     out = [cand(_s3(meta[k]), role, "pmc-oa", lic, ev)
            for k, role in (("xml_url", "article-xml"), ("pdf_url", "article-pdf")) if meta.get(k)]
     out += [cand(_s3(u), "supplement", "pmc-oa", lic, ev) for u in meta.get("media_urls") or []
-            if not FIGURE.search(u.split("?", 1)[0])]
+            if not FIGURE.search(u.split("?", 1)[0]) or SUPP_IMAGE.search(u.split("?", 1)[0].rsplit("/", 1)[-1])]
     return out
 
 
