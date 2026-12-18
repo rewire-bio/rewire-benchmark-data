@@ -10,19 +10,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from arms import column_roles, figure_values, grid_cells, pages, pdf_rules, pdf_table_pages, text_results
+import grid
+
+from arms import captions, column_roles, figure_values, grid_cells, pages, pdf_rules, pdf_table_pages, text_results
 
 NAME = "pipeline"
 HERE = Path(__file__).resolve().parents[1]
 MODELS = ["claude-opus-5-5"]
 STEPS = (column_roles, pdf_table_pages, figure_values, text_results)
-PARTS = (*STEPS, grid_cells, pdf_rules, pages)
+PARTS = (*STEPS, grid_cells, pdf_rules, pages, captions, grid)
 PROMPTS = tuple(step.PROMPT for step in STEPS)
 
 
 def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:
     preds = []
+    caption_of = captions.Captions(folder)
     for step in STEPS:
         for p in step.extract(folder, prepass_dir, config, session, repeat):
-            preds.append({**p, "pred_id": f"{step.NAME}:{p['pred_id']}"})
+            preds.append({**p, "pred_id": f"{step.NAME}:{p['pred_id']}", "caption": caption_of(p) or None})
     return preds

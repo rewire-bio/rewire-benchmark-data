@@ -32,7 +32,10 @@ def extract(folder: Path, prepass_dir: Path, config: dict) -> list[dict]:
     prepass = json.loads((prepass_dir / "prepass.json").read_text())
     sample = {}
     for fl in prepass["floor"]:
-        if fl.get("sampled_addresses") is not None:
+        # The sample exists to bound gold labelling. With max_table_cells set, a table at or under
+        # that size is read whole and only larger tables keep their sample.
+        whole = config.get("max_table_cells") and (fl.get("size") or {}).get("data_cells", 0) <= config["max_table_cells"]
+        if fl.get("sampled_addresses") is not None and not whole:
             sample[fl["table_locator"]] = {a.split("!")[-1] for a in fl["sampled_addresses"]}
     preds = []
     with (prepass_dir / "grid.jsonl").open() as fh:
@@ -48,6 +51,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict) -> list[dict]:
                 "pred_id": f"g{len(preds):07d}", "kind": "table", "file": loc.get("file"), "table_ref": key,
                 "address": addr, "value": cell["value"] + (cell.get("marker") or ""),
                 "labels": list(cell.get("row_labels") or []) + list(cell.get("column_headers") or []),
+                "row_labels": list(cell.get("row_labels") or []), "column_labels": list(cell.get("column_headers") or []),
                 "context": None, "figure_id": None, "panel": None,
                 "metric": None, "system": None, "unit": None, "metric_concept": None,
             })

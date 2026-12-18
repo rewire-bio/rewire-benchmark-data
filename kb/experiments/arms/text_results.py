@@ -109,6 +109,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
             preds.append({
                 "pred_id": f"t{len(preds):06d}", "kind": "text", "file": rel, "table_ref": None, "address": None,
                 "value": r["value"], "labels": [x for x in (r["system"], r["metric"], r["dataset"]) if x],
+                "row_labels": [], "column_labels": [], "dataset": r["dataset"] or None,
                 "context": r["sentence"], "figure_id": None, "panel": None,
                 "metric": r["metric"] or None, "system": r["system"] or None, "unit": r["unit"] or None,
                 "metric_concept": None,
