@@ -90,6 +90,9 @@ VOCAB = "https://benchmarks.rewire.it/vocab/"
 concept = lambda scheme, key: URIRef(f"{VOCAB}{scheme}/{key}")
 
 HIGHER, LOWER, UNKNOWN = (concept("direction", k) for k in ("higher", "lower", "unknown"))
+# One concept for every measure a source defines that the vocabulary does not hold: its results
+# are different measures, so they are never compared.
+NOT_COMPARABLE = concept("metric", "source-defined-measure")
 COPIED_ORIGIN = concept("origin", "paper_compilation")
 CHECKED = {concept("status", "source_checked"), concept("status", "reproduced")}
 AUTOMATIC = URIRef("http://purl.obolibrary.org/obo/ECO_0000203")
@@ -506,9 +509,11 @@ class Index:
         return None
 
     def direction(self, result: URIRef) -> bool | None:
+        metric = self.g.value(result, RB.metric)
+        if metric == NOT_COMPARABLE:
+            return None  # whatever direction the result stores
         direction = self.g.value(result, RB.metricDirection)
         if direction in (None, UNKNOWN):
-            metric = self.g.value(result, RB.metric)
             direction = self.ontology.value(metric, RB.defaultDirection) if metric is not None else None
         return True if direction == HIGHER else False if direction == LOWER else None
 

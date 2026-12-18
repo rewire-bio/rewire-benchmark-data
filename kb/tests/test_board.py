@@ -228,7 +228,7 @@ class Conditions(unittest.TestCase):
         self.assertEqual(board.condition_key("\x00not json"), "\x00not json")
 
 
-def store(judgements, rows):
+def store(judgements, rows, metric="auroc"):
     """A minimal kb.sqlite: one use case linked to tests, a judgement per link, and results."""
     db = sqlite3.connect(":memory:")
     db.executescript("""
@@ -250,8 +250,8 @@ def store(judgements, rows):
         db.execute("INSERT OR IGNORE INTO record VALUES (?, 'model', 'source_checked')", (root,))
         db.execute("INSERT OR IGNORE INTO record VALUES (?, 'evaluation', 'source_checked')", (f"e{n}",))
         db.execute("INSERT OR IGNORE INTO record VALUES (?, 'result', 'source_checked')", (f"r{n}",))
-        db.execute("INSERT INTO observation_v VALUES (?, ?, ?, 'auroc', NULL, NULL, NULL, ?, ?, ?, ?, 'higher', ?, 'source_checked', 'author_reported')",
-                   (f"r{n}", study, test, conditions, f"e{n}", root, root, value))
+        db.execute("INSERT INTO observation_v VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, 'higher', ?, 'source_checked', 'author_reported')",
+                   (f"r{n}", study, test, metric, conditions, f"e{n}", root, root, value))
     return db
 
 
@@ -269,6 +269,14 @@ class Grades(unittest.TestCase):
         self.assertEqual({key[1][0] for key in groups}, {"t1"})
         groups = self.groups([("t1", "direct", "source_checked"), ("t2", "proxy", "excluded")], self.rows)
         self.assertEqual({key[1][0] for key in groups}, {"t1"})
+
+    def test_source_defined_measures_never_feed_a_board_whatever_their_direction_and_status(self):
+        judgements = [("t1", "direct", "source_checked"), ("t2", "direct", "source_checked")]
+        db = store(judgements, self.rows, metric="source-defined-measure")
+        self.addCleanup(db.close)
+        self.assertEqual(board.read_groups(db, "uc")[0], {})
+        self.assertEqual(board.read_groups(db, "uc", served_evaluations={"e0", "e1", "e2", "e3"})[0], {})
+        self.assertEqual(len(self.groups(judgements, self.rows)), 2)
 
     def test_submissions_with_the_same_conditions_form_one_group(self):
         rows = [("t1", "s1", root, value, "\x00" + json.dumps({"round": "R61", "submission": f"T_{root}"}))

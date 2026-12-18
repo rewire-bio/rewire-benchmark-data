@@ -387,6 +387,13 @@ class DiscrepancyTest(unittest.TestCase):
         self.assertIn((node, RB.outlierSource, ID.study3), triples)
         self.assertEqual(contradictions.check_derived(triples), [])
 
+    def test_source_defined_measures_are_never_compared_whatever_direction_they_store(self) -> None:
+        graph = disagreement()
+        for result in list(graph.subjects(RB.metric, None)):
+            graph.set((result, RB.metric, contradictions.NOT_COMPARABLE))
+            graph.set((result, RB.metricDirection, contradictions.HIGHER))
+        self.assertEqual(self.derive(graph)[1], [])
+
     def test_does_not_flag_the_consensus_studies(self) -> None:
         _, report = self.derive(disagreement())
         self.assertEqual({tuple(d["outlier_sources"]) for d in report}, {("study3",)})

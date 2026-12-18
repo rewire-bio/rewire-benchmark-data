@@ -5,6 +5,8 @@ The gold says, for each table and spreadsheet cell, whether it is a result and w
 system the paper prints for it. For every gold result cell the extractor found, this reports:
 
 - written: the share that became a result record, or the uncertainty of one (sd, se, CI columns);
+  written specific leaves out results under the source-defined measure concept, and source-defined
+  named is the share of those whose printed metric name is the gold's;
 - metric agreement: of the written ones whose printed gold metric names a concept in the
   vocabulary, the share given that concept;
 - system agreement: of the written ones, the share whose system label is the gold's printed system;
@@ -32,13 +34,13 @@ import records  # noqa: E402
 import score as gold_score  # noqa: E402
 
 COUNTS = ("gold_results", "extracted", "written", "metric_judged", "metric_agree", "system_judged", "system_agree",
-          "system_within")
+          "system_within", "specific", "source_defined", "source_defined_named")
 
 
 def same(a: str, b: str) -> bool:
-    """Two printed names of one system: equal once case, spaces and punctuation are dropped."""
+    """Two printed forms of one name: equal once case, spaces, punctuation and a final plural s are dropped."""
     a, b = (re.sub(r"[\W_]+", "", x.casefold()) for x in (a, b))
-    return bool(a) and a == b
+    return bool(a) and (a == b or a + "s" == b or a == b + "s")
 
 
 def within(ours: str, gold: str) -> bool:
@@ -105,6 +107,14 @@ def score_paper(gold: list[dict], items: dict, preds: list[dict], built: dict, v
             continue
         n["written"] += 1
         sem = cell.get("semantic") or {}
+        if rec["attributes"]["metric"] == records.SOURCE_DEFINED:
+            n["source_defined"] += 1
+            printed = next((q.split(": ", 1)[1] for q in rec["attributes"].get("metric_qualifier", "").split("; ")
+                            if q.startswith("metric as printed: ")), "")
+            gold_name = sem.get("metric_printed") or ""
+            n["source_defined_named"] += same(printed, gold_name) or within(printed, gold_name) or within(gold_name, printed)
+        else:
+            n["specific"] += 1
         concept = sem.get("metric_concept") or vocab.named(sem.get("metric_printed") or "")[0]
         if concept:
             n["metric_judged"] += 1
@@ -122,7 +132,9 @@ def shares(n: dict[str, int]) -> dict[str, float | None]:
         return round(n[a] / n[b], 4) if n[b] else None
     return {"written": share("written", "extracted"), "metric_agreement": share("metric_agree", "metric_judged"),
              "system_agreement": share("system_agree", "system_judged"),
-            "system_named": share("system_within", "system_judged")}
+            "system_named": share("system_within", "system_judged"),
+            "written_specific": share("specific", "extracted"),
+            "source_defined_named": share("source_defined_named", "source_defined")}
 
 
 def run(gold_dir: Path, preds_dir: Path, vocab=None, build=None) -> dict:
