@@ -245,3 +245,47 @@ def test_loose_candidates_cover_abbreviations_versions_and_the_title():
     found = match.loose(item, catalogue, "system", limit=10)
     assert "GPN-MSA" in names(found) and all(rank[0] == -4 for rank, _, _ in found)
     assert catalogue.lookup_short("system", "rf2na", "p-none")
+
+
+def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeypatch, capsys):
+    import link_usecase as usecase
+    store = Store()
+    items = usecase.build(store)
+    tied = [i for i in items if i["truth"]]
+    assert len(tied) > 500 and {g for i in tied for g in i["truth"].values()} == {"direct", "proxy"}
+    assert "truth" not in usecase.blind(tied[0]) and "refused" not in usecase.blind(tied[0])
+    perfect = usecase.summarise(usecase.per_paper(items, {i["id"]: i["truth"] for i in items}))
+    assert perfect["recall"]["mean"] == perfect["precision"]["mean"] == perfect["grade"]["mean"] == 1.0
+    assert perfect["refused"]["mean"] == 0.0
+    empty = usecase.summarise(usecase.per_paper(items, usecase.nothing(items, items)))
+    assert empty["recall"]["mean"] == 0.0 and empty["precision"]["papers"] == 0
+    baseline = usecase.summarise(usecase.per_paper(items, usecase.siblings([usecase.blind(i) for i in items], items)))
+    assert 0.2 < baseline["recall"]["mean"] < 0.9
+
+    catalogue = usecase.use_case_catalogue(store)
+    assert "u1: " in usecase.render_catalogue(catalogue)
+
+    class Session:
+        spent = answers_cost = 0.0
+        calls = {"paid": 0}
+
+        def ask(self, model, system, content, schema, repeat, effort, max_tokens):
+            assert "Use cases:" in system and "Protocol 1:" in content[0]["text"]
+            self.calls["paid"] += 1
+            return {"data": {"answers": [{"protocol": 1, "ties": [{"use_case": "u1", "relevance": "proxy"},
+                                                                    {"use_case": "u999", "relevance": "direct"}]},
+                                         {"protocol": 99, "ties": []}]}}
+
+    some = [i for i in items if i["paper"] == tied[0]["paper"]]
+    session = Session()
+    drafted = usecase.model([usecase.blind(i) for i in some], items, store, session)
+    assert drafted[some[0]["id"]] == {catalogue[0]["id"]: "proxy"}
+    assert session.calls["paid"] == -(-len(some) // usecase.PROTOCOLS_PER_CALL)
+
+    monkeypatch.setattr(usecase, "LEDGER", tmp_path / "ledger.jsonl")
+    assert usecase.main(["--matcher", "siblings", "--set", "test", "--papers", "5", "--record", "a test"]) == 0
+    entry = json.loads((tmp_path / "ledger.jsonl").read_text())
+    assert entry["papers"] == 5 and "LEDGER " in capsys.readouterr().out
+    monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap: session)
+    assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1"]) == 0
+    assert "spend:" in capsys.readouterr().out
