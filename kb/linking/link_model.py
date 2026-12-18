@@ -1,0 +1,102 @@
+"""Model step of the matcher: the no-model matcher proposes, a pinned model picks.
+
+For each paper, mentions that share the same candidates found in the same labels are one question.
+The model sees the paper's title, up to three of those mentions as printed, and each candidate's
+name, kind and description, and answers with one candidate or "new". A mention with no candidate
+is new without a call. The benchmark and dataset come from the no-model matcher.
+
+Calls go through kb/experiments/llm.py: pinned model id, answers cached by content, a hard cap.
+"""
+from __future__ import annotations
+
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "experiments"))
+import llm  # noqa: E402
+from link_catalogue import Catalogue  # noqa: E402
+from link_match import candidates, ranked  # noqa: E402
+
+MODEL = "claude-opus-5-5"
+EFFORT = "medium"
+MAX_TOKENS = 6000
+MAX_CANDIDATES = 6
+QUESTIONS_PER_CALL = 30
+PROMPT = (HERE / "prompts/pick_system.md")
+SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["answers"],
+    "properties": {"answers": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["question", "choice"],
+        "properties": {"question": {"type": "integer"}, "choice": {"type": "string"}}}}},
+}
+
+
+def shown(item: dict) -> str:
+    return " | ".join(item["labels"]) if item["labels"] else item["locator"]
+
+
+def questions(items: list[dict], catalogue: Catalogue) -> tuple[list[dict], dict[str, int | None]]:
+    """The questions for one paper, and for each item the question that answers it (None: no candidate)."""
+    asked: dict[tuple, dict] = {}
+    of_item: dict[str, int | None] = {}
+    for item in items:
+        found = candidates(item, catalogue, "system")[:MAX_CANDIDATES]
+        if not found:
+            of_item[item["id"]] = None
+            continue
+        key = tuple(sorted((entity, text) for _, entity, text in found))
+        q = asked.setdefault(key, {"number": len(asked) + 1, "candidates": [e for _, e, _ in found], "examples": []})
+        if len(q["examples"]) < 3 and shown(item) not in q["examples"]:
+            q["examples"].append(shown(item))
+        of_item[item["id"]] = q["number"]
+    return list(asked.values()), of_item
+
+
+def render(title: str, batch: list[dict], records: dict) -> str:
+    lines = [f"Paper: {title}", ""]
+    for q in batch:
+        lines.append(f"Question {q['number']}")
+        lines += [f"  result located by: {e}" for e in q["examples"]]
+        for n, entity in enumerate(q["candidates"], 1):
+            rec = records[entity]
+            lines.append(f"  c{n}: {rec['name']} ({rec['kind']}). {(rec.get('description') or '')[:220]}")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session) -> dict[str, dict]:
+    asked, of_item = questions(items, catalogue)
+    picked: dict[int, str | None] = {}
+    system = PROMPT.read_text()
+    for start in range(0, len(asked), QUESTIONS_PER_CALL):
+        batch = asked[start:start + QUESTIONS_PER_CALL]
+        content = [{"type": "text", "text": render(items[0]["paper_title"], batch, records)}]
+        answer = session.ask(MODEL, system, content, SCHEMA, 0, effort=EFFORT, max_tokens=MAX_TOKENS)
+        by_number = {q["number"]: q for q in batch}
+        for a in (answer["data"] or {}).get("answers", []):
+            q = by_number.get(a["question"])
+            choice = a["choice"].strip().lower()
+            if q and choice.startswith("c") and choice[1:].isdigit() and 1 <= int(choice[1:]) <= len(q["candidates"]):
+                picked[q["number"]] = q["candidates"][int(choice[1:]) - 1]
+            elif q:
+                picked[q["number"]] = None
+    out = {}
+    for item in items:
+        base = ranked(item, catalogue)
+        number = of_item[item["id"]]
+        # A question the model did not answer (failed call, cut off) falls back to "new": no link is made.
+        out[item["id"]] = {**base, "system": picked.get(number) if number else None}
+    return out
+
+
+def match_all(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session) -> dict[str, dict]:
+    by_paper: dict[str, list[dict]] = defaultdict(list)
+    for item in items:
+        by_paper[item["paper"]].append(item)
+    out: dict[str, dict] = {}
+    for paper in sorted(by_paper):
+        out.update(match_paper(by_paper[paper], catalogue, records, session))
+    return out

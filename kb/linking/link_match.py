@@ -62,40 +62,39 @@ def phrase(item: dict, catalogue: Catalogue, title: bool = True, min_chars: int 
     return out
 
 
+def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple, str, str]]:
+    """Every known name found for a slot, best first: (rank, entity, where it was found). Where a
+    name is found decides its rank: a whole label (3) beats the start of a label (2), which beats
+    words inside a label (1), which beats the locator (0) and, for the benchmark and dataset, the
+    paper title (-1). Longer names and entities more papers use break ties. Names are also
+    compared with spaces and punctuation removed, so "RNA-ERNIE" finds "RNAErnie"."""
+    places = [(3, l) for l in item["labels"]] + [(0, item["locator"])]
+    if slot != "system":
+        places.append((-1, item["paper_title"]))
+    found: dict[str, tuple[tuple, str]] = {}
+    for base, text in places:
+        words = tokens(text)
+        for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
+            for start in range(len(words) - size + 1):
+                name = " ".join(words[start:start + size])
+                if len(name) < 3 or name in STOP or name.isdigit():
+                    continue
+                hits = catalogue.lookup(slot, name, item["paper"]) or catalogue.lookup_squashed(slot, name, item["paper"])
+                place = base if base <= 0 else (3 if size == len(words) else 2 if start == 0 else 1)
+                for entity, support in hits.items():
+                    rank = (place, size, support)
+                    if entity not in found or rank > found[entity][0]:
+                        found[entity] = (rank, text)
+    return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)
+
+
 def ranked(item: dict, catalogue: Catalogue, least: int = -1) -> dict:
-    """Like phrase, but where a name is found decides: a whole label beats the start of a label,
-    which beats words inside a label, which beats the locator. Names are also compared with
-    spaces and punctuation removed, so "RNA-ERNIE" finds "RNAErnie". The benchmark and dataset
-    also look in the paper title, last. `least` is the weakest place a system may be taken from."""
+    """The best candidate for each slot. `least` is the weakest place a system may be taken from."""
     out = {}
     for slot in SLOT_KINDS:
-        choice: tuple | None = None
-        places = [(3, l) for l in item["labels"]] + [(0, item["locator"])]
-        if slot != "system":
-            places.append((-1, item["paper_title"]))
-        for base, text in places:
-            words = tokens(text)
-            for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
-                for start in range(len(words) - size + 1):
-                    name = " ".join(words[start:start + size])
-                    if len(name) < 3 or name in STOP or name.isdigit():
-                        continue
-                    hits = catalogue.lookup(slot, name, item["paper"]) or catalogue.lookup_squashed(slot, name, item["paper"])
-                    if not hits:
-                        continue
-                    place = base if base <= 0 else (3 if size == len(words) else 2 if start == 0 else 1)
-                    if place < least and slot == "system":
-                        continue
-                    entity = best(hits)
-                    rank = (place, size, hits[entity])
-                    if choice is None or rank > choice[0]:
-                        choice = (rank, entity)
-        out[slot] = choice[1] if choice else None
+        found = [c for c in candidates(item, catalogue, slot) if slot != "system" or c[0][0] >= least]
+        out[slot] = found[0][1] if found else None
     return out
-
-
-def phrase_no_title(item: dict, catalogue: Catalogue) -> dict:
-    return phrase(item, catalogue, title=False)
 
 
 def whole_label(item: dict, catalogue: Catalogue) -> dict:
@@ -106,4 +105,4 @@ def label_start(item: dict, catalogue: Catalogue) -> dict:
     return ranked(item, catalogue, least=2)
 
 
-MATCHERS = {"whole-label": whole_label, "label-start": label_start, "always-new": always_new, "exact-label": exact_label, "phrase": phrase, "phrase-no-title": phrase_no_title, "ranked": ranked}
+MATCHERS = {"whole-label": whole_label, "label-start": label_start, "always-new": always_new, "exact-label": exact_label, "phrase": phrase, "ranked": ranked}

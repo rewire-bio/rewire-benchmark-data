@@ -125,3 +125,47 @@ def test_committed_benchmark_is_readable():
     manifest = json.loads((benchmark.OUT / "manifest.json").read_text())
     for name, entry in manifest.items():
         assert len(benchmark.load(name)) == entry["items"]
+
+
+class FakeSession:
+    """Answers every question with its first candidate, except questions that show "Fresh"."""
+    def __init__(self):
+        self.asked = []
+
+    def ask(self, model, system, content, schema, repeat, effort="high", max_tokens=0):
+        text = content[0]["text"]
+        self.asked.append(text)
+        answers, number = [], None
+        for line in text.splitlines():
+            if line.startswith("Question "):
+                number = int(line.split()[1])
+                answers.append({"question": number, "choice": "c1"})
+            elif "Fresh" in line and answers and answers[-1]["question"] == number:
+                answers[-1]["choice"] = "new"
+        return {"data": {"answers": answers}}
+
+
+def test_model_matcher_asks_once_per_distinct_question(tmp_path):
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    base = {"paper": "src-a", "paper_title": "Paper A on GUE", "locator": ""}
+    items = [{**base, "id": "1", "labels": ["DNABERT-2", "MCC"]}, {**base, "id": "2", "labels": ["DNABERT-2", "F1"]},
+             {**base, "id": "3", "labels": ["DNABERT-2 Fresh", "F1"]}, {**base, "id": "4", "labels": ["NewNet", "F1"]}]
+    session = FakeSession()
+    got = score.predict("model", [dict(i, truth={}, status={}) for i in items], cat, store, session)
+    assert got["1"]["system"] == got["2"]["system"] == "m-dnabert2"
+    assert got["3"]["system"] is None and got["4"]["system"] is None
+    assert got["1"]["benchmark"] == "b-gue"
+    assert len(session.asked) == 1 and session.asked[0].count("Question ") == 2
+    assert "truth" not in session.asked[0]
+
+
+def test_first_papers_and_errors(tmp_path):
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    sets = benchmark.build(store, tmp_path / "no-gold")
+    items = [i for s in ("dev", "test") for i in sets[s]]
+    assert {i["paper"] for i in score.first_papers(items, 1)} in ({"src-a"}, {"src-b"})
+    assert score.first_papers(items, None) == items
+    lines = score.errors(items, {i["id"]: match.always_new(i, cat) for i in items}, store.records, "system", 5)
+    assert any(l.startswith("duplicate") and "DNABERT-2" in l for l in lines)

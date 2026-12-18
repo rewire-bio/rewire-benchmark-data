@@ -25,3 +25,4 @@ __pycache__/
 kb/build/
 kb/experiments/.cache/
 data/archive/works.jsonl
+kb/linking/.cache/
