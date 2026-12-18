@@ -18,6 +18,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
@@ -29,7 +30,7 @@ if __package__ in (None, ""):
 from . import browser as browser_tier  # noqa: E402
 from . import deepdyve, net, resolve, sources  # noqa: E402
 from .check import file_name, sha256, verdict  # noqa: E402
-from .llm import LLM  # noqa: E402
+from .llm import LLM, ModelUnavailable, SpendCapReached  # noqa: E402
 
 AGENT_VERSION = "1"
 FULL_TEXT = {"article-pdf", "article-xml", "article-html"}
@@ -129,6 +130,72 @@ def write_upload(out: Path, day: str, upload_id: str, rec: dict, request: str, f
     return d
 
 
+WEB_TRIES = 6
+FILE_LIKE = re.compile(r"\.pdf($|\?)|/pdf\b|viewcontent|download", re.I)
+# Supplement stores: a supplementary PDF names the paper's DOI too, but it is not the article.
+SUPPLEMENT_URL = re.compile(r"/esm/|MOESM|_ESM\.|mmc\d|/suppl|supplement|media-\d", re.I)
+SUPPLEMENT_PAGE = re.compile(r"^\W*supplementa|supplementary (?:information|materials?|data|text|figures|methods)"
+                             r"|supporting information|in the format provided by the authors", re.I)
+
+
+def web_copies(rec: dict, llm: LLM, log: list[dict], get=net.get) -> list[dict]:
+    """A web search for '"title" pdf', as a person would: the first PDF that passes the byte check
+    and names the paper's title on its first pages. Lab pages and repositories turn up here."""
+    title = rec.get("title")
+    if not title:
+        return []
+    try:
+        urls = llm.web_search(f'"{title}" pdf')
+    except (SpendCapReached, ModelUnavailable) as exc:
+        log.append({"tier": "web", "error": str(exc)[:200]})
+        return []
+    for u in [u for u in urls if FILE_LIKE.search(u) and not SUPPLEMENT_URL.search(u)][:WEB_TRIES]:
+        status, _, raw, final = get(u)
+        ok, role, why = verdict(raw, "article-pdf")
+        if ok:
+            ok, as_role, what = names_paper(raw, rec)
+            role, why = as_role or role, f"{why}; {what}"
+        log.append({"tier": "web", "via": "websearch", "url": u, "status": status, "role": role, "ok": ok, "check": why})
+        if ok:
+            return [{"raw": raw, "role": role, "url": u, "final_url": final, "via": "websearch",
+                     "retrieved_at": now(), "licence": None, "licence_evidence": f"found by a web search at {u}"}]
+    return []
+
+
+DOI_IN_TEXT = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)", re.I)
+PREPRINT_DOI = ("10.1101/", "10.64898/", "10.21203/", "10.26434/", "10.48550/")
+
+
+def names_paper(raw: bytes, rec: dict, share: float = 0.8) -> tuple[bool, str | None, str]:
+    """(is this paper, role to record or None to keep, why). A DOI on the first page decides: the
+    paper's own DOI passes, its preprint's DOI passes as a preprint, any other DOI fails. With no
+    DOI there, most title words must be on the first two pages, and a title of under four long
+    words is too common to tell papers apart."""
+    import io
+    import pdfplumber
+    try:
+        with pdfplumber.open(io.BytesIO(raw)) as pdf:
+            pages = [(p.extract_text() or "") for p in pdf.pages[:2]]
+    except Exception:
+        return False, None, "unreadable PDF"
+    if SUPPLEMENT_PAGE.search((pages[0] if pages else "")[:300]):
+        return False, None, "a supplement, not the article"
+    ids = {(rec.get("doi") or "").lower()} | {a.removeprefix("doi:").lower() for a in rec.get("aliases") or [] if a.startswith("doi:")}
+    ids.discard("")
+    found = {d.lower().rstrip(".,;)]") for d in DOI_IN_TEXT.findall(pages[0] if pages else "")}
+    if found & ids:
+        doi = sorted(found & ids)[0]
+        return True, ("preprint" if doi.startswith(PREPRINT_DOI) and doi != (rec.get("doi") or "").lower() else None), f"names {doi}"
+    if found:
+        return False, None, f"names another DOI ({sorted(found)[0]})"
+    words = [w for w in re.findall(r"[a-z0-9]+", (rec.get("title") or "").lower()) if len(w) > 3]
+    if len(words) < 4:
+        return False, None, "title too short to match without a DOI"
+    have = set(re.findall(r"[a-z0-9]+", " ".join(pages).lower()))
+    hit = sum(w in have for w in words) / len(words)
+    return hit >= share, None, f"title words {hit:.0%}"
+
+
 def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool, paper_cap: float,
                 browser_factory=None, get=net.get, get_json=net.get_json, lookup_closed: bool = False) -> dict:
     """Everything for one request except writing: {status, rec, files, log, resolved_by, reason}."""
@@ -140,11 +207,14 @@ def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool
         return {"status": "not_found", "reason": how}
     if {rec["work_id"], *(rec.get("aliases") or [])} & archived:
         return {"status": "skipped", "rec": rec, "reason": "already archived with a full text"}
-    # Benchmarks only: leave the open sources out so the browser tier, and so the model, does all the work.
+    # Benchmarks only: leave the open sources and the web search out, so the browser tier, and so the
+    # model, does all the work.
     if os.environ.get("ARCHIVE_AGENT_BROWSER_ONLY"):
         files, log = [], []
     else:
         files, log = open_sources(rec, get=get, get_json=get_json)
+        if not {f["role"] for f in files} & (FULL_TEXT | {"preprint"}) and llm.available:
+            files += web_copies(rec, llm, log, get)
     have = {f["role"] for f in files}
     url = start_url(rec)
     # The browser looks for what the open sources did not give: the article PDF or any supplement. With
@@ -250,6 +320,60 @@ def download_list(rows: list[dict]) -> str:
     return "\n".join(out) + "\n"
 
 
+def upload_dir(d: Path, out: Path, run=None) -> list[str]:
+    """Copy one upload to the bucket's inbox with the aws CLI, upload.json last. Returns the keys."""
+    import subprocess
+    run = run or subprocess.run
+    bucket, account = os.environ["R2_BUCKET"], os.environ["R2_ACCOUNT_ID"]
+    endpoint = f"https://{account}.r2.cloudflarestorage.com"
+    names = sorted(p.name for p in d.iterdir() if p.name != "upload.json") + ["upload.json"]
+    keys = []
+    for name in names:
+        key = (d / name).relative_to(out).as_posix()
+        run(["aws", "s3", "cp", str(d / name), f"s3://{bucket}/{key}", "--endpoint-url", endpoint, "--only-show-errors"],
+            check=True, env={**os.environ, "AWS_DEFAULT_REGION": "auto"})
+        keys.append(key)
+    return keys
+
+
+def cmd_stage(a, archive=None, upload=None) -> int:
+    """Pipeline stage 1: one paper id or title in; its files in the bucket's inbox and manifest.json out.
+    The manifest's status is archived, skipped (already archived with a full text), not_found or error."""
+    archive, upload = archive or archive_one, upload or upload_dir
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    llm = LLM(cap_usd=a.cap_usd)
+    archived = archived_with_full_text(Path(a.works) if a.works else None)
+    factory = None if a.no_browser else browser_tier.SharedBrowser()
+    try:
+        r = archive(a.paper, llm=llm, archived=archived, use_browser=not a.no_browser, lookup_closed=True,
+                    paper_cap=a.cap_usd, browser_factory=factory)
+    finally:
+        if factory is not None:
+            factory.close()
+    rec = r.get("rec") or {}
+    m = {"stage": "archive", "agent_version": AGENT_VERSION, "request": a.paper, "status": r["status"],
+         "work_id": rec.get("work_id"), "aliases": rec.get("aliases") or [], "title": rec.get("title"),
+         "reason": r.get("reason"), "resolved_by": r.get("resolved_by"), "deepdyve": r.get("deepdyve"),
+         "blocked": blocked_links(r.get("log") or []) if r["status"] == "not_found" else [],
+         "spend_usd": round(llm.spent_usd, 5), "bucket": os.environ.get("R2_BUCKET"), "upload": None, "keys": [],
+         "files": []}
+    if r["status"] == "archived":
+        uid = a.upload_id or f"stage-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+        day = dt.date.today().isoformat()
+        d = write_upload(out, day, uid, rec, a.paper, r["files"], r["log"], a.requested_by, None, r["resolved_by"])
+        up = json.loads((d / "upload.json").read_text())
+        log = {f["name"]: f for f in json.loads((d / "agent-log.json").read_text())["files"]}
+        m["upload"] = f"inbox/{day}/{uid}/"
+        m["files"] = [{"key": f"inbox/{day}/{uid}/{f['name']}", "role": f["role_hint"], "sha256": log[f["name"]]["sha256"],
+                       "bytes": log[f["name"]]["bytes"], "url": f["url"], "licence": f["licence"]} for f in up["files"]]
+        if a.upload:
+            m["keys"] = upload(d, out)
+    (out / "manifest.json").write_text(json.dumps(m, indent=1) + "\n")
+    print(json.dumps({k: m[k] for k in ("status", "work_id", "upload", "reason")}))
+    return 1 if r["status"] == "error" else 0
+
+
 def summarise(results: list[dict], llm: LLM) -> str:
     from collections import Counter
     c = Counter(r["status"] for r in results)
@@ -314,6 +438,15 @@ def main(argv=None) -> int:
     f.add_argument("--requested-by", default="manual")
     f.add_argument("--notify-url")
     f.add_argument("--upload-prefix", default=f"gha-{os.environ.get('GITHUB_RUN_ID', 'local')}")
+    st = sub.add_parser("stage", help="pipeline stage 1: one paper in, manifest.json (and bucket keys) out")
+    st.add_argument("--paper", required=True, help="a title, DOI, arXiv id or PMC id")
+    st.add_argument("--out", required=True)
+    st.add_argument("--works", help="data/archive/works.jsonl: skip a work already archived with a full text")
+    st.add_argument("--cap-usd", type=float, default=0.10)
+    st.add_argument("--no-browser", action="store_true")
+    st.add_argument("--upload", action="store_true", help="copy the files to the bucket's inbox (needs R2_* and aws)")
+    st.add_argument("--upload-id")
+    st.add_argument("--requested-by", default="pipeline")
     n = sub.add_parser("notify")
     n.add_argument("--results", required=True)
     n.add_argument("--notify-url")
@@ -321,7 +454,7 @@ def main(argv=None) -> int:
     n.add_argument("--spend-usd", type=float)
     n.add_argument("--dispatch", default="archive-inbox", help="repository_dispatch type to send; empty sends none")
     a = p.parse_args(argv)
-    return cmd_fetch(a) if a.cmd == "fetch" else cmd_notify(a)
+    return {"fetch": cmd_fetch, "stage": cmd_stage, "notify": cmd_notify}[a.cmd](a)
 
 
 if __name__ == "__main__":
