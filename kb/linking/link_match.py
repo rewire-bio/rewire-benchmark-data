@@ -11,6 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from link_catalogue import SLOT_KINDS, Catalogue, norm, tokens  # noqa: E402
 
+SIMILAR = 0.6
+
 STOP = {"model", "method", "baseline", "random", "base", "large", "small", "ours", "average", "mean", "all",
         "test", "train", "validation", "human", "mouse", "table", "figure", "data", "dataset", "benchmark"}
 
@@ -88,11 +90,12 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
     return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)
 
 
-def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 4) -> list[tuple[tuple, str, str]]:
+def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 5) -> list[tuple[tuple, str, str]]:
     """Weaker candidates for a reader that can judge them, ranked below every candidate of
     `candidates` and never used by a no-model matcher. In order: an entity whose name abbreviates
     to a word of a label (-2), one named by a label word without its trailing version digits, as
-    "MetaPhlAn3" names MetaPhlAn (-3), and one named in the paper's title, since a paper's tables
+    "MetaPhlAn3" names MetaPhlAn, or by a label spelled nearly like its name, as "Unirep_evotune"
+    is nearly "Unirep evotuned" (-3), and one named in the paper's title, since a paper's tables
     often leave its own method unnamed (-4)."""
     found: dict[str, tuple[tuple, str]] = {}
 
@@ -110,6 +113,10 @@ def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 4) -> list[t
             stem = word.rstrip("0123456789")
             if stem != word and len(stem) >= 5:
                 offer(catalogue.lookup(slot, stem, item["paper"]), -3, len(stem), label)
+        for entity, score in catalogue.lookup_similar(slot, norm(label), item["paper"], SIMILAR).items():
+            rank = (-3, score, 0)
+            if entity not in found or rank > found[entity][0]:
+                found[entity] = (rank, label)
     words = tokens(item["paper_title"])
     for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
         for start in range(len(words) - size + 1):
@@ -117,6 +124,18 @@ def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 4) -> list[t
             if len(name) >= 3 and name not in STOP and not name.isdigit():
                 offer(catalogue.lookup(slot, name, item["paper"]), -4, size, item["paper_title"])
     return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)[:limit]
+
+
+def paper_pool(items: list[dict], catalogue: Catalogue, slot: str, limit: int = 3) -> list[str]:
+    """The entities a paper's mentions name most often in their labels. A table that leaves the
+    system out of some rows usually means one the paper names elsewhere, so these are offered as
+    last candidates for every mention of the paper."""
+    counts: dict[str, int] = {}
+    for item in items:
+        for rank, entity, _ in candidates(item, catalogue, slot)[:1]:
+            if rank[0] >= 1:
+                counts[entity] = counts.get(entity, 0) + 1
+    return sorted(counts, key=lambda e: (-counts[e], e))[:limit]
 
 
 def ranked(item: dict, catalogue: Catalogue, least: int = -1) -> dict:

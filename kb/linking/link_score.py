@@ -96,7 +96,27 @@ def predict(matcher: str, items: list[dict], catalogue: Catalogue, store=None, s
     if matcher == "model":
         import link_model
         return link_model.match_all([blind(i) for i in items], catalogue, store.records, session)
+    if matcher == "ceiling":
+        return ceiling(items, catalogue)
     return {i["id"]: MATCHERS[matcher](blind(i), catalogue) for i in items}
+
+
+def ceiling(items: list[dict], catalogue: Catalogue) -> dict[str, dict]:
+    """What a reader that never erred would score on the candidates the model step is shown: the
+    true system when it is among them, otherwise a new record. It reads the answer key, so it is a
+    bound on the model step and a measure of the candidate search, never a matcher to use."""
+    import link_model
+    by_paper = defaultdict(list)
+    for item in items:
+        by_paper[item["paper"]].append(item)
+    out = {}
+    for group in by_paper.values():
+        shown = link_model.offered([blind(i) for i in group], catalogue)
+        for item in group:
+            truth = item["truth"]["system"]
+            out[item["id"]] = {**MATCHERS["ranked"](blind(item), catalogue),
+                               "system": truth if truth in {e for e, _, _ in shown[item["id"]]} else None}
+    return out
 
 
 def run(matcher: str, items: list[dict], catalogue: Catalogue, related=None) -> dict:
@@ -144,7 +164,7 @@ def table(summary: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--matcher", choices=sorted(MATCHERS) + ["model"], required=True)
+    ap.add_argument("--matcher", choices=sorted(MATCHERS) + ["model", "ceiling"], required=True)
     ap.add_argument("--papers", type=int, help="score only the first N papers of the set")
     ap.add_argument("--cap-usd", type=float, default=0.0, help="hard stop for paid calls of the model matcher")
     ap.add_argument("--cache", type=Path, default=HERE / ".cache")

@@ -151,13 +151,13 @@ def test_model_matcher_asks_once_per_distinct_question(tmp_path):
     cat = Catalogue(store, store.reach())
     base = {"paper": "src-a", "paper_title": "Paper A on GUE", "locator": ""}
     items = [{**base, "id": "1", "labels": ["DNABERT-2", "MCC"]}, {**base, "id": "2", "labels": ["DNABERT-2", "F1"]},
-             {**base, "id": "3", "labels": ["DNABERT-2 Fresh", "F1"]}, {**base, "id": "4", "labels": ["NewNet", "F1"]}]
+             {**base, "id": "3", "labels": ["DNABERT-2 Fresh", "F1"]}, {**base, "id": "4", "labels": ["NewNet Fresh", "F1"]}]
     session = FakeSession()
     got = score.predict("model", [dict(i, truth={}, status={}) for i in items], cat, store, session)
     assert got["1"]["system"] == got["2"]["system"] == "m-dnabert2"
     assert got["3"]["system"] is None and got["4"]["system"] is None
     assert got["1"]["benchmark"] == "b-gue"
-    assert len(session.asked) == 1 and session.asked[0].count("Question ") == 2
+    assert len(session.asked) == 1 and session.asked[0].count("Question ") == 3  # the last offers the paper's other system
     assert "truth" not in session.asked[0]
 
 
@@ -322,3 +322,30 @@ def test_extractor_records_are_joined_to_stored_results_by_value(tmp_path, monke
     split = items[0]["split"]
     assert score.main(["--matcher", "ranked", "--items", str(out), "--set", split, "--record", "v2 test"]) == 0
     assert json.loads((tmp_path / "ledger.jsonl").read_text())["set"] == "v2-" + split
+
+
+def test_near_spellings_and_the_papers_other_rows_are_offered():
+    import link_model
+    store = Store()
+    catalogue = Catalogue(store, store.reach())
+    name = lambda e: store.records[e]["name"]  # noqa: E731
+    near = catalogue.lookup_similar("system", norm("AlphaFold 3x"), "p-none")
+    assert "AlphaFold 3" in {name(e) for e in near} and all(0.6 <= s <= 1 for s in near.values())
+    assert catalogue.lookup_similar("system", "zq", "p-none") == {}
+    assert catalogue.lookup_similar("system", norm("AlphaFold 3x"), "p-none", least=0.99) == {}
+    base = {"paper": "p-none", "paper_title": "A study of nothing in particular", "locator": ""}
+    item = {**base, "id": "1", "labels": ["AlphaFold 3x", "TM-score"]}
+    assert "AlphaFold 3" in {name(e) for _, e, _ in match.loose(item, catalogue, "system", limit=10)}
+    rows = [{**base, "id": str(n), "labels": ["AlphaFold 3", "score"]} for n in (2, 3)]
+    rows += [{**base, "id": "4", "labels": ["qzxv wkjp"]}, {**base, "id": "5", "labels": ["wkjp qzxv hhg"]},
+             {**base, "id": "6", "labels": [], "locator": "row 6, column 3"}]
+    pool = match.paper_pool(rows, catalogue, "system")
+    assert [name(e) for e in pool] == ["AlphaFold 3"]
+    shown = link_model.offered(rows, catalogue)
+    assert shown["4"] == [(pool[0], link_model.POOLED, "")] and shown["6"] == []
+    asked, of_item = link_model.questions(rows, catalogue)
+    assert of_item["6"] is None and of_item["4"] != of_item["5"] and of_item["2"] == of_item["3"]
+    assert len(asked) == 3
+    scored = [dict(r, truth={"system": pool[0] if r["id"] != "5" else "m-elsewhere", "benchmark": None, "dataset": None}) for r in rows]
+    best = score.predict("ceiling", scored, catalogue)
+    assert best["4"]["system"] == pool[0] and best["5"]["system"] is None and best["6"]["system"] is None

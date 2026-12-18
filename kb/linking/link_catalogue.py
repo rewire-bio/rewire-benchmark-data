@@ -98,3 +98,42 @@ class Catalogue:
                 if papers - {paper}:
                     out[entity] = len(self.reach.get(entity, set()) - {paper})
         return out
+
+    def _grams(self, slot: str) -> dict[str, set[str]]:
+        """Three-letter pieces of every name with its spaces removed, built on first use."""
+        if not hasattr(self, "_gram_index"):
+            self._gram_index = {}
+        if slot not in self._gram_index:
+            index: dict[str, set[str]] = defaultdict(set)
+            for key in self.names[slot]:
+                for gram in grams(key.replace(" ", "")):
+                    index[gram].add(key)
+            self._gram_index[slot] = index
+        return self._gram_index[slot]
+
+    def lookup_similar(self, slot: str, text: str, paper: str, least: float = 0.6) -> dict[str, float]:
+        """Entities with a name spelled nearly like this text: the share of three-letter pieces the
+        two have in common (Dice), so "unirep evotune" finds "Unirep evotuned" and "ntv2 250m"
+        finds "NT-v2 250M". Only names another paper supplies count."""
+        if not hasattr(self, "_similar"):
+            self._similar = {}
+        if (slot, text) not in self._similar:
+            mine = grams(text.replace(" ", ""))
+            shared: dict[str, int] = defaultdict(int)
+            index = self._grams(slot)
+            for gram in mine if len(mine) >= 3 else ():
+                for key in index.get(gram, ()):
+                    shared[key] += 1
+            scores = {key: 2 * n / (len(mine) + len(grams(key.replace(" ", "")))) for key, n in shared.items()}
+            self._similar[(slot, text)] = {key: score for key, score in scores.items() if score >= 0.5}
+        out: dict[str, float] = {}
+        for key, score in self._similar[(slot, text)].items():
+            if score >= least:
+                for entity, papers in self.names[slot][key].items():
+                    if papers - {paper}:
+                        out[entity] = max(out.get(entity, 0.0), score)
+        return out
+
+
+def grams(text: str) -> set[str]:
+    return {text[i:i + 3] for i in range(len(text) - 2)}
