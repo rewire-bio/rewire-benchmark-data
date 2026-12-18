@@ -86,6 +86,7 @@ def metrics(rows: list[dict]) -> dict:
     rate = lambda k, rs: round(sum(bool(k(r)) for r in rs) / len(rs), 3) if rs else None
     return {"papers": n,
             "same_work": rate(lambda r: r["same_work"], rows),
+            "same_id": rate(lambda r: r.get("same_id", r["same_work"]), rows),
             "full_text": rate(lambda r: r["same_work"] and r["full_text"], rows),
             "pdf": rate(lambda r: "article-pdf" in r["roles_matched"], [r for r in rows if "article-pdf" in r["archive_roles"]]),
             "xml": rate(lambda r: "article-xml" in r["roles_matched"], [r for r in rows if "article-xml" in r["archive_roles"]]),
@@ -98,6 +99,8 @@ def metrics(rows: list[dict]) -> dict:
             "supplement_files_verified": round(sum(r["verified_matched"] for r in vsupp)
                                                / sum(r["verified_supplements"] for r in vsupp), 3) if vsupp else None,
             "supplement_extra_files": sum(r.get("verified_extra", 0) for r in rows),
+            "supplement_identical": round(sum(r["identical_supplements"] for r in supp)
+                                          / max(1, sum(r["archive_supplements"] for r in supp)), 3) if supp else None,
             "spend_usd": round(sum(r.get("spend_usd", 0) for r in rows), 4)}
 
 

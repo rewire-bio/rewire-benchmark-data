@@ -52,7 +52,8 @@ def get(url: str, *, accept: str = "*/*", timeout: int = 30, retries: int = 2,
         c = json.load(open(path))
         return c["status"], c["type"], base64.b64decode(c["body"]), c["final"]
     out = _get(url, accept=accept, timeout=timeout, retries=retries, delay=delay, headers=headers)
-    if path:
+    # Only lasting answers are kept: an outage or rate limit must not be replayed on the next run.
+    if path and out[0] is not None and (200 <= out[0] < 300 or out[0] in (404, 410)):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path + ".tmp", "w") as fh:
             json.dump({"url": url, "status": out[0], "type": out[1], "final": out[3],

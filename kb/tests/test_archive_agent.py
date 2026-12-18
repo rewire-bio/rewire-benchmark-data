@@ -79,6 +79,53 @@ class TestResolve(unittest.TestCase):
             {"title": "Screening benchmarks", "doi": "10.1021/acs.jcim.2c01569.s001", "pmcid": "PMC1", "via": "openalex"}])
         self.assertEqual([r["work_id"] for r in recs], ["doi:10.1038/s41586-025-09721-5", "pmc:PMC1"])
 
+    def test_merge_keeps_each_hits_ids_together(self):
+        t = "Evaluation of gene prioritization methods"
+        recs = resolve.merge([
+            {"title": t, "doi": "10.1093/bib/bbac188", "type": "journal-article", "year": 2022, "via": "crossref"},
+            {"title": t, "doi": "10.1093/bib/bbac019", "type": "journal-article", "year": 2022, "via": "crossref"},
+            {"title": t, "doi": "10.1093/bib/bbac019", "pmcid": "PMC8921623", "via": "openalex"},
+            {"title": t, "doi": "10.1093/bib/bbac188", "pmcid": "PMC9487604", "via": "openalex"}])
+        self.assertEqual(sorted((r["doi"], r["pmcid"]) for r in recs),
+                         [("10.1093/bib/bbac019", "PMC8921623"), ("10.1093/bib/bbac188", "PMC9487604")])
+
+    def test_merge_prefers_the_article_over_a_talk_and_keeps_aliases(self):
+        t = "Critical Assessment of Metagenome Interpretation: the second round of challenges"
+        recs = resolve.merge([
+            {"title": t, "doi": "10.52843/cassyni.c3q222", "type": "other", "via": "crossref"},
+            {"title": t, "doi": "10.1038/s41592-022-01431-4", "pmcid": "PMC9007738", "type": "article", "via": "openalex"},
+            {"title": t, "doi": "10.1101/2021.07.12.451567", "via": "europepmc"}])
+        self.assertEqual(len(recs), 1)
+        r = recs[0]
+        self.assertEqual((r["work_id"], r["pmcid"]), ("doi:10.1038/s41592-022-01431-4", "PMC9007738"))
+        self.assertEqual(r["aliases"], ["doi:10.1101/2021.07.12.451567", "doi:10.52843/cassyni.c3q222", "pmc:PMC9007738"])
+
+    def test_merge_joins_hits_with_one_doi_and_different_titles(self):
+        recs = resolve.merge([
+            {"title": "Understanding DNA with byte-level models", "doi": "10.1093/bioadv/vbae117", "via": "crossref"},
+            {"title": "Understanding the natural language of DNA with byte-level models", "doi": "10.1093/bioadv/vbae117",
+             "pmcid": "PMC11341122", "via": "openalex"}])
+        self.assertEqual(len(recs), 1)
+        rec, how = resolve.choose("Understanding the natural language of DNA with byte-level models", recs)
+        self.assertEqual(rec["pmcid"], "PMC11341122")
+        self.assertIn("1.00", how)
+
+    def test_dashes_do_not_join_words(self):
+        self.assertEqual(ids.norm_title("Robust deep learning\u2013based design"), "robust deep learning based design")
+
+    def test_elife_versions_are_one_work(self):
+        self.assertEqual(ids.work_id_for_doi("10.7554/eLife.107454.3"), "doi:10.7554/elife.107454")
+        self.assertEqual(ids.work_id_for_doi("10.21203/rs.3.rs-8622051/v1"), "doi:10.21203/rs.3.rs-8622051")
+
+    def test_pmcid_from_ncbi_id_converter(self):
+        def gj(url):
+            self.assertTrue(url.startswith(resolve.IDCONV))
+            return {"records": [{"doi": "10.1093/bioadv/vbae117", "pmcid": "PMC11341122"}]}
+        rec = resolve.add_pmcid({"doi": "10.1093/bioadv/vbae117", "work_id": "doi:10.1093/bioadv/vbae117"}, gj)
+        self.assertEqual((rec["pmcid"], rec["aliases"]), ("PMC11341122", ["pmc:PMC11341122"]))
+        self.assertNotIn("pmcid", resolve.add_pmcid({"doi": "10.1101/2024.01.01.1", "work_id": "x"},
+                                                    lambda u: self.fail("no lookup for a preprint")))
+
     def test_pmc_id(self):
         self.assertEqual(resolve.pmc_id("13128491"), "PMC13128491")
         self.assertEqual(resolve.pmc_id("https://www.ncbi.nlm.nih.gov/pmc/articles/123456"), "PMC123456")
@@ -146,6 +193,79 @@ class TestSources(unittest.TestCase):
     def test_zenodo(self):
         gj = lambda url: {"metadata": {"license": {"id": "cc-by-4.0"}}, "files": [{"key": "p.pdf", "links": {"self": "https://z/p.pdf"}}]}
         self.assertEqual(sources.zenodo({"doi": "10.5281/zenodo.5"}, get_json=gj)[0]["role_hint"], "article-pdf")
+
+
+class TestPreprintSupplements(unittest.TestCase):
+    def test_supplements_from_the_jats_xml(self):
+        xml = (b'<article><supplementary-material position="float" hwp:id="DC1"><label>Figures</label>'
+               b'<media xlink:href="supplements/688590_file02.pdf" position="float" hwp:id="media-1"/></supplementary-material>'
+               b'<supplementary-material hwp:id="DC3"><media xlink:href="supplements/688590_file04.xlsx" hwp:id="media-3"/>'
+               b'</supplementary-material></article>')
+        got = sources.preprint_supplements(
+            xml, "https://www.biorxiv.org/content/early/2025/11/27/2025.11.27.688590.source.xml")
+        self.assertEqual([c["url"] for c in got], [
+            "https://www.biorxiv.org/content/biorxiv/early/2025/11/27/2025.11.27.688590/DC1/embed/media-1.pdf?download=true",
+            "https://www.biorxiv.org/content/biorxiv/early/2025/11/27/2025.11.27.688590/DC3/embed/media-3.xlsx?download=true"])
+        self.assertEqual(sources.preprint_supplements(xml, "https://example.org/x.xml"), [])
+
+
+class TestAliasSupplements(unittest.TestCase):
+    def test_open_sources_takes_supplements_from_a_preprint_alias(self):
+        jats = "https://www.medrxiv.org/content/early/2026/01/30/2026.01.27.1.source.xml"
+        xml = XML_ARTICLE.replace(b"</body>", b'</body><supplementary-material hwp:id="DC1"><media xlink:href="s/f.xlsx" hwp:id="media-1"/></supplementary-material>')
+
+        def gj(url):
+            if "api.biorxiv.org/details/medrxiv/10.64898/2026.01.27.1" in url:
+                return {"collection": [{"version": "1", "jatsxml": jats}]}
+            return None
+
+        def get(url, **kw):
+            if url == jats:
+                return 200, "text/xml", xml, url
+            if "DC1/embed/media-1.xlsx" in url:
+                return 200, "application/zip", b"PK\x03\x04" + b"z" * 2000, url
+            return 404, None, b"", url
+
+        rec = {"work_id": "doi:10.21203/rs.3.rs-1", "doi": "10.21203/rs.3.rs-1", "aliases": ["doi:10.64898/2026.01.27.1"]}
+        files, log = agent.open_sources(rec, get=get, get_json=gj)
+        self.assertEqual([f["role"] for f in files], ["supplement"])
+        self.assertIn("medrxiv/early/2026/01/30/2026.01.27.1/DC1/embed/media-1.xlsx", files[0]["url"])
+
+
+class TestRound5(unittest.TestCase):
+    def test_supplement_images_are_kept_and_page_figures_dropped(self):
+        meta = {"version": 1, "pdf_url": "s3://pmc-oa-opendata/PMC1.1/a.pdf", "media_urls": [
+            "s3://pmc-oa-opendata/PMC1.1/EMS1-supplement-3.jpg", "s3://pmc-oa-opendata/PMC1.1/figs1_bbae697.jpeg",
+            "s3://pmc-oa-opendata/PMC1.1/x_Fig1_HTML.webp", "s3://pmc-oa-opendata/PMC1.1/x_Fig10_ESM.webp",
+            "s3://pmc-oa-opendata/PMC1.1/gr1.jpg", "s3://pmc-oa-opendata/PMC1.1/t1.xlsx"]}
+        got = sources.pmc_oa("PMC1", lambda u: meta if u.endswith("PMC1.1.json") else None)
+        self.assertEqual([c["url"].rsplit("/", 1)[-1] for c in got if c["role_hint"] == "supplement"],
+                         ["EMS1-supplement-3.jpg", "figs1_bbae697.jpeg", "t1.xlsx"])
+
+    def test_earliest_journal_article_leads_and_an_exact_title_survives_a_doubting_model(self):
+        t = "Evaluation of gene prioritization methods"
+        recs = resolve.merge([
+            {"title": t, "doi": "10.1093/bib/bbac188", "type": "journal-article", "year": 2022, "date": "2022-05-20", "via": "crossref"},
+            {"title": t, "doi": "10.1093/bib/bbac019", "type": "journal-article", "year": 2022, "date": "2022-02-04", "via": "crossref"}])
+        self.assertEqual(recs[0]["doi"], "10.1093/bib/bbac019")
+        rec, how = resolve.choose(t, recs, FakeLLM([{"choice": None, "why": "two records"}]))
+        self.assertEqual(rec["doi"], "10.1093/bib/bbac019")
+        self.assertIn("model declined", how)
+
+    def test_europepmc_bundle_skipped_when_the_bucket_gave_supplements(self):
+        rec = {"work_id": "pmc:PMC1", "pmcid": "PMC1"}
+        meta = {"version": 1, "xml_url": "s3://pmc-oa-opendata/PMC1.1/a.xml", "media_urls": ["s3://pmc-oa-opendata/PMC1.1/t1.xlsx"]}
+
+        def gj(url):
+            return meta if url.endswith("PMC1.1.json") else None
+
+        def get(url, **kw):
+            if url.endswith("a.xml"):
+                return 200, "text/xml", XML_ARTICLE, url
+            return 200, "application/zip", b"PK\x03\x04" + url.encode() + b"z" * 2000, url
+        files, log = agent.open_sources(rec, get=get, get_json=gj)
+        self.assertEqual([f["via"] for f in files if f["role"] == "supplement"], ["pmc-oa"])
+        self.assertFalse(any("supplementaryFiles" in e["url"] for e in log))
 
 
 class TestCheck(unittest.TestCase):
@@ -233,6 +353,30 @@ class TestSupplementLinks(unittest.TestCase):
         got = browser.supplement_links(links)
         self.assertEqual(len(got), 4)
         self.assertNotIn("https://pub.example/article.pdf", got)
+
+
+class TestBrowserStart(unittest.TestCase):
+    def test_retries_a_failed_open_and_takes_supplements_from_the_preprint(self):
+        pre = "https://www.medrxiv.org/content/10.64898/2026.01.27.1v1"
+        pages = {pre: {"url": pre, "status": 200, "links": []},
+                 pre + ".supplementary-material": {"url": pre + ".supplementary-material", "status": 200, "links": [
+                     {"text": "media-1", "href": "https://www.medrxiv.org/content/x/DC1/embed/media-1.xlsx"}]}}
+
+        class Flaky(FakeBrowser):
+            def open(self, url):
+                self.opened.append(url)
+                if url == "https://doi.org/10.21203/rs.3.rs-1" and self.opened.count(url) == 1:
+                    return {"url": url, "status": None, "links": []}
+                if url == "https://doi.org/10.64898/2026.01.27.1":
+                    return pages[pre]
+                return self.pages.get(url, {"url": url, "status": 200, "links": []})
+
+        fb = Flaky(pages, {"https://www.medrxiv.org/content/x/DC1/embed/media-1.xlsx": b"PK\x03\x04" + b"z" * 2000})
+        rec = {"work_id": "doi:10.21203/rs.3.rs-1", "aliases": ["doi:10.64898/2026.01.27.1"]}
+        files, log = browser.run(rec, "https://doi.org/10.21203/rs.3.rs-1", {"article-pdf"}, FakeLLM([{"action": "done"}]), fb)
+        self.assertEqual(fb.opened[:2], ["https://doi.org/10.21203/rs.3.rs-1"] * 2)
+        self.assertIn(pre + ".supplementary-material", fb.opened)
+        self.assertEqual([f["role"] for f in files], ["supplement"])
 
 
 class TestArchiveOne(unittest.TestCase):
@@ -326,7 +470,34 @@ class TestNet(unittest.TestCase):
         self.assertEqual(len(calls), net.DEAD_AFTER)
 
 
+class TestCache(unittest.TestCase):
+    def test_only_lasting_answers_are_cached(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["ARCHIVE_AGENT_HTTP_CACHE"] = d
+            answers = iter([(503, None, b"", "u"), (200, "text/plain", b"ok", "u"), (500, None, b"", "u")])
+            real, net._get = net._get, lambda url, **k: next(answers)
+            try:
+                self.assertEqual(net.get("https://x.org/a")[0], 503)
+                self.assertEqual(net.get("https://x.org/a")[2], b"ok")
+                self.assertEqual(net.get("https://x.org/a")[2], b"ok")  # from the cache, not the 500
+            finally:
+                net._get = real
+                del os.environ["ARCHIVE_AGENT_HTTP_CACHE"]
+
+    def test_figure_images_are_not_supplements(self):
+        self.assertTrue(sources.FIGURE.search("41586_2026_11005_Fig10_ESM.webp"))
+        self.assertFalse(sources.FIGURE.search("41586_2026_11005_MOESM1_ESM.pdf"))
+
+
 class TestBench(unittest.TestCase):
+    def test_score_counts_an_alias_as_the_same_work(self):
+        work = {"work_id": "doi:10.1101/2025.04.15.649055", "files": [{"role": "article-pdf", "sha256": "a"}]}
+        res = {"status": "archived", "files": [], "rec": {"work_id": "doi:10.52202/085713-1536",
+                                                          "aliases": ["doi:10.1101/2025.04.15.649055"]}}
+        row = bench.score(work, res)
+        self.assertEqual((row["same_work"], row["same_id"]), (True, False))
+
     def test_sample_and_score(self):
         works = [{"work_id": f"doi:10.1234/{i}", "kind": "paper", "files": [{"role": "article-xml", "sha256": check.sha256(XML_ARTICLE)}]}
                  for i in range(5)] + [{"work_id": "doi:10.1234/none", "kind": "paper", "files": [{"role": "landing-page", "sha256": "x"}]}]

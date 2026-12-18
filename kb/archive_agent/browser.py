@@ -91,19 +91,39 @@ def describe(page: dict, rec: dict, have: set[str], history: list[str]) -> tuple
     return "\n".join(lines), links
 
 
+def open_page(browser, url: str, log: list[dict], tries: int = 2) -> dict:
+    """Open a page, once more if the first try fails to load at all (a dropped connection, a slow redirect)."""
+    for i in range(tries):
+        page = browser.open(url)
+        log.append({"step": 0, "action": "open", "url": url, "status": page.get("status")})
+        if page.get("status") is not None:
+            break
+    return page
+
+
+def preprint_aliases(rec: dict) -> list[str]:
+    return [a.removeprefix("doi:") for a in rec.get("aliases") or []
+            if a.startswith(("doi:10.1101/", "doi:10.64898/")) and a != rec.get("work_id")]
+
+
 def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int = 25,
         cap_usd: float = 0.10) -> tuple[list[dict], list[dict]]:
     """(files, log). files: {raw, role, url, why}. Stops at max_steps, at done, or when this
     paper's spend reaches cap_usd."""
     files, log, history, tried = [], [], [], set()
     spent_at_start = llm.spent_usd
-    page = browser.open(start_url)
-    log.append({"step": 0, "action": "open", "url": start_url, "status": page.get("status")})
+    page = open_page(browser, start_url, log)
     harvest(page, browser, tried, files, log, have, 0)
     for extra in supplement_pages(page.get("url")):
-        p2 = browser.open(extra)
-        log.append({"step": 0, "action": "open", "url": extra, "status": p2.get("status")})
+        harvest(open_page(browser, extra, log), browser, tried, files, log, have, 0)
+    # The bioRxiv or medRxiv copy of the paper keeps its supplements on a page of their own.
+    for alias in preprint_aliases(rec):
+        if any(f["role"] == "supplement" for f in files):
+            break
+        p2 = open_page(browser, f"https://doi.org/{alias}", log)
         harvest(p2, browser, tried, files, log, have, 0)
+        for extra in supplement_pages(p2.get("url")):
+            harvest(open_page(browser, extra, log), browser, tried, files, log, have, 0)
     for step in range(1, max_steps + 1):
         if llm.spent_usd - spent_at_start >= cap_usd:
             log.append({"step": step, "action": "stop", "why": "paper spend cap"})

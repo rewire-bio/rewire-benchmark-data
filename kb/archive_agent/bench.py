@@ -62,15 +62,17 @@ def score(work: dict, result: dict) -> dict:
     got_sha = {sha256(f["raw"]) for f in files}
     found = (result.get("rec") or {}).get("work_id")
     rec = result.get("rec") or {}
-    same = found == work["work_id"] or any(
+    strict = found == work["work_id"] or any(
         work["work_id"] == f"{k}:{rec.get(v)}" for k, v in (("pmc", "pmcid"), ("arxiv", "arxiv")) if rec.get(v))
+    # The archive may hold the preprint where the agent took the journal version, or the other way round.
+    same = strict or work["work_id"] in (rec.get("aliases") or [])
     arch_supp = {f["sha256"] for f in work["files"] if f["role"] == "supplement"}
     got_supp = [f for f in files if f["role"] == "supplement"]
     return {"work_id": work["work_id"], "found_work_id": found,
             "archive_supplements": len(arch_supp), "agent_supplements": len(got_supp),
             "identical_supplements": len(arch_supp & {sha256(f["raw"]) for f in got_supp}),
             "agent_supplement_files": [{"sha256": sha256(f["raw"]), "url": f.get("final_url") or f.get("url")}
-                                       for f in got_supp], "same_work": same, "status": result["status"],
+                                       for f in got_supp], "same_work": same, "same_id": strict, "status": result["status"],
             "reason": result.get("reason"), "resolved_by": result.get("resolved_by"),
             "archive_roles": sorted(archive_roles & (FULL | {"supplement"})), "agent_roles": sorted(got_roles),
             "full_text": bool(got_roles & FULL), "roles_matched": sorted(archive_roles & got_roles & (FULL | {"supplement"})),
