@@ -57,14 +57,32 @@ class LLM:
 
     def ask_json(self, system: str, user: str, max_tokens: int = 600) -> dict:
         """One call; the reply must be a JSON object. Raises SpendCapReached before a call over the cap."""
+        reply = self._ask({"model": self.model, "temperature": 0, "max_tokens": max_tokens,
+                           "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        return parse_json_object(reply["choices"][0]["message"].get("content") or "")
+
+    def web_search(self, query: str, max_results: int = 8) -> list[str]:
+        """URLs a web search returns for the query, through OpenRouter's web plugin (about 1 cent a call)."""
+        reply = self._ask({"model": self.model, "temperature": 0, "max_tokens": 400,
+                           "plugins": [{"id": "web", "max_results": max_results}],
+                           "messages": [{"role": "user", "content": f"{query}\n\nList the URLs of PDF copies, one per line."}]})
+        msg = reply["choices"][0]["message"]
+        urls = [(a.get("url_citation") or {}).get("url") for a in msg.get("annotations") or []]
+        urls += re.findall(r"https?://[^\s)\]>\"']+", msg.get("content") or "")
+        out = []
+        for u in urls:
+            u = (u or "").rstrip(".,;")
+            if u and u not in out:
+                out.append(u)
+        return out
+
+    def _ask(self, payload: dict) -> dict:
         if not self.available:
             raise ModelUnavailable(self.disabled_reason or "OPENROUTER_API_KEY is not set")
         if self.spent_usd >= self.cap_usd:
             raise SpendCapReached(f"spent {self.spent_usd:.4f} of {self.cap_usd} USD")
         try:
-            reply = self._call({"model": self.model, "temperature": 0, "max_tokens": max_tokens,
-                            "usage": {"include": True},
-                                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+            reply = self._call({**payload, "usage": {"include": True}})
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 402, 403):
                 self.disabled_reason = f"model provider refused: HTTP {exc.code} ({'no credit' if exc.code == 402 else 'key refused'})"
@@ -78,8 +96,7 @@ class LLM:
             cost = (usage.get("prompt_tokens", 0) * FALLBACK_USD_PER_MTOK["prompt"]
                     + usage.get("completion_tokens", 0) * FALLBACK_USD_PER_MTOK["completion"]) / 1e6
         self.spent_usd += float(cost)
-        text = reply["choices"][0]["message"].get("content") or ""
-        return parse_json_object(text)
+        return reply
 
 
 def parse_json_object(text: str) -> dict:
