@@ -44,7 +44,8 @@ GRADES = ("direct", "proxy")
 GROUPING = ("part_of", "evaluates_task")
 MODEL = "claude-opus-5-5"
 EFFORT = "medium"
-MAX_TOKENS = 4000
+MAX_TOKENS = 16000  # the model thinks before it answers; 4,000 cut most answers off (ledger, 18 Dec)
+MAX_FAILED = 3  # answers lost in a row before the run gives up, so a broken setting cannot spend the cap
 PROTOCOLS_PER_CALL = 8
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["answers"],
@@ -181,6 +182,7 @@ def model(items: list[dict], known: list[dict], store: Store, session, hinted: b
     for item in items:
         by_paper[item["paper"]].append(item)
     out: dict[str, dict[str, str]] = {}
+    lost = 0
     for paper in sorted(by_paper):
         rows = by_paper[paper]
         drafted = {i["id"]: {} for i in rows}
@@ -193,6 +195,13 @@ def model(items: list[dict], known: list[dict], store: Store, session, hinted: b
             except link_model.llm.BudgetExceeded as stop:  # keep the papers finished so far; the order is by id
                 print(f"stopped at the spend cap after {len({i['paper'] for i in items if i['id'] in out})} of {len(by_paper)} papers: {stop}")
                 return out
+            if answer["data"] is None:  # cut off or refused: this paper has no answer, which is not "no ties"
+                lost += 1
+                if lost >= MAX_FAILED:
+                    raise RuntimeError(f"{lost} answers in a row were cut off or refused ({answer['stop_reason']}); stopping")
+                drafted = None
+                break
+            lost = 0
             numbered = dict(batch)
             for a in (answer["data"] or {}).get("answers", []):
                 item = numbered.get(a["protocol"])
@@ -200,7 +209,8 @@ def model(items: list[dict], known: list[dict], store: Store, session, hinted: b
                     key = tie["use_case"].strip().lower()
                     if key.startswith("u") and key[1:].isdigit() and 1 <= int(key[1:]) <= len(catalogue):
                         drafted[item["id"]][catalogue[int(key[1:]) - 1]["id"]] = tie["relevance"]
-        out.update(drafted)
+        if drafted is not None:
+            out.update(drafted)
     return out
 
 
