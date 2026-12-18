@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-11-29T16:54:19Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #479: intake-479-20261129-model-eva. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "f94bf1935c247f41566e9ae5e8eaa3acb12bda44ae2a31fef5fa90774f748881",
+    "kg.json": "9e36ed79a21d918165bbcb3c7226e22f4a5dbfb064db7bf68e2932098c28c82e"
+  },
+  "source_artifacts": {
+    "intake-479-20261129-source-github-gentel-lab-eva-nature-machine-intelligence-spotlight": "a4cd76779351ab67bf119adf59619eb44e4c3673aff78c73e73cde316ac2d840",
+    "intake-479-20261129-source-gentel-lab-eva-hugging-face": "0f188f3d3eb701c36293cfbc720b188a2bd142fd26a994a353d3719994305fa3",
+    "intake-479-20261129-source-client-challenge": "32ed63159c77e21ee19ca1b9aa3213ccf0218eb59539560b132a8e68ef0e18ea"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/46286368635"
+}
