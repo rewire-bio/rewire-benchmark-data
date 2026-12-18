@@ -97,7 +97,7 @@ def main(argv=None) -> int:
             counts["stored_extraction"] += 1
         else:
             if session is None:
-                session = extractor.llm.Session(args.cache, args.cap_usd)
+                session = extractor.llm.Session(args.cache, args.cap_usd, fallback=extractor.llm.FALLBACK)
             try:
                 doc = extractor.extract(work, args.out / ".work", session)
             except extractor.llm.BudgetExceeded as stop:

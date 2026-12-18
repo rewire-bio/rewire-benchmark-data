@@ -54,7 +54,7 @@ def test_ask_pays_once_then_reads_the_cache(tmp_path):
     first = s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
     again = s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
     assert first["data"] == {"ok": 1} and not first["cached"] and again["cached"] and again["data"] == {"ok": 1}
-    assert len(client.requests) == 1 and s.calls == {"cached": 1, "paid": 1, "failed": 0}
+    assert len(client.requests) == 1 and s.calls == {"cached": 1, "paid": 1, "failed": 0, "refused": 0, "fallback": 0}
     assert s.spent == pytest.approx(0.014) and s.answers_cost == pytest.approx(0.028)
     req = client.requests[0]
     assert req["model"] == "claude-opus-5-5" and req["output_config"]["effort"] == "high"
@@ -85,10 +85,55 @@ def test_unknown_model_is_refused(tmp_path):
         llm.Session(tmp_path, 1.0, FakeClient({})).ask("claude-latest", "s", CONTENT, SCHEMA, 0)
 
 
-def test_refusal_is_a_failed_call_with_no_data(tmp_path):
-    s = llm.Session(tmp_path, 5.0, FakeClient({"x": 1}, stop_reason="refusal"))
+def test_refusal_is_counted_apart_and_never_cached(tmp_path):
+    client = FakeClient({"x": 1}, stop_reason="refusal")
+    s = llm.Session(tmp_path, 5.0, client)
     out = s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
-    assert out["data"] is None and out["stop_reason"] == "refusal" and s.calls["failed"] == 1
+    assert out["data"] is None and out["stop_reason"] == "refusal"
+    assert s.calls == {"cached": 0, "paid": 0, "failed": 0, "refused": 1, "fallback": 0} and s.spent > 0
+    assert not list(tmp_path.rglob("*.json"))
+    client.stop_reason = "end_turn"
+    assert s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["data"] == {"x": 1} and len(client.requests) == 2
+    cut = llm.Session(tmp_path / "cut", 5.0, FakeClient({"x": 1}, stop_reason="max_tokens"))
+    assert cut.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["data"] is None and cut.calls["failed"] == 1
+    assert len(list((tmp_path / "cut").rglob("*.json"))) == 1
+
+
+def test_refusal_stored_by_an_earlier_version_is_asked_again_when_the_cap_allows(tmp_path):
+    key = llm.call_key("claude-opus-5-5", "high", "sys", CONTENT, SCHEMA, 0)
+    path = tmp_path / "llm" / f"{key}.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps({"data": None, "stop_reason": "refusal", "model": "claude-opus-5-5", "usage": {}, "cost_usd": 0.1}))
+    free = llm.Session(tmp_path, 0.0, FakeClient({"x": 1}))
+    out = free.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    assert out["data"] is None and out["cached"] and free.calls["refused"] == 1 and free.calls["cached"] == 0
+    paid = llm.Session(tmp_path, 5.0, FakeClient({"x": 1}))
+    assert paid.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["data"] == {"x": 1}
+    assert json.loads(path.read_text())["stop_reason"] == "end_turn"
+
+
+class RefusesFirst(FakeClient):
+    def stream(self, **kwargs):
+        self.stop_reason = "refusal" if kwargs["model"] in self.refusing else "end_turn"
+        return super().stream(**kwargs)
+
+
+def test_refused_call_goes_to_the_fallback_model_and_the_answer_names_it(tmp_path):
+    client = RefusesFirst({"x": 1})
+    client.refusing = {"claude-opus-5-5"}
+    s = llm.Session(tmp_path, 5.0, client, fallback="claude-sonnet-5-5")
+    out = s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    assert out["data"] == {"x": 1} and out["model"] == "claude-sonnet-5-5" and out["refused_by"] == "claude-opus-5-5"
+    assert s.calls == {"cached": 0, "paid": 1, "failed": 0, "refused": 1, "fallback": 1}
+    assert out["cost_usd"] == pytest.approx(s.spent)
+    again = llm.Session(tmp_path, 0.0, client, fallback="claude-sonnet-5-5")
+    assert again.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["cached"] and len(client.requests) == 2
+    client.refusing = {"claude-opus-5-5", "claude-sonnet-5-5"}
+    both = llm.Session(tmp_path / "b", 5.0, client, fallback="claude-sonnet-5-5")
+    assert both.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["data"] is None and both.calls["fallback"] == 0
+    assert not list((tmp_path / "b").rglob("*.json"))
+    same = llm.Session(tmp_path / "c", 5.0, client, fallback="claude-opus-5-5")
+    assert same.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["stop_reason"] == "refusal"
 
 
 ARTICLE = """<article><body><p>We trained on 5,000 genomes.</p>
@@ -143,7 +188,7 @@ def test_ledger_runs_a_model_arm_and_records_cost(tmp_path):
     e = ledger.run(*args, cap_usd=5.0, client=client)
     assert len(client.requests) == 3 and e["models"] == ["claude-opus-5-5"]
     assert e["summary"]["f1_primary_macro"] == 1.0 and e["cost_usd"] == pytest.approx(0.042)
-    assert list(e["prompts_sha256"]) == ["text_results.md"] and e["model_calls"] == {"cached": 0, "paid": 3, "failed": 0}
+    assert list(e["prompts_sha256"]) == ["text_results.md"] and e["model_calls"] == {"cached": 0, "paid": 3, "failed": 0, "refused": 0, "fallback": 0}
     again = ledger.run(*args, cap_usd=0.0, client=client)
     assert len(client.requests) == 3 and again["paid_now_usd"] == 0.0 and again["cost_usd"] == pytest.approx(0.042)
     assert again["repeats"] == e["repeats"]

@@ -215,7 +215,7 @@ def main(argv=None) -> int:
         args.list_sources.write_text("".join(f"{s}\n" for s in ids))
         print(len(chosen), "papers")
         return 0
-    session = llm.Session(args.cache, args.cap_usd)
+    session = llm.Session(args.cache, args.cap_usd, fallback=llm.FALLBACK)
     counts = {"extracted": 0, "files_missing": 0, "stopped_at_cap": 0}
     for work in chosen:
         try:
