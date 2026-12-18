@@ -6,6 +6,7 @@ import pytest
 
 from kb.pipeline import cli
 from kb.pipeline.contracts import MODELS
+from kb.pipeline.store import slug
 
 from .conftest import Fake, make_work
 
@@ -71,7 +72,7 @@ def test_run_one_paper_writes_outputs_report_and_summary(tmp_path, capsys, works
     assert code == 0
     text = summary.read_text()
     assert "| archive | `v1` | ok 1 | 0 | pass 1 | value 1.0 |" in text and "- link stub: later" in text
-    assert (tmp_path / "r/derived/extract/v1/doi_10.1_a.json").is_file()
+    assert (tmp_path / "r/derived/extract/v1" / f"{slug('doi:10.1/a')}.json").is_file()
     assert len(list((tmp_path / "r/derived/runs").glob("*.json"))) == 1
     assert "report:" in capsys.readouterr().out
 
@@ -109,16 +110,27 @@ def test_choose():
         cli.choose(ws, None, False, False, None)
 
 
-def test_load_works(tmp_path, monkeypatch):
-    with pytest.raises(SystemExit):
-        cli.load_works(tmp_path / "missing.jsonl")
-    target = tmp_path / "works.jsonl"
-    monkeypatch.setattr(cli, "WORKS", target)
-    monkeypatch.setattr(
-        cli.legacy,
-        "file",
-        lambda rel, name: type(
-            "B", (), {"render": staticmethod(lambda root: (make_work().model_dump_json() + "\n", "{}"))}
-        ),
+def test_run_and_sources_from_the_bucket_index(tmp_path, capsys, fake_stages, works):
+    index = tmp_path / "index"
+    index.mkdir()
+    (index / "works.jsonl").write_text(
+        json.dumps({"work_id": "doi:10.1/a", "kind": "paper", "title": None, "files": 1}) + "\n"
     )
-    assert [w.work_id for w in cli.load_works(target)] == ["doi:10.1/x"] and target.is_file()
+    (index / "files.jsonl").write_text(
+        json.dumps(
+            {
+                "work_id": "doi:10.1/a",
+                "sha256": "a" * 64,
+                "role": "article-pdf",
+                "media_type": "application/pdf",
+                "path": "archive/p/v1/content/article.pdf",
+            }
+        )
+        + "\n"
+    )
+    assert cli.main(["sources", "--index", str(index), "--works", str(works), "--all", "--keys"]) == 0
+    assert capsys.readouterr().out == f"{'a' * 64} archive/p/v1/content/article.pdf\n"
+    assert (
+        cli.main(["run", "--index", str(index), "--all", "--root", str(tmp_path / "r"), "--objects", str(tmp_path)])
+        == 0
+    )

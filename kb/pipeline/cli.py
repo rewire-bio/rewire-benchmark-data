@@ -7,6 +7,8 @@
     uv run pipeline run --all --from link                    # reuse stored archive and extract outputs
     uv run pipeline run --paper X --to extract               # stop after extraction
     uv run pipeline sources --gold > sources.txt             # source ids to pull from the bucket first
+    uv run pipeline run --index index/ --objects objects/ --paper X   # papers and files from the bucket
+    uv run pipeline sources --index index/ --keys --paper X  # '<sha256> <archive path>' of the files to download
     uv run pipeline schema --out schemas/                    # JSON Schema of every contract
 
 Outputs go to <root>/derived/<stage>/<version>/<paper>.json and the run report to
@@ -21,25 +23,17 @@ import json
 import sys
 from pathlib import Path
 
-from kb.pipeline import legacy, runner
+from kb.pipeline import runner
+from kb.pipeline import works as works_mod
 from kb.pipeline.contracts import MODELS, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
 from kb.pipeline.stages import default, resolve
+from kb.pipeline.stages.archive import release_object
 from kb.pipeline.stages.extract import gold_papers
 from kb.pipeline.store import Store
 
-WORKS = ROOT / "data/archive/works.jsonl"
 ARTICLE = ("article-xml", "article-pdf", "article-html")
-
-
-def load_works(path: Path) -> list[Work]:
-    if not path.is_file():
-        if path != WORKS:
-            raise SystemExit(f"{path} does not exist")
-        build = legacy.file("works/build.py", "kb_works_build")
-        works, _ = build.render(ROOT)
-        path.write_text(works)
-    return [Work.model_validate_json(x) for x in path.read_text().splitlines() if x.strip()]
+NEEDED = (*ARTICLE, "supplement")
 
 
 def choose(works: list[Work], papers: list[str] | None, all_: bool, gold: bool, limit: int | None) -> list[Work]:
@@ -101,7 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--all", action="store_true", help="every paper with a full text")
         p.add_argument("--gold", action="store_true", help="the dev gold papers")
         p.add_argument("--limit", type=int)
-        p.add_argument("--works", type=Path, default=WORKS)
+        p.add_argument("--works", type=Path, default=works_mod.WORKS, help="works list built in this repository")
+        p.add_argument("--index", type=Path, help="the bucket's index/ folder; used instead of --works")
     run = sub.choices["run"]
     run.add_argument("--from", dest="start", default=None, help="first stage to run; earlier outputs are reused")
     run.add_argument("--to", dest="stop", default=None, help="last stage to run")
@@ -109,6 +104,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     run.add_argument("--force", action="store_true", help="rerun stages from --from even when current")
     run.add_argument("--strict", action="store_true", help="exit 1 when any eval fails, not only on errors")
+    run.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
+    sub.choices["sources"].add_argument(
+        "--keys", action="store_true", help="print '<sha256> <archive path>' of each file (with --index)"
+    )
     run.add_argument("--summary", type=Path, help="also write the report table as Markdown here")
     args = ap.parse_args(argv)
 
@@ -124,14 +123,26 @@ def main(argv: list[str] | None = None) -> int:
             (args.out / f"{model.__name__}.json").write_text(json.dumps(model.model_json_schema(), indent=1) + "\n")
         print(len(MODELS), "schemas")
         return 0
-    works = choose(load_works(args.works), args.paper, args.all, args.gold, args.limit)
+    repository = works_mod.from_repository(args.works)
+    listed = works_mod.from_index(args.index, repository) if args.index else repository
+    works = choose(listed, args.paper, args.all, args.gold, args.limit)
     if args.command == "sources":
-        ids = sorted({s for w in works for f in w.files if f.role in (*ARTICLE, "supplement") for s in f.source_ids})
-        sys.stdout.write("".join(f"{s}\n" for s in ids))
+        if args.keys:
+            rows = sorted(
+                {(f.sha256, f.path) for w in works for f in w.files if f.role in NEEDED and getattr(f, "path", None)}
+            )
+            sys.stdout.write("".join(f"{sha} {path}\n" for sha, path in rows))
+        else:
+            ids = sorted({s for w in works for f in w.files if f.role in NEEDED for s in f.source_ids})
+            sys.stdout.write("".join(f"{s}\n" for s in ids))
         return 0
     start = resolve(args.start, stages) if args.start else 0
     stop = resolve(args.stop, stages) if args.stop else len(stages) - 1
-    ctx = Context(workdir=args.root / "work", budget=Budget(cap_usd=args.cap_usd))
+    ctx = Context(
+        workdir=args.root / "work",
+        budget=Budget(cap_usd=args.cap_usd),
+        settings={"read_object": works_mod.object_reader(args.objects, release_object)},
+    )
     store = Store(args.root)
     report = runner.run(works, stages, store, ctx, start, stop, args.force)
     path = store.write_report(report)

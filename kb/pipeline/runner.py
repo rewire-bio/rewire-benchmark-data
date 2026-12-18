@@ -17,19 +17,32 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import subprocess
 import traceback
 from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from kb.pipeline.contracts import Envelope, EvalResult, PaperRun, RunReport, StageRun, Work
-from kb.pipeline.stage import Context, Skip, Stage, Stop, sha256
+from kb.pipeline.contracts import Envelope, EvalResult, InputRef, PaperRun, RunReport, StageRun, Work
+from kb.pipeline.stage import ROOT, Context, Skip, Stage, Stop, sha256
 from kb.pipeline.store import Store
 
 
 def payload_hash(payload: dict[str, Any]) -> str:
     return sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode())
+
+
+def commit() -> str:
+    """The git commit the code ran from: GITHUB_SHA on a runner, else HEAD, else unknown."""
+    if os.environ.get("GITHUB_SHA"):
+        return os.environ["GITHUB_SHA"]
+    try:
+        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return out.stdout.strip()
 
 
 def now() -> str:
@@ -50,7 +63,7 @@ def adopted(stage: Stage, version: str, work: Work, store: Store) -> BaseModel |
     legacy_folder = getattr(stage, "adopt_folder", None)
     if adopt is None or legacy_folder is None:
         return None
-    path = store.path(legacy_folder, version, work.work_id)
+    path = store.legacy_path(legacy_folder, version, work.work_id)
     if not path.is_file():
         return None
     try:
@@ -84,16 +97,25 @@ def run_paper(
             runs.append(StageRun(stage=stage.name, version=version, status="stub", reused=False, reason=not_ready))
             blocked = f"{stage.name} is a stub"
             continue
-        upstream = [hashes[n] for n in stage.needs] if stage.needs else [payload_hash(work.model_dump())]
-        input_sha = sha256("|".join(upstream).encode())
+        if stage.needs:
+            refs = [InputRef(stage=n, version=versions[n], sha256=hashes[n]) for n in stage.needs]
+        else:
+            refs = [InputRef(stage="work", version="", sha256=payload_hash(work.model_dump()))]
+        input_sha = sha256("|".join(r.sha256 for r in refs).encode())
+        contract = stage.contract()
+        common = {
+            "stage": stage.name,
+            "version": version,
+            "contract": contract,
+            "work_id": work.work_id,
+            "inputs": refs,
+            "input_sha256": input_sha,
+        }
         inputs = {n: outputs[n] for n in stage.needs}
         env, output = stored(stage, version, work, store)
         if env is None and (output := adopted(stage, version, work, store)) is not None:
             env = Envelope(
-                stage=stage.name,
-                version=version,
-                work_id=work.work_id,
-                input_sha256=input_sha,
+                **common,
                 status="ok",
                 reason="adopted from the bucket runner",
                 cost_usd=stage.cost(output),
@@ -110,7 +132,13 @@ def run_paper(
                 continue
             reuse = True
         else:
-            reuse = env is not None and env.input_sha256 == input_sha and not force and env.status in ("ok", "skipped")
+            reuse = (
+                env is not None
+                and env.input_sha256 == input_sha
+                and env.contract == contract
+                and not force
+                and env.status in ("ok", "skipped")
+            )
         if reuse:
             assert env is not None
             runs.append(
@@ -131,10 +159,7 @@ def run_paper(
                 evaluation = stage.evaluate(work, output, inputs, ctx)
             except Skip as skip:
                 env = Envelope(
-                    stage=stage.name,
-                    version=version,
-                    work_id=work.work_id,
-                    input_sha256=input_sha,
+                    **common,
                     status="skipped",
                     reason=str(skip),
                     created_at=now(),
@@ -163,10 +188,7 @@ def run_paper(
                 blocked = f"{stage.name} failed"
                 continue
             env = Envelope(
-                stage=stage.name,
-                version=version,
-                work_id=work.work_id,
-                input_sha256=input_sha,
+                **common,
                 status="ok",
                 cost_usd=round(ctx.budget.spent_usd - spent_before, 4),
                 created_at=now(),
@@ -222,6 +244,10 @@ def run(
         raise ValueError("the start stage must come before the stop stage")
     started = now()
     versions = {s.name: ("stub" if s.ready() else s.version()) for s in stages}
+    made_by = {"git_commit": commit(), "created_at": started}
+    for s in stages[start : stop + 1]:
+        if versions[s.name] != "stub":
+            store.describe(s.folder, versions[s.name], {**s.describe(), **made_by})
     papers = []
     for work in works:
         paper, halt = run_paper(work, stages, versions, store, ctx, start, stop, force)

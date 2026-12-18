@@ -87,11 +87,6 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-      - run: npm ci
       - run: uv sync --frozen
       - name: Check the inputs
         run: |
@@ -120,12 +115,20 @@ jobs:
           path: kb/experiments/.cache
           key: extraction-answers-${{ github.run_id }}
           restore-keys: extraction-answers-
-      - name: Pull the papers' files and the stored stage outputs
+      - name: Pull the bucket index, the papers' files and the stored stage outputs
         run: |
+          # The bucket's index lists every archived work and file, papers from the archival agent included.
+          mkdir -p "$ROOT/index" "$ROOT/objects"
+          for f in works.jsonl files.jsonl; do
+            aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+          echo "CHOICE=$CHOICE --index $ROOT/index" >> "$GITHUB_ENV"
           # shellcheck disable=SC2086
-          uv run pipeline sources $CHOICE > "$RUNNER_TEMP/sources.txt"
-          echo "$(wc -l < "$RUNNER_TEMP/sources.txt") source records"
-          npx tsx scripts/archive/cli.ts pull --from r2 --sources-from "$RUNNER_TEMP/sources.txt" --quiet
+          uv run pipeline sources $CHOICE --index "$ROOT/index" --keys > "$RUNNER_TEMP/keys.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
+          while read -r sha key; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
+          done < "$RUNNER_TEMP/keys.txt"
           uv run pipeline stages | tee "$RUNNER_TEMP/stages.txt"
           while read -r stage version _; do
             [ "$version" = "stub" ] && continue
@@ -145,7 +148,7 @@ jobs:
           extra=()
           [ "$FORCE" = "true" ] && extra+=(--force)
           # shellcheck disable=SC2086
-          uv run pipeline run $CHOICE --from "$FROM" --to "$TO" --cap-usd "$CAP_USD" --root "$ROOT" \
+          uv run pipeline run $CHOICE --objects "$ROOT/objects" --from "$FROM" --to "$TO" --cap-usd "$CAP_USD" --root "$ROOT" \
             --summary "$RUNNER_TEMP/summary.md" "${extra[@]}"
       - name: Report
         if: always()
@@ -158,7 +161,7 @@ jobs:
           for folder in "$ROOT"/derived/*/; do
             name=$(basename "$folder")
             [ "$name" = extractions ] && continue  # the bucket runner's own folder
-            aws s3 sync "$folder" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" \
+            aws s3 sync "$folder" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
               --endpoint-url "$ENDPOINT" --only-show-errors
           done
           echo "stored under derived/ in the bucket"

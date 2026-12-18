@@ -176,13 +176,23 @@ class EvalResult(Closed):
 StageStatus = Literal["ok", "stub", "skipped", "error"]
 
 
+class InputRef(Closed):
+    """One output a stage read: the stage, its version and the sha256 of its payload."""
+
+    stage: str
+    version: str
+    sha256: str
+
+
 class Envelope(Closed):
     """What a stage stores for one paper at one version."""
 
     stage: str
     version: str
+    contract: str = ""  # 12 hex of the sha256 of the payload model's JSON Schema
     work_id: str
-    input_sha256: str  # hash of the upstream outputs this was made from
+    inputs: list[InputRef] = []
+    input_sha256: str  # one hash over `inputs`, compared to decide whether the output is current
     status: StageStatus
     reason: str = ""
     cost_usd: float = 0.0

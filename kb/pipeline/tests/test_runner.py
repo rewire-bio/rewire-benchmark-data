@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
 from kb.pipeline import runner
 from kb.pipeline.contracts import Envelope
 from kb.pipeline.stage import Budget, Context, Stage, fingerprint
-from kb.pipeline.store import Store, slug
+from kb.pipeline.store import Store, legacy_slug, slug
 
 from .conftest import Fake, chain, make_work
 
@@ -136,7 +137,7 @@ class Adopting(Fake):
 def test_outputs_written_outside_the_pipeline_are_adopted(tmp_path, ctx):
     store = Store(tmp_path)
     for wid, raw in (("doi:10.1/x", {"value": 1}), ("doi:10.1/y", {"bad": 1}), ("doi:10.1/z", "not json")):
-        p = store.path("legacy", "v1", wid)
+        p = store.legacy_path("legacy", "v1", wid)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(raw) if isinstance(raw, dict) else raw)
     stage = Adopting("a")
@@ -152,7 +153,7 @@ def test_store_and_report_files(tmp_path, ctx):
     report = runner.run([make_work()], chain(""), store, ctx, run_id="r1")
     path = store.write_report(report)
     assert path.name == "r1.json" and json.loads(path.read_text())["run_id"] == "r1"
-    assert store.path("a", "v1", "doi:10.1/x").name == f"{slug('doi:10.1/x')}.json" == "doi_10.1_x.json"
+    assert store.path("a", "v1", "doi:10.1/x").name == f"{slug('doi:10.1/x')}.json"
     assert runner.summary([Fake("zz")], report.papers) == {}
 
 
@@ -173,3 +174,57 @@ def test_fingerprint_and_base_version(tmp_path):
     Plain.code_files = lambda self: [f]
     assert Plain("p").version() == fingerprint([f])
     assert Stage.ready(Plain("p")) is None and Stage.cost(Plain("p"), None) == 0.0 and Stage.settings(Plain("p")) == {}
+
+
+def test_slugs_never_collide_and_safe_ids_keep_their_name():
+    assert slug("doi:10.1/a_b") != slug("doi:10.1/a/b")
+    assert slug("doi:10.1/x").startswith("doi_10.1_x-") and len(slug("doi:10.1/x")) == len("doi_10.1_x-") + 8
+    assert slug("p2889740d0133") == "p2889740d0133" and legacy_slug("doi:10.1/x") == "doi_10.1_x"
+
+
+def test_version_folder_has_its_description_and_an_index(tmp_path, ctx):
+    store = Store(tmp_path)
+    stages = chain("", "")
+    runner.run([make_work(), make_work("doi:10.1/y")], stages, store, ctx)
+    runner.run([make_work()], stages, store, ctx, force=True)
+    folder = store.folder("b", "v1")
+    info = json.loads((folder / "_version.json").read_text())
+    assert info["stage"] == "b" and info["contract"] == stages[1].contract() and info["git_commit"]
+    rows = [json.loads(x) for x in (folder / "_index.jsonl").read_text().splitlines()]
+    assert [r["work_id"] for r in rows] == ["doi:10.1/x", "doi:10.1/y", "doi:10.1/x"]
+    assert rows[0]["file"] == store.path("b", "v1", "doi:10.1/x").name and len(rows[0]["sha256"]) == 64
+    env = store.read("b", "v1", "doi:10.1/x")
+    assert [(r.stage, r.version) for r in env.inputs] == [("a", "v1")] and env.contract == stages[1].contract()
+    assert store.read("a", "v1", "doi:10.1/x").inputs[0].stage == "work"
+
+
+def test_a_changed_contract_reruns_the_stage(tmp_path, ctx):
+    store = Store(tmp_path)
+    stage = Fake("a")
+    runner.run([make_work()], [stage], store, ctx)
+    env = store.read("a", "v1", "doi:10.1/x")
+    store.write("a", env.model_copy(update={"contract": "old"}))
+    report = runner.run([make_work()], [stage], store, ctx)
+    assert statuses(report) == [("a", "ok", False)] and stage.calls == 2
+
+
+def test_commit_names_the_code(monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", "abc")
+    assert runner.commit() == "abc"
+    monkeypatch.delenv("GITHUB_SHA")
+    assert len(runner.commit()) in (40, 7)
+    monkeypatch.setattr(runner, "ROOT", Path("/nonexistent"))
+    assert runner.commit() == "unknown"
+
+
+def test_describe_lists_code_files_with_hashes(tmp_path):
+    f = tmp_path / "code.py"
+    f.write_text("x")
+
+    class Described(Fake):
+        def code_files(self):
+            return [f, Path(__file__)]
+
+    info = Described("d").describe()
+    assert {c["path"] for c in info["code_files"]} == {"code.py", "kb/pipeline/tests/test_runner.py"}
+    assert info["output"] == "Out" and info["settings"] == {}

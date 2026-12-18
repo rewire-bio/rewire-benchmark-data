@@ -89,6 +89,25 @@ class Stage(ABC):
         files = self.code_files()
         return fingerprint(files, self.settings()) if files else "stub"
 
+    def contract(self) -> str:
+        """12 hex of the sha256 of the output model's JSON Schema: changes when the contract does."""
+        return sha256(json.dumps(self.output.model_json_schema(), sort_keys=True).encode())[:12]
+
+    def describe(self) -> dict[str, Any]:
+        """What makes this version, for the version folder's _version.json."""
+        files = []
+        for path in sorted({Path(p).resolve() for p in self.code_files()}):
+            name = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
+            files.append({"path": name, "sha256": sha256(path.read_bytes())})
+        return {
+            "stage": self.name,
+            "version": self.version(),
+            "contract": self.contract(),
+            "output": self.output.__name__,
+            "code_files": files,
+            "settings": self.settings(),
+        }
+
     @abstractmethod
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> BaseModel:
         """This stage's output for one paper. Raises Skip or Stop."""

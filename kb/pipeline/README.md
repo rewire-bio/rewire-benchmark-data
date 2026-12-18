@@ -36,12 +36,16 @@ the runner: start it by hand with the papers, the stages and a cap.
 
 ## How a run decides what to do
 
-Outputs are stored at `<root>/derived/<stage folder>/<version>/<paper>.json` (`.pipeline/` locally,
-the bucket on GitHub), one envelope per paper with the output, its eval, its cost and the hash of the
-inputs it was made from. For each paper and stage:
+Outputs are stored at `<root>/derived/<stage folder>/<version>/` (`.pipeline/` locally, the bucket
+on GitHub). A version folder holds `_version.json` (the stage, its code files with their sha256,
+settings, output contract, git commit; written once), `_index.jsonl` (one line per envelope written,
+appended to, never rewritten) and one envelope per paper: the output, its eval, its cost, the
+`contract` (12 hex of the sha256 of the output model's JSON Schema) and the `inputs` it was made
+from (stage, version and sha256 of each). File names are the work id made safe, plus 8 hex of the
+id's sha256 whenever that changed it, so two ids never share a file. For each paper and stage:
 
-- **Current outputs are reused.** A stored output made at the current version from the same inputs
-  is not made again. A change to a stage's code gives it a new version; a changed upstream output
+- **Current outputs are reused.** A stored output made at the current version and contract from the
+  same inputs is not made again. A change to a stage's code gives it a new version; a changed upstream output
   changes the input hash; either way the stage and everything after it runs again.
 - **`--from <stage>` starts later.** Earlier stages are not run: their stored outputs at the current
   version are used as they are. If one is missing, the paper stops with an error that names the

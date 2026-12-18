@@ -1,29 +1,59 @@
-"""Where stage outputs live: `<root>/derived/<folder>/<version>/<paper>.json`, one envelope each.
+"""Where stage outputs live: `<root>/derived/<folder>/<version>/`, the same layout locally and in the bucket.
 
-The same layout is used on a laptop, in a GitHub Actions runner and in the R2 bucket, so a run can
-pull a stage's folder from the bucket, add to it and push it back.
+Each version folder holds:
+
+    _version.json       what made this version: stage, code files with their sha256, settings,
+                        output contract, git commit, created_at. Written once, never changed.
+    _index.jsonl        one line per envelope written (work_id, file, sha256, status, created_at),
+                        appended to, never rewritten.
+    <paper>.json        one envelope per paper (contracts.Envelope)
+
+A run can pull a version folder from the bucket, add to it and push it back.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 from kb.pipeline.contracts import Envelope, RunReport
 
+VERSION_FILE = "_version.json"
+INDEX_FILE = "_index.jsonl"
+
+
+def legacy_slug(work_id: str) -> str:
+    """The file name kb/extractor/run.py gives a paper. Lossy: two ids can share it."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", work_id)
+
 
 def slug(work_id: str) -> str:
-    """The file name of a paper (the same rule as kb/extractor/run.py)."""
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", work_id)
+    """A file name for a paper that no other work id shares.
+
+    The id itself when it is already a safe name; otherwise the lossy name plus the first 8 hex of
+    the sha256 of the id, so `doi:10.1/a_b` and `doi:10.1/a/b` stay apart.
+    """
+    name = legacy_slug(work_id)
+    if name == work_id:
+        return name
+    return f"{name}-{hashlib.sha256(work_id.encode()).hexdigest()[:8]}"
 
 
 class Store:
     def __init__(self, root: Path):
         self.root = Path(root)
 
+    def folder(self, folder: str, version: str) -> Path:
+        return self.root / "derived" / folder / version
+
     def path(self, folder: str, version: str, work_id: str) -> Path:
-        return self.root / "derived" / folder / version / f"{slug(work_id)}.json"
+        return self.folder(folder, version) / f"{slug(work_id)}.json"
+
+    def legacy_path(self, folder: str, version: str, work_id: str) -> Path:
+        return self.folder(folder, version) / f"{legacy_slug(work_id)}.json"
 
     def read(self, folder: str, version: str, work_id: str) -> Envelope | None:
         path = self.path(folder, version, work_id)
@@ -31,12 +61,30 @@ class Store:
             return None
         return Envelope.model_validate_json(path.read_text())
 
+    def describe(self, folder: str, version: str, info: dict[str, Any]) -> Path:
+        """Write the version folder's _version.json, once."""
+        path = self.folder(folder, version) / VERSION_FILE
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(info, indent=1, sort_keys=True) + "\n")
+        return path
+
     def write(self, folder: str, env: Envelope) -> Path:
         path = self.path(folder, env.version, env.work_id)
         path.parent.mkdir(parents=True, exist_ok=True)
+        data = (env.model_dump_json() + "\n").encode()
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(env.model_dump_json() + "\n")
+        tmp.write_bytes(data)
         tmp.replace(path)
+        row = {
+            "work_id": env.work_id,
+            "file": path.name,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "status": env.status,
+            "created_at": env.created_at,
+        }
+        with (path.parent / INDEX_FILE).open("a") as fh:
+            fh.write(json.dumps(row, sort_keys=True) + "\n")
         return path
 
     def write_report(self, report: RunReport) -> Path:
