@@ -133,6 +133,9 @@ def test_remap_handles_unpacked_zips_and_unknown_files():
     recs = [{"file": "supplement-1/a/b.xlsx"}, {"file": "article-xml-0.xml"}, {"file": "other.pdf"}, {"file": None}]
     out = extract.remap(recs, {"z": "supplement-1/", "x": "article-xml-0.xml", "q": "q"}, {"z": "S1/", "x": "f.xml"})
     assert [r["file"] for r in out] == ["S1/a/b.xlsx", "f.xml", "other.pdf", None]
+    tables = [{"file": "supplement-1/a/b.xlsx", "table_ref": "supplement-1/a/b.xlsx!Sheet1"}, {"file": "x.pdf", "table_ref": "Table 2"}]
+    out = extract.remap(tables, {"z": "supplement-1/"}, {"z": "S1/"})
+    assert [r["table_ref"] for r in out] == ["S1/a/b.xlsx!Sheet1", "Table 2"]
     assert extract.shape(Extraction(work_id="w", extractor_version="v", records=[]))["with_file"] is None
 
 

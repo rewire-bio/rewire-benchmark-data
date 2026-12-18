@@ -43,12 +43,27 @@ IMAGE_IDS: dict[str, str] = {}
 # A text block that names a file is keyed with the file's sha256 in place of the name, so the same
 # paper laid out under other file names replays the same answers. Registered as text -> keyed text.
 TEXT_IDS: dict[str, str] = {}
+# The same text as it read under file names used before, so answers cached then are still found.
+TEXT_BEFORE: dict[str, list[str]] = {}
 
 
-def named_text(text: str, keyed: str) -> dict:
-    """A text block whose cache key uses `keyed` (the same text with file names replaced by hashes)."""
+def named_text(text: str, keyed: str, before: list[str] | None = None) -> dict:
+    """A text block whose cache key uses `keyed` (the same text with file names replaced by hashes).
+    `before` lists the text under earlier names of the same file."""
     TEXT_IDS[text] = keyed
+    TEXT_BEFORE[text] = [b for b in before or [] if b != text]
     return {"type": "text", "text": text}
+
+
+def earlier_keys(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int) -> list[str]:
+    """Keys the same call had before file names were replaced by hashes: under its current names,
+    then with each named block under its earlier names."""
+    keys = [call_key(model, effort, system, content, schema, repeat, names=False)]
+    for i, b in enumerate(content):
+        for text in TEXT_BEFORE.get(b.get("text"), []) if b.get("type") == "text" else []:
+            swapped = [*content[:i], {"type": "text", "text": text}, *content[i + 1:]]
+            keys.append(call_key(model, effort, system, swapped, schema, repeat, names=False))
+    return keys
 
 
 def keyed_content(content: list[dict], names: bool = True) -> list[dict]:
@@ -117,9 +132,11 @@ class Session:
         path = self.cache / "llm" / f"{key}.json"
         if not path.exists():
             # An answer stored under the file-name key is the same answer: keep it under the new key.
-            legacy = self.cache / "llm" / f"{call_key(model, effort, system, content, schema, repeat, names=False)}.json"
-            if legacy != path and legacy.exists():
-                shutil.copyfile(legacy, path)
+            for earlier in earlier_keys(model, effort, system, content, schema, repeat):
+                legacy = self.cache / "llm" / f"{earlier}.json"
+                if legacy != path and legacy.exists():
+                    shutil.copyfile(legacy, path)
+                    break
         if path.exists():
             self.calls["cached"] += 1
             record = json.loads(path.read_text())

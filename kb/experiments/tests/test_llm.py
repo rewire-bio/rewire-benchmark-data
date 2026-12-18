@@ -204,3 +204,15 @@ def test_answer_stored_under_the_file_name_key_is_adopted(tmp_path):
     answer = session.ask("claude-opus-5-5", "s", content, schema, 0)
     assert answer["cached"] is True and answer["data"] == {"kept": True}
     assert (tmp_path / "llm" / f"{llm.call_key('claude-opus-5-5', 'high', 's', content, schema, 0)}.json").exists()
+
+
+def test_answer_cached_under_an_earlier_file_name_is_found(tmp_path):
+    schema = {"type": "object"}
+    args = ("claude-opus-5-5", "high", "s")
+    then = [{"type": "text", "text": "Table: supplement-2.xlsx!S1\nbody"}]
+    old = tmp_path / "llm" / f"{llm.call_key(*args, then, schema, 0, names=False)}.json"
+    old.parent.mkdir(parents=True)
+    old.write_text(json.dumps({"data": {"kept": True}, "stop_reason": "end_turn", "usage": {}, "cost_usd": 0.1}))
+    now = [llm.named_text("Table: supplement-1.xlsx!S1\nbody", "Table: abc!S1\nbody", ["Table: supplement-2.xlsx!S1\nbody"])]
+    session = llm.Session(tmp_path, 0.0, client=FakeClient({"kept": False}))
+    assert session.ask(args[0], args[2], now, schema, 0)["data"] == {"kept": True}

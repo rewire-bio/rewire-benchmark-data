@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import logging
 import re
 from pathlib import Path
@@ -51,6 +52,20 @@ def file_sha(path: Path) -> str:
     if path not in _FILE_SHA:
         _FILE_SHA[path] = hashlib.sha256(path.read_bytes()).hexdigest()
     return _FILE_SHA[path]
+
+
+def earlier_names(folder: Path) -> dict[str, str]:
+    """Path in the source folder to the path the same file had in earlier layouts, from the manifest."""
+    manifest = folder / "manifest.json"
+    files = json.loads(manifest.read_text()).get("files", []) if manifest.is_file() else []
+    return {f["path"]: f["earlier_path"] for f in files if f.get("earlier_path")}
+
+
+def earlier_name(names: dict[str, str], rel: str) -> str | None:
+    for now, before in names.items():
+        if rel == now or (now.endswith("/") and rel.startswith(now)):
+            return before + rel[len(now):]
+    return None
 
 
 def page_image(path: Path, number: int, page, dpi: int) -> dict:
