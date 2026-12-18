@@ -132,6 +132,10 @@ def write_upload(out: Path, day: str, upload_id: str, rec: dict, request: str, f
 
 WEB_TRIES = 6
 FILE_LIKE = re.compile(r"\.pdf($|\?)|/pdf\b|viewcontent|download", re.I)
+# Supplement stores: a supplementary PDF names the paper's DOI too, but it is not the article.
+SUPPLEMENT_URL = re.compile(r"/esm/|MOESM|_ESM\.|mmc\d|/suppl|supplement|media-\d", re.I)
+SUPPLEMENT_PAGE = re.compile(r"^\W*supplementa|supplementary (?:information|materials?|data|text|figures|methods)"
+                             r"|supporting information|in the format provided by the authors", re.I)
 
 
 def web_copies(rec: dict, llm: LLM, log: list[dict], get=net.get) -> list[dict]:
@@ -145,7 +149,7 @@ def web_copies(rec: dict, llm: LLM, log: list[dict], get=net.get) -> list[dict]:
     except (SpendCapReached, ModelUnavailable) as exc:
         log.append({"tier": "web", "error": str(exc)[:200]})
         return []
-    for u in [u for u in urls if FILE_LIKE.search(u)][:WEB_TRIES]:
+    for u in [u for u in urls if FILE_LIKE.search(u) and not SUPPLEMENT_URL.search(u)][:WEB_TRIES]:
         status, _, raw, final = get(u)
         ok, role, why = verdict(raw, "article-pdf")
         if ok:
@@ -174,6 +178,8 @@ def names_paper(raw: bytes, rec: dict, share: float = 0.8) -> tuple[bool, str | 
             pages = [(p.extract_text() or "") for p in pdf.pages[:2]]
     except Exception:
         return False, None, "unreadable PDF"
+    if SUPPLEMENT_PAGE.search((pages[0] if pages else "")[:300]):
+        return False, None, "a supplement, not the article"
     ids = {(rec.get("doi") or "").lower()} | {a.removeprefix("doi:").lower() for a in rec.get("aliases") or [] if a.startswith("doi:")}
     ids.discard("")
     found = {d.lower().rstrip(".,;)]") for d in DOI_IN_TEXT.findall(pages[0] if pages else "")}
