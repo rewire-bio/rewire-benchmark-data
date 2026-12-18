@@ -1,0 +1,191 @@
+"""Builds the linking benchmark from the record store.
+
+One item is one distinct mention in one paper: the words that locate a result (its source locator
+and the quoted row and column labels in it), with the canonical system, benchmark and dataset the
+store gives that result. For each slot the item also says whether the entity is known without this
+paper ("existing": another paper's results belong to it, or it has a source outside this paper) or
+only through it ("new"). A matcher is always asked with this paper's own records hidden, so
+"existing" means it should find the record and "new" means it should say there is none.
+
+A second set, the gold set, takes the same truth for the dev gold papers but uses as input what
+the extractor sees: the row labels, column headers and caption of the gold cell.
+
+    python3 kb/linking/link_benchmark.py            # rewrite kb/linking/benchmark/*.jsonl.gz and manifest.json
+    python3 kb/linking/link_benchmark.py --check    # fail if the committed files differ from a rebuild
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import re
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from link_store import SLOTS, Store  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "benchmark"
+GOLD = HERE.parent / "gold/dev"
+QUOTED = re.compile(r"""'([^']{2,80})'|"([^"]{2,80})"|“([^”]{2,80})”""")
+TEST_SHARE = 0.3
+
+
+def labels(locator: str) -> list[str]:
+    return [next(g for g in m.groups() if g) for m in QUOTED.finditer(locator)]
+
+
+def split_of(paper: str, dev_papers: set[str]) -> str:
+    """Fixed by the paper id, so a paper never moves. Dev gold papers are always dev."""
+    if paper in dev_papers:
+        return "dev"
+    return "test" if hashlib.sha256(paper.encode()).digest()[0] < 256 * TEST_SHARE else "dev"
+
+
+def known_elsewhere(store: Store, reach: dict[str, set[str]]) -> dict[str, set[str]]:
+    """For each canonical entity, every paper (or source outside any paper) that supports it."""
+    out: dict[str, set[str]] = {entity: set(papers) for entity, papers in reach.items()}
+    for rec in store.records.values():
+        entity = store.same.get(rec["id"])
+        if entity in out:
+            out[entity] |= {store.paper_of.get(s, s) for s in rec.get("source_ids") or []}
+    return out
+
+
+def status(entity: str | None, paper: str, support: dict[str, set[str]]) -> str:
+    if entity is None:
+        return "unknown"
+    return "existing" if support[entity] - {paper} else "new"
+
+
+def title(store: Store, paper: str) -> str:
+    rec = store.records.get(paper) or {}
+    return rec.get("name") or ""
+
+
+def store_items(store: Store, support: dict[str, set[str]], dev_papers: set[str]) -> list[dict]:
+    seen: set[tuple] = set()
+    items = []
+    for result in sorted(store.results, key=lambda r: r["id"]):
+        paper = store.paper(result)
+        locator = (result.get("attributes") or {}).get("source_locator") or ""
+        if not paper or not locator:
+            continue
+        truth = store.truth(result)
+        if not any(truth.values()):
+            continue
+        found = labels(locator)
+        key = (paper, tuple(found) if found else re.sub(r"\d+", "0", locator), tuple(truth[s] for s in SLOTS))
+        if key in seen:
+            continue
+        seen.add(key)
+        items.append({
+            "id": "L" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:12], "paper": paper,
+            "split": split_of(paper, dev_papers), "paper_title": title(store, paper), "locator": locator,
+            "labels": found, "truth": truth, "status": {s: status(truth[s], paper, support) for s in SLOTS},
+        })
+    return items
+
+
+def gold_items(store: Store, support: dict[str, set[str]], gold_dir: Path = GOLD) -> list[dict]:
+    """Dev gold cells joined to store results of the same paper by printed value. A value printed
+    more than once is joined to the cell whose labels appear most in the locator, and dropped on a tie."""
+    by_paper: dict[str, list[dict]] = defaultdict(list)
+    for result in store.results:
+        by_paper[store.paper(result)].append(result)
+    items, seen = [], set()
+    for folder in sorted(p for p in gold_dir.iterdir() if p.is_dir()):
+        source = json.loads((folder / "metadata.json").read_text())["source_id"]
+        paper = store.paper_of.get(source)
+        cells: dict[str, list[dict]] = defaultdict(list)
+        for line in (folder / "gold.jsonl").read_text().splitlines():
+            cell = json.loads(line)
+            if (cell.get("semantic") or {}).get("is_result"):
+                cells[cell["printed_value"].strip()].append(cell)
+        for result in sorted(by_paper.get(paper, []), key=lambda r: r["id"]):
+            a = result["attributes"]
+            options = cells.get((a.get("printed_value") or "").strip(), [])
+            locator = (a.get("source_locator") or "").lower()
+            ranked = sorted(((sum(l.lower() in locator for l in cell_labels(c)), i) for i, c in enumerate(options)), reverse=True)
+            if not ranked or ranked[0][0] == 0 or (len(ranked) > 1 and ranked[0][0] == ranked[1][0]):
+                continue
+            cell = options[ranked[0][1]]
+            truth = store.truth(result)
+            found = cell_labels(cell)
+            key = (paper, tuple(found), cell.get("caption"), tuple(truth[s] for s in SLOTS))
+            if key in seen or not any(truth.values()):
+                continue
+            seen.add(key)
+            items.append({
+                "id": "G" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:12], "paper": paper, "split": "dev",
+                "paper_title": title(store, paper), "locator": cell.get("caption") or "", "labels": found,
+                "truth": truth, "status": {s: status(truth[s], paper, support) for s in SLOTS},
+            })
+    return items
+
+
+def cell_labels(cell: dict) -> list[str]:
+    return [l for l in (cell.get("row_labels") or []) + (cell.get("column_headers") or []) if l and len(l) > 1]
+
+
+def build(store: Store, gold_dir: Path = GOLD) -> dict[str, list[dict]]:
+    support = known_elsewhere(store, store.reach())
+    dev_papers = set()
+    if gold_dir.is_dir():
+        for folder in gold_dir.iterdir():
+            if folder.is_dir():
+                dev_papers.add(store.paper_of.get(json.loads((folder / "metadata.json").read_text())["source_id"]))
+    items = store_items(store, support, dev_papers)
+    return {
+        "dev": [i for i in items if i["split"] == "dev"],
+        "test": [i for i in items if i["split"] == "test"],
+        "gold": gold_items(store, support, gold_dir) if gold_dir.is_dir() else [],
+    }
+
+
+def dump(items: list[dict]) -> bytes:
+    text = "".join(json.dumps(i, sort_keys=True, ensure_ascii=False) + "\n" for i in items)
+    return gzip.compress(text.encode(), mtime=0)
+
+
+def load(name: str, folder: Path = OUT) -> list[dict]:
+    return [json.loads(l) for l in gzip.decompress((folder / f"{name}.jsonl.gz").read_bytes()).decode().splitlines()]
+
+
+def manifest(sets: dict[str, list[dict]], blobs: dict[str, bytes]) -> dict:
+    out = {}
+    for name, items in sets.items():
+        counts = Counter((slot, i["status"][slot]) for i in items for slot in SLOTS)
+        out[name] = {
+            "items": len(items), "papers": len({i["paper"] for i in items}),
+            "sha256": hashlib.sha256(blobs[name]).hexdigest(),
+            "slots": {slot: {st: counts[(slot, st)] for st in ("existing", "new", "unknown")} for slot in SLOTS},
+        }
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args(argv)
+    sets = build(Store())
+    blobs = {name: dump(items) for name, items in sets.items()}
+    text = json.dumps(manifest(sets, blobs), indent=1, sort_keys=True) + "\n"
+    if args.check:
+        same = (OUT / "manifest.json").is_file() and (OUT / "manifest.json").read_text() == text
+        print("benchmark matches the store" if same else "benchmark differs from a rebuild")
+        return 0 if same else 1
+    OUT.mkdir(exist_ok=True)
+    for name, blob in blobs.items():
+        (OUT / f"{name}.jsonl.gz").write_bytes(blob)
+    (OUT / "manifest.json").write_text(text)
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,127 @@
+import json
+import random
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+import link_benchmark as benchmark  # noqa: E402
+import link_match as match  # noqa: E402
+import link_score as score  # noqa: E402
+from link_catalogue import Catalogue  # noqa: E402
+from link_store import Store, norm  # noqa: E402
+
+
+def rec(id, kind, name, sources=(), links=(), **attributes):
+    return {"id": id, "kind": kind, "name": name, "source_ids": list(sources), "attributes": attributes,
+            "links": [{"relation": r, "target_id": t} for r, t in links]}
+
+
+def write(path: Path, records):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+def make_store(tmp_path) -> Store:
+    """Two papers. Both evaluate DNABERT-2 (held under two ids); paper A alone evaluates NewNet."""
+    data = tmp_path / "data"
+    write(data / "entities/sources.jsonl", [rec("src-a", "source", "Paper A on GUE"), rec("src-b", "source", "Paper B"),
+                                            rec("src-a-supp", "source", "A supplement", links=[("companion_of", "src-a")])])
+    write(data / "entities/models.jsonl", [
+        rec("m-dnabert2", "model", "DNABERT-2", ["src-b"]), rec("m-dnabert2-dup", "model", "DNABERT-2 [4]", ["src-a"]),
+        rec("m-newnet", "model", "NewNet", ["src-a"])])
+    write(data / "entities/benchmarks.jsonl", [rec("b-gue", "benchmark", "GUE", ["src-page"])])
+    write(data / "entities/datasets.jsonl", [rec("d-a", "dataset", "Promoters (Paper A)", ["src-a"])])
+    write(data / "entities/protocols.jsonl", [rec("p-a", "protocol", "GUE promoters", ["src-a"], [("part_of", "b-gue")])])
+    write(data / "entities/configurations.jsonl", [
+        rec("c-a1", "configuration", "DNABERT-2 fine-tuned (Smith et al. 2025)", ["src-a"], [("configuration_of", "m-dnabert2-dup")]),
+        rec("c-a2", "configuration", "NewNet", ["src-a"], [("configuration_of", "m-newnet")]),
+        rec("c-b1", "configuration", "K562", ["src-b"], [("configuration_of", "m-dnabert2")]),
+        rec("c-b2", "configuration", "DNABERT2 117M", ["src-b"], [("configuration_of", "m-dnabert2")])])
+    evals = [rec("e-a1", "evaluation", "", ["src-a"], [("system", "c-a1"), ("assessment", "p-a"), ("data", "d-a")]),
+             rec("e-a2", "evaluation", "", ["src-a"], [("system", "c-a2"), ("assessment", "p-a"), ("data", "d-a")]),
+             rec("e-b1", "evaluation", "", ["src-b"], [("system", "c-b1")])]
+    write(data / "evidence/evaluations/x.jsonl", evals)
+    write(data / "evidence/results/x.jsonl", [
+        rec("r-a1", "result", "", ["src-a", "src-a-supp"], [("evaluation", "e-a1")], source_locator="Table 1, row 'DNABERT-2', column 'MCC'"),
+        rec("r-a1b", "result", "", ["src-a"], [("evaluation", "e-a1")], source_locator="Table 2, row 'DNABERT-2', column 'MCC'"),
+        rec("r-a2", "result", "", ["src-a"], [("evaluation", "e-a2")], source_locator="Table 1, row 'NewNet', column 'MCC'"),
+        rec("r-b1", "result", "", ["src-b"], [("evaluation", "e-b1")], source_locator="Table 3 row DNABERT2 117M")])
+    return Store(tmp_path)
+
+
+def test_norm_drops_citations():
+    assert norm("Gena LM-base (Manzo et al. 2025) [19]") == "gena lm base"
+
+
+def test_store_follows_links_and_merges_same_names(tmp_path):
+    store = make_store(tmp_path)
+    assert store.paper_of["src-a-supp"] == "src-a"
+    truth = store.truth(store.results[0])
+    assert truth == {"system": "m-dnabert2", "benchmark": "b-gue", "dataset": "d-a"}
+    assert store.reach()["m-dnabert2"] == {"src-a", "src-b"}
+
+
+def test_related_records(tmp_path):
+    store = make_store(tmp_path)
+    store.records["m-big"] = rec("m-big", "model", "NewNet-large 300M")
+    store.records["m-fam"] = rec("m-fam", "model", "Other", links=[("family", "m-newnet")])
+    assert store.related("m-newnet", "m-big") and store.related("m-fam", "m-newnet")
+    assert not store.related("m-newnet", "m-dnabert2") and not store.related("m-newnet", "m-newnet")
+
+
+def test_benchmark_items_status_and_dedup(tmp_path):
+    store = make_store(tmp_path)
+    sets = benchmark.build(store, tmp_path / "no-gold")
+    items = {i["labels"][0]: i for s in ("dev", "test") for i in sets[s] if i["labels"]}
+    assert len(sets["dev"]) + len(sets["test"]) == 3  # the two DNABERT-2 rows of paper A are one mention
+    assert items["DNABERT-2"]["status"] == {"system": "existing", "benchmark": "existing", "dataset": "new"}
+    assert items["NewNet"]["status"]["system"] == "new"
+    assert benchmark.dump(sets["dev"]) == benchmark.dump(sets["dev"])
+
+
+def test_catalogue_hides_the_papers_own_names(tmp_path):
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    assert cat.lookup("system", "newnet", "src-a") == {}
+    assert cat.lookup("system", "newnet", "src-b") == {"m-newnet": 1}
+    assert cat.lookup("system", "dnabert 2", "src-a") == {"m-dnabert2": 1}
+    assert cat.lookup("system", "k562", "src-a") == {}  # a configuration named after its data
+    assert cat.lookup_squashed("system", "dnabert2 117m", "src-a") == {"m-dnabert2": 1}
+
+
+def test_matchers_and_score(tmp_path):
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    sets = benchmark.build(store, tmp_path / "no-gold")
+    items = [i for s in ("dev", "test") for i in sets[s]]
+    for name in ("exact-label", "phrase", "ranked", "whole-label"):
+        got = {i["labels"][0] if i["labels"] else "b": match.MATCHERS[name](i, cat) for i in items}
+        assert got["DNABERT-2"]["system"] == "m-dnabert2", name
+        assert got["NewNet"]["system"] is None, name
+    assert match.ranked(next(i for i in items if i["labels"] == ["DNABERT-2", "MCC"]), cat)["benchmark"] == "b-gue"  # from the title
+    assert match.always_new(items[0], cat) == {"system": None, "benchmark": None, "dataset": None}
+    predictions = {i["id"]: match.ranked(i, cat) for i in items}
+    papers = score.per_paper(items, predictions)
+    assert papers["system"]["src-a"] == {"found": 1.0, "wrong": 0.0, "related": 0.0, "duplicate": 0.0, "merged": 0.0}
+    swapped = {i["id"]: {"system": "m-newnet"} for i in items}
+    assert score.per_paper(items, swapped, lambda a, b: True)["system"]["src-b"]["related"] == 1.0
+    summary = score.summarise(papers)
+    assert summary["system"]["found"]["mean"] == 1.0 and summary["system"]["found"]["papers"] == 2
+
+
+def test_outcome_and_interval():
+    assert score.outcome("existing", "a", "a") == "found"
+    assert score.outcome("existing", "a", "b") == "wrong"
+    assert score.outcome("existing", "a", None) == "duplicate"
+    assert score.outcome("new", "a", "b") == "merged"
+    assert score.outcome("new", "a", None) == "kept_new"
+    assert score.outcome("unknown", None, "b") is None
+    mean, low, high = score.interval([0.0, 1.0, 1.0, 1.0], random.Random(0))
+    assert mean == 0.75 and low <= mean <= high
+
+
+def test_committed_benchmark_is_readable():
+    manifest = json.loads((benchmark.OUT / "manifest.json").read_text())
+    for name, entry in manifest.items():
+        assert len(benchmark.load(name)) == entry["items"]
