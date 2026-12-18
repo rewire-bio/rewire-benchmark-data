@@ -107,6 +107,30 @@ that sit to the right of a number. This truth is somewhat stricter than the gold
 counts every label column of a row; that does not explain a gap this size. Five papers is still a
 small set: 363 papers have XML only and would join this test once their PDF is fetched.
 
+## Tuning from stored answers, 18 December 2026
+
+Page images are cached by file hash, page and dpi (`llm.IMAGE_IDS`), not by PNG bytes, which differ
+between machines. `rekey.py` moved the paid answers to those keys once; `extraction-experiment.yml`
+runs it after restoring the cache. With the answers in a local cache, the pipeline arm replays on
+any machine at no cost and gives the CI scores exactly (`pipeline-4392834d1c` equals
+`pipeline-5e81d873e0`).
+
+Two changes made from stored answers alone, on dev:
+
+| Entry | Change | F1 | Recall | Precision | Paired difference in F1 |
+|---|---|---:|---:|---:|---|
+| `pipeline-4392834d1c` | baseline, replayed locally | 0.806 | 0.844 | 0.805 | |
+| `pipeline-f8d00dd0bd` | PDF rules only on pages whose model call failed (`other_pages: failed`) | 0.867 | 0.843 | 0.906 | +0.061 [+0.014, +0.134] |
+| `pipeline-d77b7bd21c` | running-text sentences matched by word pairs (`min_pairs: 0.8`) | 0.870 | 0.849 | 0.905 | +0.003, not separated |
+
+- Pages without a table caption or three numeric rows hold no gold PDF table cell, so the rules
+  read only prose, page numbers and citations there. On the 25 bucket papers about one PDF table
+  value in four was of that kind.
+- A two-column PDF's text layer interleaves the columns line by line, so a sentence the model
+  rebuilt is seldom found whole: `p5ef174d25561` kept 0 of 52 text results, `p3ce36904e8e6` 2 of 39.
+  A sentence now also counts when its value is in the article and 80% of its consecutive word pairs
+  are. Text recall 556 to 593 of 1,004 cells.
+
 ## Running
 
     python kb/experiments/sources.py --out <dir>      # <dir>/folders and <dir>/prepass
