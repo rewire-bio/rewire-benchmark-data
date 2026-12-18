@@ -590,6 +590,7 @@ rbs:ResultAttributes a sh:NodeShape ;
         [ sh:path rb:labelScope ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:legacyId ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:limitations ; sh:datatype xsd:string ] ,
+        [ sh:path rb:locator ; sh:maxCount 1 ; sh:datatype rdf:JSON ] ,
         [ sh:path rb:metric ; sh:maxCount 1 ; sh:node [ sh:class skos:Concept ; sh:property [ sh:path skos:inScheme ; sh:hasValue <https://benchmarks.rewire.it/vocab/metric/> ; sh:minCount 1 ] ] ] ,
         [ sh:path rb:metricDirection ; sh:maxCount 1 ; sh:node [ sh:class skos:Concept ; sh:property [ sh:path skos:inScheme ; sh:hasValue <https://benchmarks.rewire.it/vocab/direction/> ; sh:minCount 1 ] ] ] ,
         [ sh:path rb:metricImplementation ; sh:maxCount 1 ; sh:datatype xsd:string ] ,

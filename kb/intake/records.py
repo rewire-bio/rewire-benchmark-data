@@ -99,30 +99,67 @@ class Vocab:
         found &= self.valid
         return found.pop() if len(found) == 1 else None
 
-    def metric(self, pred: dict, caption: str = "") -> tuple[str | None, str]:
-        """The metric concept of a value and where it was read: its own labels, nearest first, then
-        the caption of its table or figure."""
+    def metric(self, pred: dict, caption: str = "") -> tuple[str | None, str, str]:
+        """The metric concept of a value, where it was read (its own labels, nearest first, then the
+        caption of its table) and the label that named it."""
         for text in [pred.get("metric") or ""] + list(reversed(pred.get("labels") or [])):
             if text.strip():
                 key, count, _ = self.kb_extract.resolve_metric_heading(self.metrics, text)
                 if key and count <= 1:
-                    return (key, "label") if key in self.valid else (None, "")
+                    return (key, "label", text) if key in self.valid else (None, "", "")
         key = self.in_caption(caption) if caption else None
-        return (key, "caption") if key else (None, "")
+        return (key, "caption", "") if key else (None, "", "")
+
+
+def locate(pred: dict) -> dict:
+    """Where a value is, as fields: file, then table, figure or passage, with the row and column
+    labels that select the cell. Empty fields are left out."""
+    table = pred.get("table_ref") or (pred.get("context") if pred["kind"] == "table" else None)
+    fields = {
+        "file": pred["file"], "table": table, "figure": pred.get("figure_id"), "panel": pred.get("panel"),
+        "cell": pred.get("address"),
+        "row_labels": [x for x in pred.get("row_labels") or [] if x],
+        "column_labels": [x for x in pred.get("column_labels") or [] if x],
+        "sentence": pred.get("context") if pred["kind"] == "text" else None,
+    }
+    if not fields["row_labels"] and not fields["column_labels"]:
+        fields["labels"] = [x for x in pred.get("labels") or [] if x]  # extractions before the labels were split
+    return {k: v for k, v in fields.items() if v}
 
 
 def where(pred: dict) -> str:
-    """A locator for the value: file, then table, figure or passage."""
-    parts = [f"file {pred['file']}"]
-    if pred.get("table_ref"):
-        parts.append(f"table {pred['table_ref']}")
-    if pred.get("figure_id"):
-        parts.append(f"figure {pred['figure_id']}" + (f" panel {pred['panel']}" if pred.get("panel") else ""))
-    if pred.get("address"):
-        parts.append(f"cell {pred['address']}")
-    if pred.get("context") and pred["kind"] == "text":
-        parts.append(f'sentence "{pred["context"][:200]}"')
+    """The locator as one line, rendered from `locate`."""
+    loc = locate(pred)
+    parts = [f"file {loc['file']}"]
+    if "table" in loc:
+        parts.append(f"table {loc['table']}")
+    if "figure" in loc:
+        parts.append(f"figure {loc['figure']}" + (f" panel {loc['panel']}" if "panel" in loc else ""))
+    if "cell" in loc:
+        parts.append(f"cell {loc['cell']}")
+    if "row_labels" in loc:
+        parts.append("row " + " / ".join(loc["row_labels"])[:200])
+    if "column_labels" in loc:
+        parts.append("column " + " / ".join(loc["column_labels"])[:200])
+    if "labels" in loc:
+        parts.append("labels " + " / ".join(loc["labels"])[:200])
+    if "sentence" in loc:
+        parts.append(f'sentence "{loc["sentence"][:200]}"')
     return "; ".join(parts)
+
+
+COPIED = re.compile(r"\b(taken|copied|adopted|cited|quoted|reproduced|borrowed) from\b|\bas reported (in|by)\b"
+                    r"|\breported (in|by) (the )?(original|respective|their|prior|previous)\b"
+                    r"|\bfrom the (original|respective) (paper|papers|publication|publications|work|works)\b", re.I)
+
+
+def origin_of(pred: dict, caption: str) -> str:
+    """Who produced a number. A caption or label that says values come from other work makes it a
+    compilation; a caption without that makes it the authors' own; with no caption it is unreported."""
+    text = " ".join([caption, *(pred.get("labels") or []), pred.get("context") or ""])
+    if COPIED.search(text):
+        return "paper_compilation"
+    return "author_reported" if caption or pred["kind"] == "text" else "unreported"
 
 
 def group_of(pred: dict) -> str:
@@ -144,7 +181,7 @@ def system_label(pred: dict, vocab: "Vocab | None" = None) -> str:
 
 def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None) -> dict:
     """`captions(pred)` gives the caption of a value's table for extractions that do not carry one."""
-    work = re.sub(r"[^a-z0-9]+", "-", doc["work_id"].lower()).strip("-")[:40]
+    work = short(source_id)
     version = doc["extractor_version"]
     stamp = {"promoted_by": f"{WRITER} from kb/extractor/run.py {version}"}
     out: dict[str, dict] = {}
@@ -165,7 +202,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if number is None:
             counts["not_numeric"] += 1
             continue
-        metric, read_from = vocab.metric(pred, pred.get("caption") or (captions(pred) if captions else ""))
+        caption = pred.get("caption") or (captions(pred) if captions else "")
+        metric, read_from, metric_label = vocab.metric(pred, caption)
         if not metric:
             counts["no_metric"] += 1
             printed_metric = (pred.get("metric") or "").strip()
@@ -227,20 +265,27 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
              "links": [{"relation": "assessment", "target_id": proto_id},
                        {"relation": "data", "target_id": dataset},
                        {"relation": "system", "target_id": config_id}],
-             "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)}, "origin": "unreported",
+             "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)},
+                            "origin": origin_of(pred, caption),
                             "protocol": name[:500], "source_locator": loc, **stamp,
                             "missing_metadata": {"budget": {"reason": "unreported"},
                                                  "checkpoint_revision": {"reason": "unextracted"},
                                                  "split_manifest": {"reason": "unextracted"}}}})
 
-        qualifier = [x for x in pred.get("labels") or [] if x and x != label]
+        # A label that is only the metric's name adds nothing; "AUROC (test)" stays, as it tells two results apart.
+        bare = metric_label if metric_label.strip().casefold() in vocab.metrics else None
+        qualifier = [x for x in pred.get("labels") or [] if x and x not in (label, bare)]
         key = (eval_id, metric, "; ".join(qualifier)[:300])
         if key in seen:
             # Two values the store could not tell apart: same evaluation, metric and qualifier.
             counts["duplicate"] += 1
             continue
         seen.add(key)
-        res_id = f"intake-{work}-result-{short(pred['pred_id'], printed)}"
+        place = locate(pred)
+        res_id = f"intake-{work}-result-{short(json.dumps(place, sort_keys=True, ensure_ascii=False), label.casefold(), metric)}"
+        if res_id in out:
+            counts["duplicate"] += 1
+            continue
         put({"id": res_id, "kind": "result", "name": f"{label}: {metric} on {name}"[:500],
              "description": f"Extracted value {printed} for {metric}.",
              "status": "needs_review", "facets": {}, "source_ids": [source_id],
@@ -249,7 +294,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                             **({"metric_qualifier": "; ".join(qualifier)[:300]} if qualifier else {}),
                             "metric_direction": vocab.directions.get(metric, "unknown"),
                             "unit": "percent" if percent else "unit-unreported",
-                            "source_locator": loc, "extraction_id": pred["pred_id"], **stamp,
+                            "source_locator": loc, "locator": place, "extraction_id": pred["pred_id"], **stamp,
                             "missing_metadata": {"uncertainty": {"reason": "unextracted"},
                                                  "eligible_count": {"reason": "unextracted"},
                                                  "scored_count": {"reason": "unextracted"}}}})
