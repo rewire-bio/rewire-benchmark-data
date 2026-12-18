@@ -605,3 +605,14 @@ class TestEval(unittest.TestCase):
             better = [dict(r, full_text=True, roles_matched=["article-xml"]) for r in rows]
             self.assertIn("2 papers changed", agent_eval.compare(better, rows))
             self.assertIn("No papers in common", agent_eval.compare(rows, []))
+
+
+class TestZenodo(unittest.TestCase):
+    def test_only_paper_sized_pdfs(self):
+        record = {"metadata": {"license": {"id": "cc-by-4.0"}}, "files": [
+            {"key": "paper.pdf", "size": 2_000_000, "links": {"self": "https://zenodo.org/f/paper.pdf"}},
+            {"key": "weights.tar.gz", "size": 40_000_000_000, "links": {"self": "https://zenodo.org/f/w.tar.gz"}},
+            {"key": "atlas.pdf", "size": 500_000_000, "links": {"self": "https://zenodo.org/f/atlas.pdf"}},
+        ]}
+        got = sources.zenodo({"doi": "10.5281/zenodo.123"}, get_json=lambda url: record)
+        self.assertEqual([c["url"] for c in got], ["https://zenodo.org/f/paper.pdf"])
