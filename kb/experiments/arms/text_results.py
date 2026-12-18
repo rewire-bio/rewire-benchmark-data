@@ -63,11 +63,29 @@ def article_text(path: Path) -> str:
     return "\n\n".join(blocks)
 
 
-def grounded(results: list[dict], text: str) -> tuple[list[dict], int]:
+def words(text: str) -> list[str]:
+    s = unicodedata.normalize("NFKC", text or "").replace("−", "-").replace("­", "").lower()
+    return re.findall(r"[a-z0-9]+", s)
+
+
+def pairs(tokens: list[str]) -> set[tuple[str, str]]:
+    return set(zip(tokens, tokens[1:]))
+
+
+def grounded(results: list[dict], text: str, min_pairs: float | None = None) -> tuple[list[dict], int]:
+    """Kept: the value is in the sentence and the sentence is in the article. With `min_pairs`, a
+    sentence not found whole still counts when that share of its consecutive word pairs is in the
+    article and the value is too: a two-column PDF's text layer interleaves the columns line by
+    line, so a sentence the model rebuilt across a line break is never found whole."""
     doc, kept, dropped = squash(text), [], 0
+    doc_pairs = pairs(words(text)) if min_pairs is not None else set()
     for r in results:
         sentence, value = squash(r["sentence"]), squash(r["value"])
-        if value and value in sentence and sentence in doc:
+        ok = bool(value) and value in sentence and sentence in doc
+        if not ok and min_pairs is not None and value and value in sentence and value in doc:
+            sp = pairs(words(r["sentence"]))
+            ok = bool(sp) and len(sp & doc_pairs) / len(sp) >= min_pairs
+        if ok:
             kept.append(r)
         else:
             dropped += 1
@@ -85,7 +103,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
         answer = session.ask(model, system, [{"type": "text", "text": text}], SCHEMA, repeat,
                              effort=config.get("effort", "high"))
         results = (answer["data"] or {}).get("results", [])
-        kept, _ = grounded(results, text)
+        kept, _ = grounded(results, text, config.get("min_pairs", 0.8))
         rel = path.relative_to(folder).as_posix()
         for r in kept:
             preds.append({
