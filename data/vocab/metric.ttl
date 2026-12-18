@@ -760,6 +760,23 @@
     skos:exactMatch <http://purl.obolibrary.org/obo/STATO_0000596> ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
 
+:false-discovery-rate a skos:Concept, mls:EvaluationMeasure ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
+    skos:prefLabel "False discovery rate"@en ;
+    skos:altLabel "FDR"@en ;
+    skos:altLabel "FDR (%)"@en ;
+    skos:definition "False positives divided by all predicted positives (1 - precision). As an evaluation measure of a set of calls or predictions, not the multiple-testing threshold of the same name."@en ;
+    rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
+
+:false-negative-rate a skos:Concept, mls:EvaluationMeasure ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
+    skos:prefLabel "False negative rate"@en ;
+    skos:altLabel "FNR"@en ;
+    skos:altLabel "FNR (%)"@en ;
+    skos:altLabel "miss rate"@en ;
+    skos:definition "False negatives divided by all actual positives (1 - recall)."@en ;
+    rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/lower> .
+
 :false-positive-rate a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "False positive rate"@en ;

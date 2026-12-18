@@ -58,8 +58,8 @@ def test_build_writes_linked_records_and_requests():
          "labels": ["NewNet", "AUROC"], "context": "Table 1", "figure_id": None, "panel": None,
          "metric": None, "system": "NewNet"},
         {"pred_id": "p3", "kind": "table", "file": "a.pdf", "table_ref": None, "address": None, "value": "12",
-         "labels": ["NewNet", "Extra Count"], "context": "Table 1", "figure_id": None, "panel": None,
-         "metric": "Extra Count", "system": "NewNet"},
+         "labels": ["NewNet", "Vendi score"], "context": "Table 1", "figure_id": None, "panel": None,
+         "metric": "Vendi score", "system": "NewNet"},
     ]}
     out = records.build(doc, "src-x", "", Catalogue(), matcher, records.Vocab())
     by_kind = {}
@@ -78,7 +78,7 @@ def test_build_writes_linked_records_and_requests():
     known = [c for c in by_kind["configuration"] if c["name"] == "Known"][0]
     assert known["links"] == [{"relation": "configuration_of", "target_id": "model-known"}]
     assert [r["name"] for r in out["entity_requests"]] == ["NewNet"]
-    assert out["metric_requests"] == [{"printed": "Extra Count", "values": 1}]
+    assert out["metric_requests"] == [{"printed": "Vendi score", "values": 1}]
     assert out["counts"]["written"] == 2 and out["counts"]["no_metric"] == 1
     assert all(r["status"] == "needs_review" and r["source_ids"] == ["src-x"] for r in out["records"])
     json.dumps(out)
@@ -175,3 +175,52 @@ def test_command_line(tmp_path, monkeypatch, capsys):
 def test_catalogue_and_matcher_reads_the_store():
     catalogue, matcher = records.catalogue_and_matcher()
     assert catalogue.store.records and callable(matcher)
+
+
+def test_metric_lookup_reads_bracketed_names_counts_and_the_longest_caption_label():
+    vocab = records.Vocab()
+    assert vocab.named("Matthews correlation coefficient (MCC)")[0] == "matthews-correlation-coefficient"
+    assert vocab.named("Missing Count") == ("count", True) and vocab.named("n called") == ("count", True)
+    assert vocab.named("K562 (19,321 SNPs)") == (None, False)
+    assert vocab.in_caption("Pearson correlation coefficient for deep learning models across four cell lines") == "pearson-correlation"
+    assert vocab.in_caption("Recall for viral taxonomy and host classification.") == "recall"
+    assert vocab.in_caption("Precision and recall for each model.") is None
+
+
+def test_table_cells_with_the_same_labels_are_kept_and_told_apart_by_cell():
+    rows = [pred("p1", "0.93", ["Net", "AUROC"], address="r1c2"), pred("p2", "0.84", ["Net", "AUROC"], address="r4c2"),
+            {**pred("p3", "0.84", ["Net", "AUROC"]), "address": None}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    results = [r for r in out["records"] if r["kind"] == "result"]
+    assert out["counts"]["written"] == 2 and out["counts"]["same_labels"] == 1 and out["counts"]["duplicate"] == 1
+    assert [r["attributes"].get("metric_qualifier") for r in results] == [None, "cell r4c2"]
+
+
+def test_spread_columns_become_the_uncertainty_of_the_value_to_their_left():
+    def at(pid, address, value, col):
+        return {**pred(pid, value, ["Net", col], address=address), "table_ref": "a.xml#t1", "column_labels": [col], "row_labels": ["Net"]}
+    rows = [at("p1", "r1c1", "0.91", "AUROC"), at("p2", "r1c2", "0.02", "SD"), at("p3", "B2", "0.80", "F1"),
+            at("p4", "C2", "0.75", "F1_CI_low"), at("p5", "D2", "0.85", "F1_CI_high"), at("p6", "r3c1", "0.5", "SD"),
+            at("p7", "r4c1", "0.7", "AUROC"), at("p8", "r4c2", "0.6", "ci_95_lower")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
+    assert set(by) == {"p1", "p3", "p7"} and out["counts"]["spread"] == 5 and out["counts"]["with_uncertainty"] == 2
+    assert by["p1"]["uncertainty"] == {"type": "standard_deviation", "value": "0.02", "source_column": "SD"}
+    assert by["p3"]["uncertainty"] == {"type": "confidence_interval", "lower": "0.75", "upper": "0.85",
+                                       "source_column": "F1_CI_low; F1_CI_high"}
+    assert "uncertainty" not in by["p7"] and by["p7"]["missing_metadata"]["uncertainty"] == {"reason": "unextracted"}
+    assert set(out["uncertainty_of"]) == {"p2", "p4", "p5"}
+    assert records.cell_of("AB12") == (12, 28) and records.cell_of("r3c2") == (3, 2) and records.cell_of("p3r1c1") is None
+
+
+def test_heading_that_abbreviates_a_metric_of_the_caption():
+    vocab = records.Vocab()
+    caption = "Results across length buckets. Exact match accuracy, success rate, edit distance and JSD are reported."
+    assert vocab.by_caption("CDS-Short Edit ↓", caption) == "levenshtein-distance"
+    assert vocab.by_caption("Succ. ↑", caption) == vocab.heading("success rate")
+    assert vocab.by_caption("K562", caption) is None
+    p = {**pred("p1", "1.5", ["Net", "CDS-Short Edit ↓"]), "column_labels": ["CDS-Short Edit ↓"]}
+    assert vocab.metric(p, caption) == ("levenshtein-distance", "caption", "CDS-Short Edit ↓")
+    assert vocab.named("AUROC (↑)")[0] == "auroc"
