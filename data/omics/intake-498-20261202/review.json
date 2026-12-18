@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-02T05:40:03Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #498: intake-498-20261202-model-loki2. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "c5f0f60e26df7b426de4055fe960b1c334fa7351391879d5dfae738c1d0e8475",
+    "kg.json": "efb10758691319b1566eb62a9510dd6d447a8ea0779b4def4c4a7e1457c6804b"
+  },
+  "source_artifacts": {
+    "intake-498-20261202-source-github-guangyuwanglab2021-pathweb-github": "5e8fe87bec560d84d248f22ee2c8b3b089510dae1a3f9d759ccedc6348255360",
+    "intake-498-20261202-source-client-challenge": "32ed63159c77e21ee19ca1b9aa3213ccf0218eb59539560b132a8e68ef0e18ea",
+    "intake-498-20261202-source-github-omicsml-awesome-foundation-model-single-cell-papers-g": "f5f06881630292d07da95c19d4cc09cb9da1f34b4f7299327ba5a7b4fd3ccd0c"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/46818154886"
+}
