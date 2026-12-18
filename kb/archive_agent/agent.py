@@ -140,7 +140,11 @@ def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool
         return {"status": "not_found", "reason": how}
     if {rec["work_id"], *(rec.get("aliases") or [])} & archived:
         return {"status": "skipped", "rec": rec, "reason": "already archived with a full text"}
-    files, log = open_sources(rec, get=get, get_json=get_json)
+    # Benchmarks only: leave the open sources out so the browser tier, and so the model, does all the work.
+    if os.environ.get("ARCHIVE_AGENT_BROWSER_ONLY"):
+        files, log = [], []
+    else:
+        files, log = open_sources(rec, get=get, get_json=get_json)
     have = {f["role"] for f in files}
     url = start_url(rec)
     # The browser looks for what the open sources did not give: the article PDF or any supplement. With
