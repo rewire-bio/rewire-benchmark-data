@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -211,6 +212,7 @@ def main(argv=None) -> int:
     r.add_argument("--cap-usd", type=float, default=1.0)
     r.add_argument("--paper-cap-usd", type=float, default=0.10)
     r.add_argument("--no-browser", action="store_true")
+    r.add_argument("--browser-only", action="store_true", help="skip the open sources: scores the browser tier and its model")
     r.add_argument("--workers", type=int, default=1, help="papers fetched side by side, one process each")
     r.add_argument("--shard", help=argparse.SUPPRESS)
     c = sub.add_parser("compare")
@@ -227,6 +229,8 @@ def main(argv=None) -> int:
         Path(a.out).write_text("".join(json.dumps(x) + "\n" for x in rows))
         print(f"{len(rows)} papers: {sum(x['split'] == 'dev' for x in rows)} dev, {sum(x['split'] == 'test' for x in rows)} test")
     elif a.cmd == "run":
+        if a.browser_only:
+            os.environ["ARCHIVE_AGENT_BROWSER_ONLY"] = "1"
         papers = load(Path(a.papers))
         if a.shard:
             i, n = map(int, a.shard.split("/"))

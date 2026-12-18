@@ -49,6 +49,22 @@ otherwise. The model only chooses; the harness fetches every byte, so a model's 
 matter. Spend is capped per run (`cap_usd`, default 1) and per paper; OpenRouter reports each call's
 cost, and a reply without one is priced high so the cap still holds.
 
+Model comparison, 18 Dec 2026, on the 79 dev papers. With the open sources on, all five cheap open
+models tried found every paper, its full text and its verified supplements, for under 7 cents a run.
+`eval.py run --browser-only` leaves the open sources out, so the browser tier and its model do all
+the finding; that is the run that tells models apart. Full text found, browser only:
+
+| Model | Full text | Spend (USD) |
+|---|---|---|
+| z-ai/glm-5.3-flash | 0.582 | 0.51 |
+| deepseek/deepseek-v4.1-flash-1214 | 0.570 | 0.10 |
+| qwen/qwen4-35b-a3b | 0.570 | 0.05 |
+| deepseek/deepseek-chat | 0.557 | 0.09 |
+| minimax/minimax-m3.1-flash | 0.557 | 0.45 |
+
+The spread is 44 to 46 papers of 79, too small to call a winner from one run each. On the
+39 test papers Qwen4 and DeepSeek chat scored the same on every metric. The default stays DeepSeek.
+
 ## The inbox contract
 
 `upload.json`: `work_id` (`doi:`, `arxiv:`, `pmc:` or null), `title`, `requested_by`, `notify_url`, and
