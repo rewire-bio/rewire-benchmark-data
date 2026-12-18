@@ -381,6 +381,13 @@ describe("workflow", () => {
   it("only gets issue write access with the default token", () => {
     expect(workflow).toMatch(/permissions:\n {2}contents: read\n {2}issues: write\n/);
   });
+  it("lets only the archive job dispatch, and only after a live scan", () => {
+    const job = workflow.slice(workflow.indexOf("\n  archive:\n"));
+    expect(job).toMatch(/permissions:\n {6}contents: write/);
+    expect(job).toContain("needs: scan");
+    expect(job).toContain("event_type");
+    expect(workflow.slice(0, workflow.indexOf("\n  archive:\n"))).not.toContain("contents: write");
+  });
 });
 
 describe("live path with stand-in clients", () => {
