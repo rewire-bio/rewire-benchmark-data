@@ -1,0 +1,81 @@
+"""Where the papers come from: the bucket's index, or the works list built in this repository.
+
+The bucket is the one source the database is derived from. Its `index/` (kb/archive/migrate.py)
+lists every archived work (`works.jsonl`) and every file with its place in the archive
+(`files.jsonl`), including papers the archival agent added that this repository has no source record
+for yet. `from_index` turns those two files into the pipeline's `Work` contract.
+
+`data/archive/works.jsonl` (kb/works/build.py) is the older list, built from this repository's
+source records; it carries source record ids, which the record writer cites. A run may use either.
+
+Objects are read by sha256: first from a folder of downloaded archive files (`<dir>/<sha256>`,
+filled by the workflow from the paths in `files.jsonl`), then from the object cache.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+from kb.pipeline import legacy
+from kb.pipeline.contracts import Work
+from kb.pipeline.stage import ROOT, sha256
+
+WORKS = ROOT / "data/archive/works.jsonl"
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
+
+
+def from_index(index: Path, known: list[Work] | None = None) -> list[Work]:
+    """Works from the bucket index: works.jsonl joined with files.jsonl by work id.
+
+    The index does not carry source record ids; a file this repository also lists (`known`, by
+    sha256) takes its source ids from there, so the record writer can cite them.
+    """
+    sources = {f.sha256: f.source_ids for w in known or [] for f in w.files if f.source_ids}
+    files: dict[str, list[dict]] = {}
+    for f in read_jsonl(index / "files.jsonl"):
+        row = {k: v for k, v in f.items() if k != "work_id"}
+        files.setdefault(f["work_id"], []).append({**row, "source_ids": sources.get(f["sha256"], [])})
+    out = []
+    for w in read_jsonl(index / "works.jsonl"):
+        out.append(
+            Work.model_validate(
+                {
+                    **{k: v for k, v in w.items() if k != "files"},
+                    "title": w.get("title") or "",
+                    "files": files.get(w["work_id"], []),
+                }
+            )
+        )
+    return out
+
+
+def from_repository(path: Path = WORKS) -> list[Work]:
+    """Works from data/archive/works.jsonl, built first when it is the default and missing."""
+    if not path.is_file():
+        if path != WORKS:
+            raise SystemExit(f"{path} does not exist")
+        build = legacy.file("works/build.py", "kb_works_build")
+        text, _ = build.render(ROOT)
+        path.write_text(text)
+    return [Work.model_validate(r) for r in read_jsonl(path)]
+
+
+def object_reader(folder: Path | None, fallback: Callable[[str], bytes | None]) -> Callable[[str], bytes | None]:
+    """Read an object by sha256 from `folder/<sha256>` (checked against its hash), else from `fallback`."""
+
+    def read(sha: str) -> bytes | None:
+        if folder is not None:
+            path = folder / sha
+            if path.is_file():
+                data = path.read_bytes()
+                if sha256(data) != sha:
+                    raise ValueError(f"{path} does not match its sha256")
+                return data
+        return fallback(sha)
+
+    return read

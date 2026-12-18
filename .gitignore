@@ -26,3 +26,6 @@ kb/build/
 kb/experiments/.cache/
 data/archive/works.jsonl
 kb/linking/.cache/
+.pipeline/
+.venv/
+.coverage

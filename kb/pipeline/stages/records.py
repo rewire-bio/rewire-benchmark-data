@@ -1,0 +1,101 @@
+"""Stage records: extracted values written as needs_review store records (kb/intake/records.py).
+
+Input: the extraction and the links. Output: the record batch, the systems it could not place
+(entity requests) and the metric names outside the vocabulary. The writer is owned by the intake
+thread; until it is merged this stage runs as a stub.
+
+Today the writer links systems itself with the same `ranked` matcher; when it takes the link
+stage's decisions instead, this stage passes them through unchanged.
+
+Eval, free: every record passes the contract model; every result links to an evaluation in the
+batch or the store; every record is needs_review; and how many extracted values became results.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from kb.pipeline import legacy
+from kb.pipeline.contracts import EvalResult, Extraction, RecordBatch, Work
+from kb.pipeline.stage import Context, Skip, Stage
+from kb.pipeline.stages.link import catalogue
+
+WRITER = "intake/records.py"
+
+
+def writer():
+    return legacy.file(WRITER, "kb_intake_records")
+
+
+def source_of(work: Work) -> str | None:
+    for role in ("article-xml", "article-pdf", "article-html"):
+        for f in work.files:
+            if f.role == role and f.source_ids:
+                return sorted(f.source_ids)[0]
+    return None
+
+
+class RecordsStage(Stage):
+    name = "records"
+    folder = "records"
+    output = RecordBatch
+    needs = ("extract", "link")
+
+    def ready(self) -> str | None:
+        return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
+
+    def code_files(self) -> list[Path]:
+        return [Path(__file__), legacy.KB / WRITER] if legacy.exists(WRITER) else []
+
+    def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
+        extraction = inputs["extract"]
+        assert isinstance(extraction, Extraction)
+        source_id = source_of(work)
+        if not source_id:
+            raise Skip("the main article has no source record to cite")
+        w = ctx.settings.get("writer", writer)()
+        cat = ctx.settings.get("catalogue", catalogue)()
+        matcher = legacy.module("link_match").MATCHERS["ranked"]
+        title = (cat.store.records.get(source_id) or {}).get("name", "")
+        vocab = ctx.settings.get("vocab") or w.Vocab()
+        out: dict[str, Any] = w.build(extraction.model_dump(), source_id, title, cat, matcher, vocab, None)
+        return RecordBatch(
+            work_id=work.work_id,
+            records=out["records"],
+            entity_requests=out["entity_requests"],
+            metric_requests=out["metric_requests"],
+            counts=out["counts"],
+        )
+
+    def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
+        assert isinstance(output, RecordBatch)
+        extraction = inputs["extract"]
+        assert isinstance(extraction, Extraction)
+        ids = {r.id for r in output.records}
+        cat = ctx.settings.get("catalogue", catalogue)()
+        known = cat.store.records
+        results = [r for r in output.records if r.kind == "result"]
+        dangling = sum(
+            1 for r in output.records for link in r.links if link.target_id not in ids and link.target_id not in known
+        )
+        orphan = sum(1 for r in results if not any(link.relation == "evaluation" for link in r.links))
+        not_review = sum(r.status != "needs_review" for r in output.records)
+        n_values = len(extraction.records)
+        metrics: dict[str, float | int | None] = {
+            "records": len(output.records),
+            "results": len(results),
+            "kept_share": round(len(results) / n_values, 4) if n_values else None,
+            "dangling_links": dangling,
+            "results_without_evaluation": orphan,
+            "not_needs_review": not_review,
+            "entity_requests": len(output.entity_requests),
+            "metric_requests": len(output.metric_requests),
+            "system_linked": output.counts.get("system_linked"),
+        }
+        problems = [m for m in ("dangling_links", "results_without_evaluation", "not_needs_review") if metrics[m]]
+        return EvalResult(
+            status="fail" if problems else "pass", metrics=metrics, notes=[f"{m}: {metrics[m]}" for m in problems]
+        )

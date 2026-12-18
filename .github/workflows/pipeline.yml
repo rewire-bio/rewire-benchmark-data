@@ -1,0 +1,180 @@
+name: Pipeline run
+
+# Runs papers through the pipeline (kb/pipeline: archive, extract, link, records, compare) and
+# scores each stage. Outputs live in the bucket beside the papers:
+#
+#   derived/<stage>/<version>/<paper>.json     one envelope per paper and stage version
+#   derived/runs/<run>.json                    the run report, with every stage's eval
+#
+# Earlier outputs are pulled from the bucket first, so a run redoes only what changed, and
+# `from` starts at a later stage from the stored outputs of the earlier ones. The extract stage
+# also adopts what the bucket runner stored under derived/extractions/<version>/.
+# Model calls spend from ANTHROPIC_API_KEY up to cap_usd and no further; cap 0 replays stored
+# answers only. The log and the report hold counts and scores, never paper text.
+
+on:
+  workflow_dispatch:
+    inputs:
+      papers:
+        description: "Work ids, separated by spaces (leave empty to use gold or all)"
+        required: false
+        type: string
+        default: ""
+      set:
+        description: "When no papers are named: the dev gold papers, or every paper with a full text"
+        required: true
+        type: choice
+        options: [gold, all]
+        default: gold
+      limit:
+        description: "Most papers in this run (0 for no limit)"
+        required: true
+        type: string
+        default: "1"
+      from:
+        description: "First stage to run (archive, extract or intake, link, records, compare)"
+        required: true
+        type: string
+        default: "archive"
+      to:
+        description: "Last stage to run"
+        required: true
+        type: string
+        default: "compare"
+      cap_usd:
+        description: "Hard stop for paid model calls in this run, in US dollars"
+        required: true
+        type: string
+        default: "0"
+      force:
+        description: "Rerun stages from 'from' even when their outputs are current"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-run
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  PAPERS: ${{ inputs.papers }}
+  SET: ${{ inputs.set }}
+  LIMIT: ${{ inputs.limit }}
+  FROM: ${{ inputs.from }}
+  TO: ${{ inputs.to }}
+  CAP_USD: ${{ inputs.cap_usd }}
+  FORCE: ${{ inputs.force }}
+  ROOT: ${{ github.workspace }}/.pipeline
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Check the inputs
+        run: |
+          [[ "$LIMIT" =~ ^[0-9]{1,4}$ ]] || { echo "::error::limit must be 0 to 9999"; exit 1; }
+          [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+          for s in "$FROM" "$TO"; do
+            [[ "$s" =~ ^(archive|file|extract|intake|link|records|write|build|compare)$ ]] || { echo "::error::unknown stage $s"; exit 1; }
+          done
+          for p in $PAPERS; do
+            [[ "$p" =~ ^[A-Za-z]+:[A-Za-z0-9._/:-]+$ ]] || { echo "::error::not a work id: $p"; exit 1; }
+          done
+          args=()
+          if [ -n "$PAPERS" ]; then for p in $PAPERS; do args+=(--paper "$p"); done; else args+=("--$SET"); fi
+          [ "$LIMIT" != "0" ] && args+=(--limit "$LIMIT")
+          echo "CHOICE=${args[*]}" >> "$GITHUB_ENV"
+          echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+      - name: Restore stored model answers
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/experiments/.cache
+          key: bucket-answers-${{ github.run_id }}
+          restore-keys: bucket-answers-
+      - name: Add the extraction experiment's stored answers
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/experiments/.cache
+          key: extraction-answers-${{ github.run_id }}
+          restore-keys: extraction-answers-
+      - name: Pull the bucket index, the papers' files and the stored stage outputs
+        run: |
+          # The bucket's index lists every archived work and file, papers from the archival agent included.
+          mkdir -p "$ROOT/index" "$ROOT/objects"
+          for f in works.jsonl files.jsonl; do
+            aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+          echo "CHOICE=$CHOICE --index $ROOT/index" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
+          uv run pipeline sources $CHOICE --index "$ROOT/index" --keys > "$RUNNER_TEMP/keys.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
+          while read -r sha key; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
+          done < "$RUNNER_TEMP/keys.txt"
+          uv run pipeline stages | tee "$RUNNER_TEMP/stages.txt"
+          while read -r stage version _; do
+            [ "$version" = "stub" ] && continue
+            folder=$(uv run python -c "from kb.pipeline.stages import default; print({s.name: s.folder for s in default()}['$stage'])")
+            aws s3 sync "s3://$R2_BUCKET/derived/$folder/$version/" "$ROOT/derived/$folder/$version/" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+            if [ "$stage" = extract ]; then
+              aws s3 sync "s3://$R2_BUCKET/derived/extractions/$version/" "$ROOT/derived/extractions/$version/" \
+                --endpoint-url "$ENDPOINT" --only-show-errors
+            fi
+          done < "$RUNNER_TEMP/stages.txt"
+          find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored outputs pulled:"
+      - name: Run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          extra=()
+          [ "$FORCE" = "true" ] && extra+=(--force)
+          # shellcheck disable=SC2086
+          uv run pipeline run $CHOICE --objects "$ROOT/objects" --from "$FROM" --to "$TO" --cap-usd "$CAP_USD" --root "$ROOT" \
+            --summary "$RUNNER_TEMP/summary.md" "${extra[@]}"
+      - name: Report
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Store the outputs in the bucket
+        if: always()
+        run: |
+          [ -d "$ROOT/derived" ] || exit 0
+          for folder in "$ROOT"/derived/*/; do
+            name=$(basename "$folder")
+            [ "$name" = extractions ] && continue  # the bucket runner's own folder
+            aws s3 sync "$folder" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+          echo "stored under derived/ in the bucket"
+      - name: Keep the run report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-report-${{ github.run_id }}
+          path: .pipeline/derived/runs/
+          if-no-files-found: ignore
+      - name: Keep the paid answers for later runs
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: kb/experiments/.cache
+          key: bucket-answers-${{ github.run_id }}

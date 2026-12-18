@@ -1,0 +1,27 @@
+"""The stages in run order. A stage's position here is the only place the order is written."""
+
+from __future__ import annotations
+
+from kb.pipeline.stage import Stage
+from kb.pipeline.stages.archive import ArchiveStage
+from kb.pipeline.stages.compare import CompareStage
+from kb.pipeline.stages.extract import ExtractStage
+from kb.pipeline.stages.link import LinkStage
+from kb.pipeline.stages.records import RecordsStage
+
+# Other names people use for where a run starts.
+ALIASES = {"intake": "extract", "file": "archive", "write": "records", "build": "records"}
+
+
+def default() -> list[Stage]:
+    return [ArchiveStage(), ExtractStage(), LinkStage(), RecordsStage(), CompareStage()]
+
+
+def resolve(name: str, stages: list[Stage]) -> int:
+    """The position of a stage by name or alias."""
+    name = ALIASES.get(name, name)
+    for i, s in enumerate(stages):
+        if s.name == name:
+            return i
+    known = ", ".join([s.name for s in stages] + sorted(ALIASES))
+    raise ValueError(f"no stage named {name!r}; stages are {known}")
