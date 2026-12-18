@@ -44,7 +44,7 @@ GRADES = ("direct", "proxy")
 GROUPING = ("part_of", "evaluates_task")
 MODEL = "claude-opus-5-5"
 EFFORT = "medium"
-MAX_TOKENS = 16000  # the model thinks before it answers; 4,000 cut most answers off (ledger, 18 Dec)
+MAX_TOKENS = 16000
 MAX_FAILED = 3  # answers lost in a row before the run gives up, so a broken setting cannot spend the cap
 PROTOCOLS_PER_CALL = 8
 SCHEMA = {
@@ -196,7 +196,8 @@ def model(items: list[dict], known: list[dict], store: Store, session, hinted: b
                 print(f"stopped at the spend cap after {len({i['paper'] for i in items if i['id'] in out})} of {len(by_paper)} papers: {stop}")
                 return out
             if answer["data"] is None:  # cut off or refused: this paper has no answer, which is not "no ties"
-                lost += 1
+                lost += 0 if answer.get("cached") else 1  # a stored loss costs nothing to read again
+                print(f"lost answer ({answer['stop_reason']}{', stored' if answer.get('cached') else ''}): {title[:70]} | {batch[0][1]['name'][:60]}")
                 if lost >= MAX_FAILED:
                     raise RuntimeError(f"{lost} answers in a row were cut off or refused ({answer['stop_reason']}); stopping")
                 drafted = None

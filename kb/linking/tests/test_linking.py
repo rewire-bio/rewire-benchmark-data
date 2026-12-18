@@ -307,6 +307,13 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
 
     three = two + [dict(two[0], paper="p-c", id="three")]
     assert usecase.model(two, items, store, Lost()) == {}
+    assert "lost answer (max_tokens)" in capsys.readouterr().out
+
+    class Stored(Session):
+        def ask(self, *args, **kwargs):
+            return {"data": None, "stop_reason": "refusal", "cached": True}
+
+    assert usecase.model(three, items, store, Stored()) == {}
     with pytest.raises(RuntimeError, match="in a row"):
         usecase.model(three, items, store, Lost())
     voted = next(i for i in items if usecase.votes([i], items)[i["id"]])
