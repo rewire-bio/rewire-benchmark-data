@@ -21,7 +21,8 @@ _dead: dict[str, int] = {}  # host -> connection failures this run; a host that 
 DEAD_AFTER = 3
 # The open APIs every paper goes through: a slow answer from one of them is not a dead host.
 NEVER_DEAD = {"www.ebi.ac.uk", "europepmc.org", "api.crossref.org", "api.openalex.org", "api.biorxiv.org",
-              "export.arxiv.org", "arxiv.org", "api.unpaywall.org", "zenodo.org"}
+              "export.arxiv.org", "arxiv.org", "api.unpaywall.org", "zenodo.org",
+              "pmc-oa-opendata.s3.amazonaws.com"}
 _lock = threading.Lock()
 
 

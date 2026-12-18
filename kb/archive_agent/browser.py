@@ -15,6 +15,47 @@ from .llm import ModelUnavailable, SpendCapReached
 
 KEYWORDS = re.compile(r"pdf|download|full.?text|supplement|supporting|additional|appendix|data|xml|view|article", re.I)
 MAX_LINKS, MAX_TEXT = 60, 3500
+# Links that are a paper's supplementary files on the usual publisher pages: Springer Nature ESM,
+# Elsevier mmcN, bioRxiv media-N, Atypon /doi/suppl/ (ACS, Wiley, T&F), Oxford DownloadFile, and
+# plain data files. These are taken by code on every page the browser opens, without asking the model.
+SUPP_HREF = re.compile(r"static-content\.springer\.com/esm/|/doi/suppl/|[/_-]mmc\d+\.|/media-\d+\.|DownloadFile"
+                       r"|type=supplementary|downloadSupplement"
+                       r"|/suppl(?:ementary)?[_/-]|\.(?:docx?|xlsx?|zip|csv|tsv|pptx?|gz|tar)(?:[?#]|$)", re.I)
+SUPP_TEXT = re.compile(r"supplement|supporting|additional file|extended data|source data|\bdataset\b", re.I)
+FILE_HREF = re.compile(r"\.(?:pdf|docx?|xlsx?|zip|csv|tsv|pptx?|gz|tar|txt|mp4)(?:[?#]|$)", re.I)
+MAX_SUPPLEMENTS = 20
+PREPRINT_PAGE = re.compile(r"^(https://www\.(?:bio|med)rxiv\.org/content/[^?#]+?v\d+)(?:\.full|\.abstract)?(?:[?#].*)?$")
+
+
+def supplement_pages(page_url: str) -> list[str]:
+    """Pages a publisher keeps supplements on, apart from the article page."""
+    m = PREPRINT_PAGE.match(page_url or "")
+    return [m.group(1) + ".supplementary-material"] if m else []
+
+
+def supplement_links(links: list[dict]) -> list[str]:
+    out = []
+    for ln in links:
+        href, text = ln.get("href") or "", ln.get("text") or ""
+        if not href.startswith("http") or href in out:
+            continue
+        if SUPP_HREF.search(href) or (SUPP_TEXT.search(text) and FILE_HREF.search(href)):
+            out.append(href)
+    return out
+
+
+def harvest(page: dict, browser, tried: set[str], files: list[dict], log: list[dict], have: set[str], step: int) -> None:
+    """Download every supplement link on the page that has not been tried yet; keep what passes the check."""
+    for href in supplement_links(page.get("links") or []):
+        if href in tried or sum(f["role"] == "supplement" for f in files) >= MAX_SUPPLEMENTS:
+            continue
+        tried.add(href)
+        status, _, raw = browser.fetch(href)
+        ok, role, why = verdict(raw, "supplement")
+        log.append({"step": step, "action": "harvest", "url": href, "status": status, "role": role, "ok": ok, "check": why})
+        if ok:
+            files.append({"raw": raw, "role": role, "url": href, "why": "supplement link on the page"})
+            have.add(role)
 
 SYSTEM = """You help archive one scientific paper. You see one web page at a time: its text and a numbered
 list of its links. Get the paper's full text (PDF preferred, also XML or a full-text HTML page) and its
@@ -54,10 +95,15 @@ def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int 
         cap_usd: float = 0.10) -> tuple[list[dict], list[dict]]:
     """(files, log). files: {raw, role, url, why}. Stops at max_steps, at done, or when this
     paper's spend reaches cap_usd."""
-    files, log, history = [], [], []
+    files, log, history, tried = [], [], [], set()
     spent_at_start = llm.spent_usd
     page = browser.open(start_url)
     log.append({"step": 0, "action": "open", "url": start_url, "status": page.get("status")})
+    harvest(page, browser, tried, files, log, have, 0)
+    for extra in supplement_pages(page.get("url")):
+        p2 = browser.open(extra)
+        log.append({"step": 0, "action": "open", "url": extra, "status": p2.get("status")})
+        harvest(p2, browser, tried, files, log, have, 0)
     for step in range(1, max_steps + 1):
         if llm.spent_usd - spent_at_start >= cap_usd:
             log.append({"step": step, "action": "stop", "why": "paper spend cap"})
@@ -79,8 +125,16 @@ def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int 
             page = browser.open(link["href"])
             entry |= {"url": link["href"], "status": page.get("status")}
             history.append(f"{step}. opened {link['href']} (status {page.get('status')})")
+            before = len(files)
+            harvest(page, browser, tried, files, log, have, step)
+            if len(files) > before:
+                history.append(f"{step}. took {len(files) - before} supplement file(s) linked on that page")
+        elif kind == "download" and link and link["href"] in tried:
+            entry |= {"url": link["href"], "error": "already downloaded"}
+            history.append(f"{step}. {link['href']} was already downloaded")
         elif kind == "download" and link:
             role = act.get("role") if act.get("role") in ("article-pdf", "article-xml", "article-html", "supplement") else "supplement"
+            tried.add(link["href"])
             status, _, raw = browser.fetch(link["href"])
             ok, role, why = verdict(raw, role)
             entry |= {"url": link["href"], "status": status, "role": role, "ok": ok, "check": why}

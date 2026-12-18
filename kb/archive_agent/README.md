@@ -24,11 +24,14 @@ Locally (writes to a folder, not the bucket):
    is taken if its title matches at 0.90 or more and beats the next by 0.10; otherwise the model picks
    among the close hits, or says none. `work_id` follows `kb/works/build.py` `work_key`.
 2. **Skip** a work that `data/archive/works.jsonl` already holds with a full text.
-3. **Open sources** (`sources.py`, no model): Europe PMC XML, PDF and supplements; bioRxiv and medRxiv
+3. **Open sources** (`sources.py`, no model): NCBI's PMC Open Access bucket (PDF, JATS XML and every
+   supplement of an open-access PMC article); Europe PMC XML, PDF and supplements; bioRxiv and medRxiv
    API; arXiv; Unpaywall (needs `UNPAYWALL_EMAIL`); OpenAlex; Zenodo.
 4. **Browser** (`browser.py`): if there is still no article PDF, the model drives headless Chromium
    from the paper's DOI page. It sees page text and numbered links and answers follow, download,
-   save_page or done. It cannot type, sign in or pass a captcha. 25 steps and 0.10 USD per paper at most.
+   save_page or done. On every page it opens, links that are supplementary files on the usual
+   publisher sites (Springer Nature ESM, Elsevier mmcN, bioRxiv media-N, /doi/suppl/, data files) are
+   downloaded by code without asking the model. It cannot type, sign in or pass a captcha. 25 steps and 0.10 USD per paper at most.
 5. **Check** (`check.py`): every download goes through the thresholds of `kb/works/check_bytes.py`,
    so a landing page or bot check never counts as the article.
 6. **Write** `inbox/<yyyy-mm-dd>/gha-<run_id>-<n>/`: the files, `agent-log.json` (every step, sha256 of
