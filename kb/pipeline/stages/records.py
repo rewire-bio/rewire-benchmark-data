@@ -61,7 +61,16 @@ class RecordsStage(Stage):
         matcher = legacy.module("link_match").MATCHERS["ranked"]
         title = (cat.store.records.get(source_id) or {}).get("name", "")
         vocab = ctx.settings.get("vocab") or w.Vocab()
-        out: dict[str, Any] = w.build(extraction.model_dump(), source_id, title, cat, matcher, vocab, None)
+        out: dict[str, Any] = w.build(
+            extraction.model_dump(),
+            source_id,
+            title,
+            cat,
+            matcher,
+            vocab,
+            None,
+            decide=legacy.module("link_match").decisions,
+        )
         return RecordBatch(
             work_id=work.work_id,
             records=out["records"],

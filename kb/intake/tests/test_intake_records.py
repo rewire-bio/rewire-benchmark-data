@@ -242,3 +242,22 @@ def test_measure_the_vocabulary_lacks_is_kept_as_source_defined_with_its_printed
     assert by["p1"]["metric_qualifier"] != by["p2"]["metric_qualifier"]
     assert {m["printed"] for m in out["metric_requests"]} == {"Vendi", "EP-B"}
     assert records.SOURCE_DEFINED in records.Vocab().directions
+
+
+def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
+    rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"]},
+            {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"]},
+            {**pred("p3", "0.7", ["dev set", "Third", "AUROC"], address="r3c1"), "column_labels": ["AUROC"]}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    seen = {}
+
+    def decide(items, predictions, catalogue):
+        seen.update(items={i["id"]: i for i in items}, predictions=predictions)
+        return {"p1": {"system": None, "system_label": "Net", "by": "position"},
+                "p2": {"system": None, "system_label": "AUROC", "by": "position"},
+                "p3": {"system": None, "system_label": None, "by": None}}
+    out = records.build(doc, "src-x", "T", Catalogue(), lambda q, c: {}, records.Vocab(), decide=decide)
+    names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
+    assert names == ["Net", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
+    assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
+                                   "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3"}
