@@ -91,6 +91,39 @@ env:
   # The knowledge graph server, pinned. draft_change (entity-update issues) needs v0.4.0.
   RDF_KG_MCP: git+https://github.com/rewire-bio/rdf-kg-mcp@v0.4.0
 jobs:
+  papers:
+    # The papers an entity request cites go to the archival agent, which archives each one; the
+    # archive build then sends it through the pipeline (kb/pipeline), which extracts its results
+    # and writes them as needs_review records. The entity records stay this workflow's job.
+    if: github.event_name == 'issues' && github.event.label.name == 'entity-request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # repository_dispatch to the archival agent
+    steps:
+      - name: Ask the archival agent for the papers the issue cites
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - > payload.json <<'PY'
+          import json, os, re
+          body = os.environ.get("BODY") or ""
+          ids = []
+          for m in re.finditer(r"\b(10\.\d{4,9}/[^\s?#)\]>\"']+)", body):
+              doi = re.sub(r"(\.full)?(\.pdf)?$", "", m.group(1).rstrip("./,;")).lower()
+              doi = re.sub(r"v\d+$", "", doi) if doi.startswith("10.1101/") else doi
+              ids.append(f"doi:{doi}")
+          for m in re.finditer(r"arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})", body, re.I):
+              ids.append(f"arxiv:{m.group(1)}")
+          papers = list(dict.fromkeys(ids))[:10]
+          print(json.dumps({"event_type": "archive-paper", "client_payload": {"papers": papers, "requested_by": "intake"}}))
+          PY
+          n=$(python3 -c "import json; print(len(json.load(open('payload.json'))['client_payload']['papers']))")
+          [ "$n" -gt 0 ] || { echo "the issue cites no DOI or arXiv paper"; exit 0; }
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" --input payload.json
+          echo "asked the archival agent for $n papers" >> "$GITHUB_STEP_SUMMARY"
+
   intake:
     # The entity-request label starts a run from an issue, and so does entity-update, which the
     # monthly entity sweep (sweep.yml) puts on the issues it files.

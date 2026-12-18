@@ -410,6 +410,8 @@ def score_paper(gold: list[dict], items: dict[str, Item], preds: list[dict], tau
         "units": unit_rows,
         "inventory": {"items": len(inv_items), "found": len(inv_items & found)},
         "field": dict(field),
+        # Which prediction matched which gold cell, for tracing a cell through later stages (kb/pipeline/e2e.py).
+        "matches": [{"pred_id": p.get("pred_id"), "cell_id": c.cell_id, "slot": s} for p, c, s, _, _ in scored_matches],
     }
 
 

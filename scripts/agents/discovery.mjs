@@ -226,6 +226,23 @@ export function markersIn(body) {
   return [...String(body ?? '').matchAll(MARKER)].map((m) => m[1]);
 }
 
+/**
+ * The papers behind a candidate, as work ids the archival agent takes (`doi:...`, `arxiv:...`):
+ * DOIs and arXiv IDs of its paper and preprint sources. The live scan sends them to the archival
+ * agent, which archives each paper so the pipeline can read its results.
+ */
+export function papersOf(candidate) {
+  const ids = new Set();
+  for (const source of candidate.sources ?? []) {
+    if (source.role !== 'paper' && source.role !== 'preprint') continue;
+    for (const id of identifiersOf({ sources: [source] })) {
+      if (/^10\./.test(id)) ids.add(`doi:${id}`);
+      else if (/^\d{4}\.\d{4,5}$/.test(id)) ids.add(`arxiv:${id}`);
+    }
+  }
+  return [...ids];
+}
+
 /** Stable identifiers in a candidate's primary sources: DOIs, arXiv IDs, GitHub and Hugging Face repos. */
 export function identifiersOf(candidate) {
   const ids = new Set();
@@ -1523,7 +1540,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, deps
     for (const { candidate, tier, existingArticle, dedupNote } of plan.file) {
       const pairArticle = !existingArticle && articleAccess;
       const data = renderDataIssue(candidate, { tier, runDate, existingArticle, dedupNote, article: pairArticle || existingArticle ? null : { inline: true } });
-      const entry = { name: candidate.name, tier, labels: data.labels, title: data.title, data, article: null };
+      const entry = { name: candidate.name, tier, labels: data.labels, title: data.title, papers: papersOf(candidate), data, article: null };
       if (pairArticle) entry.article = renderArticleIssue(candidate, { dataUrl: '(data issue URL)', runDate, dedupNote });
       if (write) {
         const created = await gh.createIssue(repo, data);
