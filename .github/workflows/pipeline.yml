@@ -11,6 +11,11 @@ name: Pipeline run
 # also adopts what the bucket runner stored under derived/extractions/<version>/.
 # Model calls spend from ANTHROPIC_API_KEY up to cap_usd and no further; cap 0 replays stored
 # answers only. The log and the report hold counts and scores, never paper text.
+#
+# Started by hand, or by repository_dispatch type pipeline-run with client_payload
+# {"papers": [work ids], "from", "to", "cap_usd"}: the archive build sends one for the papers it has
+# just filed. A dispatched run spends at most the repository variable PIPELINE_AUTO_CAP_USD
+# (default 0, so new papers wait for stored answers or a run started by hand with a cap).
 
 on:
   workflow_dispatch:
@@ -51,6 +56,8 @@ on:
         required: false
         type: boolean
         default: false
+  repository_dispatch:
+    types: [pipeline-run]
 
 permissions:
   contents: read
@@ -69,13 +76,14 @@ env:
   R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
   R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
   R2_BUCKET: ${{ secrets.R2_BUCKET }}
-  PAPERS: ${{ inputs.papers }}
-  SET: ${{ inputs.set }}
-  LIMIT: ${{ inputs.limit }}
-  FROM: ${{ inputs.from }}
-  TO: ${{ inputs.to }}
-  CAP_USD: ${{ inputs.cap_usd }}
-  FORCE: ${{ inputs.force }}
+  PAPERS: ${{ inputs.papers || join(github.event.client_payload.papers, ' ') }}
+  SET: ${{ inputs.set || 'gold' }}
+  LIMIT: ${{ inputs.limit || '0' }}
+  FROM: ${{ inputs.from || github.event.client_payload.from || 'archive' }}
+  TO: ${{ inputs.to || github.event.client_payload.to || 'compare' }}
+  # A dispatched run never spends more than the repository's automatic cap.
+  CAP_USD: ${{ inputs.cap_usd || vars.PIPELINE_AUTO_CAP_USD || '0' }}
+  FORCE: ${{ inputs.force || false }}
   ROOT: ${{ github.workspace }}/.pipeline
 
 jobs:
@@ -95,6 +103,7 @@ jobs:
           for s in "$FROM" "$TO"; do
             [[ "$s" =~ ^(archive|file|extract|intake|link|records|write|build|compare)$ ]] || { echo "::error::unknown stage $s"; exit 1; }
           done
+          [ "$GITHUB_EVENT_NAME" = repository_dispatch ] && [ -z "$PAPERS" ] && { echo "no papers named; nothing to do"; exit 1; }
           for p in $PAPERS; do
             [[ "$p" =~ ^[A-Za-z]+:[A-Za-z0-9._/:-]+$ ]] || { echo "::error::not a work id: $p"; exit 1; }
           done

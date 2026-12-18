@@ -27,7 +27,7 @@ on:
       - tests/agents-*
       - .github/workflows/discovery.yml
 permissions:
-  contents: read
+  contents: write   # repository_dispatch to the archival agent
   issues: write
 # Scheduled and manual runs queue one at a time; pull request dry runs have their own group so
 # they never replace a waiting live run.
@@ -111,6 +111,22 @@ jobs:
             *) echo "::error::Unknown mode $MODE"; exit 1 ;;
           esac
           node scripts/agents/discovery.mjs $args --max-pairs "$MAX_PAIRS"
+      - name: Ask the archival agent to archive the papers behind what was filed
+        if: env.MODE == 'live' && hashFiles('discovery-out/plan.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Each filed candidate's paper and preprint sources (plan.json "papers"), as work ids. The
+          # archival agent puts them in the bucket; the archive build then sends them through the pipeline.
+          node -e '
+            const plan = JSON.parse(require("fs").readFileSync("discovery-out/plan.json", "utf8"));
+            const papers = [...new Set(plan.flatMap((p) => p.papers ?? []))];
+            process.stdout.write(JSON.stringify({ event_type: "archive-paper", client_payload: { papers, requested_by: "discovery" } }));
+          ' > discovery-out/archive.json
+          n=$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("discovery-out/archive.json","utf8")).client_payload.papers.length))')
+          [ "$n" -gt 0 ] || { echo "no papers to archive"; exit 0; }
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" --input discovery-out/archive.json
+          echo "asked the archival agent for $n papers" >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the rejected candidates
         if: always() && env.MODE != 'dry-run' && hashFiles('discovery-state/rejected.json') != ''
         continue-on-error: true
