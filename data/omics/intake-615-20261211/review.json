@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-11T01:20:12Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #615: intake-615-20261211-model-laminar. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "6f29ea78d9c97daafee3697e6741c71ea0e65fd7e525a6a2833b1e4ec64a7546",
+    "kg.json": "f1acfd4ca2045d359e54475b2852a6434cf44922b7bddac5ca44f0bfeddb6d1e"
+  },
+  "source_artifacts": {
+    "intake-615-20261211-source-github-gerstung-lab-laminar-laminar-tissue-embedding-fields": "9d537e4778382753730028224c93f5bb29505794cab666cc9312bdda983dd925",
+    "intake-615-20261211-source-elihei-laminar-b-hugging-face": "a540200266d73e9f1687cc95559948aa0524ab5a203f5bec11bf9f2f494e19bc",
+    "intake-615-20261211-source-laminar-bio-pypi": "9066028c0272a998862e3d647a2c80d586799fdf01bb3bc9fbd49d4f1a9bc53d",
+    "intake-615-20261211-source-arxiv-org-pdf-2612-12003": "083446bd7affb3939d17282b2f9f5ab6baf372e7981e8ceb83bdc42c6a77a5ee",
+    "intake-615-20261211-source-benchmarks-8212-laminar-documentation": "e09590b75d989f1408ae213a738f801ceb4203d55a92c4e89cfebb583225983c",
+    "intake-615-20261211-source-laminar": "e39f32ab2a401d4ef9f8cfa9d3c0be2d0dd41b21b252045db513422965bc25c0"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48688996456"
+}
