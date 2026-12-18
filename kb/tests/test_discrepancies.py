@@ -101,6 +101,11 @@ class ConditionsAndAggregation(unittest.TestCase):
         ix = discrepancies.Index(g, {"https://benchmarks.rewire.it/vocab/metric/auroc": discrepancies.HIGHER})
         items = discrepancies.comparisons(ix)
         self.assertEqual(len(items), 3)
+        # The same results under the source-defined measure concept are never compared, though each
+        # stores a direction.
+        self.assertEqual(len(discrepancies.comparisons(discrepancies.Index(discrepancies.Graph(db), {}))), 3)
+        db.execute("UPDATE observation SET metric = 'source-defined-measure'")
+        self.assertEqual(discrepancies.comparisons(discrepancies.Index(discrepancies.Graph(db), {})), [])
         self.assertEqual(
             {(c.aggregation, c.conditions, float(c.value_a), float(c.value_b)) for c in items},
             {

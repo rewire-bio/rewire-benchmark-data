@@ -75,6 +75,8 @@ def numeric(printed: str) -> tuple[str | None, bool]:
         return None, False
 
 
+SOURCE_DEFINED = "source-defined-measure"  # data/vocab/metric.ttl
+
 # A header that is a tally: "Missing Count", "n called", "No. of variants".
 COUNT = re.compile(r"\bcount\b|^\s*(n|no\.?|number)[ _]+(of\s+)?\w", re.I)
 
@@ -304,7 +306,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "metric_from_caption": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "source_defined": 0, "metric_from_caption": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -325,12 +327,17 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
+        printed_metric = ""
         if not metric:
-            counts["no_metric"] += 1
-            printed_metric = (pred.get("metric") or "").strip()
-            if printed_metric:
-                unknown_metrics[printed_metric] = unknown_metrics.get(printed_metric, 0) + 1
-            continue
+            # A measure the vocabulary does not hold is kept under one concept with its printed name,
+            # and listed as a request for a concept of its own.
+            printed_metric = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or "").strip()
+            if not printed_metric or numeric(printed_metric)[0] is not None:
+                counts["no_metric"] += 1
+                continue
+            unknown_metrics[printed_metric] = unknown_metrics.get(printed_metric, 0) + 1
+            metric, metric_label = SOURCE_DEFINED, printed_metric
+            counts["source_defined"] += 1
         counts["metric_from_caption"] += read_from == "caption"
         label = system_label(pred, vocab)
         if not label:
@@ -394,8 +401,10 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                                                  "split_manifest": {"reason": "unextracted"}}}})
 
         # A label that is only the metric's name adds nothing; "AUROC (test)" stays, as it tells two results apart.
-        bare = metric_label if metric_label.strip().casefold() in vocab.metrics else None
+        bare = metric_label if printed_metric or metric_label.strip().casefold() in vocab.metrics else None
         qualifier = [x for x in pred.get("labels") or [] if x and x not in (label, bare)]
+        if printed_metric:
+            qualifier.insert(0, f"metric as printed: {printed_metric}")
         key = (eval_id, metric, "; ".join(qualifier)[:300])
         if key in seen and pred.get("address"):
             # Another cell of the table has the same labels (a label column the parser did not

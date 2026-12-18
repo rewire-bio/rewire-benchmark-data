@@ -23,9 +23,11 @@ def pred(pid, address, value, row, col):
 
 GOLD = [cell("c1", "r1c1", "0.91", "AUROC", "Net"), cell("c2", "r1c2", "0.02", "SD", "Net"),
         cell("c3", "r2c1", "0.80", "AUROC", "BLAST"), cell("c4", "r2c3", "7", "Vendi", "BLAST"),
+        cell("c6", "r2c4", "3", "Hits in 2019", "BLAST"),
         cell("c5", "r3c1", "12", "n", "Net", category="count-or-descriptive")]
 PREDS = [pred("p1", "r1c1", "0.91", "Net", "AUROC"), pred("p2", "r1c2", "0.02", "Net", "SD"),
-         pred("p3", "r2c1", "0.80", "Baseline BLAST", "AUROC"), pred("p4", "r2c3", "7", "Baseline BLAST", "Vendi")]
+         pred("p3", "r2c1", "0.80", "Baseline BLAST", "AUROC"), pred("p4", "r2c3", "7", "Baseline BLAST", "Vendi"),
+         pred("p5", "r2c4", "3", "Baseline BLAST", "2019")]
 
 
 class Catalogue:
@@ -38,7 +40,7 @@ def build(paper, preds, source_id, doi):
 
 
 def test_names_of_one_system():
-    assert writer_eval.same("Model-A", "model a") and not writer_eval.same("", "") and not writer_eval.same("A", "B")
+    assert writer_eval.same("Tool scores", "tool score") and writer_eval.same("Model-A", "model a") and not writer_eval.same("", "") and not writer_eval.same("A", "B")
     assert writer_eval.within("Baseline BLAST", "BLAST") and not writer_eval.within("BLASTN", "BLAST")
     assert not writer_eval.within("x", "")
 
@@ -56,10 +58,11 @@ def test_writer_is_scored_on_gold_result_cells(tmp_path, capsys, monkeypatch):
     (preds / "p1.jsonl").write_text("".join(json.dumps(p) + "\n" for p in PREDS))
     out = writer_eval.run(tmp_path / "gold", preds, records.Vocab(), build)
     total = out["total"]
-    assert total["gold_results"] == 4 and total["extracted"] == 4
-    assert total["written"] == 0.75  # two results and the SD attached to one; Vendi is not in the vocabulary
-    assert total["metric_agreement"] == 1.0 and total["system_agreement"] == 0.5 and total["system_named"] == 1.0
-    assert list(out["papers"]) == ["p1"] and out["macro_written"] == 0.75
+    assert total["gold_results"] == 5 and total["extracted"] == 5
+    assert total["written"] == 0.8  # two AUROC results, the SD attached to one, and Vendi as source-defined
+    assert total["written_specific"] == 0.4 and total["source_defined"] == 1 and total["source_defined_named"] == 1.0
+    assert total["metric_agreement"] == 1.0 and total["system_agreement"] == 0.3333 and total["system_named"] == 1.0
+    assert list(out["papers"]) == ["p1"] and out["macro_written"] == 0.8
     monkeypatch.setattr(records, "catalogue_and_matcher", lambda: (Catalogue(), lambda q, c: {}))
     assert writer_eval.main(["--gold", str(tmp_path / "gold"), "--preds", str(preds), "--out", str(tmp_path / "o.json")]) == 0
-    assert json.loads(capsys.readouterr().out)["written"] == 0.75 and (tmp_path / "o.json").is_file()
+    assert json.loads(capsys.readouterr().out)["written"] == 0.8 and (tmp_path / "o.json").is_file()
