@@ -15,5 +15,6 @@ The other files here are build inputs or working data:
 | `search-ledger.jsonl`, `scope-audit.jsonl` | searches run and scope decisions |
 | `pending-review/` | extractions not yet ready for the store |
 | `baseline-coverage/` | baseline coverage outputs for earlier releases |
+| `archived-copies.jsonl` | source copies moved out of the batch folders into the R2 archive: path, archive key (SHA-256 of the original bytes), the digest the review receipt recorded, size, and whether the committed file was gzip. `python -m kb.format evict restore --objects <dir>` puts them back from the bucket's `<sha256>.gz` objects |
 
 See [docs/collection.md](../../docs/collection.md) for how to add a batch.
