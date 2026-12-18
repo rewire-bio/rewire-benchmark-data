@@ -24,10 +24,10 @@ def test_numeric_reads_the_whole_printed_value():
 def test_metric_from_labels_then_caption_and_system_skips_metric_names():
     vocab = records.Vocab()
     pred = {"kind": "table", "metric": None, "labels": ["DNABERT-2", "G-Split"], "system": "DNABERT-2"}
-    assert vocab.metric(pred) == (None, "")
-    assert vocab.metric(pred, "Macro-F1 scores for viral taxonomy. Means (standard deviations) are reported.") == ("macro-f1", "caption")
-    assert vocab.metric(pred, "Precision and recall for each model.") == (None, "")
-    assert vocab.metric({**pred, "labels": ["DNABERT-2", "AUROC"]}) == ("auroc", "label")
+    assert vocab.metric(pred) == (None, "", "")
+    assert vocab.metric(pred, "Macro-F1 scores for viral taxonomy. Means (standard deviations) are reported.") == ("macro-f1", "caption", "")
+    assert vocab.metric(pred, "Precision and recall for each model.") == (None, "", "")
+    assert vocab.metric({**pred, "labels": ["DNABERT-2", "AUROC"]}) == ("auroc", "label", "AUROC")
     rows = {"kind": "table", "metric": None, "labels": ["Sensitivity", "ExomeDepth"], "system": None}
     assert records.system_label(rows, vocab) == "ExomeDepth"
 
@@ -68,6 +68,10 @@ def test_build_writes_linked_records_and_requests():
     assert len(by_kind["result"]) == 2
     assert all(r["attributes"]["metric"] == "auroc" for r in by_kind["result"])
     assert {r["attributes"]["extraction_id"] for r in by_kind["result"]} == {"p1", "p2"}
+    assert all("metric_qualifier" not in r["attributes"] for r in by_kind["result"])
+    assert by_kind["result"][0]["attributes"]["locator"]["table"] == "Table 1"
+    again = records.build(doc, "src-x", "", Catalogue(), matcher, records.Vocab())
+    assert [r["id"] for r in again["records"]] == [r["id"] for r in out["records"]]
     for ev in by_kind["evaluation"]:
         assert sorted(link["relation"] for link in ev["links"]) == ["assessment", "data", "system"]
         assert len(ev["attributes"]["comparison"]) == 9 and ev["attributes"]["comparison"]["split"] is None
@@ -123,9 +127,16 @@ def test_locators_groups_and_dropped_values():
     figure = pred("f", "0.5", ["Net", "AUROC"], kind="figure", figure_id="Figure 2", panel="b", context=None)
     text = pred("t", "0.7", ["Net", "AUROC"], kind="text", context="Net reaches an AUROC of 0.7.")
     cell = pred("c", "0.6", ["Net", "AUROC"], table_ref="a.xml#tbl1", address="r1c2", file="a.xml")
-    assert records.where(figure) == "file a.pdf; figure Figure 2 panel b"
+    assert records.where(figure) == "file a.pdf; figure Figure 2 panel b; labels Net / AUROC"
     assert records.where(text).endswith('sentence "Net reaches an AUROC of 0.7."')
-    assert records.where(cell) == "file a.xml; table a.xml#tbl1; cell r1c2"
+    split = {**cell, "row_labels": ["Net"], "column_labels": ["Test", "AUROC"]}
+    assert records.where(split) == "file a.xml; table a.xml#tbl1; cell r1c2; row Net; column Test / AUROC"
+    assert records.locate(split) == {"file": "a.xml", "table": "a.xml#tbl1", "cell": "r1c2", "row_labels": ["Net"],
+                                     "column_labels": ["Test", "AUROC"]}
+    assert records.locate(pred("q", "1", ["Net"]))["table"] == "Table 1"
+    assert records.origin_of(cell, "") == "unreported" and records.origin_of(text, "") == "author_reported"
+    assert records.origin_of(cell, "AUROC on the test split.") == "author_reported"
+    assert records.origin_of(cell, "Baseline numbers are taken from the original papers.") == "paper_compilation"
     assert records.group_of(text) == "a.pdf#text" and records.group_of(figure) == "a.pdf#Figure 2"
     vocab = records.Vocab()
     assert vocab.heading("  ") is None

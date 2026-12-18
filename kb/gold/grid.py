@@ -41,7 +41,7 @@ from equivalence import canonical  # noqa: E402
 SAMPLE_THRESHOLD = 2000
 SAMPLE_SIZE = 200
 PAPER_CAP = 3000
-PARSER_VERSION = "gold-grid-1"
+PARSER_VERSION = "gold-grid-2"
 NUMERIC = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e-?\d+)?%?")
 MARKER_SYMBOLS = "*†‡§¶#"
 CAPTION = re.compile(r"^\s*((?:Supplementary|Supplemental|Extended Data)\s+)?Table\s+(S?\d+[A-Za-z]?)\b", re.I)
@@ -156,7 +156,8 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
     first row whose valued cells are at least half numeric. Stub columns: leading columns, left of
     the first column whose valued cells below the header are at least half numeric. A body row
     with exactly one valued cell, in the first stub column or spanning the full width, is a block
-    label. Everything else is data.
+    label. A later label column that splits a side-by-side table is a stub too, and labels the
+    cells to its right. Everything else is data.
     """
     rows = sorted({r for r, _ in covered})
     cols = sorted({c for _, c in covered})
@@ -183,6 +184,22 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
         stub_cols.append(c)
     if len(stub_cols) == len(cols):
         stub_cols = stub_cols[:1]
+    # Two tables printed side by side: a label column further right, with numeric columns on both
+    # sides, whose data columns to the right repeat a header from the left. Cells right of it take
+    # their row label from it, not from the leading stub columns.
+    def leaf(c):
+        heads = [covered[(hr, c)]["display"].strip() for hr in sorted(header_rows) if (hr, c) in covered]
+        return heads[-1] if heads else ""
+
+    inner_stubs = []
+    data_cols = [c for c in cols if c not in stub_cols]
+    is_num = {c: numeric_share([grid[(r, c)] for r in body if (r, c) in grid]) >= 0.5 for c in data_cols}
+    for c in data_cols:
+        valued = [grid[(r, c)] for r in body if (r, c) in grid and grid[(r, c)]["display"].strip()]
+        left = {leaf(j) for j in data_cols if j < c and is_num[j]} - {""}
+        right = {leaf(j) for j in data_cols if j > c and is_num[j]} - {""}
+        if stub_cols and valued and not is_num[c] and left & right:
+            inner_stubs.append(c)
     block_rows = set()
     for r in body:
         valued = [c for c in cols if (r, c) in grid and grid[(r, c)]["display"].strip()]
@@ -191,7 +208,7 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
     for (r, c), cell in grid.items():
         if r in header_rows:
             cell["role"] = "header"
-        elif r in block_rows or c in stub_cols:
+        elif r in block_rows or c in stub_cols or c in inner_stubs:
             cell["role"] = "stub"
         else:
             cell["role"] = "data"
@@ -210,7 +227,8 @@ def assign_roles(grid: dict[tuple[int, int], dict], covered: dict, header_rows: 
             cell = grid.get((r, c))
             if not cell or cell["role"] != "data":
                 continue
-            cell["row_labels"] = list(current_block) + [text_at(r, sc) for sc in stub_cols]
+            own = [sc for sc in inner_stubs if sc < c][-1:] or stub_cols
+            cell["row_labels"] = list(current_block) + [text_at(r, sc) for sc in own]
             cell["column_headers"] = [text_at(hr, c) for hr in sorted(header_rows)]
     for cell in grid.values():
         cell.pop("_block_row", None)

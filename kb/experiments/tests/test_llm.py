@@ -177,3 +177,42 @@ def test_column_roles_orders_sheet_columns(tmp_path):
     from arms import column_roles
     cells = [grid_cell("data", "1", 2, c, kind="spreadsheet") for c in ("AA", "B", "Z")]
     assert column_roles.render(cells, column_roles.DEFAULTS)[1] == ["B", "Z", "AA"]
+
+
+def test_file_names_do_not_change_the_cache_key(tmp_path):
+    schema = {"type": "object"}
+    one = [llm.named_text("Table: a.xml#t1\nbody", "Table: abc#t1\nbody")]
+    two = [llm.named_text("Table: article-xml-0.xml#t1\nbody", "Table: abc#t1\nbody")]
+    args = ("claude-opus-5-5", "high", "system")
+    assert llm.call_key(*args, one, schema, 0) == llm.call_key(*args, two, schema, 0)
+    assert llm.call_key(*args, one, schema, 0, names=False) != llm.call_key(*args, two, schema, 0, names=False)
+
+    client = FakeClient({"ok": 1})
+    session = llm.Session(tmp_path, 5.0, client=client)
+    assert session.ask(args[0], args[2], one, schema, 0)["cached"] is False
+    assert session.ask(args[0], args[2], two, schema, 0)["cached"] is True
+    assert len(client.requests) == 1
+
+
+def test_answer_stored_under_the_file_name_key_is_adopted(tmp_path):
+    schema = {"type": "object"}
+    content = [llm.named_text("File name: fig.pdf", "File: abc")]
+    old = tmp_path / "llm" / f"{llm.call_key('claude-opus-5-5', 'high', 's', content, schema, 0, names=False)}.json"
+    old.parent.mkdir(parents=True)
+    old.write_text(json.dumps({"data": {"kept": True}, "stop_reason": "end_turn", "usage": {}, "cost_usd": 0.2}))
+    session = llm.Session(tmp_path, 0.0, client=FakeClient({"kept": False}))
+    answer = session.ask("claude-opus-5-5", "s", content, schema, 0)
+    assert answer["cached"] is True and answer["data"] == {"kept": True}
+    assert (tmp_path / "llm" / f"{llm.call_key('claude-opus-5-5', 'high', 's', content, schema, 0)}.json").exists()
+
+
+def test_answer_cached_under_an_earlier_file_name_is_found(tmp_path):
+    schema = {"type": "object"}
+    args = ("claude-opus-5-5", "high", "s")
+    then = [{"type": "text", "text": "Table: supplement-2.xlsx!S1\nbody"}]
+    old = tmp_path / "llm" / f"{llm.call_key(*args, then, schema, 0, names=False)}.json"
+    old.parent.mkdir(parents=True)
+    old.write_text(json.dumps({"data": {"kept": True}, "stop_reason": "end_turn", "usage": {}, "cost_usd": 0.1}))
+    now = [llm.named_text("Table: supplement-1.xlsx!S1\nbody", "Table: abc!S1\nbody", ["Table: supplement-2.xlsx!S1\nbody"])]
+    session = llm.Session(tmp_path, 0.0, client=FakeClient({"kept": False}))
+    assert session.ask(args[0], args[2], now, schema, 0)["data"] == {"kept": True}

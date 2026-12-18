@@ -26,10 +26,13 @@ In the bucket (.github/workflows/extract-bucket.yml):
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sys
-from pathlib import Path
+import zipfile
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -42,12 +45,15 @@ import llm  # noqa: E402
 import sources  # noqa: E402
 from arms import pipeline  # noqa: E402
 
-CONFIG: dict = {}
+# Tables up to this many data cells are read whole; larger ones (raw per-item data) by the grid's sample.
+CONFIG: dict = {"max_table_cells": 10_000}
 READ_ROLES = ("article-xml", "article-pdf", "article-html", "supplement")
 EXTENSIONS = {"application/pdf": "pdf", "application/xml": "xml", "text/xml": "xml", "text/html": "html",
               "application/zip": "zip", "text/csv": "csv", "text/tab-separated-values": "tsv",
               "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
               "application/vnd.ms-excel": "xls"}
+SUPPLEMENT_ROLES = ("supplement", "other")  # "other" is a data file attached to the paper
+ORIGIN_EXTENSIONS = {"xlsx": "xlsx", "xlsm": "xlsx", "xls": "xls", "csv": "csv", "tsv": "tsv", "pdf": "pdf", "zip": "zip"}
 
 
 def version() -> str:
@@ -61,17 +67,77 @@ def slug(work_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", work_id)
 
 
+# A markup copy smaller than this is usually an abstract or a sign-in page, not the article.
+MARKUP_MIN_BYTES = 40_000
+
+
+def article_forms(files: list[dict]) -> list[dict]:
+    """The one form of the article read for text and tables: its XML, else its HTML, else its PDFs.
+    Markup has the tables as tables; reading the PDF's text and tables as well pays twice and
+    reports every table value twice."""
+    for role in ("article-xml", "article-html"):
+        forms = [f for f in files if f["role"] == role and (f.get("bytes") or MARKUP_MIN_BYTES) >= MARKUP_MIN_BYTES]
+        if forms:
+            return [max(forms, key=lambda f: (f.get("bytes") or 0, f["sha256"]))]
+    return [f for f in files if f["role"] == "article-pdf"] or [f for f in files if f["role"].startswith("article")]
+
+
+def extension(f: dict) -> str:
+    """From the media type, else from the name in the file's origin when the type says nothing."""
+    ext = EXTENSIONS.get(f["media_type"].split(";")[0].split(",")[0].strip().lower())
+    if ext:
+        return ext
+    name = PurePosixPath(unquote(urlparse(f.get("origin") or "").path)).suffix.lower().lstrip(".")
+    return ORIGIN_EXTENSIONS.get(name, "bin")
+
+
 def paper_files(work: dict) -> list[dict]:
     """The files of a work the extractor reads, with the path each gets in the source folder."""
     out = []
-    for i, f in enumerate(sorted((f for f in work["files"] if f["role"] in READ_ROLES), key=lambda f: (f["role"], f["sha256"]))):
-        ext = EXTENSIONS.get(f["media_type"].split(";")[0].strip().lower(), "bin")
-        entry = {"sha256": f["sha256"], "role": "main article" if f["role"].startswith("article") else "supplement",
-                 "media_type": f["media_type"], "path": f"{f['role']}-{i}.{ext}"}
-        if ext == "zip":
-            entry.update(path=f"{f['role']}-{i}/", unpacked_from_zip=True)
-        out.append(entry)
+    forms = article_forms(work["files"])
+    # Figures exist only as page images, so beside markup the PDF is kept for the figure step alone.
+    figures = [f for f in work["files"] if f["role"] == "article-pdf" and f not in forms]
+    chosen = forms + figures + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES]
+    before = earlier_paths(work)
+    for i, f in enumerate(sorted(chosen, key=lambda f: (f["role"], f["sha256"]))):
+        role = "main article" if f in forms else pipeline.pages.FIGURES_ONLY if f in figures else "supplement"
+        entry = {"sha256": f["sha256"], "role": role, "media_type": f["media_type"], "stem": f"{f['role']}-{i}"}
+        if f["sha256"] in before:
+            entry["earlier_path"] = before[f["sha256"]]
+        out.append(placed(entry, extension(f)))
     return out
+
+
+def earlier_paths(work: dict) -> dict[str, str]:
+    """sha256 to the path a file had when every article form was read and types came from the
+    media type alone. Answers cached under those names are found through it."""
+    out = {}
+    read = sorted((f for f in work["files"] if f["role"] in READ_ROLES), key=lambda f: (f["role"], f["sha256"]))
+    for i, f in enumerate(read):
+        ext = EXTENSIONS.get(f["media_type"].split(";")[0].strip().lower())
+        if ext:
+            out[f["sha256"]] = f"{f['role']}-{i}/" if ext == "zip" else f"{f['role']}-{i}.{ext}"
+    return out
+
+
+def placed(entry: dict, ext: str) -> dict:
+    stem = entry["stem"]
+    if ext == "zip":
+        return {**entry, "path": f"{stem}/", "unpacked_from_zip": True}
+    return {**entry, "path": f"{stem}.{ext}"}
+
+
+def sniffed(raw: bytes) -> str | None:
+    """The type of a file whose record gave none, from its first bytes."""
+    if raw.startswith(b"%PDF"):
+        return "pdf"
+    if raw.startswith(b"PK"):
+        try:
+            names = zipfile.ZipFile(io.BytesIO(raw)).namelist()
+        except zipfile.BadZipFile:
+            return None
+        return "xlsx" if "xl/workbook.xml" in names else "zip"
+    return None
 
 
 def extract(work: dict, workdir: Path, session, read_object=sources.release_object) -> dict | None:
@@ -80,6 +146,7 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
     files = paper_files(work)
     if not files or any(read_object(f["sha256"]) is None for f in files):
         return None
+    files = [placed(f, sniffed(read_object(f["sha256"])) or "bin") if f["path"].endswith(".bin") else f for f in files]
     folder = workdir / slug(work["work_id"])
     key = work["work_id"].split(":", 1)[1]
     sources.build_folder(folder, {"doi": key, "files": files}, read_object)
@@ -94,7 +161,8 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
     records = pipeline.extract(folder, prepass, CONFIG, session, 0)
     return {
         "work_id": work["work_id"], "extractor_version": version(), "models": list(pipeline.MODELS),
-        "sources": [f["sha256"] for f in files], "cost_usd": round(session.answers_cost - before[0], 4),
+        "sources": [f["sha256"] for f in files], "files": [{"sha256": f["sha256"], "path": f["path"]} for f in files],
+        "cost_usd": round(session.answers_cost - before[0], 4),
         "model_calls": {k: session.calls[k] - before[1][k] for k in session.calls}, "records": records,
     }
 

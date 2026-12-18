@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import logging
 import re
 from pathlib import Path
@@ -47,23 +48,54 @@ def image_block(data: bytes) -> dict:
 _FILE_SHA: dict[Path, str] = {}
 
 
+def file_sha(path: Path) -> str:
+    if path not in _FILE_SHA:
+        _FILE_SHA[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return _FILE_SHA[path]
+
+
+def earlier_names(folder: Path) -> dict[str, str]:
+    """Path in the source folder to the path the same file had in earlier layouts, from the manifest."""
+    manifest = folder / "manifest.json"
+    files = json.loads(manifest.read_text()).get("files", []) if manifest.is_file() else []
+    return {f["path"]: f["earlier_path"] for f in files if f.get("earlier_path")}
+
+
+def earlier_name(names: dict[str, str], rel: str) -> str | None:
+    for now, before in names.items():
+        if rel == now or (now.endswith("/") and rel.startswith(now)):
+            return before + rel[len(now):]
+    return None
+
+
 def page_image(path: Path, number: int, page, dpi: int) -> dict:
     """The page as an image block, registered so its answer is cached by file, page and resolution."""
     import llm
-    if path not in _FILE_SHA:
-        _FILE_SHA[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+    file_sha(path)
     block = image_block(png(page, dpi))
     data = block["source"]["data"]
     llm.IMAGE_IDS[hashlib.sha256(data.encode()).hexdigest()] = f"pdf-page:{_FILE_SHA[path]}:{number}:{dpi}"
     return block
 
 
-def walk(folder: Path, x_tolerance: float, line_slack: float):
+FIGURES_ONLY = "article figures"  # manifest role of a PDF kept beside the article's markup
+
+
+def figures_only(folder: Path) -> set[str]:
+    """PDFs read for their figures alone, because the article's text and tables come from markup."""
+    manifest = folder / "manifest.json"
+    files = json.loads(manifest.read_text()).get("files", []) if manifest.is_file() else []
+    return {f["path"] for f in files if f.get("role") == FIGURES_ONLY}
+
+
+def walk(folder: Path, x_tolerance: float, line_slack: float, skip: set[str] = frozenset()):
     """Yields (relative file name, page number from 1, page count, pdfplumber page, words, lines)."""
     import pdfplumber
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
     for path in sorted(folder.rglob("*.pdf")):
         rel = path.relative_to(folder).as_posix()
+        if rel in skip:
+            continue
         with pdfplumber.open(path) as pdf:
             for number, page in enumerate(pdf.pages, 1):
                 words = page.extract_words(x_tolerance=x_tolerance)

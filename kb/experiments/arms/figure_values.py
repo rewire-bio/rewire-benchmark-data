@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import llm
 from arms import pages, pdf_rules
 
 NAME = "figure-values"
@@ -51,11 +52,14 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     model = (config.get("models") or MODELS)[0]
     system = (HERE / PROMPT).read_text()
     preds = []
+    earlier = pages.earlier_names(folder)
     for path, rel, number, count, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"]):
         if not pages.has_figure(lines, path, count):
             continue
+        was = pages.earlier_name(earlier, rel)
         content = [pages.page_image(path, number, page, cfg["dpi"]),
-                   {"type": "text", "text": f"File name: {path.name}"}]
+                   llm.named_text(f"File name: {path.name}", f"File: {pages.file_sha(path)}",
+                                  [f"File name: {Path(was).name}"] if was else [])]
         answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"),
                              max_tokens=32000)
         for fig in (answer["data"] or {}).get("figures", []):
@@ -65,6 +69,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
                 preds.append({
                     "pred_id": f"f{len(preds):07d}", "kind": "figure", "file": rel, "table_ref": None, "address": None,
                     "value": v["value"].strip(), "labels": [x for x in (v["row"], v["column"]) if x],
+                    "row_labels": [v["row"]] if v["row"] else [], "column_labels": [v["column"]] if v["column"] else [],
                     "context": None, "figure_id": fig["figure"], "panel": v["panel"] or None,
                     "metric": v["metric"] or None, "system": None, "unit": None, "metric_concept": None,
                 })

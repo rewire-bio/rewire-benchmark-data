@@ -570,6 +570,7 @@ export const attributeRegistry = {
     label_scope: "text",
     legacy_id: "text",
     limitations: "texts",
+    locator: "json",
     metric: "concept:metric",
     metric_direction: "concept:direction",
     metric_implementation: "text",

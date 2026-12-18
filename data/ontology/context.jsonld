@@ -1019,6 +1019,11 @@
       "@id": "rb:limitations",
       "@nest": "attributes"
     },
+    "locator": {
+      "@id": "rb:locator",
+      "@nest": "attributes",
+      "@type": "@json"
+    },
     "manifest": {
       "@id": "rb:manifest",
       "@nest": "attributes"

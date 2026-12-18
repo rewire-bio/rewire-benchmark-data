@@ -1,6 +1,8 @@
 import hashlib
+import io
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -39,12 +41,45 @@ def test_version_is_stable_and_names_the_output():
     assert run.slug("doi:10.1038/s41467-025-64972-0") == "doi_10.1038_s41467-025-64972-0"
 
 
-def test_paper_files_takes_articles_and_supplements_only():
+def test_paper_files_reads_one_form_of_the_article_and_every_supplement():
     files = run.paper_files(work([f("landing-page", "text/html", "l"), f("article-xml"), f("supplement", "application/zip", "z"),
                                   f("article-pdf", "application/pdf", "p")]))
     assert [(x["path"], x["role"]) for x in files] == [
-        ("article-pdf-0.pdf", "main article"), ("article-xml-1.xml", "main article"), ("supplement-2/", "supplement")]
+        ("article-pdf-0.pdf", "article figures"), ("article-xml-1.xml", "main article"), ("supplement-2/", "supplement")]
     assert files[2]["unpacked_from_zip"] is True
+
+
+def test_article_forms_prefers_markup_unless_it_is_too_small_to_be_the_article():
+    xml, small = {**f("article-xml", sha="x"), "bytes": 90_000}, {**f("article-xml", sha="s"), "bytes": 9_000}
+    html = {**f("article-html", "text/html", "h"), "bytes": 50_000}
+    pdf, pdf2 = f("article-pdf", "application/pdf", "p"), f("article-pdf", "application/pdf", "q")
+    assert run.article_forms([pdf, small, xml, html]) == [xml]
+    assert run.article_forms([pdf, small, html]) == [html]
+    assert run.article_forms([pdf, pdf2, small]) == [pdf, pdf2]
+    assert run.article_forms([small]) == [small]
+
+
+def test_untyped_supplement_takes_its_type_from_the_origin_name():
+    untyped = {**f("supplement", "application/octet-stream", "o"), "origin": "https://x.org/esm/art%3A10/MOESM6_ESM.xlsx?download=1"}
+    assert run.extension(untyped) == "xlsx"
+    assert run.extension({**untyped, "origin": "https://x.org/a/macro.XLSM"}) == "xlsx"
+    assert run.extension({**untyped, "origin": "https://x.org/a/notes.docx"}) == "bin"
+    assert run.extension(f("supplement", "application/octet-stream", "o")) == "bin"
+    assert run.extension(f("supplement", "text/csv; charset=utf-8")) == "csv"
+
+
+def test_data_files_are_read_and_untyped_files_are_typed_from_their_bytes():
+    files = run.paper_files(work([f("article-xml"), f("other", "binary/octet-stream", "d"), f("metadata", "application/json", "m")]))
+    assert [x["path"] for x in files] == ["article-xml-0.xml", "other-1.bin"]
+    def zipped(name):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(name, "x")
+        return buf.getvalue()
+    assert run.sniffed(b"%PDF-1.7 ...") == "pdf" and run.sniffed(zipped("xl/workbook.xml")) == "xlsx"
+    assert run.sniffed(zipped("data/xl/workbook.xml")) == "zip" and run.sniffed(b"plain") is None
+    assert run.sniffed(b"PK not a zip") is None
+    assert run.placed(files[1], "zip") == {**files[1], "path": "other-1/", "unpacked_from_zip": True}
 
 
 def test_pending_skips_done_papers_and_papers_without_full_text():
@@ -60,6 +95,7 @@ def test_extract_reads_a_paper_end_to_end(tmp_path):
     session = Session()
     doc = run.extract(work([f("article-xml")]), tmp_path, session, read_object=lambda sha: XML if sha == SHA else None)
     assert doc["work_id"] == "doi:10.1/x" and doc["extractor_version"] == run.version() and doc["sources"] == [SHA]
+    assert doc["files"] == [{"sha256": SHA, "path": "article-xml-0.xml"}]
     assert doc["model_calls"]["paid"] == session.calls["paid"] >= 2 and doc["cost_usd"] > 0
     values = sorted(r["value"] for r in doc["records"] if r["pred_id"].startswith("column-roles:"))
     assert values == ["0.80", "0.91"]
@@ -74,3 +110,54 @@ def test_manifests_writes_one_file_per_paper(tmp_path):
     written = sorted(p.relative_to(tmp_path / "m").as_posix() for p in (tmp_path / "m").rglob("*.json"))
     assert written == ["doi_10.1_x/manifest.json"]
     assert json.loads((tmp_path / "m" / written[0]).read_text())["work_id"] == "doi:10.1/x"
+
+
+def test_paper_files_carry_the_path_each_file_had_before():
+    files = run.paper_files(work([f("article-xml"), f("article-html", "text/html", "h"), f("supplement", "text/csv", "c")]))
+    assert [(x["path"], x["earlier_path"]) for x in files] == [
+        ("article-xml-0.xml", "article-xml-1.xml"), ("supplement-1.csv", "supplement-2.csv")]
+
+
+def test_command_extracts_pending_papers_and_stops_at_the_cap(tmp_path, monkeypatch, capsys):
+    works = tmp_path / "works.jsonl"
+    missing = {"work_id": "doi:10.1/a", "kind": "paper", "files": [f("article-xml", sha="missing")]}
+    works.write_text(json.dumps(work([f("article-xml")])) + "\n" + json.dumps(missing) + "\n")
+    session = Session()
+    session.spent = 0.0
+    monkeypatch.setattr(run.llm, "Session", lambda cache, cap: session)
+    monkeypatch.setattr(run.sources, "release_object", lambda sha: XML if sha == SHA else None)
+    monkeypatch.setattr(run.extract, "__defaults__", (run.sources.release_object,))
+    assert run.main(["--works", str(works), "--out", str(tmp_path / "out"), "--list-sources", str(tmp_path / "ids")]) == 0
+    assert (tmp_path / "ids").read_text() == "s1\n"
+    assert run.main(["--works", str(works), "--out", str(tmp_path / "out")]) == 0
+    doc = json.loads((tmp_path / "out" / run.version() / "doi_10.1_x.json").read_text())
+    assert len(doc["records"]) >= 2
+    summary = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert summary["extracted"] == 1 and summary["files_missing"] == 1 and summary["stopped_at_cap"] == 0
+
+    def over(*a, **k):
+        raise run.llm.BudgetExceeded("cap reached")
+    session.ask = over
+    done = tmp_path / "done"
+    done.write_text("doi_10.1_a\n")
+    (tmp_path / "out" / run.version() / "doi_10.1_x.json").unlink()
+    assert run.main(["--works", str(works), "--out", str(tmp_path / "out"), "--done", str(done)]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["stopped_at_cap"] == 1
+    assert run.main(["--version"]) == 0
+
+
+def test_untyped_file_is_typed_from_its_bytes_when_the_paper_is_read(tmp_path):
+    untyped = f("supplement", "application/octet-stream", hashlib.sha256(b"%PDF-1.4").hexdigest())
+    seen = {}
+
+    def build(folder, paper, read):
+        seen["paths"] = [x["path"] for x in paper["files"]]
+        raise RuntimeError("stop after the folder is laid out")
+    real, run.sources.build_folder = run.sources.build_folder, build
+    try:
+        run.extract(work([f("article-xml"), untyped]), tmp_path, Session(), read_object=lambda sha: XML if sha == SHA else b"%PDF-1.4")
+    except RuntimeError:
+        pass
+    finally:
+        run.sources.build_folder = real
+    assert seen["paths"] == ["article-xml-0.xml", "supplement-1.pdf"]
