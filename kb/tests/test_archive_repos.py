@@ -132,6 +132,22 @@ class TestAgentRepos(unittest.TestCase):
             self.assertTrue(m["upload"].endswith("/s/"))
 
 
+class TestRoleCheck(unittest.TestCase):
+    def test_mislabelled_supplement_is_reported(self):
+        works = [{"work_id": "w", "files": [{"sha256": "a", "role": "supplement"}, {"sha256": "b", "role": "other"}]}]
+        ref = {"w": {"supplements": [{"name": "s1.zip", "sha256": "a"}, {"name": "s2.zip", "sha256": "b"},
+                                     {"name": "s3.zip", "sha256": "c"}]}}
+        out = ev.role_check(works, ref)
+        self.assertEqual((out["supplements_in_index"], out["labelled_as_supplement"]), (2, 0.5))
+        self.assertEqual(out["mislabelled"], [{"work_id": "w", "name": "s2.zip", "role": "other"}])
+        self.assertIsNone(ev.role_check([], ref)["labelled_as_supplement"])
+
+    def test_roles_command(self):
+        with mock.patch.object(ev, "index_works", return_value=[]), mock.patch("sys.stdout"):
+            self.assertEqual(ev.main(["roles"]), 0)
+        self.assertTrue(ev.index_works(Path(__file__).resolve().parents[2]))
+
+
 class TestEvalRepos(unittest.TestCase):
     def test_repo_score_and_metrics(self):
         self.assertEqual(ev.repo_score(None, []), {})

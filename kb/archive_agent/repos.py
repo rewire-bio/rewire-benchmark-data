@@ -32,6 +32,9 @@ SYSTEM = (
     "whether it is the paper's OWN repository (code, data, models or analysis the paper's authors released for "
     "this work, such as one in a code or data availability statement or introduced with 'our code') or only "
     "MENTIONED (a tool, library, dataset or method by others that the paper used, cited or compared against). "
+    "A repository the paper gives as the place where this work's own code, data, scripts or configurations "
+    "are available is OWN, even when it hosts an earlier project. A repository the paper only used, adapted, "
+    "built on, or gives as where another method's code is available is MENTIONED. "
     'Reply with JSON only: {"own": [numbers of the own repositories]}.')
 
 

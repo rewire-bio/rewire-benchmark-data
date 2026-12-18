@@ -244,3 +244,15 @@ def test_code_repositories_ride_along_without_new_versions(tmp_path):
     assert back["code_repositories"][1] == {"url": "https://github.com/c/d", "relation": "mentioned"}
     merged = migrate.merge_repos([{"url": "u", "relation": "mentioned"}], [{"url": "u", "relation": "own"}])
     assert merged == [{"url": "u", "relation": "own"}]
+
+
+def test_data_files_are_supplements():
+    import build
+    paper = lambda origin, media="binary/octet-stream": build.file_role({"media_type": media, "origin": origin}, "paper")
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/sciadv.x_data_files_s1_and_s2.zip") == "supplement"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/elife-1-supp1.xlsx") == "supplement"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/ADVS-s001.docx") == "supplement"
+    assert paper("https://zenodo.org/api/records/1/files/calls.bed/content") == "supplement"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.pdf", "application/pdf") == "article-pdf"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.xml", "application/xml") == "article-xml"
+    assert paper("https://x.org/paper.pdf", "application/pdf") == "article-pdf"

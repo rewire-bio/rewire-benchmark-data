@@ -110,7 +110,11 @@ def ingest_upload(folder: Path, rel: str, objects: Path, now: str) -> tuple[dict
         verdict, words = check(data, media) if entry.get("role_hint") in ARTICLE_HINTS else ("not-checked", 0)
         sha = migrate.ocfl.sha256(data)
         blobs[sha] = data
-        files.append({"sha256": sha, "role": role_for(entry.get("role_hint"), media, verdict), "media_type": media,
+        role = role_for(entry.get("role_hint"), media, verdict)
+        name = Path(entry["name"]).name
+        if role == "other" and (works_build.SUPPLEMENT.search(name) or works_build.DATA_EXT.search(name)):
+            role = "supplement"
+        files.append({"sha256": sha, "role": role, "media_type": media,
                       "bytes": len(data), "origin": entry.get("url"), "first_seen_at": entry.get("retrieved_at") or now,
                       "licence": entry.get("licence"), "licence_evidence": entry.get("licence_evidence"),
                       "copies": ["r2"], "source_ids": [], "identified_by": "inbox:" + rel,

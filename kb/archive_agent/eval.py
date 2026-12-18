@@ -198,6 +198,30 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
     return done
 
 
+def role_check(works: list[dict], reference: dict[str, dict]) -> dict:
+    """Every verified supplement the archive index holds must carry the role supplement: extraction reads
+    only those. Returns the count checked and the ones labelled otherwise."""
+    roles = {(w["work_id"], f["sha256"]): f["role"] for w in works for f in w["files"]}
+    held = {f["sha256"]: f["role"] for w in works for f in w["files"]}
+    checked, wrong = 0, []
+    for wid, ref in reference.items():
+        for s in ref.get("supplements") or []:
+            role = roles.get((wid, s.get("sha256"))) or held.get(s.get("sha256"))
+            if role is None:
+                continue
+            checked += 1
+            if role != "supplement":
+                wrong.append({"work_id": wid, "name": s["name"], "role": role})
+    return {"supplements_in_index": checked, "mislabelled": wrong,
+            "labelled_as_supplement": round(1 - len(wrong) / checked, 3) if checked else None}
+
+
+def index_works(root: Path) -> list[dict]:
+    sys.path.insert(0, str(root / "kb" / "works"))
+    import build as works_build
+    return works_build.build(*works_build.load(root))
+
+
 def run_shards(a, argv) -> None:
     """Start a.workers copies of this command, each on its own shard, then add their rows to results."""
     import subprocess
@@ -235,6 +259,8 @@ def main(argv=None) -> int:
     r.add_argument("--browser-only", action="store_true", help="skip the open sources: scores the browser tier and its model")
     r.add_argument("--workers", type=int, default=1, help="papers fetched side by side, one process each")
     r.add_argument("--shard", help=argparse.SUPPRESS)
+    rc = sub.add_parser("roles", help="check every verified supplement in the archive index is labelled one")
+    rc.add_argument("--root", default=str(HERE.parents[1]))
     c = sub.add_parser("compare")
     c.add_argument("--results", required=True)
     c.add_argument("--baseline", required=True)
@@ -267,6 +293,10 @@ def main(argv=None) -> int:
         (out / "summary.md").write_text(text)
         (out / "metrics.json").write_text(json.dumps({"version": agent_version(), **by_split(rows)}, indent=1) + "\n")
         print(text)
+    elif a.cmd == "roles":
+        out = role_check(index_works(Path(a.root)), supplement_truth.load_reference())
+        print(json.dumps(out, indent=1))
+        return 1 if out["mislabelled"] else 0
     else:
         print(compare(load(Path(a.results)), load(Path(a.baseline))))
     return 0
