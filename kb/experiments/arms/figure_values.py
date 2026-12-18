@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import llm
 from arms import pages, pdf_rules
 
 NAME = "figure-values"
@@ -55,7 +56,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
         if not pages.has_figure(lines, path, count):
             continue
         content = [pages.page_image(path, number, page, cfg["dpi"]),
-                   {"type": "text", "text": f"File name: {path.name}"}]
+                   llm.named_text(f"File name: {path.name}", f"File: {pages.file_sha(path)}")]
         answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"),
                              max_tokens=32000)
         for fig in (answer["data"] or {}).get("figures", []):

@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 # US dollars per million tokens (input, output), Anthropic API list prices read 16 Dec 2026.
@@ -39,17 +40,35 @@ class BudgetExceeded(RuntimeError):
 IMAGE_IDS: dict[str, str] = {}
 
 
-def keyed_content(content: list[dict]) -> list[dict]:
+# A text block that names a file is keyed with the file's sha256 in place of the name, so the same
+# paper laid out under other file names replays the same answers. Registered as text -> keyed text.
+TEXT_IDS: dict[str, str] = {}
+
+
+def named_text(text: str, keyed: str) -> dict:
+    """A text block whose cache key uses `keyed` (the same text with file names replaced by hashes)."""
+    TEXT_IDS[text] = keyed
+    return {"type": "text", "text": text}
+
+
+def keyed_content(content: list[dict], names: bool = True) -> list[dict]:
     out = []
     for b in content:
         data = b.get("source", {}).get("data") if b.get("type") == "image" else None
         ident = IMAGE_IDS.get(hashlib.sha256(data.encode()).hexdigest()) if data else None
-        out.append({"type": "image", "image_id": ident} if ident else b)
+        if ident:
+            out.append({"type": "image", "image_id": ident})
+        elif names and b.get("type") == "text" and b["text"] in TEXT_IDS:
+            out.append({"type": "text", "text": TEXT_IDS[b["text"]]})
+        else:
+            out.append(b)
     return out
 
 
-def call_key(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int) -> str:
-    body = json.dumps({"model": model, "effort": effort, "system": system, "content": keyed_content(content),
+def call_key(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int,
+             names: bool = True) -> str:
+    """`names=False` gives the key used before file names were replaced by hashes."""
+    body = json.dumps({"model": model, "effort": effort, "system": system, "content": keyed_content(content, names),
                        "schema": schema, "repeat": repeat}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(body.encode()).hexdigest()
 
@@ -96,6 +115,11 @@ class Session:
             raise ValueError(f"model {model} has no pinned price; add it to PRICES")
         key = call_key(model, effort, system, content, schema, repeat)
         path = self.cache / "llm" / f"{key}.json"
+        if not path.exists():
+            # An answer stored under the file-name key is the same answer: keep it under the new key.
+            legacy = self.cache / "llm" / f"{call_key(model, effort, system, content, schema, repeat, names=False)}.json"
+            if legacy != path and legacy.exists():
+                shutil.copyfile(legacy, path)
         if path.exists():
             self.calls["cached"] += 1
             record = json.loads(path.read_text())

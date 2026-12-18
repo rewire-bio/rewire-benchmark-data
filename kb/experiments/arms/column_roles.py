@@ -12,7 +12,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-from arms import grid_cells
+import llm
+from arms import grid_cells, pages
 
 NAME = "column-roles"
 MODELS = ["claude-opus-5-5"]
@@ -85,7 +86,11 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
         text, data_cols = render(cells, cfg)
         if not data_cols:
             continue
-        content = [{"type": "text", "text": f"Table: {key}\nColumns to label: {', '.join(data_cols)}\n\n{text}"}]
+        body = f"\nColumns to label: {', '.join(data_cols)}\n\n{text}"
+        name = cells[0]["locator"]["file"]
+        source = folder / name
+        keyed = key.replace(name, pages.file_sha(source), 1) if source.is_file() else key
+        content = [llm.named_text(f"Table: {key}{body}", f"Table: {keyed}{body}")]
         answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"), max_tokens=16000)
         for col in (answer["data"] or {}).get("columns", []):
             if col["column"] in data_cols:

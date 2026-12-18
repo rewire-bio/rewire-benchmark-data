@@ -47,11 +47,16 @@ def image_block(data: bytes) -> dict:
 _FILE_SHA: dict[Path, str] = {}
 
 
+def file_sha(path: Path) -> str:
+    if path not in _FILE_SHA:
+        _FILE_SHA[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return _FILE_SHA[path]
+
+
 def page_image(path: Path, number: int, page, dpi: int) -> dict:
     """The page as an image block, registered so its answer is cached by file, page and resolution."""
     import llm
-    if path not in _FILE_SHA:
-        _FILE_SHA[path] = hashlib.sha256(path.read_bytes()).hexdigest()
+    file_sha(path)
     block = image_block(png(page, dpi))
     data = block["source"]["data"]
     llm.IMAGE_IDS[hashlib.sha256(data.encode()).hexdigest()] = f"pdf-page:{_FILE_SHA[path]}:{number}:{dpi}"
