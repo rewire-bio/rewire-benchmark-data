@@ -195,6 +195,43 @@ class TestSources(unittest.TestCase):
         self.assertEqual(sources.zenodo({"doi": "10.5281/zenodo.5"}, get_json=gj)[0]["role_hint"], "article-pdf")
 
 
+class TestPreprintSupplements(unittest.TestCase):
+    def test_supplements_from_the_jats_xml(self):
+        xml = (b'<article><supplementary-material position="float" hwp:id="DC1"><label>Figures</label>'
+               b'<media xlink:href="supplements/688590_file02.pdf" position="float" hwp:id="media-1"/></supplementary-material>'
+               b'<supplementary-material hwp:id="DC3"><media xlink:href="supplements/688590_file04.xlsx" hwp:id="media-3"/>'
+               b'</supplementary-material></article>')
+        got = sources.preprint_supplements(
+            xml, "https://www.biorxiv.org/content/early/2025/11/27/2025.11.27.688590.source.xml")
+        self.assertEqual([c["url"] for c in got], [
+            "https://www.biorxiv.org/content/biorxiv/early/2025/11/27/2025.11.27.688590/DC1/embed/media-1.pdf?download=true",
+            "https://www.biorxiv.org/content/biorxiv/early/2025/11/27/2025.11.27.688590/DC3/embed/media-3.xlsx?download=true"])
+        self.assertEqual(sources.preprint_supplements(xml, "https://example.org/x.xml"), [])
+
+
+class TestAliasSupplements(unittest.TestCase):
+    def test_open_sources_takes_supplements_from_a_preprint_alias(self):
+        jats = "https://www.medrxiv.org/content/early/2026/01/30/2026.01.27.1.source.xml"
+        xml = XML_ARTICLE.replace(b"</body>", b'</body><supplementary-material hwp:id="DC1"><media xlink:href="s/f.xlsx" hwp:id="media-1"/></supplementary-material>')
+
+        def gj(url):
+            if "api.biorxiv.org/details/medrxiv/10.64898/2026.01.27.1" in url:
+                return {"collection": [{"version": "1", "jatsxml": jats}]}
+            return None
+
+        def get(url, **kw):
+            if url == jats:
+                return 200, "text/xml", xml, url
+            if "DC1/embed/media-1.xlsx" in url:
+                return 200, "application/zip", b"PK\x03\x04" + b"z" * 2000, url
+            return 404, None, b"", url
+
+        rec = {"work_id": "doi:10.21203/rs.3.rs-1", "doi": "10.21203/rs.3.rs-1", "aliases": ["doi:10.64898/2026.01.27.1"]}
+        files, log = agent.open_sources(rec, get=get, get_json=gj)
+        self.assertEqual([f["role"] for f in files], ["supplement"])
+        self.assertIn("medrxiv/early/2026/01/30/2026.01.27.1/DC1/embed/media-1.xlsx", files[0]["url"])
+
+
 class TestCheck(unittest.TestCase):
     def test_verdicts(self):
         self.assertEqual(check.verdict(XML_ARTICLE, "article-pdf")[:2], (True, "article-xml"))

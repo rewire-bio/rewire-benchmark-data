@@ -74,7 +74,31 @@ def open_sources(rec: dict, get=net.get, get_json=net.get_json) -> tuple[list[di
         if ok:
             files.append({**c, "raw": raw, "role": role, "url": c["url"], "final_url": final, "retrieved_at": now()})
             have.add(role)
+            if role == "article-xml" and c["via"] in ("biorxiv", "medrxiv"):
+                _preprint_supplements(raw, c, files, log, have, get)
+    # A journal or Research Square version without supplements: its bioRxiv or medRxiv copy may have them.
+    for alias in [a for a in rec.get("aliases") or [] if a.startswith(("doi:10.1101/", "doi:10.64898/"))]:
+        if "supplement" in have:
+            break
+        for c in sources.biorxiv({"doi": alias.removeprefix("doi:")}, get_json=get_json):
+            if c["role_hint"] == "article-xml":
+                status, _, raw, _ = get(c["url"])
+                ok, _, why = verdict(raw, "article-xml")
+                log.append({"tier": 2, "via": c["via"], "url": c["url"], "status": status, "role": "alias-xml",
+                            "ok": ok, "check": why})
+                if ok:
+                    _preprint_supplements(raw, c, files, log, have, get)
     return files, log
+
+
+def _preprint_supplements(xml: bytes, c: dict, files: list, log: list, have: set, get) -> None:
+    for s in sources.preprint_supplements(xml, c["url"], c.get("licence")):
+        status, _, raw, final = get(s["url"])
+        ok, role, why = verdict(raw, "supplement")
+        log.append({"tier": 2, "via": s["via"], "url": s["url"], "status": status, "role": role, "ok": ok, "check": why})
+        if ok:
+            files.append({**s, "raw": raw, "role": role, "final_url": final, "retrieved_at": now()})
+            have.add(role)
 
 
 def write_upload(out: Path, day: str, upload_id: str, rec: dict, request: str, files: list[dict], log: list[dict],

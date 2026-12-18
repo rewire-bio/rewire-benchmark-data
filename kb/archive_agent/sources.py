@@ -91,6 +91,23 @@ def biorxiv(rec: dict, get_json=net.get_json) -> list[dict]:
     return []
 
 
+JATS_EARLY = re.compile(r"^https://(www\.(?:bio|med)rxiv\.org)/content/early/(\d{4}/\d\d/\d\d)/([^/]+?)\.source\.xml$")
+SUPP_MEDIA = re.compile(r'<supplementary-material[^>]*hwp:id="(DC\d+)".*?<media[^>]*xlink:href="[^"]*?\.(\w+)"[^>]*hwp:id="(media-\d+)"', re.S)
+
+
+def preprint_supplements(xml: bytes, jats_url: str, licence=None) -> list[dict]:
+    """bioRxiv and medRxiv list each supplement in the paper's JATS XML; the file sits at a fixed path."""
+    m = JATS_EARLY.match(jats_url or "")
+    if not m:
+        return []
+    host, day, key = m.groups()
+    site = host.split(".")[1]
+    ev = f"{site} JATS XML supplementary-material"
+    return [cand(f"https://{host}/content/{site}/early/{day}/{key}/{dc}/embed/{media}.{ext}?download=true",
+                 "supplement", site, licence, ev)
+            for dc, ext, media in SUPP_MEDIA.findall(xml.decode("utf-8", "ignore"))]
+
+
 def unpaywall(rec: dict, get_json=net.get_json) -> list[dict]:
     email = os.environ.get("UNPAYWALL_EMAIL")
     if not rec.get("doi") or not email:
