@@ -125,6 +125,24 @@ class TestSources(unittest.TestCase):
         self.assertTrue(c[4]["url"].endswith("10.1101/2025.01.01.111111v2.full.pdf"))
         self.assertEqual(sources.arxiv({"arxiv": "2501.1", "work_id": "doi:10.1234/x"})[0]["role_hint"], "preprint")
 
+    def test_pmc_open_access_bucket_comes_first(self):
+        def gj(url):
+            if "europepmc" in url:
+                return {"resultList": {"result": [{"pmcid": "PMC7", "license": "cc by"}]}}
+            if url.endswith("PMC7.1/PMC7.1.json") or url.endswith("PMC7.2/PMC7.2.json"):
+                v = url.rsplit(".", 2)[1]
+                return {"version": int(v), "license_code": "CC BY",
+                        "xml_url": f"s3://pmc-oa-opendata/PMC7.{v}/PMC7.{v}.xml?md5=a",
+                        "pdf_url": f"s3://pmc-oa-opendata/PMC7.{v}/PMC7.{v}.pdf?md5=b",
+                        "media_urls": [f"s3://pmc-oa-opendata/PMC7.{v}/s1.docx?md5=c", f"s3://pmc-oa-opendata/PMC7.{v}/f1.jpg?md5=d"]}
+            return None
+        c = sources.europepmc({"doi": "10.1234/x"}, get_json=gj)
+        self.assertEqual([(x["via"], x["role_hint"]) for x in c[:3]],
+                         [("pmc-oa", "article-xml"), ("pmc-oa", "article-pdf"), ("pmc-oa", "supplement")])
+        self.assertEqual(c[2]["url"], "https://pmc-oa-opendata.s3.amazonaws.com/PMC7.2/s1.docx")
+        self.assertEqual(c[0]["licence"], "CC BY")
+        self.assertEqual(len(c), 6)
+
     def test_zenodo(self):
         gj = lambda url: {"metadata": {"license": {"id": "cc-by-4.0"}}, "files": [{"key": "p.pdf", "links": {"self": "https://z/p.pdf"}}]}
         self.assertEqual(sources.zenodo({"doi": "10.5281/zenodo.5"}, get_json=gj)[0]["role_hint"], "article-pdf")
@@ -201,6 +219,22 @@ class FakeBrowser:
         return (200 if raw else 404), None, raw
 
 
+class TestSupplementLinks(unittest.TestCase):
+    def test_supplement_links(self):
+        links = [{"text": "Supplementary Information", "href": "https://static-content.springer.com/esm/art%3A1/MediaObjects/1_MOESM1_ESM.pdf"},
+                 {"text": "Download", "href": "https://ars.els-cdn.com/content/image/1-s2.0-S1-mmc2.xlsx"},
+                 {"text": "Supplementary data", "href": "https://pub.example/file.pdf"},
+                 {"text": "Article PDF", "href": "https://pub.example/article.pdf"},
+                 {"text": "Cited paper", "href": "https://doi.org/10.1234/other"},
+                 {"text": "media", "href": "https://www.biorxiv.org/content/biorxiv/early/2025/01/01/1/DC1/embed/media-1.pdf"}]
+        self.assertEqual(browser.supplement_pages("https://www.biorxiv.org/content/10.1101/2025.01.01.1v2.full"),
+                         ["https://www.biorxiv.org/content/10.1101/2025.01.01.1v2.supplementary-material"])
+        self.assertEqual(browser.supplement_pages("https://www.nature.com/articles/x"), [])
+        got = browser.supplement_links(links)
+        self.assertEqual(len(got), 4)
+        self.assertNotIn("https://pub.example/article.pdf", got)
+
+
 class TestArchiveOne(unittest.TestCase):
     def test_open_sources_then_browser_then_upload(self):
         def gj(url):
@@ -225,8 +259,10 @@ class TestArchiveOne(unittest.TestCase):
         self.assertEqual(r["status"], "archived")
         self.assertEqual(sorted(f["role"] for f in r["files"]), ["article-xml", "supplement"])
         tier3 = [e for e in r["log"] if e.get("tier") == 3]
-        self.assertEqual([e["action"] for e in tier3], ["open", "download", "download", "follow", "done"])
-        self.assertFalse(tier3[1]["ok"])
+        self.assertEqual([e["action"] for e in tier3], ["open", "harvest", "download", "download", "follow", "done"])
+        self.assertTrue(tier3[1]["ok"])  # the supplement link is taken by code, before the model asks
+        self.assertFalse(tier3[2]["ok"])
+        self.assertEqual(tier3[3]["error"], "already downloaded")
         with tempfile.TemporaryDirectory() as tmp:
             d = agent.write_upload(Path(tmp), "2026-12-17", "gha-1-1", r["rec"], "10.1234/X", r["files"], r["log"],
                                    "test", None, r["resolved_by"])

@@ -12,6 +12,10 @@ import urllib.parse
 from . import net
 
 EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
+# NCBI's PMC Open Access bucket: article PDF, JATS XML and every supplement of each open-access PMC article,
+# with a JSON record per version. Europe PMC's own fullTextXML and PDF render often fail (500, 403).
+PMC_OA = "https://pmc-oa-opendata.s3.amazonaws.com"
+FIGURE = re.compile(r"\.(jpe?g|gif|png|tiff?)$", re.I)
 Q = urllib.parse.quote
 
 
@@ -29,11 +33,35 @@ def europepmc(rec: dict, get_json=net.get_json) -> list[dict]:
             licence = hits[0].get("license")
     if not pmcid:
         return []
+    out = pmc_oa(pmcid, get_json)
     ev = f"Europe PMC record {pmcid}" + (f" licence {licence}" if licence else "")
-    return [cand(f"{EPMC}/{pmcid}/fullTextXML", "article-xml", "europepmc", licence, ev),
+    return out + [cand(f"{EPMC}/{pmcid}/fullTextXML", "article-xml", "europepmc", licence, ev),
             cand(f"https://europepmc.org/backend/ptpmcrender.fcgi?accid={pmcid}&blobtype=pdf", "article-pdf",
                  "europepmc", licence, ev),
             cand(f"{EPMC}/{pmcid}/supplementaryFiles", "supplement", "europepmc", licence, ev)]
+
+
+def _s3(url: str) -> str:
+    return PMC_OA + "/" + url.removeprefix("s3://pmc-oa-opendata/").split("?", 1)[0]
+
+
+def pmc_oa(pmcid: str, get_json=net.get_json) -> list[dict]:
+    """The latest version's PDF, XML and supplements (figure images left out) from the PMC OA bucket."""
+    meta = None
+    for v in range(1, 10):
+        m = get_json(f"{PMC_OA}/{pmcid}.{v}/{pmcid}.{v}.json")
+        if not m:
+            break
+        meta = m
+    if not meta:
+        return []
+    lic = meta.get("license_code")
+    ev = f"PMC Open Access record {pmcid}.{meta.get('version')}" + (f" licence {lic}" if lic else "")
+    out = [cand(_s3(meta[k]), role, "pmc-oa", lic, ev)
+           for k, role in (("xml_url", "article-xml"), ("pdf_url", "article-pdf")) if meta.get(k)]
+    out += [cand(_s3(u), "supplement", "pmc-oa", lic, ev) for u in meta.get("media_urls") or []
+            if not FIGURE.search(u.split("?", 1)[0])]
+    return out
 
 
 def arxiv(rec: dict, **_) -> list[dict]:
