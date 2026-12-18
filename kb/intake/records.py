@@ -75,6 +75,10 @@ def numeric(printed: str) -> tuple[str | None, bool]:
         return None, False
 
 
+# A header that is a tally: "Missing Count", "n called", "No. of variants".
+COUNT = re.compile(r"\bcount\b|^\s*(n|no\.?|number)[ _]+(of\s+)?\w", re.I)
+
+
 class Vocab:
     def __init__(self):
         import extract as kb_extract
@@ -91,24 +95,71 @@ class Vocab:
         key, count, _ = self.kb_extract.resolve_metric_heading(self.metrics, text)
         return key if key and count <= 1 and key in self.valid else None
 
+    def caption_metrics(self, caption: str) -> dict[str, str]:
+        """Metric label to concept for every metric a caption names. A label inside a longer label
+        that also matched ("correlation" in "Pearson correlation") is left out."""
+        low = caption.casefold()
+        spans = []
+        for label in self.metrics:
+            if len(label) > 2 and label in low:
+                key = self.heading(label)  # the one concept the label settles on, as for a column heading
+                if key:
+                    spans += [(m.start(), m.end(), label, key)
+                              for m in re.finditer(r"(?<![\w-])" + re.escape(label) + r"(?![\w-])", low)]
+        return {s[2]: s[3] for s in spans
+                if not any(o[0] <= s[0] and s[1] <= o[1] and (o[1] - o[0]) > (s[1] - s[0]) for o in spans)}
+
     def in_caption(self, caption: str) -> str | None:
         """The metric a caption names, when it names exactly one."""
-        low = caption.casefold()
-        found = {k for label, keys in self.metrics.items() if len(label) > 2
-                 and re.search(r"(?<![\w-])" + re.escape(label) + r"(?![\w-])", low) for k in keys}
-        found &= self.valid
+        found = set(self.caption_metrics(caption).values())
         return found.pop() if len(found) == 1 else None
+
+    def by_caption(self, heading: str, caption: str) -> str | None:
+        """The one metric of a caption that a column heading abbreviates: "CDS-Short Edit" under a
+        caption naming edit distance, or "Succ." under one naming success rate."""
+        words = re.findall(r"[^\W_]+\.?", heading.casefold())
+        found = set()
+        for label, key in self.caption_metrics(caption).items():
+            parts = re.findall(r"[^\W_]+", label)
+            for w in words:
+                stem = w.rstrip(".")
+                if len(stem) >= 3 and any(part == stem or (w.endswith(".") and part.startswith(stem)) for part in parts):
+                    found.add(key)
+        return found.pop() if len(found) == 1 else None
+
+    def named(self, text: str) -> tuple[str | None, bool]:
+        """(concept, settled) for one label. Settled means the label names a metric."""
+        text = re.sub(r"\(?[\u2191\u2193]\)?", " ", text).strip()  # direction arrows in headings
+        tries = [text]
+        inner = re.fullmatch(r"\s*(.+?)\s*\(([^()]+)\)\s*", text)
+        if inner:
+            tries += [inner.group(1), inner.group(2)]  # "Matthews correlation coefficient (MCC)"
+        for t in tries:
+            key, count, _ = self.kb_extract.resolve_metric_heading(self.metrics, t)
+            if key and count <= 1 and key in self.valid:
+                return key, True
+        if COUNT.search(text):
+            return "count", True
+        return None, False
 
     def metric(self, pred: dict, caption: str = "") -> tuple[str | None, str, str]:
         """The metric concept of a value, where it was read (its own labels, nearest first, then the
         caption of its table) and the label that named it."""
         for text in [pred.get("metric") or ""] + list(reversed(pred.get("labels") or [])):
             if text.strip():
-                key, count, _ = self.kb_extract.resolve_metric_heading(self.metrics, text)
-                if key and count <= 1:
-                    return (key, "label", text) if key in self.valid else (None, "", "")
-        key = self.in_caption(caption) if caption else None
-        return (key, "caption", "") if key else (None, "", "")
+                key, settled = self.named(text)
+                if settled:
+                    return (key, "label", text) if key else (None, "", "")
+        if not caption:
+            return None, "", ""
+        key = self.in_caption(caption)
+        if key:
+            return key, "caption", ""
+        for text in reversed(pred.get("column_labels") or pred.get("labels") or []):
+            key = self.by_caption(text, caption)
+            if key:
+                return key, "caption", text
+        return None, "", ""
 
 
 def locate(pred: dict) -> dict:
@@ -179,6 +230,71 @@ def system_label(pred: dict, vocab: "Vocab | None" = None) -> str:
     return ""
 
 
+SPREAD = [  # the last column label of a spread column, and what it holds
+    (re.compile(r"^\W*(sd|s\.d\.|std|stdev|std\.? ?dev\w*|standard deviation)\W*$", re.I), "standard_deviation", "value"),
+    (re.compile(r"^\W*(se|s\.e\.|sem|stderr|std\.? ?err\w*|standard error)\W*$", re.I), "standard_error", "value"),
+    (re.compile(r"^(.*[ _.-])?((95 ?% ?)?ci[ _.-]*(95[ _.-]*)?(lower|low|lo|lb)|(lower|low) (95 ?% ?)?(ci|bound|limit))\W*$", re.I),
+     "confidence_interval", "lower"),
+    (re.compile(r"^(.*[ _.-])?((95 ?% ?)?ci[ _.-]*(95[ _.-]*)?(upper|up|high|hi|ub)|(upper|high) (95 ?% ?)?(ci|bound|limit))\W*$", re.I),
+     "confidence_interval", "upper"),
+]
+
+
+def spread_of(pred: dict) -> tuple[str, str] | None:
+    """(uncertainty type, field) when the value sits in a spread column of a table, such as SD or CI lower."""
+    if not pred.get("address"):
+        return None
+    last = (pred.get("column_labels") or pred.get("labels") or [""])[-1]
+    return next(((kind, field) for rx, kind, field in SPREAD if rx.match(last or "")), None)
+
+
+def cell_of(address: str) -> tuple[int, int] | None:
+    """(row, column) of a markup address (r3c2) or a spreadsheet one (D2)."""
+    m = re.fullmatch(r"r(\d+)c(\d+)", address)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = re.fullmatch(r"([A-Z]+)(\d+)", address)
+    if not m:
+        return None
+    col = 0
+    for ch in m.group(1):
+        col = col * 26 + ord(ch) - 64
+    return int(m.group(2)), col
+
+
+def spreads(records: list[dict]) -> dict[str, dict]:
+    """pred_id of a table value to the uncertainty printed in the spread columns to its right, up to
+    the next value column of the same row."""
+    rows: dict[tuple, list] = {}
+    for pred in records:
+        at = cell_of(pred["address"]) if pred.get("address") else None
+        if at:
+            rows.setdefault((pred.get("table_ref") or pred.get("context"), at[0]), []).append((at[1], pred))
+    found: dict[str, dict] = {}
+    for cells in rows.values():
+        owner = None
+        for _, pred in sorted(cells, key=lambda c: c[0]):
+            spread = spread_of(pred)
+            if not spread:
+                owner = pred
+                continue
+            number = numeric(pred["value"].strip())[0]
+            if owner is not None and number is not None:
+                entry = found.setdefault(owner["pred_id"], {})
+                entry.setdefault(spread[0], {})[spread[1]] = number
+                entry[spread[0]].setdefault("columns", []).append((pred.get("column_labels") or pred.get("labels") or [""])[-1])
+                entry[spread[0]].setdefault("values", []).append(pred["pred_id"])
+    out = {}
+    for pred_id, kinds in found.items():
+        for kind in ("confidence_interval", "standard_deviation", "standard_error"):
+            got = kinds.get(kind)
+            if got and (("lower" in got and "upper" in got) if kind == "confidence_interval" else "value" in got):
+                out[pred_id] = {"type": kind, **{k: v for k, v in got.items() if k not in ("columns", "values")},
+                                "source_column": "; ".join(got["columns"])[:200], "_values": got["values"]}
+                break
+    return out
+
+
 def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None) -> dict:
     """`captions(pred)` gives the caption of a value's table for extractions that do not carry one."""
     work = short(source_id)
@@ -188,15 +304,20 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "metric_from_caption": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "metric_from_caption": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
         out.setdefault(rec["id"], rec)
         return rec["id"]
 
+    spread = spreads(doc["records"])
+    attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
     for pred in doc["records"]:
         counts["values"] += 1
+        if spread_of(pred):
+            counts["spread"] += 1  # an uncertainty of a neighbouring value, attached to it when that is written
+            continue
         printed = pred["value"].strip()
         number, percent = numeric(printed)
         if number is None:
@@ -276,6 +397,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         bare = metric_label if metric_label.strip().casefold() in vocab.metrics else None
         qualifier = [x for x in pred.get("labels") or [] if x and x not in (label, bare)]
         key = (eval_id, metric, "; ".join(qualifier)[:300])
+        if key in seen and pred.get("address"):
+            # Another cell of the table has the same labels (a label column the parser did not
+            # read as one). They are different results, so the cell tells them apart.
+            qualifier.insert(0, f"cell {pred['address']}")
+            key = (eval_id, metric, "; ".join(qualifier)[:300])
+            counts["same_labels"] += 1
         if key in seen:
             # Two values the store could not tell apart: same evaluation, metric and qualifier.
             counts["duplicate"] += 1
@@ -295,16 +422,22 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                             "metric_direction": vocab.directions.get(metric, "unknown"),
                             "unit": "percent" if percent else "unit-unreported",
                             "source_locator": loc, "locator": place, "extraction_id": pred["pred_id"], **stamp,
-                            "missing_metadata": {"uncertainty": {"reason": "unextracted"},
+                            **({"uncertainty": {k: v for k, v in spread[pred["pred_id"]].items() if k != "_values"}}
+                               if pred["pred_id"] in spread else {}),
+                            "missing_metadata": {**({} if pred["pred_id"] in spread else {"uncertainty": {"reason": "unextracted"}}),
                                                  "eligible_count": {"reason": "unextracted"},
                                                  "scored_count": {"reason": "unextracted"}}}})
         counts["written"] += 1
+        counts["with_uncertainty"] += pred["pred_id"] in spread
+        for value in spread.get(pred["pred_id"], {}).get("_values", []):
+            attached[value] = res_id
         counts["system_linked"] += bool(parent)
         counts["benchmark_linked"] += bool(benchmark)
         counts["dataset_linked"] += linked_dataset
 
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts,
             "records": sorted(out.values(), key=lambda r: r["id"]),
+            "uncertainty_of": attached,
             "entity_requests": sorted(requests.values(), key=lambda r: r["name"].casefold()),
             "metric_requests": sorted(({"printed": k, "values": n} for k, n in unknown_metrics.items()),
                                       key=lambda r: -r["values"])}

@@ -1,0 +1,65 @@
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(HERE), str(HERE.parent / "gold")]
+import eval as writer_eval  # noqa: E402
+import records  # noqa: E402
+
+
+def cell(cid, address, value, metric, system, category="result"):
+    return {"cell_id": cid, "item": "a.xml#t1", "kind": "markup_table", "address": address, "printed_value": value,
+            "locator": {"kind": "markup_table", "file": "a.xml", "table_id": "t1"}, "marker": None, "category": category,
+            "semantic": {"is_result": True, "metric_printed": metric, "metric_concept": None, "system_printed": system},
+            "group_id": None, "unresolved": False, "row_labels": [system], "column_headers": [metric], "stored": None}
+
+
+def pred(pid, address, value, row, col):
+    return {"pred_id": pid, "kind": "table", "file": "a.xml", "table_ref": "a.xml#t1", "address": address, "value": value,
+            "labels": [row, col], "row_labels": [row], "column_labels": [col], "context": None, "figure_id": None,
+            "panel": None, "metric": None, "system": None}
+
+
+GOLD = [cell("c1", "r1c1", "0.91", "AUROC", "Net"), cell("c2", "r1c2", "0.02", "SD", "Net"),
+        cell("c3", "r2c1", "0.80", "AUROC", "BLAST"), cell("c4", "r2c3", "7", "Vendi", "BLAST"),
+        cell("c5", "r3c1", "12", "n", "Net", category="count-or-descriptive")]
+PREDS = [pred("p1", "r1c1", "0.91", "Net", "AUROC"), pred("p2", "r1c2", "0.02", "Net", "SD"),
+         pred("p3", "r2c1", "0.80", "Baseline BLAST", "AUROC"), pred("p4", "r2c3", "7", "Baseline BLAST", "Vendi")]
+
+
+class Catalogue:
+    pass
+
+
+def build(paper, preds, source_id, doi):
+    doc = {"work_id": f"doi:{doi}", "extractor_version": "t", "records": preds}
+    return records.build(doc, source_id, "", Catalogue(), lambda q, c: {}, records.Vocab())
+
+
+def test_names_of_one_system():
+    assert writer_eval.same("Model-A", "model a") and not writer_eval.same("", "") and not writer_eval.same("A", "B")
+    assert writer_eval.within("Baseline BLAST", "BLAST") and not writer_eval.within("BLASTN", "BLAST")
+    assert not writer_eval.within("x", "")
+
+
+def test_writer_is_scored_on_gold_result_cells(tmp_path, capsys, monkeypatch):
+    gold = tmp_path / "gold" / "p1"
+    gold.mkdir(parents=True)
+    (gold / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in GOLD))
+    (gold / "items.json").write_text(json.dumps({"a.xml#t1": {"kind": "markup_table", "status": "transcribed"}}))
+    (gold / "metadata.json").write_text(json.dumps({"source_id": "src-x", "doi": "10.1/x"}))
+    (tmp_path / "gold" / "p2").mkdir()
+    (tmp_path / "gold" / "p2" / "gold.jsonl").write_text("")
+    preds = tmp_path / "preds"
+    preds.mkdir()
+    (preds / "p1.jsonl").write_text("".join(json.dumps(p) + "\n" for p in PREDS))
+    out = writer_eval.run(tmp_path / "gold", preds, records.Vocab(), build)
+    total = out["total"]
+    assert total["gold_results"] == 4 and total["extracted"] == 4
+    assert total["written"] == 0.75  # two results and the SD attached to one; Vendi is not in the vocabulary
+    assert total["metric_agreement"] == 1.0 and total["system_agreement"] == 0.5 and total["system_named"] == 1.0
+    assert list(out["papers"]) == ["p1"] and out["macro_written"] == 0.75
+    monkeypatch.setattr(records, "catalogue_and_matcher", lambda: (Catalogue(), lambda q, c: {}))
+    assert writer_eval.main(["--gold", str(tmp_path / "gold"), "--preds", str(preds), "--out", str(tmp_path / "o.json")]) == 0
+    assert json.loads(capsys.readouterr().out)["written"] == 0.75 and (tmp_path / "o.json").is_file()
