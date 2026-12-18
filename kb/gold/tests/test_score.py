@@ -31,6 +31,7 @@ def test_repeated_value_pairs_by_labels():
     preds = [pred("p1", "0.91", ["CNN", "AUC", "Set-2"]), pred("p2", "0.91", ["BERT", "AUC", "Set-1"])]
     r = score.score_paper(gold, items(), preds, TAU)
     assert r["matched"] == 2 and r["false_positives"] == 0
+    assert sorted((m["pred_id"], m["cell_id"]) for m in r["matches"]) == [("p1", "b"), ("p2", "a")]
 
 
 def test_leading_number_never_matches():

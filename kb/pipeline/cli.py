@@ -23,7 +23,7 @@ import json
 import sys
 from pathlib import Path
 
-from kb.pipeline import runner
+from kb.pipeline import e2e, legacy, runner
 from kb.pipeline import works as works_mod
 from kb.pipeline.contracts import MODELS, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
@@ -54,6 +54,20 @@ def choose(works: list[Work], papers: list[str] | None, all_: bool, gold: bool, 
     return chosen[:limit] if limit else chosen
 
 
+def end_to_end(works: list[Work], stages: list, report: RunReport, store: Store) -> dict | None:
+    """The end-to-end score, when the compare check exists to say what is comparison-ready."""
+    if not legacy.exists("compare/compare.py") or "records" not in report.summary:
+        return None
+    by_name = {s.name: s for s in stages}
+
+    def output(name: str, work: Work):
+        stage = by_name[name]
+        env = store.read(stage.folder, report.versions[name], work.work_id)
+        return stage.output.model_validate(env.payload) if env and env.status == "ok" else None
+
+    return e2e.score(works, output)
+
+
 def table(report: RunReport) -> str:
     lines = [
         f"run {report.run_id}: {len(report.papers)} papers, {report.start} to {report.stop}, "
@@ -78,6 +92,14 @@ def table(report: RunReport) -> str:
                 key = f"{r.stage} {r.status}: {r.reason}"
                 counts[key] = counts.get(key, 0) + 1
     reasons = [f"{k} ({n} papers)" if n > 1 else k for k, n in sorted(counts.items())]
+    if report.e2e:
+        e = report.e2e
+        lines += [
+            "",
+            f"End to end on {e['papers']} dev gold papers, {e['cells']} result cells: e2e {e['e2e']} "
+            f"(extracted {e['extracted_share']}, recorded {e['recorded_share']}, linked {e['linked_share']}, "
+            f"ready {e['ready_share']}; {e['no_truth']} cells have no system in the store)",
+        ]
     if reasons:
         lines += ["", *(f"- {x}" for x in reasons)]
     return "\n".join(lines)
@@ -145,6 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     store = Store(args.root)
     report = runner.run(works, stages, store, ctx, start, stop, args.force)
+    report.e2e = end_to_end(works, stages, report, store)
     path = store.write_report(report)
     text = table(report)
     print(text)

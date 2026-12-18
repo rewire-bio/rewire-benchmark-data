@@ -134,3 +134,42 @@ def test_run_and_sources_from_the_bucket_index(tmp_path, capsys, fake_stages, wo
         cli.main(["run", "--index", str(index), "--all", "--root", str(tmp_path / "r"), "--objects", str(tmp_path)])
         == 0
     )
+
+
+def test_the_end_to_end_score_is_reported_when_records_ran(tmp_path, works, monkeypatch):
+    monkeypatch.setattr(cli, "default", lambda: [Fake("extract"), Fake("records", ("extract",))])
+    monkeypatch.setattr(cli.legacy, "exists", lambda rel: True)
+    seen = {}
+
+    def score(ws, output):
+        seen["out"] = output("records", ws[0])
+        seen["none"] = output("records", make_work("doi:10.1/none"))
+        return {
+            "papers": 1,
+            "cells": 3,
+            "e2e": 0.5,
+            "extracted_share": 1.0,
+            "recorded_share": 1.0,
+            "linked_share": 0.5,
+            "ready_share": 0.5,
+            "no_truth": 0,
+        }
+
+    monkeypatch.setattr(cli.e2e, "score", score)
+    summary = tmp_path / "s.md"
+    args = [
+        "run",
+        "--works",
+        str(works),
+        "--paper",
+        "doi:10.1/a",
+        "--root",
+        str(tmp_path / "r"),
+        "--summary",
+        str(summary),
+    ]
+    assert cli.main(args) == 0
+    assert seen["out"].value == 2 and seen["none"] is None
+    assert "End to end on 1 dev gold papers, 3 result cells: e2e 0.5" in summary.read_text()
+    monkeypatch.setattr(cli.legacy, "exists", lambda rel: False)
+    assert cli.main(args) == 0 and "End to end" not in summary.read_text()

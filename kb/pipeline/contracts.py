@@ -228,6 +228,7 @@ class RunReport(Closed):
     spent_usd: float
     papers: list[PaperRun]
     summary: dict[str, dict[str, Any]]
+    e2e: dict[str, Any] | None = None  # kb/pipeline/e2e.py, when dev gold papers reached the records stage
 
 
 MODELS: tuple[type[BaseModel], ...] = (Archived, Extraction, Links, RecordBatch, Comparison, Envelope, RunReport)
