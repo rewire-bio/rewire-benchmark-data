@@ -59,3 +59,17 @@ cost, and a reply without one is priced high so the cap still holds.
 text, looks up each one's published title, and gives the agent the title only. It reports how often
 the agent found the same work, got a full text, got each of the archive's file roles, and fetched a
 byte-identical file. Nothing is uploaded.
+
+## The eval
+
+`eval.py` scores the agent on a frozen set of archived papers (`eval-set/papers.jsonl`): every
+archived paper with supplements, and as many again without, each with its published title and the
+sha256 of its archived files. Two in three are `dev`, the papers to improve the agent against; the
+rest are `test`, held out and checked only after a change. The agent gets the title only.
+
+`.github/workflows/archive-agent-eval.yml` runs it on pull requests that touch the agent (dev
+papers, compared with main), on main and nightly (dev and test). Results are kept in the bucket
+per agent version (`derived/agent-eval/<version>/results.jsonl`, version = hash of the agent's code),
+so a run only fetches papers not yet scored at that version.
+
+    python kb/archive_agent/eval.py run --split dev --limit 40 --results r.jsonl --out /tmp/eval

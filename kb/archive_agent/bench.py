@@ -45,7 +45,12 @@ def sample(works: list[dict], n: int, seed: str = "bench-1", with_supplements: f
 
 
 def true_title(work: dict, get_json=net.get_json) -> str:
-    """The paper's published title, from Europe PMC or Crossref: the archive's names are descriptions."""
+    """The paper's published title, from Crossref or Europe PMC: the archive's names are descriptions."""
+    kind, value = work["work_id"].split(":", 1)
+    if kind == "doi":
+        msg = (get_json(f"https://api.crossref.org/works/{resolve.Q(value, safe='/')}") or {}).get("message") or {}
+        if msg.get("title"):
+            return " ".join(msg["title"])
     return resolve.lookup_ids(parse_request(work["work_id"].split(":", 1)[1]), get_json).get("title") or ""
 
 

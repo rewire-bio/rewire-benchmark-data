@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""The archival agent's eval: a frozen set of archived papers, scored per agent version.
+
+The set (eval-set/papers.jsonl) is frozen once from the archive: each paper's published title, the
+roles and sha256 of its archived files, and a split. "dev" papers are the ones to improve the agent
+against; "test" papers are held out and only checked after a change is made, so a gain that holds
+only on dev shows up as one.
+
+The agent gets each title only. Results are kept per agent version (a hash of the agent's code, not
+of this file or the benchmark), so a run only fetches papers not yet scored at that version, and an
+unchanged agent is never run twice on the same paper.
+
+    python kb/archive_agent/eval.py freeze --works data/archive/works.jsonl --exclude thin.txt
+    python kb/archive_agent/eval.py run --split dev --limit 30 --results results.jsonl --out <dir>
+    python kb/archive_agent/eval.py compare --results new.jsonl --baseline old.jsonl
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    __package__ = "kb.archive_agent"
+
+from . import agent, bench  # noqa: E402
+from .browser import SharedBrowser  # noqa: E402
+from .llm import LLM  # noqa: E402
+
+HERE = Path(__file__).resolve().parent
+PAPERS = HERE / "eval-set" / "papers.jsonl"
+AGENT_CODE = ("agent.py", "browser.py", "check.py", "ids.py", "llm.py", "net.py", "resolve.py", "sources.py")
+
+
+def agent_version(root: Path = HERE) -> str:
+    """12 hex of the agent's code; the eval and benchmark code are left out."""
+    h = hashlib.sha256()
+    for name in AGENT_CODE:
+        h.update(name.encode() + b"\0" + (root / name).read_bytes() + b"\0")
+    return h.hexdigest()[:12]
+
+
+def _key(seed: str, work_id: str) -> str:
+    return hashlib.sha256(f"{seed}:{work_id}".encode()).hexdigest()
+
+
+def freeze(works: list[dict], exclude: set[str], n_plain: int, title_for=bench.true_title,
+           seed: str = "eval-1") -> list[dict]:
+    """Every archived paper with a full text and supplements, plus n_plain without, each with its true
+    title. One in three of each kind is held out as test."""
+    papers = [w for w in works if w["kind"] == "paper" and w["work_id"] not in exclude
+              and {f["role"] for f in w["files"]} & bench.FULL]
+    order = sorted(papers, key=lambda w: _key(seed, w["work_id"]))
+    supp = [w for w in order if bench.has_supplement(w)]
+    plain = [w for w in order if not bench.has_supplement(w)][:n_plain]
+    out = []
+    for group in (supp, plain):
+        for i, w in enumerate(group):
+            title = title_for(w)
+            if not title:
+                continue
+            out.append({"work_id": w["work_id"], "title": title, "split": "test" if i % 3 == 2 else "dev",
+                        "files": [{"role": f["role"], "sha256": f["sha256"]} for f in w["files"]]})
+    return sorted(out, key=lambda p: _key(seed, p["work_id"]))
+
+
+def load(path: Path) -> list[dict]:
+    return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
+
+
+def todo(papers: list[dict], done: list[dict], split: str, limit: int) -> list[dict]:
+    seen = {r["work_id"] for r in done}
+    return [p for p in papers if (split == "all" or p["split"] == split) and p["work_id"] not in seen][:limit]
+
+
+def metrics(rows: list[dict]) -> dict:
+    """Paper-level rates. Supplements: of papers the archive holds supplements for, how many the agent
+    got any for, and the share of archived supplement files matched by count."""
+    n = len(rows)
+    supp = [r for r in rows if r["archive_supplements"]]
+    rate = lambda k, rs: round(sum(bool(k(r)) for r in rs) / len(rs), 3) if rs else None
+    return {"papers": n,
+            "same_work": rate(lambda r: r["same_work"], rows),
+            "full_text": rate(lambda r: r["same_work"] and r["full_text"], rows),
+            "pdf": rate(lambda r: "article-pdf" in r["roles_matched"], [r for r in rows if "article-pdf" in r["archive_roles"]]),
+            "xml": rate(lambda r: "article-xml" in r["roles_matched"], [r for r in rows if "article-xml" in r["archive_roles"]]),
+            "supplement_papers": rate(lambda r: r["agent_supplements"], supp),
+            "supplement_files": round(sum(min(r["agent_supplements"], r["archive_supplements"]) for r in supp)
+                                      / max(1, sum(r["archive_supplements"] for r in supp)), 3) if supp else None,
+            "spend_usd": round(sum(r.get("spend_usd", 0) for r in rows), 4)}
+
+
+def by_split(rows: list[dict]) -> dict:
+    return {s: metrics([r for r in rows if r.get("split") == s]) for s in ("dev", "test")}
+
+
+def compare(new: list[dict], old: list[dict]) -> str:
+    """Metrics on the papers both versions have scored, and the papers whose result changed."""
+    olds = {r["work_id"]: r for r in old}
+    both = [r for r in new if r["work_id"] in olds]
+    if not both:
+        return "No papers in common with the baseline yet.\n"
+    a, b = metrics([olds[r["work_id"]] for r in both]), metrics(both)
+    lines = [f"Same {len(both)} papers, baseline -> this version:", "", "| Metric | Baseline | This version |",
+             "| --- | ---: | ---: |"]
+    lines += [f"| {k} | {a[k]} | {b[k]} |" for k in a if k != "papers"]
+    changed = []
+    for r in both:
+        o = olds[r["work_id"]]
+        if (o["full_text"], o["agent_supplements"], sorted(o["roles_matched"])) != (
+                r["full_text"], r["agent_supplements"], sorted(r["roles_matched"])):
+            changed.append(f"- {r['work_id']}: {', '.join(o['roles_matched']) or 'nothing'} ({o['agent_supplements']} supp) -> "
+                           f"{', '.join(r['roles_matched']) or 'nothing'} ({r['agent_supplements']} supp)")
+    return "\n".join(lines + ["", f"{len(changed)} papers changed:", *changed]) + "\n"
+
+
+def report(rows: list[dict], version: str, total: dict) -> str:
+    lines = [f"## Archival agent eval, version {version}", ""]
+    for split, m in by_split(rows).items():
+        lines.append(f"- **{split}**: {m['papers']} of {total.get(split, 0)} papers scored; same paper {m['same_work']}, "
+                     f"full text {m['full_text']}, PDF {m['pdf']}, XML {m['xml']}, supplements (papers) "
+                     f"{m['supplement_papers']}, supplements (files) {m['supplement_files']}, spend {m['spend_usd']} USD")
+    misses = [r for r in rows if not (r["same_work"] and r["full_text"])
+              or (r["archive_supplements"] and not r["agent_supplements"])]
+    lines += ["", f"### Misses ({len(misses)})", "", "| Work | Split | Archive | Agent | Supp archive / agent | Detail |",
+              "| --- | --- | --- | --- | --- | --- |"]
+    lines += [f"| {r['work_id']} | {r.get('split')} | {', '.join(r['archive_roles'])} | {', '.join(r['agent_roles'])} | "
+              f"{r['archive_supplements']} / {r['agent_supplements']} | {(r.get('reason') or r.get('resolved_by') or '')[:80]} |"
+              for r in misses]
+    return "\n".join(lines) + "\n"
+
+
+def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: float, paper_cap: float,
+        use_browser: bool, archive_one=agent.archive_one, browser_factory=None) -> list[dict]:
+    done = load(results)
+    batch = todo(papers, done, split, limit)
+    llm = LLM(cap_usd=cap_usd)
+    shared = browser_factory if browser_factory is not None else (SharedBrowser() if use_browser else None)
+    with open(results, "a") as fh:
+        for p in batch:
+            spent = llm.spent_usd
+            result = archive_one(p["title"], llm=llm, archived=set(), use_browser=use_browser,
+                                 paper_cap=paper_cap, browser_factory=shared)
+            row = {"title": p["title"], "split": p["split"], **bench.score(p, result),
+                   "spend_usd": round(llm.spent_usd - spent, 5)}
+            fh.write(json.dumps(row) + "\n")
+            fh.flush()
+            done.append(row)
+            print(f"- {p['split']:4} {p['work_id']:42} full text {row['full_text']} supp "
+                  f"{row['archive_supplements']}/{row['agent_supplements']}", flush=True)
+            if not (row["same_work"] and row["full_text"]) or (row["archive_supplements"] and not row["agent_supplements"]):
+                for st in row["steps"]:  # a miss's steps go in the log, to find its cause
+                    print("    " + " ".join(f"{k}={str(v)[:110]}" for k, v in st.items() if k not in ("why",)), flush=True)
+    if shared is not None and hasattr(shared, "close"):
+        shared.close()
+    return done
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    f = sub.add_parser("freeze")
+    f.add_argument("--works", required=True)
+    f.add_argument("--exclude", help="file of work ids to leave out (thin archived files)")
+    f.add_argument("--plain", type=int, default=66)
+    f.add_argument("--out", default=str(PAPERS))
+    sub.add_parser("version")
+    r = sub.add_parser("run")
+    r.add_argument("--papers", default=str(PAPERS))
+    r.add_argument("--split", choices=("dev", "test", "all"), default="dev")
+    r.add_argument("--limit", type=int, default=30)
+    r.add_argument("--results", required=True, help="this version's results.jsonl; appended to")
+    r.add_argument("--out", required=True, help="folder for summary.md and metrics.json")
+    r.add_argument("--cap-usd", type=float, default=1.0)
+    r.add_argument("--paper-cap-usd", type=float, default=0.10)
+    r.add_argument("--no-browser", action="store_true")
+    c = sub.add_parser("compare")
+    c.add_argument("--results", required=True)
+    c.add_argument("--baseline", required=True)
+    a = p.parse_args(argv)
+    if a.cmd == "version":
+        print(agent_version())
+    elif a.cmd == "freeze":
+        works = load(Path(a.works))
+        exclude = set(Path(a.exclude).read_text().split()) if a.exclude else set()
+        rows = freeze(works, exclude, a.plain)
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(a.out).write_text("".join(json.dumps(x) + "\n" for x in rows))
+        print(f"{len(rows)} papers: {sum(x['split'] == 'dev' for x in rows)} dev, {sum(x['split'] == 'test' for x in rows)} test")
+    elif a.cmd == "run":
+        papers = load(Path(a.papers))
+        rows = run(papers, Path(a.results), a.split, a.limit, a.cap_usd, a.paper_cap_usd, not a.no_browser)
+        total = {s: sum(x["split"] == s for x in papers) for s in ("dev", "test")}
+        out = Path(a.out)
+        out.mkdir(parents=True, exist_ok=True)
+        text = report(rows, agent_version(), total)
+        (out / "summary.md").write_text(text)
+        (out / "metrics.json").write_text(json.dumps({"version": agent_version(), **by_split(rows)}, indent=1) + "\n")
+        print(text)
+    else:
+        print(compare(load(Path(a.results)), load(Path(a.baseline))))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
