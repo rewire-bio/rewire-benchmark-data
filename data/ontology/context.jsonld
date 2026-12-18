@@ -830,6 +830,10 @@
       "@nest": "attributes",
       "@type": "xsd:date"
     },
+    "extraction_id": {
+      "@id": "rb:extractionId",
+      "@nest": "attributes"
+    },
     "extraction_method": {
       "@id": "rb:extractionMethod",
       "@nest": "attributes"

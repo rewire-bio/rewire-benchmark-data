@@ -45,6 +45,9 @@ for p in (KB, KB / "linking"):
         sys.path.insert(0, str(p))
 
 WRITER = "kb/intake/records.py"
+# Comparison fields the extraction does not carry yet. Null blocks automatic comparison.
+UNREAD_COMPARISON = ("dataset_version", "split", "population", "inputs", "adaptation", "metric_implementation",
+                     "aggregation", "budget")
 _NUM = r"[-+\u2212]?(?:\d{1,3}(?:[,\u2009\u202f ]\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+\u2212]?\d+|\s*[x\u00d7]\s*10\^?[-+\u2212]?\d+)?|[-+\u2212]?\.\d+"
 # A whole printed value: one number, an optional percent sign, then optionally a spread in
 # brackets or after a plus-minus sign, and trailing footnote marks. Ranges, ratios, comparators
@@ -276,7 +279,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
              "links": [{"relation": "assessment", "target_id": proto_id},
                        {"relation": "data", "target_id": dataset},
                        {"relation": "system", "target_id": config_id}],
-             "attributes": {"comparison": {"protocol_id": proto_id}, "origin": "unreported",
+             "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)}, "origin": "unreported",
                             "protocol": name[:500], "source_locator": loc, **stamp,
                             "missing_metadata": {"budget": {"reason": "unreported"},
                                                  "checkpoint_revision": {"reason": "unextracted"},

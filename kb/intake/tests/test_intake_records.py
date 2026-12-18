@@ -70,6 +70,7 @@ def test_build_writes_linked_records_and_requests():
     assert {r["attributes"]["extraction_id"] for r in by_kind["result"]} == {"p1", "p2"}
     for ev in by_kind["evaluation"]:
         assert sorted(link["relation"] for link in ev["links"]) == ["assessment", "data", "system"]
+        assert len(ev["attributes"]["comparison"]) == 9 and ev["attributes"]["comparison"]["split"] is None
     known = [c for c in by_kind["configuration"] if c["name"] == "Known"][0]
     assert known["links"] == [{"relation": "configuration_of", "target_id": "model-known"}]
     assert [r["name"] for r in out["entity_requests"]] == ["NewNet"]
