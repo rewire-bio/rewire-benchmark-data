@@ -189,6 +189,8 @@ def cmd_fetch(a) -> int:
                    "reason": r.get("reason"), "resolved_by": r.get("resolved_by")}
             if r.get("deepdyve"):
                 row["deepdyve"] = r["deepdyve"]
+            if r["status"] == "not_found" and blocked_links(r.get("log") or []):
+                row["blocked"] = blocked_links(r["log"])
             if r["status"] == "archived":
                 n += 1
                 uid = f"{a.upload_prefix}-{n}"
@@ -211,13 +213,37 @@ def cmd_fetch(a) -> int:
         print(f"::warning::{llm.disabled_reason}; titles were matched without the model and the browser tier did not run")
     summary = summarise(results, llm)
     (out / "summary.md").write_text(summary)
-    closed = [r for r in results if r.get("deepdyve")]
+    closed = [r for r in results if r.get("deepdyve") or r.get("blocked")]
     if closed:
-        (out / "closed-on-deepdyve.md").write_text(
-            "# Papers with no open copy that DeepDyve has\n\nOpen each in your own browser while signed in.\n\n"
-            + "".join(f"- [{r['deepdyve'].get('title') or r['work_id']}]({r['deepdyve']['url']}) ({r['work_id']})\n" for r in closed))
+        (out / "for-you-to-download.md").write_text(download_list(closed))
     print(summary)
     return 0
+
+
+BLOCKED = (401, 403, 429)
+
+
+def blocked_links(log: list[dict]) -> list[str]:
+    """Copies the open sources named that refused a script: a person's browser often gets them."""
+    seen = []
+    for s in log:
+        url = s.get("url") or ""
+        if s.get("tier") == 2 and s.get("status") in BLOCKED and "/webservices/" not in url and url not in seen:
+            seen.append(url)
+    return seen
+
+
+def download_list(rows: list[dict]) -> str:
+    out = ["# Papers for you to download", "",
+           "The agent found no copy it could fetch. Links under a paper are copies that refused a script",
+           "and often open in your own browser; DeepDyve needs you signed in.", ""]
+    for r in rows:
+        dd = r.get("deepdyve") or {}
+        out.append(f"- {dd.get('title') or r['work_id']} ({r['work_id']})")
+        out += [f"  - {u}" for u in r.get("blocked") or []]
+        if dd.get("url"):
+            out.append(f"  - DeepDyve: {dd['url']}")
+    return "\n".join(out) + "\n"
 
 
 def summarise(results: list[dict], llm: LLM) -> str:

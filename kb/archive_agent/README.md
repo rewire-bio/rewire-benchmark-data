@@ -33,8 +33,11 @@ Locally (writes to a folder, not the bucket):
    publisher sites (Springer Nature ESM, Elsevier mmcN, bioRxiv media-N, /doi/suppl/, data files) are
    downloaded by code without asking the model. It cannot type, sign in or pass a captcha. 25 steps and 0.10 USD per paper at most.
    With no full text at all, the agent looks the DOI up in DeepDyve (`DEEPDYVE_API_KEY`). Its API gives
-   metadata only, so nothing is downloaded from it: the run lists each such paper with its DeepDyve page
-   in `closed-on-deepdyve.md`, for a subscriber to open in their own browser.
+   metadata only, so nothing is downloaded from it. The run writes `for-you-to-download.md`: each paper
+   with no full text, its DeepDyve page, and the open copies that refused a script (Cloudflare checks
+   on Europe PMC, ChemRxiv, Cell and Science; sign-in redirects on Genome Research). Those often open
+   in a person's browser; the agent does not try to get past them.
+   The browser waits once when a site answers 429, and stops after three steps in a row that change nothing.
 5. **Check** (`check.py`): every download goes through the thresholds of `kb/works/check_bytes.py`,
    so a landing page or bot check never counts as the article.
 6. **Write** `inbox/<yyyy-mm-dd>/gha-<run_id>-<n>/`: the files, `agent-log.json` (every step, sha256 of
