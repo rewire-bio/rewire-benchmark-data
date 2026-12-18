@@ -2,8 +2,8 @@
   "schema_version": "1.0",
   "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
   "kg": {
-    "release": "2026-12-09-bd270f2c30d1",
-    "statements": 2896449,
+    "release": "2026-12-16-156c3875b698",
+    "statements": 2896543,
     "iri_base": "https://benchmarks.rewire.it/id/",
     "kinds": {
       "model": "rb:Model",
@@ -36,7 +36,17 @@
       "locator": "https://www.researchsquare.com/article/rs-11520838/v1 abstract and title: the benchmark evaluates RNA secondary structure prediction"
     }
   ],
-  "duplicate_rulings": [],
+  "duplicate_rulings": [
+    {
+      "entity": "A unified benchmark of deep learning methods for RNA secondary structure prediction",
+      "id": "lit-rna-20261011-rna3d-benchmark-ludaic2026",
+      "label": "Ludaic and Elofsson 2026 RNA structure benchmark",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "Ruled in the revision after review: a different resource. New record: \"length-generalization and pseudoknot scenarios\". Store record lit-rna-20261011-rna3d-benchmark-ludaic2026 (benchmark): \"non-redundant monomeric RNAs\". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. The new record benchmarks RNA secondary structure prediction, while the store record benchmarks RNA 3D structure. The two share no address: the new record's only address is the Research Square preprint, and the store record's addresses are the NAR DOI, GitHub and Zenodo.",
+      "ruled_by": "revision"
+    }
+  ],
   "rejected_links": [
     {
       "entity": "A unified benchmark of deep learning methods for RNA secondary structure prediction",
@@ -53,8 +63,8 @@
   ],
   "failures": [],
   "summary": {
-    "release": "2026-12-09-bd270f2c30d1",
-    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "release": "2026-12-16-156c3875b698",
+    "manifest_sha256": "677c7e943f3de11b6fad3958ec37d4c9699deef7dbaccc407937ffb150f2f997",
     "batch_sha256": "2cff3c2b38b6630136e9d26cc42b042a5c62a98a9f42a25b8112f0f8e386dc28",
     "added": [
       {
