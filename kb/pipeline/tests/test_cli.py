@@ -84,13 +84,9 @@ def test_run_all_from_a_stage_and_strict(tmp_path, works, fake_stages):
     assert "- link stub: later (2 papers)" in summary.read_text()
     assert cli.main(["run", "--all", "--from", "intake", "--to", "extract", "--force", "--strict", *root]) == 0
     assert [s.calls for s in fake_stages[:2]] == [0, 2]  # fresh stages per main()
-    # a stage after the start with no stored input is an error
-    assert (
-        cli.main(
-            ["run", "--paper", "doi:10.1/a", "--from", "extract", "--root", str(tmp_path / "x"), "--works", str(works)]
-        )
-        == 1
-    )
+    # starting later on a fresh root runs the earlier stage first
+    fresh = ["--root", str(tmp_path / "x"), "--works", str(works)]
+    assert cli.main(["run", "--paper", "doi:10.1/a", "--from", "extract", "--to", "extract", *fresh]) == 0
 
 
 def test_strict_fails_on_a_failed_eval(tmp_path, works, monkeypatch):

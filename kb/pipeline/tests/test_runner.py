@@ -60,10 +60,11 @@ def test_from_a_stage_uses_stored_earlier_outputs_even_if_stale(tmp_path, ctx):
     assert stages[0].calls == 1
 
 
-def test_from_a_stage_with_nothing_stored_says_where_to_start(tmp_path, ctx):
-    report = runner.run([make_work()], chain("", ""), Store(tmp_path), ctx, start=1)
-    assert statuses(report) == [("a", "error", False), ("b", "skipped", False)]
-    assert "start from a or earlier" in report.papers[0].stages[0].reason
+def test_from_a_stage_with_nothing_stored_runs_the_earlier_stage(tmp_path, ctx):
+    stages = chain("", "")
+    report = runner.run([make_work()], stages, Store(tmp_path), ctx, start=1)
+    assert statuses(report) == [("a", "ok", False), ("b", "ok", False)]
+    assert stages[0].calls == 1
 
 
 def test_stop_after_a_stage(tmp_path, ctx):
