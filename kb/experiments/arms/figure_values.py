@@ -54,7 +54,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     for path, rel, number, count, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"]):
         if not pages.has_figure(lines, path, count):
             continue
-        content = [pages.image_block(pages.png(page, cfg["dpi"])),
+        content = [pages.page_image(path, number, page, cfg["dpi"]),
                    {"type": "text", "text": f"File name: {path.name}"}]
         answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"),
                              max_tokens=32000)
