@@ -26,6 +26,7 @@ The review behind it: docs/reviews/2026-12-18-comparison-shape.md.
 | `result.core` | a result lacks `printed_value`, `numeric_value`, `metric`, `metric_direction`, `unit` or `source_locator` |
 | `result.numeric` | `numeric_value` is neither a decimal string nor null |
 | `missing.both` | a field has a value and a reason in `missing_metadata` |
+| `metric.source_defined` | a result with metric `source-defined-measure` whose `metric_qualifier` does not start `metric as printed:` |
 | `description.boilerplate` | new records only: a result description that is one of the stock sentences |
 
 ## Byte-exact digests

@@ -1,6 +1,6 @@
 /** C2: metric_direction against the metric concept's rb:defaultDirection.
  *
- * data/vocab/metric.ttl gives all 275 metric concepts an rb:defaultDirection. One of the three
+ * data/vocab/metric.ttl gives every metric concept an rb:defaultDirection. One of the three
  * direction concepts is `unknown`, and a concept pointing at it is declaring that the metric
  * has no default: whether higher is better depends on what was measured. So the three rules
  * are not symmetrical.
