@@ -136,6 +136,22 @@ class Store:
             "dataset": self.dataset(self.link(evaluation, "data")),
         }
 
+    def related(self, a: str, b: str) -> bool:
+        """Two different records for versions of one thing: joined by a family, variant or
+        uses_model link, or the name of one begins with the whole name of the other
+        ("HyenaDNA" and "hyenadna-small-32k")."""
+        ra, rb = self.records.get(a), self.records.get(b)
+        if not ra or not rb or a == b:
+            return False
+        for x, y in ((ra, b), (rb, a)):
+            for l in x.get("links", []):
+                if l["relation"] in ("family", "variant_of", "uses_model") and self.same.get(l["target_id"], l["target_id"]) == y:
+                    return True
+        na, nb = tokens(ra.get("name") or ""), tokens(rb.get("name") or "")
+        short, long = sorted((na, nb), key=len)
+        squashed = "".join(short)
+        return bool(short) and len(squashed) >= 4 and (long[:len(short)] == short or "".join(long).startswith(squashed))
+
     def paper(self, result: dict) -> str | None:
         ids = result.get("source_ids") or []
         return self.paper_of.get(ids[0]) if ids else None

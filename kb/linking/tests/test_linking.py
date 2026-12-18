@@ -62,6 +62,14 @@ def test_store_follows_links_and_merges_same_names(tmp_path):
     assert store.reach()["m-dnabert2"] == {"src-a", "src-b"}
 
 
+def test_related_records(tmp_path):
+    store = make_store(tmp_path)
+    store.records["m-big"] = rec("m-big", "model", "NewNet-large 300M")
+    store.records["m-fam"] = rec("m-fam", "model", "Other", links=[("family", "m-newnet")])
+    assert store.related("m-newnet", "m-big") and store.related("m-fam", "m-newnet")
+    assert not store.related("m-newnet", "m-dnabert2") and not store.related("m-newnet", "m-newnet")
+
+
 def test_benchmark_items_status_and_dedup(tmp_path):
     store = make_store(tmp_path)
     sets = benchmark.build(store, tmp_path / "no-gold")
@@ -95,7 +103,9 @@ def test_matchers_and_score(tmp_path):
     assert match.always_new(items[0], cat) == {"system": None, "benchmark": None, "dataset": None}
     predictions = {i["id"]: match.ranked(i, cat) for i in items}
     papers = score.per_paper(items, predictions)
-    assert papers["system"]["src-a"] == {"found": 1.0, "wrong": 0.0, "duplicate": 0.0, "merged": 0.0}
+    assert papers["system"]["src-a"] == {"found": 1.0, "wrong": 0.0, "related": 0.0, "duplicate": 0.0, "merged": 0.0}
+    swapped = {i["id"]: {"system": "m-newnet"} for i in items}
+    assert score.per_paper(items, swapped, lambda a, b: True)["system"]["src-b"]["related"] == 1.0
     summary = score.summarise(papers)
     assert summary["system"]["found"]["mean"] == 1.0 and summary["system"]["found"]["papers"] == 2
 

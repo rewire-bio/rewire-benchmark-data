@@ -37,6 +37,8 @@ Per slot, the mean over papers with a 95% interval from resampling papers:
 
 - `found`: of mentions whose record exists outside the paper, the share linked to it
 - `wrong`: the share linked to a different record
+- `related`: the part of `wrong` where the record chosen is another version of the right one
+  (family and checkpoint, or one name beginning with the other)
 - `duplicate`: the share left unlinked, so a second record would be made
 - `merged`: of mentions known only through this paper, the share linked to some other record
 
@@ -53,7 +55,9 @@ First round, no model (system slot):
 | `ranked` | test | 0.686 [0.583, 0.779] | 0.101 | 0.212 | 0.185 |
 | `ranked` | gold | 0.381 [0.144, 0.657] | 0.186 | 0.433 | 0.075 |
 
-`ranked` finds 36% of benchmarks on test and 4% of datasets.
+`ranked` finds 36% of benchmarks on test and 4% of datasets. Of its wrong system links, 3 of 12
+points on dev and 5 of 10 on test are `related`: the store holding a family and a checkpoint as
+separate records. The rest are real matcher errors.
 
 ## What limits it
 

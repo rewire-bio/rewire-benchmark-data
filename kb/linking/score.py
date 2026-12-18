@@ -3,6 +3,8 @@
 For each slot and paper:
   found      of mentions whose record exists outside the paper, the share linked to that record
   wrong      of those, the share linked to a different record
+  related    the part of "wrong" where the record chosen is another version of the right one
+             (family and checkpoint, or one name beginning with the other)
   duplicate  of those, the share left unlinked (a second record would be made)
   merged     of mentions whose record exists only through this paper, the share linked to some
              other record (two different things merged into one)
@@ -31,7 +33,7 @@ from store import SLOTS, Store  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 LEDGER = HERE / "ledger.jsonl"
-MEASURES = ("found", "wrong", "duplicate", "merged")
+MEASURES = ("found", "wrong", "related", "duplicate", "merged")
 
 
 def outcome(status: str, truth: str | None, predicted: str | None) -> str | None:
@@ -42,20 +44,22 @@ def outcome(status: str, truth: str | None, predicted: str | None) -> str | None
     return None
 
 
-def per_paper(items: list[dict], predictions: dict[str, dict]) -> dict[str, dict[str, dict[str, float]]]:
-    """slot -> paper -> measure -> share."""
+def per_paper(items: list[dict], predictions: dict[str, dict], related=None) -> dict[str, dict[str, dict[str, float]]]:
+    """slot -> paper -> measure -> share. `related(a, b)` says two records are versions of one thing."""
     counts: dict = {s: defaultdict(lambda: defaultdict(int)) for s in SLOTS}
     for item in items:
         for slot in SLOTS:
             result = outcome(item["status"][slot], item["truth"][slot], predictions[item["id"]].get(slot))
             if result:
                 counts[slot][item["paper"]][result] += 1
+            if result == "wrong" and related and related(item["truth"][slot], predictions[item["id"]][slot]):
+                counts[slot][item["paper"]]["related"] += 1
     out: dict = {s: {} for s in SLOTS}
     for slot in SLOTS:
         for paper, c in counts[slot].items():
             existing = c["found"] + c["wrong"] + c["duplicate"]
             new = c["merged"] + c["kept_new"]
-            row = {m: c[m] / existing for m in ("found", "wrong", "duplicate")} if existing else {}
+            row = {m: c[m] / existing for m in ("found", "wrong", "related", "duplicate")} if existing else {}
             if new:
                 row["merged"] = c["merged"] / new
             out[slot][paper] = row
@@ -80,10 +84,10 @@ def summarise(papers: dict[str, dict[str, dict[str, float]]], seed: int = 0) -> 
     return out
 
 
-def run(matcher: str, items: list[dict], catalogue: Catalogue) -> dict:
+def run(matcher: str, items: list[dict], catalogue: Catalogue, related=None) -> dict:
     fn = MATCHERS[matcher]
     predictions = {i["id"]: fn({k: v for k, v in i.items() if k not in ("truth", "status")}, catalogue) for i in items}
-    return summarise(per_paper(items, predictions))
+    return summarise(per_paper(items, predictions, related))
 
 
 def code_version() -> str:
@@ -108,7 +112,7 @@ def main(argv=None) -> int:
     ap.add_argument("--record", metavar="NOTE", help="append the score to ledger.jsonl with this note")
     args = ap.parse_args(argv)
     store = Store()
-    summary = run(args.matcher, benchmark.load(args.set), Catalogue(store, store.reach()))
+    summary = run(args.matcher, benchmark.load(args.set), Catalogue(store, store.reach()), store.related)
     print(table(summary))
     if args.record:
         manifest = json.loads((benchmark.OUT / "manifest.json").read_text())[args.set]
