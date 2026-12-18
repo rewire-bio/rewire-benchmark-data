@@ -290,6 +290,17 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
     monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap: session)
     assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1"]) == 0
     assert "spend:" in capsys.readouterr().out
+    class Capped(Session):
+        def ask(self, *args, **kwargs):
+            if self.calls["paid"] >= 1:
+                raise usecase.link_model.llm.BudgetExceeded("cap reached")
+            return super().ask(*args, **kwargs)
+
+    two = [dict(usecase.blind(tied[0]), paper="p-a", id="one"), dict(usecase.blind(tied[0]), paper="p-b", id="two")]
+    capped = Capped()
+    capped.calls = {"paid": 0}
+    assert set(usecase.model(two, items, store, capped)) == {"one"}
+    assert "stopped at the spend cap after 1 of 2 papers" in capsys.readouterr().out
     voted = next(i for i in items if usecase.votes([i], items)[i["id"]])
     numbers = {u["id"]: f"u{n}" for n, u in enumerate(catalogue, 1)}
     text = usecase.render_protocols("A paper", [(1, voted), (2, {**voted, "id": "no-such", "groups": []})], usecase.votes([voted], items), numbers)

@@ -180,21 +180,27 @@ def model(items: list[dict], known: list[dict], store: Store, session, hinted: b
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for item in items:
         by_paper[item["paper"]].append(item)
-    out: dict[str, dict[str, str]] = {i["id"]: {} for i in items}
+    out: dict[str, dict[str, str]] = {}
     for paper in sorted(by_paper):
         rows = by_paper[paper]
+        drafted = {i["id"]: {} for i in rows}
         title = (store.records.get(paper) or {}).get("name") or ""
         for start in range(0, len(rows), PROTOCOLS_PER_CALL):
             batch = list(enumerate(rows[start:start + PROTOCOLS_PER_CALL], 1))
             content = [{"type": "text", "text": render_protocols(title, batch, hints, numbers)}]
-            answer = link_model.ask_patiently(session, system, content, schema=SCHEMA, max_tokens=MAX_TOKENS)
+            try:
+                answer = link_model.ask_patiently(session, system, content, schema=SCHEMA, max_tokens=MAX_TOKENS)
+            except link_model.llm.BudgetExceeded as stop:  # keep the papers finished so far; the order is by id
+                print(f"stopped at the spend cap after {len({i['paper'] for i in items if i['id'] in out})} of {len(by_paper)} papers: {stop}")
+                return out
             numbered = dict(batch)
             for a in (answer["data"] or {}).get("answers", []):
                 item = numbered.get(a["protocol"])
                 for tie in a["ties"] if item else []:
                     key = tie["use_case"].strip().lower()
                     if key.startswith("u") and key[1:].isdigit() and 1 <= int(key[1:]) <= len(catalogue):
-                        out[item["id"]][catalogue[int(key[1:]) - 1]["id"]] = tie["relevance"]
+                        drafted[item["id"]][catalogue[int(key[1:]) - 1]["id"]] = tie["relevance"]
+        out.update(drafted)
     return out
 
 
@@ -261,11 +267,13 @@ def main(argv=None) -> int:
             print(f"spend: paid ${session.spent:.2f} this run, answers worth ${session.answers_cost:.2f}, calls {session.calls}")
     else:
         predictions = MATCHERS[args.matcher]([blind(i) for i in items], everything)
+    asked = len({i["paper"] for i in items})
+    items = [i for i in items if i["id"] in predictions]  # a model run stopped at its cap answers only some papers
     summary = summarise(per_paper(items, predictions))
     print("  ".join(f"{m} {v['mean']:.3f} [{v['low']:.3f}, {v['high']:.3f}] n={v['papers']}" for m, v in summary.items()))
     if args.record:
         entry = {"matcher": args.matcher, "set": args.set, "note": args.record, "summary": summary,
-                 "protocols": len(items), "papers": len({i["paper"] for i in items}),
+                 "protocols": len(items), "papers": len({i["paper"] for i in items}), "papers_asked": asked,
                  "ties": sum(len(i["truth"]) for i in items)}
         if session:
             entry.update(cost_usd=round(session.answers_cost, 4), calls=session.calls)
