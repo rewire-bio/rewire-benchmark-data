@@ -1,0 +1,156 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "statements": 2896299,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "308dfc54606a12729cb9710ddcf8d340a7761a9d3baacec4266f9ef55536df3b",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "OpenDDE-v2",
+      "id": "hyinv-20261106-model-proteinzero-v2",
+      "label": "ProteinZero V2",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "Name is a different resource, and no opened source links OpenDDE-v2 to ProteinZero. The stored description was not read (kg_describe not called), so this rests on the name and the absence of links."
+    },
+    {
+      "entity": "OpenDDE-v2",
+      "id": "catalog-model-nt-v2",
+      "label": "Nucleotide Transformer v2",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "Nucleotide Transformer v2 is a DNA language model; OpenDDE-v2 is an all-atom structure and design model. The sources never mention Nucleotide Transformer."
+    }
+  ],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "manifest_sha256": "44ffc5ba550ecb6588c1bc3425b8f3cb487ca752f2616c564d8f7018ca11e682",
+    "batch_sha256": "308dfc54606a12729cb9710ddcf8d340a7761a9d3baacec4266f9ef55536df3b",
+    "added": [
+      {
+        "id": "intake-581-20261206-model-opendde-v2",
+        "kind": "model",
+        "label": "OpenDDE-v2",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "hyinv-20261106-model-proteinzero-v2",
+            "in": "release",
+            "kind": "model",
+            "label": "ProteinZero V2",
+            "match": "search"
+          },
+          {
+            "id": "catalog-model-nt-v2",
+            "in": "release",
+            "kind": "model",
+            "label": "Nucleotide Transformer v2",
+            "match": "search"
+          },
+          {
+            "id": "intake-581-20261206-source-github-aurekaresearch-opendde-an-open-source-drug-discovery",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - aurekaresearch/OpenDDE: An Open-source Drug Discovery Engine · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-581-20261206-source-opendde-v2-closing-the-loop-for-recursive-learning-on-biolog",
+            "in": "draft",
+            "kind": "source",
+            "label": "OpenDDE-v2: Closing the Loop for Recursive Learning on Biologics at Scale | alphaXiv",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-581-20261206-source-client-challenge",
+        "kind": "source",
+        "label": "Client Challenge",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "evidence-official-1005311cb2f598fe63de",
+            "in": "release",
+            "kind": "source",
+            "label": "CAMI-challenge/CAMISIM: LICENSE.txt",
+            "match": "search"
+          },
+          {
+            "id": "evidence-official-e604b144dfbd97bf8917",
+            "in": "release",
+            "kind": "source",
+            "label": "CAMI-challenge/CAMISIM: README.md",
+            "match": "search"
+          },
+          {
+            "id": "src-discovery-cami-challenge-amber",
+            "in": "release",
+            "kind": "source",
+            "label": "CAMI-challenge/AMBER official source",
+            "match": "search"
+          }
+        ]
+      },
+      {
+        "id": "intake-581-20261206-source-github-aurekaresearch-opendde-an-open-source-drug-discovery",
+        "kind": "source",
+        "label": "GitHub - aurekaresearch/OpenDDE: An Open-source Drug Discovery Engine · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-581-20261206-model-opendde-v2",
+            "in": "draft",
+            "kind": "model",
+            "label": "OpenDDE-v2",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-581-20261206-source-opendde-v2-closing-the-loop-for-recursive-learning-on-biolog",
+        "kind": "source",
+        "label": "OpenDDE-v2: Closing the Loop for Recursive Learning on Biologics at Scale | alphaXiv",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-581-20261206-model-opendde-v2",
+            "in": "draft",
+            "kind": "model",
+            "label": "OpenDDE-v2",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
