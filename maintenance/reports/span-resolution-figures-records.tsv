@@ -1264,6 +1264,10 @@ intake-600-20261208-source-github-hassounlab-ms-agg-learning-to-aggregate-tandem
 intake-629-20261213-source-www-biorxiv-org-content-10-64898-2026-10-28-762558v1-full-pd	f984de3fd753
 intake-641-20261216-source-github-qlyu1-kipert-kipert-predicts-gene-expression-response	87a694f4b32c
 intake-641-20261216-source-kipert-predicts-responses-to-single-and-double-gene-perturba	0624d0733f24
+intake-642-20261216-source-2612-12434-riboloop-a-parameter-efficient-and-interpretable	586974491734
+intake-642-20261216-source-arxiv-org-pdf-2612-12434	f9c715576767
+intake-642-20261216-source-github-mbzuai-pai-riboloop-recurrent-rna-language-models-inf	d9d65eb65be7
+intake-642-20261216-source-riboloop-a-parameter-efficient-and-interpretable-rna-foundat	cd301bc3b020
 ipromp-2025	1d83b74d74d6
 kidney-cell-segmentation-2025	ce8f583d3509
 kmetashot-2025	e5efeac81e0d
@@ -57718,6 +57722,7 @@ cc6f4cfe09ac	cc6f4cfe09ac
 691dce2da625	691dce2da625
 9ec00ff0442b	9ec00ff0442b
 7cc0cd4eadf2	7cc0cd4eadf2
+f5f86b83bb55	f5f86b83bb55
 c4e5fff9363c	c4e5fff9363c
 2ca2f75c352d	2ca2f75c352d
 051b2e55c470	051b2e55c470
@@ -58756,6 +58761,7 @@ b9743b3e4701	b9743b3e4701
 dc4dd040b841	dc4dd040b841
 742dac23c2e0	742dac23c2e0
 6ed247a6118b	6ed247a6118b
+3b45c0f064a0	3b45c0f064a0
 544b8debe54b	544b8debe54b
 a8b7fc0d150d	a8b7fc0d150d
 651ad8ff7a79	651ad8ff7a79
@@ -59448,6 +59454,7 @@ a1ca215e1615	a1ca215e1615
 6064f8c23c58	6064f8c23c58
 6dcfb16e174f	6dcfb16e174f
 f888ff165197	f888ff165197
+49fd15cebb77	49fd15cebb77
 d1c52c7d746b	d1c52c7d746b
 347f1461ceae	347f1461ceae
 4e1fd2c9e05b	4e1fd2c9e05b
@@ -59562,6 +59569,7 @@ ec60d4ed3e4c	ec60d4ed3e4c
 3f75b03fbe77	3f75b03fbe77
 513353901d22	513353901d22
 f378a8d3ae90	f378a8d3ae90
+e21f5c2770d7	e21f5c2770d7
 66bcb657e1f8	66bcb657e1f8
 ef3ebb8a1b33	ef3ebb8a1b33
 e9bdd4efaa54	e9bdd4efaa54
@@ -60494,6 +60502,7 @@ c73cf548b4ba	c73cf548b4ba
 72ac137a235a	72ac137a235a
 c6691fb11623	c6691fb11623
 90bc8413145d	90bc8413145d
+a91e1e7f4df4	a91e1e7f4df4
 6c0c54c8c404	6c0c54c8c404
 e3e6bfe1b833	e3e6bfe1b833
 9d15fd19ff2b	9d15fd19ff2b
@@ -60607,6 +60616,7 @@ c14d9da955cb	c14d9da955cb
 fb844cebad70	fb844cebad70
 5db0b3de0bf7	5db0b3de0bf7
 cfe83eb13241	cfe83eb13241
+ad5293675902	ad5293675902
 de70924d2814	de70924d2814
 3dd085cbefae	3dd085cbefae
 ec2feef8cdef	ec2feef8cdef
@@ -61499,6 +61509,7 @@ d8e9c6dbf607	d8e9c6dbf607
 9aea16a0aa21	9aea16a0aa21
 fffc8edb9352	fffc8edb9352
 710b1296cd8f	710b1296cd8f
+3dc9ff5e193d	3dc9ff5e193d
 e358a101f7e6	e358a101f7e6
 c5b6d086d1f5	c5b6d086d1f5
 3081e2be9ae5	3081e2be9ae5
