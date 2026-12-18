@@ -22,22 +22,22 @@
   }
  },
  "gold": {
-  "items": 979,
+  "items": 978,
   "papers": 12,
-  "sha256": "47421df77640337ae55ee517b2f040f9af8f98045bbac6dc61ff5201cb38d487",
+  "sha256": "7520c03653dd450ca55699270e0745648497c34b5c6686d65ebab6dbe909046f",
   "slots": {
    "benchmark": {
     "existing": 44,
     "new": 0,
-    "unknown": 935
+    "unknown": 934
    },
    "dataset": {
     "existing": 0,
-    "new": 545,
+    "new": 544,
     "unknown": 434
    },
    "system": {
-    "existing": 450,
+    "existing": 449,
     "new": 424,
     "unknown": 105
    }

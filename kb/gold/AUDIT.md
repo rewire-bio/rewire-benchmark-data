@@ -81,3 +81,13 @@ are not confirmed, and none of those looked at is a wrong value.
   metric records each one belongs to.
 - Twelve papers separate methods only when they differ by about 10 points of macro F1. Smaller
   effects need more papers, or a per-kind measure with more units.
+
+## Owner spot-check, 18 December 2026
+
+Tim checked 9 of the 30 spot-check cells (1 to 5, 7, 10, 12, 15). Eight were correct. Cell 12 was an error:
+`vbaf071-T1` is two tables printed side by side, and the six result cells in its right half (columns 4 and 5)
+carried the row label of the left half ("1", "2–5", ">5" exons) instead of their own ("0.5–1", "1–10", ">10" kb).
+The printed values were right. Those six labels are corrected in `dev/p6a11fb281f6c/gold.jsonl`. A search of
+every dev table for a label column between result columns found no other table of this shape. The held-back
+papers were not searched. The spot-check bar (no error among cells 1 to 15) was not met, so the set stays
+provisional.
