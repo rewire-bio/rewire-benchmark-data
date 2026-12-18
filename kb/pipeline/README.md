@@ -48,8 +48,8 @@ id's sha256 whenever that changed it, so two ids never share a file. For each pa
   same inputs is not made again. A change to a stage's code gives it a new version; a changed upstream output
   changes the input hash; either way the stage and everything after it runs again.
 - **`--from <stage>` starts later.** Earlier stages are not run: their stored outputs at the current
-  version are used as they are. If one is missing, the paper stops with an error that names the
-  stage to start from. `--force` reruns from `--from` even when outputs are current.
+  version are used as they are. An earlier stage with no stored output runs first, so a new paper
+  can start from any stage. `--force` reruns from `--from` even when outputs are current.
 - **The extract stage adopts the bucket runner's work.** A document stored by `extract-bucket.yml`
   at `derived/extractions/<version>/` is used when its version and source files match the paper.
 - **One spend cap per run.** Paid stages spend from `--cap-usd` (default 0, which only replays
