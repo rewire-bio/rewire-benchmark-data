@@ -1,0 +1,102 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-11-27-3799097db830",
+    "statements": 2850137,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "24f0d8d042259aee7deb8d626e43e88b6d6256649e4ebe311ee20da6c5c384e6",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-11-27-3799097db830",
+    "manifest_sha256": "56075725638adc7ee2019fc2afce1ba587d01258322b8706ffce058578e6ef52",
+    "batch_sha256": "24f0d8d042259aee7deb8d626e43e88b6d6256649e4ebe311ee20da6c5c384e6",
+    "added": [
+      {
+        "id": "intake-480-20261129-model-bonbon",
+        "kind": "model",
+        "label": "Bonbon",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      },
+      {
+        "id": "intake-480-20261129-source-2611-14504-emergent-biological-capabilities-in-a-foundation",
+        "kind": "source",
+        "label": "[2611.14504] Emergent Biological Capabilities in a Foundation Model for Molecular Interactions",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-480-20261129-source-emergent-biological-capabilities-in-a-foundation-model-for-m",
+            "in": "draft",
+            "kind": "source",
+            "label": "Emergent Biological Capabilities in a Foundation Model for Molecular Interactions",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-480-20261129-source-arxiv-org-pdf-2611-14504",
+        "kind": "source",
+        "label": "arxiv.org/pdf/2611.14504",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      },
+      {
+        "id": "intake-480-20261129-source-emergent-biological-capabilities-in-a-foundation-model-for-m",
+        "kind": "source",
+        "label": "Emergent Biological Capabilities in a Foundation Model for Molecular Interactions",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "model-execution-20261011-source-aspidova2026-moderngena",
+            "in": "release",
+            "kind": "source",
+            "label": "Back to BERT in 2026: ModernGENA as a Strong, Efficient Baseline for DNA Foundation Models",
+            "match": "search"
+          },
+          {
+            "id": "paper-full-texts-20261126-source-moderngena-paper",
+            "in": "release",
+            "kind": "source",
+            "label": "Back to BERT in 2026: ModernGENA as a Strong, Efficient Baseline for DNA Foundation Models (full text)",
+            "match": "search"
+          },
+          {
+            "id": "intake-480-20261129-source-2611-14504-emergent-biological-capabilities-in-a-foundation",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2611.14504] Emergent Biological Capabilities in a Foundation Model for Molecular Interactions",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
