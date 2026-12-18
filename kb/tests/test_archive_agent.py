@@ -455,7 +455,8 @@ class TestArchiveOne(unittest.TestCase):
         self.assertEqual(r["status"], "not_found")
 
     def test_browser_stops_at_the_paper_cap(self):
-        fb = FakeBrowser({}, {})
+        page = {"url": "https://doi.org/x", "status": 200, "links": [{"text": "next", "href": "https://doi.org/x"}]}
+        fb = FakeBrowser({"https://doi.org/x": page}, {})
         model = FakeLLM([{"action": "follow", "link": 0}] * 50)
         files, log = browser.run({"work_id": "doi:x"}, "https://doi.org/x", set(), model, fb, max_steps=40, cap_usd=0.0035)
         self.assertEqual(files, [])
@@ -616,3 +617,42 @@ class TestZenodo(unittest.TestCase):
         ]}
         got = sources.zenodo({"doi": "10.5281/zenodo.123"}, get_json=lambda url: record)
         self.assertEqual([c["url"] for c in got], ["https://zenodo.org/f/paper.pdf"])
+
+
+class TestBrowserLoop(unittest.TestCase):
+    PAGE = {"url": "https://doi.org/x", "status": 200, "title": "x", "text": "x",
+            "links": [{"text": "PDF", "href": "https://pub/x.pdf"}], "html": ""}
+
+    def test_stops_when_steps_change_nothing(self):
+        fb = FakeBrowser({"https://doi.org/x": self.PAGE}, {})
+        model = FakeLLM([{"action": "download", "link": 0, "role": "article-pdf"}] * 20)
+        files, log = browser.run({"work_id": "doi:x"}, "https://doi.org/x", set(), model, fb, max_steps=25)
+        self.assertEqual(model.calls, 4)
+        self.assertIn("changed nothing", log[-1]["why"])
+
+    def test_waits_once_on_429(self):
+        calls, waits = [], []
+
+        class RateLimited(FakeBrowser):
+            def fetch(self, url):
+                calls.append(url)
+                return (429 if len(calls) == 1 else 404), None, b""
+
+        fb = RateLimited({"https://doi.org/x": self.PAGE}, {})
+        model = FakeLLM([{"action": "download", "link": 0, "role": "article-pdf"}])
+        browser.run({"work_id": "doi:x"}, "https://doi.org/x", set(), model, fb, sleep=waits.append)
+        self.assertEqual(calls, ["https://pub/x.pdf", "https://pub/x.pdf"])
+        self.assertEqual(waits, [browser.RATE_LIMIT_WAIT_S])
+
+
+class TestDownloadList(unittest.TestCase):
+    def test_blocked_links_and_deepdyve(self):
+        log = [{"tier": 2, "url": "https://europepmc.org/render?x", "status": 403},
+               {"tier": 2, "url": "https://www.ebi.ac.uk/europepmc/webservices/rest/PMC1/fullTextXML", "status": 403},
+               {"tier": 2, "url": "https://ok.org/a.pdf", "status": 200},
+               {"tier": 3, "url": "https://pub/x.pdf", "status": 429}]
+        self.assertEqual(agent.blocked_links(log), ["https://europepmc.org/render?x"])
+        md = agent.download_list([{"work_id": "doi:x", "blocked": ["https://europepmc.org/render?x"],
+                                   "deepdyve": {"title": "X", "url": "https://www.deepdyve.com/lp/x"}}])
+        self.assertIn("- X (doi:x)", md)
+        self.assertIn("  - DeepDyve: https://www.deepdyve.com/lp/x", md)
