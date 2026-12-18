@@ -1,13 +1,27 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-17T15:37:52.000Z",
-  "source_revision": "782dfd01cfcc98b5f683d5df7266e9a7bbfdfa11",
+  "released_at": "2026-12-18T09:25:12.000Z",
+  "source_revision": "9a94436c9874ff2e1c35c161b38284ec0b0015cd",
   "changelog": [
-    "Keep intake pull requests to their batch folder and add the batch to the store after merge (#646)",
-    "Audit the dev gold and add the extraction experiment ledger (#647)",
-    "Add the page arms, a no-model figure reader and per-work archive manifests (#648)",
-    "Score the curated store and record the PDF against XML run (#649)",
-    "Print the ledger entry in the experiment run's log (#650)",
-    "Add the extractor and bucket runner, record the first paid round, collect PDFs (#656)"
+    "Add the ledger entry for the four steps together (#657)",
+    "Build the archive as OCFL objects with RO-Crate metadata, and its index (#658)",
+    "Add the archival agent: paper titles in, files in the bucket inbox out (#659)",
+    "Document the agent team with the archival agent, and ingestion as the pipeline after it (#663)",
+    "Record the paper archive design, and list bucket objects the index does not describe (#661)",
+    "Collect PDFs from the PMC open bucket, fix dropped PDF table values, store extractions under derived/ (#660)",
+    "Add a benchmark of the archival agent (#662)",
+    "Record the pipeline score after the PDF table fix, add a licence resolve workflow (#664)",
+    "Fix PMC ids from OpenAlex, refuse error pages as supplements, and start the browser once per run (#665)",
+    "Record the decision to keep every archived file private and publish only metadata (#668)",
+    "Fix the archive upload gate and record the new licence candidates (#667)",
+    "Prefer the journal DOI over the preprint, drop supplement DOIs, and never mark the open APIs dead (#669)",
+    "File the inbox and unlisted objects into the archive, and never drop an archived file (#670)",
+    "Read archived files from the bucket and add the mirror retirement workflow (#671)",
+    "Record that a second copy of the archive is deferred (#673)",
+    "Record that no archived file is on the public mirror (#672)",
+    "Check stored article files from the bucket (#674)",
+    "Record the retired release mirror and stop archive publish (#675)",
+    "Score supplements in the archival agent benchmark (#676)",
+    "Add an eval for the archival agent, scored in CI per agent version (#677)"
   ]
 }

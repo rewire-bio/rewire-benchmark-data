@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release_id": "2026-12-17-584947a72a54",
+  "release_id": "2026-12-18-f124ad243b95",
   "files": [
     {
       "source": "website/files/data/benchmark-literature/papers.json.gz",
@@ -24,10 +24,10 @@
       "scope": "current"
     },
     {
-      "source": "website/files/data/omics/releases/2026-12-17-584947a72a54.json.gz",
-      "destination": "data/omics/releases/2026-12-17-584947a72a54.json",
-      "sha256": "fdf0e6f19bd635b8ba4e0a0c9ed9cc5ffc841392906e0f4a96e789a36f1301a0",
-      "bytes": 11219,
+      "source": "website/files/data/omics/releases/2026-12-18-f124ad243b95.json.gz",
+      "destination": "data/omics/releases/2026-12-18-f124ad243b95.json",
+      "sha256": "0c751ea945555ec5cfd741255a6750f1fd60c01bc29193bd79a63a34de1b53b1",
+      "bytes": 12416,
       "scope": "current"
     },
     {
@@ -59,87 +59,87 @@
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/baseline-coverage/2026-12-17-584947a72a54/coverage.json.gz",
-      "destination": "public/omics/baseline-coverage/2026-12-17-584947a72a54/coverage.json",
-      "sha256": "c1c2c9e87950b8ea26caaeff00942960112cf0bec819e34876781b83d8e35c55",
+      "source": "website/files/public/omics/baseline-coverage/2026-12-18-f124ad243b95/coverage.json.gz",
+      "destination": "public/omics/baseline-coverage/2026-12-18-f124ad243b95/coverage.json",
+      "sha256": "7fba012182a63a5ff7a06893635c166a0c02767900376f2a234878f4a0b8cc4a",
       "bytes": 22295799,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/baseline-coverage/2026-12-17-584947a72a54/manifest.json.gz",
-      "destination": "public/omics/baseline-coverage/2026-12-17-584947a72a54/manifest.json",
-      "sha256": "06dfb14856d0f79edf3e8edc5cd0e69aac832d5781cdda25c0872e362218065f",
+      "source": "website/files/public/omics/baseline-coverage/2026-12-18-f124ad243b95/manifest.json.gz",
+      "destination": "public/omics/baseline-coverage/2026-12-18-f124ad243b95/manifest.json",
+      "sha256": "b2bc0b627e40ff01fe5908c63e912f9672285aac8c11628b1b8d87ca3ad0f441",
       "bytes": 1457,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/baseline-coverage/2026-12-17-584947a72a54/model-evaluation-matrix.csv.gz",
-      "destination": "public/omics/baseline-coverage/2026-12-17-584947a72a54/model-evaluation-matrix.csv",
+      "source": "website/files/public/omics/baseline-coverage/2026-12-18-f124ad243b95/model-evaluation-matrix.csv.gz",
+      "destination": "public/omics/baseline-coverage/2026-12-18-f124ad243b95/model-evaluation-matrix.csv",
       "sha256": "69795ed8ca478e8362a63e8ad4a971f3e368c3b761091a4cf55d50dbca1d0e88",
       "bytes": 10993844,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/baseline-coverage/2026-12-17-584947a72a54/protocol-baselines.csv.gz",
-      "destination": "public/omics/baseline-coverage/2026-12-17-584947a72a54/protocol-baselines.csv",
+      "source": "website/files/public/omics/baseline-coverage/2026-12-18-f124ad243b95/protocol-baselines.csv.gz",
+      "destination": "public/omics/baseline-coverage/2026-12-18-f124ad243b95/protocol-baselines.csv",
       "sha256": "d4a38e632334345dc49e92b7976e92fd65b4bff1183fc4523cd5f2e2a51f2210",
       "bytes": 4946548,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/baseline-coverage/2026-12-17-584947a72a54/sources.csv.gz",
-      "destination": "public/omics/baseline-coverage/2026-12-17-584947a72a54/sources.csv",
+      "source": "website/files/public/omics/baseline-coverage/2026-12-18-f124ad243b95/sources.csv.gz",
+      "destination": "public/omics/baseline-coverage/2026-12-18-f124ad243b95/sources.csv",
       "sha256": "f585fb6215878ecb95cfa6f7b41a711620d314e870442420e63ce1181cde344c",
       "bytes": 829041,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/baseline-coverage/2026-12-17-584947a72a54/sources.json.gz",
-      "destination": "public/omics/baseline-coverage/2026-12-17-584947a72a54/sources.json",
+      "source": "website/files/public/omics/baseline-coverage/2026-12-18-f124ad243b95/sources.json.gz",
+      "destination": "public/omics/baseline-coverage/2026-12-18-f124ad243b95/sources.json",
       "sha256": "df5c84a7a25d91f4e716f17b895f5ec6eda75f9e9cdc3aff25c4ae8bf3401953",
       "bytes": 1141640,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/baseline-coverage/2026-12-17-584947a72a54/suite-coverage.csv.gz",
-      "destination": "public/omics/baseline-coverage/2026-12-17-584947a72a54/suite-coverage.csv",
+      "source": "website/files/public/omics/baseline-coverage/2026-12-18-f124ad243b95/suite-coverage.csv.gz",
+      "destination": "public/omics/baseline-coverage/2026-12-18-f124ad243b95/suite-coverage.csv",
       "sha256": "71c117ae8984a06f52f3927fa532a04c294ff9b3a19eff05968e2d66c801e8b0",
       "bytes": 86523,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/boards/2026-12-17-584947a72a54.json.gz",
-      "destination": "public/omics/boards/2026-12-17-584947a72a54.json",
-      "sha256": "6c57c8007e3ebc57898835f81526595fd5dc9b73b717f4eb001de97793b17312",
+      "source": "website/files/public/omics/boards/2026-12-18-f124ad243b95.json.gz",
+      "destination": "public/omics/boards/2026-12-18-f124ad243b95.json",
+      "sha256": "4baf299ea46a8863631bb4810a8e342a0dd0fe975b8be8be04d45dd7bfa90df5",
       "bytes": 768471,
       "scope": "current"
     },
     {
       "source": "website/files/public/omics/catalogue.json.gz",
       "destination": "public/omics/catalogue.json",
-      "sha256": "1bebb13bd4fdaff0f9fc638692f4c0adeccaa54089f4ce0c8250fe27870c5c64",
+      "sha256": "15761ae66d228890065a78818e4f5ac66dbe8f6357a658dd06ea2129bd793cf4",
       "bytes": 371159040,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/coverage/2026-12-17-584947a72a54.json.gz",
-      "destination": "public/omics/coverage/2026-12-17-584947a72a54.json",
-      "sha256": "e89e91beae28836c5105ddd0c37cf122f96782335e8e24b59bbb1288ec332f20",
+      "source": "website/files/public/omics/coverage/2026-12-18-f124ad243b95.json.gz",
+      "destination": "public/omics/coverage/2026-12-18-f124ad243b95.json",
+      "sha256": "12e51a522b5d91651593067e2717046f9b5cf9e66a99bd807484d779507ab3cb",
       "bytes": 2525467,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/discrepancies/2026-12-17-584947a72a54.json.gz",
-      "destination": "public/omics/discrepancies/2026-12-17-584947a72a54.json",
-      "sha256": "0d96c9c62cc53a2bd4acc5811a1d135bb99c9be064035f5d77f3b62d65fc968b",
+      "source": "website/files/public/omics/discrepancies/2026-12-18-f124ad243b95.json.gz",
+      "destination": "public/omics/discrepancies/2026-12-18-f124ad243b95.json",
+      "sha256": "f1a3f31be8148fb6d94a57c59ebc92e3f678953f8bc48f46775852e5ccafec97",
       "bytes": 6495665,
       "scope": "current"
     },
     {
       "source": "website/files/public/omics/manifest.json.gz",
       "destination": "public/omics/manifest.json",
-      "sha256": "fdf0e6f19bd635b8ba4e0a0c9ed9cc5ffc841392906e0f4a96e789a36f1301a0",
-      "bytes": 11219,
+      "sha256": "0c751ea945555ec5cfd741255a6750f1fd60c01bc29193bd79a63a34de1b53b1",
+      "bytes": 12416,
       "scope": "current"
     },
     {
@@ -157,79 +157,79 @@
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/catalogue.json.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/catalogue.json",
-      "sha256": "1bebb13bd4fdaff0f9fc638692f4c0adeccaa54089f4ce0c8250fe27870c5c64",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/catalogue.json.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/catalogue.json",
+      "sha256": "15761ae66d228890065a78818e4f5ac66dbe8f6357a658dd06ea2129bd793cf4",
       "bytes": 371159040,
       "scope": "current"
     },
     {
-      "source": "website/files/public/omics/releases/2026-12-17-584947a72a54/manifest.json.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/manifest.json",
-      "sha256": "fdf0e6f19bd635b8ba4e0a0c9ed9cc5ffc841392906e0f4a96e789a36f1301a0",
-      "bytes": 11219,
+      "source": "website/files/public/omics/releases/2026-12-18-f124ad243b95/manifest.json.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/manifest.json",
+      "sha256": "0c751ea945555ec5cfd741255a6750f1fd60c01bc29193bd79a63a34de1b53b1",
+      "bytes": 12416,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/records.jsonl.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/records.jsonl",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/records.jsonl.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/records.jsonl",
       "sha256": "543324dc71611e2d98d1bd6c80b7abb8ce603feaeb5563fc09129d317d800b2c",
       "bytes": 225774406,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/research-investigations.json.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/research-investigations.json",
-      "sha256": "251d46a0b261c28136f7297abea2d0250864331466644b1412833e5db0ae4d18",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/research-investigations.json.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/research-investigations.json",
+      "sha256": "cc328d6fe849fa23e485813a10afbd0c436819f3d1f16e3fa688cb67eabab3b1",
       "bytes": 88,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/research-manifests.json.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/research-manifests.json",
-      "sha256": "2bc0fd610d006ca00150361f86d5a5eb33240dc06d2e68cc86ab01613ce748b5",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/research-manifests.json.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/research-manifests.json",
+      "sha256": "234f3c4e156b5d50170646093eb9548579f1a7329085930ac4f6fe5400c47ab3",
       "bytes": 32329,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/research-readiness.json.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/research-readiness.json",
-      "sha256": "f69596f536a631f08e6d0c6cddc25ddcaa5ae2d442f712ed39c0e6a14f978565",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/research-readiness.json.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/research-readiness.json",
+      "sha256": "9509877db1670585c2c5487c4bf8575d50ed53b01e074b8c386f8d1a954fd246",
       "bytes": 76377779,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/use-case-source-0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d.md.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/use-case-source-0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d.md",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/use-case-source-0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d.md.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/use-case-source-0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d.md",
       "sha256": "0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d",
       "bytes": 3119,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/use-case-source-1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0.md.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/use-case-source-1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0.md",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/use-case-source-1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0.md.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/use-case-source-1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0.md",
       "sha256": "1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0",
       "bytes": 9861,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/use-case-source-57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7.md.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/use-case-source-57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7.md",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/use-case-source-57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7.md.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/use-case-source-57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7.md",
       "sha256": "57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7",
       "bytes": 10175,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/use-case-source-a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43.md.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/use-case-source-a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43.md",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/use-case-source-a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43.md.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/use-case-source-a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43.md",
       "sha256": "a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43",
       "bytes": 36398,
       "scope": "current"
     },
     {
-      "source": "data/omics/releases/2026-12-17-584947a72a54/use-cases.json.gz",
-      "destination": "public/omics/releases/2026-12-17-584947a72a54/use-cases.json",
-      "sha256": "a43df6b74029def425d19a3e239507e223466ef6ae83aeb4e381088e6595b630",
+      "source": "data/omics/releases/2026-12-18-f124ad243b95/use-cases.json.gz",
+      "destination": "public/omics/releases/2026-12-18-f124ad243b95/use-cases.json",
+      "sha256": "38a0261ab3137089bba10ca36eae5a5ed16d73ab10d71d3dc8af9ceb6b5636f7",
       "bytes": 3346199,
       "scope": "current"
     },
