@@ -139,10 +139,10 @@ eval scores the agent's own repositories against it: `repo_own_recall`, `repo_ow
 | Split | Own repos | Recall | Precision |
 |---|---:|---:|---:|
 | dev (79 papers) | 78 | 0.987 | 1.000 |
-| test (39 papers) | 36 | 0.944 | 0.971 |
+| test (39 papers) | 36 | 1.000 | 0.973 |
 
-One test paper accounts for the recall gap: it builds on its authors' earlier code, which the
-reference calls own and the cheap vote called mentioned.
+`python kb/archive_agent/eval.py roles` checks that every verified supplement the archive index holds
+is labelled `supplement` (extraction reads only those); CI runs it.
 
 ## Verified supplements
 
