@@ -2,8 +2,8 @@
 
 For each paper, each stage in order:
 
-- A stage before `start` is not run: its stored output at the current version is used as it is. If
-  there is none, the paper stops there with an error that names the stage to start from.
+- A stage before `start` is not rerun: its stored output at the current version is used as it is,
+  even if made from other inputs. If there is none, the stage runs (and spends from the budget).
 - From `start` on, a stored output is reused when it was made at the current version from the same
   inputs (the hash of the upstream outputs). Otherwise the stage runs and its eval scores the output.
   `force` reruns every stage from `start` even when its output is current.
@@ -125,12 +125,9 @@ def run_paper(
             )
             store.write(stage.folder, env)
         if i < start:
-            if env is None or env.status != "ok":
-                reason = f"no stored {stage.name} output at version {version}; start from {stage.name} or earlier"
-                runs.append(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=reason))
-                blocked = f"{stage.name} has no stored output"
-                continue
-            reuse = True
+            # Before `start`, any stored output at the current version is used as it is; a stage
+            # with none runs, so a paper new to the pipeline can still start from a later stage.
+            reuse = env is not None and env.status == "ok"
         else:
             reuse = (
                 env is not None
