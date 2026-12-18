@@ -1,0 +1,69 @@
+"""The names a matcher may look a mention up in, with this paper's own records hidden.
+
+Each canonical entity is known by its name, its reported name, the names of records that are an
+alias of it and, for a system, the names of the configurations other papers wrote for it. Every
+name remembers which papers it comes from, so a query from one paper sees only names that at least
+one other paper or source supplies.
+"""
+from __future__ import annotations
+
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from link_store import SLOT_OF_KIND, SYSTEM_KINDS, Store, norm, tokens  # noqa: E402,F401
+
+SLOT_KINDS = {"system": SYSTEM_KINDS, "benchmark": {"benchmark"}, "dataset": {"dataset"}}
+
+
+class Catalogue:
+    def __init__(self, store: Store, reach: dict[str, set[str]]):
+        self.reach = reach
+        self.kind = {}
+        # slot -> normalised name -> entity id -> papers that supply the name
+        self.names: dict[str, dict[str, dict[str, set[str]]]] = {s: defaultdict(lambda: defaultdict(set)) for s in SLOT_KINDS}
+        slot_of = SLOT_OF_KIND
+        for rec in store.records.values():
+            entity = rec["id"] if rec["kind"] in slot_of else None
+            papers = {store.paper_of.get(s, s) for s in rec.get("source_ids") or []}
+            if rec["kind"] == "configuration":
+                entity = store.system(rec)
+            elif entity:
+                canonical = getattr(store, slot_of[rec["kind"]])(rec)
+                papers |= reach.get(canonical, set()) if canonical else set()
+                entity = canonical
+            if not entity or entity not in store.records:
+                continue
+            slot = slot_of[store.records[entity]["kind"]]
+            self.kind[entity] = store.records[entity]["kind"]
+            own = set(tokens(store.records[entity].get("name") or ""))
+            own_squashed = "".join(tokens(store.records[entity].get("name") or ""))
+            for name in (rec.get("name"), (rec.get("attributes") or {}).get("reported_name")):
+                key = norm(name or "")
+                # A configuration is often named after its data or setting ("K562"). Its name
+                # counts as a name of the system only when it shares a word with the system's own
+                # name or starts with it ("DNABERT2 117M" for "DNABERT-2").
+                shares = any(len(t) >= 3 and t in own for t in key.split()) or (
+                    len(own_squashed) >= 4 and key.replace(" ", "").startswith(own_squashed))
+                if rec["kind"] == "configuration" and not shares:
+                    continue
+                if len(key) >= 2:
+                    self.names[slot][key][entity] |= papers
+        self.squashed = {s: defaultdict(set) for s in SLOT_KINDS}
+        for slot, names in self.names.items():
+            for key in names:
+                if len(key) >= 5:
+                    self.squashed[slot][key.replace(" ", "")].add(key)
+        self.longest = {s: max((len(k.split()) for k in self.names[s]), default=1) for s in SLOT_KINDS}
+
+    def lookup(self, slot: str, name: str, paper: str) -> dict[str, int]:
+        """Entities another paper or source knows by this name, with how many papers support each."""
+        return {e: len(self.reach.get(e, set()) - {paper}) for e, papers in self.names[slot].get(name, {}).items() if papers - {paper}}
+
+    def lookup_squashed(self, slot: str, name: str, paper: str) -> dict[str, int]:
+        """The same, comparing names with their spaces removed."""
+        out: dict[str, int] = {}
+        for key in self.squashed[slot].get(name.replace(" ", ""), ()):
+            out.update(self.lookup(slot, key, paper))
+        return out

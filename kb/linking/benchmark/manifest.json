@@ -1,0 +1,68 @@
+{
+ "dev": {
+  "items": 27343,
+  "papers": 258,
+  "sha256": "fc768fd45027cb57c7728d980edeab2777b09685a38f2deda08d5e736b8aa109",
+  "slots": {
+   "benchmark": {
+    "existing": 15309,
+    "new": 445,
+    "unknown": 11589
+   },
+   "dataset": {
+    "existing": 4409,
+    "new": 15693,
+    "unknown": 7241
+   },
+   "system": {
+    "existing": 19700,
+    "new": 4932,
+    "unknown": 2711
+   }
+  }
+ },
+ "gold": {
+  "items": 979,
+  "papers": 12,
+  "sha256": "47421df77640337ae55ee517b2f040f9af8f98045bbac6dc61ff5201cb38d487",
+  "slots": {
+   "benchmark": {
+    "existing": 44,
+    "new": 0,
+    "unknown": 935
+   },
+   "dataset": {
+    "existing": 0,
+    "new": 545,
+    "unknown": 434
+   },
+   "system": {
+    "existing": 450,
+    "new": 424,
+    "unknown": 105
+   }
+  }
+ },
+ "test": {
+  "items": 9899,
+  "papers": 113,
+  "sha256": "1a0720bf2d8e543aa32516c5d791ef6079983f26637dd9eaeab8a36e98c3d3c8",
+  "slots": {
+   "benchmark": {
+    "existing": 6575,
+    "new": 279,
+    "unknown": 3045
+   },
+   "dataset": {
+    "existing": 992,
+    "new": 4867,
+    "unknown": 4040
+   },
+   "system": {
+    "existing": 5400,
+    "new": 2135,
+    "unknown": 2364
+   }
+  }
+ }
+}
