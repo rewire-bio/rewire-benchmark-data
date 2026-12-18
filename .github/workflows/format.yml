@@ -1,0 +1,40 @@
+name: Store format
+
+# Format rules for the record store that the TypeScript check does not cover (kb/format), as a
+# ratchet: a finding count may fall, never rise. Also the kb/format tests, at 90% branch coverage.
+
+on:
+  pull_request:
+    paths:
+      - "data/entities/**"
+      - "data/evidence/**"
+      - "kb/format/**"
+      - ".github/workflows/format.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "data/entities/**"
+      - "data/evidence/**"
+      - "kb/format/**"
+      - ".github/workflows/format.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/format/requirements-dev.txt
+      - name: Tests, branch coverage 90% or more
+        run: >
+          python -m pytest -q kb/format/tests -p no:cacheprovider
+          --cov=kb/format --cov-branch --cov-fail-under=90 --cov-report=term-missing
+      - name: No format finding count rises above kb/format/baseline.json
+        run: python -m kb.format check
