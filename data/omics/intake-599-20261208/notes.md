@@ -48,3 +48,9 @@ Each proposed field and whether the verification pass confirmed it. An empty kep
 | claude-haiku-5-5 | 8611 | 0 | 0 | 4034 | 0 | 0 | $0.0029 |
 | claude-sonnet-5-5 | 18 | 20467 | 152288 | 3941 | 0 | 1 | $0.1058 |
 | Total | | | | | | | $0.2428 |
+
+## Revision after review
+
+The reviewer agent requested changes (https://github.com/rewire-bio/rewire-benchmark-data/pull/602#pullrequestreview-6412819169). The intake agent revised the batch once; it changes only the fields the review did not pass, and it does not revise again.
+
+- `intake-599-20261208-benchmark-dream-folding-bench` limitations: dropped Closed-book and open-book results are means over three runs per agent, reported with run standard deviation (Table 1, Section 3).; now Targets are grouped by template availability: 4 close, 11 remote, 16 partial and 22 none (Section 4.2)., Gemini 4 Hydrogen frequently returned empty responses, so its scores may underestimate its ability (Table 1 footnote)., Missing or invalid submissions receive a score of zero (Section 2, Post-session scoring)., Switching to Rosetta feedback changes mean GDT_TS by at most 0.5 points closed-book and 1.5 points open-book, for the four agents evaluated with both (Section 4.4)..
