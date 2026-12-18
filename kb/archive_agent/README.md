@@ -62,7 +62,7 @@ the finding; that is the run that tells models apart. Full text found, browser o
 | deepseek/deepseek-chat | 0.557 | 0.09 |
 | minimax/minimax-m3.1-flash | 0.557 | 0.45 |
 
-The spread is 44 to 46 papers of 79, within the difference between two runs of one model. On the
+The spread is 44 to 46 papers of 79, too small to call a winner from one run each. On the
 39 test papers Qwen4 and DeepSeek chat scored the same on every metric. The default stays DeepSeek.
 
 ## The inbox contract
