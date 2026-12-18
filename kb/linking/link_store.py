@@ -39,6 +39,18 @@ def read_jsonl(paths) -> list[dict]:
     return out
 
 
+ARTICLE = re.compile(r"(pmc\d{5,})|arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})|doi\.org/(10\.\d{4,9}/[^\s?#]+)")
+
+
+def work_keys(source: dict) -> set[str]:
+    """What identifies the article a source record is a copy or a part of."""
+    a = source.get("attributes") or {}
+    keys = {str(a["doi"]).strip().lower()} if a.get("doi") else set()
+    for pmc, arxiv, doi in ARTICLE.findall(str(a.get("url") or "").lower()):
+        keys.add(pmc or (arxiv and "arxiv:" + arxiv) or doi.rstrip("/"))
+    return keys
+
+
 class Store:
     def __init__(self, root: Path = ROOT):
         data = root / "data"
@@ -59,8 +71,9 @@ class Store:
         return {i: min(ids) for ids in groups.values() for i in ids}
 
     def _papers(self) -> dict[str, str]:
-        """Each source id mapped to its paper: sources that support the same result, or are
-        companions of one another, are one paper, named by the smallest id among them."""
+        """Each source id mapped to its paper: sources that support the same result, are
+        companions of one another, or carry the same DOI, PubMed Central or arXiv number (an article, its supplement
+        files and a second capture of it) are one paper, named by the smallest id among them."""
         parent: dict[str, str] = {}
 
         def find(x):
@@ -84,7 +97,30 @@ class Store:
                 for link in r.get("links", []):
                     if link["relation"] == "companion_of" and link["target_id"] in self.records:
                         union(r["id"], link["target_id"])
+        self.unit_of = {s: find(s) for s in list(parent)}  # the grouping before works were joined by DOI
+        first: dict[str, str] = {}
+        for r in self.records.values():
+            for key in work_keys(r) if r["kind"] == "source" else ():
+                union(first.setdefault(key, r["id"]), r["id"])
         return {s: find(s) for s in list(parent)}
+
+    def parts(self, paper: str) -> set[str]:
+        """The narrower groups (shared results or companion links only) that make up one paper."""
+        if not hasattr(self, "_parts"):
+            self._parts: dict[str, set[str]] = defaultdict(set)
+            for source, whole in self.paper_of.items():
+                self._parts[whole].add(self.unit_of.get(source, source))
+        return self._parts.get(paper) or {paper}
+
+    def supporters(self, rec: dict) -> set[str]:
+        """The papers (or sources outside any paper) a record is written from. A record written
+        from one paper with results and from files that carry none (a README, a data deposit) is
+        that paper's own, so those files do not count as someone else's support."""
+        if not hasattr(self, "_with_results"):
+            self._with_results = {self.paper(r) for r in self.results}
+        cited = {self.paper_of.get(s, s) for s in rec.get("source_ids") or []}
+        papers = cited & self._with_results
+        return papers if len(papers) == 1 else cited
 
     def link(self, rec: dict, *relations: str) -> dict | None:
         for relation in relations:

@@ -11,6 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from link_catalogue import SLOT_KINDS, Catalogue, norm, tokens  # noqa: E402
 
+SIMILAR = 0.6
+
 STOP = {"model", "method", "baseline", "random", "base", "large", "small", "ours", "average", "mean", "all",
         "test", "train", "validation", "human", "mouse", "table", "figure", "data", "dataset", "benchmark"}
 
@@ -86,6 +88,97 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
                     if entity not in found or rank > found[entity][0]:
                         found[entity] = (rank, text)
     return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)
+
+
+def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 5) -> list[tuple[tuple, str, str]]:
+    """Weaker candidates for a reader that can judge them, ranked below every candidate of
+    `candidates` and never used by a no-model matcher. In order: an entity whose name abbreviates
+    to a word of a label (-2), one named by a label word without its trailing version digits, as
+    "MetaPhlAn3" names MetaPhlAn, or by a label spelled nearly like its name, as "Unirep_evotune"
+    is nearly "Unirep evotuned" (-3), and one named in the paper's title, since a paper's tables
+    often leave its own method unnamed (-4)."""
+    found: dict[str, tuple[tuple, str]] = {}
+
+    def offer(hits: dict[str, int], place: int, size: int, text: str) -> None:
+        for entity, support in hits.items():
+            rank = (place, size, support)
+            if entity not in found or rank > found[entity][0]:
+                found[entity] = (rank, text)
+
+    for label in item["labels"]:
+        for word in tokens(label):
+            if len(word) < 2 or word in STOP or word.isdigit():
+                continue
+            offer(catalogue.lookup_short(slot, word, item["paper"]), -2, len(word), label)
+            stem = word.rstrip("0123456789")
+            if stem != word and len(stem) >= 5:
+                offer(catalogue.lookup(slot, stem, item["paper"]), -3, len(stem), label)
+        for entity, score in catalogue.lookup_similar(slot, norm(label), item["paper"], SIMILAR).items():
+            rank = (-3, score, 0)
+            if entity not in found or rank > found[entity][0]:
+                found[entity] = (rank, label)
+    words = tokens(item["paper_title"])
+    for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
+        for start in range(len(words) - size + 1):
+            name = " ".join(words[start:start + size])
+            if len(name) >= 3 and name not in STOP and not name.isdigit():
+                offer(catalogue.lookup(slot, name, item["paper"]), -4, size, item["paper_title"])
+    return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)[:limit]
+
+
+def paper_pool(items: list[dict], catalogue: Catalogue, slot: str, limit: int = 3) -> list[str]:
+    """The entities a paper's mentions name most often in their labels. A table that leaves the
+    system out of some rows usually means one the paper names elsewhere, so these are offered as
+    last candidates for every mention of the paper."""
+    counts: dict[str, int] = {}
+    for item in items:
+        for rank, entity, _ in candidates(item, catalogue, slot)[:1]:
+            if rank[0] >= 1:
+                counts[entity] = counts.get(entity, 0) + 1
+    return sorted(counts, key=lambda e: (-counts[e], e))[:limit]
+
+
+def system_label(item: dict, catalogue: Catalogue, entity: str | None) -> str | None:
+    """The label of a mention that names this system: the one the best candidate for the entity was
+    found in. None when the entity is None or was found outside the labels (file locator, title,
+    the paper's other rows)."""
+    if not entity:
+        return None
+    for _, found, text in candidates(item, catalogue, "system") + loose(item, catalogue, "system", limit=20):
+        if found == entity and text in item["labels"]:
+            return text
+    return None
+
+
+def table_of(item: dict) -> tuple:
+    """Mentions that sit in one table and are laid out alike: same paper, same start of the
+    locator (up to its first comma, "Table 4" or a sheet name) and the same number of labels."""
+    return item["paper"], item["locator"].split(",")[0].strip(), len(item["labels"])
+
+
+def decisions(items: list[dict], predictions: dict[str, dict], catalogue: Catalogue) -> dict[str, dict]:
+    """For the record writer: per mention id, the system record a matcher chose and which of the
+    mention's labels names it, so the writer need not guess the system label from its position.
+    A mention with no record chosen (a system new to the database) takes the label at the place
+    where most linked mentions of its table hold theirs; `by` says which rule gave the label
+    ("record", "position" or None)."""
+    out = {}
+    places: dict[tuple, dict[int, int]] = {}
+    for item in items:
+        if item["id"] not in predictions:
+            continue
+        entity = predictions[item["id"]]["system"]
+        label = system_label(item, catalogue, entity)
+        out[item["id"]] = {"system": entity, "system_label": label, "by": "record" if label else None}
+        if label:
+            votes = places.setdefault(table_of(item), {})
+            votes[item["labels"].index(label)] = votes.get(item["labels"].index(label), 0) + 1
+    for item in items:
+        votes = places.get(table_of(item))
+        if item["id"] in out and out[item["id"]]["system_label"] is None and votes:
+            place = max(votes, key=lambda k: (votes[k], -k))
+            out[item["id"]].update(system_label=item["labels"][place], by="position")
+    return out
 
 
 def ranked(item: dict, catalogue: Catalogue, least: int = -1) -> dict:

@@ -163,7 +163,7 @@
         "neon"
       ],
       "gold_file": "p6a11fb281f6c/gold.jsonl",
-      "gold_sha256": "fe2fe9966e0f396141b9c90ec9f483b690cfdf6fc47066bfbb2ab892c5f001b9",
+      "gold_sha256": "a7a1754212d697877948728d73e182cb22f9808ba215d41bbf1268dc8c8700bb",
       "items_file": "p6a11fb281f6c/items.json",
       "items_sha256": "c0bcd74fe6c62aeda93ea9113a7acb86f6a5b362b84f46ea35b5bb1df7c6c8bd",
       "items_bytes": 270,

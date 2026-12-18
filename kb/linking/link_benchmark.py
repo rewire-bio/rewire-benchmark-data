@@ -39,11 +39,15 @@ def labels(locator: str) -> list[str]:
     return [next(g for g in m.groups() if g) for m in QUOTED.finditer(locator)]
 
 
-def split_of(paper: str, dev_papers: set[str]) -> str:
-    """Fixed by the paper id, so a paper never moves. Dev gold papers are always dev."""
-    if paper in dev_papers:
-        return "dev"
-    return "test" if hashlib.sha256(paper.encode()).digest()[0] < 256 * TEST_SHARE else "dev"
+def split_of(paper: str, dev_papers: set[str], parts: set[str] | None = None) -> str:
+    """Fixed by the paper id, so a paper never moves. Dev gold papers are always dev. A paper made
+    of several earlier groups (`Store.parts`) is test only when every one of them was, so nothing
+    that was ever a development paper can turn up in the test set."""
+    def one(name: str) -> str:
+        if name in dev_papers:
+            return "dev"
+        return "test" if hashlib.sha256(name.encode()).digest()[0] < 256 * TEST_SHARE else "dev"
+    return "test" if all(one(p) == "test" for p in (parts or {paper})) else "dev"
 
 
 def known_elsewhere(store: Store, reach: dict[str, set[str]]) -> dict[str, set[str]]:
@@ -52,7 +56,7 @@ def known_elsewhere(store: Store, reach: dict[str, set[str]]) -> dict[str, set[s
     for rec in store.records.values():
         entity = store.same.get(rec["id"])
         if entity in out:
-            out[entity] |= {store.paper_of.get(s, s) for s in rec.get("source_ids") or []}
+            out[entity] |= store.supporters(rec)
     return out
 
 
@@ -85,7 +89,7 @@ def store_items(store: Store, support: dict[str, set[str]], dev_papers: set[str]
         seen.add(key)
         items.append({
             "id": "L" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:12], "paper": paper,
-            "split": split_of(paper, dev_papers), "paper_title": title(store, paper), "locator": locator,
+            "split": split_of(paper, dev_papers, store.parts(paper)), "paper_title": title(store, paper), "locator": locator,
             "labels": found, "truth": truth, "status": {s: status(truth[s], paper, support) for s in SLOTS},
         })
     return items

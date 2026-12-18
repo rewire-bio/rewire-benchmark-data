@@ -10,6 +10,7 @@ Calls go through kb/experiments/llm.py: pinned model id, answers cached by conte
 from __future__ import annotations
 
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -18,13 +19,16 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "experiments"))
 import llm  # noqa: E402
 from link_catalogue import Catalogue  # noqa: E402
-from link_match import candidates, ranked  # noqa: E402
+from link_match import candidates, loose, paper_pool, ranked  # noqa: E402
 
 MODEL = "claude-opus-5-5"
 EFFORT = "medium"
 MAX_TOKENS = 6000
 MAX_CANDIDATES = 6
 QUESTIONS_PER_CALL = 30
+WHY = {0: "named in the file locator", -2: "abbreviation of a label word", -3: "label spelled nearly like its name, or a label word without its version number",
+       -4: "named in the paper's title"}
+POOLED = "named in other rows of this paper"
 PROMPT = (HERE / "prompts/pick_system.md")
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["answers"],
@@ -38,17 +42,35 @@ def shown(item: dict) -> str:
     return " | ".join(item["labels"]) if item["labels"] else item["locator"]
 
 
+def offered(items: list[dict], catalogue: Catalogue) -> dict[str, list[tuple[str, str, str]]]:
+    """For each item of one paper, the candidates shown to the model: (entity, how found, where)."""
+    pool = paper_pool(items, catalogue, "system")
+    out = {}
+    for item in items:
+        found = candidates(item, catalogue, "system")[:MAX_CANDIDATES]
+        found += [c for c in loose(item, catalogue, "system") if c[1] not in {e for _, e, _ in found}]
+        rows = [(entity, WHY.get(rank[0], "named in the labels"), text) for rank, entity, text in found]
+        if rows or item["labels"]:  # a bare address gives the model nothing to judge the paper's systems by
+            rows += [(entity, POOLED, "") for entity in pool if entity not in {e for e, _, _ in rows}]
+        out[item["id"]] = rows
+    return out
+
+
 def questions(items: list[dict], catalogue: Catalogue) -> tuple[list[dict], dict[str, int | None]]:
     """The questions for one paper, and for each item the question that answers it (None: no candidate)."""
     asked: dict[tuple, dict] = {}
     of_item: dict[str, int | None] = {}
+    shown_to = offered(items, catalogue)
     for item in items:
-        found = candidates(item, catalogue, "system")[:MAX_CANDIDATES]
+        found = shown_to[item["id"]]
         if not found:
             of_item[item["id"]] = None
             continue
-        key = tuple(sorted((entity, text) for _, entity, text in found))
-        q = asked.setdefault(key, {"number": len(asked) + 1, "candidates": [e for _, e, _ in found], "examples": []})
+        key = tuple(sorted((entity, text) for entity, _, text in found))
+        if all(why == POOLED for _, why, _ in found):  # nothing of its own matched: its labels are the question
+            key += (shown(item),)
+        q = asked.setdefault(key, {"number": len(asked) + 1, "candidates": [e for e, _, _ in found],
+                                    "why": [why for _, why, _ in found], "examples": []})
         if len(q["examples"]) < 3 and shown(item) not in q["examples"]:
             q["examples"].append(shown(item))
         of_item[item["id"]] = q["number"]
@@ -62,9 +84,23 @@ def render(title: str, batch: list[dict], records: dict) -> str:
         lines += [f"  result located by: {e}" for e in q["examples"]]
         for n, entity in enumerate(q["candidates"], 1):
             rec = records[entity]
-            lines.append(f"  c{n}: {rec['name']} ({rec['kind']}). {(rec.get('description') or '')[:220]}")
+            lines.append(f"  c{n} [{q['why'][n - 1]}]: {rec['name']} ({rec['kind']}). {(rec.get('description') or '')[:220]}")
         lines.append("")
     return "\n".join(lines)
+
+
+def ask_patiently(session: llm.Session, system: str, content: list[dict], waits: int = 40, pause: float = 30.0,
+                  sleep=time.sleep, schema: dict | None = None, max_tokens: int = MAX_TOKENS) -> dict:
+    """One call, waiting when the key is busy. Other workflows share the key, and the API refuses a
+    call with a rate-limit error while they hold its connections. A refused call costs nothing."""
+    for attempt in range(waits + 1):
+        try:
+            return session.ask(MODEL, system, content, schema or SCHEMA, 0, effort=EFFORT, max_tokens=max_tokens)
+        except Exception as error:  # the SDK's RateLimitError, named here so tests need no SDK
+            if type(error).__name__ != "RateLimitError" or attempt == waits:
+                raise
+            sleep(pause)
+    raise AssertionError("unreachable")
 
 
 def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session) -> dict[str, dict]:
@@ -74,7 +110,7 @@ def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session:
     for start in range(0, len(asked), QUESTIONS_PER_CALL):
         batch = asked[start:start + QUESTIONS_PER_CALL]
         content = [{"type": "text", "text": render(items[0]["paper_title"], batch, records)}]
-        answer = session.ask(MODEL, system, content, SCHEMA, 0, effort=EFFORT, max_tokens=MAX_TOKENS)
+        answer = ask_patiently(session, system, content)
         by_number = {q["number"]: q for q in batch}
         for a in (answer["data"] or {}).get("answers", []):
             q = by_number.get(a["question"])
@@ -93,10 +129,15 @@ def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session:
 
 
 def match_all(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session) -> dict[str, dict]:
+    """Answers paper by paper. At the spend cap it stops and returns the papers it finished."""
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for item in items:
         by_paper[item["paper"]].append(item)
     out: dict[str, dict] = {}
     for paper in sorted(by_paper):
-        out.update(match_paper(by_paper[paper], catalogue, records, session))
+        try:
+            out.update(match_paper(by_paper[paper], catalogue, records, session))
+        except llm.BudgetExceeded as stop:  # the papers answered so far are still a fair sample: the order is by id
+            print(f"stopped at the spend cap after {len({i['paper'] for i in items if i['id'] in out})} of {len(by_paper)} papers: {stop}")
+            break
     return out

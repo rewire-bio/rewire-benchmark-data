@@ -1,6 +1,7 @@
 import json
 import random
 import sys
+import pytest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
@@ -150,13 +151,13 @@ def test_model_matcher_asks_once_per_distinct_question(tmp_path):
     cat = Catalogue(store, store.reach())
     base = {"paper": "src-a", "paper_title": "Paper A on GUE", "locator": ""}
     items = [{**base, "id": "1", "labels": ["DNABERT-2", "MCC"]}, {**base, "id": "2", "labels": ["DNABERT-2", "F1"]},
-             {**base, "id": "3", "labels": ["DNABERT-2 Fresh", "F1"]}, {**base, "id": "4", "labels": ["NewNet", "F1"]}]
+             {**base, "id": "3", "labels": ["DNABERT-2 Fresh", "F1"]}, {**base, "id": "4", "labels": ["NewNet Fresh", "F1"]}]
     session = FakeSession()
     got = score.predict("model", [dict(i, truth={}, status={}) for i in items], cat, store, session)
     assert got["1"]["system"] == got["2"]["system"] == "m-dnabert2"
     assert got["3"]["system"] is None and got["4"]["system"] is None
     assert got["1"]["benchmark"] == "b-gue"
-    assert len(session.asked) == 1 and session.asked[0].count("Question ") == 2
+    assert len(session.asked) == 1 and session.asked[0].count("Question ") == 3  # the last offers the paper's other system
     assert "truth" not in session.asked[0]
 
 
@@ -169,3 +170,284 @@ def test_first_papers_and_errors(tmp_path):
     assert score.first_papers(items, None) == items
     lines = score.errors(items, {i["id"]: match.always_new(i, cat) for i in items}, store.records, "system", 5)
     assert any(l.startswith("duplicate") and "DNABERT-2" in l for l in lines)
+
+
+def test_a_busy_key_is_waited_for_and_other_errors_are_not():
+    import link_model
+
+    class RateLimitError(Exception):
+        pass
+
+    class Busy:
+        def __init__(self, refusals, error):
+            self.refusals, self.error, self.calls = refusals, error, 0
+
+        def ask(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls <= self.refusals:
+                raise self.error
+            return {"data": {"answers": []}}
+
+    naps = []
+    session = Busy(2, RateLimitError("busy"))
+    assert link_model.ask_patiently(session, "s", [], sleep=naps.append) == {"data": {"answers": []}}
+    assert session.calls == 3 and naps == [30.0, 30.0]
+    with pytest.raises(RateLimitError):
+        link_model.ask_patiently(Busy(9, RateLimitError("busy")), "s", [], waits=2, sleep=naps.append)
+    with pytest.raises(ValueError):
+        link_model.ask_patiently(Busy(1, ValueError("bad")), "s", [], sleep=naps.append)
+
+
+def test_the_benchmark_command_builds_and_checks_against_the_store(tmp_path, monkeypatch, capsys):
+    """The committed sets are a pinned snapshot and may trail the store, so this builds its own."""
+    monkeypatch.setattr(benchmark, "OUT", tmp_path / "out")
+    assert benchmark.main(["--check"]) == 1
+    assert benchmark.main([]) == 0
+    built = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert set(built) == {"dev", "test", "gold"} and built["dev"]["items"] > built["test"]["items"] > 0
+    assert benchmark.load("gold", tmp_path / "out")
+    assert benchmark.main(["--check"]) == 0
+    (tmp_path / "out" / "manifest.json").write_text("{}")
+    assert benchmark.main(["--check"]) == 1
+    assert "differs" in capsys.readouterr().out
+
+
+def test_the_score_command_prints_a_table_mistakes_and_a_ledger_entry(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(score, "LEDGER", tmp_path / "ledger.jsonl")
+    args = ["--matcher", "ranked", "--set", "gold", "--papers", "4", "--show-errors", "3", "--record", "a test"]
+    assert score.main(args) == 0
+    out = capsys.readouterr().out
+    entry = json.loads((tmp_path / "ledger.jsonl").read_text())
+    assert entry["matcher"] == "ranked" and entry["papers"] == 4 and entry["note"] == "a test"
+    assert "LEDGER " in out and out.startswith("system")
+    assert set(entry["summary"]) == {"system", "benchmark", "dataset"}
+    items = benchmark.load("gold")
+    assert score.first_papers(items, None) == items and len({i["paper"] for i in score.first_papers(items, 2)}) == 2
+
+
+def test_short_forms_come_from_brackets_and_capitals():
+    from link_catalogue import short_forms
+    assert short_forms("Activity-by-Contact (ABC)") >= {"abc"}
+    assert "af3" in short_forms("AlphaFold 3")
+    assert short_forms("2024") == set() and short_forms("plain") == set()
+
+
+def test_loose_candidates_cover_abbreviations_versions_and_the_title():
+    store = Store()
+    catalogue = Catalogue(store, store.reach())
+    names = lambda found: {store.records[e]["name"] for _, e, _ in found}  # noqa: E731
+    item = {"paper": "p-none", "paper_title": "A study of nothing in particular", "locator": "", "labels": ["AF3", "TM-score"]}
+    assert "AlphaFold 3" in names(match.loose(item, catalogue, "system", limit=10))
+    assert match.ranked(item, catalogue)["system"] is None or "AlphaFold 3" not in names(match.candidates(item, catalogue, "system")[:1])
+    item = {**item, "labels": ["MetaPhlAn3", "F0.5"]}
+    assert "MetaPhlAn" in names(match.loose(item, catalogue, "system", limit=10))
+    item = {**item, "labels": ["51 mammals", "max"], "paper_title": "GPN-MSA: an alignment-based DNA language model"}
+    found = match.loose(item, catalogue, "system", limit=10)
+    assert "GPN-MSA" in names(found) and all(rank[0] == -4 for rank, _, _ in found)
+    assert catalogue.lookup_short("system", "rf2na", "p-none")
+
+
+def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeypatch, capsys):
+    import link_usecase as usecase
+    store = Store()
+    items = usecase.build(store)
+    tied = [i for i in items if i["truth"]]
+    assert len(tied) > 500 and {g for i in tied for g in i["truth"].values()} == {"direct", "proxy"}
+    assert "truth" not in usecase.blind(tied[0]) and "refused" not in usecase.blind(tied[0])
+    perfect = usecase.summarise(usecase.per_paper(items, {i["id"]: i["truth"] for i in items}))
+    assert perfect["recall"]["mean"] == perfect["precision"]["mean"] == perfect["grade"]["mean"] == 1.0
+    assert perfect["refused"]["mean"] == 0.0
+    empty = usecase.summarise(usecase.per_paper(items, usecase.nothing(items, items)))
+    assert empty["recall"]["mean"] == 0.0 and empty["precision"]["papers"] == 0
+    assert perfect["precision_judged"]["mean"] == 1.0
+    baseline = usecase.summarise(usecase.per_paper(items, usecase.siblings([usecase.blind(i) for i in items], items)))
+    assert 0.2 < baseline["recall"]["mean"] < 0.9
+
+    catalogue = usecase.use_case_catalogue(store)
+    assert "u1: " in usecase.render_catalogue(catalogue)
+
+    class Session:
+        spent = answers_cost = 0.0
+        calls = {"paid": 0}
+
+        def ask(self, model, system, content, schema, repeat, effort, max_tokens):
+            assert "Use cases:" in system and "Protocol 1:" in content[0]["text"]
+            self.calls["paid"] += 1
+            return {"data": {"answers": [{"protocol": 1, "ties": [{"use_case": "u1", "relevance": "proxy"},
+                                                                    {"use_case": "u999", "relevance": "direct"}]},
+                                         {"protocol": 99, "ties": []}]}}
+
+    some = [i for i in items if i["paper"] == tied[0]["paper"]]
+    session = Session()
+    drafted = usecase.model([usecase.blind(i) for i in some], items, store, session)
+    assert drafted[some[0]["id"]] == {catalogue[0]["id"]: "proxy"}
+    assert session.calls["paid"] == -(-len(some) // usecase.PROTOCOLS_PER_CALL)
+
+    monkeypatch.setattr(usecase, "LEDGER", tmp_path / "ledger.jsonl")
+    assert usecase.main(["--matcher", "siblings", "--set", "test", "--papers", "5", "--record", "a test"]) == 0
+    entry = json.loads((tmp_path / "ledger.jsonl").read_text())
+    assert entry["papers"] == 5 and "LEDGER " in capsys.readouterr().out
+    monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap: session)
+    assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1"]) == 0
+    assert "spend:" in capsys.readouterr().out
+    class Capped(Session):
+        def ask(self, *args, **kwargs):
+            if self.calls["paid"] >= 1:
+                raise usecase.link_model.llm.BudgetExceeded("cap reached")
+            return super().ask(*args, **kwargs)
+
+    two = [dict(usecase.blind(tied[0]), paper="p-a", id="one"), dict(usecase.blind(tied[0]), paper="p-b", id="two")]
+    capped = Capped()
+    capped.calls = {"paid": 0}
+    assert set(usecase.model(two, items, store, capped)) == {"one"}
+    assert "stopped at the spend cap after 1 of 2 papers" in capsys.readouterr().out
+    class Lost(Session):
+        def ask(self, *args, **kwargs):
+            return {"data": None, "stop_reason": "max_tokens"}
+
+    three = two + [dict(two[0], paper="p-c", id="three")]
+    assert usecase.model(two, items, store, Lost()) == {}
+    assert "lost answer (max_tokens)" in capsys.readouterr().out
+
+    class Refusing(Session):
+        def ask(self, *args, **kwargs):
+            return {"data": None, "stop_reason": "refusal"}
+
+        def _client(self):
+            reply = type("Reply", (), {"stop_reason": "refusal", "stop_details": {"category": "bio"}})()
+            return type("Client", (), {"messages": type("Messages", (), {"create": staticmethod(lambda **kw: reply)})()})()
+
+    assert usecase.model(two, items, store, Refusing()) == {}
+    assert "why refused: refusal {'category': 'bio'}" in capsys.readouterr().out
+    assert usecase.why_refused(Session(), "s", []).startswith("could not ask")
+
+    class Stored(Session):
+        def ask(self, *args, **kwargs):
+            return {"data": None, "stop_reason": "refusal", "cached": True}
+
+    assert usecase.model(three, items, store, Stored()) == {}
+    with pytest.raises(RuntimeError, match="in a row"):
+        usecase.model(three, items, store, Lost())
+    voted = next(i for i in items if usecase.votes([i], items)[i["id"]])
+    numbers = {u["id"]: f"u{n}" for n, u in enumerate(catalogue, 1)}
+    text = usecase.render_protocols("A paper", [(1, voted), (2, {**voted, "id": "no-such", "groups": []})], usecase.votes([voted], items), numbers)
+    assert "task: u" in text and text.rstrip().endswith("task: none")
+    assert usecase.main(["--matcher", "model-hints", "--set", "test", "--papers", "1"]) == 0
+
+
+def test_extractor_records_are_joined_to_stored_results_by_value(tmp_path, monkeypatch, capsys):
+    import link_items
+    store = Store()
+    labelled: dict[str, list[dict]] = {}
+    for r in store.results:
+        if benchmark.labels(r["attributes"].get("source_locator") or "") and r["attributes"].get("printed_value"):
+            labelled.setdefault(store.paper(r), []).append(r)
+    source = next(r for r in sorted(store.records.values(), key=lambda r: r["id"]) if r["kind"] == "source"
+                  and (r.get("attributes") or {}).get("doi") and len(labelled.get(store.paper_of.get(r["id"]), [])) >= 5)
+    paper = store.paper_of[source["id"]]
+    mine = labelled[paper][:40]
+    records = [{"value": " " + r["attributes"]["printed_value"], "kind": "table", "table_ref": "T1",
+                "labels": benchmark.labels(r["attributes"]["source_locator"])} for r in mine]
+    records += [{"value": "no such value 123456789", "row_labels": ["a row"], "column_labels": ["a column"]}]
+    doc = {"work_id": "doi:" + source["attributes"]["doi"], "extractor_version": "v-test", "records": records}
+    items, stats = link_items.build(store, [doc, {"work_id": "doi:10.0/none", "records": []}])
+    assert items and stats["results"]["joined"] >= len(items) and stats["results"]["paper not in store"] == 1
+    assert all(i["paper"] == paper and i["labels"] and set(i["truth"]) == {"system", "benchmark", "dataset"} for i in items)
+    assert link_items.labels_of(records[-1]) == ["a row", "a column"]
+
+    folder = tmp_path / "derived" / "extractions" / "v-test"
+    folder.mkdir(parents=True)
+    (folder / "paper.json").write_text(json.dumps(doc))
+    (folder / "not-an-extraction.json").write_text("[]")
+    out = tmp_path / "v2.jsonl.gz"
+    assert link_items.main(["--extractions", str(tmp_path / "derived"), "--out", str(out)]) == 0
+    assert '"extractions": 1' in capsys.readouterr().out and benchmark.load("v2", tmp_path)
+    monkeypatch.setattr(score, "LEDGER", tmp_path / "ledger.jsonl")
+    split = items[0]["split"]
+    assert score.main(["--matcher", "ranked", "--items", str(out), "--set", split, "--record", "v2 test"]) == 0
+    assert json.loads((tmp_path / "ledger.jsonl").read_text())["set"] == "v2-" + split
+
+
+def test_near_spellings_and_the_papers_other_rows_are_offered():
+    import link_model
+    store = Store()
+    catalogue = Catalogue(store, store.reach())
+    name = lambda e: store.records[e]["name"]  # noqa: E731
+    near = catalogue.lookup_similar("system", norm("AlphaFold 3x"), "p-none")
+    assert "AlphaFold 3" in {name(e) for e in near} and all(0.6 <= s <= 1 for s in near.values())
+    assert catalogue.lookup_similar("system", "zq", "p-none") == {}
+    assert catalogue.lookup_similar("system", norm("AlphaFold 3x"), "p-none", least=0.99) == {}
+    base = {"paper": "p-none", "paper_title": "A study of nothing in particular", "locator": ""}
+    item = {**base, "id": "1", "labels": ["AlphaFold 3x", "TM-score"]}
+    assert "AlphaFold 3" in {name(e) for _, e, _ in match.loose(item, catalogue, "system", limit=10)}
+    rows = [{**base, "id": str(n), "labels": ["AlphaFold 3", "score"]} for n in (2, 3)]
+    rows += [{**base, "id": "4", "labels": ["qzxv wkjp"]}, {**base, "id": "5", "labels": ["wkjp qzxv hhg"]},
+             {**base, "id": "6", "labels": [], "locator": "row 6, column 3"}]
+    pool = match.paper_pool(rows, catalogue, "system")
+    assert [name(e) for e in pool] == ["AlphaFold 3"]
+    shown = link_model.offered(rows, catalogue)
+    assert shown["4"] == [(pool[0], link_model.POOLED, "")] and shown["6"] == []
+    asked, of_item = link_model.questions(rows, catalogue)
+    assert of_item["6"] is None and of_item["4"] != of_item["5"] and of_item["2"] == of_item["3"]
+    assert len(asked) == 3
+    scored = [dict(r, truth={"system": pool[0] if r["id"] != "5" else "m-elsewhere", "benchmark": None, "dataset": None}) for r in rows]
+    best = score.predict("ceiling", scored, catalogue)
+    assert best["4"]["system"] == pool[0] and best["5"]["system"] is None and best["6"]["system"] is None
+
+
+def test_one_article_is_one_paper_and_its_own_files_are_not_other_support():
+    from link_store import work_keys
+    assert work_keys({"attributes": {"doi": "10.1/AB", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13128491/"}}) == {"10.1/ab", "pmc13128491"}
+    assert work_keys({"attributes": {"url": "https://arxiv.org/abs/2605.25388v1"}}) == {"arxiv:2605.25388"}
+    assert work_keys({"attributes": {"url": "https://doi.org/10.1038/s41586-026-10176-5"}}) == {"10.1038/s41586-026-10176-5"}
+    assert work_keys({}) == set()
+    store = Store()
+    by_doi = {}
+    for rec in store.records.values():
+        doi = str((rec.get("attributes") or {}).get("doi") or "").lower() if rec["kind"] == "source" else ""
+        if doi and rec["id"] in store.paper_of:
+            by_doi.setdefault(doi, set()).add(store.paper_of[rec["id"]])
+    assert by_doi and all(len(papers) == 1 for papers in by_doi.values())
+    joined = next(p for p in set(store.paper_of.values()) if len(store.parts(p)) > 1)
+    assert benchmark.split_of(joined, store.parts(joined), store.parts(joined)) == "dev"
+    assert store.parts("no-such-paper") == {"no-such-paper"}
+    assert benchmark.split_of("x", set(), {"a", "b"}) == ("test" if {benchmark.split_of("a", set()), benchmark.split_of("b", set())} == {"test"} else "dev")
+    busy = {store.paper(r) for r in store.results}
+    paper = next(iter(busy))
+    assert store.supporters({"source_ids": [paper, "a-readme-with-no-results"]}) == {paper}
+    assert store.supporters({"source_ids": ["a-readme", "a-deposit"]}) == {"a-readme", "a-deposit"}
+
+
+def test_a_model_run_stopped_at_its_cap_keeps_the_papers_it_finished(tmp_path, capsys):
+    import link_model
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    rows = [{"paper": p, "paper_title": "Paper on GUE", "locator": "", "id": p, "labels": ["DNABERT-2", "MCC"]} for p in ("src-a", "src-b")]
+
+    class Capped(FakeSession):
+        def ask(self, *args, **kwargs):
+            if self.asked:
+                raise link_model.llm.BudgetExceeded("cap reached")
+            return super().ask(*args, **kwargs)
+
+    got = link_model.match_all(rows, cat, store.records, Capped())
+    assert set(got) == {"src-a"} and "stopped at the spend cap after 1 of 2 papers" in capsys.readouterr().out
+
+
+def test_decisions_name_the_label_that_holds_the_system():
+    store = Store()
+    catalogue = Catalogue(store, store.reach())
+    base = {"paper": "p-none", "paper_title": "A study of nothing in particular", "locator": ""}
+    rows = [{**base, "id": "1", "labels": ["RNA-protein", "AlphaFold 3"]}, {**base, "id": "2", "labels": ["qzxv wkjp"]}]
+    predictions = {r["id"]: match.ranked(r, catalogue) for r in rows}
+    got = match.decisions(rows + [{**base, "id": "3", "labels": []}], predictions, catalogue)
+    assert store.records[got["1"]["system"]]["name"] == "AlphaFold 3" and got["1"]["system_label"] == "AlphaFold 3"
+    assert got["2"] == {"system": None, "system_label": None, "by": None} and "3" not in got
+    assert got["1"]["by"] == "record"
+    table = [{**base, "id": str(n), "locator": "Table 2, row " + str(n), "labels": [setting, name]}
+             for n, (setting, name) in enumerate([("RNA-protein", "AlphaFold 3"), ("RNA-protein", "Qzxv Wkjp"), ("DNA-protein", "AlphaFold 3")], 10)]
+    table.append({**base, "id": "20", "locator": "Table 3, row 1", "labels": ["RNA-protein", "Qzxv Wkjp"]})
+    placed = match.decisions(table, {r["id"]: match.ranked(r, catalogue) for r in table}, catalogue)
+    assert placed["11"] == {"system": None, "system_label": "Qzxv Wkjp", "by": "position"}
+    assert placed["20"]["system_label"] is None
+    assert match.system_label(rows[1], catalogue, got["1"]["system"]) is None
