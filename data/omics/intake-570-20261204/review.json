@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-04T16:54:33Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #570: intake-570-20261204-method-germinal-multi. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "32e7f69deef03fd6261ef0f06969fb418082a45671752779a574931e912901ba",
+    "kg.json": "2b78cee1a21332865e7c282c5228bb2e9aae3d6e09f52f3c8a894cbfc50a56d2"
+  },
+  "source_artifacts": {
+    "intake-570-20261204-source-github-twidatalla-germinal-multi-github": "883801d9c41e62c2f9abbe8bef9d284d5ab8bbc1ba47df645f6780c1266f5a30",
+    "intake-570-20261204-source-antigen-and-germinal-multi-forecasting-viral-evolution-and-d": "c7f8b4ec4ef9244c5f5741627e4e93353cab7050f6f14bac68592945af05c81c"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47379924178"
+}
