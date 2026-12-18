@@ -282,6 +282,30 @@ class TestSupplementLinks(unittest.TestCase):
         self.assertNotIn("https://pub.example/article.pdf", got)
 
 
+class TestBrowserStart(unittest.TestCase):
+    def test_retries_a_failed_open_and_takes_supplements_from_the_preprint(self):
+        pre = "https://www.medrxiv.org/content/10.64898/2026.01.27.1v1"
+        pages = {pre: {"url": pre, "status": 200, "links": []},
+                 pre + ".supplementary-material": {"url": pre + ".supplementary-material", "status": 200, "links": [
+                     {"text": "media-1", "href": "https://www.medrxiv.org/content/x/DC1/embed/media-1.xlsx"}]}}
+
+        class Flaky(FakeBrowser):
+            def open(self, url):
+                self.opened.append(url)
+                if url == "https://doi.org/10.21203/rs.3.rs-1" and self.opened.count(url) == 1:
+                    return {"url": url, "status": None, "links": []}
+                if url == "https://doi.org/10.64898/2026.01.27.1":
+                    return pages[pre]
+                return self.pages.get(url, {"url": url, "status": 200, "links": []})
+
+        fb = Flaky(pages, {"https://www.medrxiv.org/content/x/DC1/embed/media-1.xlsx": b"PK\x03\x04" + b"z" * 2000})
+        rec = {"work_id": "doi:10.21203/rs.3.rs-1", "aliases": ["doi:10.64898/2026.01.27.1"]}
+        files, log = browser.run(rec, "https://doi.org/10.21203/rs.3.rs-1", {"article-pdf"}, FakeLLM([{"action": "done"}]), fb)
+        self.assertEqual(fb.opened[:2], ["https://doi.org/10.21203/rs.3.rs-1"] * 2)
+        self.assertIn(pre + ".supplementary-material", fb.opened)
+        self.assertEqual([f["role"] for f in files], ["supplement"])
+
+
 class TestArchiveOne(unittest.TestCase):
     def test_open_sources_then_browser_then_upload(self):
         def gj(url):
