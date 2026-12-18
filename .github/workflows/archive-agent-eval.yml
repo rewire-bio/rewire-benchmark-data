@@ -1,0 +1,125 @@
+# The archival agent's eval (kb/archive_agent/eval.py): the agent gets the titles of a frozen set of
+# archived papers and its files are compared with the archive's.
+#
+# Results are kept in the bucket per agent version, derived/agent-eval/<version>/results.jsonl, so
+# each run only fetches papers not yet scored at that version: a change to the agent's code starts a
+# new version, a change elsewhere scores nothing again. A pull request scores the dev papers and
+# compares them with main's version; main and the nightly run fill in dev and the held-out test papers.
+name: Archival agent eval
+
+on:
+  pull_request:
+    paths: ["kb/archive_agent/**", ".github/workflows/archive-agent-eval.yml"]
+  push:
+    branches: [main]
+    paths: ["kb/archive_agent/**", ".github/workflows/archive-agent-eval.yml"]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      split:
+        description: dev, test or all
+        required: false
+        default: dev
+        type: choice
+        options: [dev, test, all]
+      limit:
+        description: Most papers to fetch in this run (papers already scored at this version are not fetched again).
+        required: false
+        default: "40"
+        type: string
+      cap_usd:
+        description: Model spend cap for the run, in USD.
+        required: false
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-agent-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  eval:
+    # Forks get no secrets, so the agent could not run there.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/archive_agent/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+
+      - name: Choose what to run
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_SPLIT: ${{ inputs.split }}
+          IN_LIMIT: ${{ inputs.limit }}
+          IN_CAP: ${{ inputs.cap_usd }}
+        run: |
+          case "$EVENT" in
+            pull_request) split=dev; limit=40; cap=1 ;;
+            workflow_dispatch) split="${IN_SPLIT:-dev}"; limit="${IN_LIMIT:-40}"; cap="${IN_CAP:-1}" ;;
+            *) split=all; limit=80; cap=2 ;;
+          esac
+          [[ "$split" =~ ^(dev|test|all)$ && "$limit" =~ ^[0-9]{1,3}$ && "$cap" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::bad input"; exit 1; }
+          version=$(python kb/archive_agent/eval.py version)
+          echo "SPLIT=$split LIMIT=$limit CAP=$cap VERSION=$version"
+          printf 'SPLIT=%s\nLIMIT=%s\nCAP=%s\nVERSION=%s\nENDPOINT=https://%s.r2.cloudflarestorage.com\n' \
+            "$split" "$limit" "$cap" "$version" "$R2_ACCOUNT_ID" >> "$GITHUB_ENV"
+
+      - name: Fetch this version's results so far, and main's
+        run: |
+          mkdir -p "$RUNNER_TEMP/eval"
+          s3="s3://$R2_BUCKET/derived/agent-eval"
+          aws s3 cp "$s3/$VERSION/results.jsonl" "$RUNNER_TEMP/eval/results.jsonl" --endpoint-url "$ENDPOINT" --only-show-errors || true
+          touch "$RUNNER_TEMP/eval/results.jsonl"
+          echo "$(wc -l < "$RUNNER_TEMP/eval/results.jsonl") papers already scored at $VERSION"
+          if aws s3 cp "$s3/main-version.txt" "$RUNNER_TEMP/main-version.txt" --endpoint-url "$ENDPOINT" --only-show-errors; then
+            main=$(tr -dc 'a-f0-9' < "$RUNNER_TEMP/main-version.txt")
+            aws s3 cp "$s3/$main/results.jsonl" "$RUNNER_TEMP/baseline.jsonl" --endpoint-url "$ENDPOINT" --only-show-errors || true
+            echo "MAIN_VERSION=$main" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run the agent on papers not yet scored
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
+          ARCHIVE_AGENT_MODEL: ${{ vars.ARCHIVE_AGENT_MODEL }}
+        run: |
+          python kb/archive_agent/eval.py run --split "$SPLIT" --limit "$LIMIT" --cap-usd "$CAP" \
+            --results "$RUNNER_TEMP/eval/results.jsonl" --out "$RUNNER_TEMP/eval"
+          cat "$RUNNER_TEMP/eval/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        run: |
+          [ -s "$RUNNER_TEMP/eval/results.jsonl" ] || exit 0
+          s3="s3://$R2_BUCKET/derived/agent-eval"
+          aws s3 cp "$RUNNER_TEMP/eval/results.jsonl" "$s3/$VERSION/results.jsonl" --endpoint-url "$ENDPOINT" --only-show-errors
+          [ -f "$RUNNER_TEMP/eval/metrics.json" ] && aws s3 cp "$RUNNER_TEMP/eval/metrics.json" "$s3/$VERSION/metrics.json" --endpoint-url "$ENDPOINT" --only-show-errors
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "$VERSION" > "$RUNNER_TEMP/v.txt"
+            aws s3 cp "$RUNNER_TEMP/v.txt" "$s3/main-version.txt" --endpoint-url "$ENDPOINT" --only-show-errors
+          fi
+
+      - name: Compare with main
+        if: env.MAIN_VERSION != '' && env.MAIN_VERSION != env.VERSION
+        run: |
+          [ -s "$RUNNER_TEMP/baseline.jsonl" ] || exit 0
+          { echo "### Against main ($MAIN_VERSION)"; echo;
+            python kb/archive_agent/eval.py compare --results "$RUNNER_TEMP/eval/results.jsonl" --baseline "$RUNNER_TEMP/baseline.jsonl"; } | tee -a "$GITHUB_STEP_SUMMARY"
