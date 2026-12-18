@@ -77,3 +77,89 @@ def test_build_writes_linked_records_and_requests():
     assert out["counts"]["written"] == 2 and out["counts"]["no_metric"] == 1
     assert all(r["status"] == "needs_review" and r["source_ids"] == ["src-x"] for r in out["records"])
     json.dumps(out)
+
+
+def pred(pid, value, labels, **more):
+    base = {"pred_id": pid, "kind": "table", "file": "a.pdf", "table_ref": None, "address": None, "value": value,
+            "labels": labels, "context": "Table 1", "figure_id": None, "panel": None, "metric": None,
+            "system": labels[0] if labels else None}
+    return {**base, **more}
+
+
+def test_captions_from_pdf_and_unreadable_files(tmp_path, monkeypatch):
+    import types
+
+    class Page:
+        def extract_text(self, x_tolerance=3):
+            return "Some text\nTable 3: Macro-F1 for every model.\nMeans are reported.\nTable 4. Recall"
+
+    class Pdf:
+        pages = [Page()]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_open(path):
+        if path.name == "bad.pdf":
+            raise ValueError("not a pdf")
+        return Pdf()
+
+    monkeypatch.setitem(sys.modules, "pdfplumber", types.SimpleNamespace(open=fake_open))
+    for name in ("a.pdf", "bad.pdf", "notes.txt"):
+        (tmp_path / name).write_text("x")
+    caps = records.Captions(tmp_path)
+    assert caps(pred("p", "1", ["m"], context="Table 3")).startswith("Macro-F1 for every model. Means")
+    assert caps(pred("p", "1", ["m"], context="Table 9")) == ""
+    assert caps(pred("p", "1", ["m"], file="bad.pdf")) == ""
+    assert caps(pred("p", "1", ["m"], file="notes.txt")) == ""
+    assert caps(pred("p", "1", ["m"], file="missing.pdf")) == ""
+
+
+def test_locators_groups_and_dropped_values():
+    figure = pred("f", "0.5", ["Net", "AUROC"], kind="figure", figure_id="Figure 2", panel="b", context=None)
+    text = pred("t", "0.7", ["Net", "AUROC"], kind="text", context="Net reaches an AUROC of 0.7.")
+    cell = pred("c", "0.6", ["Net", "AUROC"], table_ref="a.xml#tbl1", address="r1c2", file="a.xml")
+    assert records.where(figure) == "file a.pdf; figure Figure 2 panel b"
+    assert records.where(text).endswith('sentence "Net reaches an AUROC of 0.7."')
+    assert records.where(cell) == "file a.xml; table a.xml#tbl1; cell r1c2"
+    assert records.group_of(text) == "a.pdf#text" and records.group_of(figure) == "a.pdf#Figure 2"
+    vocab = records.Vocab()
+    assert vocab.heading("  ") is None
+    assert records.system_label({"labels": ["AUROC"], "system": None}, vocab) == ""
+    doc = {"work_id": "doi:10.1/y", "extractor_version": "abc", "records": [
+        figure, text, cell, pred("d1", "0.9", ["Net", "AUROC"]), pred("d2", "0.8", ["Net", "AUROC"]),
+        pred("n", "n/a", ["Net", "AUROC"]), pred("s", "0.4", ["AUROC"], system=None),
+        pred("x", "5", ["Net", "Odd"]), pred("cap", "0.3", ["Other", "G-Split"]),
+    ]}
+    out = records.build(doc, "src-y", "", Catalogue(), lambda q, c: {"dataset": "data-1", "benchmark": "bench-1"},
+                        records.Vocab(), lambda p: "Macro-F1 scores." if p["pred_id"] == "cap" else "")
+    counts = out["counts"]
+    assert counts["duplicate"] == 1 and counts["not_numeric"] == 1 and counts["no_system_label"] == 1
+    assert counts["no_metric"] == 1 and counts["metric_from_caption"] == 1 and counts["written"] == 5
+    assert counts["dataset_linked"] == 5 and counts["benchmark_linked"] == 5 and counts["system_linked"] == 0
+    assert out["metric_requests"] == []
+    assert not [r for r in out["records"] if r["kind"] == "dataset_subset"]
+    ids = {r["id"] for r in out["records"]}
+    for rec in out["records"]:
+        for link in rec["links"]:
+            assert link["target_id"] in ids | {"data-1", "bench-1"}
+
+
+def test_command_line(tmp_path, monkeypatch, capsys):
+    doc = {"work_id": "doi:10.1/z", "extractor_version": "abc", "records": [pred("p1", "0.91", ["Net", "AUROC"])]}
+    (tmp_path / "doc.json").write_text(json.dumps(doc))
+    monkeypatch.setattr(records, "catalogue_and_matcher", lambda name="ranked": (Catalogue(), lambda q, c: {}))
+    assert records.main(["--extraction", str(tmp_path / "doc.json"), "--source-id", "src-z",
+                         "--folder", str(tmp_path), "--out", str(tmp_path / "out")]) == 0
+    assert json.loads(capsys.readouterr().out)["written"] == 1
+    assert len((tmp_path / "out/batch.jsonl").read_text().splitlines()) == 5
+    assert json.loads((tmp_path / "out/entity-requests.json").read_text())[0]["name"] == "Net"
+    assert json.loads((tmp_path / "out/receipt.json").read_text())["extractor_version"] == "abc"
+
+
+def test_catalogue_and_matcher_reads_the_store():
+    catalogue, matcher = records.catalogue_and_matcher()
+    assert catalogue.store.records and callable(matcher)
