@@ -4,7 +4,10 @@ A model never fetches anything: this module does, so a model's own refusals neve
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -35,9 +38,31 @@ def _pace(url: str, delay: float) -> None:
         time.sleep(wait)
 
 
+def _cache_path(url: str, accept: str) -> str | None:
+    """ARCHIVE_AGENT_HTTP_CACHE names a folder that keeps every answer, for fast local eval reruns."""
+    d = os.environ.get("ARCHIVE_AGENT_HTTP_CACHE")
+    return os.path.join(d, hashlib.sha256(f"{accept} {url}".encode()).hexdigest() + ".json") if d else None
+
+
 def get(url: str, *, accept: str = "*/*", timeout: int = 30, retries: int = 2,
         delay: float = HOST_DELAY_S, headers: dict | None = None) -> tuple[int | None, str | None, bytes, str]:
     """(status, content type, body, final url). Never raises: a failed fetch is (code or None, None, b'', url)."""
+    path = _cache_path(url, accept)
+    if path and os.path.exists(path):
+        c = json.load(open(path))
+        return c["status"], c["type"], base64.b64decode(c["body"]), c["final"]
+    out = _get(url, accept=accept, timeout=timeout, retries=retries, delay=delay, headers=headers)
+    if path:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w") as fh:
+            json.dump({"url": url, "status": out[0], "type": out[1], "final": out[3],
+                       "body": base64.b64encode(out[2]).decode()}, fh)
+        os.replace(path + ".tmp", path)
+    return out
+
+
+def _get(url: str, *, accept: str, timeout: int, retries: int, delay: float,
+         headers: dict | None) -> tuple[int | None, str | None, bytes, str]:
     host = urllib.parse.urlsplit(url).netloc
     if host not in NEVER_DEAD and _dead.get(host, 0) >= DEAD_AFTER:
         return None, None, b"", url
