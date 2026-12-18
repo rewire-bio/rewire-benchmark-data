@@ -9,11 +9,12 @@ from __future__ import annotations
 import re
 import unicodedata
 
-PREPRINT_PREFIXES = ("10.1101/", "10.64898/")
+PREPRINT_PREFIXES = ("10.1101/", "10.64898/", "10.21203/")
 
 DOI = re.compile(r"\b(10\.\d{4,9}/[^\s\"<>]+)", re.I)
 ARXIV = re.compile(r"(?:arxiv[:\s/]*|arxiv\.org/(?:abs|pdf|html)/)(\d{4}\.\d{4,5})(?:v\d+)?", re.I)
 BARE_ARXIV = re.compile(r"^(\d{4}\.\d{4,5})(?:v\d+)?$")
+ELIFE_VERSION = re.compile(r"^(10\.7554/elife\.\d+)\.\d+$")  # eLife's versions of one article
 PMC = re.compile(r"\b(PMC\d{4,})\b", re.I)
 
 
@@ -30,8 +31,8 @@ def work_id_for_doi(doi: str) -> str:
     if m:
         return f"arxiv:{m.group(1)}"
     if doi.startswith(PREPRINT_PREFIXES):
-        doi = re.sub(r"v\d+$", "", doi)
-    return f"doi:{doi}"
+        doi = re.sub(r"/?v\d+$", "", doi)
+    return "doi:" + ELIFE_VERSION.sub(r"\1", doi)
 
 
 def parse_request(line: str) -> dict:
@@ -54,7 +55,8 @@ def parse_request(line: str) -> dict:
 
 
 def norm_title(title: str) -> str:
-    t = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"[\u2010-\u2015\u2212\u00a0]", " ", title or "")  # dashes would vanish in the ASCII fold
+    t = unicodedata.normalize("NFKD", t).encode("ascii", "ignore").decode().lower()
     t = re.sub(r"<[^>]+>", " ", t)
     return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
 

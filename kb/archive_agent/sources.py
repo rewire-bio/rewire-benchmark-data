@@ -15,7 +15,10 @@ EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 # NCBI's PMC Open Access bucket: article PDF, JATS XML and every supplement of each open-access PMC article,
 # with a JSON record per version. Europe PMC's own fullTextXML and PDF render often fail (500, 403).
 PMC_OA = "https://pmc-oa-opendata.s3.amazonaws.com"
-FIGURE = re.compile(r"\.(jpe?g|gif|png|tiff?)$", re.I)
+# The bucket lists the article's own figures with its media. An image is kept only when its name marks it
+# as a supplement file. Extended Data figures and eLife figure supplements are figures of the article.
+FIGURE = re.compile(r"\.(jpe?g|gif|png|tiff?|webp)$", re.I)
+SUPP_IMAGE = re.compile(r"supplement|figs\d|\.s\d{3}\.|media-\d", re.I)
 Q = urllib.parse.quote
 
 
@@ -60,7 +63,7 @@ def pmc_oa(pmcid: str, get_json=net.get_json) -> list[dict]:
     out = [cand(_s3(meta[k]), role, "pmc-oa", lic, ev)
            for k, role in (("xml_url", "article-xml"), ("pdf_url", "article-pdf")) if meta.get(k)]
     out += [cand(_s3(u), "supplement", "pmc-oa", lic, ev) for u in meta.get("media_urls") or []
-            if not FIGURE.search(u.split("?", 1)[0])]
+            if not FIGURE.search(u.split("?", 1)[0]) or SUPP_IMAGE.search(u.split("?", 1)[0].rsplit("/", 1)[-1])]
     return out
 
 
@@ -89,6 +92,23 @@ def biorxiv(rec: dict, get_json=net.get_json) -> list[dict]:
             out.insert(0, cand(last["jatsxml"], "article-xml", server, lic, ev))
         return out
     return []
+
+
+JATS_EARLY = re.compile(r"^https://(www\.(?:bio|med)rxiv\.org)/content/early/(\d{4}/\d\d/\d\d)/([^/]+?)\.source\.xml$")
+SUPP_MEDIA = re.compile(r'<supplementary-material[^>]*hwp:id="(DC\d+)".*?<media[^>]*xlink:href="[^"]*?\.(\w+)"[^>]*hwp:id="(media-\d+)"', re.S)
+
+
+def preprint_supplements(xml: bytes, jats_url: str, licence=None) -> list[dict]:
+    """bioRxiv and medRxiv list each supplement in the paper's JATS XML; the file sits at a fixed path."""
+    m = JATS_EARLY.match(jats_url or "")
+    if not m:
+        return []
+    host, day, key = m.groups()
+    site = host.split(".")[1]
+    ev = f"{site} JATS XML supplementary-material"
+    return [cand(f"https://{host}/content/{site}/early/{day}/{key}/{dc}/embed/{media}.{ext}?download=true",
+                 "supplement", site, licence, ev)
+            for dc, ext, media in SUPP_MEDIA.findall(xml.decode("utf-8", "ignore"))]
 
 
 def unpaywall(rec: dict, get_json=net.get_json) -> list[dict]:
