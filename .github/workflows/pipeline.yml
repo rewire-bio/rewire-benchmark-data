@@ -32,7 +32,7 @@ on:
         options: [gold, all]
         default: gold
       limit:
-        description: "Most papers in this run (0 for no limit)"
+        description: "Most papers in this run when none are named (0 for no limit)"
         required: true
         type: string
         default: "1"
@@ -108,8 +108,13 @@ jobs:
             [[ "$p" =~ ^[A-Za-z]+:[A-Za-z0-9._/:-]+$ ]] || { echo "::error::not a work id: $p"; exit 1; }
           done
           args=()
-          if [ -n "$PAPERS" ]; then for p in $PAPERS; do args+=(--paper "$p"); done; else args+=("--$SET"); fi
-          [ "$LIMIT" != "0" ] && args+=(--limit "$LIMIT")
+          # Named papers all run; the limit only trims a whole set.
+          if [ -n "$PAPERS" ]; then
+            for p in $PAPERS; do args+=(--paper "$p"); done
+          else
+            args+=("--$SET")
+            [ "$LIMIT" != "0" ] && args+=(--limit "$LIMIT")
+          fi
           echo "CHOICE=${args[*]}" >> "$GITHUB_ENV"
           echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
       - name: Restore stored model answers
