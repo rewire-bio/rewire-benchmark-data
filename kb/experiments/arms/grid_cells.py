@@ -48,6 +48,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict) -> list[dict]:
                 "pred_id": f"g{len(preds):07d}", "kind": "table", "file": loc.get("file"), "table_ref": key,
                 "address": addr, "value": cell["value"] + (cell.get("marker") or ""),
                 "labels": list(cell.get("row_labels") or []) + list(cell.get("column_headers") or []),
+                "row_labels": list(cell.get("row_labels") or []), "column_labels": list(cell.get("column_headers") or []),
                 "context": None, "figure_id": None, "panel": None,
                 "metric": None, "system": None, "unit": None, "metric_concept": None,
             })

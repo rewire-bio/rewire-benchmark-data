@@ -40,9 +40,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 KB = HERE.parent
 ROOT = KB.parent
-for p in (KB, KB / "linking"):
+for p in (KB, KB / "linking", KB / "experiments"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
+
+from arms.captions import Captions  # noqa: E402,F401
 
 WRITER = "kb/intake/records.py"
 # Comparison fields the extraction does not carry yet. Null blocks automatic comparison.
@@ -109,60 +111,6 @@ class Vocab:
         return (key, "caption") if key else (None, "")
 
 
-CAPTION = re.compile(r"(?:^|\s)((?:Supplementary\s+|Extended\s+Data\s+)?Table\s*S?\d+[A-Za-z]?)\s*[:.|]\s*(.+)$", re.I)
-
-
-class Captions:
-    """Table captions of a source folder, read from the files on first use. A PDF caption is its
-    "Table N:" line and the line after it; an XML caption is the table-wrap's label, title and caption."""
-
-    def __init__(self, folder: Path):
-        self.folder = Path(folder)
-        self.files: dict[str, dict[str, str]] = {}
-
-    def _read(self, name: str) -> dict[str, str]:
-        path = self.folder / name
-        out: dict[str, str] = {}
-        if not path.is_file():
-            return out
-        if path.suffix.lower() == ".pdf":
-            import pdfplumber
-            with pdfplumber.open(path) as pdf:
-                for page in pdf.pages:
-                    lines = (page.extract_text(x_tolerance=1.5) or "").splitlines()
-                    for i, line in enumerate(lines):
-                        m = CAPTION.search(line)
-                        if m:
-                            key = re.sub(r"\s+", "", m.group(1)).casefold()
-                            nxt = lines[i + 1] if i + 1 < len(lines) else ""
-                            out.setdefault(key, f"{m.group(2)} {nxt}")
-        elif path.suffix.lower() in (".xml", ".nxml"):
-            text = path.read_text("utf-8", errors="replace")
-            for m in re.finditer(r"<table-wrap\b([^>]*)>(.*?)</table-wrap>", text, re.S):
-                ident = re.search(r'\bid="([^"]+)"', m.group(1))
-                head = m.group(2).split("<table", 1)[0]
-                caption = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", head)).strip()
-                if ident:
-                    out[ident.group(1)] = caption
-                label = re.match(r"(?:Supplementary |Extended Data )?Table\s+S?\d+[A-Za-z]?", caption, re.I)
-                if label:
-                    out.setdefault(re.sub(r"\s+", "", label.group(0)).casefold(), caption)
-        return out
-
-    def __call__(self, pred: dict) -> str:
-        if pred.get("kind") != "table":
-            return ""
-        name = pred["file"]
-        if name not in self.files:
-            try:
-                self.files[name] = self._read(name)
-            except Exception:  # a file the reader cannot open has no captions
-                self.files[name] = {}
-        index = self.files[name]
-        ref = (pred.get("table_ref") or "").split("#", 1)[-1]
-        ctx = re.sub(r"\s+", "", pred.get("context") or "").casefold()
-        return index.get(ref) or index.get(ctx) or ""
-
 def where(pred: dict) -> str:
     """A locator for the value: file, then table, figure or passage."""
     parts = [f"file {pred['file']}"]
@@ -195,7 +143,7 @@ def system_label(pred: dict, vocab: "Vocab | None" = None) -> str:
 
 
 def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None) -> dict:
-    """`captions(pred)` gives the caption of the table or figure a value is in, when known."""
+    """`captions(pred)` gives the caption of a value's table for extractions that do not carry one."""
     work = re.sub(r"[^a-z0-9]+", "-", doc["work_id"].lower()).strip("-")[:40]
     version = doc["extractor_version"]
     stamp = {"promoted_by": f"{WRITER} from kb/extractor/run.py {version}"}
@@ -217,7 +165,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if number is None:
             counts["not_numeric"] += 1
             continue
-        metric, read_from = vocab.metric(pred, captions(pred) if captions else "")
+        metric, read_from = vocab.metric(pred, pred.get("caption") or (captions(pred) if captions else ""))
         if not metric:
             counts["no_metric"] += 1
             printed_metric = (pred.get("metric") or "").strip()

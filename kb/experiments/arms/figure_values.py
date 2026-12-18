@@ -65,6 +65,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
                 preds.append({
                     "pred_id": f"f{len(preds):07d}", "kind": "figure", "file": rel, "table_ref": None, "address": None,
                     "value": v["value"].strip(), "labels": [x for x in (v["row"], v["column"]) if x],
+                    "row_labels": [v["row"]] if v["row"] else [], "column_labels": [v["column"]] if v["column"] else [],
                     "context": None, "figure_id": fig["figure"], "panel": v["panel"] or None,
                     "metric": v["metric"] or None, "system": None, "unit": None, "metric_concept": None,
                 })

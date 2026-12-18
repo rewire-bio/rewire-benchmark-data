@@ -138,6 +138,8 @@ def extract(folder: Path, prepass_dir: Path, config: dict) -> list[dict]:
                     preds.append({
                         "pred_id": f"p{len(preds):07d}", "kind": "table", "file": rel, "table_ref": None,
                         "address": None, "value": cell["value"], "labels": [cell["row"], cell["columns"]],
+                        "row_labels": [cell["row"]] if cell["row"] else [],
+                        "column_labels": [cell["columns"]] if cell["columns"] else [],
                         "context": None, "figure_id": None, "panel": None,
                         "metric": None, "system": cell["row"] or None, "unit": None, "metric_concept": None,
                     })
