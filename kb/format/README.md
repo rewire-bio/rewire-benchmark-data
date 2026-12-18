@@ -11,6 +11,7 @@ The review behind it: docs/reviews/2026-12-18-comparison-shape.md.
 | `python -m kb.format check` | Counts findings over the whole store and fails if any count rose above `kb/format/baseline.json` (a ratchet). `--write-baseline` records lower counts after a fix |
 | `python -m kb.format batch <file>...` | Checks new records strictly: any finding fails. Takes JSONL or a pipeline envelope (`derived/records/<version>/<paper>.json`, `payload.records`) |
 | `python -m kb.format normalise --out <changes.jsonl>` | Writes a changes file giving every evaluation `comparison` the contract's nine fields; apply with `npm run records -- change <review> <inputs> --changes <file>`. Pinned evaluations only with `--include-pinned`, then repin |
+| `python -m kb.format evict plan\|stage\|apply\|restore` | Moves copies of source files (PDFs, gzip, spreadsheets) out of the `data/omics` batch folders into the R2 archive, recording each in `data/omics/archived-copies.jsonl` with its archive key and the digest its review receipt recorded; `restore` puts them back. The workflow `omics-evict.yml` uploads what the bucket lacks. Files a test reads or a source record names in `review_artifact` stay |
 | `python -m kb.format parquet --out <dir>` | Writes `records`, `evaluations` and `results` Parquet tables (zstd). The release workflow publishes them as release assets |
 
 ## Rules
