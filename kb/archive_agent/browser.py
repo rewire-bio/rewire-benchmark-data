@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 
 from .check import verdict
 from .llm import ModelUnavailable, SpendCapReached
@@ -106,8 +107,12 @@ def preprint_aliases(rec: dict) -> list[str]:
             if a.startswith(("doi:10.1101/", "doi:10.64898/")) and a != rec.get("work_id")]
 
 
+RATE_LIMIT_WAIT_S = 30
+MAX_IDLE_STEPS = 3
+
+
 def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int = 25,
-        cap_usd: float = 0.10) -> tuple[list[dict], list[dict]]:
+        cap_usd: float = 0.10, sleep=time.sleep) -> tuple[list[dict], list[dict]]:
     """(files, log). files: {raw, role, url, why}. Stops at max_steps, at done, or when this
     paper's spend reaches cap_usd."""
     files, log, history, tried = [], [], [], set()
@@ -124,7 +129,11 @@ def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int 
         harvest(p2, browser, tried, files, log, have, 0)
         for extra in supplement_pages(p2.get("url")):
             harvest(open_page(browser, extra, log), browser, tried, files, log, have, 0)
+    idle = 0
     for step in range(1, max_steps + 1):
+        if idle >= MAX_IDLE_STEPS:
+            log.append({"step": step, "action": "stop", "why": f"{idle} steps in a row changed nothing"})
+            break
         if llm.spent_usd - spent_at_start >= cap_usd:
             log.append({"step": step, "action": "stop", "why": "paper spend cap"})
             break
@@ -142,6 +151,7 @@ def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int 
             log.append(entry)
             break
         if kind == "follow" and link:
+            idle = 0
             page = browser.open(link["href"])
             entry |= {"url": link["href"], "status": page.get("status")}
             history.append(f"{step}. opened {link['href']} (status {page.get('status')})")
@@ -150,12 +160,18 @@ def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int 
             if len(files) > before:
                 history.append(f"{step}. took {len(files) - before} supplement file(s) linked on that page")
         elif kind == "download" and link and link["href"] in tried:
+            idle += 1
             entry |= {"url": link["href"], "error": "already downloaded"}
             history.append(f"{step}. {link['href']} was already downloaded")
         elif kind == "download" and link:
+            idle = 0
             role = act.get("role") if act.get("role") in ("article-pdf", "article-xml", "article-html", "supplement") else "supplement"
             tried.add(link["href"])
             status, _, raw = browser.fetch(link["href"])
+            if status == 429:
+                # The site asked us to slow down: wait once, then ask again.
+                sleep(RATE_LIMIT_WAIT_S)
+                status, _, raw = browser.fetch(link["href"])
             ok, role, why = verdict(raw, role)
             entry |= {"url": link["href"], "status": status, "role": role, "ok": ok, "check": why}
             history.append(f"{step}. download {link['href']} as {role}: {'kept' if ok else 'refused'} ({why})")
@@ -171,6 +187,7 @@ def run(rec: dict, start_url: str, have: set[str], llm, browser, max_steps: int 
                 files.append({"raw": raw, "role": role, "url": page.get("url"), "why": entry["why"]})
                 have.add(role)
         else:
+            idle += 1
             entry["error"] = "unknown action or link"
             history.append(f"{step}. invalid reply {json.dumps(act)[:120]}")
         log.append(entry)
