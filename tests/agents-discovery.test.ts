@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AREAS, GENOMIC_AREAS, LABELS, LIMITS, PRICES, PROTEIN_AREAS, SCAN_LANES, Usage, ageInDays, clean, dataLabels, findDuplicate,
-  findRejected, githubClient, identifiersOf, keyOf, knownTitles, main, matchForm, nearMatches, parseBlogIndex, planFiling,
+  findRejected, githubClient, identifiersOf, papersOf, keyOf, knownTitles, main, matchForm, nearMatches, parseBlogIndex, planFiling,
   callCounts, DIRECT_ONLY, laneLine, pendingDirect, rejectedDirectOnly, queriesOf, readRejected, readStoreNames, redactor, renderArticleIssue, renderDataIssue, renderSummary, scanEnding, scanPrompt, spellForm, tierOf,
   toolActivity, triageLane, verdictOf,
 } from "../scripts/agents/discovery.mjs";
@@ -61,6 +61,16 @@ describe("deduplication", () => {
   it("reads a DOI from bioRxiv full-text links", () => {
     const c = candidate("x", { sources: [{ url: "https://www.biorxiv.org/content/10.1101/2026.01.15.599999v2.full.pdf", role: "preprint" }, { url: "https://arxiv.org/pdf/2611.01234v2", role: "preprint" }] });
     expect(identifiersOf(c)).toEqual(["10.1101/2026.01.15.599999", "2611.01234"]);
+  });
+  it("names the papers to archive as work ids, from paper and preprint sources only", () => {
+    const c = candidate("x", { sources: [
+      { url: "https://www.biorxiv.org/content/10.1101/2026.01.15.599999v2.full.pdf", role: "preprint" },
+      { url: "https://arxiv.org/abs/2611.01234", role: "paper" },
+      { url: "https://github.com/o/r", role: "repository" },
+      { url: "https://doi.org/10.5281/zenodo.1", role: "dataset_card" },
+    ] });
+    expect(papersOf(c)).toEqual(["doi:10.1101/2026.01.15.599999", "arxiv:2611.01234"]);
+    expect(papersOf(candidate("y"))).toEqual([]);
   });
   it("ignores identifiers from announcements and other non-primary sources", () => {
     const c = candidate("Something else", { sources: [{ url: "https://github.com/iambic-fixture/enchant", role: "announcement" }] });
@@ -370,6 +380,13 @@ describe("workflow", () => {
   });
   it("only gets issue write access with the default token", () => {
     expect(workflow).toMatch(/permissions:\n {2}contents: read\n {2}issues: write\n/);
+  });
+  it("lets only the archive job dispatch, and only after a live scan", () => {
+    const job = workflow.slice(workflow.indexOf("\n  archive:\n"));
+    expect(job).toMatch(/permissions:\n {6}contents: write/);
+    expect(job).toContain("needs: scan");
+    expect(job).toContain("event_type");
+    expect(workflow.slice(0, workflow.indexOf("\n  archive:\n"))).not.toContain("contents: write");
   });
 });
 

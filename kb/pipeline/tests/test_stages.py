@@ -111,7 +111,7 @@ def test_extract_scores_a_gold_paper_with_paths_mapped_to_the_gold(ctx, monkeypa
 
     monkeypatch.setattr(ledger, "paper_scores", scores)
     ctx.settings.update(
-        gold_papers=lambda: {"10.1/x": "p1"}, gold_paths=lambda p: {SHA: "fullText.xml"}, gold_dir=ctx.workdir
+        gold_papers=lambda: {"doi:10.1/x": "p1"}, gold_paths=lambda p: {SHA: "fullText.xml"}, gold_dir=ctx.workdir
     )
     out = Extraction(
         work_id="doi:10.1/x",
@@ -148,7 +148,8 @@ def test_remap_handles_unpacked_zips_and_unknown_files():
 
 def test_gold_lookups_read_the_committed_gold():
     papers = extract.gold_papers()
-    assert papers["10.1126/sciadv.ady9432"] == "p2889740d0133"
+    assert papers["doi:10.1126/sciadv.ady9432"] == "p2889740d0133"
+    assert papers["arxiv:2609.11877"] == "p367f74d28aae"
     assert extract.gold_paths("p2889740d0133")
     assert extract.gold_paths("nope") == {}
 

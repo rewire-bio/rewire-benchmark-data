@@ -35,7 +35,7 @@ on:
     - cron: "41 * * * *"
 
 permissions:
-  contents: read
+  contents: write   # repository_dispatch to the pipeline run
 
 concurrency:
   group: archive-build
@@ -141,6 +141,22 @@ jobs:
             aws s3 cp "$RUNNER_TEMP/reports" "s3://$R2_BUCKET/inbox" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
             echo "inbox reports: $(find "$RUNNER_TEMP/reports" -name ingest-report.json | wc -l)"
           fi
+      - name: Send the papers just filed through the pipeline
+        if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d "$RUNNER_TEMP/reports" ] || exit 0
+          python - "$RUNNER_TEMP/reports" > "$RUNNER_TEMP/filed.json" <<'PY'
+          import json, pathlib, sys
+          ids = sorted({r["work_id"] for p in pathlib.Path(sys.argv[1]).rglob("ingest-report.json")
+                        for r in [json.loads(p.read_text())] if r.get("status") == "filed" and r.get("work_id")})
+          print(json.dumps({"event_type": "pipeline-run", "client_payload": {"papers": ids}}))
+          PY
+          n=$(python -c "import json,sys; print(len(json.load(open(sys.argv[1]))['client_payload']['papers']))" "$RUNNER_TEMP/filed.json")
+          [ "$n" -gt 0 ] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" --input "$RUNNER_TEMP/filed.json"
+          echo "asked the pipeline to run $n filed papers" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Download the whole archive again and validate every object
         if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run }}
         run: |

@@ -29,6 +29,7 @@ export function readRejected(path: string, notes?: string[]): Rejected[];
 export function findRejected(candidate: Candidate, rejected: Rejected[], runDate: string, days: number): { where: string; ref: string; reason: string } | null;
 export function markersIn(body: string | null | undefined): string[];
 export function identifiersOf(candidate: Candidate): string[];
+export function papersOf(candidate: Candidate): string[];
 export function findDuplicate(candidate: Candidate, known: { issues?: Issue[]; storeNames?: Map<string, string>; articles?: Article[] }): { where: string; ref: string; url?: string; reason: string } | null;
 export function findArticle(candidate: Candidate, articles?: Article[]): Article | null;
 export function readStoreNames(dir?: string, form?: (text: unknown) => string): Promise<Map<string, string>>;
