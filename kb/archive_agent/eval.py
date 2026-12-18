@@ -26,7 +26,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     __package__ = "kb.archive_agent"
 
-from . import agent, bench  # noqa: E402
+from . import agent, bench, supplement_truth  # noqa: E402
 from .browser import SharedBrowser  # noqa: E402
 from .llm import LLM  # noqa: E402
 
@@ -82,6 +82,7 @@ def metrics(rows: list[dict]) -> dict:
     got any for, and the share of archived supplement files matched by count."""
     n = len(rows)
     supp = [r for r in rows if r["archive_supplements"]]
+    vsupp = [r for r in rows if r.get("verified_supplements")]
     rate = lambda k, rs: round(sum(bool(k(r)) for r in rs) / len(rs), 3) if rs else None
     return {"papers": n,
             "same_work": rate(lambda r: r["same_work"], rows),
@@ -91,6 +92,12 @@ def metrics(rows: list[dict]) -> dict:
             "supplement_papers": rate(lambda r: r["agent_supplements"], supp),
             "supplement_files": round(sum(min(r["agent_supplements"], r["archive_supplements"]) for r in supp)
                                       / max(1, sum(r["archive_supplements"] for r in supp)), 3) if supp else None,
+            # Against the verified reference (eval-set/supplements.jsonl): every supplement the publisher
+            # or PMC offers, not only what the archive happens to hold. Rows scored before it have no value.
+            "supplement_papers_verified": rate(lambda r: r["verified_matched"] == r["verified_supplements"], vsupp),
+            "supplement_files_verified": round(sum(r["verified_matched"] for r in vsupp)
+                                               / sum(r["verified_supplements"] for r in vsupp), 3) if vsupp else None,
+            "supplement_extra_files": sum(r.get("verified_extra", 0) for r in rows),
             "spend_usd": round(sum(r.get("spend_usd", 0) for r in rows), 4)}
 
 
@@ -123,7 +130,8 @@ def report(rows: list[dict], version: str, total: dict) -> str:
     for split, m in by_split(rows).items():
         lines.append(f"- **{split}**: {m['papers']} of {total.get(split, 0)} papers scored; same paper {m['same_work']}, "
                      f"full text {m['full_text']}, PDF {m['pdf']}, XML {m['xml']}, supplements (papers) "
-                     f"{m['supplement_papers']}, supplements (files) {m['supplement_files']}, spend {m['spend_usd']} USD")
+                     f"{m['supplement_papers']}, supplements (files) {m['supplement_files']}, verified supplements (papers complete) "
+                     f"{m['supplement_papers_verified']}, (files) {m['supplement_files_verified']}, spend {m['spend_usd']} USD")
     misses = [r for r in rows if not (r["same_work"] and r["full_text"])
               or (r["archive_supplements"] and not r["agent_supplements"])]
     lines += ["", f"### Misses ({len(misses)})", "", "| Work | Split | Archive | Agent | Supp archive / agent | Detail |",
@@ -142,6 +150,7 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
     done = load(results)
     batch = todo(papers, done, split, limit, shard)
     results = out or results
+    reference = supplement_truth.load_reference()
     llm = LLM(cap_usd=cap_usd)
     shared = browser_factory if browser_factory is not None else (SharedBrowser() if use_browser else None)
     with open(results, "a") as fh:
@@ -151,6 +160,7 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
                                  paper_cap=paper_cap, browser_factory=shared)
             row = {"title": p["title"], "split": p["split"], **bench.score(p, result),
                    "spend_usd": round(llm.spent_usd - spent, 5)}
+            row |= supplement_truth.score(reference.get(p["work_id"]), row["agent_supplement_files"])
             fh.write(json.dumps(row) + "\n")
             fh.flush()
             done.append(row)

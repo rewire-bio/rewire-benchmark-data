@@ -76,3 +76,30 @@ per agent version (`derived/agent-eval/<version>/results.jsonl`, version = hash 
 so a run only fetches papers not yet scored at that version.
 
     python kb/archive_agent/eval.py run --split dev --limit 40 --results r.jsonl --out /tmp/eval
+
+## Verified supplements
+
+The archive holds supplements for only some papers that have them, so scoring the agent against it
+undercounts what it should find. `eval-set/supplements.jsonl` is the reference instead: for each eval
+paper, every supplementary file the publisher, PMC or the preprint server offers, each fetched and
+hashed (sha256, bytes), with its URLs, which source listed it, whether the archive holds it, and the
+data and code links in the paper's availability statements. `supplement_truth.py` builds it:
+
+    python kb/archive_agent/supplement_truth.py harvest --out /tmp/supp [--preprint-pages rxiv.jsonl]
+    python kb/archive_agent/supplement_truth.py report
+
+Sources: the PMC open-access bucket (JATS `supplementary-material`, files beside the XML), the Europe
+PMC supplement bundle, the publisher's article page, the bioRxiv/medRxiv supplementary-material page,
+and arXiv ancillary files. Pages behind a bot check (Oxford Academic, Elsevier, PNAS, Science, Wiley,
+ASM) are recorded as `blocked`; for those papers the PMC copy is the reference. bioRxiv and medRxiv
+answer 429 to cloud hosts, so their pages were read in a browser and passed in with `--preprint-pages`.
+Europe PMC rebuilds its zip on each request: an archived bundle counts as holding today's members when
+it has the same size.
+
+`eval.py` scores against it as well as against the archive: `supplement_papers_verified` (papers where
+the agent got every listed file) and `supplement_files_verified` (share of listed files it got, by
+sha256 or file name; the Europe PMC bundle counts for every PMC supplement), plus
+`supplement_extra_files` (agent supplements matching nothing listed).
+
+`.github/workflows/archive-supplements.yml` puts the listed files the archive lacks into the inbox:
+it fetches each again, keeps it only if the sha256 matches, and writes one upload per paper.
