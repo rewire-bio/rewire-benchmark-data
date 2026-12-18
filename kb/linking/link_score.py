@@ -188,6 +188,8 @@ def main(argv=None) -> int:
     finally:
         if session:
             print(f"spend: paid ${session.spent:.2f} this run, answers worth ${session.answers_cost:.2f}, calls {session.calls}")
+    asked = len({i["paper"] for i in items})
+    items = [i for i in items if i["id"] in predictions]  # a model run stopped at its cap answers only some papers
     summary = summarise(per_paper(items, predictions, store.related))
     print(table(summary))
     if args.show_errors:
@@ -196,7 +198,7 @@ def main(argv=None) -> int:
         digest = (hashlib.sha256(args.items.read_bytes()).hexdigest() if args.items
                   else json.loads((benchmark.OUT / "manifest.json").read_text())[args.set]["sha256"])
         entry = {"matcher": args.matcher, "code": code_version(), "set": ("v2-" if args.items else "") + args.set, "set_sha256": digest,
-                 "note": args.record, "summary": summary, "papers": len({i["paper"] for i in items})}
+                 "note": args.record, "summary": summary, "papers": len({i["paper"] for i in items}), "papers_asked": asked}
         if session:
             entry.update(cost_usd=round(session.answers_cost, 4), calls=session.calls)
         print("LEDGER " + json.dumps(entry, sort_keys=True))

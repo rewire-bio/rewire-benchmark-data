@@ -378,3 +378,19 @@ def test_one_article_is_one_paper_and_its_own_files_are_not_other_support():
     paper = next(iter(busy))
     assert store.supporters({"source_ids": [paper, "a-readme-with-no-results"]}) == {paper}
     assert store.supporters({"source_ids": ["a-readme", "a-deposit"]}) == {"a-readme", "a-deposit"}
+
+
+def test_a_model_run_stopped_at_its_cap_keeps_the_papers_it_finished(tmp_path, capsys):
+    import link_model
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    rows = [{"paper": p, "paper_title": "Paper on GUE", "locator": "", "id": p, "labels": ["DNABERT-2", "MCC"]} for p in ("src-a", "src-b")]
+
+    class Capped(FakeSession):
+        def ask(self, *args, **kwargs):
+            if self.asked:
+                raise link_model.llm.BudgetExceeded("cap reached")
+            return super().ask(*args, **kwargs)
+
+    got = link_model.match_all(rows, cat, store.records, Capped())
+    assert set(got) == {"src-a"} and "stopped at the spend cap after 1 of 2 papers" in capsys.readouterr().out

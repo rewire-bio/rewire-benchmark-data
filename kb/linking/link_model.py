@@ -129,10 +129,15 @@ def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session:
 
 
 def match_all(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session) -> dict[str, dict]:
+    """Answers paper by paper. At the spend cap it stops and returns the papers it finished."""
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for item in items:
         by_paper[item["paper"]].append(item)
     out: dict[str, dict] = {}
     for paper in sorted(by_paper):
-        out.update(match_paper(by_paper[paper], catalogue, records, session))
+        try:
+            out.update(match_paper(by_paper[paper], catalogue, records, session))
+        except llm.BudgetExceeded as stop:  # the papers answered so far are still a fair sample: the order is by id
+            print(f"stopped at the spend cap after {len({i['paper'] for i in items if i['id'] in out})} of {len(by_paper)} papers: {stop}")
+            break
     return out
