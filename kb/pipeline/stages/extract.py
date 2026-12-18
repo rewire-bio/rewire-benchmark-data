@@ -119,7 +119,10 @@ class ExtractStage(Stage):
         ex = extractor()
         llm = legacy.module("llm")
         make = ctx.settings.get(
-            "session", lambda cap: llm.Session(ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap)
+            "session",
+            lambda cap: llm.Session(
+                ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap, fallback=llm.FALLBACK
+            ),
         )
         session = make(ctx.budget.left)
         read = ctx.settings.get("read_object", ex.sources.release_object)
