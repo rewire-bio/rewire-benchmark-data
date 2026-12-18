@@ -10,6 +10,7 @@ Calls go through kb/experiments/llm.py: pinned model id, answers cached by conte
 from __future__ import annotations
 
 import sys
+import time
 from collections import defaultdict
 from pathlib import Path
 
@@ -67,6 +68,20 @@ def render(title: str, batch: list[dict], records: dict) -> str:
     return "\n".join(lines)
 
 
+def ask_patiently(session: llm.Session, system: str, content: list[dict], waits: int = 40, pause: float = 30.0,
+                  sleep=time.sleep) -> dict:
+    """One call, waiting when the key is busy. Other workflows share the key, and the API refuses a
+    call with a rate-limit error while they hold its connections. A refused call costs nothing."""
+    for attempt in range(waits + 1):
+        try:
+            return session.ask(MODEL, system, content, SCHEMA, 0, effort=EFFORT, max_tokens=MAX_TOKENS)
+        except Exception as error:  # the SDK's RateLimitError, named here so tests need no SDK
+            if type(error).__name__ != "RateLimitError" or attempt == waits:
+                raise
+            sleep(pause)
+    raise AssertionError("unreachable")
+
+
 def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session) -> dict[str, dict]:
     asked, of_item = questions(items, catalogue)
     picked: dict[int, str | None] = {}
@@ -74,7 +89,7 @@ def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session:
     for start in range(0, len(asked), QUESTIONS_PER_CALL):
         batch = asked[start:start + QUESTIONS_PER_CALL]
         content = [{"type": "text", "text": render(items[0]["paper_title"], batch, records)}]
-        answer = session.ask(MODEL, system, content, SCHEMA, 0, effort=EFFORT, max_tokens=MAX_TOKENS)
+        answer = ask_patiently(session, system, content)
         by_number = {q["number"]: q for q in batch}
         for a in (answer["data"] or {}).get("answers", []):
             q = by_number.get(a["question"])

@@ -1,6 +1,7 @@
 import json
 import random
 import sys
+import pytest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
@@ -169,3 +170,29 @@ def test_first_papers_and_errors(tmp_path):
     assert score.first_papers(items, None) == items
     lines = score.errors(items, {i["id"]: match.always_new(i, cat) for i in items}, store.records, "system", 5)
     assert any(l.startswith("duplicate") and "DNABERT-2" in l for l in lines)
+
+
+def test_a_busy_key_is_waited_for_and_other_errors_are_not():
+    import link_model
+
+    class RateLimitError(Exception):
+        pass
+
+    class Busy:
+        def __init__(self, refusals, error):
+            self.refusals, self.error, self.calls = refusals, error, 0
+
+        def ask(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls <= self.refusals:
+                raise self.error
+            return {"data": {"answers": []}}
+
+    naps = []
+    session = Busy(2, RateLimitError("busy"))
+    assert link_model.ask_patiently(session, "s", [], sleep=naps.append) == {"data": {"answers": []}}
+    assert session.calls == 3 and naps == [30.0, 30.0]
+    with pytest.raises(RateLimitError):
+        link_model.ask_patiently(Busy(9, RateLimitError("busy")), "s", [], waits=2, sleep=naps.append)
+    with pytest.raises(ValueError):
+        link_model.ask_patiently(Busy(1, ValueError("bad")), "s", [], sleep=naps.append)
