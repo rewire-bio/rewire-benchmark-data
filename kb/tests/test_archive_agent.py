@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from kb.archive_agent import agent, bench, net, browser, check, ids, llm, resolve, sources  # noqa: E402
+from kb.archive_agent import eval as agent_eval  # noqa: E402
 
 XML_ARTICLE = ("<?xml version='1.0'?><article><front><article-title>Gene models</article-title></front><body>"
                + "word " * 1600 + "</body></article>").encode()
@@ -315,3 +316,54 @@ class TestBench(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestEval(unittest.TestCase):
+    def works(self):
+        ws = [{"work_id": f"doi:10.1234/{i}", "kind": "paper",
+               "files": [{"role": "article-xml", "sha256": check.sha256(XML_ARTICLE)}]} for i in range(9)]
+        for w in ws[:3]:
+            w["files"].append({"role": "supplement", "sha256": "s"})
+        return ws + [{"work_id": "doi:10.1234/thin", "kind": "paper", "files": [{"role": "article-pdf", "sha256": "t"}]}]
+
+    def test_freeze_splits_and_excludes(self):
+        ps = agent_eval.freeze(self.works(), {"doi:10.1234/thin"}, n_plain=3, title_for=lambda w: "T " + w["work_id"])
+        self.assertEqual(len(ps), 6)
+        self.assertEqual(sum(p["split"] == "test" for p in ps), 2)
+        self.assertNotIn("doi:10.1234/thin", {p["work_id"] for p in ps})
+        self.assertEqual(agent_eval.freeze(self.works(), set(), 0, title_for=lambda w: ""), [])
+
+    def test_version_ignores_the_eval_code(self):
+        v = agent_eval.agent_version()
+        self.assertRegex(v, r"^[0-9a-f]{12}$")
+        with tempfile.TemporaryDirectory() as tmp:
+            for n in agent_eval.AGENT_CODE:
+                (Path(tmp) / n).write_text(n)
+            a = agent_eval.agent_version(Path(tmp))
+            (Path(tmp) / "eval.py").write_text("changed")
+            self.assertEqual(a, agent_eval.agent_version(Path(tmp)))
+            (Path(tmp) / "net.py").write_text("changed")
+            self.assertNotEqual(a, agent_eval.agent_version(Path(tmp)))
+
+    def test_run_is_incremental_and_compares(self):
+        ps = agent_eval.freeze(self.works(), set(), n_plain=6, title_for=lambda w: w["work_id"])
+        calls = []
+
+        def fake(title, **kw):
+            calls.append(title)
+            got = [] if title.endswith("/1") else [{"raw": XML_ARTICLE, "role": "article-xml"}]
+            return {"status": "archived" if got else "no-full-text", "files": got, "log": [{"tier": 2, "url": "u"}],
+                    "rec": {"work_id": title}}
+        with tempfile.TemporaryDirectory() as tmp:
+            res = Path(tmp) / "r.jsonl"
+            rows = agent_eval.run(ps, res, "dev", 2, 0.1, 0.1, False, archive_one=fake, browser_factory=False)
+            self.assertEqual(len(rows), 2)
+            rows = agent_eval.run(ps, res, "all", 50, 0.1, 0.1, False, archive_one=fake, browser_factory=False)
+            self.assertEqual(len(rows), 9)
+            self.assertEqual(len(calls), 9)  # nothing scored twice
+            m = agent_eval.by_split(rows)
+            self.assertEqual(m["dev"]["papers"] + m["test"]["papers"], 9)
+            self.assertIn("Misses (", agent_eval.report(rows, "v", {"dev": 6, "test": 3}))
+            better = [dict(r, full_text=True, roles_matched=["article-xml"]) for r in rows]
+            self.assertIn("2 papers changed", agent_eval.compare(better, rows))
+            self.assertIn("No papers in common", agent_eval.compare(rows, []))
