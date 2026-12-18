@@ -23,6 +23,10 @@ class FakeLLM:
         self.spent_usd += 0.001
         return self.replies.pop(0) if self.replies else {"action": "done"}
 
+    def web_search(self, query, max_results=8):
+        self.calls += 1
+        return list(getattr(self, "found", []))
+
 
 class TestIds(unittest.TestCase):
     def test_parse_request(self):
@@ -656,3 +660,50 @@ class TestDownloadList(unittest.TestCase):
                                    "deepdyve": {"title": "X", "url": "https://www.deepdyve.com/lp/x"}}])
         self.assertIn("- X (doi:x)", md)
         self.assertIn("  - DeepDyve: https://www.deepdyve.com/lp/x", md)
+
+
+class TestWebCopies(unittest.TestCase):
+    def test_takes_the_first_pdf_that_names_the_title(self):
+        model = FakeLLM([])
+        model.found = ["https://lab.edu/page.html", "https://lab.edu/other.pdf", "https://lab.edu/paper.pdf"]
+        got = {"https://lab.edu/other.pdf": b"%PDF other", "https://lab.edu/paper.pdf": b"%PDF paper"}
+        get = lambda url, **kw: (200, "application/pdf", got.get(url, b""), url)
+        orig_verdict, orig_names = agent.verdict, agent.names_paper
+        agent.verdict = lambda raw, role: (bool(raw), "article-pdf", "pdf ok")
+        agent.names_paper = lambda raw, rec: (raw == b"%PDF paper", None, "test")
+        try:
+            log = []
+            files = agent.web_copies({"title": "A paper"}, model, log, get)
+        finally:
+            agent.verdict, agent.names_paper = orig_verdict, orig_names
+        self.assertEqual([f["url"] for f in files], ["https://lab.edu/paper.pdf"])
+        self.assertEqual([e["url"] for e in log], ["https://lab.edu/other.pdf", "https://lab.edu/paper.pdf"])
+        self.assertEqual(files[0]["via"], "websearch")
+
+    def test_web_search_reads_citations_and_text(self):
+        reply = {"choices": [{"message": {"content": "1. https://a.org/x.pdf.\n2. see https://b.org/y",
+                 "annotations": [{"url_citation": {"url": "https://a.org/x.pdf"}}]}}], "usage": {"cost": 0.008}}
+        m = llm.LLM(cap_usd=1, api_key="k", post=lambda payload: reply)
+        self.assertEqual(m.web_search("q"), ["https://a.org/x.pdf", "https://b.org/y"])
+        self.assertAlmostEqual(m.spent_usd, 0.008)
+
+
+class TestStage(unittest.TestCase):
+    def test_manifest_lists_bucket_keys(self):
+        import argparse
+        pdf = b"%PDF-1.4 paper"
+        rec = {"work_id": "doi:10.1/x", "doi": "10.1/x", "title": "X", "aliases": ["doi:10.1/x"]}
+        fake = lambda paper, **kw: {"status": "archived", "rec": rec, "resolved_by": "id given", "log": [],
+                                    "files": [{"raw": pdf, "role": "article-pdf", "url": "https://x/x.pdf", "via": "test"}]}
+        sent = []
+        with tempfile.TemporaryDirectory() as tmp:
+            a = argparse.Namespace(paper="doi:10.1/x", out=tmp, works=None, cap_usd=0.1, no_browser=True, upload=True,
+                                   upload_id="u1", requested_by="test")
+            self.assertEqual(agent.cmd_stage(a, archive=fake, upload=lambda d, out: sent.append(d.name) or ["k"]), 0)
+            m = json.loads((Path(tmp) / "manifest.json").read_text())
+        self.assertEqual(m["status"], "archived")
+        self.assertTrue(m["upload"].endswith("/u1/"))
+        self.assertEqual([f["role"] for f in m["files"]], ["article-pdf"])
+        self.assertTrue(m["files"][0]["key"].startswith("inbox/"))
+        self.assertEqual(sent, ["u1"])
+        self.assertEqual(m["keys"], ["k"])
