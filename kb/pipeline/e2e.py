@@ -147,8 +147,7 @@ def score(
     ledger = legacy.module("ledger")
     per_paper: dict[str, dict[str, int]] = {}
     for work in works:
-        doi = work.work_id.split(":", 1)[1].lower() if work.work_id.startswith("doi:") else ""
-        paper = papers.get(doi)
+        paper = papers.get(work.work_id.lower())
         extraction, batch = outputs("extract", work), outputs("records", work)
         if not paper or extraction is None or batch is None:
             continue

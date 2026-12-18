@@ -36,12 +36,15 @@ def extractor():
 
 @cache
 def gold_papers(gold_dir: Path = GOLD) -> dict[str, str]:
-    """DOI (lower case) to dev gold paper id."""
+    """Work id (lower case) to dev gold paper id. An arXiv DOI (10.48550/arXiv.X) is the work arxiv:X."""
     out = {}
     for meta in sorted(gold_dir.glob("*/metadata.json")):
         doc = json.loads(meta.read_text())
-        if doc.get("doi"):
-            out[doc["doi"].lower()] = doc["paper_id"]
+        doi = (doc.get("doi") or "").lower()
+        if doi.startswith("10.48550/arxiv."):
+            out[f"arxiv:{doi.removeprefix('10.48550/arxiv.')}"] = doc["paper_id"]
+        elif doi:
+            out[f"doi:{doi}"] = doc["paper_id"]
     return out
 
 
@@ -133,8 +136,7 @@ class ExtractStage(Stage):
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
         assert isinstance(output, Extraction)
         metrics = shape(output)
-        doi = work.work_id.split(":", 1)[1].lower() if work.work_id.startswith("doi:") else ""
-        paper = ctx.settings.get("gold_papers", gold_papers)().get(doi)
+        paper = ctx.settings.get("gold_papers", gold_papers)().get(work.work_id.lower())
         if not paper:
             return EvalResult(status="measured", metrics=metrics, notes=["not a dev gold paper: shape checks only"])
         ledger = legacy.module("ledger")

@@ -44,7 +44,7 @@ def choose(works: list[Work], papers: list[str] | None, all_: bool, gold: bool, 
             raise SystemExit(f"not in the works list: {', '.join(missing)}")
         chosen = [by_id[p.lower()] for p in papers]
     elif gold:
-        chosen = [by_id[f"doi:{d}"] for d in sorted(gold_papers()) if f"doi:{d}" in by_id]
+        chosen = [by_id[w] for w in sorted(gold_papers()) if w in by_id]
     elif all_:
         chosen = sorted(
             (w for w in works if w.kind == "paper" and any(f.role in ARTICLE for f in w.files)), key=lambda w: w.work_id
