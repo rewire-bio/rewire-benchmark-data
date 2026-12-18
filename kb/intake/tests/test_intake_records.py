@@ -65,10 +65,13 @@ def test_build_writes_linked_records_and_requests():
     by_kind = {}
     for rec in out["records"]:
         by_kind.setdefault(rec["kind"], []).append(rec)
-    assert len(by_kind["result"]) == 2
+    other = [r for r in by_kind["result"] if r["attributes"]["metric"] == records.SOURCE_DEFINED]
+    by_kind["result"] = [r for r in by_kind["result"] if r not in other]
+    assert len(by_kind["result"]) == 2 and len(other) == 1
     assert all(r["attributes"]["metric"] == "auroc" for r in by_kind["result"])
     assert {r["attributes"]["extraction_id"] for r in by_kind["result"]} == {"p1", "p2"}
     assert all("metric_qualifier" not in r["attributes"] for r in by_kind["result"])
+    assert other[0]["attributes"]["metric_qualifier"] == "metric as printed: Vendi score"
     assert by_kind["result"][0]["attributes"]["locator"]["table"] == "Table 1"
     again = records.build(doc, "src-x", "", Catalogue(), matcher, records.Vocab())
     assert [r["id"] for r in again["records"]] == [r["id"] for r in out["records"]]
@@ -79,7 +82,7 @@ def test_build_writes_linked_records_and_requests():
     assert known["links"] == [{"relation": "configuration_of", "target_id": "model-known"}]
     assert [r["name"] for r in out["entity_requests"]] == ["NewNet"]
     assert out["metric_requests"] == [{"printed": "Vendi score", "values": 1}]
-    assert out["counts"]["written"] == 2 and out["counts"]["no_metric"] == 1
+    assert out["counts"]["written"] == 3 and out["counts"]["source_defined"] == 1 and out["counts"]["no_metric"] == 0
     assert all(r["status"] == "needs_review" and r["source_ids"] == ["src-x"] for r in out["records"])
     json.dumps(out)
 
@@ -224,3 +227,18 @@ def test_heading_that_abbreviates_a_metric_of_the_caption():
     p = {**pred("p1", "1.5", ["Net", "CDS-Short Edit ↓"]), "column_labels": ["CDS-Short Edit ↓"]}
     assert vocab.metric(p, caption) == ("levenshtein-distance", "caption", "CDS-Short Edit ↓")
     assert vocab.named("AUROC (↑)")[0] == "auroc"
+
+
+def test_measure_the_vocabulary_lacks_is_kept_as_source_defined_with_its_printed_name():
+    rows = [{**pred("p1", "7.5", ["Net", "Vendi"], address="r1c1"), "column_labels": ["Vendi"]},
+            {**pred("p2", "3.1", ["Net", "EP-B"], address="r1c2"), "column_labels": ["EP-B"]},
+            {**pred("p3", "9", ["Net", "2019"], address="r1c3"), "column_labels": ["2019"]}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
+    assert set(by) == {"p1", "p2"} and out["counts"]["source_defined"] == 2 and out["counts"]["no_metric"] == 1
+    assert by["p1"]["metric"] == records.SOURCE_DEFINED and by["p1"]["metric_direction"] == "unknown"
+    assert by["p1"]["metric_qualifier"].startswith("metric as printed: Vendi")
+    assert by["p1"]["metric_qualifier"] != by["p2"]["metric_qualifier"]
+    assert {m["printed"] for m in out["metric_requests"]} == {"Vendi", "EP-B"}
+    assert records.SOURCE_DEFINED in records.Vocab().directions

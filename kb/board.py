@@ -231,7 +231,7 @@ SELECT o.id, o.evaluation_id, o.study_id, o.assessment_id, o.metric, o.unit, o.m
        (SELECT group_concat(to_id, ' ') FROM (SELECT to_id FROM link WHERE from_id = o.evaluation_id AND relation = 'data' ORDER BY to_id)) AS data,
        o.root_id, o.root_name, o.direction, o.value
 FROM link l JOIN observation_v o ON o.assessment_id = l.to_id
-WHERE l.from_id = ? AND l.relation = 'assessed_by' AND o.value IS NOT NULL AND o.direction IN ('higher', 'lower')
+WHERE l.from_id = ? AND l.relation = 'assessed_by' AND o.value IS NOT NULL AND o.direction IN ('higher', 'lower') AND o.metric IS NOT 'source-defined-measure'
   AND o.status NOT IN ('disputed', 'excluded', 'superseded') AND o.origin != 'paper_compilation' AND o.root_id IS NOT NULL
   AND EXISTS (SELECT 1 FROM claim c JOIN record cr ON cr.id = c.id JOIN link s ON s.from_id = c.id AND s.relation = 'subject'
               WHERE s.to_id = l.from_id AND c.field = 'links:assessed_by:' || l.to_id
@@ -245,7 +245,7 @@ SELECT o.id, o.evaluation_id, o.study_id, o.assessment_id, o.metric, o.unit, o.m
        o.root_id, o.root_name, o.direction, o.value
 FROM observation_v o
 WHERE o.evaluation_id IN ({placeholders})
-  AND o.value IS NOT NULL AND o.direction IN ('higher', 'lower')
+  AND o.value IS NOT NULL AND o.direction IN ('higher', 'lower') AND o.metric IS NOT 'source-defined-measure'
   AND o.status IN ('source_checked', 'reproduced') AND o.origin != 'paper_compilation' AND o.root_id IS NOT NULL
 """
 

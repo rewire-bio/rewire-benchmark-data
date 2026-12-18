@@ -547,6 +547,12 @@
     skos:definition "Relative reduction in compute cost of a configuration compared with a stated baseline configuration for the same computation; negative when the configuration costs more."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> .
 
+:source-defined-measure a skos:Concept, mls:EvaluationMeasure ;
+    skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
+    skos:prefLabel "Source-defined measure"@en ;
+    skos:definition "A measure the source names that this vocabulary does not yet hold. The printed name is kept with the result. Values under this concept are not comparable with each other; a result moves to a specific concept once one exists."@en ;
+    rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/unknown> .
+
 :count a skos:Concept, mls:EvaluationMeasure ;
     skos:inScheme <https://benchmarks.rewire.it/vocab/metric/> ;
     skos:prefLabel "Count"@en ;
