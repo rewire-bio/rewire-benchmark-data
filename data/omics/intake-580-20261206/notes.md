@@ -48,3 +48,10 @@ Each proposed field and whether the verification pass confirmed it. An empty kep
 | claude-haiku-5-5 | 10885 | 11858 | 19792 | 8497 | 0 | 3 | $0.0070 |
 | claude-sonnet-5-5 | 4 | 20915 | 0 | 2071 | 0 | 0 | $0.0730 |
 | Total | | | | | | | $0.0800 |
+
+## Revision after review
+
+The reviewer agent requested changes (https://github.com/rewire-bio/rewire-benchmark-data/pull/583#pullrequestreview-6413064283). The intake agent revised the batch once; it changes only the fields the review did not pass, and it does not revise again.
+
+- `intake-580-20261206-model-bridgerna` version: dropped the value.
+- `intake-580-20261206-model-bridgerna` access: dropped the value.
