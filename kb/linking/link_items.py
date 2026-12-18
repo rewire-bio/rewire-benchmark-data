@@ -89,7 +89,7 @@ def items_of(store: Store, extraction: dict, support: dict[str, set[str]], dev_p
         seen.add(key)
         items.append({
             "id": "X" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:12], "paper": paper,
-            "split": link_benchmark.split_of(paper, set(dev_papers)), "paper_title": link_benchmark.title(store, paper),
+            "split": link_benchmark.split_of(paper, set(dev_papers), store.parts(paper)), "paper_title": link_benchmark.title(store, paper),
             "locator": str(record.get("caption") or record.get("context") or record.get("table_ref") or record.get("file") or ""),
             "labels": found, "kind": record.get("kind"), "truth": truth,
             "status": {s: link_benchmark.status(truth[s], paper, support) for s in SLOTS},

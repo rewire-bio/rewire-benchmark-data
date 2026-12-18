@@ -88,7 +88,7 @@ def build(store: Store, root: Path = ROOT, dev_papers: frozenset = frozenset()) 
             names = lambda relation: sorted({store.records[l["target_id"]]["name"] for l in protocol.get("links", [])  # noqa: E731
                                              if l["relation"] == relation and l["target_id"] in store.records})
             item = seen[protocol["id"]] = {
-                "id": protocol["id"], "paper": paper, "split": link_benchmark.split_of(paper, set(dev_papers)),
+                "id": protocol["id"], "paper": paper, "split": link_benchmark.split_of(paper, set(dev_papers), store.parts(paper)),
                 "name": protocol.get("name") or "", "description": (protocol.get("description") or "")[:600],
                 "benchmarks": names("part_of"), "tasks": names("evaluates_task"), "datasets": names("uses_data"),
                 "groups": sorted(f"{l['relation']}:{l['target_id']}" for l in protocol.get("links", []) if l["relation"] in GROUPING),

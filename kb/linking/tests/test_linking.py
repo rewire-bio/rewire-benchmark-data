@@ -355,3 +355,26 @@ def test_near_spellings_and_the_papers_other_rows_are_offered():
     scored = [dict(r, truth={"system": pool[0] if r["id"] != "5" else "m-elsewhere", "benchmark": None, "dataset": None}) for r in rows]
     best = score.predict("ceiling", scored, catalogue)
     assert best["4"]["system"] == pool[0] and best["5"]["system"] is None and best["6"]["system"] is None
+
+
+def test_one_article_is_one_paper_and_its_own_files_are_not_other_support():
+    from link_store import work_keys
+    assert work_keys({"attributes": {"doi": "10.1/AB", "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13128491/"}}) == {"10.1/ab", "pmc13128491"}
+    assert work_keys({"attributes": {"url": "https://arxiv.org/abs/2605.25388v1"}}) == {"arxiv:2605.25388"}
+    assert work_keys({"attributes": {"url": "https://doi.org/10.1038/s41586-026-10176-5"}}) == {"10.1038/s41586-026-10176-5"}
+    assert work_keys({}) == set()
+    store = Store()
+    by_doi = {}
+    for rec in store.records.values():
+        doi = str((rec.get("attributes") or {}).get("doi") or "").lower() if rec["kind"] == "source" else ""
+        if doi and rec["id"] in store.paper_of:
+            by_doi.setdefault(doi, set()).add(store.paper_of[rec["id"]])
+    assert by_doi and all(len(papers) == 1 for papers in by_doi.values())
+    joined = next(p for p in set(store.paper_of.values()) if len(store.parts(p)) > 1)
+    assert benchmark.split_of(joined, store.parts(joined), store.parts(joined)) == "dev"
+    assert store.parts("no-such-paper") == {"no-such-paper"}
+    assert benchmark.split_of("x", set(), {"a", "b"}) == ("test" if {benchmark.split_of("a", set()), benchmark.split_of("b", set())} == {"test"} else "dev")
+    busy = {store.paper(r) for r in store.results}
+    paper = next(iter(busy))
+    assert store.supporters({"source_ids": [paper, "a-readme-with-no-results"]}) == {paper}
+    assert store.supporters({"source_ids": ["a-readme", "a-deposit"]}) == {"a-readme", "a-deposit"}

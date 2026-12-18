@@ -38,7 +38,7 @@ class Catalogue:
         slot_of = SLOT_OF_KIND
         for rec in store.records.values():
             entity = rec["id"] if rec["kind"] in slot_of else None
-            papers = {store.paper_of.get(s, s) for s in rec.get("source_ids") or []}
+            papers = store.supporters(rec)
             if rec["kind"] == "configuration":
                 entity = store.system(rec)
             elif entity:
