@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 # US dollars per million tokens (input, output), Anthropic API list prices read 16 Dec 2026.
@@ -39,17 +40,50 @@ class BudgetExceeded(RuntimeError):
 IMAGE_IDS: dict[str, str] = {}
 
 
-def keyed_content(content: list[dict]) -> list[dict]:
+# A text block that names a file is keyed with the file's sha256 in place of the name, so the same
+# paper laid out under other file names replays the same answers. Registered as text -> keyed text.
+TEXT_IDS: dict[str, str] = {}
+# The same text as it read under file names used before, so answers cached then are still found.
+TEXT_BEFORE: dict[str, list[str]] = {}
+
+
+def named_text(text: str, keyed: str, before: list[str] | None = None) -> dict:
+    """A text block whose cache key uses `keyed` (the same text with file names replaced by hashes).
+    `before` lists the text under earlier names of the same file."""
+    TEXT_IDS[text] = keyed
+    TEXT_BEFORE[text] = [b for b in before or [] if b != text]
+    return {"type": "text", "text": text}
+
+
+def earlier_keys(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int) -> list[str]:
+    """Keys the same call had before file names were replaced by hashes: under its current names,
+    then with each named block under its earlier names."""
+    keys = [call_key(model, effort, system, content, schema, repeat, names=False)]
+    for i, b in enumerate(content):
+        for text in TEXT_BEFORE.get(b.get("text"), []) if b.get("type") == "text" else []:
+            swapped = [*content[:i], {"type": "text", "text": text}, *content[i + 1:]]
+            keys.append(call_key(model, effort, system, swapped, schema, repeat, names=False))
+    return keys
+
+
+def keyed_content(content: list[dict], names: bool = True) -> list[dict]:
     out = []
     for b in content:
         data = b.get("source", {}).get("data") if b.get("type") == "image" else None
         ident = IMAGE_IDS.get(hashlib.sha256(data.encode()).hexdigest()) if data else None
-        out.append({"type": "image", "image_id": ident} if ident else b)
+        if ident:
+            out.append({"type": "image", "image_id": ident})
+        elif names and b.get("type") == "text" and b["text"] in TEXT_IDS:
+            out.append({"type": "text", "text": TEXT_IDS[b["text"]]})
+        else:
+            out.append(b)
     return out
 
 
-def call_key(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int) -> str:
-    body = json.dumps({"model": model, "effort": effort, "system": system, "content": keyed_content(content),
+def call_key(model: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int,
+             names: bool = True) -> str:
+    """`names=False` gives the key used before file names were replaced by hashes."""
+    body = json.dumps({"model": model, "effort": effort, "system": system, "content": keyed_content(content, names),
                        "schema": schema, "repeat": repeat}, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(body.encode()).hexdigest()
 
@@ -96,6 +130,13 @@ class Session:
             raise ValueError(f"model {model} has no pinned price; add it to PRICES")
         key = call_key(model, effort, system, content, schema, repeat)
         path = self.cache / "llm" / f"{key}.json"
+        if not path.exists():
+            # An answer stored under the file-name key is the same answer: keep it under the new key.
+            for earlier in earlier_keys(model, effort, system, content, schema, repeat):
+                legacy = self.cache / "llm" / f"{earlier}.json"
+                if legacy != path and legacy.exists():
+                    shutil.copyfile(legacy, path)
+                    break
         if path.exists():
             self.calls["cached"] += 1
             record = json.loads(path.read_text())

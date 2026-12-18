@@ -147,3 +147,27 @@ def test_sampling_and_determinism(tmp_path):
     s3, _ = grid.run(d, "10.0000/other")
     big3 = next(f for f in s3["floor"] if f.get("sheet") == "big")
     assert big3["sampled_addresses"] != big["sampled_addresses"]
+
+
+SIDE_BY_SIDE = """<?xml version="1.0"?>
+<article><body><table-wrap id="s1"><label>Table 1</label><table><thead>
+<tr><th>Exons</th><th>Precision A (%)</th><th>Precision B (%)</th><th>Length (kb)</th><th>Precision A (%)</th><th>Precision B (%)</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>8</td><td>100</td><td>0.5&#8211;1</td><td>100</td><td>100</td></tr>
+<tr><td>2&#8211;5</td><td>10</td><td>81</td><td>1&#8211;10</td><td>30</td><td>89</td></tr>
+<tr><td>&gt;5</td><td>1</td><td>68</td><td>&gt;10</td><td>2</td><td>74</td></tr>
+</tbody></table></table-wrap></body></article>
+"""
+
+
+def test_side_by_side_table_labels_each_half_from_its_own_label_column(tmp_path):
+    (tmp_path / "article.xml").write_text(SIDE_BY_SIDE)
+    sha = hashlib.sha256((tmp_path / "article.xml").read_bytes()).hexdigest()
+    (tmp_path / "manifest.json").write_text(json.dumps({"files": [{"path": "article.xml", "sha256": sha}]}))
+    _, rows = grid.run(tmp_path, "10.0000/side")
+    cells = by_loc(rows)
+    assert cells[("article.xml", "s1", (1, 1))]["row_labels"] == ["1"]
+    assert cells[("article.xml", "s1", (1, 3))]["role"] == "stub"
+    assert cells[("article.xml", "s1", (1, 4))]["row_labels"] == ["0.5–1"]
+    assert cells[("article.xml", "s1", (3, 5))]["row_labels"] == [">10"]
+    assert cells[("article.xml", "s1", (3, 5))]["column_headers"] == ["Precision B (%)"]

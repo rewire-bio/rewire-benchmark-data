@@ -61,14 +61,21 @@ def remap(records: list[dict[str, Any]], ours: dict[str, str], theirs: dict[str,
     """
     moves = [(ours[s], theirs[s]) for s in ours if s in theirs]
     moves.sort(key=lambda m: -len(m[0]))
-    out = []
-    for rec in records:
-        path = rec.get("file") or ""
+
+    def moved(path: str) -> str:
         for a, b in moves:
             if path == a or (a.endswith("/") and path.startswith(a)):
-                path = b + path[len(a) :]
-                break
-        out.append({**rec, "file": path or rec.get("file")})
+                return b + path[len(a) :]
+        return path
+
+    out = []
+    for rec in records:
+        new = {**rec, "file": moved(rec.get("file") or "") or rec.get("file")}
+        ref = rec.get("table_ref")
+        if ref and rec.get("file") and ref.startswith(rec["file"]):
+            # The scorer finds a table by its reference, which starts with the file's path.
+            new["table_ref"] = new["file"] + ref[len(rec["file"]) :]
+        out.append(new)
     return out
 
 
@@ -143,8 +150,15 @@ class ExtractStage(Stage):
         gold_dir = ctx.settings.get("gold_dir", GOLD)
         gold, items = ledger.load_gold(gold_dir / paper)
         tau = json.loads((legacy.KB / "gold/scorer-threshold.json").read_text())["tau"]
-        ours = {f["sha256"]: f["path"] for f in extractor().paper_files(work.model_dump())}
-        preds = remap([r.model_dump() for r in output.records], ours, ctx.settings.get("gold_paths", gold_paths)(paper))
+        placed = getattr(output, "files", None) or extractor().paper_files(work.model_dump())
+        ours = {f["sha256"]: f["path"] for f in placed}
+        theirs = ctx.settings.get("gold_paths", gold_paths)(paper)
+        # The gold judges only the files it was labelled from; values from any other file (the PDF
+        # kept for figures beside an XML article) are neither right nor wrong by it.
+        covered = tuple(path for sha, path in ours.items() if sha in theirs)
+        judged = [r.model_dump() for r in output.records if (r.file or "").startswith(covered)]
+        metrics["values_outside_gold_files"] = len(output.records) - len(judged)
+        preds = remap(judged, ours, theirs)
         scores = ledger.paper_scores(gold, items, preds, tau)
         metrics.update(
             {

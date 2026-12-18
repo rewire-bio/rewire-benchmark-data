@@ -37,6 +37,10 @@ Locally (writes to a folder, not the bucket):
    with no full text, its DeepDyve page, and the open copies that refused a script (Cloudflare checks
    on Europe PMC, ChemRxiv, Cell and Science; sign-in redirects on Genome Research). Those often open
    in a person's browser; the agent does not try to get past them.
+   With no full text from the open sources, the agent searches the web for `"title" pdf`, as a
+   person would, through OpenRouter's web plugin (about 1 cent). It takes the first PDF whose first
+   page names the paper's DOI (or its preprint's), or, with no DOI there, most of a title of four
+   or more long words. A PDF that names another DOI is refused: lab pages often host a later review.
    The browser waits once when a site answers 429, and stops after three steps in a row that change nothing.
 5. **Check** (`check.py`): every download goes through the thresholds of `kb/works/check_bytes.py`,
    so a landing page or bot check never counts as the article.
@@ -54,7 +58,7 @@ cost, and a reply without one is priced high so the cap still holds.
 
 Model comparison, 18 Dec 2026, on the 79 dev papers. With the open sources on, all five cheap open
 models tried found every paper, its full text and its verified supplements, for under 7 cents a run.
-`eval.py run --browser-only` leaves the open sources out, so the browser tier and its model do all
+`eval.py run --browser-only` leaves the open sources and the web search out, so the browser tier and its model do all
 the finding; that is the run that tells models apart. Full text found, browser only:
 
 | Model | Full text | Spend (USD) |
@@ -67,6 +71,19 @@ the finding; that is the run that tells models apart. Full text found, browser o
 
 The spread is 44 to 46 papers of 79, too small to call a winner from one run each. On the
 39 test papers Qwen4 and DeepSeek chat scored the same on every metric. The default stays DeepSeek.
+
+## As a pipeline stage
+
+Stage 1 of the pipeline is one command per paper:
+
+    python kb/archive_agent/agent.py stage --paper doi:10.1101/gr.3715005 --out OUT [--upload] [--works data/archive/works.jsonl]
+
+It writes `OUT/manifest.json`: `status` (`archived`, `skipped`, `not_found`, `error`), `work_id`,
+`aliases`, `title`, `upload` (the inbox prefix), `files` (bucket `key`, `role`, `sha256`, `bytes`,
+`url`, `licence`), `keys` actually copied (with `--upload`, through the aws CLI and the `R2_*`
+variables, `upload.json` last), `deepdyve` and `blocked` links when nothing was found, and
+`spend_usd`. The exit code is 1 only on an error. The stage's eval is
+`python kb/archive_agent/eval.py run --split dev` (or `test`), described below.
 
 ## The inbox contract
 

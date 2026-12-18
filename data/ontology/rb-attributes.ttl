@@ -1191,6 +1191,12 @@ rb:limitations a owl:DatatypeProperty ;
     schema:domainIncludes rb:Source ;
     schema:rangeIncludes xsd:string .
 
+rb:locator a owl:DatatypeProperty ;
+    rdfs:label "locator"@en ;
+    rdfs:comment "The locator attribute of result records."@en ;
+    schema:domainIncludes rb:Result ;
+    schema:rangeIncludes rdf:JSON .
+
 rb:manifest a owl:DatatypeProperty ;
     rdfs:label "manifest"@en ;
     rdfs:comment "The manifest attribute of dataset records."@en ;
