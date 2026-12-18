@@ -73,6 +73,8 @@ jobs:
           npx tsx scripts/archive/cli.ts pull --from r2 "${args[@]}" --quiet
       - name: Rebuild the dev sources and pre-pass from pinned hashes
         run: python kb/experiments/sources.py --out "$RUNNER_TEMP/dev"
+      - name: Move cached page-image answers to their machine-independent keys
+        run: python kb/experiments/rekey.py --folders "$RUNNER_TEMP/dev/folders" --prepass "$RUNNER_TEMP/dev/prepass" --repeats 3
       - name: Run the arm
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
