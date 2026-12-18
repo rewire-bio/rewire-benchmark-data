@@ -150,12 +150,35 @@ def system_label(item: dict, catalogue: Catalogue, entity: str | None) -> str | 
     return None
 
 
+def table_of(item: dict) -> tuple:
+    """Mentions that sit in one table and are laid out alike: same paper, same start of the
+    locator (up to its first comma, "Table 4" or a sheet name) and the same number of labels."""
+    return item["paper"], item["locator"].split(",")[0].strip(), len(item["labels"])
+
+
 def decisions(items: list[dict], predictions: dict[str, dict], catalogue: Catalogue) -> dict[str, dict]:
     """For the record writer: per mention id, the system record a matcher chose and which of the
-    mention's labels names it, so the writer need not guess the system label from its position."""
-    return {i["id"]: {"system": predictions[i["id"]]["system"],
-                      "system_label": system_label(i, catalogue, predictions[i["id"]]["system"])}
-            for i in items if i["id"] in predictions}
+    mention's labels names it, so the writer need not guess the system label from its position.
+    A mention with no record chosen (a system new to the database) takes the label at the place
+    where most linked mentions of its table hold theirs; `by` says which rule gave the label
+    ("record", "position" or None)."""
+    out = {}
+    places: dict[tuple, dict[int, int]] = {}
+    for item in items:
+        if item["id"] not in predictions:
+            continue
+        entity = predictions[item["id"]]["system"]
+        label = system_label(item, catalogue, entity)
+        out[item["id"]] = {"system": entity, "system_label": label, "by": "record" if label else None}
+        if label:
+            votes = places.setdefault(table_of(item), {})
+            votes[item["labels"].index(label)] = votes.get(item["labels"].index(label), 0) + 1
+    for item in items:
+        votes = places.get(table_of(item))
+        if item["id"] in out and out[item["id"]]["system_label"] is None and votes:
+            place = max(votes, key=lambda k: (votes[k], -k))
+            out[item["id"]].update(system_label=item["labels"][place], by="position")
+    return out
 
 
 def ranked(item: dict, catalogue: Catalogue, least: int = -1) -> dict:

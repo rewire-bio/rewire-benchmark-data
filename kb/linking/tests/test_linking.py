@@ -442,5 +442,12 @@ def test_decisions_name_the_label_that_holds_the_system():
     predictions = {r["id"]: match.ranked(r, catalogue) for r in rows}
     got = match.decisions(rows + [{**base, "id": "3", "labels": []}], predictions, catalogue)
     assert store.records[got["1"]["system"]]["name"] == "AlphaFold 3" and got["1"]["system_label"] == "AlphaFold 3"
-    assert got["2"] == {"system": None, "system_label": None} and "3" not in got
+    assert got["2"] == {"system": None, "system_label": None, "by": None} and "3" not in got
+    assert got["1"]["by"] == "record"
+    table = [{**base, "id": str(n), "locator": "Table 2, row " + str(n), "labels": [setting, name]}
+             for n, (setting, name) in enumerate([("RNA-protein", "AlphaFold 3"), ("RNA-protein", "Qzxv Wkjp"), ("DNA-protein", "AlphaFold 3")], 10)]
+    table.append({**base, "id": "20", "locator": "Table 3, row 1", "labels": ["RNA-protein", "Qzxv Wkjp"]})
+    placed = match.decisions(table, {r["id"]: match.ranked(r, catalogue) for r in table}, catalogue)
+    assert placed["11"] == {"system": None, "system_label": "Qzxv Wkjp", "by": "position"}
+    assert placed["20"]["system_label"] is None
     assert match.system_label(rows[1], catalogue, got["1"]["system"]) is None
