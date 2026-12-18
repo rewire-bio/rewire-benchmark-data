@@ -1,0 +1,86 @@
+name: Linking eval
+
+# Scores a matcher of kb/linking on the linking benchmark and prints the ledger entry.
+# Started by hand only. The "model" matcher spends from ANTHROPIC_API_KEY, up to cap_usd and no
+# further: the run stops before a call that could pass the cap. Answers are kept in the Actions
+# cache, so a rerun of the same questions costs nothing. The entry is added to
+# kb/linking/ledger.jsonl by pull request, not by this workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      matcher:
+        description: "Matcher (model, ranked, whole-label, ...)"
+        required: true
+        type: string
+        default: "model"
+      set:
+        description: "dev, test or gold"
+        required: true
+        type: string
+        default: "dev"
+      papers:
+        description: "Score only the first N papers of the set (0 for all)"
+        required: true
+        type: string
+        default: "0"
+      cap_usd:
+        description: "Hard stop for paid model calls in this run, in US dollars"
+        required: true
+        type: string
+        default: "0"
+      note:
+        description: "Why this run"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linking-eval
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/experiments/requirements.txt
+      - name: Restore paid answers from earlier runs
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/linking/.cache
+          key: linking-answers-${{ github.run_id }}
+          restore-keys: linking-answers-
+      - name: Score the matcher
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MATCHER: ${{ inputs.matcher }}
+          SET: ${{ inputs.set }}
+          PAPERS: ${{ inputs.papers }}
+          CAP_USD: ${{ inputs.cap_usd }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          [[ "$MATCHER" =~ ^[a-z-]+$ ]] || { echo "::error::matcher must be a matcher name"; exit 1; }
+          [[ "$SET" =~ ^(dev|test|gold)$ ]] || { echo "::error::set must be dev, test or gold"; exit 1; }
+          [[ "$PAPERS" =~ ^[0-9]+$ ]] || { echo "::error::papers must be a whole number"; exit 1; }
+          [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+          python kb/linking/link_score.py --matcher "$MATCHER" --set "$SET" --papers "$PAPERS" \
+            --cap-usd "$CAP_USD" --show-errors 40 --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+          {
+            echo '```'
+            grep -v '^LEDGER ' "$RUNNER_TEMP/out.txt" | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep paid answers, also when the run stopped at the cap
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: kb/linking/.cache
+          key: linking-answers-${{ github.run_id }}
