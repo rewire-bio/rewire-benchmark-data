@@ -129,6 +129,8 @@ jobs:
           path: kb/experiments/.cache
           key: extraction-answers-${{ github.run_id }}
           restore-keys: extraction-answers-
+      - name: Add the answers stored in the bucket
+        run: scripts/ops/answers-sync.sh pull
       - name: Pull the bucket index, the papers' files and the stored stage outputs
         run: |
           # The bucket's index lists every archived work and file, papers from the archival agent included.
@@ -186,6 +188,9 @@ jobs:
           name: pipeline-report-${{ github.run_id }}
           path: .pipeline/derived/runs/
           if-no-files-found: ignore
+      - name: Store new answers in the bucket
+        if: always()
+        run: scripts/ops/answers-sync.sh push
       - name: Keep the paid answers for later runs
         if: always()
         uses: actions/cache/save@v4
