@@ -16,9 +16,9 @@ EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 # with a JSON record per version. Europe PMC's own fullTextXML and PDF render often fail (500, 403).
 PMC_OA = "https://pmc-oa-opendata.s3.amazonaws.com"
 # The bucket lists the article's own figures with its media. An image is kept only when its name marks it
-# as a supplement (supplementary figures are often images); webp files are always page renderings.
+# as a supplement file. Extended Data figures and eLife figure supplements are figures of the article.
 FIGURE = re.compile(r"\.(jpe?g|gif|png|tiff?|webp)$", re.I)
-SUPP_IMAGE = re.compile(r"supp|figs\d|\.s\d{3}\.|[_-]esm\.(?!webp)|media-\d", re.I)
+SUPP_IMAGE = re.compile(r"supplement|figs\d|\.s\d{3}\.|media-\d", re.I)
 Q = urllib.parse.quote
 
 
