@@ -15,7 +15,7 @@ EPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 # NCBI's PMC Open Access bucket: article PDF, JATS XML and every supplement of each open-access PMC article,
 # with a JSON record per version. Europe PMC's own fullTextXML and PDF render often fail (500, 403).
 PMC_OA = "https://pmc-oa-opendata.s3.amazonaws.com"
-FIGURE = re.compile(r"\.(jpe?g|gif|png|tiff?)$", re.I)
+FIGURE = re.compile(r"\.(jpe?g|gif|png|tiff?|webp)$", re.I)
 Q = urllib.parse.quote
 
 

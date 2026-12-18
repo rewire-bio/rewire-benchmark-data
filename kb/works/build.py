@@ -50,7 +50,8 @@ def work_key(attrs: dict) -> tuple[str, str]:
     if m:
         return "paper", f"arxiv:{m.group(1)}"
     if doi:
-        return "paper", "doi:" + (re.sub(r"/?v\d+$", "", doi) if doi.startswith(PREPRINT) else doi)
+        doi = re.sub(r"/?v\d+$", "", doi) if doi.startswith(PREPRINT) else doi
+        return "paper", "doi:" + re.sub(r"^(10\.7554/elife\.\d+)\.\d+$", r"\1", doi)
     m = re.search(r"PMC\d+", blob)
     if m:
         return "paper", f"pmc:{m.group(0)}"

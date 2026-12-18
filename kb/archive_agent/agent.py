@@ -108,7 +108,7 @@ def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool
         return {"status": "error", "reason": f"resolve failed: {type(exc).__name__}: {exc}"[:300]}
     if not rec:
         return {"status": "not_found", "reason": how}
-    if rec["work_id"] in archived:
+    if {rec["work_id"], *(rec.get("aliases") or [])} & archived:
         return {"status": "skipped", "rec": rec, "reason": "already archived with a full text"}
     files, log = open_sources(rec, get=get, get_json=get_json)
     have = {f["role"] for f in files}

@@ -44,7 +44,8 @@ def crossref_search(title: str, get_json=net.get_json) -> list[dict]:
             date = (it.get("issued") or {}).get("date-parts") or [[None]]
             out.append({"title": t, "doi": it["DOI"].lower(), "year": date[0][0],
                         "authors": [a.get("family", "") for a in it.get("author", [])][:5],
-                        "venue": " ".join(it.get("container-title") or []) or it.get("publisher"), "via": "crossref"})
+                        "venue": " ".join(it.get("container-title") or []) or it.get("publisher"),
+                        "type": it.get("subtype") or it.get("type"), "via": "crossref"})
     return out
 
 
@@ -57,7 +58,8 @@ def openalex_search(title: str, get_json=net.get_json) -> list[dict]:
         pmcid = pmc_id(ids.get("pmcid"))
         out.append({"title": it.get("title") or "", "doi": doi, "pmcid": pmcid, "year": it.get("publication_year"),
                     "authors": [_surname((a.get("author") or {}).get("display_name")) for a in it.get("authorships", [])][:5],
-                    "venue": ((it.get("primary_location") or {}).get("source") or {}).get("display_name"), "via": "openalex"})
+                    "venue": ((it.get("primary_location") or {}).get("source") or {}).get("display_name"),
+                    "type": it.get("type"), "via": "openalex"})
     return out
 
 
@@ -97,7 +99,7 @@ def arxiv_search(query: str, get=net.get, id_list: str | None = None) -> list[di
         out.append({"title": " ".join((e.findtext(f"{ATOM}title") or "").split()), "arxiv": m.group(1),
                     "doi": doi.lower() if doi else None, "year": _year(e.findtext(f"{ATOM}published")),
                     "authors": [(a.findtext(f"{ATOM}name") or "").split()[-1] for a in e.findall(f"{ATOM}author")][:5],
-                    "venue": "arXiv", "via": "arxiv"})
+                    "venue": "arXiv", "type": "preprint", "via": "arxiv"})
     return out
 
 
@@ -114,48 +116,110 @@ def work_id(rec: dict) -> str | None:
 
 
 PREPRINT_DOI = re.compile(r"^10\.(1101|64898|48550|21203|26434|20944|31219|22541)/")
-COMPONENT_DOI = re.compile(r"\.s\d{3}$|/supp|\.sup-?\d", re.I)
+COMPONENT_DOI = re.compile(r"\.s\d{3}$|/supp|\.sup-?\d|/fig-\d", re.I)
+# DOIs that name something other than the article: talks, data deposits, reviews of it.
+NOT_ARTICLE_DOI = re.compile(r"^10\.(52843|5281|6084|3410|17605|7287)/")
+NOT_ARTICLE_TYPE = {"other", "dataset", "peer-review", "component", "paratext", "erratum", "retraction", "editorial",
+                    "letter", "grant", "standard", "report-component", "supplementary-materials"}
+PREPRINT_TYPE = {"preprint", "posted-content"}
 
 
-def doi_rank(doi: str) -> int:
-    """Lower is better: a journal DOI, then a preprint DOI. Supplement DOIs are never used."""
-    return 1 if PREPRINT_DOI.match(doi) else 0
+def doi_rank(doi: str, types: set[str] | None = None) -> int:
+    """Lower is better: 0 a journal or proceedings article, 1 a preprint, 2 not the article itself."""
+    types = types or set()
+    if NOT_ARTICLE_DOI.match(doi) or (types & NOT_ARTICLE_TYPE and not types - NOT_ARTICLE_TYPE - PREPRINT_TYPE):
+        return 2
+    return 1 if PREPRINT_DOI.match(doi) or types & PREPRINT_TYPE else 0
+
+
+def _records(hits: list[dict]) -> list[dict]:
+    """One record per DOI (or per arXiv or PMC id for hits without one). A hit's ids stay together, so a
+    PMC id is never put on another paper's DOI."""
+    recs: dict[str, dict] = {}
+    for h in hits:
+        d = h.get("doi")
+        if d and COMPONENT_DOI.search(d):
+            d = None  # a supplement's DOI; the hit's other ids still name the paper
+        arx = h.get("arxiv") or (d.split("arxiv.", 1)[1] if d and d.startswith("10.48550/arxiv.") else None)
+        key = (f"doi:{d}" if d and not d.startswith("10.48550/") else f"arxiv:{arx}" if arx
+               else f"pmc:{h['pmcid']}" if h.get("pmcid") else f"title:{norm_title(h.get('title', ''))}")
+        r = recs.setdefault(key, {"titles": [], "via": [], "types": set(), "authors": h.get("authors") or [],
+                                  "year": h.get("year"), "venue": h.get("venue")})
+        if h.get("title") and h["title"] not in r["titles"]:
+            r["titles"].append(h["title"])
+        r["via"].append(h["via"])
+        if h.get("type"):
+            r["types"].add(h["type"])
+        if d and not d.startswith("10.48550/"):
+            r["doi"] = d
+        for k, v in (("pmcid", h.get("pmcid")), ("arxiv", arx)):
+            if v and not r.get(k):
+                r[k] = v
+        if h.get("year") and (not r.get("year") or h["year"] < r["year"]):
+            r["year"] = h["year"]
+        r["venue"] = r.get("venue") or h.get("venue")
+    out = [r for r in recs.values() if r["titles"]]
+    for r in out:
+        r["rank"] = doi_rank(r["doi"], r["types"]) if r.get("doi") else 1
+    return out
 
 
 def merge(hits: list[dict]) -> list[dict]:
-    """One record per normalised title, ids and sources pooled. A journal DOI beats a preprint DOI."""
-    by_title: dict[str, dict] = {}
-    for h in hits:
-        key = norm_title(h.get("title", ""))
-        if not key:
-            continue
-        rec = by_title.setdefault(key, {"title": h["title"], "via": [], "authors": h.get("authors") or [],
-                                        "year": h.get("year"), "venue": h.get("venue")})
-        rec["via"].append(h["via"])
-        for k in ("pmcid", "arxiv"):
-            if h.get(k) and not rec.get(k):
-                rec[k] = h[k]
-        d = h.get("doi")
-        if d and COMPONENT_DOI.search(d):
-            d = None
-        if d and (not rec.get("doi") or doi_rank(d) < doi_rank(rec["doi"])):
-            rec["doi"] = d
-        if d and d.startswith("10.48550/arxiv.") and not rec.get("arxiv"):
-            rec["arxiv"] = d.split("arxiv.", 1)[1]
-    for rec in by_title.values():
-        rec["work_id"] = work_id(rec)
-    return [r for r in by_title.values() if r["work_id"]]
+    """Records with the same normalised title are one paper (a preprint and its journal version often are)
+    and are joined under the best DOI: a journal article, then a preprint, never a talk or data deposit.
+    Two journal articles with one title stay apart: they are two works. Every id of a joined paper is
+    kept in aliases."""
+    recs = _records(hits)
+    groups: list[list[dict]] = []
+    for r in recs:
+        keys = {norm_title(t) for t in r["titles"]} - {""}
+        hit = [g for g in groups if keys & {norm_title(t) for m in g for t in m["titles"]}]
+        if hit:
+            hit[0].append(r)
+            for g in hit[1:]:
+                hit[0].extend(g)
+                groups.remove(g)
+        else:
+            groups.append([r])
+    out = []
+    for g in groups:
+        heads = sorted(g, key=lambda r: (r["rank"], not r.get("doi"), r.get("year") or 9999))
+        journals = [r for r in heads if r["rank"] == 0 and r.get("doi")]
+        for i, head in enumerate(journals[1:] if len(journals) > 1 else []):
+            out.append(_joined(head, [head]))
+        lead = journals[0] if journals else heads[0]
+        out.append(_joined(lead, [r for r in g if r not in journals[1:]]))
+    return [r for r in out if r["work_id"]]
+
+
+def _joined(lead: dict, members: list[dict]) -> dict:
+    rec = {"title": lead["titles"][0], "titles": [t for m in members for t in m["titles"]],
+           "via": [v for m in members for v in m["via"]], "authors": lead["authors"], "year": lead.get("year"),
+           "venue": lead.get("venue"), "type": ", ".join(sorted(lead["types"])) or None}
+    if lead.get("doi"):
+        rec["doi"] = lead["doi"]
+    # A PMC id only from the lead's own hits or from hits that carry no DOI at all.
+    rec["pmcid"] = lead.get("pmcid") or next((m["pmcid"] for m in members if m.get("pmcid") and not m.get("doi")), None)
+    rec["arxiv"] = lead.get("arxiv") or next((m["arxiv"] for m in members if m.get("arxiv")), None)
+    rec = {k: v for k, v in rec.items() if v is not None}
+    rec["work_id"] = work_id(rec)
+    aliases = {work_id({k: m[k] for k in ("doi", "arxiv", "pmcid") if m.get(k)}) for m in members}
+    aliases |= {f"pmc:{m['pmcid']}" for m in members if m.get("pmcid")} | {f"arxiv:{m['arxiv']}" for m in members if m.get("arxiv")}
+    rec["aliases"] = sorted(a for a in aliases if a and a != rec["work_id"])
+    return rec
 
 
 TIE_SYSTEM = ("You match a requested paper title to bibliographic records. Reply with one JSON object: "
               '{"choice": <index of the matching record, or null if none is the same paper>, "why": "<short>"}. '
               "A preprint and its journal version of the same paper count as the same paper; a different paper "
-              "with a similar title does not.")
+              "with a similar title does not. When two records are the same title in the same journal, choose the "
+              "original research article, not a correction, erratum or later notice (usually the earlier one).")
 
 
 def choose(request: str, recs: list[dict], llm=None) -> tuple[dict | None, str]:
     """(record, how it was chosen). how: exact, best, model, none."""
-    scored = sorted(((title_similarity(request, r["title"]), i, r) for i, r in enumerate(recs)), key=lambda t: (-t[0], t[1]))
+    sim = lambda r: max(title_similarity(request, t) for t in r.get("titles") or [r["title"]])
+    scored = sorted(((sim(r), i, r) for i, r in enumerate(recs)), key=lambda t: (-t[0], t[1]))
     if not scored or scored[0][0] < FLOOR:
         return None, "none: no hit close to the title"
     best = scored[0]
@@ -164,7 +228,7 @@ def choose(request: str, recs: list[dict], llm=None) -> tuple[dict | None, str]:
         return best[2], f"title match {best[0]:.2f}"
     close = [s[2] for s in scored if s[0] >= FLOOR][:5]
     if llm is not None and llm.available:
-        lines = [f"[{i}] {r['title']} | {', '.join(a for a in r.get('authors') or [] if a)} | {r.get('year')} | {r.get('venue')} | {r['work_id']}"
+        lines = [f"[{i}] {r['title']} | {', '.join(a for a in r.get('authors') or [] if a)} | {r.get('year')} | {r.get('venue')} | {r.get('type')} | {r['work_id']}"
                  for i, r in enumerate(close)]
         try:
             answer = llm.ask_json(TIE_SYSTEM, f"Requested: {request}\n\nRecords:\n" + "\n".join(lines))
@@ -212,12 +276,30 @@ def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
     return rec
 
 
+IDCONV = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/?format=json&ids="
+
+
+def add_pmcid(rec: dict | None, get_json=net.get_json) -> dict | None:
+    """NCBI's id converter gives a DOI's PMC id when the searches did not (Europe PMC is often down)."""
+    if rec and rec.get("doi") and not rec.get("pmcid") and not PREPRINT_DOI.match(rec["doi"]):
+        data = get_json(IDCONV + Q(rec["doi"], safe="/")) or {}
+        for r in data.get("records") or []:
+            if pmc_id(r.get("pmcid")) and (r.get("doi") or "").lower() == rec["doi"]:
+                rec["pmcid"] = pmc_id(r["pmcid"])
+                rec.setdefault("aliases", [])
+                if f"pmc:{rec['pmcid']}" not in rec["aliases"]:
+                    rec["aliases"].append(f"pmc:{rec['pmcid']}")
+                break
+    return rec
+
+
 def resolve(line: str, llm=None, get_json=net.get_json, get=net.get) -> tuple[dict | None, str]:
     req = parse_request(line)
     if req["kind"] != "title":
-        return lookup_ids(req, get_json, get), f"id given ({req['kind']})"
+        return add_pmcid(lookup_ids(req, get_json, get), get_json), f"id given ({req['kind']})"
     title = req["value"]
     hits = crossref_search(title, get_json) + openalex_search(title, get_json)
     hits += europepmc_search(f'TITLE:"{title}"', get_json)
     hits += arxiv_search(f'ti:"{title}"', get)
-    return choose(title, merge(hits), llm)
+    rec, how = choose(title, merge(hits), llm)
+    return add_pmcid(rec, get_json), how

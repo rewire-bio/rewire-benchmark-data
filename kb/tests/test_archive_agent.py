@@ -79,6 +79,53 @@ class TestResolve(unittest.TestCase):
             {"title": "Screening benchmarks", "doi": "10.1021/acs.jcim.2c01569.s001", "pmcid": "PMC1", "via": "openalex"}])
         self.assertEqual([r["work_id"] for r in recs], ["doi:10.1038/s41586-025-09721-5", "pmc:PMC1"])
 
+    def test_merge_keeps_each_hits_ids_together(self):
+        t = "Evaluation of gene prioritization methods"
+        recs = resolve.merge([
+            {"title": t, "doi": "10.1093/bib/bbac188", "type": "journal-article", "year": 2022, "via": "crossref"},
+            {"title": t, "doi": "10.1093/bib/bbac019", "type": "journal-article", "year": 2022, "via": "crossref"},
+            {"title": t, "doi": "10.1093/bib/bbac019", "pmcid": "PMC8921623", "via": "openalex"},
+            {"title": t, "doi": "10.1093/bib/bbac188", "pmcid": "PMC9487604", "via": "openalex"}])
+        self.assertEqual(sorted((r["doi"], r["pmcid"]) for r in recs),
+                         [("10.1093/bib/bbac019", "PMC8921623"), ("10.1093/bib/bbac188", "PMC9487604")])
+
+    def test_merge_prefers_the_article_over_a_talk_and_keeps_aliases(self):
+        t = "Critical Assessment of Metagenome Interpretation: the second round of challenges"
+        recs = resolve.merge([
+            {"title": t, "doi": "10.52843/cassyni.c3q222", "type": "other", "via": "crossref"},
+            {"title": t, "doi": "10.1038/s41592-022-01431-4", "pmcid": "PMC9007738", "type": "article", "via": "openalex"},
+            {"title": t, "doi": "10.1101/2021.07.12.451567", "via": "europepmc"}])
+        self.assertEqual(len(recs), 1)
+        r = recs[0]
+        self.assertEqual((r["work_id"], r["pmcid"]), ("doi:10.1038/s41592-022-01431-4", "PMC9007738"))
+        self.assertEqual(r["aliases"], ["doi:10.1101/2021.07.12.451567", "doi:10.52843/cassyni.c3q222", "pmc:PMC9007738"])
+
+    def test_merge_joins_hits_with_one_doi_and_different_titles(self):
+        recs = resolve.merge([
+            {"title": "Understanding DNA with byte-level models", "doi": "10.1093/bioadv/vbae117", "via": "crossref"},
+            {"title": "Understanding the natural language of DNA with byte-level models", "doi": "10.1093/bioadv/vbae117",
+             "pmcid": "PMC11341122", "via": "openalex"}])
+        self.assertEqual(len(recs), 1)
+        rec, how = resolve.choose("Understanding the natural language of DNA with byte-level models", recs)
+        self.assertEqual(rec["pmcid"], "PMC11341122")
+        self.assertIn("1.00", how)
+
+    def test_dashes_do_not_join_words(self):
+        self.assertEqual(ids.norm_title("Robust deep learning\u2013based design"), "robust deep learning based design")
+
+    def test_elife_versions_are_one_work(self):
+        self.assertEqual(ids.work_id_for_doi("10.7554/eLife.107454.3"), "doi:10.7554/elife.107454")
+        self.assertEqual(ids.work_id_for_doi("10.21203/rs.3.rs-8622051/v1"), "doi:10.21203/rs.3.rs-8622051")
+
+    def test_pmcid_from_ncbi_id_converter(self):
+        def gj(url):
+            self.assertTrue(url.startswith(resolve.IDCONV))
+            return {"records": [{"doi": "10.1093/bioadv/vbae117", "pmcid": "PMC11341122"}]}
+        rec = resolve.add_pmcid({"doi": "10.1093/bioadv/vbae117", "work_id": "doi:10.1093/bioadv/vbae117"}, gj)
+        self.assertEqual((rec["pmcid"], rec["aliases"]), ("PMC11341122", ["pmc:PMC11341122"]))
+        self.assertNotIn("pmcid", resolve.add_pmcid({"doi": "10.1101/2024.01.01.1", "work_id": "x"},
+                                                    lambda u: self.fail("no lookup for a preprint")))
+
     def test_pmc_id(self):
         self.assertEqual(resolve.pmc_id("13128491"), "PMC13128491")
         self.assertEqual(resolve.pmc_id("https://www.ncbi.nlm.nih.gov/pmc/articles/123456"), "PMC123456")
@@ -326,7 +373,34 @@ class TestNet(unittest.TestCase):
         self.assertEqual(len(calls), net.DEAD_AFTER)
 
 
+class TestCache(unittest.TestCase):
+    def test_only_lasting_answers_are_cached(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            os.environ["ARCHIVE_AGENT_HTTP_CACHE"] = d
+            answers = iter([(503, None, b"", "u"), (200, "text/plain", b"ok", "u"), (500, None, b"", "u")])
+            real, net._get = net._get, lambda url, **k: next(answers)
+            try:
+                self.assertEqual(net.get("https://x.org/a")[0], 503)
+                self.assertEqual(net.get("https://x.org/a")[2], b"ok")
+                self.assertEqual(net.get("https://x.org/a")[2], b"ok")  # from the cache, not the 500
+            finally:
+                net._get = real
+                del os.environ["ARCHIVE_AGENT_HTTP_CACHE"]
+
+    def test_figure_images_are_not_supplements(self):
+        self.assertTrue(sources.FIGURE.search("41586_2026_11005_Fig10_ESM.webp"))
+        self.assertFalse(sources.FIGURE.search("41586_2026_11005_MOESM1_ESM.pdf"))
+
+
 class TestBench(unittest.TestCase):
+    def test_score_counts_an_alias_as_the_same_work(self):
+        work = {"work_id": "doi:10.1101/2025.04.15.649055", "files": [{"role": "article-pdf", "sha256": "a"}]}
+        res = {"status": "archived", "files": [], "rec": {"work_id": "doi:10.52202/085713-1536",
+                                                          "aliases": ["doi:10.1101/2025.04.15.649055"]}}
+        row = bench.score(work, res)
+        self.assertEqual((row["same_work"], row["same_id"]), (True, False))
+
     def test_sample_and_score(self):
         works = [{"work_id": f"doi:10.1234/{i}", "kind": "paper", "files": [{"role": "article-xml", "sha256": check.sha256(XML_ARTICLE)}]}
                  for i in range(5)] + [{"work_id": "doi:10.1234/none", "kind": "paper", "files": [{"role": "landing-page", "sha256": "x"}]}]
