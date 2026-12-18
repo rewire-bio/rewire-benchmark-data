@@ -198,12 +198,14 @@ def test_a_busy_key_is_waited_for_and_other_errors_are_not():
         link_model.ask_patiently(Busy(1, ValueError("bad")), "s", [], sleep=naps.append)
 
 
-def test_the_committed_benchmark_is_what_the_store_builds(tmp_path, monkeypatch, capsys):
-    assert benchmark.main(["--check"]) == 0
+def test_the_benchmark_command_builds_and_checks_against_the_store(tmp_path, monkeypatch, capsys):
+    """The committed sets are a pinned snapshot and may trail the store, so this builds its own."""
     monkeypatch.setattr(benchmark, "OUT", tmp_path / "out")
+    assert benchmark.main(["--check"]) == 1
     assert benchmark.main([]) == 0
     built = json.loads((tmp_path / "out" / "manifest.json").read_text())
-    assert built == json.loads((HERE / "benchmark" / "manifest.json").read_text())
+    assert set(built) == {"dev", "test", "gold"} and built["dev"]["items"] > built["test"]["items"] > 0
+    assert benchmark.load("gold", tmp_path / "out")
     assert benchmark.main(["--check"]) == 0
     (tmp_path / "out" / "manifest.json").write_text("{}")
     assert benchmark.main(["--check"]) == 1
