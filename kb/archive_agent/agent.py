@@ -27,7 +27,7 @@ if __package__ in (None, ""):
     __package__ = "kb.archive_agent"
 
 from . import browser as browser_tier  # noqa: E402
-from . import net, resolve, sources  # noqa: E402
+from . import deepdyve, net, resolve, sources  # noqa: E402
 from .check import file_name, sha256, verdict  # noqa: E402
 from .llm import LLM  # noqa: E402
 
@@ -130,7 +130,7 @@ def write_upload(out: Path, day: str, upload_id: str, rec: dict, request: str, f
 
 
 def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool, paper_cap: float,
-                browser_factory=None, get=net.get, get_json=net.get_json) -> dict:
+                browser_factory=None, get=net.get, get_json=net.get_json, lookup_closed: bool = False) -> dict:
     """Everything for one request except writing: {status, rec, files, log, resolved_by, reason}."""
     try:
         rec, how = resolve.resolve(request, llm=llm, get_json=get_json, get=get)
@@ -163,8 +163,10 @@ def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool
             log.append({"tier": 3, "error": f"{type(exc).__name__}: {exc}"[:300]})
     roles = {f["role"] for f in files}
     if not roles & (FULL_TEXT | {"preprint"}):
-        return {"status": "not_found", "rec": rec, "log": log, "resolved_by": how,
-                "reason": "no full text passed the byte check"}
+        # No open copy: where a subscriber can read it, for a person to open in their own browser.
+        closed = deepdyve.lookup(rec.get("doi")) if lookup_closed else None
+        return {"status": "not_found", "rec": rec, "log": log, "resolved_by": how, "deepdyve": closed,
+                "reason": "no full text passed the byte check" + ("; on DeepDyve" if closed else "")}
     return {"status": "archived", "rec": rec, "files": files, "log": log, "resolved_by": how}
 
 
@@ -181,10 +183,12 @@ def cmd_fetch(a) -> int:
     results, n = [], 0
     with open(out / "results.jsonl", "w") as res:
         for request in lines[: a.limit or None]:
-            r = archive_one(request, llm=llm, archived=archived, use_browser=not a.no_browser,
+            r = archive_one(request, llm=llm, archived=archived, use_browser=not a.no_browser, lookup_closed=True,
                             paper_cap=a.paper_cap_usd, browser_factory=factory)
             row = {"request": request, "status": r["status"], "work_id": (r.get("rec") or {}).get("work_id"),
                    "reason": r.get("reason"), "resolved_by": r.get("resolved_by")}
+            if r.get("deepdyve"):
+                row["deepdyve"] = r["deepdyve"]
             if r["status"] == "archived":
                 n += 1
                 uid = f"{a.upload_prefix}-{n}"
@@ -207,6 +211,11 @@ def cmd_fetch(a) -> int:
         print(f"::warning::{llm.disabled_reason}; titles were matched without the model and the browser tier did not run")
     summary = summarise(results, llm)
     (out / "summary.md").write_text(summary)
+    closed = [r for r in results if r.get("deepdyve")]
+    if closed:
+        (out / "closed-on-deepdyve.md").write_text(
+            "# Papers with no open copy that DeepDyve has\n\nOpen each in your own browser while signed in.\n\n"
+            + "".join(f"- [{r['deepdyve'].get('title') or r['work_id']}]({r['deepdyve']['url']}) ({r['work_id']})\n" for r in closed))
     print(summary)
     return 0
 

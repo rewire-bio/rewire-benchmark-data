@@ -127,6 +127,7 @@ jobs:
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
+          DEEPDYVE_API_KEY: ${{ secrets.DEEPDYVE_API_KEY }}
           ARCHIVE_AGENT_MODEL: ${{ vars.ARCHIVE_AGENT_MODEL }}
           SAMPLE: ${{ inputs.benchmark }}
           NO_BROWSER: ${{ inputs.no_browser }}
@@ -143,6 +144,7 @@ jobs:
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
+          DEEPDYVE_API_KEY: ${{ secrets.DEEPDYVE_API_KEY }}
           ARCHIVE_AGENT_MODEL: ${{ vars.ARCHIVE_AGENT_MODEL }}
           NO_BROWSER: ${{ inputs.no_browser }}
         run: |

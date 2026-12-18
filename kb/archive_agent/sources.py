@@ -136,6 +136,10 @@ def openalex(rec: dict, get_json=net.get_json) -> list[dict]:
     return out
 
 
+# Data deposits run to tens of GB; only a PDF of paper size is worth fetching.
+ZENODO_MAX_BYTES = 100_000_000
+
+
 def zenodo(rec: dict, get_json=net.get_json) -> list[dict]:
     m = re.match(r"10\.5281/zenodo\.(\d+)$", rec.get("doi") or "")
     if not m:
@@ -145,9 +149,9 @@ def zenodo(rec: dict, get_json=net.get_json) -> list[dict]:
     out = []
     for f in data.get("files") or []:
         url = (f.get("links") or {}).get("self")
-        if url:
-            role = "article-pdf" if f.get("key", "").lower().endswith(".pdf") else "other"
-            out.append(cand(url, role, "zenodo", lic, f"Zenodo record {m.group(1)}"))
+        if (url and f.get("key", "").lower().endswith(".pdf")
+                and (f.get("size") or 0) <= ZENODO_MAX_BYTES):
+            out.append(cand(url, "article-pdf", "zenodo", lic, f"Zenodo record {m.group(1)}"))
     return out
 
 
