@@ -79,6 +79,26 @@ class TestRepos(unittest.TestCase):
         self.assertTrue(out["https://github.com/a/b"]["rule_own"])
 
 
+class TestVote(unittest.TestCase):
+    def test_majority_of_three_billed_to_the_agent(self):
+        from kb.archive_agent.llm import LLM
+        answers = {"a": '{"own": [1, 2]}', "b": '{"own": [1]}'}
+
+        def post(payload):
+            if payload["model"] not in answers:
+                return {"error": "down"}
+            return {"choices": [{"message": {"content": answers[payload["model"]]}}], "usage": {"cost": 0.001}}
+
+        llm = LLM(cap_usd=1, model="main", api_key="k", post=post)
+        cands = {"https://github.com/x/one": {"rule_own": False, "context": "uses one"},
+                 "https://github.com/x/two": {"rule_own": True, "context": "our code: two"}}
+        own, how = repos.vote("T", cands, llm, voters=["a", "b", "c"])
+        self.assertEqual(own, {"https://github.com/x/one", "https://github.com/x/two"})
+        self.assertEqual(how, "vote+rule")
+        self.assertAlmostEqual(llm.spent_usd, 0.002)
+        self.assertEqual(repos.vote("T", cands, None), ({"https://github.com/x/two"}, "rule"))
+
+
 class TestAgentRepos(unittest.TestCase):
     def test_code_repositories_logs_and_survives(self):
         log = []

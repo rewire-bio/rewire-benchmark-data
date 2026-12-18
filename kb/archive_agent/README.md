@@ -127,6 +127,23 @@ so a run only fetches papers not yet scored at that version.
 
     python kb/archive_agent/eval.py run --split dev --limit 40 --results r.jsonl --out /tmp/eval
 
+## Code repository reference
+
+`eval-set/repos.jsonl` lists, for each eval paper, the repositories its full text names that resolve,
+split into `own` and `mentioned` by a vote of three strong models from different families (Claude
+Sonnet 5.5, GPT-5.6 Terra Pro, Gemini 3.8 Flash), with each model's votes. They agreed on 113 of the
+117 repositories any of them called own; a hand check of 20 dev papers agreed with every label. The
+eval scores the agent's own repositories against it: `repo_own_recall`, `repo_own_precision` and
+`repo_papers_exact`. 18 Dec 2026, three cheap models voting:
+
+| Split | Own repos | Recall | Precision |
+|---|---:|---:|---:|
+| dev (79 papers) | 78 | 0.987 | 1.000 |
+| test (39 papers) | 36 | 0.944 | 0.971 |
+
+One test paper accounts for the recall gap: it builds on its authors' earlier code, which the
+reference calls own and the cheap vote called mentioned.
+
 ## Verified supplements
 
 The archive holds supplements for only some papers that have them, so scoring the agent against it

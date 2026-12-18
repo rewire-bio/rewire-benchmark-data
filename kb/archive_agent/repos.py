@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 
 from . import net
@@ -141,23 +142,47 @@ def prompt(title: str, cands: dict[str, dict]) -> str:
     return "\n".join(lines)
 
 
-def classify(title: str, cands: dict[str, dict], llm) -> tuple[set[str], str]:
+def classify(title: str, cands: dict[str, dict], llm, max_tokens: int = 800, strict: bool = False) -> tuple[set[str], str]:
     """(own urls, how). The model decides; the rule stands in when there is no model."""
     urls = list(cands)
     if llm is not None and getattr(llm, "available", False) and urls:
         try:
-            reply = llm.ask_json(SYSTEM, prompt(title, cands), max_tokens=200)
+            reply = llm.ask_json(SYSTEM, prompt(title, cands), max_tokens=max_tokens)
             nums = {int(n) for n in reply.get("own") or [] if str(n).isdigit()}
             return {urls[n - 1] for n in nums if 0 < n <= len(urls)}, "model"
         except Exception:
-            pass
+            if strict:
+                raise
     return {u for u, c in cands.items() if c["rule_own"]}, "rule"
+
+
+# Three cheap models from different families vote; on the dev papers the vote beat each one alone and
+# varied less between runs. ARCHIVE_AGENT_REPO_MODELS overrides, comma separated.
+VOTERS = ("deepseek/deepseek-chat", "openai/gpt-5.6-luna", "google/gemini-3.5-flash-lite")
+
+
+def vote(title: str, cands: dict[str, dict], llm, voters=None) -> tuple[set[str], str]:
+    """Own urls by majority of the voter models, each billed to llm's spend and cap. A voter that fails
+    gives the rule's answer, so the vote still has three ballots."""
+    if llm is None or not getattr(llm, "available", False) or not cands or not hasattr(llm, "api_key"):
+        return classify(title, cands, llm)
+    names = voters or [m for m in os.environ.get("ARCHIVE_AGENT_REPO_MODELS", "").split(",") if m] or VOTERS
+    ballots, hows = [], set()
+    for name in names:
+        sub = type(llm)(cap_usd=max(0.0, llm.cap_usd - llm.spent_usd), model=name, api_key=llm.api_key,
+                        post=llm._post)
+        own, how = classify(title, cands, sub)
+        llm.spent_usd += sub.spent_usd
+        llm.calls += sub.calls
+        ballots.append(own)
+        hows.add(how)
+    return {u for u in cands if sum(u in b for b in ballots) * 2 > len(ballots)}, "vote" if hows == {"model"} else "vote+rule"
 
 
 def find(files: list[dict], title: str, llm=None, get=net.get) -> list[dict]:
     """[{url, relation}] for the repositories the paper's full-text files name, own first."""
     cands = checked(gather(files), get)
-    own, how = classify(title, cands, llm)
+    own, how = vote(title, cands, llm)
     return sorted(({"url": u, "relation": "own" if u in own else "mentioned", "by": how} for u in cands),
                   key=lambda r: (r["relation"] != "own", r["url"]))
 
