@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from catalogue import SLOT_KINDS, Catalogue, norm, tokens  # noqa: E402
+from link_catalogue import SLOT_KINDS, Catalogue, norm, tokens  # noqa: E402
 
 STOP = {"model", "method", "baseline", "random", "base", "large", "small", "ours", "average", "mean", "all",
         "test", "train", "validation", "human", "mouse", "table", "figure", "data", "dataset", "benchmark"}

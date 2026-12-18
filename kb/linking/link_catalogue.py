@@ -12,7 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from store import SLOT_OF_KIND, SYSTEM_KINDS, Store, norm, tokens  # noqa: E402,F401
+from link_store import SLOT_OF_KIND, SYSTEM_KINDS, Store, norm, tokens  # noqa: E402,F401
 
 SLOT_KINDS = {"system": SYSTEM_KINDS, "benchmark": {"benchmark"}, "dataset": {"dataset"}}
 

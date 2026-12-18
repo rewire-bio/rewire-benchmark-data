@@ -7,7 +7,7 @@ the three, or say there is none.
 
 ## What the benchmark is
 
-`benchmark.py` builds it from the record store. No model is used.
+`link_benchmark.py` builds it from the record store. No model is used.
 
 - One item is one distinct mention in one paper: a result's source locator, the quoted row and
   column labels in it, and the paper's title.
@@ -16,7 +16,7 @@ the three, or say there is none.
   benchmark, a subset to its dataset. Records of one kind with the same name count as one entity.
 - Each slot is `existing` (another paper's results belong to the entity, or it has a source outside
   this paper), `new` (known only through this paper) or `unknown` (the store names none).
-- A matcher is always asked with the paper's own records hidden (`catalogue.py`), so `existing`
+- A matcher is always asked with the paper's own records hidden (`link_catalogue.py`), so `existing`
   means "find it" and `new` means "say there is none".
 
 | Set | Papers | Mentions | Input |
@@ -26,12 +26,12 @@ the three, or say there is none.
 | `gold` | 12 | 979 | the row labels, column headers and caption of dev gold cells, which is what the extractor sees |
 
 The files in `benchmark/` are a snapshot of the store on 18 December 2026; `manifest.json` holds
-their hashes and counts. `python3 kb/linking/benchmark.py` rebuilds them, which changes the
+their hashes and counts. `python3 kb/linking/link_benchmark.py` rebuilds them, which changes the
 snapshot and so starts a new series in the ledger.
 
 ## Scores
 
-`python3 kb/linking/score.py --matcher <name> --set dev|test|gold [--record "note"]`
+`python3 kb/linking/link_score.py --matcher <name> --set dev|test|gold [--record "note"]`
 
 Per slot, the mean over papers with a 95% interval from resampling papers:
 
@@ -75,5 +75,5 @@ separate records. The rest are real matcher errors.
 
 ## Files
 
-`store.py` reads the store and follows links. `catalogue.py` is the name index with one paper
-hidden. `match.py` holds the matchers. `score.py` scores and records. `tests/` covers each.
+`link_store.py` reads the store and follows links. `link_catalogue.py` is the name index with one paper
+hidden. `link_match.py` holds the matchers. `link_score.py` scores and records. `tests/` covers each.

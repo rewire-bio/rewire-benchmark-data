@@ -12,8 +12,8 @@ The figure reported is the mean over papers, with a 95% interval from resampling
 "merged" is trusted for systems only: the store seldom links one benchmark or dataset across
 papers, so a link the store lacks may be right.
 
-    python3 kb/linking/score.py --matcher phrase --set dev
-    python3 kb/linking/score.py --matcher phrase --set test --record "note"   # appends to ledger.jsonl
+    python3 kb/linking/link_score.py --matcher phrase --set dev
+    python3 kb/linking/link_score.py --matcher phrase --set test --record "note"   # appends to ledger.jsonl
 """
 from __future__ import annotations
 
@@ -26,10 +26,10 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import benchmark  # noqa: E402
-from catalogue import Catalogue  # noqa: E402
-from match import MATCHERS  # noqa: E402
-from store import SLOTS, Store  # noqa: E402
+import link_benchmark as benchmark  # noqa: E402
+from link_catalogue import Catalogue  # noqa: E402
+from link_match import MATCHERS  # noqa: E402
+from link_store import SLOTS, Store  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 LEDGER = HERE / "ledger.jsonl"
@@ -92,7 +92,7 @@ def run(matcher: str, items: list[dict], catalogue: Catalogue, related=None) -> 
 
 def code_version() -> str:
     h = hashlib.sha256()
-    for name in ("match.py", "catalogue.py", "store.py"):
+    for name in ("link_match.py", "link_catalogue.py", "link_store.py"):
         h.update((HERE / name).read_bytes())
     return h.hexdigest()[:12]
 

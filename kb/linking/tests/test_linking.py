@@ -5,11 +5,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
-import benchmark  # noqa: E402
-import match  # noqa: E402
-import score  # noqa: E402
-from catalogue import Catalogue  # noqa: E402
-from store import Store, norm  # noqa: E402
+import link_benchmark as benchmark  # noqa: E402
+import link_match as match  # noqa: E402
+import link_score as score  # noqa: E402
+from link_catalogue import Catalogue  # noqa: E402
+from link_store import Store, norm  # noqa: E402
 
 
 def rec(id, kind, name, sources=(), links=(), **attributes):

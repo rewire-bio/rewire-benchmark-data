@@ -10,8 +10,8 @@ only through it ("new"). A matcher is always asked with this paper's own records
 A second set, the gold set, takes the same truth for the dev gold papers but uses as input what
 the extractor sees: the row labels, column headers and caption of the gold cell.
 
-    python3 kb/linking/benchmark.py            # rewrite kb/linking/benchmark/*.jsonl.gz and manifest.json
-    python3 kb/linking/benchmark.py --check    # fail if the committed files differ from a rebuild
+    python3 kb/linking/link_benchmark.py            # rewrite kb/linking/benchmark/*.jsonl.gz and manifest.json
+    python3 kb/linking/link_benchmark.py --check    # fail if the committed files differ from a rebuild
 """
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import store as store_mod  # noqa: E402
-from store import SLOTS, Store  # noqa: E402
+
+from link_store import SLOTS, Store  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "benchmark"
