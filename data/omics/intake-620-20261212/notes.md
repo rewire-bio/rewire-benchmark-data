@@ -48,3 +48,9 @@ Each proposed field and whether the verification pass confirmed it. An empty kep
 | claude-haiku-5-5 | 8942 | 0 | 0 | 5186 | 0 | 0 | $0.0035 |
 | claude-sonnet-5-5 | 16 | 24833 | 107505 | 4261 | 0 | 1 | $0.1155 |
 | Total | | | | | | | $0.2722 |
+
+## Revision after review
+
+The reviewer agent requested changes (https://github.com/rewire-bio/rewire-benchmark-data/pull/624#pullrequestreview-6412650106). The intake agent revised the batch once; it changes only the fields the review did not pass, and it does not revise again.
+
+- `intake-620-20261212-benchmark-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda` duplicates: ruled distinct from `lit-rna-20261011-rna3d-benchmark-ludaic2026` ("Ludaic and Elofsson 2026 RNA structure benchmark"). Ruled in the revision after review: a different resource. New record: "length-generalization and pseudoknot scenarios". Store record lit-rna-20261011-rna3d-benchmark-ludaic2026 (benchmark): "non-redundant monomeric RNAs". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. The new record benchmarks RNA secondary structure prediction, while the store record benchmarks RNA 3D structure. The two share no address: the new record's only address is the Research Square preprint, 
