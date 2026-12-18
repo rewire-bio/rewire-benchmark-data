@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-11T01:27:15Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #617: intake-617-20261211-benchmark-pretzel. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "bcba928bf572f9ceb6b2837ad622e254e61ec1099cf478ea91e7aa957354928f",
+    "kg.json": "eb8a8c9e1a805ddcc86433969835ac3d449a8455e37e2681dedc236405b56dd5"
+  },
+  "source_artifacts": {
+    "intake-617-20261211-source-2611-31708v1-pretzel-a-benchmark-for-cyclic-peptide-structur": "ec39bb7ef2beadb25b5011d28fd58c99a8034f4f0146920728365aa08f11a216",
+    "intake-617-20261211-source-github-yongchand-pretzel-github": "a0904bfbac6d3addffc4ed83e79fb90b5e2eb6705ec92a792137279544678e70",
+    "intake-617-20261211-source-yongchand-pretzel-datasets-at-hugging-face": "e4d4a7d26152f7ca92f123a8b40c8d218ea0bdbcd20e4e7241f5a17db93da8aa",
+    "intake-617-20261211-source-pretzel-a-benchmark-for-cyclic-peptide-structure-prediction": "e53dd2b6fa86e093223860ba6dd0c94678e77c121540ca4e41d1241e0e21581a"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48688996456"
+}
