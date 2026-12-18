@@ -259,6 +259,7 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
     assert perfect["refused"]["mean"] == 0.0
     empty = usecase.summarise(usecase.per_paper(items, usecase.nothing(items, items)))
     assert empty["recall"]["mean"] == 0.0 and empty["precision"]["papers"] == 0
+    assert perfect["precision_judged"]["mean"] == 1.0
     baseline = usecase.summarise(usecase.per_paper(items, usecase.siblings([usecase.blind(i) for i in items], items)))
     assert 0.2 < baseline["recall"]["mean"] < 0.9
 
@@ -289,6 +290,11 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
     monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap: session)
     assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1"]) == 0
     assert "spend:" in capsys.readouterr().out
+    voted = next(i for i in items if usecase.votes([i], items)[i["id"]])
+    numbers = {u["id"]: f"u{n}" for n, u in enumerate(catalogue, 1)}
+    text = usecase.render_protocols("A paper", [(1, voted), (2, {**voted, "id": "no-such", "groups": []})], usecase.votes([voted], items), numbers)
+    assert "task: u" in text and text.rstrip().endswith("task: none")
+    assert usecase.main(["--matcher", "model-hints", "--set", "test", "--papers", "1"]) == 0
 
 
 def test_extractor_records_are_joined_to_stored_results_by_value(tmp_path, monkeypatch, capsys):

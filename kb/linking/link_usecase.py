@@ -10,7 +10,8 @@ has to draft those judgements. This measures how well a method drafts them.
     truth       the use cases a reviewed judgement ties it to, each `direct` or `proxy`; a judgement
                 reviewed as `outside_scope` or later excluded is a recorded "no"
     measures    per paper, then the mean over papers with a 95% bootstrap interval:
-                recall (true ties proposed), precision (proposed ties that are true), grade
+                recall (true ties proposed), precision (proposed ties that are true), precision_judged (the same,
+                counting only protocols a reviewer judged, since the rest have no answer), grade
                 (right ties given the right grade), refused (recorded "no"s that were proposed)
 
 Every protocol without a judgement counts as tied to nothing, which is not always true: nobody
@@ -37,6 +38,7 @@ from link_store import ROOT, Store, read_jsonl  # noqa: E402
 
 LEDGER = HERE / "ledger-usecase.jsonl"
 PROMPT = HERE / "prompts/tie_use_cases.md"
+HINTS = HERE / "prompts/tie_use_cases_hints.md"
 REVIEWED = {"source_checked", "reproduced"}
 GRADES = ("direct", "proxy")
 GROUPING = ("part_of", "evaluates_task")
@@ -106,23 +108,29 @@ def nothing(items: list[dict], known: list[dict]) -> dict[str, dict[str, str]]:
     return {i["id"]: {} for i in items}
 
 
-def siblings(items: list[dict], known: list[dict]) -> dict[str, dict[str, str]]:
-    """The use cases of protocols from other papers under the same benchmark or task, with the
-    grade most of them carry."""
+def votes(items: list[dict], known: list[dict]) -> dict[str, dict[str, Counter]]:
+    """For each item, the reviewed ties of protocols from other papers under the same benchmark or
+    task: {use case: how many carry each grade}."""
     by_group: dict[str, list[dict]] = defaultdict(list)
     for k in known:
         for g in k["groups"]:
             by_group[g].append(k)
     out = {}
     for item in items:
-        votes: dict[str, Counter] = defaultdict(Counter)
+        tally: dict[str, Counter] = defaultdict(Counter)
         for g in item["groups"]:
             for other in by_group[g]:
                 if other["paper"] != item["paper"]:
                     for use_case, grade in other["truth"].items():
-                        votes[use_case][grade] += 1
-        out[item["id"]] = {u: c.most_common(1)[0][0] for u, c in votes.items()}
+                        tally[use_case][grade] += 1
+        out[item["id"]] = dict(tally)
     return out
+
+
+def siblings(items: list[dict], known: list[dict]) -> dict[str, dict[str, str]]:
+    """The use cases of protocols from other papers under the same benchmark or task, with the
+    grade most of them carry."""
+    return {key: {u: c.most_common(1)[0][0] for u, c in tally.items()} for key, tally in votes(items, known).items()}
 
 
 def use_case_catalogue(store: Store) -> list[dict]:
@@ -144,7 +152,8 @@ def render_catalogue(catalogue: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def render_protocols(title: str, batch: list[tuple[int, dict]]) -> str:
+def render_protocols(title: str, batch: list[tuple[int, dict]], hints: dict | None = None, numbers: dict | None = None) -> str:
+    """`hints` adds to each protocol what reviewers decided for its neighbours (see `votes`)."""
     lines = [f"Paper: {title}", ""]
     for number, item in batch:
         lines.append(f"Protocol {number}: {item['name']}")
@@ -153,14 +162,21 @@ def render_protocols(title: str, batch: list[tuple[int, dict]]) -> str:
         for key in ("benchmarks", "tasks", "datasets", "metrics"):
             if item[key]:
                 lines.append(f"  {key}: {'; '.join(item[key][:6])}")
+        if hints is not None:
+            seen = [f"{numbers[u]} {grade} ({n})" for u, c in sorted(hints.get(item["id"], {}).items()) if u in numbers
+                    for grade, n in c.most_common()]
+            lines.append("  reviewed ties of other papers' protocols under the same benchmark or task: " + ("; ".join(seen) or "none"))
     return "\n".join(lines)
 
 
-def model(items: list[dict], known: list[dict], store: Store, session) -> dict[str, dict[str, str]]:
+def model(items: list[dict], known: list[dict], store: Store, session, hinted: bool = False) -> dict[str, dict[str, str]]:
     """A pinned model reads each protocol against every use case. One call holds the protocols of
-    one paper, at most PROTOCOLS_PER_CALL; the use-case list is the same text in every call."""
+    one paper, at most PROTOCOLS_PER_CALL; the use-case list is the same text in every call.
+    `hinted` also shows it the reviewed ties of neighbouring protocols from other papers."""
     catalogue = use_case_catalogue(store)
-    system = PROMPT.read_text() + "\n\n" + render_catalogue(catalogue)
+    system = PROMPT.read_text() + ("\n\n" + HINTS.read_text() if hinted else "") + "\n\n" + render_catalogue(catalogue)
+    hints = votes(items, known) if hinted else None
+    numbers = {u["id"]: f"u{n}" for n, u in enumerate(catalogue, 1)}
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for item in items:
         by_paper[item["paper"]].append(item)
@@ -170,7 +186,7 @@ def model(items: list[dict], known: list[dict], store: Store, session) -> dict[s
         title = (store.records.get(paper) or {}).get("name") or ""
         for start in range(0, len(rows), PROTOCOLS_PER_CALL):
             batch = list(enumerate(rows[start:start + PROTOCOLS_PER_CALL], 1))
-            content = [{"type": "text", "text": render_protocols(title, batch)}]
+            content = [{"type": "text", "text": render_protocols(title, batch, hints, numbers)}]
             answer = link_model.ask_patiently(session, system, content, schema=SCHEMA, max_tokens=MAX_TOKENS)
             numbered = dict(batch)
             for a in (answer["data"] or {}).get("answers", []):
@@ -193,6 +209,9 @@ def per_paper(items: list[dict], predictions: dict[str, dict[str, str]]) -> dict
         c["said"] += len(said)
         c["hit"] += len(set(truth) & set(said))
         c["graded"] += sum(1 for u in truth if said.get(u) == truth[u])
+        if truth or item["refused"]:  # a reviewer looked at this protocol, so a tie they did not record is a real miss
+            c["said_judged"] += len(said)
+            c["hit_judged"] += len(set(truth) & set(said))
         c["no"] += len(item["refused"])
         c["no_said"] += len(set(item["refused"]) & set(said))
     rows = {}
@@ -202,6 +221,8 @@ def per_paper(items: list[dict], predictions: dict[str, dict[str, str]]) -> dict
             row["recall"] = c["hit"] / c["true"]
         if c["said"]:
             row["precision"] = c["hit"] / c["said"]
+        if c["said_judged"]:
+            row["precision_judged"] = c["hit_judged"] / c["said_judged"]
         if c["hit"]:
             row["grade"] = c["graded"] / c["hit"]
         if c["no"]:
@@ -212,7 +233,7 @@ def per_paper(items: list[dict], predictions: dict[str, dict[str, str]]) -> dict
 
 def summarise(rows: dict[str, dict[str, float]], seed: int = 0) -> dict:
     out = {}
-    for measure in ("recall", "precision", "grade", "refused"):
+    for measure in ("recall", "precision", "precision_judged", "grade", "refused"):
         values = [row[measure] for _, row in sorted(rows.items()) if measure in row]
         mean, low, high = link_score.interval(values, random.Random(seed))
         out[measure] = {"mean": round(mean, 4), "low": round(low, 4), "high": round(high, 4), "papers": len(values)}
@@ -221,7 +242,7 @@ def summarise(rows: dict[str, dict[str, float]], seed: int = 0) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--matcher", choices=sorted(MATCHERS) + ["model"], required=True)
+    ap.add_argument("--matcher", choices=sorted(MATCHERS) + ["model", "model-hints"], required=True)
     ap.add_argument("--set", choices=("dev", "test"), default="dev")
     ap.add_argument("--papers", type=int, help="score only the first N papers of the set")
     ap.add_argument("--cap-usd", type=float, default=0.0)
@@ -232,10 +253,10 @@ def main(argv=None) -> int:
     everything = build(store)
     items = link_score.first_papers([i for i in everything if i["split"] == args.set], args.papers)
     session = None
-    if args.matcher == "model":
+    if args.matcher.startswith("model"):
         session = link_model.llm.Session(args.cache, args.cap_usd)
         try:
-            predictions = model([blind(i) for i in items], everything, store, session)
+            predictions = model([blind(i) for i in items], everything, store, session, hinted=args.matcher == "model-hints")
         finally:
             print(f"spend: paid ${session.spent:.2f} this run, answers worth ${session.answers_cost:.2f}, calls {session.calls}")
     else:
