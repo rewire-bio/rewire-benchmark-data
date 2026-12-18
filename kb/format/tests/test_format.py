@@ -132,6 +132,15 @@ def test_check_result_rules():
     assert rules == ["missing.both", "result.links", "result.core"]
 
 
+def test_source_defined_measure_needs_printed_name():
+    ok = result("r", metric="source-defined-measure", metric_qualifier="metric as printed: SNR gain")
+    assert check.check_record(ok, {}) == []
+    for bad in ("SNR gain", None):
+        extra = {"metric_qualifier": bad} if bad else {}
+        r = result("r", metric="source-defined-measure", **extra)
+        assert [f.rule for f in check.check_record(r, {})] == ["metric.source_defined"]
+
+
 def test_boilerplate_only_for_new_records():
     stock = next(iter(check.BOILERPLATE))
     r = result("r")
