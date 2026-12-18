@@ -196,3 +196,28 @@ def test_a_busy_key_is_waited_for_and_other_errors_are_not():
         link_model.ask_patiently(Busy(9, RateLimitError("busy")), "s", [], waits=2, sleep=naps.append)
     with pytest.raises(ValueError):
         link_model.ask_patiently(Busy(1, ValueError("bad")), "s", [], sleep=naps.append)
+
+
+def test_the_committed_benchmark_is_what_the_store_builds(tmp_path, monkeypatch, capsys):
+    assert benchmark.main(["--check"]) == 0
+    monkeypatch.setattr(benchmark, "OUT", tmp_path / "out")
+    assert benchmark.main([]) == 0
+    built = json.loads((tmp_path / "out" / "manifest.json").read_text())
+    assert built == json.loads((HERE / "benchmark" / "manifest.json").read_text())
+    assert benchmark.main(["--check"]) == 0
+    (tmp_path / "out" / "manifest.json").write_text("{}")
+    assert benchmark.main(["--check"]) == 1
+    assert "differs" in capsys.readouterr().out
+
+
+def test_the_score_command_prints_a_table_mistakes_and_a_ledger_entry(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(score, "LEDGER", tmp_path / "ledger.jsonl")
+    args = ["--matcher", "ranked", "--set", "gold", "--papers", "4", "--show-errors", "3", "--record", "a test"]
+    assert score.main(args) == 0
+    out = capsys.readouterr().out
+    entry = json.loads((tmp_path / "ledger.jsonl").read_text())
+    assert entry["matcher"] == "ranked" and entry["papers"] == 4 and entry["note"] == "a test"
+    assert "LEDGER " in out and out.startswith("system")
+    assert set(entry["summary"]) == {"system", "benchmark", "dataset"}
+    items = benchmark.load("gold")
+    assert score.first_papers(items, None) == items and len({i["paper"] for i in score.first_papers(items, 2)}) == 2

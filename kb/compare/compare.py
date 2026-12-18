@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Stage 5 eval: does a rebuilt record store still support what the current one serves?
+
+Use-case pages, boards and discrepancy rules read results through their evaluation. A reviewed
+relevance judgement pins the evaluations it rests on and their results, and a release refuses to
+drop a judgement it served (docs/use-cases.md). So before a rebuilt store replaces the current
+one, this compares the two and reports, per paper and in total:
+
+    pinned     every result on an evaluation a reviewed judgement pins: reproduced (same evaluation
+               id, metric, qualifier and printed value), changed (same evaluation and metric,
+               another value) or missing
+    ready      share of the rebuilt store's results that a comparison can use: metric, a known
+               direction, unit, a system that resolves to a model, method, pipeline or service,
+               assessment and data links, and an origin on the evaluation
+
+    python kb/compare/compare.py --new <root of rebuilt store> [--old <root>] [--json out.json]
+
+Compared with itself the current store reproduces every pinned result; `ready` is then the bar
+the rebuild has to reach. A stage function for the pipeline: compare(old_root, new_root) -> dict.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(HERE.parent / "linking"))
+from link_store import Store, read_jsonl  # noqa: E402
+
+REVIEWED = {"source_checked", "reproduced"}
+READY_FIELDS = ("metric", "direction", "unit", "system", "assessment", "data", "origin")
+
+
+def pinned_evaluations(root: Path) -> set[str]:
+    """Evaluations that a reviewed relevance judgement lists as reviewed."""
+    out: set[str] = set()
+    for rec in read_jsonl((root / "data/evidence/claims").glob("*.jsonl")):
+        attrs = rec.get("attributes") or {}
+        if (rec.get("kind") == "claim" and rec.get("status") in REVIEWED
+                and str(attrs.get("field", "")).startswith("links:assessed_by:")):
+            out.update(attrs.get("reviewed_evaluations") or [])
+    return out
+
+
+def evaluation_of(result: dict) -> str | None:
+    return next((x["target_id"] for x in result.get("links", []) if x["relation"] == "evaluation"), None)
+
+
+def key(result: dict) -> tuple:
+    a = result.get("attributes") or {}
+    return evaluation_of(result), a.get("metric"), a.get("metric_qualifier")
+
+
+def pinned(old: Store, new: Store, pins: set[str]) -> dict:
+    """Each pinned result of the old store, looked up in the new one."""
+    have: dict[tuple, set[str]] = defaultdict(set)
+    for r in new.results:
+        have[key(r)].add((r.get("attributes") or {}).get("printed_value"))
+    total: Counter = Counter()
+    papers: dict[str, Counter] = defaultdict(Counter)
+    for r in old.results:
+        if evaluation_of(r) not in pins or r.get("status") not in REVIEWED:
+            continue
+        values = have.get(key(r))
+        state = ("missing" if not values else
+                 "reproduced" if (r.get("attributes") or {}).get("printed_value") in values else "changed")
+        total[state] += 1
+        papers[old.paper(r) or "unknown"][state] += 1
+    return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in ("reproduced", "changed", "missing")},
+            "papers": {p: dict(c) for p, c in sorted(papers.items())}}
+
+
+def ready(store: Store, results: list[dict] | None = None) -> dict:
+    """Share of results a comparison can use, and what the others lack."""
+    lacks: Counter = Counter()
+    n = usable = 0
+    for r in store.results if results is None else results:
+        n += 1
+        a = r.get("attributes") or {}
+        evaluation = store.records.get(evaluation_of(r) or "")
+        system = store.system(store.link(evaluation, "system")) if evaluation else None
+        checks = {
+            "metric": bool(a.get("metric")),
+            "direction": a.get("metric_direction") in ("higher", "lower"),
+            "unit": bool(a.get("unit")),
+            "system": bool(system),
+            "assessment": bool(evaluation and store.link(evaluation, "assessment")),
+            "data": bool(evaluation and store.link(evaluation, "data")),
+            "origin": bool(evaluation and (evaluation.get("attributes") or {}).get("origin") not in (None, "unreported")),
+        }
+        missing = [f for f in READY_FIELDS if not checks[f]]
+        lacks.update(missing)
+        usable += not missing
+    return {"results": n, "ready": usable, "share": round(usable / n, 4) if n else None,
+            "lacking": {f: lacks[f] for f in READY_FIELDS}}
+
+
+def sources_of(store: Store, work_id: str) -> set[str]:
+    """Source records of one archived work: the record with that id, or with its DOI or arXiv id."""
+    wanted = work_id.split(":", 1)[-1].lower()
+    out = set()
+    for rec in store.records.values():
+        if rec.get("kind") != "source":
+            continue
+        a = rec.get("attributes") or {}
+        if rec["id"] == work_id or str(a.get("doi") or "").lower() == wanted or wanted in str(a.get("url") or "").lower():
+            out.add(rec["id"])
+    return out
+
+
+def compare_paper(work_id: str, records: list[dict], old: Store | None = None, pins: set[str] | None = None) -> dict:
+    """One paper's rebuilt records against what the current store pins for that paper.
+
+    `records` are the records written for the paper, of any kind. Links from them to records
+    that are not among them are followed into the current store.
+    """
+    old = old or Store(ROOT)
+    pins = pinned_evaluations(ROOT) if pins is None else pins
+    papers = {old.paper_of.get(s, s) for s in sources_of(old, work_id)}
+    view = copy.copy(old)
+    view.records = {**old.records, **{r["id"]: r for r in records if r.get("kind") != "result"}}
+    view.results = [r for r in records if r.get("kind") == "result"]
+    mine = copy.copy(old)
+    mine.results = [r for r in old.results if old.paper(r) in papers]
+    p = pinned(mine, view, pins)
+    r = ready(view)
+    return {"work_id": work_id, "pinned": {k: p[k] for k in ("reproduced", "changed", "missing")},
+            "comparison_ready": r["share"], "results": r["results"], "lacking": r["lacking"]}
+
+
+def compare(old_root: Path, new_root: Path) -> dict:
+    old = Store(old_root)
+    new = old if new_root.resolve() == old_root.resolve() else Store(new_root)
+    return {"pinned": pinned(old, new, pinned_evaluations(old_root)), "ready_old": ready(old), "ready_new": ready(new)}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--old", type=Path, default=ROOT)
+    ap.add_argument("--new", type=Path, default=ROOT)
+    ap.add_argument("--json", type=Path)
+    args = ap.parse_args()
+    report = compare(args.old, args.new)
+    if args.json:
+        args.json.write_text(json.dumps(report, indent=1, sort_keys=True))
+    p = report["pinned"]
+    print(f"pinned: {p['evaluations']} evaluations, {p['results']} results: "
+          f"{p['reproduced']} reproduced, {p['changed']} changed, {p['missing']} missing")
+    for name in ("ready_old", "ready_new"):
+        r = report[name]
+        print(f"{name}: {r['ready']} of {r['results']} results ({r['share']}); lacking {r['lacking']}")
+    return 0 if p["changed"] == p["missing"] == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
