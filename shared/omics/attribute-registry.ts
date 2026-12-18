@@ -563,6 +563,7 @@ export const attributeRegistry = {
     eligible_count: "integer",
     evidence_experiment_set_id: "text",
     evidence_overlap: "text",
+    extraction_id: "text",
     hardware: "text",
     hit_genes: "texts",
     integer_test_denominators: "text",
