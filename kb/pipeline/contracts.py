@@ -155,8 +155,9 @@ class Comparison(Closed):
 
     work_id: str
     pinned: dict[str, int]  # reproduced, changed, missing
-    comparison_ready: float | None = None
-    notes: list[str] = []
+    comparison_ready: float | None = None  # share of the paper's rebuilt results a comparison can use
+    results: int = 0
+    lacking: dict[str, int] = {}  # what the results that are not comparison-ready lack, by field
 
 
 # ------------------------------------------------------------------------------------------ envelope

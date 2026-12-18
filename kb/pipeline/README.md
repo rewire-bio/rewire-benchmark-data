@@ -13,7 +13,7 @@ eval that scores its output for that paper and costs nothing.
 | `compare` | `kb/compare/compare.py` | pinned results reproduced, changed, missing; comparison-ready share | the downstream requirements check | rebuild thread |
 
 A stage whose code is not merged yet runs as a stub: the run goes on, the report names it, and the
-stages after it are skipped for that paper. Today `records` and `compare` are stubs.
+stages after it are skipped for that paper. Today `records` (PR 688) and `compare` (PR 687) are stubs; each becomes real when its PR merges.
 
 ## Commands
 

@@ -299,16 +299,41 @@ def test_records_is_a_stub_until_the_writer_is_merged(monkeypatch, linked):
 # ------------------------------------------------------------------------------------------- compare
 
 
-def test_compare_is_a_stub_until_wired(monkeypatch, ctx):
-    stage = compare.CompareStage()
+def test_compare_is_a_stub_until_the_check_is_merged(monkeypatch):
     monkeypatch.setattr(legacy, "exists", lambda rel: False)
-    assert "not merged" in stage.ready() and stage.code_files() == []
+    assert "PR 687" in compare.CompareStage().ready() and compare.CompareStage().code_files() == []
+
+
+def test_compare_runs_the_check_and_fails_on_lost_pinned_results(ctx, monkeypatch):
     monkeypatch.setattr(legacy, "exists", lambda rel: True)
-    assert "not wired" in stage.ready()
-    with pytest.raises(NotImplementedError):
-        stage.run(make_work(), {}, ctx)
-    with pytest.raises(NotImplementedError):
-        stage.evaluate(make_work(), None, {}, ctx)
+    seen = {}
+
+    def compare_paper(work_id, records, old=None, pins=None):
+        seen.update(work_id=work_id, ids=[r["id"] for r in records], old=old, pins=pins)
+        return {
+            "work_id": work_id,
+            "pinned": {"reproduced": 3, "changed": 1, "missing": 0},
+            "comparison_ready": 0.5,
+            "results": 2,
+            "lacking": {"origin": 1, "unit": 0},
+        }
+
+    ctx.settings.update(
+        current=lambda: ("OLD", {"e1"}), check=lambda: types.SimpleNamespace(compare_paper=compare_paper)
+    )
+    stage = compare.CompareStage()
+    assert stage.ready() is None and len(stage.code_files()) == 2
+    batch = RecordBatch(work_id="doi:10.1/x", records=GOOD)
+    out = stage.run(make_work(), {"records": batch}, ctx)
+    assert seen == {"work_id": "doi:10.1/x", "ids": ["ev1", "r1"], "old": "OLD", "pins": {"e1"}}
+    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert (
+        ev.status == "fail" and ev.metrics["pinned_reproduced_share"] == 0.75 and ev.metrics["comparison_ready"] == 0.5
+    )
+    assert ev.notes == ["1 pinned results changed or missing", "1 results lack origin"]
+    none = out.model_copy(update={"pinned": {"reproduced": 0, "changed": 0, "missing": 0}})
+    ev = stage.evaluate(make_work(), none, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["pinned_reproduced_share"] is None
 
 
 # ---------------------------------------------------------------------------------------------- order
