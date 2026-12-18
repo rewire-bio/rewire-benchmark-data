@@ -30,6 +30,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / "linking"))
+from link_items import sources_of  # noqa: E402
 from link_store import Store, read_jsonl  # noqa: E402
 
 REVIEWED = {"source_checked", "reproduced"}
@@ -98,19 +99,6 @@ def ready(store: Store, results: list[dict] | None = None) -> dict:
         usable += not missing
     return {"results": n, "ready": usable, "share": round(usable / n, 4) if n else None,
             "lacking": {f: lacks[f] for f in READY_FIELDS}}
-
-
-def sources_of(store: Store, work_id: str) -> set[str]:
-    """Source records of one archived work: the record with that id, or with its DOI or arXiv id."""
-    wanted = work_id.split(":", 1)[-1].lower()
-    out = set()
-    for rec in store.records.values():
-        if rec.get("kind") != "source":
-            continue
-        a = rec.get("attributes") or {}
-        if rec["id"] == work_id or str(a.get("doi") or "").lower() == wanted or wanted in str(a.get("url") or "").lower():
-            out.add(rec["id"])
-    return out
 
 
 def compare_paper(work_id: str, records: list[dict], old: Store | None = None, pins: set[str] | None = None) -> dict:

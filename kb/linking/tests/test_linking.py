@@ -289,3 +289,36 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
     monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap: session)
     assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1"]) == 0
     assert "spend:" in capsys.readouterr().out
+
+
+def test_extractor_records_are_joined_to_stored_results_by_value(tmp_path, monkeypatch, capsys):
+    import link_items
+    store = Store()
+    labelled: dict[str, list[dict]] = {}
+    for r in store.results:
+        if benchmark.labels(r["attributes"].get("source_locator") or "") and r["attributes"].get("printed_value"):
+            labelled.setdefault(store.paper(r), []).append(r)
+    source = next(r for r in sorted(store.records.values(), key=lambda r: r["id"]) if r["kind"] == "source"
+                  and (r.get("attributes") or {}).get("doi") and len(labelled.get(store.paper_of.get(r["id"]), [])) >= 5)
+    paper = store.paper_of[source["id"]]
+    mine = labelled[paper][:40]
+    records = [{"value": " " + r["attributes"]["printed_value"], "kind": "table", "table_ref": "T1",
+                "labels": benchmark.labels(r["attributes"]["source_locator"])} for r in mine]
+    records += [{"value": "no such value 123456789", "row_labels": ["a row"], "column_labels": ["a column"]}]
+    doc = {"work_id": "doi:" + source["attributes"]["doi"], "extractor_version": "v-test", "records": records}
+    items, stats = link_items.build(store, [doc, {"work_id": "doi:10.0/none", "records": []}])
+    assert items and stats["results"]["joined"] >= len(items) and stats["results"]["paper not in store"] == 1
+    assert all(i["paper"] == paper and i["labels"] and set(i["truth"]) == {"system", "benchmark", "dataset"} for i in items)
+    assert link_items.labels_of(records[-1]) == ["a row", "a column"]
+
+    folder = tmp_path / "derived" / "extractions" / "v-test"
+    folder.mkdir(parents=True)
+    (folder / "paper.json").write_text(json.dumps(doc))
+    (folder / "not-an-extraction.json").write_text("[]")
+    out = tmp_path / "v2.jsonl.gz"
+    assert link_items.main(["--extractions", str(tmp_path / "derived"), "--out", str(out)]) == 0
+    assert '"extractions": 1' in capsys.readouterr().out and benchmark.load("v2", tmp_path)
+    monkeypatch.setattr(score, "LEDGER", tmp_path / "ledger.jsonl")
+    split = items[0]["split"]
+    assert score.main(["--matcher", "ranked", "--items", str(out), "--set", split, "--record", "v2 test"]) == 0
+    assert json.loads((tmp_path / "ledger.jsonl").read_text())["set"] == "v2-" + split

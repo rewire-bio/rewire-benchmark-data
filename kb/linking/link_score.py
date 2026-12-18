@@ -150,10 +150,14 @@ def main(argv=None) -> int:
     ap.add_argument("--cache", type=Path, default=HERE / ".cache")
     ap.add_argument("--show-errors", type=int, default=0, metavar="N", help="print up to N mistakes of each kind")
     ap.add_argument("--set", choices=("dev", "test", "gold"), default="dev")
+    ap.add_argument("--items", type=Path, help="score this items file (link_items.py) instead of a committed set")
     ap.add_argument("--record", metavar="NOTE", help="append the score to ledger.jsonl with this note")
     args = ap.parse_args(argv)
     store = Store()
-    items = first_papers(benchmark.load(args.set), args.papers)
+    loaded = benchmark.load(args.items.name.removesuffix(".jsonl.gz"), args.items.parent) if args.items else benchmark.load(args.set)
+    if args.items:
+        loaded = [i for i in loaded if i["split"] == args.set] if args.set != "gold" else loaded
+    items = first_papers(loaded, args.papers)
     catalogue = Catalogue(store, store.reach())
     session = None
     if args.matcher == "model":
@@ -169,8 +173,9 @@ def main(argv=None) -> int:
     if args.show_errors:
         print("\n".join(errors(items, predictions, store.records, "system", args.show_errors)))
     if args.record:
-        manifest = json.loads((benchmark.OUT / "manifest.json").read_text())[args.set]
-        entry = {"matcher": args.matcher, "code": code_version(), "set": args.set, "set_sha256": manifest["sha256"],
+        digest = (hashlib.sha256(args.items.read_bytes()).hexdigest() if args.items
+                  else json.loads((benchmark.OUT / "manifest.json").read_text())[args.set]["sha256"])
+        entry = {"matcher": args.matcher, "code": code_version(), "set": ("v2-" if args.items else "") + args.set, "set_sha256": digest,
                  "note": args.record, "summary": summary, "papers": len({i["paper"] for i in items})}
         if session:
             entry.update(cost_usd=round(session.answers_cost, 4), calls=session.calls)
