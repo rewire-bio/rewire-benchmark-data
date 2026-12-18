@@ -1,0 +1,88 @@
+# Put the verified supplements the archive lacks into the bucket's inbox.
+#
+# kb/archive_agent/eval-set/supplements.jsonl lists, for each eval paper, every supplement the
+# publisher, PMC or the preprint server offers, with its sha256, and which ones the archive lacks.
+# This fetches each missing file again, keeps it only if its bytes match the reference, and writes
+# one inbox upload per paper (upload.json last). The ingest job (archive-build.yml) files them.
+name: Archive missing supplements
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: At most this many papers (empty for all).
+        required: false
+        type: string
+      dry_run:
+        description: Fetch and check only; upload nothing.
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write   # repository_dispatch to the ingest job
+
+concurrency:
+  group: archive-supplements
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch and check the missing supplements
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          [[ -z "$LIMIT" || "$LIMIT" =~ ^[0-9]{1,4}$ ]] || { echo "::error::bad limit"; exit 1; }
+          python kb/archive_agent/supplement_truth.py fill --out "$RUNNER_TEMP/out" \
+            --run-id "${{ github.run_id }}" ${LIMIT:+--limit "$LIMIT"} | tee -a "$GITHUB_STEP_SUMMARY"
+          python - "$RUNNER_TEMP/out/fill.jsonl" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          rows = [json.loads(x) for x in open(sys.argv[1])]
+          print("\n| Work | Uploaded | Missing | Failed |\n| --- | ---: | ---: | --- |")
+          for r in rows:
+              fails = "; ".join(f"{f['name']} ({f['reason']}, {f['status']})" for f in r["failed"])[:300]
+              print(f"| {r['work_id']} | {r['uploaded']} | {r['missing']} | {fails} |")
+          PY
+
+      # Files first, upload.json of each upload last: the ingest job takes an upload only once
+      # its upload.json is there.
+      - name: Put the uploads in the bucket's inbox
+        if: ${{ !inputs.dry_run }}
+        run: |
+          [ -d "$RUNNER_TEMP/out/inbox" ] || { echo "Nothing to upload."; exit 0; }
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            [ -n "${!name}" ] || { echo "::error::$name is not set for this repository."; exit 1; }
+          done
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          cd "$RUNNER_TEMP/out"
+          aws s3 cp inbox "s3://$R2_BUCKET/inbox" --recursive --exclude "*/upload.json" \
+            --endpoint-url "$endpoint" --only-show-errors
+          find inbox -name upload.json | sort | while read -r f; do
+            aws s3 cp "$f" "s3://$R2_BUCKET/$f" --endpoint-url "$endpoint" --only-show-errors
+          done
+          echo "uploaded $(find inbox -name upload.json | wc -l) papers to inbox/" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Ask the ingest job to file them
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d "$RUNNER_TEMP/out/inbox" ] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=archive-inbox

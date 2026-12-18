@@ -68,7 +68,9 @@ def score(work: dict, result: dict) -> dict:
     got_supp = [f for f in files if f["role"] == "supplement"]
     return {"work_id": work["work_id"], "found_work_id": found,
             "archive_supplements": len(arch_supp), "agent_supplements": len(got_supp),
-            "identical_supplements": len(arch_supp & {sha256(f["raw"]) for f in got_supp}), "same_work": same, "status": result["status"],
+            "identical_supplements": len(arch_supp & {sha256(f["raw"]) for f in got_supp}),
+            "agent_supplement_files": [{"sha256": sha256(f["raw"]), "url": f.get("final_url") or f.get("url")}
+                                       for f in got_supp], "same_work": same, "status": result["status"],
             "reason": result.get("reason"), "resolved_by": result.get("resolved_by"),
             "archive_roles": sorted(archive_roles & (FULL | {"supplement"})), "agent_roles": sorted(got_roles),
             "full_text": bool(got_roles & FULL), "roles_matched": sorted(archive_roles & got_roles & (FULL | {"supplement"})),
