@@ -126,7 +126,9 @@ def ingest_upload(folder: Path, rel: str, objects: Path, now: str) -> tuple[dict
                     break
     report = {"upload": rel, "ingested_at": now, "files": [
         {k: f[k] for k in ("sha256", "role", "media_type", "bytes", "check")} for f in files], "refused_files": refused}
-    if not work_id or not files:
+    repos = [{"url": r["url"], "relation": r.get("relation", "mentioned")} for r in meta.get("code_repositories") or []
+             if isinstance(r, dict) and r.get("url")]
+    if not work_id or not (files or repos):
         report.update(status="refused", reason="no work id and no DOI in an article file" if files else "no files")
         return None, report
     work_id = normalise(work_id)
@@ -135,6 +137,9 @@ def ingest_upload(folder: Path, rel: str, objects: Path, now: str) -> tuple[dict
     report.update(status="filed", work_id=work_id)
     work = {"work_id": work_id, "kind": kind_of(work_id), "title": meta.get("title"), "year": None,
             "flags": [], "versions": [], "files": files}
+    if repos:
+        work["code_repositories"] = repos
+        report["code_repositories"] = len(repos)
     return work, report
 
 

@@ -42,6 +42,11 @@ Locally (writes to a folder, not the bucket):
    page names the paper's DOI (or its preprint's), or, with no DOI there, most of a title of four
    or more long words. A PDF that names another DOI is refused: lab pages often host a later review.
    The browser waits once when a site answers 429, and stops after three steps in a row that change nothing.
+   **Code repositories** (`repos.py`): every GitHub, GitLab, Bitbucket and Codeberg link in the
+   article's full text that resolves (which drops links a PDF line break cut short). The model marks
+   each `own` (the paper's own code, data or models) or `mentioned` (a tool it used or cited); with no
+   model, one in an availability statement or after "our code" is own. Only the links are kept: the
+   repositories are not archived.
 5. **Check** (`check.py`): every download goes through the thresholds of `kb/works/check_bytes.py`,
    so a landing page or bot check never counts as the article.
 6. **Write** `inbox/<yyyy-mm-dd>/gha-<run_id>-<n>/`: the files, `agent-log.json` (every step, sha256 of
@@ -82,14 +87,20 @@ It writes `OUT/manifest.json`: `status` (`archived`, `skipped`, `not_found`, `er
 `aliases`, `title`, `upload` (the inbox prefix), `files` (bucket `key`, `role`, `sha256`, `bytes`,
 `url`, `licence`), `keys` actually copied (with `--upload`, through the aws CLI and the `R2_*`
 variables, `upload.json` last), `deepdyve` and `blocked` links when nothing was found, and
-`spend_usd`. The exit code is 1 only on an error. The stage's eval is
+`spend_usd`, and `code_repositories` (`url`, `relation` own or mentioned, `by` model or rule). For a
+paper already archived (`skipped`) it reads the open full text again for its repositories alone and
+writes an upload with no files, only `code_repositories`; `--no-repos` turns that off. The exit code
+is 1 only on an error. The stage's eval is
 `python kb/archive_agent/eval.py run --split dev` (or `test`), described below.
 
 ## The inbox contract
 
 `upload.json`: `work_id` (`doi:`, `arxiv:`, `pmc:` or null), `title`, `requested_by`, `notify_url`, and
 `files`: `name`, `url`, `retrieved_at`, `role_hint` (`article-pdf`, `article-xml`, `article-html`,
-`preprint`, `supplement`, `other`), `licence`, `licence_evidence`. Written last.
+`preprint`, `supplement`, `other`), `licence`, `licence_evidence`, and, when the paper names any,
+`code_repositories`: `url`, `relation`. Written last. The archive keeps them on the work's RO-Crate
+root: `codeRepository` lists the own ones, `rw:codeRepositories` all of them. An upload may have no
+files and only `code_repositories` for a work the archive already holds.
 
 ## Secrets
 

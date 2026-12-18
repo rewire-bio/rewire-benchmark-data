@@ -115,14 +115,27 @@ def load_archive(existing: Path | None) -> dict[str, dict]:
     return found
 
 
+def merge_repos(a: list[dict], b: list[dict]) -> list[dict]:
+    """One entry per url; a repository marked own by either side stays own."""
+    out: dict[str, dict] = {}
+    for r in [*a, *b]:
+        if r["url"] not in out or r.get("relation") == "own":
+            out[r["url"]] = {"url": r["url"], "relation": r.get("relation", "mentioned")}
+    return sorted(out.values(), key=lambda r: (r["relation"] != "own", r["url"]))
+
+
 def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> list[dict]:
     """One list of works: the index's works, then files filed from the inbox or the flat store
     (extras), then everything the archive already holds. Nothing the archive holds is dropped."""
     merged: dict[str, dict] = {}
     for w in works:
         merged[w["work_id"]] = {**w, "files": list(w["files"])}
+    later: list[dict] = []
     for source in (extras, [a["work"] for a in archived.values()]):
         for w in source:
+            if not w["files"] and w.get("code_repositories"):
+                later.append(w)  # repositories only: attached once every work holding files is in
+                continue
             if w["work_id"] not in merged:
                 merged[w["work_id"]] = {**w, "files": list(w["files"])}
                 continue
@@ -132,6 +145,12 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
             target["flags"] = sorted(set(target.get("flags") or []) | set(w.get("flags") or []))
             for key in ("title", "year"):
                 target[key] = target.get(key) or w.get(key)
+            if w.get("code_repositories"):
+                target["code_repositories"] = merge_repos(target.get("code_repositories") or [], w["code_repositories"])
+    for w in later:
+        if w["work_id"] in merged:
+            target = merged[w["work_id"]]
+            target["code_repositories"] = merge_repos(target.get("code_repositories") or [], w["code_repositories"])
     return [merged[k] for k in sorted(merged)]
 
 
