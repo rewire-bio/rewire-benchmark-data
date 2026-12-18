@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-12T01:34:18Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #623: intake-623-20261212-method-knitnet. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "6045c138058a4db6f04241c204da648ec4d9e8ebc713da80923bddeb1131d834",
+    "kg.json": "0925f4e9a810a6c93fd4705eff29c9a08ca89153540d9ac580c38362aa8e8893"
+  },
+  "source_artifacts": {
+    "intake-623-20261212-source-2611-33812-knitnet-learning-to-search-at-inference-time-for": "7c5a7d5d7a798fe3543c79e7173ebe039418ba8fdfd9112fe5f03e68460b92bb",
+    "intake-623-20261212-source-arxiv-org-pdf-2611-33812": "a94aebb6dc1a90a5be0bc78dea06ff210752b8f7853f6afa9ad2b24b93ff4705",
+    "intake-623-20261212-source-github-antonia-panescu-knitnet-github": "0c27883dbaed13b4240e9ca38677a4c58d80fbfe29774e5626d0e71c73cc12ba"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48912020356"
+}
