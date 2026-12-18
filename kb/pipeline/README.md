@@ -1,0 +1,73 @@
+# kb/pipeline: one paper in, database records out, every stage scored
+
+The pipeline runs a paper from the archive to `needs_review` records in five stages. Each stage has
+the same four parts: its input, its output (a pydantic model in `contracts.py`), a version, and an
+eval that scores its output for that paper and costs nothing.
+
+| Stage | Wraps | Output | Eval | Owner |
+|---|---|---|---|---|
+| `archive` | `kb/works/check_bytes.py` | the work manifest and a byte check of each article file | passes when at least one article file is a full text | archival agent thread |
+| `extract` (alias `intake`) | `kb/extractor/run.py` | every printed value, with file, table, cell and labels | shape checks; on dev gold papers recall, precision and F1 with the gold scorer | intake agent thread |
+| `link` | `kb/linking` (`ranked` matcher) | the system, benchmark and dataset record each value belongs to | share linked; on papers in the linking benchmark, found, wrong, duplicate and merged | rebuild thread |
+| `records` | `kb/intake/records.py` (PR 688) | the `needs_review` record batch, entity and metric requests | contract, no dangling links, every result has an evaluation, share of values kept | intake agent thread |
+| `compare` | `kb/compare/compare.py` | pinned results reproduced, changed, missing; comparison-ready share | the downstream requirements check | rebuild thread |
+
+A stage whose code is not merged yet runs as a stub: the run goes on, the report names it, and the
+stages after it are skipped for that paper. Today `records` and `compare` are stubs.
+
+## Commands
+
+```sh
+uv sync                                                  # Python 3.12, locked dependencies
+uv run pipeline stages                                   # each stage, its version, ready or why not
+uv run pipeline run --paper doi:10.1126/sciadv.ady9432   # one paper through every stage
+uv run pipeline run --gold                               # the dev gold papers
+uv run pipeline run --all --limit 25 --cap-usd 5         # papers with a full text, paid calls capped
+uv run pipeline run --all --from link                    # start at link, reuse stored archive and extract outputs
+uv run pipeline run --paper X --to extract               # stop after extract
+uv run pipeline sources --gold                           # source ids whose files a run needs
+uv run pipeline schema --out schemas/                    # JSON Schema of every contract
+```
+
+The paper files come from the object cache (`data/archive/cache`), filled from R2 by
+`npx tsx scripts/archive/cli.ts pull --from r2`. Model answers come from `kb/experiments/.cache`.
+On GitHub both are filled by the `Pipeline run` workflow (`.github/workflows/pipeline.yml`), which is
+the runner: start it by hand with the papers, the stages and a cap.
+
+## How a run decides what to do
+
+Outputs are stored at `<root>/derived/<stage folder>/<version>/<paper>.json` (`.pipeline/` locally,
+the bucket on GitHub), one envelope per paper with the output, its eval, its cost and the hash of the
+inputs it was made from. For each paper and stage:
+
+- **Current outputs are reused.** A stored output made at the current version from the same inputs
+  is not made again. A change to a stage's code gives it a new version; a changed upstream output
+  changes the input hash; either way the stage and everything after it runs again.
+- **`--from <stage>` starts later.** Earlier stages are not run: their stored outputs at the current
+  version are used as they are. If one is missing, the paper stops with an error that names the
+  stage to start from. `--force` reruns from `--from` even when outputs are current.
+- **The extract stage adopts the bucket runner's work.** A document stored by `extract-bucket.yml`
+  at `derived/extractions/<version>/` is used when its version and source files match the paper.
+- **One spend cap per run.** Paid stages spend from `--cap-usd` (default 0, which only replays
+  stored answers). At the cap the run stops and keeps what it made.
+- **Every run writes a report** to `derived/runs/<run>.json`: each paper and stage, its status, cost
+  and eval, and per stage the eval averaged over papers. `--summary` writes the table as Markdown.
+  The exit code is 1 when a stage errors, and with `--strict` also when an eval fails.
+
+## Adding or changing a stage
+
+A stage is a subclass of `Stage` (`stage.py`) in `stages/`, listed in `stages/__init__.py`. It
+declares `name`, `folder`, `output` (its contract) and `needs` (the stages it reads), and implements
+`code_files` (what its version hashes), `run` and `evaluate`. `run` raises `Skip` when a paper has
+nothing for it and `Stop` at the spend cap. Wrapped code that predates packaging is loaded through
+`legacy.py`, the one place that touches `sys.path`.
+
+Checks (`.github/workflows/pipeline-ci.yml`): `uv lock --check`, `ruff check`, `ruff format --check`,
+and `pytest --cov` with branch coverage held at 90% or more.
+
+## What it replaces
+
+Two older generations of the same pipeline are still in the repo: the rules pipeline
+(`kb/ingest.py`, `paper_pipeline.py`, `promote.py`, `ground.py`) with its benchmark (`kb/benchmark/`),
+and the entity intake agent in `scripts/agents/`. They are removed in one change once this pipeline
+runs the gold papers end to end with every stage real and its evals at least as good.

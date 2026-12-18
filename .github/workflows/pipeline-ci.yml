@@ -1,0 +1,58 @@
+name: Pipeline checks
+
+# Lint, format, lockfile and tests for the packaged pipeline (kb/pipeline), with branch coverage
+# held at 90% or more. Runs when the pipeline or the stage code it wraps changes.
+
+on:
+  pull_request:
+    paths:
+      - "kb/pipeline/**"
+      - "kb/extractor/**"
+      - "kb/experiments/**"
+      - "kb/linking/**"
+      - "kb/works/**"
+      - "kb/intake/**"
+      - "kb/compare/**"
+      - "kb/gold/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/pipeline-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "kb/pipeline/**"
+      - "kb/extractor/**"
+      - "kb/experiments/**"
+      - "kb/linking/**"
+      - "kb/works/**"
+      - "kb/intake/**"
+      - "kb/compare/**"
+      - "kb/gold/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/pipeline-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: The lockfile matches pyproject.toml
+        run: uv lock --check
+      - run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check
+      - name: Format
+        run: uv run ruff format --check
+      - name: Tests, coverage at least 90%
+        run: uv run pytest --cov
+      - name: Every stage loads and has a version
+        run: uv run pipeline stages

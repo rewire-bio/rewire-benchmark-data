@@ -1,0 +1,222 @@
+"""What passes between stages, as pydantic models.
+
+Every stage writes one envelope per paper. The envelope is the same for every stage; its payload is
+the stage's own output model. A payload is validated when it is written and again when a later stage
+reads it, so a stage that changes its output shape fails at once, in the stage that changed.
+
+Models that wrap a document another thread owns (the extraction, the store records) name the fields
+the pipeline relies on and allow the rest, so those threads can add fields without a change here.
+`python -m kb.pipeline schema` writes the JSON Schema of every model.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+SHA256 = r"^[0-9a-f]{64}$"
+
+
+class Open(BaseModel):
+    """A model that keeps fields it does not name."""
+
+    model_config = ConfigDict(extra="allow")
+
+
+class Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# ------------------------------------------------------------------------------------------- archive
+
+
+class WorkFile(Open):
+    sha256: str = Field(pattern=SHA256)
+    role: str
+    media_type: str
+    bytes: int | None = None
+    source_ids: list[str] = []
+
+
+class Work(Open):
+    """One work manifest from kb/works/build.py: a paper and its stored files."""
+
+    work_id: str
+    kind: str
+    title: str = ""
+    files: list[WorkFile]
+
+
+class FileCheck(Closed):
+    sha256: str = Field(pattern=SHA256)
+    role: str
+    verdict: str  # ok, thin, not-a-pdf, unreadable, not-available
+    words: int = 0
+
+
+class Archived(Closed):
+    """Stage archive: the paper's manifest and a byte check of each article file."""
+
+    work: Work
+    checks: list[FileCheck]
+
+
+# ------------------------------------------------------------------------------------------- extract
+
+
+class ExtractedValue(Open):
+    """One printed value. Text results also carry system, metric, dataset and unit as printed."""
+
+    pred_id: str
+    kind: str
+    value: str
+    file: str | None = None
+    table_ref: str | None = None
+    address: str | None = None
+    labels: list[str] = []
+    system: str | None = None
+    metric: str | None = None
+    dataset: str | None = None
+    unit: str | None = None
+
+
+class Extraction(Open):
+    """Stage extract: kb/extractor/run.py's document for one paper."""
+
+    work_id: str
+    extractor_version: str
+    models: list[str] = []
+    sources: list[str] = []
+    cost_usd: float = 0.0
+    model_calls: dict[str, int] = {}
+    records: list[ExtractedValue]
+
+
+# ---------------------------------------------------------------------------------------------- link
+
+Slot = Literal["system", "benchmark", "dataset"]
+
+
+class LinkDecision(Closed):
+    """The store record each slot of one extracted value links to; None means a new entity."""
+
+    pred_id: str
+    labels: list[str]
+    system: str | None = None
+    benchmark: str | None = None
+    dataset: str | None = None
+
+
+class Links(Closed):
+    """Stage link: one decision per extracted value."""
+
+    work_id: str
+    paper: str  # the store's paper id, whose own records the matcher may not see
+    matcher: str
+    decisions: list[LinkDecision]
+
+
+# ------------------------------------------------------------------------------------------- records
+
+
+class StoreLink(Open):
+    relation: str
+    target_id: str
+
+
+class StoreRecord(Open):
+    """A record under docs/record-contract.md. The pipeline writes only needs_review records."""
+
+    id: str
+    kind: str
+    name: str
+    status: str
+    source_ids: list[str] = []
+    links: list[StoreLink] = []
+    attributes: dict[str, Any] = {}
+
+
+class RecordBatch(Closed):
+    """Stage records: the needs_review batch for one paper, and what it could not place."""
+
+    work_id: str
+    records: list[StoreRecord]
+    entity_requests: list[dict[str, Any]] = []
+    metric_requests: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+
+
+# ------------------------------------------------------------------------------------------- compare
+
+
+class Comparison(Closed):
+    """Stage compare: the rebuilt records against the current store, for one paper."""
+
+    work_id: str
+    pinned: dict[str, int]  # reproduced, changed, missing
+    comparison_ready: float | None = None
+    notes: list[str] = []
+
+
+# ------------------------------------------------------------------------------------------ envelope
+
+EvalStatus = Literal["pass", "fail", "measured", "not_applicable", "not_ready"]
+
+
+class EvalResult(Closed):
+    """A stage's eval for one paper. `pass`/`fail` when the stage has a bar, `measured` when it only reports."""
+
+    status: EvalStatus
+    metrics: dict[str, float | int | None] = {}
+    notes: list[str] = []
+
+
+StageStatus = Literal["ok", "stub", "skipped", "error"]
+
+
+class Envelope(Closed):
+    """What a stage stores for one paper at one version."""
+
+    stage: str
+    version: str
+    work_id: str
+    input_sha256: str  # hash of the upstream outputs this was made from
+    status: StageStatus
+    reason: str = ""
+    cost_usd: float = 0.0
+    created_at: str
+    payload: dict[str, Any] = {}
+    eval: EvalResult | None = None
+
+
+class StageRun(Closed):
+    stage: str
+    version: str
+    status: StageStatus
+    reused: bool
+    reason: str = ""
+    cost_usd: float = 0.0
+    eval: EvalResult | None = None
+
+
+class PaperRun(Closed):
+    work_id: str
+    stages: list[StageRun]
+
+
+class RunReport(Closed):
+    """One `pipeline run`: every paper, every stage, and the evals summed over papers."""
+
+    run_id: str
+    started_at: str
+    versions: dict[str, str]
+    start: str
+    stop: str
+    cap_usd: float
+    spent_usd: float
+    papers: list[PaperRun]
+    summary: dict[str, dict[str, Any]]
+
+
+MODELS: tuple[type[BaseModel], ...] = (Archived, Extraction, Links, RecordBatch, Comparison, Envelope, RunReport)

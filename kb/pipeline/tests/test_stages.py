@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import types
+
+import pytest
+
+from kb.pipeline import legacy, stages
+from kb.pipeline.contracts import Archived, Extraction, Links, RecordBatch
+from kb.pipeline.stage import Budget, Context, Skip, Stop
+from kb.pipeline.stages import archive, compare, extract, link, records
+
+from .conftest import SHA, XML, make_work
+
+# ------------------------------------------------------------------------------------------- archive
+
+
+def test_archive_checks_each_article_file(ctx):
+    ctx.settings["read_object"] = lambda sha: XML
+    stage = archive.ArchiveStage()
+    out = stage.run(make_work(), {}, ctx)
+    assert [(c.role, c.verdict) for c in out.checks] == [("article-xml", "thin")]
+    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert ev.status == "fail" and ev.metrics["full_text"] == 0 and "is thin" in ev.notes[0]
+    assert len(stage.version()) == 12
+
+
+def test_archive_passes_a_full_text_and_counts_missing_objects(ctx):
+    body = b"<article><body>" + b"word " * 1600 + b"</body></article>"
+    ctx.settings["read_object"] = lambda sha: body if sha == SHA else None
+    out = archive.ArchiveStage().run(make_work(roles=("article-xml", "article-html")), {}, ctx)
+    assert [c.verdict for c in out.checks] == ["ok", "ok"]
+    out.checks[1].verdict = "not-available"
+    ev = archive.ArchiveStage().evaluate(make_work(), out, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["not_available"] == 1
+
+
+@pytest.mark.parametrize("work", [make_work(roles=("supplement",)), make_work(kind="repository")])
+def test_archive_skips_works_without_full_text(ctx, work):
+    with pytest.raises(Skip):
+        archive.ArchiveStage().run(work, {}, ctx)
+
+
+# ------------------------------------------------------------------------------------------- extract
+
+
+class Session:
+    answers_cost = 0.0
+
+    def __init__(self, cap):
+        self.cap, self.spent = cap, 0.0
+        self.calls = {"cached": 0, "paid": 0, "failed": 0}
+
+    def ask(self, model, system, content, schema, repeat, effort="high", max_tokens=0):
+        if self.cap < 0.01:
+            raise legacy.module("llm").BudgetExceeded("cap")
+        self.calls["paid"] += 1
+        self.answers_cost += 0.01
+        self.spent += 0.01
+        if "columns" in schema["properties"]:
+            return {"data": {"columns": [{"column": "1", "role": "result", "metric": "AUROC", "unit": ""}]}}
+        return {"data": None}
+
+
+def extraction_ctx(ctx, cap=1.0):
+    ctx.budget = Budget(cap_usd=cap)
+    ctx.settings.update(session=Session, read_object=lambda sha: XML if sha == SHA else None, gold_papers=lambda: {})
+    return ctx
+
+
+def test_extract_runs_the_pinned_extractor_and_charges_the_budget(ctx):
+    stage = extract.ExtractStage()
+    out = stage.run(make_work(), {}, extraction_ctx(ctx))
+    assert isinstance(out, Extraction) and out.extractor_version == stage.version() and out.sources == [SHA]
+    assert sorted(r.value for r in out.records if r.pred_id.startswith("column-roles:")) == ["0.80", "0.91"]
+    assert ctx.budget.spent_usd > 0 and stage.cost(out) == out.cost_usd > 0 and stage.ready() is None
+    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert ev.status == "measured" and ev.metrics["values"] == len(out.records) and ev.metrics["with_file"] == 1.0
+
+
+def test_extract_stops_at_the_cap_and_skips_missing_files(ctx):
+    with pytest.raises(Stop):
+        extract.ExtractStage().run(make_work(), {}, extraction_ctx(ctx, cap=0.0))
+    ctx.settings["read_object"] = lambda sha: None
+    ctx.budget = Budget(cap_usd=1.0)
+    with pytest.raises(Skip):
+        extract.ExtractStage().run(make_work(), {}, ctx)
+
+
+def test_extract_adopts_only_a_current_document_of_the_same_files():
+    stage = extract.ExtractStage()
+    doc = {"work_id": "doi:10.1/x", "extractor_version": stage.version(), "sources": [SHA], "records": []}
+    assert stage.adopt(doc, make_work()).work_id == "doi:10.1/x"
+    assert stage.adopt({**doc, "sources": ["0" * 64]}, make_work()) is None
+    assert stage.adopt({**doc, "extractor_version": "old"}, make_work()) is None
+
+
+def test_extract_scores_a_gold_paper_with_paths_mapped_to_the_gold(ctx, monkeypatch):
+    seen = {}
+    ledger = legacy.module("ledger")
+    monkeypatch.setattr(ledger, "load_gold", lambda d: (["cell"], {"items": 1}))
+
+    def scores(gold, items, preds, tau):
+        seen["preds"] = preds
+        return {
+            "f1_primary": 0.5,
+            "recall_primary": 0.4,
+            "precision_primary": 0.6,
+            "matched_primary": 3,
+            "recall_by_kind": {"markup_table": {"hit": 1, "units": 2}, "text": {"hit": 0, "units": 0}},
+        }
+
+    monkeypatch.setattr(ledger, "paper_scores", scores)
+    ctx.settings.update(
+        gold_papers=lambda: {"10.1/x": "p1"}, gold_paths=lambda p: {SHA: "fullText.xml"}, gold_dir=ctx.workdir
+    )
+    out = Extraction(
+        work_id="doi:10.1/x",
+        extractor_version="v",
+        records=[{"pred_id": "a", "kind": "table", "value": "1", "file": "article-xml-0.xml", "labels": ["A"]}],
+    )
+    ev = extract.ExtractStage().evaluate(make_work(), out, {}, ctx)
+    assert seen["preds"][0]["file"] == "fullText.xml"
+    assert ev.status == "measured" and ev.metrics["gold_f1"] == 0.5 and ev.metrics["gold_recall_markup_table"] == 0.5
+    assert ev.metrics["gold_recall_text"] is None
+    ctx.settings["extract_f1_bar"] = 0.6
+    assert extract.ExtractStage().evaluate(make_work(), out, {}, ctx).status == "fail"
+    ctx.settings["extract_f1_bar"] = 0.4
+    assert extract.ExtractStage().evaluate(make_work(), out, {}, ctx).status == "pass"
+    assert extract.ExtractStage().evaluate(make_work("github:o/r"), out, {}, ctx).status == "measured"
+
+
+def test_remap_handles_unpacked_zips_and_unknown_files():
+    recs = [{"file": "supplement-1/a/b.xlsx"}, {"file": "article-xml-0.xml"}, {"file": "other.pdf"}, {"file": None}]
+    out = extract.remap(recs, {"z": "supplement-1/", "x": "article-xml-0.xml", "q": "q"}, {"z": "S1/", "x": "f.xml"})
+    assert [r["file"] for r in out] == ["S1/a/b.xlsx", "f.xml", "other.pdf", None]
+    assert extract.shape(Extraction(work_id="w", extractor_version="v", records=[]))["with_file"] is None
+
+
+def test_gold_lookups_read_the_committed_gold():
+    papers = extract.gold_papers()
+    assert papers["10.1126/sciadv.ady9432"] == "p2889740d0133"
+    assert extract.gold_paths("p2889740d0133")
+    assert extract.gold_paths("nope") == {}
+
+
+# ---------------------------------------------------------------------------------------------- link
+
+
+class Cat:
+    def __init__(self):
+        self.store = types.SimpleNamespace(paper_of={"src-x": "paper-x"}, records={"src-x": {"name": "Title"}})
+
+
+def fake_ranked(item, catalogue):
+    label = (item["labels"] or [""])[0]
+    return {"system": "model-a" if label == "A" else None, "benchmark": None, "dataset": "ds" if label else None}
+
+
+@pytest.fixture
+def linked(ctx, monkeypatch):
+    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", fake_ranked)
+    ctx.settings["catalogue"] = Cat
+    return ctx
+
+
+EXTRACTION = Extraction(
+    work_id="doi:10.1/x",
+    extractor_version="v",
+    records=[
+        {"pred_id": "a", "kind": "table", "value": "0.9", "labels": ["A", "AUROC"], "table_ref": "T1"},
+        {"pred_id": "b", "kind": "text", "value": "0.8", "system": "B", "labels": [], "context": "B got 0.8"},
+    ],
+)
+
+
+def test_link_decides_each_value_against_the_store(linked):
+    stage = link.LinkStage()
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert out.paper == "paper-x" and out.matcher == "ranked"
+    assert [(d.pred_id, d.labels, d.system) for d in out.decisions] == [
+        ("a", ["A", "AUROC"], "model-a"),
+        ("b", ["B"], None),
+    ]
+    linked.settings["benchmark_items"] = lambda: {}
+    ev = stage.evaluate(make_work(), out, {}, linked)
+    assert ev.metrics["system_linked"] == 0.5 and ev.metrics["dataset_linked"] == 1.0 and ev.status == "measured"
+    assert len(stage.version()) == 12
+
+
+def test_link_scores_the_matcher_on_the_papers_benchmark_items(linked):
+    items = [
+        {
+            "id": "L1",
+            "paper": "paper-x",
+            "set": "dev",
+            "labels": ["A"],
+            "locator": "",
+            "paper_title": "",
+            "truth": {"system": "model-a", "benchmark": None, "dataset": None},
+            "status": {"system": "existing", "benchmark": "none", "dataset": "none"},
+        }
+    ]
+    linked.settings["benchmark_items"] = lambda: {"paper-x": items}
+    out = link.LinkStage().run(make_work(), {"extract": EXTRACTION}, linked)
+    ev = link.LinkStage().evaluate(make_work(), out, {}, linked)
+    assert ev.metrics["key_system_found"] == 1.0 and ev.metrics["key_items"] == 1 and "dev" in ev.notes[0]
+
+
+def test_link_helpers():
+    assert link.store_paper(make_work(roles=("supplement",)), Cat()) == "doi:10.1/x"
+    assert link.labels_of({"system": "S", "labels": ["", "x"]}) == ["S", "x"]
+    assert (
+        link.LinkStage()
+        .evaluate(
+            make_work(),
+            Links(work_id="w", paper="p", matcher="m", decisions=[]),
+            {},
+            Context(workdir=None, settings={"benchmark_items": lambda: {}}),
+        )
+        .metrics["system_linked"]
+        is None
+    )
+
+
+# ------------------------------------------------------------------------------------------- records
+
+
+def writer_module(records_out):
+    def build(doc, source_id, title, cat, matcher, vocab, captions):
+        assert source_id == "src-x" and title == "Title" and vocab == "V"
+        return {
+            "records": records_out,
+            "entity_requests": [{"name": "B"}],
+            "metric_requests": [],
+            "counts": {"system_linked": 1},
+        }
+
+    return types.SimpleNamespace(build=build, Vocab=lambda: "V")
+
+
+GOOD = [
+    {
+        "id": "ev1",
+        "kind": "evaluation",
+        "name": "e",
+        "status": "needs_review",
+        "links": [{"relation": "system", "target_id": "src-x"}],
+    },
+    {
+        "id": "r1",
+        "kind": "result",
+        "name": "r",
+        "status": "needs_review",
+        "links": [{"relation": "evaluation", "target_id": "ev1"}],
+    },
+]
+
+
+def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+    linked.settings["writer"] = lambda: writer_module(GOOD)
+    stage = records.RecordsStage()
+    assert stage.ready() is None and len(stage.code_files()) == 2
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert isinstance(out, RecordBatch) and len(out.records) == 2
+    ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
+    assert ev.status == "pass" and ev.metrics["kept_share"] == 0.5 and ev.metrics["entity_requests"] == 1
+
+
+def test_records_eval_fails_on_dangling_links_and_wrong_status(linked):
+    bad = RecordBatch(
+        work_id="w",
+        records=[
+            {
+                "id": "r1",
+                "kind": "result",
+                "name": "r",
+                "status": "published",
+                "links": [{"relation": "evaluation", "target_id": "gone"}],
+            },
+            {"id": "r2", "kind": "result", "name": "r", "status": "needs_review"},
+        ],
+    )
+    ev = records.RecordsStage().evaluate(
+        make_work(), bad, {"extract": Extraction(work_id="w", extractor_version="v", records=[])}, linked
+    )
+    assert ev.status == "fail" and ev.metrics["dangling_links"] == 1 and ev.metrics["kept_share"] is None
+    assert ev.metrics["results_without_evaluation"] == 1 and ev.metrics["not_needs_review"] == 1
+
+
+def test_records_is_a_stub_until_the_writer_is_merged(monkeypatch, linked):
+    monkeypatch.setattr(legacy, "exists", lambda rel: False)
+    assert "PR 688" in records.RecordsStage().ready() and records.RecordsStage().code_files() == []
+    with pytest.raises(Skip):
+        records.RecordsStage().run(make_work(roles=("supplement",)), {"extract": EXTRACTION}, linked)
+    assert records.source_of(make_work()) == "src-x"
+
+
+# ------------------------------------------------------------------------------------------- compare
+
+
+def test_compare_is_a_stub_until_wired(monkeypatch, ctx):
+    stage = compare.CompareStage()
+    monkeypatch.setattr(legacy, "exists", lambda rel: False)
+    assert "not merged" in stage.ready() and stage.code_files() == []
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+    assert "not wired" in stage.ready()
+    with pytest.raises(NotImplementedError):
+        stage.run(make_work(), {}, ctx)
+    with pytest.raises(NotImplementedError):
+        stage.evaluate(make_work(), None, {}, ctx)
+
+
+# ---------------------------------------------------------------------------------------------- order
+
+
+def test_stage_order_and_aliases():
+    order = stages.default()
+    assert [s.name for s in order] == ["archive", "extract", "link", "records", "compare"]
+    assert stages.resolve("intake", order) == 1 and stages.resolve("compare", order) == 4
+    with pytest.raises(ValueError, match="no stage named"):
+        stages.resolve("nope", order)
+    assert all(s.output is not None for s in order) and Archived
+
+
+def test_legacy_loader(tmp_path, monkeypatch):
+    assert legacy.file("extractor/run.py", "kb_extractor_run") is legacy.file("extractor/run.py", "kb_extractor_run")
+    with pytest.raises(ModuleNotFoundError):
+        legacy.file("nope/none.py", "kb_none")
+    assert legacy.exists("extractor/run.py") and not legacy.exists("nope.py")
+    monkeypatch.setattr(legacy, "KB", tmp_path)
+    (tmp_path / "broken.py").write_text("def broken(:\n")
+    with pytest.raises(SyntaxError):
+        legacy.file("broken.py", "kb_broken")
+    assert "kb_broken" not in __import__("sys").modules

@@ -1,0 +1,241 @@
+"""Runs the stages over papers, reusing every output that is still current.
+
+For each paper, each stage in order:
+
+- A stage before `start` is not run: its stored output at the current version is used as it is. If
+  there is none, the paper stops there with an error that names the stage to start from.
+- From `start` on, a stored output is reused when it was made at the current version from the same
+  inputs (the hash of the upstream outputs). Otherwise the stage runs and its eval scores the output.
+  `force` reruns every stage from `start` even when its output is current.
+- A stage that is not ready runs as a stub: nothing is stored and later stages are skipped for the
+  paper, with the reason in the report.
+- A paid stage spends from one budget for the whole run; at the cap the run stops, and what was
+  made so far is kept.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import traceback
+from collections.abc import Callable
+from typing import Any
+
+from pydantic import BaseModel, ValidationError
+
+from kb.pipeline.contracts import Envelope, EvalResult, PaperRun, RunReport, StageRun, Work
+from kb.pipeline.stage import Context, Skip, Stage, Stop, sha256
+from kb.pipeline.store import Store
+
+
+def payload_hash(payload: dict[str, Any]) -> str:
+    return sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode())
+
+
+def now() -> str:
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def stored(stage: Stage, version: str, work: Work, store: Store) -> tuple[Envelope | None, BaseModel | None]:
+    """The stored envelope and its validated output, or (None, None)."""
+    env = store.read(stage.folder, version, work.work_id)
+    if env is None:
+        return None, None
+    return env, stage.output.model_validate(env.payload) if env.status == "ok" else None
+
+
+def adopted(stage: Stage, version: str, work: Work, store: Store) -> BaseModel | None:
+    """An output written outside the pipeline (the bucket runner's extractions), when the stage accepts it."""
+    adopt: Callable[[dict[str, Any], Work], BaseModel | None] | None = getattr(stage, "adopt", None)
+    legacy_folder = getattr(stage, "adopt_folder", None)
+    if adopt is None or legacy_folder is None:
+        return None
+    path = store.path(legacy_folder, version, work.work_id)
+    if not path.is_file():
+        return None
+    try:
+        return adopt(json.loads(path.read_text()), work)
+    except (ValueError, ValidationError):
+        return None
+
+
+def run_paper(
+    work: Work,
+    stages: list[Stage],
+    versions: dict[str, str],
+    store: Store,
+    ctx: Context,
+    start: int,
+    stop: int,
+    force: bool,
+) -> tuple[PaperRun, bool]:
+    """One paper through the stages. Returns its report and whether the run must stop (cap reached)."""
+    outputs: dict[str, BaseModel] = {}
+    hashes: dict[str, str] = {}
+    runs: list[StageRun] = []
+    blocked = ""
+    for i, stage in enumerate(stages[: stop + 1]):
+        version = versions[stage.name]
+        if blocked:
+            runs.append(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=blocked))
+            continue
+        not_ready = stage.ready()
+        if not_ready:
+            runs.append(StageRun(stage=stage.name, version=version, status="stub", reused=False, reason=not_ready))
+            blocked = f"{stage.name} is a stub"
+            continue
+        upstream = [hashes[n] for n in stage.needs] if stage.needs else [payload_hash(work.model_dump())]
+        input_sha = sha256("|".join(upstream).encode())
+        inputs = {n: outputs[n] for n in stage.needs}
+        env, output = stored(stage, version, work, store)
+        if env is None and (output := adopted(stage, version, work, store)) is not None:
+            env = Envelope(
+                stage=stage.name,
+                version=version,
+                work_id=work.work_id,
+                input_sha256=input_sha,
+                status="ok",
+                reason="adopted from the bucket runner",
+                cost_usd=stage.cost(output),
+                created_at=now(),
+                payload=output.model_dump(),
+                eval=stage.evaluate(work, output, inputs, ctx),
+            )
+            store.write(stage.folder, env)
+        if i < start:
+            if env is None or env.status != "ok":
+                reason = f"no stored {stage.name} output at version {version}; start from {stage.name} or earlier"
+                runs.append(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=reason))
+                blocked = f"{stage.name} has no stored output"
+                continue
+            reuse = True
+        else:
+            reuse = env is not None and env.input_sha256 == input_sha and not force and env.status in ("ok", "skipped")
+        if reuse:
+            assert env is not None
+            runs.append(
+                StageRun(
+                    stage=stage.name,
+                    version=version,
+                    status=env.status,
+                    reused=True,
+                    reason=env.reason,
+                    cost_usd=0.0,
+                    eval=env.eval,
+                )
+            )
+        else:
+            spent_before = ctx.budget.spent_usd
+            try:
+                output = stage.run(work, inputs, ctx)
+                evaluation = stage.evaluate(work, output, inputs, ctx)
+            except Skip as skip:
+                env = Envelope(
+                    stage=stage.name,
+                    version=version,
+                    work_id=work.work_id,
+                    input_sha256=input_sha,
+                    status="skipped",
+                    reason=str(skip),
+                    created_at=now(),
+                )
+                store.write(stage.folder, env)
+                runs.append(
+                    StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=str(skip))
+                )
+                blocked = f"{stage.name} skipped"
+                continue
+            except Stop as cap:
+                runs.append(
+                    StageRun(
+                        stage=stage.name,
+                        version=version,
+                        status="error",
+                        reused=False,
+                        reason=f"stopped at the spend cap: {cap}",
+                        cost_usd=round(ctx.budget.spent_usd - spent_before, 4),
+                    )
+                )
+                return PaperRun(work_id=work.work_id, stages=runs), True
+            except Exception as exc:
+                tail = traceback.format_exception_only(exc)[-1].strip()
+                runs.append(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=tail))
+                blocked = f"{stage.name} failed"
+                continue
+            env = Envelope(
+                stage=stage.name,
+                version=version,
+                work_id=work.work_id,
+                input_sha256=input_sha,
+                status="ok",
+                cost_usd=round(ctx.budget.spent_usd - spent_before, 4),
+                created_at=now(),
+                payload=output.model_dump(),
+                eval=evaluation,
+            )
+            store.write(stage.folder, env)
+            runs.append(
+                StageRun(
+                    stage=stage.name, version=version, status="ok", reused=False, cost_usd=env.cost_usd, eval=evaluation
+                )
+            )
+        if env.status != "ok":
+            blocked = f"{stage.name} {env.status}"
+            continue
+        assert output is not None
+        outputs[stage.name] = output
+        hashes[stage.name] = payload_hash(env.payload)
+    return PaperRun(work_id=work.work_id, stages=runs), False
+
+
+def summary(stages: list[Stage], papers: list[PaperRun]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for stage in stages:
+        rows = [r for p in papers for r in p.stages if r.stage == stage.name]
+        if not rows:
+            continue
+        statuses: dict[str, int] = {}
+        for r in rows:
+            statuses[r.status] = statuses.get(r.status, 0) + 1
+        evals: list[EvalResult] = [r.eval for r in rows if r.eval is not None]
+        out[stage.name] = {
+            "runs": statuses,
+            "reused": sum(r.reused for r in rows),
+            "cost_usd": round(sum(r.cost_usd for r in rows), 4),
+            "eval": Stage.summarise(evals),
+        }
+    return out
+
+
+def run(
+    works: list[Work],
+    stages: list[Stage],
+    store: Store,
+    ctx: Context,
+    start: int = 0,
+    stop: int | None = None,
+    force: bool = False,
+    run_id: str | None = None,
+) -> RunReport:
+    stop = len(stages) - 1 if stop is None else stop
+    if not 0 <= start <= stop < len(stages):
+        raise ValueError("the start stage must come before the stop stage")
+    started = now()
+    versions = {s.name: ("stub" if s.ready() else s.version()) for s in stages}
+    papers = []
+    for work in works:
+        paper, halt = run_paper(work, stages, versions, store, ctx, start, stop, force)
+        papers.append(paper)
+        if halt:
+            break
+    return RunReport(
+        run_id=run_id or started.replace(":", "").replace("-", ""),
+        started_at=started,
+        versions=versions,
+        start=stages[start].name,
+        stop=stages[stop].name,
+        cap_usd=ctx.budget.cap_usd,
+        spent_usd=round(ctx.budget.spent_usd, 4),
+        papers=papers,
+        summary=summary(stages, papers),
+    )

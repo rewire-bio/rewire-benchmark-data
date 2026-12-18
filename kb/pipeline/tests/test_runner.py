@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from kb.pipeline import runner
+from kb.pipeline.contracts import Envelope
+from kb.pipeline.stage import Budget, Context, Stage, fingerprint
+from kb.pipeline.store import Store, slug
+
+from .conftest import Fake, chain, make_work
+
+
+def statuses(report, i=0):
+    return [(r.stage, r.status, r.reused) for r in report.papers[i].stages]
+
+
+def test_runs_every_stage_and_stores_each_output(tmp_path, ctx):
+    stages = chain("", "", "")
+    store = Store(tmp_path)
+    report = runner.run([make_work()], stages, store, ctx)
+    assert statuses(report) == [("a", "ok", False), ("b", "ok", False), ("c", "ok", False)]
+    env = store.read("c", "v1", "doi:10.1/x")
+    assert env.payload == {"value": 3} and env.eval.status == "fail"
+    assert report.summary["c"]["eval"] == {"papers": 1, "status": {"fail": 1}, "mean": {"value": 3.0}}
+    assert report.versions == {"a": "v1", "b": "v1", "c": "v1"}
+
+
+def test_second_run_reuses_current_outputs_and_force_reruns(tmp_path, ctx):
+    stages = chain("", "")
+    store = Store(tmp_path)
+    runner.run([make_work()], stages, store, ctx)
+    again = runner.run([make_work()], stages, store, ctx)
+    assert statuses(again) == [("a", "ok", True), ("b", "ok", True)]
+    assert [s.calls for s in stages] == [1, 1]
+    runner.run([make_work()], stages, store, ctx, start=1, force=True)
+    assert [s.calls for s in stages] == [1, 2]
+
+
+def test_a_changed_upstream_output_reruns_the_stages_after_it(tmp_path, ctx):
+    stages = chain("", "")
+    store = Store(tmp_path)
+    runner.run([make_work()], stages, store, ctx)
+    path = store.path("a", "v1", "doi:10.1/x")
+    env = Envelope.model_validate_json(path.read_text())
+    store.write("a", env.model_copy(update={"payload": {"value": 5}}))
+    report = runner.run([make_work()], stages, store, ctx)
+    assert statuses(report) == [("a", "ok", True), ("b", "ok", False)]
+    assert store.read("b", "v1", "doi:10.1/x").payload == {"value": 6}
+
+
+def test_from_a_stage_uses_stored_earlier_outputs_even_if_stale(tmp_path, ctx):
+    stages = chain("", "")
+    store = Store(tmp_path)
+    runner.run([make_work()], stages, store, ctx, stop=0)
+    report = runner.run([make_work()], stages, store, ctx, start=1)
+    assert statuses(report) == [("a", "ok", True), ("b", "ok", False)]
+    assert stages[0].calls == 1
+
+
+def test_from_a_stage_with_nothing_stored_says_where_to_start(tmp_path, ctx):
+    report = runner.run([make_work()], chain("", ""), Store(tmp_path), ctx, start=1)
+    assert statuses(report) == [("a", "error", False), ("b", "skipped", False)]
+    assert "start from a or earlier" in report.papers[0].stages[0].reason
+
+
+def test_stop_after_a_stage(tmp_path, ctx):
+    report = runner.run([make_work()], chain("", "", ""), Store(tmp_path), ctx, stop=1)
+    assert [r.stage for r in report.papers[0].stages] == ["a", "b"] and report.stop == "b"
+
+
+def test_bad_range_is_refused(tmp_path, ctx):
+    with pytest.raises(ValueError):
+        runner.run([make_work()], chain("", ""), Store(tmp_path), ctx, start=1, stop=0)
+
+
+def test_a_skip_is_stored_and_reused_and_blocks_later_stages(tmp_path, ctx):
+    stages = chain("skip", "")
+    store = Store(tmp_path)
+    report = runner.run([make_work()], stages, store, ctx)
+    assert statuses(report) == [("a", "skipped", False), ("b", "skipped", False)]
+    assert report.papers[0].stages[1].reason == "a skipped"
+    again = runner.run([make_work()], stages, store, ctx)
+    assert statuses(again) == [("a", "skipped", True), ("b", "skipped", False)]
+    assert stages[0].calls == 1
+
+
+def test_an_error_is_reported_not_stored(tmp_path, ctx):
+    stages = chain("fail", "")
+    store = Store(tmp_path)
+    report = runner.run([make_work(), make_work("doi:10.1/y")], stages, store, ctx)
+    assert statuses(report) == [("a", "error", False), ("b", "skipped", False)]
+    assert "ValueError: broken" in report.papers[0].stages[0].reason
+    assert store.read("a", "v1", "doi:10.1/x") is None and len(report.papers) == 2
+
+
+def test_the_cap_stops_the_whole_run(tmp_path):
+    ctx = Context(workdir=tmp_path, budget=Budget(cap_usd=1.0))
+    report = runner.run([make_work(), make_work("doi:10.1/y")], chain("stop", ""), Store(tmp_path), ctx)
+    assert len(report.papers) == 1 and report.spent_usd == 0.5
+    assert report.papers[0].stages[0].cost_usd == 0.5 and "spend cap" in report.papers[0].stages[0].reason
+
+
+def test_spend_is_recorded_per_stage(tmp_path):
+    ctx = Context(workdir=tmp_path, budget=Budget(cap_usd=1.0))
+    report = runner.run([make_work()], chain("pay"), Store(tmp_path), ctx)
+    assert report.summary["a"]["cost_usd"] == 0.25 and ctx.budget.left == 0.75
+
+
+def test_a_stage_that_is_not_ready_runs_as_a_stub(tmp_path, ctx):
+    stages = [Fake("a"), Fake("b", ("a",), not_ready="not merged"), Fake("c", ("b",))]
+    report = runner.run([make_work()], stages, Store(tmp_path), ctx)
+    assert statuses(report) == [("a", "ok", False), ("b", "stub", False), ("c", "skipped", False)]
+    assert report.versions["b"] == "stub" and report.papers[0].stages[1].reason == "not merged"
+
+
+def test_a_new_version_writes_a_new_folder(tmp_path, ctx):
+    store = Store(tmp_path)
+    runner.run([make_work()], [Fake("a")], store, ctx)
+    report = runner.run([make_work()], [Fake("a", version="v2")], store, ctx)
+    assert statuses(report) == [("a", "ok", False)]
+    assert store.read("a", "v1", "doi:10.1/x") and store.read("a", "v2", "doi:10.1/x")
+
+
+class Adopting(Fake):
+    adopt_folder = "legacy"
+
+    def adopt(self, raw, work):
+        return None if raw.get("bad") else self.output(value=raw["value"])
+
+    def cost(self, output):
+        return 0.1
+
+
+def test_outputs_written_outside_the_pipeline_are_adopted(tmp_path, ctx):
+    store = Store(tmp_path)
+    for wid, raw in (("doi:10.1/x", {"value": 1}), ("doi:10.1/y", {"bad": 1}), ("doi:10.1/z", "not json")):
+        p = store.path("legacy", "v1", wid)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(raw) if isinstance(raw, dict) else raw)
+    stage = Adopting("a")
+    report = runner.run([make_work(), make_work("doi:10.1/y"), make_work("doi:10.1/z")], [stage], store, ctx)
+    assert statuses(report, 0) == [("a", "ok", True)]
+    assert report.papers[0].stages[0].reason == "adopted from the bucket runner"
+    assert store.read("a", "v1", "doi:10.1/x").cost_usd == 0.1
+    assert statuses(report, 1) == [("a", "ok", False)] and stage.calls == 2
+
+
+def test_store_and_report_files(tmp_path, ctx):
+    store = Store(tmp_path)
+    report = runner.run([make_work()], chain(""), store, ctx, run_id="r1")
+    path = store.write_report(report)
+    assert path.name == "r1.json" and json.loads(path.read_text())["run_id"] == "r1"
+    assert store.path("a", "v1", "doi:10.1/x").name == f"{slug('doi:10.1/x')}.json" == "doi_10.1_x.json"
+    assert runner.summary([Fake("zz")], report.papers) == {}
+
+
+def test_fingerprint_and_base_version(tmp_path):
+    f = tmp_path / "x.py"
+    f.write_text("a")
+    one = fingerprint([f], {"k": 1})
+    assert one == fingerprint([f, f], {"k": 1}) != fingerprint([f], {"k": 2})
+    f.write_text("b")
+    assert fingerprint([f], {"k": 1}) != one
+    inside = fingerprint([Stage.__module__ and __file__])
+    assert len(inside) == 12
+
+    class Plain(Fake):
+        version = Stage.version
+
+    assert Plain("p").version() == "stub"
+    Plain.code_files = lambda self: [f]
+    assert Plain("p").version() == fingerprint([f])
+    assert Stage.ready(Plain("p")) is None and Stage.cost(Plain("p"), None) == 0.0 and Stage.settings(Plain("p")) == {}
