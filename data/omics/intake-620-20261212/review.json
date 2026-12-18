@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-12T01:22:10Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #620: intake-620-20261212-benchmark-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "Relationship links were added only where the verification pass found the relation stated in a source; kg.json lists each with its locator."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "2cff3c2b38b6630136e9d26cc42b042a5c62a98a9f42a25b8112f0f8e386dc28",
+    "kg.json": "64832350da231cf43bfb9d733352a840e9e96c266704faae50cd2e8313e13c8b"
+  },
+  "source_artifacts": {
+    "intake-620-20261212-source-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda": "ba15ad80b675a6d984e0d21f46c6b1986352cf996664f6cde2b1d52de986d958",
+    "intake-620-20261212-source-www-researchsquare-com-article-rs-11520838-latest-pdf": "ffb51041a715b799ebb803cdd3d5758983748649885a489cd9e47a6f311ff131"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/48912020356"
+}
