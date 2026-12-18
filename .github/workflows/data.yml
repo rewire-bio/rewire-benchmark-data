@@ -259,6 +259,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
+      # The archival agent's tests read PDFs they build.
+      - run: pip install pdfplumber==0.11.4
       - run: python3 kb/migrate.py --check
       - run: python3 kb/curate.py
       - run: python3 kb/board.py
