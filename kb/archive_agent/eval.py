@@ -71,9 +71,10 @@ def load(path: Path) -> list[dict]:
     return [json.loads(x) for x in path.read_text().splitlines() if x.strip()] if path.exists() else []
 
 
-def todo(papers: list[dict], done: list[dict], split: str, limit: int) -> list[dict]:
+def todo(papers: list[dict], done: list[dict], split: str, limit: int, shard: tuple[int, int] = (0, 1)) -> list[dict]:
     seen = {r["work_id"] for r in done}
-    return [p for p in papers if (split == "all" or p["split"] == split) and p["work_id"] not in seen][:limit]
+    left = [p for p in papers if (split == "all" or p["split"] == split) and p["work_id"] not in seen][:limit]
+    return left[shard[0]::shard[1]]
 
 
 def metrics(rows: list[dict]) -> dict:
@@ -134,9 +135,13 @@ def report(rows: list[dict], version: str, total: dict) -> str:
 
 
 def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: float, paper_cap: float,
-        use_browser: bool, archive_one=agent.archive_one, browser_factory=None) -> list[dict]:
+        use_browser: bool, archive_one=agent.archive_one, browser_factory=None, shard=(0, 1),
+        out: Path | None = None) -> list[dict]:
+    """Score papers not yet in results. With a shard (i, n) this process takes every n-th of them and
+    appends to out (its own file), so n processes can run side by side."""
     done = load(results)
-    batch = todo(papers, done, split, limit)
+    batch = todo(papers, done, split, limit, shard)
+    results = out or results
     llm = LLM(cap_usd=cap_usd)
     shared = browser_factory if browser_factory is not None else (SharedBrowser() if use_browser else None)
     with open(results, "a") as fh:
@@ -159,6 +164,22 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
     return done
 
 
+def run_shards(a, argv) -> None:
+    """Start a.workers copies of this command, each on its own shard, then add their rows to results."""
+    import subprocess
+    args = list(argv if argv is not None else sys.argv[1:])
+    procs = [subprocess.Popen([sys.executable, __file__, *args, "--shard", f"{i}/{a.workers}"])
+             for i in range(a.workers)]
+    for p in procs:
+        p.wait()
+    with open(a.results, "a") as fh:
+        for i in range(a.workers):
+            part = Path(f"{a.results}.shard{i}")
+            if part.exists():
+                fh.write(part.read_text())
+                part.unlink()
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -177,6 +198,8 @@ def main(argv=None) -> int:
     r.add_argument("--cap-usd", type=float, default=1.0)
     r.add_argument("--paper-cap-usd", type=float, default=0.10)
     r.add_argument("--no-browser", action="store_true")
+    r.add_argument("--workers", type=int, default=1, help="papers fetched side by side, one process each")
+    r.add_argument("--shard", help=argparse.SUPPRESS)
     c = sub.add_parser("compare")
     c.add_argument("--results", required=True)
     c.add_argument("--baseline", required=True)
@@ -192,6 +215,13 @@ def main(argv=None) -> int:
         print(f"{len(rows)} papers: {sum(x['split'] == 'dev' for x in rows)} dev, {sum(x['split'] == 'test' for x in rows)} test")
     elif a.cmd == "run":
         papers = load(Path(a.papers))
+        if a.shard:
+            i, n = map(int, a.shard.split("/"))
+            run(papers, Path(a.results), a.split, a.limit, a.cap_usd / n, a.paper_cap_usd, not a.no_browser,
+                shard=(i, n), out=Path(f"{a.results}.shard{i}"))
+            return 0
+        if a.workers > 1:
+            run_shards(a, argv)
         rows = run(papers, Path(a.results), a.split, a.limit, a.cap_usd, a.paper_cap_usd, not a.no_browser)
         total = {s: sum(x["split"] == s for x in papers) for s in ("dev", "test")}
         out = Path(a.out)
