@@ -1,0 +1,165 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "statements": 2853068,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "e5ae70f97112a034577410815127b6a2e505bb0c90b934d2b540cf1c7877d894",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [
+    {
+      "entity": "DynamicsPLM",
+      "relation": "family",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "DynamicsPLM",
+      "relation": "variant_of",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "DynamicsPLM",
+      "relation": "alias_of",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-11-29-6b6ce29c073f",
+    "manifest_sha256": "5e78fdf6e48f1c2831abc9333a0172c0b31f853d73604f18df9518910d412d2c",
+    "batch_sha256": "e5ae70f97112a034577410815127b6a2e505bb0c90b934d2b540cf1c7877d894",
+    "added": [
+      {
+        "id": "intake-549-20261203-model-dynamicsplm",
+        "kind": "model",
+        "label": "DynamicsPLM",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-549-20261203-source-dynamicsplm-a-dynamics-enriched-small-protein-language-model-2",
+            "in": "draft",
+            "kind": "source",
+            "label": "DynamicsPLM: A Dynamics-Enriched Small Protein Language Model for Protein Variant Effect Prediction | bioRxiv",
+            "match": "near name"
+          },
+          {
+            "id": "intake-549-20261203-source-dynamicsplm-model-weights-and-zero-shot-results-zenodo-2",
+            "in": "draft",
+            "kind": "source",
+            "label": "DynamicsPLM: model weights and zero-shot results | Zenodo",
+            "match": "near name"
+          },
+          {
+            "id": "intake-549-20261203-source-github-kabir-ai2bio-lab-dynamicsplm-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - kabir-ai2bio-lab/DynamicsPLM · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-549-20261203-source-dynamicsplm-a-dynamics-enriched-small-protein-language-model-2",
+        "kind": "source",
+        "label": "DynamicsPLM: A Dynamics-Enriched Small Protein Language Model for Protein Variant Effect Prediction | bioRxiv",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "gfm-guide-20261014-source-hegde2025",
+            "in": "release",
+            "kind": "source",
+            "label": "Reaping the Fruits of LLM Pruning: Towards Small Language Models for Efficient Non-Coding Variant Effect Prediction",
+            "match": "search"
+          },
+          {
+            "id": "gfm-guides-20261014-gpnmsa-source-biorxiv-v2",
+            "in": "release",
+            "kind": "source",
+            "label": "GPN-MSA: an alignment-based DNA language model for genome-wide variant effect prediction (bioRxiv v2)",
+            "match": "search"
+          },
+          {
+            "id": "structure-informed-plm-2025",
+            "in": "release",
+            "kind": "source",
+            "label": "Structure-Informed Protein Language Models are Robust Predictors for Variant Effects",
+            "match": "search"
+          },
+          {
+            "id": "intake-549-20261203-model-dynamicsplm",
+            "in": "draft",
+            "kind": "model",
+            "label": "DynamicsPLM",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-549-20261203-source-dynamicsplm-model-weights-and-zero-shot-results-zenodo-2",
+        "kind": "source",
+        "label": "DynamicsPLM: model weights and zero-shot results | Zenodo",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "model-pages-20261126-batch2-protrna-source-zenodo",
+            "in": "release",
+            "kind": "source",
+            "label": "Zenodo record 14795554, ProtRNA Model Weights and Datasets, API metadata",
+            "match": "search"
+          },
+          {
+            "id": "intake-549-20261203-model-dynamicsplm",
+            "in": "draft",
+            "kind": "model",
+            "label": "DynamicsPLM",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-549-20261203-source-github-kabir-ai2bio-lab-dynamicsplm-github",
+        "kind": "source",
+        "label": "GitHub - kabir-ai2bio-lab/DynamicsPLM · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-549-20261203-model-dynamicsplm",
+            "in": "draft",
+            "kind": "model",
+            "label": "DynamicsPLM",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
