@@ -138,6 +138,26 @@ def paper_pool(items: list[dict], catalogue: Catalogue, slot: str, limit: int = 
     return sorted(counts, key=lambda e: (-counts[e], e))[:limit]
 
 
+def system_label(item: dict, catalogue: Catalogue, entity: str | None) -> str | None:
+    """The label of a mention that names this system: the one the best candidate for the entity was
+    found in. None when the entity is None or was found outside the labels (file locator, title,
+    the paper's other rows)."""
+    if not entity:
+        return None
+    for _, found, text in candidates(item, catalogue, "system") + loose(item, catalogue, "system", limit=20):
+        if found == entity and text in item["labels"]:
+            return text
+    return None
+
+
+def decisions(items: list[dict], predictions: dict[str, dict], catalogue: Catalogue) -> dict[str, dict]:
+    """For the record writer: per mention id, the system record a matcher chose and which of the
+    mention's labels names it, so the writer need not guess the system label from its position."""
+    return {i["id"]: {"system": predictions[i["id"]]["system"],
+                      "system_label": system_label(i, catalogue, predictions[i["id"]]["system"])}
+            for i in items if i["id"] in predictions}
+
+
 def ranked(item: dict, catalogue: Catalogue, least: int = -1) -> dict:
     """The best candidate for each slot. `least` is the weakest place a system may be taken from."""
     out = {}

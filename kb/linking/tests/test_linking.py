@@ -432,3 +432,15 @@ def test_a_model_run_stopped_at_its_cap_keeps_the_papers_it_finished(tmp_path, c
 
     got = link_model.match_all(rows, cat, store.records, Capped())
     assert set(got) == {"src-a"} and "stopped at the spend cap after 1 of 2 papers" in capsys.readouterr().out
+
+
+def test_decisions_name_the_label_that_holds_the_system():
+    store = Store()
+    catalogue = Catalogue(store, store.reach())
+    base = {"paper": "p-none", "paper_title": "A study of nothing in particular", "locator": ""}
+    rows = [{**base, "id": "1", "labels": ["RNA-protein", "AlphaFold 3"]}, {**base, "id": "2", "labels": ["qzxv wkjp"]}]
+    predictions = {r["id"]: match.ranked(r, catalogue) for r in rows}
+    got = match.decisions(rows + [{**base, "id": "3", "labels": []}], predictions, catalogue)
+    assert store.records[got["1"]["system"]]["name"] == "AlphaFold 3" and got["1"]["system_label"] == "AlphaFold 3"
+    assert got["2"] == {"system": None, "system_label": None} and "3" not in got
+    assert match.system_label(rows[1], catalogue, got["1"]["system"]) is None
