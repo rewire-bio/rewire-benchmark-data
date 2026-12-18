@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "2cff3c2b38b6630136e9d26cc42b042a5c62a98a9f42a25b8112f0f8e386dc28",
+  "links": [
+    {
+      "from": "intake-620-20261212-benchmark-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda",
+      "relation": "evaluates_task",
+      "to": "catalog-task-rna-secondary-structure",
+      "to_name": null,
+      "in": "store",
+      "locator": "https://www.researchsquare.com/article/rs-11520838/v1 abstract and title: the benchmark evaluates RNA secondary structure prediction"
+    }
+  ],
+  "duplicate_rulings": [],
+  "rejected_links": [
+    {
+      "entity": "A unified benchmark of deep learning methods for RNA secondary structure prediction",
+      "relation": "evaluates_task",
+      "target": "reported-task-a2bf7ddbc71d23",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "A unified benchmark of deep learning methods for RNA secondary structure prediction",
+      "relation": "evaluates_task",
+      "target": "reported-task-016f70615f2cfc",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "batch_sha256": "2cff3c2b38b6630136e9d26cc42b042a5c62a98a9f42a25b8112f0f8e386dc28",
+    "added": [
+      {
+        "id": "intake-620-20261212-benchmark-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda",
+        "kind": "benchmark",
+        "label": "A unified benchmark of deep learning methods for RNA secondary structure prediction",
+        "links": [
+          {
+            "relation": "evaluates_task",
+            "target_id": "catalog-task-rna-secondary-structure"
+          }
+        ],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-protein-20261011-deepprotein-benchmark-deepprotein",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "DeepProtein benchmark",
+            "match": "search"
+          },
+          {
+            "id": "discovery-benchmark-hest-benchmark",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "HEST-Benchmark",
+            "match": "search"
+          },
+          {
+            "id": "intake-620-20261212-source-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda",
+            "in": "draft",
+            "kind": "source",
+            "label": "A unified benchmark of deep learning methods for RNA secondary structure prediction | Research Square",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-620-20261212-source-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda",
+        "kind": "source",
+        "label": "A unified benchmark of deep learning methods for RNA secondary structure prediction | Research Square",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "debfold-2024",
+            "in": "release",
+            "kind": "source",
+            "label": "DEBFold: Computational Identification of RNA Secondary Structures for Sequences across Structural Families Using Deep Learning",
+            "match": "search"
+          },
+          {
+            "id": "evidence-expansion-p2-debfold-2024-e8f960eafb7f",
+            "in": "release",
+            "kind": "source",
+            "label": "DEBFold: Computational Identification of RNA Secondary Structures for Sequences across Structural Families Using Deep Learning",
+            "match": "search"
+          },
+          {
+            "id": "lit-rna-20261011-rna3d-source-ludaic2026",
+            "in": "release",
+            "kind": "source",
+            "label": "Limits of deep-learning-based RNA prediction methods",
+            "match": "search"
+          },
+          {
+            "id": "intake-620-20261212-benchmark-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "A unified benchmark of deep learning methods for RNA secondary structure prediction",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-620-20261212-source-www-researchsquare-com-article-rs-11520838-latest-pdf",
+        "kind": "source",
+        "label": "www.researchsquare.com/article/rs-11520838/latest.pdf",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      }
+    ]
+  }
+}
