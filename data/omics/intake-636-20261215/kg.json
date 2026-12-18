@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-14-54879934c277",
+    "statements": 2896491,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "2e0328e27935bdcfaba3025d4bc794c3c5b77464eb89d9a4e9fb743904c8360f",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "GPT-6 as a Universal Foundation Model for Protein Biology: Beyond Specialized Models",
+      "id": "benchbench-cloning-20261106-model-gpt-6-astra",
+      "label": "GPT-6 Astra",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The store record describes gpt-6-astra, served over the API to plan molecular cloning experiments and to grade construction plans. The new record is the GPT-6 family used for protein design."
+    },
+    {
+      "entity": "GPT-6 as a Universal Foundation Model for Protein Biology: Beyond Specialized Models",
+      "id": "ucpheno-20261022-model-gpt-5-6-sol",
+      "label": "GPT-5.6 Sol",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The store record is the hosted GPT-5.6 Sol, a different model generation. The OpenAI page mentions GPT-5.6 only as a comparison."
+    },
+    {
+      "entity": "GPT-6 as a Universal Foundation Model for Protein Biology: Beyond Specialized Models",
+      "id": "benchbench-cloning-20261106-model-gpt-6-1-sol",
+      "label": "GPT-6.1 Sol",
+      "kind": "model",
+      "ruling": "distinct",
+      "locator": "The store record is gpt-6.1-sol, a specific API-served model used for cloning planning. The new entity is the GPT-6 family."
+    }
+  ],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-14-54879934c277",
+    "manifest_sha256": "72403d8e3a6f88bcab8a3a539fa5e9025a072468f902a72fd3fd2d0076b59e0f",
+    "batch_sha256": "2e0328e27935bdcfaba3025d4bc794c3c5b77464eb89d9a4e9fb743904c8360f",
+    "added": [
+      {
+        "id": "intake-636-20261215-model-gpt-6",
+        "kind": "model",
+        "label": "GPT-6",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "ucpheno-20261022-model-gpt-5-6-sol",
+            "in": "release",
+            "kind": "model",
+            "label": "GPT-5.6 Sol",
+            "match": "search"
+          },
+          {
+            "id": "benchbench-cloning-20261106-model-gpt-6-astra",
+            "in": "release",
+            "kind": "model",
+            "label": "GPT-6 Astra",
+            "match": "search"
+          },
+          {
+            "id": "benchbench-cloning-20261106-model-gpt-6-1-sol",
+            "in": "release",
+            "kind": "model",
+            "label": "GPT-6.1 Sol",
+            "match": "search"
+          },
+          {
+            "id": "intake-636-20261215-source-gpt-6-models-demonstrate-intrinsic-protein-design-capabiliti",
+            "in": "draft",
+            "kind": "source",
+            "label": "GPT-6 models demonstrate intrinsic protein-design capabilities | OpenAI",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-636-20261215-source-gpt-6-models-demonstrate-intrinsic-protein-design-capabiliti",
+        "kind": "source",
+        "label": "GPT-6 models demonstrate intrinsic protein-design capabilities | OpenAI",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-636-20261215-model-gpt-6",
+            "in": "draft",
+            "kind": "model",
+            "label": "GPT-6",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}

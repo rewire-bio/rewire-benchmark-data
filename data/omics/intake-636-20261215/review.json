@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-15T04:46:55Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #636: intake-636-20261215-model-gpt-6. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "2e0328e27935bdcfaba3025d4bc794c3c5b77464eb89d9a4e9fb743904c8360f",
+    "kg.json": "d5eb95dba2c80beda358d70129fb85bf666d880bfcb22af0310a684fc57a4f19"
+  },
+  "source_artifacts": {
+    "intake-636-20261215-source-gpt-6-models-demonstrate-intrinsic-protein-design-capabiliti": "50f250e6c240439a95e075a46502fe4bd8ac9c3ad0116a37726b3a09f8516d26"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/49465079114"
+}
