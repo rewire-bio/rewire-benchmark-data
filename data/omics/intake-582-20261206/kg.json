@@ -1,0 +1,139 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "statements": 2896299,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "6d63d611cd8441f15eae112d463af12fe14476a55b0db0e08b629236f815269f",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "SAbDab2-Bench",
+      "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+      "label": "BioML-bench",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "different_resource: stored description says it tests LLM agents on end-to-end biomedical machine learning tasks graded against human leaderboards; SAbDab2-Bench is a set of 88 antibody-antigen complexes for co-folding evaluation (PMC article, section 2.1)"
+    },
+    {
+      "entity": "SAbDab2-Bench",
+      "id": "benchbench-cloning-20261106-benchmark-suite",
+      "label": "BenchBench-Cloning",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "different_resource: stored description gives 65 molecular cloning tasks for language-model agents"
+    },
+    {
+      "entity": "SAbDab2-Bench",
+      "id": "benchbench-cloning-20261106-benchmark-protocol-development",
+      "label": "BenchBench-Cloning protocol-development set",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "different_resource: stored description gives 50 cloning-protocol tasks and its source is arXiv:2610.33355, not this paper"
+    }
+  ],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-05-3e2c76d6f9ad",
+    "manifest_sha256": "44ffc5ba550ecb6588c1bc3425b8f3cb487ca752f2616c564d8f7018ca11e682",
+    "batch_sha256": "6d63d611cd8441f15eae112d463af12fe14476a55b0db0e08b629236f815269f",
+    "added": [
+      {
+        "id": "intake-582-20261206-benchmark-sabdab2-bench",
+        "kind": "benchmark",
+        "label": "SAbDab2-Bench",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "BioML-bench",
+            "match": "search"
+          },
+          {
+            "id": "benchbench-cloning-20261106-benchmark-suite",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "BenchBench-Cloning",
+            "match": "search"
+          },
+          {
+            "id": "benchbench-cloning-20261106-benchmark-protocol-development",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "BenchBench-Cloning protocol-development set",
+            "match": "search"
+          },
+          {
+            "id": "intake-582-20261206-source-beyond-alphafold-3-a-standardised-benchmark-of-open-source-c",
+            "in": "draft",
+            "kind": "source",
+            "label": "Beyond AlphaFold 3: a standardised benchmark of open-source co-folding models for antibody-antigen complexes, from docking accuracy to interaction specificity - PMC",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-582-20261206-source-beyond-alphafold-3-a-standardised-benchmark-of-open-source-c",
+        "kind": "source",
+        "label": "Beyond AlphaFold 3: a standardised benchmark of open-source co-folding models for antibody-antigen complexes, from docking accuracy to interaction specificity - PMC",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lipp-2026",
+            "in": "release",
+            "kind": "source",
+            "label": "The LiPP Benchmark Set for Modeling Lipid–Protein Complexes: Comparison of Co-Folding and Docking Methods",
+            "match": "search"
+          },
+          {
+            "id": "evidence-expansion-p2-lipp-2026-6ff34f2f709a",
+            "in": "release",
+            "kind": "source",
+            "label": "The LiPP Benchmark Set for Modeling Lipid–Protein Complexes: Comparison of Co-Folding and Docking Methods",
+            "match": "search"
+          },
+          {
+            "id": "evidence-alphafold-paper",
+            "in": "release",
+            "kind": "source",
+            "label": "AlphaFold 3 paper",
+            "match": "search"
+          },
+          {
+            "id": "intake-582-20261206-benchmark-sabdab2-bench",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "SAbDab2-Bench",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
