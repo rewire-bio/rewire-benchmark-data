@@ -1,0 +1,79 @@
+name: Archive the source copies in data/omics
+
+# Uploads the source copies that kb/format/evict.py plans to move out of data/omics, as flat-store
+# objects (<sha256>.gz, keyed by the SHA-256 of the original bytes), for any the bucket lacks. Then
+# lists the keys the bucket holds, so `python -m kb.format evict apply --present present.txt` deletes
+# only copies that are safely in R2. Dispatches archive-build so the new objects are filed into works.
+# dry_run (the default) uploads nothing and only reports.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only report what would be uploaded
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: archive-build
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Plan and stage the objects
+        run: |
+          python -m kb.format evict plan --out "$RUNNER_TEMP/plan.jsonl"
+          python -m kb.format evict stage --plan "$RUNNER_TEMP/plan.jsonl" --objects "$RUNNER_TEMP/objects"
+      - name: Upload what the bucket lacks, and list what it holds
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          aws s3 ls "s3://$R2_BUCKET/" --endpoint-url "$endpoint" | awk '{print $4}' | grep -E '^[0-9a-f]{64}\.gz$' \
+            | sed 's/\.gz$//' | sort -u > "$RUNNER_TEMP/bucket.txt"
+          uploaded=0; lacking=0
+          : > "$RUNNER_TEMP/present.txt"
+          for key in $(python -c "import json,sys; [print(json.loads(l)['sha256']) for l in open(sys.argv[1]) if l.strip()]" "$RUNNER_TEMP/plan.jsonl" | sort -u); do
+            if grep -qx "$key" "$RUNNER_TEMP/bucket.txt"; then echo "$key" >> "$RUNNER_TEMP/present.txt"; continue; fi
+            lacking=$((lacking+1))
+            if [ "$DRY_RUN" != true ]; then
+              aws s3 cp "$RUNNER_TEMP/objects/$key.gz" "s3://$R2_BUCKET/$key.gz" --endpoint-url "$endpoint" \
+                --content-type application/gzip --only-show-errors
+              aws s3api head-object --bucket "$R2_BUCKET" --key "$key.gz" --endpoint-url "$endpoint" >/dev/null
+              echo "$key" >> "$RUNNER_TEMP/present.txt"; uploaded=$((uploaded+1))
+            fi
+          done
+          echo "planned: $(grep -c . "$RUNNER_TEMP/plan.jsonl"); lacking in bucket: $lacking; uploaded: $uploaded;" \
+            "present now: $(sort -u "$RUNNER_TEMP/present.txt" | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
+          sort -u -o "$RUNNER_TEMP/present.txt" "$RUNNER_TEMP/present.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: omics-evict
+          path: |
+            ${{ runner.temp }}/plan.jsonl
+            ${{ runner.temp }}/present.txt
+      - name: File the new objects into the archive
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run archive-build.yml --repo "$GITHUB_REPOSITORY" --ref main

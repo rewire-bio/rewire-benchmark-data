@@ -583,6 +583,7 @@ rbs:ResultAttributes a sh:NodeShape ;
         [ sh:path rb:eligibleCount ; sh:maxCount 1 ; sh:datatype xsd:integer ] ,
         [ sh:path rb:evidenceExperimentSetId ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:evidenceOverlap ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
+        [ sh:path rb:extractionId ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:hardware ; sh:maxCount 1 ; sh:datatype xsd:string ] ,
         [ sh:path rb:hitGenes ; sh:datatype xsd:string ] ,
         [ sh:path rb:integerTestDenominators ; sh:maxCount 1 ; sh:datatype xsd:string ] ,

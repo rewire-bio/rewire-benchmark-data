@@ -910,6 +910,12 @@ rb:expectedBy a owl:DatatypeProperty ;
     schema:domainIncludes rb:Claim ;
     schema:rangeIncludes xsd:date .
 
+rb:extractionId a owl:DatatypeProperty ;
+    rdfs:label "extraction id"@en ;
+    rdfs:comment "The extraction_id attribute of result records."@en ;
+    schema:domainIncludes rb:Result ;
+    schema:rangeIncludes xsd:string .
+
 rb:extractionMethod a owl:DatatypeProperty ;
     rdfs:label "extraction method"@en ;
     rdfs:comment "The extraction_method attribute of source records."@en ;

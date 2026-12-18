@@ -16,7 +16,7 @@ ingestion       ->  1. file: the upload becomes a new version of its work in arc
 
 1. **File.** Each upload whose `upload.json` is complete is checked again with `kb/works/check_bytes.py` and added to its work's OCFL object in `archive/` (a new version; nothing earlier is rewritten), with the RO-Crate metadata of each file. `index/` is rebuilt. The upload is then removed from `inbox/`. An upload that fails the check stays in `inbox/` with a reason. The archive layout is in [kb/archive/README.md](../kb/archive/README.md).
 2. **Extract.** `extract-bucket.yml` reads each work that has no extraction at the current extractor version, with a spend cap. A changed extractor version redoes every work, so all results come from one version.
-3. **Records.** The extractions are matched to entities in the store and written as `needs_review` records, as `kb/promote.py` does for table candidates below.
+3. **Records.** `kb/intake/run.py` takes each paper's extraction and writes a batch folder: `batch.jsonl` (`needs_review` configurations, protocols, evaluations and results, with systems linked by the `kb/linking` matcher), `entity-requests.json` (systems the matcher could not place, for the [intake agent](agents.md)) and `receipt.json` (counts, cost, extractor version). A value becomes a result only when it parses as one number and its labels or its table caption name exactly one metric in `data/vocab/metric.ttl`; printed metric names outside the vocabulary are counted in the receipt's requests, not written. The batch is added with `npm run records -- add` like any other.
 
 A run is the same whether it starts from the archival agent, from a manual dispatch or on a schedule: it takes what is in `inbox/` and what lacks an extraction, so a missed event is picked up by the next run.
 
@@ -28,7 +28,7 @@ A run is the same whether it starts from the archival agent, from a manual dispa
 | A workflow that listens for `archive-inbox` | Not built. Nothing starts on the event yet |
 | File an inbox upload into `archive/` | Not built. `archive-build.yml` builds `archive/` from the old flat store and the repository index, not from `inbox/` |
 | Extract with the pinned version | Built (`extract-bucket.yml`), started by hand or by `paper-added`. Paused: no extraction spend until Tim restarts it. Until then the pipeline must stop after filing, or run extraction with `cap_usd` 0 |
-| Extractions to store records | Not built (entity matching) |
+| Extractions to store records | Built as a command (`kb/intake/run.py`), not yet run by a workflow. On the dev papers (18 December) it writes 7,605 of 17,308 extracted values as results and links 84% of them to a system in the store (link accuracy not yet measured); those results cover half of the gold result cells, and most of the rest use metrics the vocabulary lacks. No benchmark links and almost no dataset links yet. Origin is written as `unreported` and the comparison fields (split, adaptation, aggregation) are not filled |
 
 The per-paper path below (`kb/ingest.py`, `ingest.yml`) is the older one. It fetches a paper itself from a `paper` issue or a file committed under the repository's `inbox/`. Its fetching is the archival agent's job now, and its table reading is the extractor's; its record promotion and grounding are what step 3 will reuse.
 
