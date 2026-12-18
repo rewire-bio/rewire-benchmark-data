@@ -105,7 +105,7 @@ def test_figure_arm_sends_figure_files_and_emits_values(tmp_path):
 def test_table_arm_falls_back_to_rules_when_the_call_fails(tmp_path, monkeypatch):
     make_pdf(tmp_path, "paper.pdf", ["blank"])
     words, page_lines = lines(["Model", "AUROC", "AUPRC"], ["A", "0.1", "0.2"], ["B", "0.3", "0.4"], ["C", "0.5", "0.6"])
-    monkeypatch.setattr(pages, "walk", lambda folder, xt, ls: [(folder / "paper.pdf", "paper.pdf", 1, 1, None, words, page_lines)])
+    monkeypatch.setattr(pages, "walk", lambda folder, xt, ls, skip=(): [(folder / "paper.pdf", "paper.pdf", 1, 1, None, words, page_lines)])
     monkeypatch.setattr(pages, "png", lambda page, dpi: b"png")
     answered = FakeSession({"tables": [{"caption": "Table 1", "columns": ["AUROC"], "rows": [{"label": "A", "cells": ["0.1"]}]}]})
     preds = pdf_table_pages.extract(tmp_path, tmp_path, {"min_text_words": 5}, answered, 0)
@@ -152,3 +152,13 @@ def test_table_cells_keeps_a_value_printed_with_spaces_around_its_spread():
                "rows": [{"label": "100M", "cells": ["613,371 ± 22,439", "see text"]}]}]
     cells = pdf_table_pages.table_cells(tables, {**pdf_table_pages.DEFAULTS})
     assert [c["value"] for c in cells] == ["613,371 ± 22,439"]
+
+
+def test_a_pdf_kept_for_figures_is_not_walked_for_tables(tmp_path):
+    import json
+    (tmp_path / "manifest.json").write_text(json.dumps({"files": [
+        {"path": "a.pdf", "role": pages.FIGURES_ONLY}, {"path": "b.pdf", "role": "main article"}]}))
+    assert pages.figures_only(tmp_path) == {"a.pdf"}
+    assert pages.figures_only(tmp_path / "none") == set()
+    (tmp_path / "a.pdf").write_bytes(b"not a pdf")
+    assert list(pages.walk(tmp_path, 1.5, 3, {"a.pdf"})) == []

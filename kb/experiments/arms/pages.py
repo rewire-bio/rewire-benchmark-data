@@ -78,12 +78,24 @@ def page_image(path: Path, number: int, page, dpi: int) -> dict:
     return block
 
 
-def walk(folder: Path, x_tolerance: float, line_slack: float):
+FIGURES_ONLY = "article figures"  # manifest role of a PDF kept beside the article's markup
+
+
+def figures_only(folder: Path) -> set[str]:
+    """PDFs read for their figures alone, because the article's text and tables come from markup."""
+    manifest = folder / "manifest.json"
+    files = json.loads(manifest.read_text()).get("files", []) if manifest.is_file() else []
+    return {f["path"] for f in files if f.get("role") == FIGURES_ONLY}
+
+
+def walk(folder: Path, x_tolerance: float, line_slack: float, skip: set[str] = frozenset()):
     """Yields (relative file name, page number from 1, page count, pdfplumber page, words, lines)."""
     import pdfplumber
     logging.getLogger("pdfminer").setLevel(logging.ERROR)
     for path in sorted(folder.rglob("*.pdf")):
         rel = path.relative_to(folder).as_posix()
+        if rel in skip:
+            continue
         with pdfplumber.open(path) as pdf:
             for number, page in enumerate(pdf.pages, 1):
                 words = page.extract_words(x_tolerance=x_tolerance)

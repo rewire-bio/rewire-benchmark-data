@@ -1,6 +1,8 @@
 import hashlib
+import io
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,8 +44,9 @@ def test_version_is_stable_and_names_the_output():
 def test_paper_files_reads_one_form_of_the_article_and_every_supplement():
     files = run.paper_files(work([f("landing-page", "text/html", "l"), f("article-xml"), f("supplement", "application/zip", "z"),
                                   f("article-pdf", "application/pdf", "p")]))
-    assert [(x["path"], x["role"]) for x in files] == [("article-xml-0.xml", "main article"), ("supplement-1/", "supplement")]
-    assert files[1]["unpacked_from_zip"] is True
+    assert [(x["path"], x["role"]) for x in files] == [
+        ("article-pdf-0.pdf", "article figures"), ("article-xml-1.xml", "main article"), ("supplement-2/", "supplement")]
+    assert files[2]["unpacked_from_zip"] is True
 
 
 def test_article_forms_prefers_markup_unless_it_is_too_small_to_be_the_article():
@@ -68,8 +71,14 @@ def test_untyped_supplement_takes_its_type_from_the_origin_name():
 def test_data_files_are_read_and_untyped_files_are_typed_from_their_bytes():
     files = run.paper_files(work([f("article-xml"), f("other", "binary/octet-stream", "d"), f("metadata", "application/json", "m")]))
     assert [x["path"] for x in files] == ["article-xml-0.xml", "other-1.bin"]
-    assert run.sniffed(b"%PDF-1.7 ...") == "pdf" and run.sniffed(b"PK\x03\x04 xl/workbook.xml") == "xlsx"
-    assert run.sniffed(b"PK\x03\x04 data/a.csv") == "zip" and run.sniffed(b"plain") is None
+    def zipped(name):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(name, "x")
+        return buf.getvalue()
+    assert run.sniffed(b"%PDF-1.7 ...") == "pdf" and run.sniffed(zipped("xl/workbook.xml")) == "xlsx"
+    assert run.sniffed(zipped("data/xl/workbook.xml")) == "zip" and run.sniffed(b"plain") is None
+    assert run.sniffed(b"PK not a zip") is None
     assert run.placed(files[1], "zip") == {**files[1], "path": "other-1/", "unpacked_from_zip": True}
 
 
@@ -104,8 +113,7 @@ def test_manifests_writes_one_file_per_paper(tmp_path):
 
 
 def test_paper_files_carry_the_path_each_file_had_before():
-    files = run.paper_files(work([f("article-xml"), f("article-pdf", "application/pdf", "p"),
-                                  f("supplement", "text/csv", "c")]))
+    files = run.paper_files(work([f("article-xml"), f("article-html", "text/html", "h"), f("supplement", "text/csv", "c")]))
     assert [(x["path"], x["earlier_path"]) for x in files] == [
         ("article-xml-0.xml", "article-xml-1.xml"), ("supplement-1.csv", "supplement-2.csv")]
 

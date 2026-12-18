@@ -64,7 +64,8 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     model = (config.get("models") or MODELS)[0]
     system = (HERE / PROMPT).read_text()
     preds = []
-    for path, rel, number, _, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"]):
+    for path, rel, number, _, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"],
+                                                              pages.figures_only(folder)):
         cells, sent = None, pages.has_table(lines, cfg["min_rows"])
         if sent:
             content = [pages.page_image(path, number, page, cfg["dpi"])]

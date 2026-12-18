@@ -150,7 +150,13 @@ class ExtractStage(Stage):
         tau = json.loads((legacy.KB / "gold/scorer-threshold.json").read_text())["tau"]
         placed = getattr(output, "files", None) or extractor().paper_files(work.model_dump())
         ours = {f["sha256"]: f["path"] for f in placed}
-        preds = remap([r.model_dump() for r in output.records], ours, ctx.settings.get("gold_paths", gold_paths)(paper))
+        theirs = ctx.settings.get("gold_paths", gold_paths)(paper)
+        # The gold judges only the files it was labelled from; values from any other file (the PDF
+        # kept for figures beside an XML article) are neither right nor wrong by it.
+        covered = tuple(path for sha, path in ours.items() if sha in theirs)
+        judged = [r.model_dump() for r in output.records if (r.file or "").startswith(covered)]
+        metrics["values_outside_gold_files"] = len(output.records) - len(judged)
+        preds = remap(judged, ours, theirs)
         scores = ledger.paper_scores(gold, items, preds, tau)
         metrics.update(
             {

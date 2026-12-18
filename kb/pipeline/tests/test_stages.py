@@ -116,10 +116,14 @@ def test_extract_scores_a_gold_paper_with_paths_mapped_to_the_gold(ctx, monkeypa
     out = Extraction(
         work_id="doi:10.1/x",
         extractor_version="v",
-        records=[{"pred_id": "a", "kind": "table", "value": "1", "file": "article-xml-0.xml", "labels": ["A"]}],
+        records=[
+            {"pred_id": "a", "kind": "table", "value": "1", "file": "article-xml-0.xml", "labels": ["A"]},
+            {"pred_id": "b", "kind": "figure", "value": "2", "file": "article-pdf-9.pdf", "labels": ["A"]},
+        ],
+        files=[{"sha256": SHA, "path": "article-xml-0.xml"}, {"sha256": "p" * 64, "path": "article-pdf-9.pdf"}],
     )
     ev = extract.ExtractStage().evaluate(make_work(), out, {}, ctx)
-    assert seen["preds"][0]["file"] == "fullText.xml"
+    assert [p["file"] for p in seen["preds"]] == ["fullText.xml"] and ev.metrics["values_outside_gold_files"] == 1
     assert ev.status == "measured" and ev.metrics["gold_f1"] == 0.5 and ev.metrics["gold_recall_markup_table"] == 0.5
     assert ev.metrics["gold_recall_text"] is None
     ctx.settings["extract_f1_bar"] = 0.6
@@ -133,7 +137,10 @@ def test_remap_handles_unpacked_zips_and_unknown_files():
     recs = [{"file": "supplement-1/a/b.xlsx"}, {"file": "article-xml-0.xml"}, {"file": "other.pdf"}, {"file": None}]
     out = extract.remap(recs, {"z": "supplement-1/", "x": "article-xml-0.xml", "q": "q"}, {"z": "S1/", "x": "f.xml"})
     assert [r["file"] for r in out] == ["S1/a/b.xlsx", "f.xml", "other.pdf", None]
-    tables = [{"file": "supplement-1/a/b.xlsx", "table_ref": "supplement-1/a/b.xlsx!Sheet1"}, {"file": "x.pdf", "table_ref": "Table 2"}]
+    tables = [
+        {"file": "supplement-1/a/b.xlsx", "table_ref": "supplement-1/a/b.xlsx!Sheet1"},
+        {"file": "x.pdf", "table_ref": "Table 2"},
+    ]
     out = extract.remap(tables, {"z": "supplement-1/"}, {"z": "S1/"})
     assert [r["table_ref"] for r in out] == ["S1/a/b.xlsx!Sheet1", "Table 2"]
     assert extract.shape(Extraction(work_id="w", extractor_version="v", records=[]))["with_file"] is None

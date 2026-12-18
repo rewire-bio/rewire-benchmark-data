@@ -26,9 +26,11 @@ In the bucket (.github/workflows/extract-bucket.yml):
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlparse
 
@@ -70,8 +72,8 @@ MARKUP_MIN_BYTES = 40_000
 
 
 def article_forms(files: list[dict]) -> list[dict]:
-    """The one form of the article to read: its XML, else its HTML, else its PDFs. Markup has the
-    tables as tables, so it is read in place of the PDF, not beside it; reading both pays twice and
+    """The one form of the article read for text and tables: its XML, else its HTML, else its PDFs.
+    Markup has the tables as tables; reading the PDF's text and tables as well pays twice and
     reports every table value twice."""
     for role in ("article-xml", "article-html"):
         forms = [f for f in files if f["role"] == role and (f.get("bytes") or MARKUP_MIN_BYTES) >= MARKUP_MIN_BYTES]
@@ -92,11 +94,14 @@ def extension(f: dict) -> str:
 def paper_files(work: dict) -> list[dict]:
     """The files of a work the extractor reads, with the path each gets in the source folder."""
     out = []
-    chosen = article_forms(work["files"]) + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES]
+    forms = article_forms(work["files"])
+    # Figures exist only as page images, so beside markup the PDF is kept for the figure step alone.
+    figures = [f for f in work["files"] if f["role"] == "article-pdf" and f not in forms]
+    chosen = forms + figures + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES]
     before = earlier_paths(work)
     for i, f in enumerate(sorted(chosen, key=lambda f: (f["role"], f["sha256"]))):
-        entry = {"sha256": f["sha256"], "role": "main article" if f["role"].startswith("article") else "supplement",
-                 "media_type": f["media_type"], "stem": f"{f['role']}-{i}"}
+        role = "main article" if f in forms else pipeline.pages.FIGURES_ONLY if f in figures else "supplement"
+        entry = {"sha256": f["sha256"], "role": role, "media_type": f["media_type"], "stem": f"{f['role']}-{i}"}
         if f["sha256"] in before:
             entry["earlier_path"] = before[f["sha256"]]
         out.append(placed(entry, extension(f)))
@@ -127,7 +132,11 @@ def sniffed(raw: bytes) -> str | None:
     if raw.startswith(b"%PDF"):
         return "pdf"
     if raw.startswith(b"PK"):
-        return "xlsx" if b"xl/workbook.xml" in raw else "zip"
+        try:
+            names = zipfile.ZipFile(io.BytesIO(raw)).namelist()
+        except zipfile.BadZipFile:
+            return None
+        return "xlsx" if "xl/workbook.xml" in names else "zip"
     return None
 
 
