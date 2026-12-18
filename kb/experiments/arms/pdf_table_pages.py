@@ -19,7 +19,7 @@ PROMPT = "prompts/pdf_table_pages.md"
 PARTS = (pages, pdf_rules)
 HERE = Path(__file__).resolve().parents[1]
 DEFAULTS = {**pdf_rules.DEFAULTS, "dpi": 150, "min_rows": 3, "text_layer": True, "ground": True,
-            "numeric_only": True, "other_pages": "rules", "min_text_words": 20}
+            "numeric_only": True, "other_pages": "failed", "min_text_words": 20}
 
 SCHEMA = {
     "type": "object",
@@ -65,8 +65,8 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     system = (HERE / PROMPT).read_text()
     preds = []
     for path, rel, number, _, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"]):
-        cells = None
-        if pages.has_table(lines, cfg["min_rows"]):
+        cells, sent = None, pages.has_table(lines, cfg["min_rows"])
+        if sent:
             content = [pages.page_image(path, number, page, cfg["dpi"])]
             if cfg["text_layer"]:
                 content.append({"type": "text", "text": "Text layer of this page, one line per printed line:\n"
@@ -76,7 +76,8 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
             if answer["data"] is not None:
                 cells = grounded(table_cells(answer["data"]["tables"], cfg), words, cfg)
         if cells is None:
-            cells = pdf_rules.page_cells(words, cfg) if cfg["other_pages"] == "rules" else []
+            rules = cfg["other_pages"] == "rules" or (cfg["other_pages"] == "failed" and sent)
+            cells = pdf_rules.page_cells(words, cfg) if rules else []
         for cell in cells:
             preds.append({
                 "pred_id": f"m{len(preds):07d}", "kind": "table", "file": rel, "table_ref": None, "address": None,
