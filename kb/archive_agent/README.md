@@ -32,6 +32,9 @@ Locally (writes to a folder, not the bucket):
    save_page or done. On every page it opens, links that are supplementary files on the usual
    publisher sites (Springer Nature ESM, Elsevier mmcN, bioRxiv media-N, /doi/suppl/, data files) are
    downloaded by code without asking the model. It cannot type, sign in or pass a captcha. 25 steps and 0.10 USD per paper at most.
+   With no full text at all, the agent looks the DOI up in DeepDyve (`DEEPDYVE_API_KEY`). Its API gives
+   metadata only, so nothing is downloaded from it: the run lists each such paper with its DeepDyve page
+   in `closed-on-deepdyve.md`, for a subscriber to open in their own browser.
 5. **Check** (`check.py`): every download goes through the thresholds of `kb/works/check_bytes.py`,
    so a landing page or bot check never counts as the article.
 6. **Write** `inbox/<yyyy-mm-dd>/gha-<run_id>-<n>/`: the files, `agent-log.json` (every step, sha256 of
@@ -54,7 +57,7 @@ cost, and a reply without one is priced high so the cap still holds.
 
 ## Secrets
 
-`R2_*` (set), `OPENROUTER_API_KEY`, `UNPAYWALL_EMAIL`, optional `ARCHIVE_NOTIFY_TOKEN`.
+`R2_*` (set), `OPENROUTER_API_KEY`, `UNPAYWALL_EMAIL`, `DEEPDYVE_API_KEY`, optional `ARCHIVE_NOTIFY_TOKEN`.
 
 ## Benchmark
 

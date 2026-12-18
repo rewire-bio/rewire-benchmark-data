@@ -268,6 +268,37 @@ class TestRound5(unittest.TestCase):
         self.assertFalse(any("supplementaryFiles" in e["url"] for e in log))
 
 
+class TestDeepDyve(unittest.TestCase):
+    def test_lookup_takes_the_exact_doi_and_waits_on_429(self):
+        import io
+        import urllib.error
+        from kb.archive_agent import deepdyve
+        deepdyve._state.update(last=0.0, calls=0)
+        body = json.dumps({"results": [{"doi": "10.1/other", "url": "u0"},
+                                       {"doi": "10.1038/S41564-018-0349-6", "dd_doc_id": "5Pc", "url": "https://www.deepdyve.com/lp/x",
+                                        "access": "litstream", "title": "T"}]}).encode()
+        calls, slept = [], []
+
+        class Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(req, timeout):
+            calls.append(req)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(req.full_url, 429, "slow down", {"Retry-After": "7"}, None)
+            return Resp(body)
+
+        got = deepdyve.lookup("10.1038/s41564-018-0349-6", key="dd_test", opener=opener, sleep=slept.append)
+        self.assertEqual((got["dd_doc_id"], got["url"]), ("5Pc", "https://www.deepdyve.com/lp/x"))
+        self.assertIn(7.0, slept)
+        self.assertEqual(calls[-1].get_header("X-api-key"), "dd_test")
+        self.assertIsNone(deepdyve.lookup("10.1/x", key=None, opener=self.fail))
+
+
 class TestCheck(unittest.TestCase):
     def test_verdicts(self):
         self.assertEqual(check.verdict(XML_ARTICLE, "article-pdf")[:2], (True, "article-xml"))
@@ -574,3 +605,14 @@ class TestEval(unittest.TestCase):
             better = [dict(r, full_text=True, roles_matched=["article-xml"]) for r in rows]
             self.assertIn("2 papers changed", agent_eval.compare(better, rows))
             self.assertIn("No papers in common", agent_eval.compare(rows, []))
+
+
+class TestZenodo(unittest.TestCase):
+    def test_only_paper_sized_pdfs(self):
+        record = {"metadata": {"license": {"id": "cc-by-4.0"}}, "files": [
+            {"key": "paper.pdf", "size": 2_000_000, "links": {"self": "https://zenodo.org/f/paper.pdf"}},
+            {"key": "weights.tar.gz", "size": 40_000_000_000, "links": {"self": "https://zenodo.org/f/w.tar.gz"}},
+            {"key": "atlas.pdf", "size": 500_000_000, "links": {"self": "https://zenodo.org/f/atlas.pdf"}},
+        ]}
+        got = sources.zenodo({"doi": "10.5281/zenodo.123"}, get_json=lambda url: record)
+        self.assertEqual([c["url"] for c in got], ["https://zenodo.org/f/paper.pdf"])

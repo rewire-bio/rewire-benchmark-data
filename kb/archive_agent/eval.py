@@ -32,7 +32,7 @@ from .llm import LLM  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PAPERS = HERE / "eval-set" / "papers.jsonl"
-AGENT_CODE = ("agent.py", "browser.py", "check.py", "ids.py", "llm.py", "net.py", "resolve.py", "sources.py")
+AGENT_CODE = ("agent.py", "browser.py", "check.py", "deepdyve.py", "ids.py", "llm.py", "net.py", "resolve.py", "sources.py")
 
 
 def agent_version(root: Path = HERE) -> str:
