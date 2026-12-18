@@ -170,6 +170,18 @@ def render_protocols(title: str, batch: list[tuple[int, dict]], hints: dict | No
     return "\n".join(lines)
 
 
+def why_refused(session, system: str, content: list[dict]) -> str:
+    """Asks once more, outside the ledger, to read the category the API gives for a refusal. The
+    stored answers do not keep it. About five cents; called for the first refusal of a run only."""
+    try:
+        message = session._client().messages.create(
+            model=link_model.MODEL, max_tokens=1000, system=system, messages=[{"role": "user", "content": content}],
+            output_config={"effort": "low"})
+        return f"{message.stop_reason} {getattr(message, 'stop_details', None)}"
+    except Exception as error:
+        return f"could not ask ({type(error).__name__})"
+
+
 def model(items: list[dict], known: list[dict], store: Store, session, hinted: bool = False) -> dict[str, dict[str, str]]:
     """A pinned model reads each protocol against every use case. One call holds the protocols of
     one paper, at most PROTOCOLS_PER_CALL; the use-case list is the same text in every call.
@@ -198,6 +210,8 @@ def model(items: list[dict], known: list[dict], store: Store, session, hinted: b
             if answer["data"] is None:  # cut off or refused: this paper has no answer, which is not "no ties"
                 lost += 0 if answer.get("cached") else 1  # a stored loss costs nothing to read again
                 print(f"lost answer ({answer['stop_reason']}{', stored' if answer.get('cached') else ''}): {title[:70]} | {batch[0][1]['name'][:60]}")
+                if lost == 1 and answer["stop_reason"] == "refusal" and not answer.get("cached"):
+                    print("why refused: " + why_refused(session, system, content))
                 if lost >= MAX_FAILED:
                     raise RuntimeError(f"{lost} answers in a row were cut off or refused ({answer['stop_reason']}); stopping")
                 drafted = None

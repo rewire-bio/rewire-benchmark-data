@@ -309,6 +309,18 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
     assert usecase.model(two, items, store, Lost()) == {}
     assert "lost answer (max_tokens)" in capsys.readouterr().out
 
+    class Refusing(Session):
+        def ask(self, *args, **kwargs):
+            return {"data": None, "stop_reason": "refusal"}
+
+        def _client(self):
+            reply = type("Reply", (), {"stop_reason": "refusal", "stop_details": {"category": "bio"}})()
+            return type("Client", (), {"messages": type("Messages", (), {"create": staticmethod(lambda **kw: reply)})()})()
+
+    assert usecase.model(two, items, store, Refusing()) == {}
+    assert "why refused: refusal {'category': 'bio'}" in capsys.readouterr().out
+    assert usecase.why_refused(Session(), "s", []).startswith("could not ask")
+
     class Stored(Session):
         def ask(self, *args, **kwargs):
             return {"data": None, "stop_reason": "refusal", "cached": True}
