@@ -12,6 +12,8 @@ on, and are written so the Python pipeline can run them on a record batch before
   result.core          a result without one of its core attributes
   result.numeric       `numeric_value` is neither a decimal string nor null
   missing.both         a field has a value and also a reason in `missing_metadata`
+  metric.source_defined  a result with metric `source-defined-measure` (a metric the paper defines
+                       itself) whose `metric_qualifier` does not start "metric as printed:"
   description.boilerplate  a new result whose description is one of the stock sentences
 
 The whole store is checked against a baseline of counts (a ratchet): a count may fall, never rise.
@@ -59,8 +61,11 @@ RULES = (
     "result.core",
     "result.numeric",
     "missing.both",
+    "metric.source_defined",
     "description.boilerplate",
 )
+SOURCE_DEFINED = "source-defined-measure"
+PRINTED_PREFIX = "metric as printed:"
 
 
 @dataclass(frozen=True)
@@ -115,6 +120,11 @@ def check_record(record: dict, kinds: dict[str, str], new: bool = False) -> list
         value = attrs.get("numeric_value")
         if value is not None and not (isinstance(value, str) and DECIMAL.match(value)):
             add("result.numeric", repr(value))
+        qualifier = attrs.get("metric_qualifier")
+        if attrs.get("metric") == SOURCE_DEFINED and not (
+            isinstance(qualifier, str) and qualifier.startswith(PRINTED_PREFIX)
+        ):
+            add("metric.source_defined", repr(qualifier))
         if new and record.get("description") in BOILERPLATE:
             add("description.boilerplate", record["description"])
     return out

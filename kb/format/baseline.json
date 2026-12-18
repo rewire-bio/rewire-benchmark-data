@@ -7,5 +7,6 @@
  "result.core": 0,
  "result.numeric": 0,
  "missing.both": 0,
+ "metric.source_defined": 0,
  "description.boilerplate": 0
 }
