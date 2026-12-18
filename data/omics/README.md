@@ -1,6 +1,6 @@
 # Batch provenance
 
-Records are not stored here. They live in the canonical store (`data/entities/`, `data/evidence/`), with one provenance line per record in `data/provenance/records.jsonl`.
+Records are not stored here. They live in the canonical store (`data/entities/`, `data/evidence/`), with one provenance line per record in `data/provenance/records/<shard>.jsonl` (sharded by the first hex digit of the SHA-256 of the id).
 
 The batch folders here keep the evidence behind each extraction: review receipts, retrieval logs, source tables, claims sheets, coverage notes and archived source bytes. A record's provenance `added_in` names the batch file it came from. Until 8 October 2026 each batch also held its own record files, and the build assembled the catalogue from them in 30 steps. Those files were folded into the store in one migration and remain in git history. Their receipts still describe the bytes that were reviewed.
 
