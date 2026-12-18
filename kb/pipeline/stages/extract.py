@@ -1,0 +1,163 @@
+"""Stage extract: every printed value in the paper, read by the pinned extractor (kb/extractor/run.py).
+
+Input: the archived paper. Output: the extractor's document. Version: the extractor's own version
+(a fingerprint of its code, prompts, model and settings). A document the bucket runner already
+stored at `derived/extractions/<version>/` is adopted when it was read from the paper's current
+files, so the pipeline does not pay twice for the same paper.
+
+Paid: model calls are made through the extractor's answer cache, inside what is left of the run's
+cap. Stored answers replay for free.
+
+Eval, free: shape checks for every paper (values with a file, with labels, by kind). For a paper in
+the dev gold, recall, precision and F1 on its primary gold cells with the gold scorer
+(kb/gold/SCORER.md), the same measure as the extraction ledger.
+"""
+
+from __future__ import annotations
+
+import json
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from kb.pipeline import legacy
+from kb.pipeline.contracts import EvalResult, Extraction, Work
+from kb.pipeline.stage import Context, Skip, Stage, Stop
+
+GOLD = legacy.KB / "gold/dev"
+DEV_SOURCES = legacy.KB / "experiments/dev-sources.json"
+
+
+def extractor():
+    return legacy.file("extractor/run.py", "kb_extractor_run")
+
+
+@cache
+def gold_papers(gold_dir: Path = GOLD) -> dict[str, str]:
+    """DOI (lower case) to dev gold paper id."""
+    out = {}
+    for meta in sorted(gold_dir.glob("*/metadata.json")):
+        doc = json.loads(meta.read_text())
+        if doc.get("doi"):
+            out[doc["doi"].lower()] = doc["paper_id"]
+    return out
+
+
+def gold_paths(paper: str, sources: Path = DEV_SOURCES) -> dict[str, str]:
+    """sha256 to the path the gold gives that file."""
+    files = json.loads(sources.read_text()).get(paper, {}).get("files", [])
+    return {f["sha256"]: f["path"] for f in files}
+
+
+def remap(records: list[dict[str, Any]], ours: dict[str, str], theirs: dict[str, str]) -> list[dict[str, Any]]:
+    """Rewrite each value's file from the extractor's folder layout to the gold's, by file hash.
+
+    `ours` and `theirs` map sha256 to a path; a path ending in / is an unpacked zip.
+    """
+    moves = [(ours[s], theirs[s]) for s in ours if s in theirs]
+    moves.sort(key=lambda m: -len(m[0]))
+    out = []
+    for rec in records:
+        path = rec.get("file") or ""
+        for a, b in moves:
+            if path == a or (a.endswith("/") and path.startswith(a)):
+                path = b + path[len(a) :]
+                break
+        out.append({**rec, "file": path or rec.get("file")})
+    return out
+
+
+def shape(doc: Extraction) -> dict[str, float | int | None]:
+    n = len(doc.records)
+    kinds: dict[str, int] = {}
+    for r in doc.records:
+        kinds[r.kind] = kinds.get(r.kind, 0) + 1
+    return {
+        "values": n,
+        "with_file": round(sum(bool(r.file) for r in doc.records) / n, 4) if n else None,
+        "with_labels": round(sum(bool(r.labels) for r in doc.records) / n, 4) if n else None,
+        **{f"values_{k}": v for k, v in sorted(kinds.items())},
+    }
+
+
+class ExtractStage(Stage):
+    name = "extract"
+    folder = "extract"
+    adopt_folder = "extractions"  # where extract-bucket.yml stores bare extraction documents
+    output = Extraction
+    needs = ("archive",)
+
+    def ready(self) -> str | None:
+        return None if legacy.exists("extractor/run.py") else "kb/extractor/run.py is missing"
+
+    def code_files(self) -> list[Path]:
+        return [legacy.KB / "extractor/run.py"]
+
+    def version(self) -> str:
+        return extractor().version()
+
+    def adopt(self, raw: dict[str, Any], work: Work) -> Extraction | None:
+        """A document the bucket runner stored, when it was made from this paper's current files."""
+        ex = extractor()
+        if raw.get("extractor_version") != self.version():
+            return None
+        files = sorted(f["sha256"] for f in ex.paper_files(work.model_dump()))
+        if sorted(raw.get("sources") or []) != files:
+            return None
+        return Extraction.model_validate(raw)
+
+    def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Extraction:
+        ex = extractor()
+        llm = legacy.module("llm")
+        make = ctx.settings.get(
+            "session", lambda cap: llm.Session(ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap)
+        )
+        session = make(ctx.budget.left)
+        read = ctx.settings.get("read_object", ex.sources.release_object)
+        try:
+            doc = ex.extract(work.model_dump(), ctx.workdir / "extract", session, read)
+        except llm.BudgetExceeded as stop:
+            ctx.budget.charge(session.spent)
+            raise Stop(str(stop)) from stop
+        ctx.budget.charge(session.spent)
+        if doc is None:
+            raise Skip("a file of the paper is not in the object cache")
+        return Extraction.model_validate(doc)
+
+    def cost(self, output: BaseModel) -> float:
+        assert isinstance(output, Extraction)
+        return output.cost_usd
+
+    def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
+        assert isinstance(output, Extraction)
+        metrics = shape(output)
+        doi = work.work_id.split(":", 1)[1].lower() if work.work_id.startswith("doi:") else ""
+        paper = ctx.settings.get("gold_papers", gold_papers)().get(doi)
+        if not paper:
+            return EvalResult(status="measured", metrics=metrics, notes=["not a dev gold paper: shape checks only"])
+        ledger = legacy.module("ledger")
+        gold_dir = ctx.settings.get("gold_dir", GOLD)
+        gold, items = ledger.load_gold(gold_dir / paper)
+        tau = json.loads((legacy.KB / "gold/scorer-threshold.json").read_text())["tau"]
+        ours = {f["sha256"]: f["path"] for f in extractor().paper_files(work.model_dump())}
+        preds = remap([r.model_dump() for r in output.records], ours, ctx.settings.get("gold_paths", gold_paths)(paper))
+        scores = ledger.paper_scores(gold, items, preds, tau)
+        metrics.update(
+            {
+                "gold_f1": scores["f1_primary"],
+                "gold_recall": scores["recall_primary"],
+                "gold_precision": scores["precision_primary"],
+                "gold_matched": scores["matched_primary"],
+            }
+        )
+        for kind, c in scores["recall_by_kind"].items():
+            metrics[f"gold_recall_{kind}"] = round(c["hit"] / c["units"], 4) if c["units"] else None
+        bar = ctx.settings.get("extract_f1_bar")
+        status = (
+            "measured"
+            if bar is None or scores["f1_primary"] is None
+            else ("pass" if scores["f1_primary"] >= bar else "fail")
+        )
+        return EvalResult(status=status, metrics=metrics, notes=[f"dev gold paper {paper}"])
