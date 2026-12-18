@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-04T16:52:18Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #569: intake-569-20261204-model-zo1. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "67915ce91249503875d1e571a0742e28142e1cd3142ac4b724cfcb9da73bb22e",
+    "kg.json": "443a747edfe2944c0ef7c3bb3b4ae8235bd5a6b2946054128bde4285355897ad"
+  },
+  "source_artifacts": {
+    "intake-569-20261204-source-zolabs-zo1-hugging-face": "1aa90018c9325f21c6e9118f22a6b1111ddee8dac9712f473fda76fab5566aac",
+    "intake-569-20261204-source-github-zo-labs-zo-1-github": "e0af054e43f53bba9e36b500c9857b0e21967cf8c7153082ac54eb0c1afb84b5",
+    "intake-569-20261204-source-zolabs-zo1-hugging-face-2": "c2324ee6c5422fed1c788edc725a35e9f51eb8fb38e591f32167d42ed0c2d8d2",
+    "intake-569-20261204-source-2612-04139v1-retrieval-not-pretraining-zo-1-sets-the-state-o": "51ca4469930dd895435bce4a6c326b71dde65d7d9c852228bc3569d17cff73b0",
+    "intake-569-20261204-source-2612-04139-retrieval-not-pretraining-zo-1-sets-the-state-of": "e2df799392ed03aec3f8f306413050b01478cad4fcd31a8372464acd36993e06",
+    "intake-569-20261204-source-arxiv-org-pdf-2612-04139": "f60af2ce8d98b679254a9a78d567e92e32be7f0419b916b274d0b61a259a114d"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47379924178"
+}
