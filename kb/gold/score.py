@@ -61,8 +61,11 @@ def fig_key(s) -> str | None:
     if not s:
         return None
     t = " ".join(norm(s))
-    m = re.search(r"(supplementary |extended data )?(?:fig|figure)\.? ?(s?\d+)", t)
-    return f"figure {m.group(2)}" if m else t
+    m = re.search(r"(supplementary |supp\.? |extended data )?(?:fig|figure)\.? ?(s?)(\d+)", t)
+    if not m:
+        return t
+    series = "e" if (m.group(1) or "").startswith("extended") else "s" if m.group(1) or m.group(2) else ""
+    return f"figure {series}{m.group(3)}"
 
 
 # ------------------------------------------------------------------------------ data classes
@@ -330,11 +333,15 @@ def score_paper(gold: list[dict], items: dict[str, Item], preds: list[dict], tau
     used = {id(m[0]) for m in got}
     remaining = [p for p in remaining if id(p) not in used]
     # Stage C
-    for mode, kind in (("text", "text"), ("figure", "figure")):
-        got = assign(remaining, [c for c in cells if c.kind == kind], taken, tau, mode, items)
-        matches += got
-        used = {id(m[0]) for m in got}
-        remaining = [p for p in remaining if id(p) not in used]
+    # A figure the gold holds twice, once resolved and once not, shares one figure key: resolved
+    # cells take their predictions first, so a value read once counts.
+    for mode, kind, groups in (("text", "text", (None,)), ("figure", "figure", (False, True))):
+        for unresolved in groups:
+            pool = [c for c in cells if c.kind == kind and (unresolved is None or bool(c.unresolved) == unresolved)]
+            got = assign(remaining, pool, taken, tau, mode, items)
+            matches += got
+            used = {id(m[0]) for m in got}
+            remaining = [p for p in remaining if id(p) not in used]
 
     excluded = Counter()
     scored_matches = []
