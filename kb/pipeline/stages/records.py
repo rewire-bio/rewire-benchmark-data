@@ -33,11 +33,14 @@ def writer():
 
 
 def source_of(work: Work) -> str | None:
+    """The source record that cites the paper: the main article's, else that of any other file of
+    the work. An article fetched after its landing page was stored carries no source id of its own."""
     for role in ("article-xml", "article-pdf", "article-html"):
         for f in work.files:
             if f.role == role and f.source_ids:
                 return sorted(f.source_ids)[0]
-    return None
+    others = sorted(s for f in work.files for s in f.source_ids or [])
+    return others[0] if others else None
 
 
 class RecordsStage(Stage):
