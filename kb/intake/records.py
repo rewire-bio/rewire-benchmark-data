@@ -271,14 +271,50 @@ def group_of(pred: dict) -> str:
     return f"{pred['file']}#{pred.get('table_ref') or pred.get('figure_id') or pred.get('context') or pred['kind']}"
 
 
-def system_label(pred: dict, vocab: "Vocab | None" = None) -> str:
-    """The system a value belongs to: the extractor's system, else the first label, skipping labels
-    that name a metric (tables with metrics in rows)."""
-    for text in [pred.get("system") or ""] + list(pred.get("labels") or []):
-        text = text.strip()
-        if text and not (vocab and vocab.heading(text)):
-            return text
+# "001" is a code, not a quantity.
+NOT_A_NAME = re.compile(r"(?!0\d)[<>≤≥~≈]?\s*\d[\d.,]*\s*(?:(?:[-–—]|to)\s*[<>≤≥]?\s*\d[\d.,]*)?\s*[%+]?$")
+
+
+def beside_metric(text: str, vocab: "Vocab") -> str:
+    """What a heading says beyond the metric it names: "HS" in "Precision HS (%)". Empty when the
+    heading names no metric, or nothing else."""
+    words = re.sub(r"\([^)]*\)", " ", text).split()
+    for i in range(1, len(words)):
+        for metric, rest in ((words[:i], words[i:]), (words[i:], words[:i])):
+            rest = " ".join(rest)
+            if vocab.heading(" ".join(metric)) and not vocab.heading(rest) and not NOT_A_NAME.match(rest):
+                return rest
     return ""
+
+
+def codes(preds: list[dict]) -> frozenset[str]:
+    """Digit strings that are codes in this paper: those as long as a label written with a leading
+    zero ("100" beside "001" names a combination, not a quantity)."""
+    digits = {x.strip() for p in preds for x in p.get("row_labels") or p.get("labels") or [] if x.strip().isdigit()}
+    lengths = {len(x) for x in digits if x.startswith("0") and len(x) > 1}
+    return frozenset(x for x in digits if len(x) in lengths)
+
+
+def system_label(pred: dict, vocab: "Vocab | None" = None, coded: frozenset[str] = frozenset()) -> str:
+    """The system a value belongs to: the extractor's system, else the first label, skipping labels
+    that name a metric (tables with metrics in rows) and labels that are a number or a range ("0.5–1",
+    ">10": a stratum, never a system). In a table whose rows give no name, the system may sit in
+    the metric heading ("Precision HS (%)"), and is read from there before other column labels."""
+    def name(text: str) -> bool:
+        return bool(text) and not (vocab and vocab.heading(text)) and (text in coded or not NOT_A_NAME.match(text))
+
+    rows, columns = pred.get("row_labels"), pred.get("column_labels")
+    first = [pred.get("system") or "", *(rows if rows is not None and columns is not None else pred.get("labels") or [])]
+    for text in first:
+        if name(text.strip()):
+            return text.strip()
+    if rows is None or columns is None:
+        return ""
+    for text in reversed(columns) if vocab else []:
+        rest = beside_metric(text, vocab)
+        if rest:
+            return rest
+    return next((text.strip() for text in columns if name(text.strip())), "")
 
 
 SPREAD = [  # the last column label of a spread column, and what it holds
@@ -386,6 +422,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
     matches = {p["pred_id"]: matcher(mention(p, source_id, title), catalogue) for p in doc["records"]}
     decided = decide([mention(p, source_id, title) for p in doc["records"]], matches, catalogue) if decide else {}
+    coded = codes(doc["records"])
     named: dict[str, dict] = {}
     if metrics:
         unnamed = {}
@@ -443,7 +480,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if label and label != metric_label and not vocab.heading(label):
             counts["system_label_from_link"] += 1
         else:
-            label = system_label(pred, vocab)
+            label = system_label(pred, vocab, coded)
         if not label:
             counts["no_system_label"] += 1
             continue
