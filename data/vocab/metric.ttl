@@ -681,6 +681,7 @@
     skos:altLabel "EF"@en ;
     skos:altLabel "EFx%"@en ;
     skos:altLabel "enrichment factor at x%"@en ;
+    skos:closeMatch :hit-enrichment-factor ;
     skos:definition "The ratio of true positives found in the top x% of a ranked compound list relative to random selection, as used for virtual-screening library ranking. The fraction x always goes in metric_qualifier."@en ;
     skos:scopeNote "An enrichment factor moves with the actives-to-inactives ratio of the library and with how the negatives were built, so values from different benchmarks are not comparable; record the ratio and the decoy construction on the protocol. Definition as written out in Shen et al. 2025, Chem Sci, doi 10.1039/d5sc06481c, Methods 'Evaluation metrics'."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> .
@@ -906,6 +907,7 @@
     skos:prefLabel "Hit enrichment factor"@en ;
     skos:altLabel "EF"@en ;
     skos:altLabel "Enrichment factor"@en ;
+    skos:closeMatch :enrichment-factor ;
     skos:definition "Number of hits among the items a selection policy acquired under a fixed budget, divided by the number expected if the same budget were spent by random selection (budget times the hit rate). 1 is random; how invalid, unscoreable or unfilled acquisitions enter the denominator goes in metric_qualifier."@en ;
     skos:scopeNote "Used by Edwards et al. 2026 (AssayLoop, arXiv:2609.11877v1, Methods 4.3 eq. 3 and Appendix H) with an adjusted denominator: hallucinated genes and unfilled slots count, valid genes outside the screen library do not. The classical virtual-screening enrichment factor is the same concept with the plain budget in the denominator."@en ;
     rb:defaultDirection <https://benchmarks.rewire.it/vocab/direction/higher> .

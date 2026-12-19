@@ -38,7 +38,7 @@ from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from link_benchmark import GOLD, cell_labels, cell_truth, known_elsewhere, labels, split_of  # noqa: E402
+from link_benchmark import GOLD, cell_labels, cell_truth, close_metrics, known_elsewhere, labels, split_of  # noqa: E402
 from link_score import code_version, interval  # noqa: E402
 from link_store import Store  # noqa: E402
 
@@ -186,15 +186,16 @@ def name_labels(title: str, headings: list[dict], vocab: Any, session: Any) -> d
         for a in answer["data"].get("answers", []):
             key = a["concept"].strip().lower()
             if 1 <= a["label"] <= len(batch):
+                # The model answers by number ("k12") or, as often, with the concept's own name.
                 number = int(key[1:]) if key.startswith("k") and key[1:].isdigit() else 0
-                out[batch[a["label"] - 1]] = concepts[number - 1] if 1 <= number <= len(concepts) else None
+                out[batch[a["label"] - 1]] = concepts[number - 1] if 1 <= number <= len(concepts) else key if key in concepts else None
     return out
 
 
 def model(headings: list[dict], vocab: Any, session: Any, titles: dict[str, str] | None = None) -> dict[str, dict]:
     """One reading of each paper's labels by a pinned model, then each heading takes the metric of
     its nearest label that names one. Where the model names none, the writer's rules decide. A
-    run stopped at its spend cap returns the papers it finished."""
+    run stopped at its spend cap returns the papers it finished, and raises when it finished none."""
     import link_model
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for heading in headings:
@@ -204,11 +205,15 @@ def model(headings: list[dict], vocab: Any, session: Any, titles: dict[str, str]
         try:
             named = name_labels((titles or {}).get(paper, ""), by_paper[paper], vocab, session)
         except link_model.llm.BudgetExceeded as stop:
+            if not out:
+                raise  # nothing was named: the caller must hear of it, not write every heading unnamed
             print(f"stopped at the spend cap after {len({h['paper'] for h in headings if h['id'] in out})} of {len(by_paper)} papers: {stop}")
             break
         for heading in by_paper[paper] if named is not None else []:
-            hit = next((l.strip() for l in reversed(heading["labels"]) if l.strip() in named), None)
-            out[heading["id"]] = {"metric": named[hit], "by": "model"} if hit and named[hit] else writer(heading, vocab)
+            # The nearest label the model gave a concept: under ["test_f1", "mean"] the statistic
+            # is nearest and names none, and the metric is the label before it.
+            hit = next((l.strip() for l in reversed(heading["labels"]) if named.get(l.strip())), None)
+            out[heading["id"]] = {"metric": named[hit], "by": "model"} if hit else writer(heading, vocab)
     return out
 
 
@@ -226,12 +231,14 @@ def decide(headings: list[dict], matcher: str, vocab: Any, session: Any = None, 
     return out
 
 
-def per_paper(questions: list[dict], decisions: dict[str, dict]) -> dict[str, dict[str, float]]:
+def per_paper(questions: list[dict], decisions: dict[str, dict], close: dict[str, set[str]] | None = None) -> dict[str, dict[str, float]]:
+    """`close`: concepts the vocabulary calls close to one another count as the stored one."""
+    close = close_metrics() if close is None else close
     counts: dict[str, dict[str, int]] = defaultdict(lambda: dict.fromkeys(("n", *MEASURES), 0))
     for item in questions:
         row, got, truth = counts[item["paper"]], decisions.get(item["id"]) or {}, item["truth"]
         row["n"] += 1
-        state = "none" if not got.get("metric") else "found" if got["metric"] == truth["metric"] else "wrong"
+        state = "none" if not got.get("metric") else "found" if got["metric"] == truth["metric"] or got["metric"] in close.get(truth["metric"], ()) else "wrong"
         row[state] += 1
         row["direction"] += state == "found" and got.get("direction") == truth.get("direction")
     return {paper: {m: row[m] / row["n"] for m in MEASURES} for paper, row in counts.items()}

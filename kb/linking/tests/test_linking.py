@@ -481,6 +481,10 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     assert benchmark.cell_truth(store, unnamed, paper, support) == {}
     printed = [{**unnamed[0], "semantic": {"system_printed": "NewNet"}}]
     assert benchmark.cell_truth(store, printed, paper, support)["x"]["system"] == "m-newnet"
+    # the gold prints another system than the one the value was joined to: no truth for the cell
+    other = [{**cells[0], "semantic": {"system_printed": "SomeOtherTool"}}]
+    assert benchmark.cell_truth(store, other, paper, support) == {}
+    assert benchmark.cell_truth(store, [{**cells[0], "semantic": {"system_printed": "X"}}], paper, support) != {}
     assert benchmark.system_names(store, None) == set()
 
 
@@ -539,3 +543,21 @@ def test_systems_named_in_a_sentence_long_label_do_not_decide_the_link(tmp_path)
     assert {c[0][0] for c in match.candidates(item, catalogue, "system")} == {match.PROSE}
     item["labels"].insert(0, "OtherNet")
     assert match.MATCHERS["ranked"](item, catalogue)["system"] == "m-other"
+
+
+def test_close_metrics_reads_the_vocabularys_own_close_matches(tmp_path, monkeypatch):
+    ttl = tmp_path / "metric.ttl"
+    ttl.write_text(
+        ":ef a skos:Concept ;\n    skos:closeMatch <http://example.org/x> ;\n    skos:closeMatch :hit-ef ;\n    rb:d :x .\n\n"
+        ":hit-ef a skos:Concept ;\n    skos:closeMatch :ef .\n\n:mcc a skos:Concept .\n")
+    assert benchmark.close_metrics(ttl) == {"ef": {"hit-ef"}, "hit-ef": {"ef"}}
+    assert benchmark.close_metrics(tmp_path / "absent.ttl") == {}
+    store = make_store(tmp_path)
+    for r in store.results:
+        if r["id"] == "r-a2":
+            r["attributes"].update(printed_value="0.80", metric="ef", metric_direction="higher", unit="unitless")
+    monkeypatch.setattr(benchmark, "VOCAB", ttl)
+    monkeypatch.setattr(benchmark.close_metrics, "__defaults__", (ttl,))
+    cells = [{"cell_id": "c", "printed_value": "0.80", "row_labels": ["NewNet (ours)"], "column_headers": ["EF"]}]
+    got = benchmark.cell_truth(store, cells, store.paper_of["src-a"], benchmark.known_elsewhere(store, store.reach()))
+    assert got["c"]["metric"] == "ef" and got["c"]["metric_close"] == ["hit-ef"]
