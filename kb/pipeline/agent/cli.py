@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +23,7 @@ from kb.pipeline import legacy
 from kb.pipeline import works as works_mod
 from kb.pipeline.agent import metric
 from kb.pipeline.agent.harness import PROVIDERS, Runner
+from kb.pipeline.agent.paper import VISION_PRICES, Paper, Vision
 
 HERE = Path(__file__).resolve().parent
 LEDGER = HERE / "ledger.jsonl"
@@ -59,13 +60,28 @@ def index_paths(index: Path) -> dict[str, str]:
     return {f["sha256"]: f["path"] for f in works_mod.read_jsonl(index / "files.jsonl") if f.get("path")}
 
 
-def texts(files: dict[str, list[tuple[str, str]]], objects: Path | None) -> dict[str, str]:
+def loaded(files: dict[str, list[tuple[str, str]]], objects: Path | None) -> dict[str, list[tuple[str, bytes]]]:
+    """{paper: [(role, bytes)]} of the article files found in `objects`."""
     read = works_mod.object_reader(objects, lambda sha: None)
-    out = {}
-    for paper, found in files.items():
-        loaded = [(role, data) for role, sha in found if (data := read(sha)) is not None]
-        out[paper] = metric.article_text(loaded)
-    return out
+    return {
+        paper: [(role, data) for role, sha in found if (data := read(sha)) is not None]
+        for paper, found in files.items()
+    }
+
+
+def texts(files: dict[str, list[tuple[str, bytes]]]) -> dict[str, str]:
+    return {paper: metric.article_text(found) for paper, found in files.items()}
+
+
+def readings(args: argparse.Namespace, files: dict[str, list[tuple[str, bytes]]]) -> tuple[dict, Vision | None]:
+    """The reading tools of each paper (--toolset paper), with one image model shared by all."""
+    if args.toolset != "paper":
+        return {}, None
+    vision = Vision(args.cache, args.vision_cap_usd, args.vision_model) if args.vision_cap_usd > 0 else None
+    out = {
+        paper: metric.Reading(Paper.from_files(found), vision, args.images) for paper, found in files.items() if found
+    }
+    return out, vision
 
 
 def summary_line(name: str, summary: dict) -> str:
@@ -95,10 +111,12 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
     asked = questions(store, vocab, args.set, args.papers)
     papers = {i["paper"] for i in asked}
     titles = {p: (store.records.get(p) or {}).get("name") or "" for p in papers}
-    paper_texts = texts(article_files(store, works, papers), args.objects)
+    files = loaded(article_files(store, works, papers), args.objects)
+    paper_texts = texts(files)
+    reading, vision = readings(args, files)
     print(f"{len(asked)} questions, {len(papers)} papers, full text for {sum(bool(t) for t in paper_texts.values())}")
     blind = [lm.blind(i) for i in asked]
-    decided, records = metric.decide(blind, vocab, runner, paper_texts, titles)
+    decided, records = metric.decide(blind, vocab, runner, paper_texts, titles, reading)
     scored = [i for i in asked if i["id"] in decided]
     done = {i["paper"] for i in scored}
     results = {"agent": lm.summarise(lm.per_paper(scored, decided))}
@@ -128,6 +146,10 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
         "model": runner.model,
         "effort": runner.effort,
         "max_turns": runner.max_turns,
+        "toolset": args.toolset,
+        "vision_model": vision.model if vision else None,
+        "vision": {"paid_usd": round(vision.spent, 4), **vision.counts} if vision else None,
+        "images": bool(args.images and reading),
         "set": args.set,
         "questions": len(scored),
         "papers_asked": len(papers),
@@ -139,6 +161,7 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
         "counts": runner.counts,
         "mean_turns": round(sum(r["turns"] or 0 for r in records) / len(records), 2) if records else 0.0,
         "mean_searches": round(sum(r["searches"] for r in records) / len(records), 2) if records else 0.0,
+        "tool_calls": dict(sum((Counter(r.get("tools") or {}) for r in records), Counter())),
         "note": args.record or "",
         "scores": results,
     }
@@ -166,6 +189,10 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--cap-usd", type=float, default=0.0)
     m.add_argument("--cache", type=Path, default=CACHE)
     m.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
+    m.add_argument("--toolset", choices=("text", "paper"), default="text", help="paper adds figures, sections, pages")
+    m.add_argument("--vision-model", choices=sorted(VISION_PRICES), default="google/gemini-3.8-flash")
+    m.add_argument("--vision-cap-usd", type=float, default=0.0, help="0 gives no image model")
+    m.add_argument("--images", action="store_true", help="the agent model itself sees page images")
     m.add_argument("--no-baseline", action="store_true")
     m.add_argument("--show-errors", type=int, default=30)
     m.add_argument("--record", help="add the entry to the ledger with this note")

@@ -17,12 +17,14 @@ from __future__ import annotations
 import hashlib
 import re
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from kb.pipeline import legacy
 from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task
+from kb.pipeline.agent.paper import READING_NOTE, VIEW_NOTE, Paper, Vision, reading_tools
 
 ARTICLE_SUFFIX = {"article-xml": ".xml", "article-html": ".html", "article-pdf": ".pdf"}
 PASSAGE = 500  # characters shown around each hit
@@ -175,13 +177,34 @@ def read_concept(answer: str, concepts: list[str]) -> str | bool | None:
     return next((c for c in concepts if c.lower() == key), False)
 
 
+@dataclass
+class Reading:
+    """What the agent may read of one paper beyond a text search."""
+
+    paper: Paper
+    vision: Vision | None = None
+    images: bool = False  # the agent model itself takes images (view_page)
+
+    def key(self) -> str:
+        return f"{self.vision.model if self.vision else 'no-vision'}:{'images' if self.images else 'text'}"
+
+
 def paper_task(
-    title: str, headings: list[dict], vocab: Any, text: str, labels: list[str] | None = None
+    title: str,
+    headings: list[dict],
+    vocab: Any,
+    text: str,
+    labels: list[str] | None = None,
+    reading: Reading | None = None,
 ) -> tuple[Task, list[str], list[str]]:
-    """The task for one paper, or for `labels`, one batch of its labels."""
+    """The task for one paper, or for `labels`, one batch of its labels. With `reading`, the agent
+    can also list figures and tables, read sections and ask an image model about PDF pages."""
     lm = legacy.module("link_metric")
     listing, concepts = lm.render_vocabulary(vocab)
-    system = lm.PROMPT.read_text() + AGENT_NOTE + "\n" + listing
+    note = AGENT_NOTE
+    if reading is not None:
+        note += READING_NOTE.format(view=VIEW_NOTE if reading.images else "")
+    system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings} - {""})[:20]
     asked = labels if labels is not None else lm.paper_labels(headings)
     prompt = "\n".join(
@@ -196,7 +219,12 @@ def paper_task(
     )
     answers: list[dict] = []
     extra = {"text_sha": hashlib.sha256(text.encode()).hexdigest() if text else ""}
-    task = Task(system, prompt, tools(text, listing, concepts, asked, answers), answers, extra, NUDGE)
+    side: list[float] = []
+    given = tools(text, listing, concepts, asked, answers)
+    if reading is not None:
+        given += reading_tools(reading.paper, reading.vision, side, reading.images)
+        extra["reading"] = reading.key()
+    task = Task(system, prompt, given, answers, extra, NUDGE, side)
     return task, asked, concepts
 
 
@@ -210,6 +238,7 @@ def merged(records: list[dict]) -> dict:
         "answers": [a for r in records for a in r["answers"]],
         "calls": [c for r in records for c in r["calls"]],
         "cost_usd": round(sum(r["cost_usd"] for r in records), 6),
+        "side_cost_usd": round(sum(r.get("side_cost_usd") or 0.0 for r in records), 6),
         "turns": sum(r.get("turns") or 0 for r in records),
         "passes": sum(r.get("passes") or 1 for r in records),
         "stop": records[-1]["stop"],
@@ -219,7 +248,9 @@ def merged(records: list[dict]) -> dict:
     }
 
 
-def name_labels(title: str, headings: list[dict], vocab: Any, text: str, runner: Runner) -> tuple[dict | None, dict]:
+def name_labels(
+    title: str, headings: list[dict], vocab: Any, text: str, runner: Runner, reading: Reading | None = None
+) -> tuple[dict | None, dict]:
     """{label: concept or None} for one paper, and the run record; None when a batch gave no answer.
     A paper's labels are asked in batches of link_metric.LABELS_PER_CALL, one agent run each, as the
     fixed step does: one run over hundreds of labels answers only some of them."""
@@ -228,7 +259,9 @@ def name_labels(title: str, headings: list[dict], vocab: Any, text: str, runner:
     out: dict[str, str | None] = {}
     records: list[dict] = []
     for start in range(0, max(len(labels), 1), lm.LABELS_PER_CALL):
-        task, asked, concepts = paper_task(title, headings, vocab, text, labels[start : start + lm.LABELS_PER_CALL])
+        task, asked, concepts = paper_task(
+            title, headings, vocab, text, labels[start : start + lm.LABELS_PER_CALL], reading
+        )
         record = runner.run(task)
         records.append(record)
         if not record["answers"]:
@@ -241,9 +274,15 @@ def name_labels(title: str, headings: list[dict], vocab: Any, text: str, runner:
 
 
 def decide(
-    headings: list[dict], vocab: Any, runner: Runner, texts: dict[str, str], titles: dict[str, str] | None = None
+    headings: list[dict],
+    vocab: Any,
+    runner: Runner,
+    texts: dict[str, str],
+    titles: dict[str, str] | None = None,
+    readings: dict[str, Reading] | None = None,
 ) -> tuple[dict[str, dict], list[dict]]:
-    """link_metric.decide with the agent as matcher. Also returns one run record per paper."""
+    """link_metric.decide with the agent as matcher. Also returns one run record per paper.
+    `readings` gives the papers whose agent also gets the reading tools."""
     lm = legacy.module("link_metric")
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for heading in headings:
@@ -253,7 +292,12 @@ def decide(
     for paper in sorted(by_paper):
         try:
             named, record = name_labels(
-                (titles or {}).get(paper, ""), by_paper[paper], vocab, texts.get(paper, ""), runner
+                (titles or {}).get(paper, ""),
+                by_paper[paper],
+                vocab,
+                texts.get(paper, ""),
+                runner,
+                (readings or {}).get(paper),
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
             print(f"left out at the spend cap: {paper}: {stop}")
@@ -262,7 +306,9 @@ def decide(
             {
                 "paper": paper,
                 **{k: record.get(k) for k in ("cost_usd", "turns", "stop", "cached", "usage", "passes", "batches")},
+                "side_cost_usd": record.get("side_cost_usd", 0.0),
                 "searches": sum(c["tool"] == "search_paper" for c in record["calls"]),
+                "tools": dict(Counter(c["tool"] for c in record["calls"])),
                 "queries": [c["input"].get("text") for c in record["calls"] if c["tool"] == "search_paper"][:12],
                 "text": bool(texts.get(paper)),
             }
