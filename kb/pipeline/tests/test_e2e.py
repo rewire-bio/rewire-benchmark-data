@@ -232,6 +232,8 @@ def test_score_runs_over_the_gold_papers_that_reached_records(tmp_path, monkeypa
 def test_a_cell_needs_the_stores_metric_and_only_directed_cells_are_scored():
     wrong_metric = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1"}}
     assert trace(truths=wrong_metric)["linked"] == 1 and trace(truths=wrong_metric)["metric"] == 0
+    close = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1", "metric_close": ["auc"]}}
+    assert trace(truths=close)["metric"] == 1
     undirected = {**TRUTHS, "a": {**TRUTHS["a"], "direction": None}}
     counts = trace(truths=undirected)
     assert counts["cells"] == 1 and counts["undirected"] == 1 and counts["all_cells"] == 3
