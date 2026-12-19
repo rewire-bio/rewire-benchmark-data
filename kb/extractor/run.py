@@ -26,6 +26,7 @@ In the bucket (.github/workflows/extract-bucket.yml):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import re
@@ -36,13 +37,14 @@ from urllib.parse import unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-for p in (HERE.parent / "experiments", HERE.parent / "gold", HERE.parent / "benchmark"):
+for p in (HERE, HERE.parent / "experiments", HERE.parent / "gold", HERE.parent / "benchmark"):
     if str(p) not in sys.path:
         sys.path.insert(0, str(p))
 
 import ledger  # noqa: E402
 import llm  # noqa: E402
 import sources  # noqa: E402
+import repo  # noqa: E402
 from arms import pipeline  # noqa: E402
 
 # Tables up to this many data cells are read whole; larger ones (raw per-item data) by the grid's sample.
@@ -59,7 +61,7 @@ ORIGIN_EXTENSIONS = {"xlsx": "xlsx", "xlsm": "xlsx", "xls": "xls", "csv": "csv",
 def version() -> str:
     """First 12 hex digits of the pipeline arm's fingerprint: code, parts, prompts and config."""
     prompts = [pipeline.HERE / p for p in pipeline.PROMPTS]
-    parts = tuple(Path(m.__file__) for m in pipeline.PARTS)
+    parts = (*(Path(m.__file__) for m in pipeline.PARTS), Path(repo.__file__))
     return ledger.fingerprint(Path(pipeline.__file__), CONFIG, prompts, parts)["arm_sha256"][:12]
 
 
@@ -140,13 +142,52 @@ def sniffed(raw: bytes) -> str | None:
     return None
 
 
-def extract(work: dict, workdir: Path, session, read_object=sources.release_object) -> dict | None:
-    """Returns the extraction document, or None when a file of the paper is not in the object cache."""
+def own_repositories(work: dict) -> list[tuple[str, str | None]]:
+    """The paper's own repositories as (URL, commit to read or None for the head), in URL order."""
+    own = {r["url"]: r.get("commit") for r in work.get("code_repositories") or [] if r.get("relation") == "own"}
+    return sorted(own.items())
+
+
+def repositories_read(doc: dict, work: dict) -> bool:
+    """Whether a stored extraction read the repositories the work lists as its own today."""
+    return sorted(r.get("url") or r["repository"] for r in doc.get("repositories") or []) == [u for u, _ in own_repositories(work)]
+
+
+def repository_files(work: dict, get) -> tuple[list[dict], list[dict], dict[str, bytes]]:
+    """Result files of the paper's own repositories, read from GitHub at a pinned commit: the
+    folder entries, what was read of each repository, and the bytes by sha256."""
+    entries, read, blobs = [], [], {}
+    for i, (url, commit) in enumerate(own_repositories(work)):
+        planned = repo.plan(url, get, commit)
+        if planned is None:
+            read.append({"url": url, "repository": url, "commit": None, "files": 0})
+            continue
+        got = repo.files(planned, get)
+        for f in got:
+            if PurePosixPath(f["path"]).is_absolute() or ".." in PurePosixPath(f["path"]).parts:
+                continue
+            sha = hashlib.sha256(f["bytes"]).hexdigest()
+            blobs[sha] = f["bytes"]
+            entries.append({"sha256": sha, "role": "repository", "media_type": "text/csv", "stem": f"repository-{i}",
+                            "path": f"repository-{i}/{f['path']}", "origin": f["origin"]})
+        read.append({"url": url, "repository": planned["repository"], "commit": planned["commit"], "files": len(got),
+                     "truncated": planned["truncated"]})
+    return entries, read, blobs
+
+
+def extract(work: dict, workdir: Path, session, read_object=sources.release_object, get=None) -> dict | None:
+    """Returns the extraction document, or None when a file of the paper is not in the object cache.
+    With `get` (a GET by URL returning bytes or None), result files of the paper's own code
+    repositories are read from GitHub and extracted beside the paper's files."""
     import grid
     files = paper_files(work)
     if not files or any(read_object(f["sha256"]) is None for f in files):
         return None
     files = [placed(f, sniffed(read_object(f["sha256"])) or "bin") if f["path"].endswith(".bin") else f for f in files]
+    from_repos, repositories, blobs = repository_files(work, get) if get else ([], [], {})
+    if blobs:
+        files, stored = files + from_repos, read_object
+        read_object = lambda sha: blobs[sha] if sha in blobs else stored(sha)  # noqa: E731
     folder = workdir / slug(work["work_id"])
     key = work["work_id"].split(":", 1)[1]
     sources.build_folder(folder, {"doi": key, "files": files}, read_object)
@@ -161,7 +202,9 @@ def extract(work: dict, workdir: Path, session, read_object=sources.release_obje
     records = pipeline.extract(folder, prepass, CONFIG, session, 0)
     return {
         "work_id": work["work_id"], "extractor_version": version(), "models": list(pipeline.MODELS),
-        "sources": [f["sha256"] for f in files], "files": [{"sha256": f["sha256"], "path": f["path"]} for f in files],
+        "sources": [f["sha256"] for f in files if "origin" not in f],  # the paper's own files
+        "files": [{"sha256": f["sha256"], "path": f["path"], **({"origin": f["origin"]} if "origin" in f else {})} for f in files],
+        "repositories": repositories,
         "cost_usd": round(session.answers_cost - before[0], 4),
         "model_calls": {k: session.calls[k] - before[1][k] for k in session.calls}, "records": records,
     }
@@ -219,7 +262,7 @@ def main(argv=None) -> int:
     counts = {"extracted": 0, "files_missing": 0, "stopped_at_cap": 0}
     for work in chosen:
         try:
-            doc = extract(work, args.out / "work", session)
+            doc = extract(work, args.out / "work", session, get=repo.github_get)
         except llm.BudgetExceeded as stop:
             counts["stopped_at_cap"] = 1
             print(stop)

@@ -245,9 +245,10 @@ def test_measure_the_vocabulary_lacks_is_kept_as_source_defined_with_its_printed
 
 
 def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
-    rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"]},
-            {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"]},
-            {**pred("p3", "0.7", ["dev set", "Third", "AUROC"], address="r3c1"), "column_labels": ["AUROC"]}]
+    rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"], "system": None},
+            {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"], "system": None},
+            {**pred("p3", "0.7", ["dev set", "Third", "AUROC"], address="r3c1"), "column_labels": ["AUROC"], "system": None},
+            {**pred("p4", "0.6", ["test set", "Read", "AUROC"], address="r4c1"), "column_labels": ["AUROC"], "system": "Read"}]
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     seen = {}
 
@@ -255,9 +256,41 @@ def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
         seen.update(items={i["id"]: i for i in items}, predictions=predictions)
         return {"p1": {"system": None, "system_label": "Net", "by": "position"},
                 "p2": {"system": None, "system_label": "AUROC", "by": "position"},
-                "p3": {"system": None, "system_label": None, "by": None}}
+                "p3": {"system": None, "system_label": None, "by": None},
+                "p4": {"system": "model-x", "system_label": "test set", "by": "record"}}
     out = records.build(doc, "src-x", "T", Catalogue(), lambda q, c: {}, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
-    assert names == ["Net", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
+    assert names == ["Net", "Read", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
+    assert out["counts"]["link_through_other_label"] == 2  # p2 (the metric's label) and p4 (not the label the extractor read)
     assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
-                                   "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3"}
+                                   "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3", "p4"}
+
+
+def test_value_the_paper_prints_again_is_written_once_from_the_repository_file():
+    def at(pid, file, value, address):
+        return {**pred(pid, value, ["Net", "AUROC"], address=address), "file": file, "table_ref": f"{file}#t", "system": "Net",
+                "column_labels": ["AUROC"], "row_labels": ["Net"]}
+    origin = "https://raw.githubusercontent.com/lab/tool/abc/results/scores.csv"
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1",
+           "files": [{"sha256": "a", "path": "article-xml-0.xml"}, {"sha256": "b", "path": "repository-0/results/scores.csv", "origin": origin}],
+           "records": [at("p1", "article-xml-0.xml", "0.91", "r1c1"), at("p2", "article-xml-0.xml", "91.3%", "r2c1"),
+                       at("p3", "article-xml-0.xml", "0.85", "r3c1"), at("p4", "repository-0/results/scores.csv", "0.9127", "B2")]}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
+    assert set(by) == {"p3", "p4"} and out["counts"]["also_in_repository"] == 2
+    assert by["p4"]["locator"]["origin"] == origin and "origin" not in by["p3"]["locator"]
+    assert records.rounds_to(records.Decimal("0.9127"), "0.91") and not records.rounds_to(records.Decimal("0.9127"), "0.92")
+    assert not records.rounds_to(records.Decimal("4.6"), "5") and records.rounds_to(records.Decimal("5"), "5")
+    assert not records.rounds_to(records.Decimal("0.913"), "91.3") and records.rounds_to(records.Decimal("0.913"), "91.3", True)
+    again = {**doc, "files": [doc["files"][0], {**doc["files"][1], "origin": origin.replace("/abc/", "/def/")}]}
+    moved = records.build(again, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert sorted(r["id"] for r in moved["records"]) == sorted(r["id"] for r in out["records"])
+
+
+def test_cells_with_the_same_labels_keep_the_printed_metric_name_first():
+    rows = [{**pred("p1", "7.5", ["Net", "Vendi"], address="r1c1"), "column_labels": ["Vendi"]},
+            {**pred("p2", "8.5", ["Net", "Vendi"], address="r2c1"), "column_labels": ["Vendi"]}]
+    out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
+                        lambda q, c: {}, records.Vocab())
+    qualifiers = sorted(r["attributes"]["metric_qualifier"] for r in out["records"] if r["kind"] == "result")
+    assert qualifiers == ["metric as printed: Vendi", "metric as printed: Vendi; cell r2c1"]

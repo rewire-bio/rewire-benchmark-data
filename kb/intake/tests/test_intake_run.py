@@ -66,7 +66,7 @@ def test_fresh_extraction_missing_files_and_the_cap(tmp_path, monkeypatch, capsy
         def __init__(self, cache, cap, fallback=None):
             self.cap = cap
 
-    def extract(w, workdir, session):
+    def extract(w, workdir, session, get=None):
         if w["work_id"].endswith("/a"):
             return {"work_id": w["work_id"], "extractor_version": "v1", "cost_usd": 1.2, "records": [value("p1")]}
         if w["work_id"].endswith("/b"):

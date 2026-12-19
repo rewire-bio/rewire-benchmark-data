@@ -99,7 +99,7 @@ def main(argv=None) -> int:
             if session is None:
                 session = extractor.llm.Session(args.cache, args.cap_usd, fallback=extractor.llm.FALLBACK)
             try:
-                doc = extractor.extract(work, args.out / ".work", session)
+                doc = extractor.extract(work, args.out / ".work", session, get=extractor.repo.github_get)
             except extractor.llm.BudgetExceeded as stop:
                 counts["stopped_at_cap"] = 1
                 print(stop)
