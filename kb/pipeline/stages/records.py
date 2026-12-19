@@ -24,6 +24,7 @@ from kb.pipeline.stage import Context, Skip, Stage, Stop
 from kb.pipeline.stages.link import catalogue
 
 WRITER = "intake/records.py"
+METRICS = "linking/link_metric.py"
 SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
 
 
@@ -71,6 +72,9 @@ class RecordsStage(Stage):
         )
         session = make(ctx.budget.left)
         judge = ctx.settings.get("systems", legacy.module("systems").judge)
+        name = ctx.settings.get("metrics")
+        if name is None and legacy.exists(METRICS):
+            name = legacy.module("link_metric").decide
         try:
             out: dict[str, Any] = w.build(
                 extraction.model_dump(),
@@ -83,6 +87,9 @@ class RecordsStage(Stage):
                 decide=legacy.module("link_match").decisions,
                 reuse=ctx.settings.get("reuse_evaluations"),
                 systems=lambda candidates, paper: judge(candidates, paper, session),
+                metrics=(lambda headings: name(headings, "model", vocab, session, {source_id: title}))
+                if name
+                else None,
             )
         except llm.BudgetExceeded as stop:
             ctx.budget.charge(session.spent)

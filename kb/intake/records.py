@@ -235,6 +235,16 @@ def origin_of(pred: dict, caption: str) -> str:
     return "author_reported" if own else "unreported"
 
 
+def heading_of(pred: dict, caption: str, paper: str) -> dict:
+    """The labels that say what a value measures, its system left out, nearest the value last."""
+    system = (pred.get("system") or "").strip()
+    labels = [x for x in [*(pred.get("row_labels") or []), *(pred.get("column_labels") or [])] or pred.get("labels") or []
+              if x and x.strip() != system]
+    if pred.get("metric") and pred["metric"] not in labels:
+        labels.append(pred["metric"])
+    return {"id": short(json.dumps([labels, caption], ensure_ascii=False)), "paper": paper, "labels": labels, "caption": caption}
+
+
 def printed_direction(name: str) -> str | None:
     """The direction a paper prints beside a metric's name as an arrow: "KS ↓", "Match ↑"."""
     up, down = any(c in name for c in "↑⬆"), any(c in name for c in "↓⬇")
@@ -329,8 +339,12 @@ def mention(pred: dict, source_id: str, title: str) -> dict:
             "paper": source_id, "paper_title": title}
 
 
-def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None, systems=None) -> dict:
-    """`systems(candidates, title)` says which labels with no record in the catalogue name a system, as
+def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None, systems=None,
+          metrics=None) -> dict:
+    """`metrics(headings)` names the metric of headings the writer's own rules cannot name, as
+    {heading id: {"metric", "direction", "by"}} (link_metric.decide, once per paper). A heading is
+    {"id", "paper", "labels", "caption"}; where it names no concept the measure stays source-defined.
+    `systems(candidates, title)` says which labels with no record in the catalogue name a system, as
     {label: kind} (systems.judge). Each gets a record of that kind with its configuration under it;
     without it such labels stay configurations with no parent, listed as entity requests.
     `reuse` maps an evaluation id this writer would make to the id of the same evaluation already in
@@ -347,7 +361,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "system_created": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -358,6 +372,15 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
     matches = {p["pred_id"]: matcher(mention(p, source_id, title), catalogue) for p in doc["records"]}
     decided = decide([mention(p, source_id, title) for p in doc["records"]], matches, catalogue) if decide else {}
+    named: dict[str, dict] = {}
+    if metrics:
+        unnamed = {}
+        for pred in doc["records"]:
+            caption = pred.get("caption") or (captions(pred) if captions else "")
+            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and not vocab.metric(pred, caption)[0]:
+                heading = heading_of(pred, caption, source_id)
+                unnamed.setdefault(heading["id"], heading)
+        named = metrics(list(unnamed.values())) if unnamed else {}
     # The paper's own repository is read first: a value the paper prints again is written once,
     # from the repository file.
     origins = {f["path"]: f["origin"] for f in doc.get("files") or [] if f.get("origin")}
@@ -377,6 +400,14 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
+        direction = None
+        if not metric:
+            link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
+            if link.get("metric") in vocab.valid and link["metric"] != SOURCE_DEFINED:
+                metric, read_from = link["metric"], "link"
+                metric_label = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or metric).strip()
+                direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
+                counts["metric_from_link"] += 1
         if not metric:
             # A measure the vocabulary does not hold is kept under one concept with its printed name,
             # and listed as a request for a concept of its own.
@@ -504,7 +535,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
              "links": [{"relation": "evaluation", "target_id": eval_id}],
              "attributes": {"printed_value": printed, "numeric_value": number, "metric": metric,
                             **({"metric_qualifier": "; ".join(qualifier)[:300]} if qualifier else {}),
-                            "metric_direction": (printed_direction(printed_metric) if metric == SOURCE_DEFINED else None)
+                            "metric_direction": (printed_direction(printed_metric) if metric == SOURCE_DEFINED else direction)
                             or vocab.directions.get(metric, "unknown"),
                             "unit": "percent" if percent else "unit-unreported",
                             "source_locator": loc, "locator": place, "extraction_id": pred["pred_id"], **stamp,

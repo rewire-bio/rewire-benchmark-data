@@ -27,5 +27,5 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     caption_of = captions.Captions(folder)
     for step in STEPS:
         for p in step.extract(folder, prepass_dir, config, session, repeat):
-            preds.append({**p, "pred_id": f"{step.NAME}:{p['pred_id']}", "caption": caption_of(p) or None})
+            preds.append({**p, "pred_id": f"{step.NAME}:{p['pred_id']}", "caption": caption_of(p) or p.get("caption")})
     return preds
