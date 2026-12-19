@@ -26,7 +26,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-for folder in (HERE, HERE.parent / "gold"):
+for folder in (HERE, HERE.parent / "gold", HERE.parent / "experiments"):
     if str(folder) not in sys.path:
         sys.path.insert(0, str(folder))
 
@@ -34,7 +34,9 @@ import records  # noqa: E402
 import score as gold_score  # noqa: E402
 
 COUNTS = ("gold_results", "extracted", "written", "metric_judged", "metric_agree", "system_judged", "system_agree",
-          "system_within", "specific", "source_defined", "source_defined_named")
+          "system_within", "specific", "source_defined", "source_defined_named", "system_created", "created_named")
+
+CREATED = ("model", "method", "pipeline", "service")
 
 
 def same(a: str, b: str) -> bool:
@@ -124,6 +126,12 @@ def score_paper(gold: list[dict], items: dict, preds: list[dict], built: dict, v
             ours = system.get(rec["id"], "")
             n["system_agree"] += same(ours, sem["system_printed"])
             n["system_within"] += same(ours, sem["system_printed"]) or within(ours, sem["system_printed"])
+    # Records the writer made for labels judged to name a system: how many the gold also names as one.
+    named = [c["semantic"]["system_printed"] for c in gold if (c.get("semantic") or {}).get("system_printed")]
+    for rec in batch:
+        if rec["kind"] in CREATED and named:
+            n["system_created"] += 1
+            n["created_named"] += any(same(rec["name"], g) or within(rec["name"], g) or within(g, rec["name"]) for g in set(named))
     return n
 
 
@@ -169,18 +177,22 @@ def shares(n: dict[str, int]) -> dict[str, float | None]:
              "system_agreement": share("system_agree", "system_judged"),
             "system_named": share("system_within", "system_judged"),
             "written_specific": share("specific", "extracted"),
-            "source_defined_named": share("source_defined_named", "source_defined")}
+            "source_defined_named": share("source_defined_named", "source_defined"),
+            "created_are_systems": share("created_named", "system_created")}
 
 
-def run(gold_dir: Path, preds_dir: Path, vocab=None, build=None) -> dict:
-    """`build(paper, preds, source_id, doi)` returns the writer's output; the default links with the ranked matcher."""
+def run(gold_dir: Path, preds_dir: Path, vocab=None, build=None, systems=None) -> dict:
+    """`build(paper, preds, source_id, doi)` returns the writer's output; the default links with the
+    ranked matcher and, given `systems` (records.build's argument), makes records for new systems."""
     vocab = vocab or records.Vocab()
     if build is None:
         catalogue, matcher = records.catalogue_and_matcher()
 
         def build(paper, preds, source_id, doi):
             doc = {"work_id": f"doi:{doi}", "extractor_version": "eval", "records": preds}
-            return records.build(doc, source_id, "", catalogue, matcher, vocab, decide=getattr(catalogue, "decide", None))
+            title = json.loads((gold_dir / paper / "metadata.json").read_text()).get("title") or ""
+            return records.build(doc, source_id, title, catalogue, matcher, vocab, decide=getattr(catalogue, "decide", None),
+                                 systems=systems)
     papers, total = {}, dict.fromkeys(COUNTS, 0)
     for folder in sorted(p for p in gold_dir.iterdir() if (p / "gold.jsonl").is_file()):
         preds_file = preds_dir / f"{folder.name}.jsonl"
@@ -204,6 +216,8 @@ def main(argv=None) -> int:
     ap.add_argument("--gold", required=True, type=Path)
     ap.add_argument("--preds", required=True, type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--cache", type=Path, help="model answer cache; with it, new systems are judged and created")
+    ap.add_argument("--cap-usd", type=float, default=0.0)
     ap.add_argument("--repository", action="store_true", help="score repository values against the gold instead")
     args = ap.parse_args(argv)
     if args.repository:
@@ -215,7 +229,13 @@ def main(argv=None) -> int:
                 total[k] = total.get(k, 0) + v
         print(json.dumps(total))
         return 0
-    result = run(args.gold, args.preds)
+    judge = None
+    if args.cache:
+        import llm
+        import systems
+        session = llm.Session(args.cache, args.cap_usd)
+        judge = lambda candidates, title: systems.judge(candidates, title, session)  # noqa: E731
+    result = run(args.gold, args.preds, systems=judge)
     if args.out:
         args.out.write_text(json.dumps(result, indent=1) + "\n")
     print(json.dumps({"papers": len(result["papers"]), "macro_written": result["macro_written"], **result["total"]}))

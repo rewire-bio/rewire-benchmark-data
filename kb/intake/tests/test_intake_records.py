@@ -329,3 +329,25 @@ def test_link_decision_names_the_system_when_the_extractor_read_a_split_or_an_ag
                         lambda q, c: {"system": "model-rhomax"}, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
     assert names == ["Meaner", "RhoMax"] and out["counts"]["link_through_other_label"] == 1
+
+
+def test_a_label_judged_a_system_gets_a_record_with_its_configuration_under_it():
+    rows = [pred("p1", "0.9", ["NewNet", "AUROC"], address="r1c1"), pred("p2", "0.8", ["Breast", "AUROC"], address="r2c1")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    seen = {}
+
+    def judge(candidates, title):
+        seen["candidates"], seen["title"] = candidates, title
+        return {"NewNet": "model"}
+
+    out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: {}, records.Vocab(), systems=judge)
+    by = {r["name"]: r for r in out["records"] if r["kind"] in ("model", "configuration")}
+    made = next(r for r in out["records"] if r["kind"] == "model")
+    assert made["name"] == "NewNet" and made["status"] == "needs_review" and made["source_ids"] == ["src-x"]
+    config = next(r for r in out["records"] if r["kind"] == "configuration" and r["name"] == "NewNet")
+    assert config["links"] == [{"relation": "configuration_of", "target_id": made["id"]}] and by["Breast"]["links"] == []
+    assert out["counts"]["system_created"] == 1 and [r["name"] for r in out["entity_requests"]] == ["Breast"]
+    assert set(out["entity_requests"][0]) == {"name", "kind", "work_id", "where"}
+    assert seen["title"] == "A paper" and seen["candidates"][0]["beside"] == ["AUROC"]
+    plain = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert not [r for r in plain["records"] if r["kind"] == "model"] and len(plain["entity_requests"]) == 2

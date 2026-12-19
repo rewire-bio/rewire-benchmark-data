@@ -66,6 +66,11 @@ def test_writer_is_scored_on_gold_result_cells(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(records, "catalogue_and_matcher", lambda: (Catalogue(), lambda q, c: {}))
     assert writer_eval.main(["--gold", str(tmp_path / "gold"), "--preds", str(preds), "--out", str(tmp_path / "o.json")]) == 0
     assert json.loads(capsys.readouterr().out)["written"] == 0.8 and (tmp_path / "o.json").is_file()
+    import systems
+    monkeypatch.setattr(systems, "judge", lambda candidates, title, session: {c["name"]: "model" for c in candidates[:2]})
+    assert writer_eval.main(["--gold", str(tmp_path / "gold"), "--preds", str(preds), "--cache", str(tmp_path / "c")]) == 0
+    judged = json.loads(capsys.readouterr().out)
+    assert judged["system_created"] == 2 and judged["created_are_systems"] in (0.5, 1.0)
 
 
 def test_repository_values_are_scored_against_the_gold(tmp_path, capsys):

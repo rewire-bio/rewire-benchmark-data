@@ -30,6 +30,7 @@ if str(HERE) not in sys.path:
 import importlib.util  # noqa: E402
 
 import records  # noqa: E402
+import systems  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("extractor_run", KB / "extractor/run.py")
 extractor = importlib.util.module_from_spec(_spec)
@@ -110,8 +111,16 @@ def main(argv=None) -> int:
             counts["extracted"] += 1
         folder = source_folder(work, args.out / ".work")
         captions = records.Captions(folder) if folder else None
-        result = records.build(doc, source_id, titles.get(source_id, ""), catalogue, matcher, vocab, captions,
-                                   decide=getattr(catalogue, "decide", None))
+        if session is None:
+            session = extractor.llm.Session(args.cache, args.cap_usd, fallback=extractor.llm.FALLBACK)
+        try:
+            result = records.build(doc, source_id, titles.get(source_id, ""), catalogue, matcher, vocab, captions,
+                                   decide=getattr(catalogue, "decide", None),
+                                   systems=lambda candidates, title: systems.judge(candidates, title, session))
+        except extractor.llm.BudgetExceeded as stop:
+            counts["stopped_at_cap"] = 1
+            print(stop)
+            break
         write(args.out / extractor.slug(work["work_id"]), result, doc.get("cost_usd", 0.0))
         counts["written"] += 1
         print(work["work_id"], json.dumps(result["counts"]))
