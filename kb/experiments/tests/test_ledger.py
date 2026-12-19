@@ -144,7 +144,7 @@ def test_grid_cells_reads_a_sheet_title_as_caption_and_a_later_name_column_as_la
     (tmp_path / "prepass.json").write_text(json.dumps({"floor": []}))
     out = {p["address"]: p for p in grid_cells.extract(tmp_path, tmp_path, {})}
     assert out["D4"]["row_labels"] == ["Set1", "MuSE"] and out["D4"]["system"] == "MuSE"
-    assert out["D4"]["column_labels"] == ["Recall"] and out["D4"]["caption"] == title
+    assert out["D4"]["column_labels"] == ["Recall"] and out["D4"]["caption"] == title and out["D4"]["context"] == title
     assert out["D4"]["labels"] == ["Set1", "MuSE", "Recall"]
     assert out["AA5"]["system"] == "VarDict" and out["B4"]["system"] is None and out["C4"]["system"] is None
     assert out["D6"]["row_labels"] == ["Set1"] and out["D6"]["system"] is None
