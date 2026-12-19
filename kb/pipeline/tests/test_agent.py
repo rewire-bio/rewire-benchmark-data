@@ -188,6 +188,32 @@ def test_runner_keeps_answers_when_claude_code_exits_with_an_error(tmp_path: Pat
     assert lost.run(Task("s3", "p", [submit_tool([])], []))["is_error"] and lost.counts["failed"] == 1
 
 
+def test_runner_asks_once_more_when_the_agent_stops_without_answering(tmp_path: Path) -> None:
+    seen: list = []
+
+    async def query(prompt: str, options: Any):
+        seen.append((prompt, options.resume, options.max_turns))
+        calls = [("submit", {"x": "d"})] if options.resume else []
+        async for message in scripted(calls, result())(prompt, options):
+            yield message
+
+    answers: list = []
+    runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=query)
+    record = runner.run(Task("s", "p", [submit_tool(answers)], answers, nudge="Call submit now."))
+    assert record["answers"] == ["d"] and record["passes"] == 2 and record["turns"] == 6
+    assert record["usage"]["output_tokens"] == 200
+    assert seen == [("p", None, 30), ("Call submit now.", "s", 6)]
+
+
+def test_runner_flags_a_run_with_no_tokens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    empty = result(usage={"input_tokens": 0, "output_tokens": 0})
+    empty.result = "API Error: 402 insufficient credits"
+    runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=scripted([], empty))
+    record = runner.run(Task("s", "p", [], [], nudge="again"))
+    assert record["is_error"] and record["stop"] == "success: no tokens written" and record["passes"] == 1
+    assert "402 insufficient credits" in capsys.readouterr().out
+
+
 def test_runner_without_result_raises(tmp_path: Path) -> None:
     runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=scripted([]))
     with pytest.raises(RuntimeError):
@@ -224,6 +250,14 @@ def test_concepts_and_answers() -> None:
     assert metric.read_concept("k9", concepts) is False and metric.read_concept("x", concepts) is False
 
 
+class FixedAnswers:
+    def __init__(self, answers: list[dict]):
+        self.answers = answers
+
+    def run(self, task: Task) -> dict:
+        return {"answers": self.answers}
+
+
 def test_tools() -> None:
     answers: list = []
     listing = "k1 | area-under-roc | auroc | higher"
@@ -241,6 +275,9 @@ def test_tools() -> None:
         {"answers": [{"label": 1, "concept": "k1"}, {"label": 5, "concept": "k1"}, {"label": 1, "concept": "k7"}]},
     )
     assert out.startswith("Recorded 1 answers.") and "5: k1" in out and answers == [{"label": 1, "concept": "k1"}]
+    assert call(submit, {"answers": []}) == "Recorded 0 answers." and answers[-1] == {"label": 0, "concept": "none"}
+    named, _ = metric.name_labels("t", HEADINGS[:1], Vocab(), "", FixedAnswers([{"label": 0, "concept": "none"}]))
+    assert named == {}
     blank, _, _ = metric.tools("", listing, [], [], [])
     assert "not available" in call(blank, {"text": "EF"})
 
