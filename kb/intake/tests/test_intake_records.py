@@ -263,3 +263,28 @@ def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
     assert names == ["Net", "Read", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
     assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
                                    "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3", "p4"}
+
+
+def test_value_the_paper_prints_again_is_written_once_from_the_repository_file():
+    def at(pid, file, value, address):
+        return {**pred(pid, value, ["Net", "AUROC"], address=address), "file": file, "table_ref": f"{file}#t", "system": "Net",
+                "column_labels": ["AUROC"], "row_labels": ["Net"]}
+    origin = "https://raw.githubusercontent.com/lab/tool/abc/results/scores.csv"
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1",
+           "files": [{"sha256": "a", "path": "article-xml-0.xml"}, {"sha256": "b", "path": "repository-0/results/scores.csv", "origin": origin}],
+           "records": [at("p1", "article-xml-0.xml", "0.91", "r1c1"), at("p2", "article-xml-0.xml", "91.3%", "r2c1"),
+                       at("p3", "article-xml-0.xml", "0.85", "r3c1"), at("p4", "repository-0/results/scores.csv", "0.9127", "B2")]}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
+    assert set(by) == {"p3", "p4"} and out["counts"]["also_in_repository"] == 2
+    assert by["p4"]["locator"]["origin"] == origin and "origin" not in by["p3"]["locator"]
+    assert records.rounds_to(records.Decimal("0.9127"), "0.91") and not records.rounds_to(records.Decimal("0.9127"), "0.92")
+
+
+def test_cells_with_the_same_labels_keep_the_printed_metric_name_first():
+    rows = [{**pred("p1", "7.5", ["Net", "Vendi"], address="r1c1"), "column_labels": ["Vendi"]},
+            {**pred("p2", "8.5", ["Net", "Vendi"], address="r2c1"), "column_labels": ["Vendi"]}]
+    out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
+                        lambda q, c: {}, records.Vocab())
+    qualifiers = sorted(r["attributes"]["metric_qualifier"] for r in out["records"] if r["kind"] == "result")
+    assert qualifiers == ["metric as printed: Vendi", "metric as printed: Vendi; cell r2c1"]

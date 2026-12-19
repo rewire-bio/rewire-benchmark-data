@@ -18,7 +18,9 @@ import io
 import json
 import os
 import re
+import http.client
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Callable
 
@@ -32,6 +34,8 @@ LIKELY = re.compile(r"(result|benchmark|eval|metric|score|performance|leaderboar
 UNLIKELY = re.compile(r"(^|/)(data|datasets?|raw|inputs?|fixtures?|tests?|examples?|vendor|third_party|node_modules)(/|$)", re.I)
 MAX_BYTES = 2_000_000
 MAX_FILES = 40
+# A table with more cells than this holds per-item data (one row per read, variant or sample), not results.
+MAX_CELLS = 2_000
 
 
 def parse(url: str) -> tuple[str, str] | None:
@@ -104,18 +108,24 @@ def as_csv(rows: list[list[str]]) -> bytes:
     return out.getvalue().encode()
 
 
+def cells(raw: bytes, tab: bool) -> int:
+    rows = list(csv.reader(io.StringIO(raw.decode("utf-8", "replace")), delimiter="\t" if tab else ","))
+    return sum(len(r) for r in rows)
+
+
 def files(planned: dict, get: Get) -> list[dict]:
     """[{"path", "origin", "bytes"}]: tables as they are, and each markdown table as its own CSV.
-    `origin` is the file's address at the pinned commit."""
+    `origin` is the file's address at the pinned commit. Tables over MAX_CELLS are left out."""
     owner, name = parse(planned["repository"])
     out = []
     for path in planned["paths"]:
-        origin = f"https://raw.githubusercontent.com/{owner}/{name}/{planned['commit']}/{path}"
+        origin = f"https://raw.githubusercontent.com/{owner}/{name}/{planned['commit']}/{urllib.parse.quote(path)}"
         raw = get(origin)
         if raw is None:
             continue
         if path.lower().endswith(TABLES):
-            out.append({"path": path, "origin": origin, "bytes": raw})
+            if cells(raw, path.lower().endswith(".tsv")) <= MAX_CELLS:
+                out.append({"path": path, "origin": origin, "bytes": raw})
             continue
         for i, rows in enumerate(markdown_tables(raw.decode("utf-8", "replace")), 1):
             out.append({"path": f"{path}.table-{i}.csv", "origin": origin, "bytes": as_csv(rows)})
@@ -135,5 +145,5 @@ def github_get(url: str, timeout: int = 30) -> bytes | None:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
             return response.read()
-    except (urllib.error.URLError, TimeoutError):
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError):
         return None

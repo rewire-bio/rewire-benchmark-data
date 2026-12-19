@@ -75,6 +75,14 @@ def numeric(printed: str) -> tuple[str | None, bool]:
         return None, False
 
 
+def rounds_to(full: Decimal, printed: str) -> bool:
+    """A stored number is the printed one once rounded to the decimals the paper prints, also
+    where the paper prints a fraction as a percentage."""
+    shown = Decimal(printed)
+    places = max(-shown.as_tuple().exponent, 0)
+    return any(round(x, places) == shown for x in (full, full * 100))
+
+
 SOURCE_DEFINED = "source-defined-measure"  # data/vocab/metric.ttl
 
 # A header that is a tally: "Missing Count", "n called", "No. of variants".
@@ -315,7 +323,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -326,7 +334,11 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
     matches = {p["pred_id"]: matcher(mention(p, source_id, title), catalogue) for p in doc["records"]}
     decided = decide([mention(p, source_id, title) for p in doc["records"]], matches, catalogue) if decide else {}
-    for pred in doc["records"]:
+    # The paper's own repository is read first: a value the paper prints again is written once,
+    # from the repository file.
+    origins = {f["path"]: f["origin"] for f in doc.get("files") or [] if f.get("origin")}
+    in_repository: dict[tuple, list[Decimal]] = {}
+    for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
             counts["spread"] += 1  # an uncertainty of a neighbouring value, attached to it when that is written
@@ -360,6 +372,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             label = system_label(pred, vocab)
         if not label:
             counts["no_system_label"] += 1
+            continue
+        same = (re.sub(r"[\W_]+", "", label.casefold()), metric)
+        if pred.get("file") in origins:
+            in_repository.setdefault(same, []).append(Decimal(number))
+        elif any(rounds_to(n, number) for n in in_repository.get(same, [])):
+            counts["also_in_repository"] += 1
             continue
         loc = where(pred)
         match = matches[pred["pred_id"]]
@@ -426,7 +444,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if key in seen and pred.get("address"):
             # Another cell of the table has the same labels (a label column the parser did not
             # read as one). They are different results, so the cell tells them apart.
-            qualifier.insert(0, f"cell {pred['address']}")
+            qualifier.insert(1 if printed_metric else 0, f"cell {pred['address']}")  # the printed metric name stays first
             key = (eval_id, metric, "; ".join(qualifier)[:300])
             counts["same_labels"] += 1
         if key in seen:
@@ -435,6 +453,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             continue
         seen.add(key)
         place = locate(pred)
+        if pred.get("file") in origins:
+            place["origin"] = origins[pred["file"]]  # the file at the pinned commit
         res_id = f"intake-{work}-result-{short(json.dumps(place, sort_keys=True, ensure_ascii=False), label.casefold(), metric)}"
         if res_id in out:
             counts["duplicate"] += 1

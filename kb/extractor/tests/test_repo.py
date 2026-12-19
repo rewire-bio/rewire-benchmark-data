@@ -87,11 +87,14 @@ def test_markdown_tables_are_read_as_printed():
 
 def test_files_come_from_the_pinned_commit():
     raw = "https://raw.githubusercontent.com/lab/tool/abc123"
-    get, asked = web({f"{raw}/README.md": README.encode(), f"{raw}/results/summary.csv": b"model,auroc\nOurs,0.91\n"})
+    get, asked = web({f"{raw}/README.md": README.encode(), f"{raw}/results/summary.csv": b"model,auroc\nOurs,0.91\n",
+                      f"{raw}/results/cell%20lines.csv": b"a,b\n1,2\n",
+                      f"{raw}/results/per_read.tsv": b"read\tscore\n" + b"r\t0.5\n" * repo.MAX_CELLS})
     planned = {"repository": "https://github.com/lab/tool", "commit": "abc123",
-               "paths": ["README.md", "results/summary.csv", "results/gone.csv"]}
+               "paths": ["README.md", "results/summary.csv", "results/gone.csv", "results/cell lines.csv", "results/per_read.tsv"]}
     got = repo.files(planned, get)
-    assert [f["path"] for f in got] == ["README.md.table-1.csv", "README.md.table-2.csv", "results/summary.csv"]
+    assert [f["path"] for f in got] == ["README.md.table-1.csv", "README.md.table-2.csv", "results/summary.csv",
+                                        "results/cell lines.csv"]
     assert got[0]["bytes"] == b"Model,AUROC,F1\nOurs,0.91,0.80\nBaseline,0.85,a | b\n"
     assert got[0]["origin"] == f"{raw}/README.md" and got[2]["bytes"].startswith(b"model,auroc")
     assert all(url.startswith(raw) for url in asked)
