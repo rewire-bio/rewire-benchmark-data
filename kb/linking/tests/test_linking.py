@@ -506,3 +506,14 @@ def test_dropped_links_are_sorted_by_what_the_written_label_names(tmp_path, caps
     assert link_dropped.main([str(file), "--show", "1"]) == 0
     out = capsys.readouterr().out
     assert out.startswith('DROPPED {"links": 3, "none": 1, "other": 1, "same": 1}') and "other x1" in out
+
+
+def test_a_plain_word_from_the_middle_of_a_name_does_not_name_the_system(tmp_path):
+    store = make_store(tmp_path)
+    store.records["m-cov"] = rec("m-cov", "method", "Fragment coverage (FCV) counts", ["src-b"])
+    for cid, name in (("c-cov", "Coverage"), ("c-fcv", "FCV"), ("c-frag", "Fragment")):
+        store.records[cid] = rec(cid, "configuration", name, ["src-b"], [("configuration_of", "m-cov")])
+    catalogue = Catalogue(store, store.reach())
+    assert catalogue.lookup("system", "coverage", "p-none") == {}
+    assert "m-cov" in catalogue.lookup("system", "fcv", "p-none")  # written as a name
+    assert "m-cov" in catalogue.lookup("system", "fragment", "p-none")  # the word the name starts with
