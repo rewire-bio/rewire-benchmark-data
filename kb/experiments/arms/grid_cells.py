@@ -86,7 +86,8 @@ def position(locator: dict) -> tuple[int, int] | None:
 
 def title_apart(cells: list[dict]) -> None:
     """A sheet's title, typed above the header row, reads as the top header of every column. It is
-    the table's caption: taken out of the column labels and kept as `caption`."""
+    the table's caption: taken out of the column labels and kept as `caption`, and as `context`,
+    which the gold scorer reads when it decides whether a value is outside a table's sample."""
     tops = {(c["column_labels"] or [""])[0] for c in cells}
     if len(tops) != 1 or len(cells) < 2 or any(len(c["column_labels"]) < 2 for c in cells):
         return
@@ -96,7 +97,7 @@ def title_apart(cells: list[dict]) -> None:
     for c in cells:
         c["column_labels"] = c["column_labels"][1:]
         c["labels"] = [*c["row_labels"], *c["column_labels"]]
-        c["caption"] = title.strip()
+        c["caption"] = c["context"] = title.strip()
 
 
 def label_columns(cells: list[dict], place: dict) -> None:
