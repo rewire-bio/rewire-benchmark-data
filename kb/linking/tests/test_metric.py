@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import link_metric as metric  # noqa: E402
 import link_model  # noqa: E402
@@ -99,8 +101,16 @@ def test_the_model_names_labels_once_per_paper_and_the_rules_fill_in():
     session = Session([{"answers": []}])
     metric.decide(told, "model", Vocab(), session, {})
     assert session.asked[0][1].count("- We report the median absolute error.") == 1 and "- MCC is the Matthews correlation." in session.asked[0][1]
-    stopped = metric.decide(headings, "model", Vocab(), Session([], fail=link_model.llm.BudgetExceeded("cap")), {})
-    assert stopped == {}
+    with pytest.raises(link_model.llm.BudgetExceeded):  # no paper named: the caller hears of it
+        metric.decide(headings, "model", Vocab(), Session([], fail=link_model.llm.BudgetExceeded("cap")), {})
+
+    class Capped(Session):
+        def ask(self, *args, **kwargs):
+            self.fail = link_model.llm.BudgetExceeded("cap") if self.calls["paid"] else None
+            return super().ask(*args, **kwargs)
+
+    partly = metric.decide(headings, "model", Vocab(), Capped([{"answers": []}]), {})
+    assert set(partly) == {"h1", "h2", "h3"}  # the paper finished before the cap is kept
 
 
 def test_main_scores_and_records(tmp_path, capsys):
@@ -144,3 +154,19 @@ def test_gold_cells_ask_with_their_caption_and_without_the_system_label(tmp_path
     (folder / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
     assert metric.main(["--set", "gold", "--ledger", str(tmp_path / "l.jsonl")], store, Vocab(), gold_dir=tmp_path / "gold") == 0
     assert "none      1.000" in capsys.readouterr().out
+
+
+def test_model_takes_the_nearest_label_it_gave_a_concept_by_number_or_name():
+    headings = [{"id": "h1", "paper": "p", "labels": ["(0.1, 1]", "test_auc", "mean"], "caption": ""}]
+    labels = metric.paper_labels(headings)
+    answer = {"answers": [{"label": labels.index("test_auc") + 1, "concept": " AUROC "}, {"label": labels.index("mean") + 1, "concept": "none"}]}
+    got = metric.decide(headings, "model", Vocab(), Session([answer]), {})
+    assert got["h1"] == {"metric": "auroc", "by": "model", "direction": "higher"}
+
+
+def test_a_close_concept_counts_as_the_stored_one():
+    questions = [{"id": "q", "paper": "p", "truth": {"metric": "hit-ef", "direction": "higher"}}]
+    decided = {"q": {"metric": "ef", "direction": "higher"}}
+    assert metric.per_paper(questions, decided, {"hit-ef": {"ef"}})["p"]["found"] == 1.0
+    assert metric.per_paper(questions, decided, {})["p"]["wrong"] == 1.0
+    assert metric.per_paper(questions, decided)["p"]["wrong"] == 1.0  # the real vocabulary knows neither name
