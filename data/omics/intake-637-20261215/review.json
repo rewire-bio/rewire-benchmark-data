@@ -1,0 +1,25 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-15T04:50:47Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #637: intake-637-20261215-model-bioreason-pro-2, intake-637-20261215-model-bioreason-pro-2-rl, intake-637-20261215-dataset-wanglab-bioreason-pro-v2. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "Relationship links were added only where the verification pass found the relation stated in a source; kg.json lists each with its locator."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "987e07b5ba6c6c6117adc080a3af6c1bea68362b22ccf01a00d3cdd228ac0afc",
+    "kg.json": "df3b988158211ec31442db3e101492c60806fc61b46d5a2ff9e6da18ca418c82"
+  },
+  "source_artifacts": {
+    "intake-637-20261215-source-nvidia-bioreason-pro-2-9b-rl-hugging-face": "c9db55d17436019a1dc53fc76c6fb10fcb3303d7168463247c7a3dacf4c1e3ab",
+    "intake-637-20261215-source-github-nvidia-bionemo-bioreason-pro-2-bioreason-pro-2-multim": "c2dcf1bdfa6f17b390dc3eaa1458464b594a58594e000c4e6e513b271dfef785",
+    "intake-637-20261215-source-wanglab-bioreason-pro-v2-datasets-at-hugging-face": "3dd62638c792b47751d59e88c5ff7de0cf2c9a494e44e24bcf66dbc54169b9e2",
+    "intake-637-20261215-source-bioreason-pro-advancing-protein-function-prediction-with-mul": "2cdb10ea29cc35227d37abbfdf9784865fbdeb98775437961c2d6dfb5da0bb24",
+    "intake-637-20261215-source-goodfire-interpretability-to-understand-and-align-ai": "379a9d9ad3f44191c0adef05a2533c282f1df31df06c606d132d1f2c980ef456"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/49465079114"
+}
