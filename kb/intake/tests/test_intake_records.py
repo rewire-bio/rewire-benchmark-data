@@ -385,9 +385,10 @@ def test_heading_context_is_the_caption_and_sentences_holding_the_label():
     rows = [{**pred("p1", "7.5", ["Net", "EF"], address="r1c1"), "column_labels": ["EF"], "row_labels": ["Net"], "system": "Net",
              "caption": "Table 2: Screening"},
             {**pred("t1", "3.1", ["Net"]), "kind": "text", "context": long, "metric": "AUROC"},
+            {**pred("t3", "3.3", ["Net"]), "kind": "text", "context": "The enrichment factor (EF) is 3.3.", "metric": "AUROC"},
             {**pred("t2", "3.2", ["Net"]), "kind": "text", "context": "The chef made beef.", "metric": "AUROC"}]
     seen = []
     records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
                   lambda q, c: {}, records.Vocab(), metrics=lambda headings: seen.extend(headings) or {})
-    assert [h["context"] for h in seen if h["labels"] == ["EF"]] == [["Table 2: Screening", long[:300]]]
+    assert [h["context"] for h in seen if h["labels"] == ["EF"]] == [["The enrichment factor (EF) is 3.3.", long[:300]]]
     assert records.defining_text({"labels": [], "caption": ""}, [long]) == []
