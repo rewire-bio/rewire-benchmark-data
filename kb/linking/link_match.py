@@ -17,6 +17,12 @@ STOP = {"model", "method", "baseline", "random", "base", "large", "small", "ours
         "test", "train", "validation", "human", "mouse", "table", "figure", "data", "dataset", "benchmark"}
 
 
+# A label longer than this many words is a sentence (a caption or a title row taken as a header),
+# not a name; systems named in it rank below every other place, and below what `ranked` accepts.
+PROSE_WORDS = 12
+PROSE = -5
+
+
 def always_new(item: dict, catalogue: Catalogue) -> dict:
     return dict.fromkeys(SLOT_KINDS)
 
@@ -70,10 +76,11 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
     words inside a label (1), which beats the locator (0) and, for the benchmark and dataset, the
     paper title (-1). Longer names and entities more papers use break ties. Names are also
     compared with spaces and punctuation removed, so "RNA-ERNIE" finds "RNAErnie"."""
-    places = [(3, l) for l in item["labels"]] + [(0, item["locator"])]
+    places = [(PROSE if len(tokens(l)) > PROSE_WORDS else 3, l) for l in item["labels"]] + [(0, item["locator"])]
     if slot != "system":
         places.append((-1, item["paper_title"]))
     found: dict[str, tuple[tuple, str]] = {}
+    prose: dict[str, set[str]] = {}
     for base, text in places:
         words = tokens(text)
         for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
@@ -83,10 +90,17 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
                     continue
                 hits = catalogue.lookup(slot, name, item["paper"]) or catalogue.lookup_squashed(slot, name, item["paper"])
                 place = base if base <= 0 else (3 if size == len(words) else 2 if start == 0 else 1)
+                if base == PROSE:
+                    prose.setdefault(text, set()).update(hits)
                 for entity, support in hits.items():
                     rank = (place, size, support)
                     if entity not in found or rank > found[entity][0]:
                         found[entity] = (rank, text)
+    # A sentence that names one system places it as the locator does; one that names several
+    # (a caption listing the methods compared) says nothing about which a value belongs to.
+    for entity, (rank, text) in list(found.items()):
+        if rank[0] == PROSE and len(prose[text]) == 1:
+            found[entity] = ((0, *rank[1:]), text)
     return sorted(((rank, entity, text) for entity, (rank, text) in found.items()), key=lambda c: (c[0], c[1]), reverse=True)
 
 

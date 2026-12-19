@@ -470,10 +470,14 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     assert got["by-place"] == {"system": store.system(store.records["m-dnabert2"]), "status": "existing"}
     assert got["by-name"] == {"system": "m-newnet", "status": "new"}
     assert "no-result" not in got and "other-row" not in got
-    # a cell two results give different systems is left out
+    # a cell two results place differently is left out, unless a name on the cell settles it
     results["r-a2"]["attributes"]["source_locator"] = "row 'DNABERT-2', column 'MCC'"
     results["r-a2"]["attributes"]["printed_value"] = "0.71"
-    assert "by-place" not in benchmark.cell_truth(store, cells, paper, support)
+    assert benchmark.cell_truth(store, cells, paper, support)["by-place"]["status"] == "existing"  # the name wins
+    unnamed = [{"cell_id": "x", "printed_value": "0.71", "row_labels": ["row"], "column_headers": ["MCC"]}]
+    assert benchmark.cell_truth(store, unnamed, paper, support) == {}
+    printed = [{**unnamed[0], "semantic": {"system_printed": "NewNet"}}]
+    assert benchmark.cell_truth(store, printed, paper, support)["x"]["system"] == "m-newnet"
     assert benchmark.system_names(store, None) == set()
 
 
@@ -517,3 +521,18 @@ def test_a_plain_word_from_the_middle_of_a_name_does_not_name_the_system(tmp_pat
     assert catalogue.lookup("system", "coverage", "p-none") == {}
     assert "m-cov" in catalogue.lookup("system", "fcv", "p-none")  # written as a name
     assert "m-cov" in catalogue.lookup("system", "fragment", "p-none")  # the word the name starts with
+
+
+def test_systems_named_in_a_sentence_long_label_do_not_decide_the_link(tmp_path):
+    store = make_store(tmp_path)
+    catalogue = Catalogue(store, store.reach())
+    caption = "Table S1. The performance comparisons for eight datasets, where we listed DNABERT-2 and GUE among several other approaches"
+    item = {"labels": ["CLL", caption], "locator": "", "paper": "p-none", "paper_title": ""}
+    assert match.MATCHERS["ranked"](item, catalogue)["system"] == store.system(store.records["m-dnabert2"])  # one system named
+    store.records["m-other"] = rec("m-other", "model", "OtherNet", ["src-b"])
+    catalogue = Catalogue(store, store.reach())
+    item["labels"][1] = caption + " and OtherNet"
+    assert match.MATCHERS["ranked"](item, catalogue)["system"] is None
+    assert {c[0][0] for c in match.candidates(item, catalogue, "system")} == {match.PROSE}
+    item["labels"].insert(0, "OtherNet")
+    assert match.MATCHERS["ranked"](item, catalogue)["system"] == "m-other"
