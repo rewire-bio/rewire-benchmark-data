@@ -91,12 +91,48 @@ def answers(extraction: dict, title: str, cache: Path, cap_usd: float) -> None: 
     print(f"spent ${session.spent:.4f}")
 
 
+def pins(batch: dict, work_id: str, show: int) -> None:  # pragma: no cover - reads the whole store
+    """Why the paper's pinned results were not found among its rebuilt ones (kb/compare)."""
+    import copy
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compare"))
+    import compare
+    old = compare.Store(compare.ROOT)
+    pinned = compare.pinned_evaluations(compare.ROOT)
+    records = body(batch)["records"]
+    papers = {old.paper_of.get(s, s) for s in compare.sources_of(old, work_id)}
+    view = copy.copy(old)
+    view.records = {**old.records, **{r["id"]: r for r in records if r["kind"] != "result"}}
+    new = [r for r in records if r["kind"] == "result"]
+    keys: Counter = Counter((view.paper(r), compare.system_of(view, r)) for r in new)
+    print(f"-- pins: papers of the work {sorted(papers)}; new results by paper {dict(Counter(k[0] for k in keys.elements()))}")
+    print(f"new results by source {dict(Counter((r.get('source_ids') or [None])[0] for r in new))}")
+    why: Counter = Counter()
+    for r in old.results:
+        if old.paper(r) not in papers or compare.evaluation_of(r) not in pinned or r.get("status") not in compare.REVIEWED:
+            continue
+        system = compare.system_of(old, r)
+        name = (old.records.get(system) or {}).get("name") if system else None
+        value = (r.get("attributes") or {}).get("printed_value")
+        there = [n for n in new if compare.same_value(value, (n.get("attributes") or {}).get("printed_value"))]
+        if (old.paper(r), system) not in keys:
+            why[("no new result for this system", name, bool(there))] += 1
+        elif not any(compare.system_of(view, n) == system for n in there):
+            systems = sorted({str((view.records.get(compare.system_of(view, n) or "") or {}).get("name")) for n in there})[:3]
+            why[("value under other systems" if there else "value not among new results", name, tuple(systems))] += 1
+        else:
+            why[("found", name, True)] += 1
+    for key, n in why.most_common(show):
+        print(f"x{n} {key!r}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("extraction", type=Path)
     ap.add_argument("records", type=Path)
     ap.add_argument("--show", type=int, default=40)
     ap.add_argument("--ask", action="store_true", help="also print the metric step's answer for each unnamed label")
+    ap.add_argument("--pins", default="", help="a work id: also say why its pinned results were not found")
     ap.add_argument("--title", default="")
     ap.add_argument("--cache", type=Path, default=Path(__file__).resolve().parent / ".cache")
     ap.add_argument("--cap-usd", type=float, default=0.0)
@@ -111,6 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     print("-- metric requests")
     for request in got["requests"][: args.show]:
         print(json.dumps(request)[:300])
+    if args.pins:  # pragma: no cover - reads the whole store
+        pins(json.loads(args.records.read_text()), args.pins, args.show)
     if args.ask:  # pragma: no cover - the paid client
         answers(json.loads(args.extraction.read_text()), args.title, args.cache, args.cap_usd)
     return 0
