@@ -1,0 +1,236 @@
+"""The metric step as an agent: which labels of a paper name a metric, read with the paper at hand.
+
+The fixed-prompt step (kb/linking/link_metric.py, matcher `model`) reads a paper's labels, captions
+and title in one call. Its misses are mostly short forms the paper defines in its own text ("EF",
+"EP-B"), which it never sees. This agent gets the same prompt and vocabulary, plus tools:
+
+- `search_paper(text)`: passages of the paper's full text that contain a phrase
+- `find_concepts(query)`: vocabulary concepts whose names contain the query's words
+- `submit(answers)`: the answer, by label number and concept number (or "none")
+
+Headings then take the metric of their nearest named label, as the fixed step does, and the writer's
+rules decide where the agent named none. `decide` has the interface of link_metric.decide.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from kb.pipeline import legacy
+from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task
+
+ARTICLE_SUFFIX = {"article-xml": ".xml", "article-html": ".html", "article-pdf": ".pdf"}
+PASSAGE = 500  # characters shown around each hit
+MAX_HITS = 8
+MAX_CONCEPTS = 15
+
+AGENT_NOTE = """
+You can read the paper. Before you answer a short form, a symbol or a heading that is not plainly a
+metric name, search the paper's text for it (search_paper) and read how the paper defines it. Search
+for the short form itself and, where it helps, for words of its expansion. find_concepts searches the
+vocabulary by name. When you have decided, call submit with every label that names a metric (you may
+call submit more than once; a later answer for a label replaces an earlier one). A label you leave
+out is read as not a metric. Answer with concept numbers, for example "k12", or "none" where the
+label names a metric that no concept fits. Do not stop before you have called submit.
+"""
+
+
+def article_text(files: list[tuple[str, bytes]]) -> str:
+    """Plain text of a paper from its article files [(role, bytes)]: markup first, else the PDF."""
+    arm = legacy.file("experiments/arms/text_results.py", "text_results_arm")
+    ordered = sorted(files, key=lambda f: list(ARTICLE_SUFFIX).index(f[0]) if f[0] in ARTICLE_SUFFIX else 9)
+    for role, data in ordered:
+        if role not in ARTICLE_SUFFIX:
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / f"article{ARTICLE_SUFFIX[role]}"
+            path.write_bytes(data)
+            try:
+                text = arm.article_text(path)
+            except Exception:  # an unreadable file: try the next one
+                continue
+        if len(text.split()) > 200:
+            return text
+    return ""
+
+
+def passages(text: str, phrase: str) -> list[str]:
+    """Up to MAX_HITS passages of `text` around `phrase`; a phrase of up to 5 characters must stand as a word."""
+    phrase = phrase.strip()
+    if not phrase or not text:
+        return []
+    escaped = re.escape(phrase)
+    pattern = rf"(?<![A-Za-z0-9]){escaped}(?![A-Za-z0-9])" if len(phrase) <= 5 else escaped
+    flags = 0 if len(phrase) <= 5 else re.IGNORECASE
+    out: list[str] = []
+    last = -PASSAGE
+    for hit in re.finditer(pattern, text, flags):
+        if hit.start() - last < PASSAGE // 2:
+            continue
+        last = hit.start()
+        start = max(0, hit.start() - PASSAGE // 2)
+        out.append(re.sub(r"\s+", " ", text[start : hit.end() + PASSAGE // 2]).strip())
+        if len(out) == MAX_HITS:
+            break
+    return out
+
+
+def concept_lines(listing: str, query: str) -> list[str]:
+    words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if len(w) > 1]
+    if not words:
+        return []
+    scored = []
+    for line in listing.splitlines():
+        low = line.lower()
+        score = sum(w in low for w in words)
+        if score:
+            scored.append((-score, line))
+    return [line for _, line in sorted(scored)[:MAX_CONCEPTS]]
+
+
+def tools(text: str, listing: str, concepts: list[str], asked: list[str], answers: list[dict]) -> list[Any]:
+    from claude_agent_sdk import tool
+
+    def reply(lines: list[str]) -> dict:
+        return {"content": [{"type": "text", "text": "\n".join(lines)}]}
+
+    @tool(
+        "search_paper",
+        "Passages of the paper's full text that contain a phrase (case kept for short forms).",
+        {"text": str},
+    )
+    async def search_paper(args: dict) -> dict:
+        if not text:
+            return reply(["The paper's text is not available. Decide from the labels, captions and title."])
+        found = passages(text, str(args.get("text", "")))
+        return reply([f"[{n}] {p}" for n, p in enumerate(found, 1)] or ["No passage contains that phrase."])
+
+    @tool("find_concepts", "Vocabulary concepts whose name or printed names contain the query's words.", {"query": str})
+    async def find_concepts(args: dict) -> dict:
+        return reply(concept_lines(listing, str(args.get("query", ""))) or ["No concept matches."])
+
+    schema = {
+        "type": "object",
+        "required": ["answers"],
+        "properties": {
+            "answers": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["label", "concept"],
+                    "properties": {"label": {"type": "integer"}, "concept": {"type": "string"}},
+                },
+            }
+        },
+    }
+
+    @tool(
+        "submit",
+        "Record the concept of each label that names a metric: label number, concept number (k12) or none.",
+        schema,
+    )
+    async def submit(args: dict) -> dict:
+        kept, bad = 0, []
+        for a in args.get("answers") or []:
+            label, concept = a.get("label"), str(a.get("concept", "")).strip()
+            if not isinstance(label, int) or not 1 <= label <= len(asked) or read_concept(concept, concepts) is False:
+                bad.append(f"{label}: {concept}")
+                continue
+            answers.append({"label": label, "concept": concept})
+            kept += 1
+        lines = [f"Recorded {kept} answers."]
+        if bad:
+            lines.append("Not recorded (no such label or concept): " + "; ".join(bad[:20]))
+        return reply(lines)
+
+    return [search_paper, find_concepts, submit]
+
+
+def read_concept(answer: str, concepts: list[str]) -> str | bool | None:
+    """The concept an answer names: "k12" by number, or a concept by its name; None for "none";
+    False when it names nothing."""
+    key = answer.strip().lower()
+    if key in ("none", ""):
+        return None
+    if key.startswith("k") and key[1:].isdigit():
+        number = int(key[1:])
+        return concepts[number - 1] if 1 <= number <= len(concepts) else False
+    return next((c for c in concepts if c.lower() == key), False)
+
+
+def paper_task(title: str, headings: list[dict], vocab: Any, text: str) -> tuple[Task, list[str], list[str]]:
+    lm = legacy.module("link_metric")
+    listing, concepts = lm.render_vocabulary(vocab)
+    system = lm.PROMPT.read_text() + AGENT_NOTE + "\n" + listing
+    captions = sorted({h.get("caption") or "" for h in headings} - {""})[:20]
+    asked = lm.paper_labels(headings)
+    prompt = "\n".join(
+        [
+            f"Paper: {title}",
+            *(f"Caption: {c[:400]}" for c in captions),
+            f"The paper's full text is {'available to search_paper' if text else 'not available'}.",
+            "",
+            "Labels:",
+            *(f"{n}. {label}" for n, label in enumerate(asked, 1)),
+        ]
+    )
+    answers: list[dict] = []
+    extra = {"text_sha": hashlib.sha256(text.encode()).hexdigest() if text else ""}
+    task = Task(system, prompt, tools(text, listing, concepts, asked, answers), answers, extra)
+    return task, asked, concepts
+
+
+def name_labels(title: str, headings: list[dict], vocab: Any, text: str, runner: Runner) -> tuple[dict | None, dict]:
+    """{label: concept or None} for one paper, and the run record; None when the agent gave no answer."""
+    task, asked, concepts = paper_task(title, headings, vocab, text)
+    record = runner.run(task)
+    if not record["answers"]:
+        return None, record
+    out: dict[str, str | None] = {}
+    for a in record["answers"]:
+        concept = read_concept(a["concept"], concepts)
+        if 1 <= a["label"] <= len(asked) and concept is not False:
+            out[asked[a["label"] - 1]] = concept
+    return out, record
+
+
+def decide(
+    headings: list[dict], vocab: Any, runner: Runner, texts: dict[str, str], titles: dict[str, str] | None = None
+) -> tuple[dict[str, dict], list[dict]]:
+    """link_metric.decide with the agent as matcher. Also returns one run record per paper."""
+    lm = legacy.module("link_metric")
+    by_paper: dict[str, list[dict]] = defaultdict(list)
+    for heading in headings:
+        by_paper[heading["paper"]].append(heading)
+    out: dict[str, dict] = {}
+    records: list[dict] = []
+    for paper in sorted(by_paper):
+        try:
+            named, record = name_labels(
+                (titles or {}).get(paper, ""), by_paper[paper], vocab, texts.get(paper, ""), runner
+            )
+        except BudgetExceeded as stop:
+            print(f"stopped at the spend cap after {len(records)} of {len(by_paper)} papers: {stop}")
+            break
+        records.append(
+            {
+                "paper": paper,
+                **{k: record[k] for k in ("cost_usd", "turns", "stop", "cached", "usage")},
+                "searches": sum(c["tool"] == "search_paper" for c in record["calls"]),
+                "text": bool(texts.get(paper)),
+            }
+        )
+        if named is None:
+            print(f"no answer ({record['stop']}): {paper}")
+            continue
+        for heading in by_paper[paper]:
+            hit = next((label.strip() for label in reversed(heading["labels"]) if label.strip() in named), None)
+            got = {"metric": named[hit], "by": "agent"} if hit and named[hit] else lm.writer(heading, vocab)
+            direction = vocab.directions.get(got["metric"]) if got["metric"] else None
+            out[heading["id"]] = {**got, "direction": direction if direction in ("higher", "lower") else None}
+    return out, records
