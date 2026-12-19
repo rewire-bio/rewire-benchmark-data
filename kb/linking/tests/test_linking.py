@@ -486,3 +486,23 @@ def test_a_family_name_or_its_initials_finds_the_versioned_record(tmp_path):
     del catalogue._stems
     assert catalogue.lookup_stem("system", "nn", "p-none") == {"m-newnet": 1}  # initials of the family name
     assert catalogue.lookup_stem("system", "newnet", "src-a") == {}  # a paper's own record is not offered to it
+
+
+def test_dropped_links_are_sorted_by_what_the_written_label_names(tmp_path, capsys, monkeypatch):
+    import link_dropped
+
+    store = make_store(tmp_path)
+    rows = [
+        {"source_id": "src-x", "written_label": "DNABERT-2", "link_label": "Baselines", "system": "m-dnabert2-dup"},
+        {"source_id": "src-x", "written_label": "NewNet", "link_label": "DNABERT-2", "system": "m-dnabert2"},
+        {"source_id": "src-x", "written_label": "ours", "link_label": "DNABERT-2", "system": "m-dnabert2"},
+    ]
+    got = link_dropped.judge(rows, Catalogue(store, store.reach()), store)
+    assert (got["links"], got["same"], got["other"], got["none"]) == (3, 1, 1, 1)
+    assert got["examples"]["other"][0]["written_names"] == "NewNet"
+    file = tmp_path / "dropped.jsonl"
+    file.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    monkeypatch.setattr(link_dropped, "Store", lambda: store)
+    assert link_dropped.main([str(file), "--show", "1"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('DROPPED {"links": 3, "none": 1, "other": 1, "same": 1}') and "other x1" in out
