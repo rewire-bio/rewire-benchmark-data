@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-03T10:01:54Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #547: intake-547-20261203-benchmark-haplotype-resolved-expression-provides-a-cis-specific-benchm. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "c08469e4661e8d11c911260f8f9373b68358298e011ed7b59977ba41d0db276f",
+    "kg.json": "8fd72645c34429748c599b7ea8d56ed4eef14a15cb33b4c15393df973b5a9913"
+  },
+  "source_artifacts": {
+    "intake-547-20261203-source-haplotype-resolved-expression-provides-a-cis-specific-benchm": "a5eee4b522def67ba51244c1dc3582530adc61478af2f3cae55621ec1531bfba"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47081672098"
+}
