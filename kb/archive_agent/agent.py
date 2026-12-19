@@ -30,6 +30,7 @@ if __package__ in (None, ""):
 from . import browser as browser_tier  # noqa: E402
 from . import deepdyve, net, repos, resolve, sources  # noqa: E402
 from .check import file_name, sha256, verdict  # noqa: E402
+from .ids import work_id_for_doi  # noqa: E402
 from .llm import LLM, ModelUnavailable, SpendCapReached  # noqa: E402
 
 AGENT_VERSION = "1"
@@ -184,7 +185,9 @@ def names_paper(raw: bytes, rec: dict, share: float = 0.8) -> tuple[bool, str | 
         return False, None, "a supplement, not the article"
     ids = {(rec.get("doi") or "").lower()} | {a.removeprefix("doi:").lower() for a in rec.get("aliases") or [] if a.startswith("doi:")}
     ids.discard("")
-    found = {d.lower().rstrip(".,;)]") for d in DOI_IN_TEXT.findall(pages[0] if pages else "")}
+    # A preprint page shows its versioned DOI (10.21203/rs.3.rs-N/v1); the record keeps it unversioned.
+    found = {work_id_for_doi(d)[4:] if work_id_for_doi(d).startswith("doi:") else d.lower()
+             for d in (x.lower().rstrip(".,;)]") for x in DOI_IN_TEXT.findall(pages[0] if pages else ""))}
     if found & ids:
         doi = sorted(found & ids)[0]
         return True, ("preprint" if doi.startswith(PREPRINT_DOI) and doi != (rec.get("doi") or "").lower() else None), f"names {doi}"
