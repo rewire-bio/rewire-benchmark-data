@@ -155,14 +155,16 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
 
     A store result is joined to a cell with its printed value in two ways: the cell whose labels
     appear most in the result's locator (as gold_items), and every such cell one of whose labels
-    is a name of the result's system, or holds one, or is held in one. A cell the two ways or two
-    results give different systems is left out. `status` says whether another paper supports the
+    is a name of the result's system, or holds one, or is held in one (the gold's own
+    `system_printed` counts as a label here). The name wins where the two ways differ; a cell
+    that names, or failing that places, give two systems is left out. `status` says whether another paper supports the
     system (`existing`) or only this one (`new`: a rebuild is right to make its own record).
     """
     by_value: dict[str, list[dict]] = defaultdict(list)
     for cell in cells:
         by_value[str(cell.get("printed_value", "")).strip()].append(cell)
-    found: dict[str, set[str]] = defaultdict(set)
+    placed: dict[str, set[str]] = defaultdict(set)
+    named: dict[str, set[str]] = defaultdict(set)
     for result in sorted((r for r in store.results if store.paper(r) == paper), key=lambda r: r["id"]):
         system = store.truth(result)["system"]
         if system is None:
@@ -172,13 +174,17 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
         locator = (a.get("source_locator") or "").lower()
         ranked = sorted(((sum(l.lower() in locator for l in cell_labels(c)), i) for i, c in enumerate(options)), reverse=True)
         if ranked and ranked[0][0] and (len(ranked) == 1 or ranked[0][0] != ranked[1][0]):
-            found[options[ranked[0][1]]["cell_id"]].add(system)
+            placed[options[ranked[0][1]]["cell_id"]].add(system)
         evaluation = store.link(result, "evaluation")
         names = system_names(store, store.link(evaluation, "system") if evaluation else None)
         for cell in options:
-            labels_ = [squash(l) for l in cell_labels(cell)]
+            printed = (cell.get("semantic") or {}).get("system_printed")
+            labels_ = [squash(l) for l in [*cell_labels(cell), *([printed] if printed else [])]]
             if any(len(l) > 2 and any(l in n or n in l for n in names) for l in labels_):
-                found[cell["cell_id"]].add(system)
+                named[cell["cell_id"]].add(system)
+    # The system's name on the cell is the stronger sign: two values that agree by chance sit in
+    # places a locator cannot tell apart.
+    found = {cell: named.get(cell) or placed[cell] for cell in {*named, *placed}}
     return {
         cell: {"system": next(iter(systems)), "status": status(next(iter(systems)), paper, support)}
         for cell, systems in found.items()
