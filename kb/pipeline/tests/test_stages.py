@@ -246,8 +246,11 @@ def test_link_helpers():
 
 
 def writer_module(records_out):
-    def build(doc, source_id, title, cat, matcher, vocab, captions, decide=None, reuse=None, systems=None):
+    def build(
+        doc, source_id, title, cat, matcher, vocab, captions, decide=None, reuse=None, systems=None, metrics=None
+    ):
         assert source_id == "src-x" and title == "Title" and vocab == "V"
+        assert metrics is None or metrics([{"id": "h"}]) == {"h": ("model", "V", {"src-x": "Title"})}
         assert systems([{"name": "B"}], title) == {"B": "model"}
         return {
             "records": records_out,
@@ -284,6 +287,9 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     linked.settings["session"] = lambda cap: session
     linked.settings["systems"] = lambda candidates, title, asked: {
         c["name"]: "model" for c in candidates if asked is session
+    }
+    linked.settings["metrics"] = lambda headings, matcher, vocab, asked, titles: {
+        h["id"]: (matcher, vocab, titles) for h in headings
     }
     stage = records.RecordsStage()
     assert stage.ready() is None and len(stage.code_files()) == 4
