@@ -20,10 +20,11 @@ from pydantic import BaseModel
 
 from kb.pipeline import legacy
 from kb.pipeline.contracts import EvalResult, Extraction, RecordBatch, Work
-from kb.pipeline.stage import Context, Skip, Stage
+from kb.pipeline.stage import Context, Skip, Stage, Stop
 from kb.pipeline.stages.link import catalogue
 
 WRITER = "intake/records.py"
+SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
 
 
 def writer():
@@ -48,7 +49,7 @@ class RecordsStage(Stage):
         return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
 
     def code_files(self) -> list[Path]:
-        return [Path(__file__), legacy.KB / WRITER] if legacy.exists(WRITER) else []
+        return [Path(__file__), legacy.KB / WRITER, *SYSTEMS] if legacy.exists(WRITER) else []
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
         extraction = inputs["extract"]
@@ -61,17 +62,32 @@ class RecordsStage(Stage):
         matcher = legacy.module("link_match").MATCHERS["ranked"]
         title = (cat.store.records.get(source_id) or {}).get("name", "")
         vocab = ctx.settings.get("vocab") or w.Vocab()
-        out: dict[str, Any] = w.build(
-            extraction.model_dump(),
-            source_id,
-            title,
-            cat,
-            matcher,
-            vocab,
-            None,
-            decide=legacy.module("link_match").decisions,
-            reuse=ctx.settings.get("reuse_evaluations"),
+        llm = legacy.module("llm")
+        make = ctx.settings.get(
+            "session",
+            lambda cap: llm.Session(
+                ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap, fallback=llm.FALLBACK
+            ),
         )
+        session = make(ctx.budget.left)
+        judge = ctx.settings.get("systems", legacy.module("systems").judge)
+        try:
+            out: dict[str, Any] = w.build(
+                extraction.model_dump(),
+                source_id,
+                title,
+                cat,
+                matcher,
+                vocab,
+                None,
+                decide=legacy.module("link_match").decisions,
+                reuse=ctx.settings.get("reuse_evaluations"),
+                systems=lambda candidates, paper: judge(candidates, paper, session),
+            )
+        except llm.BudgetExceeded as stop:
+            ctx.budget.charge(session.spent)
+            raise Stop(str(stop)) from stop
+        ctx.budget.charge(session.spent)
         return RecordBatch(
             work_id=work.work_id,
             records=out["records"],

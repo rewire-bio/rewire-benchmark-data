@@ -33,6 +33,7 @@ def setup(tmp_path, monkeypatch, works, cached=False):
     (tmp_path / "works.jsonl").write_text("".join(json.dumps(w) + "\n" for w in works))
     monkeypatch.setattr(run.records, "catalogue_and_matcher", lambda name="ranked": (Catalogue(), lambda q, c: {}))
     monkeypatch.setattr(run.extractor, "version", lambda: "v1")
+    monkeypatch.setattr(run.systems, "judge", lambda candidates, title, session: {})
     monkeypatch.setattr(run.extractor.sources, "release_object", lambda sha: b"%PDF" if cached else None)
     monkeypatch.setattr(run.extractor.sources, "build_folder", lambda folder, paper, read: folder.mkdir(parents=True))
     return ["--works", str(tmp_path / "works.jsonl"), "--out", str(tmp_path / "out")]
@@ -86,3 +87,19 @@ def test_paper_source_prefers_the_article():
     w = {"files": [{"role": "supplement", "source_ids": ["s"]}, {"role": "article-pdf", "source_ids": ["b", "a"]}]}
     assert run.paper_source(w) == "a"
     assert run.paper_source({"files": [{"role": "supplement", "source_ids": ["s"]}]}) is None
+
+
+def test_cap_reached_while_judging_systems_stops_the_run(tmp_path, monkeypatch, capsys):
+    args = setup(tmp_path, monkeypatch, [work("doi:10.1/a")], cached=True)
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    doc = {"work_id": "doi:10.1/a", "extractor_version": "v1", "cost_usd": 0.4, "records": [value("p1")]}
+    (ext / "doi_10.1_a.json").write_text(json.dumps(doc))
+
+    def over(candidates, title, session):
+        raise run.extractor.llm.BudgetExceeded("the cap is spent")
+
+    monkeypatch.setattr(run.systems, "judge", over)
+    assert run.main(args + ["--extractions", str(ext)]) == 0
+    summary = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert summary["stopped_at_cap"] == 1 and summary["written"] == 0
