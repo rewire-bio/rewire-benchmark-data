@@ -144,8 +144,9 @@ def test_pipeline_runs_every_step_and_names_its_predictions(tmp_path, monkeypatc
     from arms import pipeline
     for step in pipeline.STEPS:
         monkeypatch.setattr(step, "extract", lambda folder, prepass, config, session, repeat, name=step.NAME: [
-            {"pred_id": "p1", "value": name}])
+            {"pred_id": "p1", "value": name, **({"caption": "Sheet title"} if name == "column-roles" else {})}])
     preds = pipeline.extract(tmp_path, tmp_path, {}, None, 0)
+    assert [p["caption"] for p in preds] == ["Sheet title", None, None, None]
     assert [p["pred_id"] for p in preds] == ["column-roles:p1", "pdf-table-pages:p1", "figure-values:p1", "text-results:p1"]
     assert len(pipeline.PROMPTS) == 4 and all((pipeline.HERE / p).is_file() for p in pipeline.PROMPTS)
 
