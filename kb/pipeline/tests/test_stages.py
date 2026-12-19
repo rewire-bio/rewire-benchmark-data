@@ -246,7 +246,7 @@ def test_link_helpers():
 
 
 def writer_module(records_out):
-    def build(doc, source_id, title, cat, matcher, vocab, captions, decide=None):
+    def build(doc, source_id, title, cat, matcher, vocab, captions, decide=None, reuse=None):
         assert source_id == "src-x" and title == "Title" and vocab == "V"
         return {
             "records": records_out,
