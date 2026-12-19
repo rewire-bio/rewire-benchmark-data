@@ -217,13 +217,25 @@ COPIED = re.compile(r"\b(taken|copied|adopted|cited|quoted|reproduced|borrowed) 
                     r"|\bfrom the (original|respective) (paper|papers|publication|publications|work|works)\b", re.I)
 
 
+OWN_DATA = (".xlsx", ".xls", ".csv", ".tsv")
+
+
 def origin_of(pred: dict, caption: str) -> str:
     """Who produced a number. A caption or label that says values come from other work makes it a
-    compilation; a caption without that makes it the authors' own; with no caption it is unreported."""
+    compilation. Otherwise it is the authors' own when it has a caption, is in the text or a figure,
+    or is in a data file of the paper (a supplementary spreadsheet, a file of its repository). A
+    table of the article with no caption read is unreported: its caption is where copying is said."""
     text = " ".join([caption, *(pred.get("labels") or []), pred.get("context") or ""])
     if COPIED.search(text):
         return "paper_compilation"
-    return "author_reported" if caption or pred["kind"] == "text" else "unreported"
+    own = caption or pred["kind"] in ("text", "figure") or (pred.get("file") or "").lower().endswith(OWN_DATA)
+    return "author_reported" if own else "unreported"
+
+
+def printed_direction(name: str) -> str | None:
+    """The direction a paper prints beside a metric's name as an arrow: "KS ↓", "Match ↑"."""
+    up, down = any(c in name for c in "↑⬆"), any(c in name for c in "↓⬇")
+    return None if up == down else ("higher" if up else "lower")
 
 
 def group_of(pred: dict) -> str:
@@ -314,8 +326,11 @@ def mention(pred: dict, source_id: str, title: str) -> dict:
             "paper": source_id, "paper_title": title}
 
 
-def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None) -> dict:
-    """`captions(pred)` gives the caption of a value's table for extractions that do not carry one.
+def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None) -> dict:
+    """`reuse` maps an evaluation id this writer would make to the id of the same evaluation already in
+    the store (the inverse of compare's `repin`). Results then link to the existing evaluation and no
+    new evaluation record is written.
+    `captions(pred)` gives the caption of a value's table for extractions that do not carry one.
     `decide(items, predictions, catalogue)` is the link stage's choice of which label names the
     system (link_match.decisions); without it, or where it names none, the first label that is not
     a metric is used."""
@@ -341,6 +356,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     # from the repository file.
     origins = {f["path"]: f["origin"] for f in doc.get("files") or [] if f.get("origin")}
     in_repository: dict[tuple, list[Decimal]] = {}
+    reused: set[str] = set()
+    dropped: list[dict] = []
     for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
@@ -388,8 +405,10 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
 
         parent = match.get("system")
         if chosen.get("system_label") and chosen["system_label"] != label:
-            parent = None  # the record was found through another label of the value, not the one written as the system
+            parent_was, parent = parent, None  # the record was found through another label of the value, not the one written as the system
             counts["link_through_other_label"] += 1
+            dropped.append({"extraction_id": pred["pred_id"], "written_label": label, "link_label": chosen["system_label"],
+                            "system": parent_was, "by": chosen.get("by")})
         config_id = f"intake-{work}-config-{short(label.casefold())}"
         put({"id": config_id, "kind": "configuration", "name": label[:500],
              "description": f"{label}; settings beyond the label are not extracted.",
@@ -428,18 +447,22 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                                           "missing_metadata": {"split_manifest": {"reason": "unextracted"}}}})
 
         eval_id = f"intake-{work}-eval-{short(config_id, proto_id, dataset)}"
-        put({"id": eval_id, "kind": "evaluation", "name": f"{label}: {name}"[:500],
-             "description": f"Evaluation of {label} under {name[:250].rstrip('.')}.",
-             "status": "needs_review", "facets": {}, "source_ids": [source_id],
-             "links": [{"relation": "assessment", "target_id": proto_id},
-                       {"relation": "data", "target_id": dataset},
-                       {"relation": "system", "target_id": config_id}],
-             "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)},
-                            "origin": origin_of(pred, caption),
-                            "protocol": name[:500], "source_locator": loc, **stamp,
-                            "missing_metadata": {"budget": {"reason": "unreported"},
-                                                 "checkpoint_revision": {"reason": "unextracted"},
-                                                 "split_manifest": {"reason": "unextracted"}}}})
+        if eval_id in (reuse or {}):
+            eval_id = reuse[eval_id]
+            reused.add(eval_id)
+        else:
+            put({"id": eval_id, "kind": "evaluation", "name": f"{label}: {name}"[:500],
+                 "description": f"Evaluation of {label} under {name[:250].rstrip('.')}.",
+                 "status": "needs_review", "facets": {}, "source_ids": [source_id],
+                 "links": [{"relation": "assessment", "target_id": proto_id},
+                           {"relation": "data", "target_id": dataset},
+                           {"relation": "system", "target_id": config_id}],
+                 "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)},
+                                "origin": origin_of(pred, caption),
+                                "protocol": name[:500], "source_locator": loc, **stamp,
+                                "missing_metadata": {"budget": {"reason": "unreported"},
+                                                     "checkpoint_revision": {"reason": "unextracted"},
+                                                     "split_manifest": {"reason": "unextracted"}}}})
 
         # A label that is only the metric's name adds nothing; "AUROC (test)" stays, as it tells two results apart.
         bare = metric_label if printed_metric or metric_label.strip().casefold() in vocab.metrics else None
@@ -471,7 +494,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
              "links": [{"relation": "evaluation", "target_id": eval_id}],
              "attributes": {"printed_value": printed, "numeric_value": number, "metric": metric,
                             **({"metric_qualifier": "; ".join(qualifier)[:300]} if qualifier else {}),
-                            "metric_direction": vocab.directions.get(metric, "unknown"),
+                            "metric_direction": (printed_direction(printed_metric) if metric == SOURCE_DEFINED else None)
+                            or vocab.directions.get(metric, "unknown"),
                             "unit": "percent" if percent else "unit-unreported",
                             "source_locator": loc, "locator": place, "extraction_id": pred["pred_id"], **stamp,
                             **({"uncertainty": {k: v for k, v in spread[pred["pred_id"]].items() if k != "_values"}}
@@ -487,7 +511,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         counts["benchmark_linked"] += bool(benchmark)
         counts["dataset_linked"] += linked_dataset
 
-    return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts,
+    counts["evaluation_reused"] = len(reused)
+    return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
             "entity_requests": sorted(requests.values(), key=lambda r: r["name"].casefold()),

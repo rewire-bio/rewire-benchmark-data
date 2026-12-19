@@ -139,6 +139,10 @@ def test_locators_groups_and_dropped_values():
     assert records.locate(pred("q", "1", ["Net"]))["table"] == "Table 1"
     assert records.origin_of(cell, "") == "unreported" and records.origin_of(text, "") == "author_reported"
     assert records.origin_of(cell, "AUROC on the test split.") == "author_reported"
+    assert records.origin_of({**cell, "file": "supp/Table S1.XLSX"}, "") == "author_reported"
+    assert records.origin_of({**cell, "kind": "figure"}, "") == "author_reported"
+    assert records.origin_of({**cell, "file": "s1.csv", "labels": ["values taken from the original papers"]}, "") == "paper_compilation"
+    assert [records.printed_direction(x) for x in ("KS ↓", "Match ↑", "AUROC", "↑↓")] == ["lower", "higher", None, None]
     assert records.origin_of(cell, "Baseline numbers are taken from the original papers.") == "paper_compilation"
     assert records.group_of(text) == "a.pdf#text" and records.group_of(figure) == "a.pdf#Figure 2"
     vocab = records.Vocab()
@@ -294,3 +298,20 @@ def test_cells_with_the_same_labels_keep_the_printed_metric_name_first():
                         lambda q, c: {}, records.Vocab())
     qualifiers = sorted(r["attributes"]["metric_qualifier"] for r in out["records"] if r["kind"] == "result")
     assert qualifiers == ["metric as printed: Vendi", "metric as printed: Vendi; cell r2c1"]
+
+
+def test_an_evaluation_already_in_the_store_is_linked_to_and_not_written_again():
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": [pred("p1", "0.9", ["Net", "AUROC"], address="r1c1")]}
+    first = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    made = next(r["id"] for r in first["records"] if r["kind"] == "evaluation")
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), reuse={made: "old-eval"})
+    assert not [r for r in out["records"] if r["kind"] == "evaluation"] and out["counts"]["evaluation_reused"] == 1
+    result = next(r for r in out["records"] if r["kind"] == "result")
+    assert result["links"] == [{"relation": "evaluation", "target_id": "old-eval"}] and first["counts"]["evaluation_reused"] == 0
+
+
+def test_a_printed_arrow_gives_a_source_defined_measure_its_direction():
+    rows = [{**pred("p1", "7.5", ["Net", "Vendi ↓"], address="r1c1"), "column_labels": ["Vendi ↓"]}]
+    out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
+                        lambda q, c: {}, records.Vocab())
+    assert [r["attributes"]["metric_direction"] for r in out["records"] if r["kind"] == "result"] == ["lower"]
