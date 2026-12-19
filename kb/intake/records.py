@@ -86,6 +86,9 @@ def rounds_to(full: Decimal, printed: str, percent: bool = False) -> bool:
     return any(round(x, places) == shown for x in ((full, full * 100) if percent else (full,)))
 
 
+# A row label that names a split or an aggregate, not a system: "split 1", "fold 3", "mean".
+NOT_A_SYSTEM = re.compile(r"(?:(?:split|fold|seed|run|rep|replicate|trial)[ _#-]*\d+|mean|median|average|avg|std|sd|overall|total|all)$", re.I)
+
 SOURCE_DEFINED = "source-defined-measure"  # data/vocab/metric.ttl
 
 # A header that is a tally: "Missing Count", "n called", "No. of variants".
@@ -384,7 +387,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         counts["metric_from_caption"] += read_from == "caption"
         chosen = decided.get(pred["pred_id"]) or {}
         label = chosen.get("system_label") or ""
-        if (pred.get("system") or "").strip():
+        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()):
             label = ""  # the extractor read which label is the system; the link stage decides only where it did not
         if label and label != metric_label and not vocab.heading(label):
             counts["system_label_from_link"] += 1
