@@ -481,6 +481,10 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     assert benchmark.cell_truth(store, unnamed, paper, support) == {}
     printed = [{**unnamed[0], "semantic": {"system_printed": "NewNet"}}]
     assert benchmark.cell_truth(store, printed, paper, support)["x"]["system"] == "m-newnet"
+    # the gold prints another system than the one the value was joined to: no truth for the cell
+    other = [{**cells[0], "semantic": {"system_printed": "SomeOtherTool"}}]
+    assert benchmark.cell_truth(store, other, paper, support) == {}
+    assert benchmark.cell_truth(store, [{**cells[0], "semantic": {"system_printed": "X"}}], paper, support) != {}
     assert benchmark.system_names(store, None) == set()
 
 

@@ -157,7 +157,8 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
     appear most in the result's locator (as gold_items), and every such cell one of whose labels
     is a name of the result's system, or holds one, or is held in one (the gold's own
     `system_printed` counts as a label here). The name wins where the two ways differ; a cell
-    that names, or failing that places, give two systems is left out. `status` says whether another paper supports the
+    that names, or failing that places, give two systems is left out, and so is a cell whose
+    `system_printed` is no name of the system its value was joined to. `status` says whether another paper supports the
     system (`existing`) or only this one (`new`: a rebuild is right to make its own record).
     `metric`, `direction` and `unit` are the store's for that cell, when its results there agree.
     """
@@ -167,6 +168,7 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
     placed: dict[str, set[str]] = defaultdict(set)
     named: dict[str, set[str]] = defaultdict(set)
     measures: dict[tuple[str, str], set[tuple]] = defaultdict(set)
+    known: dict[str, set[str]] = defaultdict(set)  # the names of each system the paper has results for
     for result in sorted((r for r in store.results if store.paper(r) == paper), key=lambda r: r["id"]):
         system = store.truth(result)["system"]
         if system is None:
@@ -181,6 +183,7 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
             measures[(options[ranked[0][1]]["cell_id"], system)].add(measure)
         evaluation = store.link(result, "evaluation")
         names = system_names(store, store.link(evaluation, "system") if evaluation else None)
+        known[system].update(names)
         for cell in options:
             printed = (cell.get("semantic") or {}).get("system_printed")
             labels_ = [squash(l) for l in [*cell_labels(cell), *([printed] if printed else [])]]
@@ -190,15 +193,25 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
     # The system's name on the cell is the stronger sign: two values that agree by chance sit in
     # places a locator cannot tell apart.
     found = {cell: named.get(cell) or placed[cell] for cell in {*named, *placed}}
+    printed_system = {c["cell_id"]: squash((c.get("semantic") or {}).get("system_printed") or "") for c in cells}
     out = {}
     for cell, systems in found.items():
         if len(systems) != 1:
             continue
         system = next(iter(systems))
+        if elsewhere(printed_system.get(cell), system, known):
+            continue  # joined by value on a cell the gold says is another of the paper's systems
         out[cell] = {"system": system, "status": status(system, paper, support)}
         if len(measures[(cell, system)]) == 1:  # what the store measures there, when its results agree
             out[cell].update(zip(("metric", "direction", "unit"), next(iter(measures[(cell, system)]))))
     return out
+
+
+def elsewhere(printed: str | None, system: str, known: dict[str, set[str]]) -> bool:
+    """Whether the system a gold cell prints is not `system` by any of its names."""
+    if not printed or len(printed) <= 2:
+        return False
+    return not any(printed in n or n in printed for n in known.get(system, set()))
 
 
 def cell_labels(cell: dict) -> list[str]:
