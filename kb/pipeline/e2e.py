@@ -10,7 +10,8 @@ traced through the stages:
                 the cell (kb/linking/link_benchmark.py cell_truth), or, when only this paper
                 supports that system, a new system the writer made (with no configuration_of
                 parent, or one the writer also made)
-    metric      the result's metric is the one the store gives the cell
+    metric      the result's metric is the one the store gives the cell, or one the vocabulary
+                links as close to it (cell_truth "metric_close")
     ready       the result is comparison-ready (kb/compare: metric, direction, unit, system,
                 assessment, data, origin)
 
@@ -111,7 +112,8 @@ def trace_paper(
         if not linked(view, view.link(evaluation, "system") if evaluation else None, truth, made):
             continue
         counts["linked"] += 1
-        if (result.get("attributes") or {}).get("metric") != truth.get("metric"):
+        metric = (result.get("attributes") or {}).get("metric")
+        if metric != truth.get("metric") and metric not in (truth.get("metric_close") or []):
             continue
         counts["metric"] += 1
         if ready(view, [result]).get("ready"):
