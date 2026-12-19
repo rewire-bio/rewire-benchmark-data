@@ -159,12 +159,14 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
     `system_printed` counts as a label here). The name wins where the two ways differ; a cell
     that names, or failing that places, give two systems is left out. `status` says whether another paper supports the
     system (`existing`) or only this one (`new`: a rebuild is right to make its own record).
+    `metric`, `direction` and `unit` are the store's for that cell, when its results there agree.
     """
     by_value: dict[str, list[dict]] = defaultdict(list)
     for cell in cells:
         by_value[str(cell.get("printed_value", "")).strip()].append(cell)
     placed: dict[str, set[str]] = defaultdict(set)
     named: dict[str, set[str]] = defaultdict(set)
+    measures: dict[tuple[str, str], set[tuple]] = defaultdict(set)
     for result in sorted((r for r in store.results if store.paper(r) == paper), key=lambda r: r["id"]):
         system = store.truth(result)["system"]
         if system is None:
@@ -173,8 +175,10 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
         options = by_value.get(str(a.get("printed_value") or "").strip(), [])
         locator = (a.get("source_locator") or "").lower()
         ranked = sorted(((sum(l.lower() in locator for l in cell_labels(c)), i) for i, c in enumerate(options)), reverse=True)
+        measure = (a.get("metric"), a.get("metric_direction"), a.get("unit"))
         if ranked and ranked[0][0] and (len(ranked) == 1 or ranked[0][0] != ranked[1][0]):
             placed[options[ranked[0][1]]["cell_id"]].add(system)
+            measures[(options[ranked[0][1]]["cell_id"], system)].add(measure)
         evaluation = store.link(result, "evaluation")
         names = system_names(store, store.link(evaluation, "system") if evaluation else None)
         for cell in options:
@@ -182,14 +186,19 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
             labels_ = [squash(l) for l in [*cell_labels(cell), *([printed] if printed else [])]]
             if any(len(l) > 2 and any(l in n or n in l for n in names) for l in labels_):
                 named[cell["cell_id"]].add(system)
+                measures[(cell["cell_id"], system)].add(measure)
     # The system's name on the cell is the stronger sign: two values that agree by chance sit in
     # places a locator cannot tell apart.
     found = {cell: named.get(cell) or placed[cell] for cell in {*named, *placed}}
-    return {
-        cell: {"system": next(iter(systems)), "status": status(next(iter(systems)), paper, support)}
-        for cell, systems in found.items()
-        if len(systems) == 1
-    }
+    out = {}
+    for cell, systems in found.items():
+        if len(systems) != 1:
+            continue
+        system = next(iter(systems))
+        out[cell] = {"system": system, "status": status(system, paper, support)}
+        if len(measures[(cell, system)]) == 1:  # what the store measures there, when its results agree
+            out[cell].update(zip(("metric", "direction", "unit"), next(iter(measures[(cell, system)]))))
+    return out
 
 
 def cell_labels(cell: dict) -> list[str]:

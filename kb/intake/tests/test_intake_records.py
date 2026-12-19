@@ -351,3 +351,28 @@ def test_a_label_judged_a_system_gets_a_record_with_its_configuration_under_it()
     assert seen["title"] == "A paper" and seen["candidates"][0]["beside"] == ["AUROC"]
     plain = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: {}, records.Vocab())
     assert not [r for r in plain["records"] if r["kind"] == "model"] and len(plain["entity_requests"]) == 2
+
+
+def test_metric_link_names_a_heading_the_rules_cannot():
+    rows = [{**pred("p1", "7.5", ["Net", "EP-B"], address="r1c1"), "column_labels": ["EP-B"], "row_labels": ["Net"], "system": "Net"},
+            {**pred("p2", "8.5", ["Net", "Odd"], address="r1c2"), "column_labels": ["Odd"], "row_labels": ["Net"], "system": "Net"},
+            {**pred("p3", "0.9", ["Net", "AUROC"], address="r1c3"), "column_labels": ["AUROC"], "row_labels": ["Net"], "system": "Net"},
+            {**pred("p4", "0.2", ["Net"], address="r1c4"), "column_labels": [], "row_labels": ["Net"], "system": "Net", "metric": "Bias"}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    seen = []
+
+    def metrics(headings):
+        seen.extend(headings)
+        by = {tuple(h["labels"]): h["id"] for h in headings}
+        return {by[("EP-B",)]: {"metric": "recall", "direction": "lower", "by": "model"},
+                by[("Odd",)]: {"metric": None, "direction": None, "by": None},
+                by[("Bias",)]: {"metric": "not-a-concept", "direction": "higher", "by": "model"}}
+
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), metrics=metrics)
+    by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
+    assert by["p1"]["metric"] == "recall" and by["p1"]["metric_direction"] == "lower" and "EP-B" in by["p1"]["metric_qualifier"]
+    assert by["p2"]["metric"] == records.SOURCE_DEFINED and by["p4"]["metric"] == records.SOURCE_DEFINED
+    assert by["p3"]["metric"] == "auroc" and out["counts"]["metric_from_link"] == 1
+    assert sorted(tuple(h["labels"]) for h in seen) == [("Bias",), ("EP-B",), ("Odd",)] and seen[0]["paper"] == "src-x"
+    plain = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert plain["counts"]["metric_from_link"] == 0
