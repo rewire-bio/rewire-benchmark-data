@@ -44,6 +44,9 @@ GRADES = ("direct", "proxy")
 GROUPING = ("part_of", "evaluates_task")
 MODEL = "claude-opus-5-5"
 EFFORT = "medium"
+# Opus 5.5 refused about four in five of these calls (safety category "bio", 18 Dec ledger), and
+# a refusal is billed. So this step asks Sonnet 5.5 first and Opus 5.5 only when Sonnet refuses.
+MODEL = link_model.llm.FALLBACK
 MAX_TOKENS = 16000
 MAX_FAILED = 3  # answers lost in a row before the run gives up, so a broken setting cannot spend the cap
 PROTOCOLS_PER_CALL = 8
@@ -175,7 +178,7 @@ def why_refused(session, system: str, content: list[dict]) -> str:
     stored answers do not keep it. About five cents; called for the first refusal of a run only."""
     try:
         message = session._client().messages.create(
-            model=link_model.MODEL, max_tokens=1000, system=system, messages=[{"role": "user", "content": content}],
+            model=MODEL, max_tokens=1000, system=system, messages=[{"role": "user", "content": content}],
             output_config={"effort": "low"})
         return f"{message.stop_reason} {getattr(message, 'stop_details', None)}"
     except Exception as error:
@@ -203,7 +206,7 @@ def model(items: list[dict], known: list[dict], store: Store, session, hinted: b
             batch = list(enumerate(rows[start:start + PROTOCOLS_PER_CALL], 1))
             content = [{"type": "text", "text": render_protocols(title, batch, hints, numbers)}]
             try:
-                answer = link_model.ask_patiently(session, system, content, schema=SCHEMA, max_tokens=MAX_TOKENS)
+                answer = link_model.ask_patiently(session, system, content, schema=SCHEMA, max_tokens=MAX_TOKENS, model=MODEL)
             except link_model.llm.BudgetExceeded as stop:  # keep the papers finished so far; the order is by id
                 print(f"stopped at the spend cap after {len({i['paper'] for i in items if i['id'] in out})} of {len(by_paper)} papers: {stop}")
                 return out
@@ -285,7 +288,7 @@ def main(argv=None) -> int:
     items = link_score.first_papers([i for i in everything if i["split"] == args.set], args.papers)
     session = None
     if args.matcher.startswith("model"):
-        session = link_model.llm.Session(args.cache, args.cap_usd)
+        session = link_model.llm.Session(args.cache, args.cap_usd, fallback=link_model.MODEL)
         try:
             predictions = model([blind(i) for i in items], everything, store, session, hinted=args.matcher == "model-hints")
         finally:
