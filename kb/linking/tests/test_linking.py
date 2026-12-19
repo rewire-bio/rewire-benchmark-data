@@ -287,7 +287,7 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
     assert usecase.main(["--matcher", "siblings", "--set", "test", "--papers", "5", "--record", "a test"]) == 0
     entry = json.loads((tmp_path / "ledger.jsonl").read_text())
     assert entry["papers"] == 5 and "LEDGER " in capsys.readouterr().out
-    monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap: session)
+    monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap, fallback=None: session)
     assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1"]) == 0
     assert "spend:" in capsys.readouterr().out
     class Capped(Session):

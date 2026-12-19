@@ -90,12 +90,12 @@ def render(title: str, batch: list[dict], records: dict) -> str:
 
 
 def ask_patiently(session: llm.Session, system: str, content: list[dict], waits: int = 40, pause: float = 30.0,
-                  sleep=time.sleep, schema: dict | None = None, max_tokens: int = MAX_TOKENS) -> dict:
+                  sleep=time.sleep, schema: dict | None = None, max_tokens: int = MAX_TOKENS, model: str = MODEL) -> dict:
     """One call, waiting when the key is busy. Other workflows share the key, and the API refuses a
     call with a rate-limit error while they hold its connections. A refused call costs nothing."""
     for attempt in range(waits + 1):
         try:
-            return session.ask(MODEL, system, content, schema or SCHEMA, 0, effort=EFFORT, max_tokens=max_tokens)
+            return session.ask(model, system, content, schema or SCHEMA, 0, effort=EFFORT, max_tokens=max_tokens)
         except Exception as error:  # the SDK's RateLimitError, named here so tests need no SDK
             if type(error).__name__ != "RateLimitError" or attempt == waits:
                 raise
