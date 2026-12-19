@@ -3,13 +3,21 @@
 Input: the extraction. Output: one decision per value, made by a matcher from kb/linking (default
 `ranked`, no model) against the store's names, with this paper's own records hidden.
 
+The environment variable PIPELINE_LINK_MATCHER=model makes the stage ask the model matcher
+(kb/linking/link_model.py) which candidate each value's labels and table caption name. That costs
+money, is charged to the run's budget and stops the run at its cap. The matcher is a setting, so the
+stage version differs between the two and their outputs are stored apart.
+
 Eval, free: the share of values given a system. For a paper in the linking benchmark
 (kb/linking/benchmark, built from the store's curated locators), the same matcher is scored on that
-paper's items: found, wrong, duplicate and merged for each slot (kb/linking/README.md).
+paper's items: found, wrong, duplicate and merged for each slot (kb/linking/README.md). With the
+model matcher the key is scored with `ranked`, so the eval stays
+free; the model matcher's own score is kept by the linking-eval workflow in kb/linking/ledger.jsonl.
 """
 
 from __future__ import annotations
 
+import os
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -18,10 +26,19 @@ from pydantic import BaseModel
 
 from kb.pipeline import legacy
 from kb.pipeline.contracts import EvalResult, Extraction, LinkDecision, Links, Work
-from kb.pipeline.stage import Context, Stage
+from kb.pipeline.stage import Context, Stage, Stop
 
 LINKING = legacy.KB / "linking"
 SETS = ("dev", "test", "gold")
+MATCHERS = ("ranked", "model")
+FREE = "ranked"  # scores the benchmark key when the stage's own matcher costs money
+
+
+def chosen_matcher() -> str:
+    name = os.environ.get("PIPELINE_LINK_MATCHER") or "ranked"
+    if name not in MATCHERS:
+        raise ValueError(f"PIPELINE_LINK_MATCHER must be one of {', '.join(MATCHERS)}, not {name!r}")
+    return name
 
 
 @cache
@@ -65,34 +82,63 @@ class LinkStage(Stage):
     needs = ("extract",)
 
     def settings(self) -> dict[str, Any]:
-        return {"matcher": "ranked"}
+        return {"matcher": chosen_matcher()}
 
     def code_files(self) -> list[Path]:
-        return [Path(__file__), *(LINKING / f for f in ("link_match.py", "link_catalogue.py", "link_store.py"))]
+        files = ["link_match.py", "link_catalogue.py", "link_store.py"]
+        if self.settings()["matcher"] == "model":
+            files += ["link_model.py", "prompts/pick_system.md"]
+        return [Path(__file__), *(LINKING / f for f in files)]
+
+    def ask(self, items: list[dict[str, Any]], cat: Any, ctx: Context) -> dict[str, dict[str, Any]]:
+        """The model matcher's choice for every value of one paper, charged to the run's budget."""
+        llm = legacy.module("llm")
+        make = ctx.settings.get(
+            "session",
+            lambda cap: llm.Session(
+                ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap, fallback=llm.FALLBACK
+            ),
+        )
+        session = make(ctx.budget.left)
+        try:
+            return legacy.module("link_model").match_paper(items, cat, cat.store.records, session)
+        except llm.BudgetExceeded as stop:
+            raise Stop(str(stop)) from stop
+        finally:
+            ctx.budget.charge(session.spent)
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
         extraction = inputs["extract"]
         assert isinstance(extraction, Extraction)
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher_name = self.settings()["matcher"]
-        matcher = legacy.module("link_match").MATCHERS[matcher_name]
         paper = store_paper(work, cat)
-        decisions = []
+        items = []
         for rec in extraction.records:
             r = rec.model_dump()
-            labels = labels_of(r)
-            item = {
-                "labels": labels,
-                "locator": " ".join(filter(None, [r.get("table_ref"), r.get("context")])),
-                "paper": paper,
-                "paper_title": work.title,
-            }
-            found = matcher(item, cat)
-            decisions.append(
-                LinkDecision(
-                    pred_id=rec.pred_id, labels=labels, **{k: found.get(k) for k in ("system", "benchmark", "dataset")}
-                )
+            items.append(
+                {
+                    "id": rec.pred_id,
+                    "labels": labels_of(r),
+                    "locator": " ".join(filter(None, [r.get("table_ref"), r.get("context")])),
+                    "caption": r.get("caption") or "",
+                    "paper": paper,
+                    "paper_title": work.title,
+                }
             )
+        if matcher_name == "model":
+            found = self.ask(items, cat, ctx) if items else {}
+        else:
+            matcher = legacy.module("link_match").MATCHERS[matcher_name]
+            found = {item["id"]: matcher(item, cat) for item in items}
+        decisions = [
+            LinkDecision(
+                pred_id=item["id"],
+                labels=item["labels"],
+                **{k: found[item["id"]].get(k) for k in ("system", "benchmark", "dataset")},
+            )
+            for item in items
+        ]
         return Links(work_id=work.work_id, paper=paper, matcher=matcher_name, decisions=decisions)
 
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
@@ -112,7 +158,7 @@ class LinkStage(Stage):
             return EvalResult(status="measured", metrics=metrics, notes=["paper not in the linking benchmark"])
         score = legacy.module("link_score")
         cat = ctx.settings.get("catalogue", catalogue)()
-        preds = score.predict(output.matcher, items, cat)
+        preds = score.predict(FREE if output.matcher == "model" else output.matcher, items, cat)
         per = score.per_paper(items, preds)
         for slot, papers in per.items():
             for measure, value in papers.get(output.paper, {}).items():

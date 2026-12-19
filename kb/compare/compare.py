@@ -32,6 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent / "linking"))
+from link_benchmark import system_names  # noqa: E402
 from link_items import sources_of  # noqa: E402
 from link_store import Store, read_jsonl  # noqa: E402
 
@@ -78,6 +79,16 @@ def system_of(store: Store, result: dict) -> str | None:
     return store.system(store.link(evaluation, "system")) if evaluation else None
 
 
+def names_of(store: Store, result: dict) -> set[str]:
+    """Every name the system of a result goes by (its configuration, the record above it, aliases)."""
+    evaluation = store.records.get(evaluation_of(result) or "")
+    return system_names(store, store.link(evaluation, "system") if evaluation else None)
+
+
+def same_name(a: set[str], b: set[str]) -> bool:
+    return any(x in y or y in x for x in a for y in b)
+
+
 STATES = ("reproduced", "moved", "changed", "missing")
 
 
@@ -86,8 +97,8 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
 
     reproduced  same evaluation id, metric and qualifier, same printed value: the pin holds as it is
     moved       not under its old evaluation id, but the same paper's rebuilt results hold the same
-                printed value for the same system under another evaluation: the value is there and
-                the pin can be moved to that evaluation (`repin`)
+                printed value for the same system, or for a system of the same name, under another
+                evaluation: the value is there and the pin can be moved to that evaluation (`repin`)
     changed     same evaluation id and metric, another value
     missing     none of these
 
@@ -95,9 +106,11 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     """
     have: dict[tuple, set[str]] = defaultdict(set)
     by_content: dict[tuple, list[dict]] = defaultdict(list)
+    by_paper: dict[str | None, list[dict]] = defaultdict(list)
     for r in new.results:
         have[key(r)].add((r.get("attributes") or {}).get("printed_value"))
         by_content[(new.paper(r), system_of(new, r))].append(r)
+        by_paper[new.paper(r)].append(r)
     total: Counter = Counter()
     papers: dict[str, Counter] = defaultdict(Counter)
     went: dict[str, list[str | None]] = defaultdict(list)
@@ -113,6 +126,12 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
             metric = (r.get("attributes") or {}).get("metric")
             found = [n for n in by_content.get((old.paper(r), system), []) if system
                      and same_value(value, (n.get("attributes") or {}).get("printed_value"))]
+            if not found and system:
+                # A rebuild gives a paper's own systems new records: the same value under a
+                # system of the same name is the same result.
+                names = names_of(old, r)
+                found = [n for n in by_paper.get(old.paper(r), []) if same_value(value, (n.get("attributes") or {}).get("printed_value"))
+                         and same_name(names, names_of(new, n))]
             found.sort(key=lambda n: ((n.get("attributes") or {}).get("metric") != metric, n["id"]))  # same metric first
             state = "moved" if found else "changed" if values else "missing"
             target = evaluation_of(found[0]) if found else None
