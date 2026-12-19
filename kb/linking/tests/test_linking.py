@@ -451,3 +451,27 @@ def test_decisions_name_the_label_that_holds_the_system():
     assert placed["11"] == {"system": None, "system_label": "Qzxv Wkjp", "by": "position"}
     assert placed["20"]["system_label"] is None
     assert match.system_label(rows[1], catalogue, got["1"]["system"]) is None
+
+
+def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(tmp_path):
+    store = make_store(tmp_path)
+    results = {r["id"]: r for r in store.results}
+    for rid, value in (("r-a1", "0.71"), ("r-a1b", "0.71"), ("r-a2", "0.80"), ("r-b1", "0.5")):
+        results[rid]["attributes"]["printed_value"] = value
+    support = benchmark.known_elsewhere(store, store.reach())
+    paper = store.paper_of["src-a"]
+    cells = [
+        {"cell_id": "by-place", "printed_value": "0.71", "row_labels": ["DNABERT-2"], "column_headers": ["MCC"]},
+        {"cell_id": "by-name", "printed_value": "0.80", "row_labels": ["NewNet (ours)"], "column_headers": ["F1"]},
+        {"cell_id": "other-row", "printed_value": "0.80", "row_labels": ["Baseline"], "column_headers": ["F1"]},
+        {"cell_id": "no-result", "printed_value": "0.33", "row_labels": ["NewNet"], "column_headers": ["MCC"]},
+    ]
+    got = benchmark.cell_truth(store, cells, paper, support)
+    assert got["by-place"] == {"system": store.system(store.records["m-dnabert2"]), "status": "existing"}
+    assert got["by-name"] == {"system": "m-newnet", "status": "new"}
+    assert "no-result" not in got and "other-row" not in got
+    # a cell two results give different systems is left out
+    results["r-a2"]["attributes"]["source_locator"] = "row 'DNABERT-2', column 'MCC'"
+    results["r-a2"]["attributes"]["printed_value"] = "0.71"
+    assert "by-place" not in benchmark.cell_truth(store, cells, paper, support)
+    assert benchmark.system_names(store, None) == set()

@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from link_store import SLOTS, Store  # noqa: E402
+from link_store import SLOTS, Store, norm  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "benchmark"
@@ -130,6 +130,60 @@ def gold_items(store: Store, support: dict[str, set[str]], gold_dir: Path = GOLD
                 "truth": truth, "status": {s: status(truth[s], paper, support) for s in SLOTS},
             })
     return items
+
+
+def squash(text: str) -> str:
+    return norm(text).replace(" ", "")
+
+
+def system_names(store: Store, rec: dict | None) -> set[str]:
+    """Every name a system record goes by, with those of the records it is an alias or configuration of."""
+    out: set[str] = set()
+    for _ in range(6):
+        if rec is None:
+            break
+        a = rec.get("attributes") or {}
+        for name in [rec.get("name"), a.get("reported_configuration"), *(a.get("aliases") or [])]:
+            if name and len(squash(name)) > 2:
+                out.add(squash(name))
+        rec = store.link(rec, "alias_of") or store.link(rec, "configuration_of")
+    return out
+
+
+def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, set[str]]) -> dict[str, dict]:
+    """The system the store gives each gold cell of one paper: {cell id: {"system", "status"}}.
+
+    A store result is joined to a cell with its printed value in two ways: the cell whose labels
+    appear most in the result's locator (as gold_items), and every such cell one of whose labels
+    is a name of the result's system, or holds one, or is held in one. A cell the two ways or two
+    results give different systems is left out. `status` says whether another paper supports the
+    system (`existing`) or only this one (`new`: a rebuild is right to make its own record).
+    """
+    by_value: dict[str, list[dict]] = defaultdict(list)
+    for cell in cells:
+        by_value[str(cell.get("printed_value", "")).strip()].append(cell)
+    found: dict[str, set[str]] = defaultdict(set)
+    for result in sorted((r for r in store.results if store.paper(r) == paper), key=lambda r: r["id"]):
+        system = store.truth(result)["system"]
+        if system is None:
+            continue
+        a = result.get("attributes") or {}
+        options = by_value.get(str(a.get("printed_value") or "").strip(), [])
+        locator = (a.get("source_locator") or "").lower()
+        ranked = sorted(((sum(l.lower() in locator for l in cell_labels(c)), i) for i, c in enumerate(options)), reverse=True)
+        if ranked and ranked[0][0] and (len(ranked) == 1 or ranked[0][0] != ranked[1][0]):
+            found[options[ranked[0][1]]["cell_id"]].add(system)
+        evaluation = store.link(result, "evaluation")
+        names = system_names(store, store.link(evaluation, "system") if evaluation else None)
+        for cell in options:
+            labels_ = [squash(l) for l in cell_labels(cell)]
+            if any(len(l) > 2 and any(l in n or n in l for n in names) for l in labels_):
+                found[cell["cell_id"]].add(system)
+    return {
+        cell: {"system": next(iter(systems)), "status": status(next(iter(systems)), paper, support)}
+        for cell, systems in found.items()
+        if len(systems) == 1
+    }
 
 
 def cell_labels(cell: dict) -> list[str]:
