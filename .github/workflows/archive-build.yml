@@ -150,7 +150,9 @@ jobs:
           python - "$RUNNER_TEMP/reports" > "$RUNNER_TEMP/filed.json" <<'PY'
           import json, pathlib, sys
           ids = sorted({r["work_id"] for p in pathlib.Path(sys.argv[1]).rglob("ingest-report.json")
-                        for r in [json.loads(p.read_text())] if r.get("status") == "filed" and r.get("work_id")})
+                        for r in [json.loads(p.read_text())]
+                        # An upload that only adds code repositories changes no file the pipeline reads.
+                        if r.get("status") == "filed" and r.get("work_id") and r.get("files")})
           print(json.dumps({"event_type": "pipeline-run", "client_payload": {"papers": ids}}))
           PY
           n=$(python -c "import json,sys; print(len(json.load(open(sys.argv[1]))['client_payload']['papers']))" "$RUNNER_TEMP/filed.json")
