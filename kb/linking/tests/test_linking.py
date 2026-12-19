@@ -475,3 +475,14 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     results["r-a2"]["attributes"]["printed_value"] = "0.71"
     assert "by-place" not in benchmark.cell_truth(store, cells, paper, support)
     assert benchmark.system_names(store, None) == set()
+
+
+def test_a_family_name_or_its_initials_finds_the_versioned_record(tmp_path):
+    store = make_store(tmp_path)
+    catalogue = Catalogue(store, store.reach())
+    assert catalogue.lookup_stem("system", "dnabert", "p-none") == catalogue.lookup("system", "dnabert 2", "p-none") != {}
+    assert catalogue.lookup_stem("system", "newnet", "p-none") == {}  # no version to leave out
+    catalogue.name_of["m-newnet"] = "NewNet v3"
+    del catalogue._stems
+    assert catalogue.lookup_stem("system", "nn", "p-none") == {"m-newnet": 1}  # initials of the family name
+    assert catalogue.lookup_stem("system", "newnet", "src-a") == {}  # a paper's own record is not offered to it

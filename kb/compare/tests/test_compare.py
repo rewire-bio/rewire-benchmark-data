@@ -100,3 +100,23 @@ def test_a_value_rebuilt_under_new_ids_is_moved_and_its_pin_can_follow(tmp_path)
 def test_printed_values_match_as_numbers_but_a_percentage_is_not_a_ratio():
     assert compare.same_value("0.91", " 0.91 ") and compare.same_value("1,200", "1200") and compare.same_value("91%", "91.0%")
     assert not compare.same_value("91%", "91") and not compare.same_value("n/a", "0.9") and not compare.same_value(None, "1")
+
+
+def test_a_measure_with_no_direction_by_design_is_not_counted_as_lacking_one():
+    class Empty:
+        records: dict = {}
+
+        def link(self, *_):
+            return None
+
+        def system(self, _):
+            return None
+
+    got = compare.ready(Empty(), [
+        {"id": "r1", "attributes": {"metric": "count"}},
+        {"id": "r2", "attributes": {"metric": "source-defined-measure"}},
+        {"id": "r3", "attributes": {"metric": "auroc"}},
+    ])
+    assert (got["results"], got["comparable"], got["not_comparable"]) == (3, 1, 2)
+    assert got["lacking"]["direction"] == 1 and got["share"] == 0.0 and got["share_of_all"] == 0.0
+    assert compare.ready(Empty(), [{"id": "r1", "attributes": {"metric": "count"}}])["share"] is None

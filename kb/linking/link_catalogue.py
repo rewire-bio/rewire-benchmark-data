@@ -17,6 +17,8 @@ from link_store import SLOT_OF_KIND, SYSTEM_KINDS, Store, norm, tokens  # noqa: 
 
 SLOT_KINDS = {"system": SYSTEM_KINDS, "benchmark": {"benchmark"}, "dataset": {"dataset"}}
 BRACKETED = re.compile(r"\(([A-Za-z][A-Za-z0-9-]{1,11})\)")
+# The closing version of a name: "2" of Kraken2, " v2" of Nucleotide Transformer v2, "-1.5" of a release.
+VERSION = re.compile(r"[\s_-]*[vV]?\d+(\.\d+)*[a-z]?$")
 
 
 def short_forms(name: str) -> set[str]:
@@ -33,6 +35,7 @@ class Catalogue:
     def __init__(self, store: Store, reach: dict[str, set[str]]):
         self.reach = reach
         self.kind = {}
+        self.name_of: dict[str, str] = {}
         # slot -> normalised name -> entity id -> papers that supply the name
         self.names: dict[str, dict[str, dict[str, set[str]]]] = {s: defaultdict(lambda: defaultdict(set)) for s in SLOT_KINDS}
         slot_of = SLOT_OF_KIND
@@ -49,6 +52,7 @@ class Catalogue:
                 continue
             slot = slot_of[store.records[entity]["kind"]]
             self.kind[entity] = store.records[entity]["kind"]
+            self.name_of[entity] = store.records[entity].get("name") or ""
             own = set(tokens(store.records[entity].get("name") or ""))
             own_squashed = "".join(tokens(store.records[entity].get("name") or ""))
             for name in (rec.get("name"), (rec.get("attributes") or {}).get("reported_name")):
@@ -98,6 +102,29 @@ class Catalogue:
                 if papers - {paper}:
                     out[entity] = len(self.reach.get(entity, set()) - {paper})
         return out
+
+    def lookup_stem(self, slot: str, word: str, paper: str) -> dict[str, int]:
+        """Entities whose name without its closing version is this word, or abbreviates to it:
+        "kraken" finds Kraken2 and "nt" finds Nucleotide Transformer v2. A paper often prints a
+        versioned system by its family name."""
+        if not hasattr(self, "_stems"):
+            self._stems = {s: defaultdict(lambda: defaultdict(set)) for s in SLOT_KINDS}
+            for slot_, names in self.names.items():
+                for entities in names.values():
+                    for entity, papers in entities.items():
+                        name = self.name_of.get(entity) or ""
+                        stem = VERSION.sub("", name)
+                        if stem == name:
+                            continue
+                        initials = "".join(re.findall(r"[A-Z]", stem)).lower()
+                        for form in {"".join(tokens(stem))} | ({initials} if len(initials) >= 2 else set()):
+                            if len(form) >= 2:
+                                self._stems[slot_][form][entity] |= papers
+        return {
+            entity: len(self.reach.get(entity, set()) - {paper})
+            for entity, papers in self._stems[slot].get(word.lower(), {}).items()
+            if papers - {paper}
+        }
 
     def _grams(self, slot: str) -> dict[str, set[str]]:
         """Three-letter pieces of every name with its spaces removed, built on first use."""

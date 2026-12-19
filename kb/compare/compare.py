@@ -37,6 +37,8 @@ from link_store import Store, read_jsonl  # noqa: E402
 
 REVIEWED = {"source_checked", "reproduced"}
 READY_FIELDS = ("metric", "direction", "unit", "system", "assessment", "data", "origin")
+# Measures with no direction by design (data/vocab/metric.ttl): never comparable, so not counted as lacking one.
+BY_DESIGN = ("source-defined-measure", "count")
 
 
 def pinned_evaluations(root: Path) -> set[str]:
@@ -123,12 +125,20 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
 
 
 def ready(store: Store, results: list[dict] | None = None) -> dict:
-    """Share of results a comparison can use, and what the others lack."""
+    """Share of comparable results a comparison can use, and what the others lack.
+
+    A result whose measure has no direction by design (BY_DESIGN: a count, or a measure only its
+    source defines) can never be compared; it is counted as `not_comparable` and left out of the
+    share. `share_of_all` is the share over every result.
+    """
     lacks: Counter = Counter()
-    n = usable = 0
+    n = usable = apart = 0
     for r in store.results if results is None else results:
         n += 1
         a = r.get("attributes") or {}
+        if a.get("metric") in BY_DESIGN and a.get("metric_direction") not in ("higher", "lower"):
+            apart += 1
+            continue
         evaluation = store.records.get(evaluation_of(r) or "")
         system = store.system(store.link(evaluation, "system")) if evaluation else None
         checks = {
@@ -143,7 +153,10 @@ def ready(store: Store, results: list[dict] | None = None) -> dict:
         missing = [f for f in READY_FIELDS if not checks[f]]
         lacks.update(missing)
         usable += not missing
-    return {"results": n, "ready": usable, "share": round(usable / n, 4) if n else None,
+    comparable = n - apart
+    return {"results": n, "comparable": comparable, "not_comparable": apart, "ready": usable,
+            "share": round(usable / comparable, 4) if comparable else None,
+            "share_of_all": round(usable / n, 4) if n else None,
             "lacking": {f: lacks[f] for f in READY_FIELDS}}
 
 
@@ -164,7 +177,8 @@ def compare_paper(work_id: str, records: list[dict], old: Store | None = None, p
     p = pinned(mine, view, pins)
     r = ready(view)
     return {"work_id": work_id, "pinned": {k: p[k] for k in STATES}, "repin": p["repin"],
-            "comparison_ready": r["share"], "results": r["results"], "lacking": r["lacking"]}
+            "comparison_ready": r["share"], "results": r["results"], "not_comparable": r["not_comparable"],
+            "lacking": r["lacking"]}
 
 
 def compare(old_root: Path, new_root: Path) -> dict:
