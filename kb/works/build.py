@@ -34,7 +34,11 @@ REPORT = "data/archive/works-report.json"
 
 PREPRINT = ("10.1101/", "10.64898/", "10.21203/")
 FULL_TEXT = {"article-xml", "article-pdf", "article-html"}
-SUPPLEMENT = re.compile(r"suppl|media-\d|moesm|/suppl/|_si_|appendix|additional[-_ ]file", re.I)
+SUPPLEMENT = re.compile(r"supp|media-\d|moesm|_si_|appendix|additional[-_ ]file|data[-_ ]?files?[-_ ]?s?\d"
+                        r"|[-_](?:s|table[-_ ]?s|fig(?:ure)?[-_ ]?s|movie[-_ ]?s)\d{1,3}(?=[-_.]|$)", re.I)
+# Data files a paper carries are its supplements, whatever media type the host sent (S3 says octet-stream).
+DATA_EXT = re.compile(r"\.(zip|xlsx|xlsm|xls|csv|tsv|docx?|pptx?|bed|vcf|ipynb|tar|tgz|gz|7z|rar|mp4|avi|mov)$", re.I)
+PMC_ARTICLE = re.compile(r"pmc-oa-opendata\.s3\.amazonaws\.com/PMC\d+\.\d+/PMC\d+\.\d+\.(pdf|xml|txt)$")
 LANDING = re.compile(r"arxiv\.org/abs/|doi\.org/|/content/[^?]*v\d+$|/content/[^?]*v\d+\?|pubmed\.ncbi", re.I)
 
 
@@ -69,7 +73,11 @@ def file_role(obj: dict, kind: str) -> str:
     media, origin = obj["media_type"].lower(), obj["origin"]
     if kind != "paper":
         return "file"
-    if SUPPLEMENT.search(origin) or "zip" in media or "spreadsheet" in media or "csv" in media or "tab-separated" in media:
+    path = (origin or "").split("?", 1)[0].removesuffix("/content")
+    name = path.rsplit("/", 1)[-1]
+    if (SUPPLEMENT.search(name) or "/suppl" in path or DATA_EXT.search(name) or "zip" in media or "spreadsheet" in media
+            or "csv" in media or "tab-separated" in media
+            or ("pmc-oa-opendata" in path and not PMC_ARTICLE.search(path) and "/PMC" in path)):
         return "supplement"
     if "xml" in media and "atom" not in media:
         return "abstract" if "db=pubmed" in origin else "article-xml"

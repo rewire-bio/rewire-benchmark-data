@@ -137,7 +137,9 @@ files them.
 
 1. **Upload.** `inbox/<yyyy-mm-dd>/<upload-id>/` with the files exactly as downloaded, then
    `upload.json` written last, which marks the upload complete:
-   `{"work_id", "title", "requested_by", "notify_url", "files": [{"name", "url", "retrieved_at", "role_hint", "licence", "licence_evidence"}]}`.
+   `{"work_id", "title", "requested_by", "notify_url", "files": [{"name", "url", "retrieved_at", "role_hint", "licence", "licence_evidence"}], "code_repositories": [{"url", "relation"}]}`.
+   `code_repositories` is optional; an upload with it and no files adds repositories to a work the
+   archive holds.
    `role_hint` is `article-pdf`, `article-xml`, `article-html`, `preprint`, `supplement` or
    `other`. `work_id` follows `work_key`.
 2. **Trigger.** The archival agent sends `repository_dispatch` type `archive-inbox` with

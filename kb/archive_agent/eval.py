@@ -33,7 +33,8 @@ from .llm import LLM  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 PAPERS = HERE / "eval-set" / "papers.jsonl"
-AGENT_CODE = ("agent.py", "browser.py", "check.py", "deepdyve.py", "ids.py", "llm.py", "net.py", "resolve.py", "sources.py")
+REPOS = HERE / "eval-set" / "repos.jsonl"
+AGENT_CODE = ("agent.py", "browser.py", "check.py", "deepdyve.py", "ids.py", "llm.py", "net.py", "repos.py", "resolve.py", "sources.py")
 
 
 def agent_version(root: Path = HERE) -> str:
@@ -84,6 +85,7 @@ def metrics(rows: list[dict]) -> dict:
     n = len(rows)
     supp = [r for r in rows if r["archive_supplements"]]
     vsupp = [r for r in rows if r.get("verified_supplements")]
+    reps = [r for r in rows if "repo_own_gold" in r]
     rate = lambda k, rs: round(sum(bool(k(r)) for r in rs) / len(rs), 3) if rs else None
     return {"papers": n,
             "same_work": rate(lambda r: r["same_work"], rows),
@@ -102,7 +104,22 @@ def metrics(rows: list[dict]) -> dict:
             "supplement_extra_files": sum(r.get("verified_extra", 0) for r in rows),
             "supplement_identical": round(sum(r["identical_supplements"] for r in supp)
                                           / max(1, sum(r["archive_supplements"] for r in supp)), 3) if supp else None,
+            # Against eval-set/repos.jsonl: the repositories that are the paper's own, by a three-model vote.
+            "repo_own_recall": round(sum(r["repo_own_found"] for r in reps) / max(1, sum(r["repo_own_gold"] for r in reps)), 3)
+            if reps else None,
+            "repo_own_precision": round(sum(r["repo_own_found"] for r in reps) / max(1, sum(r["repo_own_agent"] for r in reps)), 3)
+            if reps else None,
+            "repo_papers_exact": rate(lambda r: r["repo_own_found"] == r["repo_own_gold"] == r["repo_own_agent"], reps),
             "spend_usd": round(sum(r.get("spend_usd", 0) for r in rows), 4)}
+
+
+def repo_score(gold: dict | None, found: list[dict]) -> dict:
+    """Own repositories the agent marked, against the reference. No reference row: nothing to score."""
+    if gold is None:
+        return {}
+    want, got = set(gold["own"]), {r["url"] for r in found if r["relation"] == "own"}
+    return {"repo_own_gold": len(want), "repo_own_agent": len(got), "repo_own_found": len(want & got),
+            "repo_missed": sorted(want - got), "repo_extra": sorted(got - want)}
 
 
 def by_split(rows: list[dict]) -> dict:
@@ -135,7 +152,8 @@ def report(rows: list[dict], version: str, total: dict) -> str:
         lines.append(f"- **{split}**: {m['papers']} of {total.get(split, 0)} papers scored; same paper {m['same_work']}, "
                      f"full text {m['full_text']}, PDF {m['pdf']}, XML {m['xml']}, supplements (papers) "
                      f"{m['supplement_papers']}, supplements (files) {m['supplement_files']}, verified supplements (papers complete) "
-                     f"{m['supplement_papers_verified']}, (files) {m['supplement_files_verified']}, spend {m['spend_usd']} USD")
+                     f"{m['supplement_papers_verified']}, (files) {m['supplement_files_verified']}, own code repositories "
+                     f"recall {m['repo_own_recall']} precision {m['repo_own_precision']}, spend {m['spend_usd']} USD")
     misses = [r for r in rows if not (r["same_work"] and r["full_text"])
               or (r["archive_supplements"] and not r["agent_supplements"])]
     lines += ["", f"### Misses ({len(misses)})", "", "| Work | Split | Archive | Agent | Supp archive / agent | Detail |",
@@ -155,6 +173,7 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
     batch = todo(papers, done, split, limit, shard)
     results = out or results
     reference = supplement_truth.load_reference()
+    repo_ref = {x["work_id"]: x for x in load(REPOS)}
     llm = LLM(cap_usd=cap_usd)
     shared = browser_factory if browser_factory is not None else (SharedBrowser() if use_browser else None)
     with open(results, "a") as fh:
@@ -165,6 +184,7 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
             row = {"title": p["title"], "split": p["split"], **bench.score(p, result),
                    "spend_usd": round(llm.spent_usd - spent, 5)}
             row |= supplement_truth.score(reference.get(p["work_id"]), row["agent_supplement_files"])
+            row |= repo_score(repo_ref.get(p["work_id"]), result.get("code_repositories") or [])
             fh.write(json.dumps(row) + "\n")
             fh.flush()
             done.append(row)
@@ -176,6 +196,41 @@ def run(papers: list[dict], results: Path, split: str, limit: int, cap_usd: floa
     if shared is not None and hasattr(shared, "close"):
         shared.close()
     return done
+
+
+FULL_ROLES = {"article-pdf", "article-xml", "article-html", "preprint"}
+
+
+def role_check(works: list[dict], reference: dict[str, dict], papers: list[dict] = ()) -> dict:
+    """Every verified supplement the archive index holds must carry the role supplement, and every eval
+    paper must hold a full text, not only a landing page: extraction reads only those roles. Also lists
+    every paper in the index that holds a landing page and no full text, for the agent to fetch."""
+    # The bucket's index/works.jsonl gives a count and the roles, not each file.
+    listed = [w for w in works if isinstance(w.get("files"), list)]
+    roles = {(w["work_id"], f["sha256"]): f["role"] for w in listed for f in w["files"]}
+    held = {f["sha256"]: f["role"] for w in listed for f in w["files"]}
+    checked, wrong = 0, []
+    for wid, ref in reference.items():
+        for s in ref.get("supplements") or []:
+            role = roles.get((wid, s.get("sha256"))) or held.get(s.get("sha256"))
+            if role is None:
+                continue
+            checked += 1
+            if role != "supplement":
+                wrong.append({"work_id": wid, "name": s["name"], "role": role})
+    by_id = {w["work_id"]: {f["role"] for f in w["files"]} if isinstance(w.get("files"), list) else set(w.get("roles") or [])
+             for w in works}
+    landing_only = sorted(w for w, r in by_id.items() if "landing-page" in r and not r & FULL_ROLES)
+    no_full = [p["work_id"] for p in papers if p["work_id"] in by_id and not by_id[p["work_id"]] & FULL_ROLES]
+    return {"supplements_in_index": checked, "mislabelled": wrong,
+            "labelled_as_supplement": round(1 - len(wrong) / checked, 3) if checked else None,
+            "eval_papers_without_full_text": no_full, "landing_page_only": landing_only}
+
+
+def index_works(root: Path) -> list[dict]:
+    sys.path.insert(0, str(root / "kb" / "works"))
+    import build as works_build
+    return works_build.build(*works_build.load(root))
 
 
 def run_shards(a, argv) -> None:
@@ -215,6 +270,9 @@ def main(argv=None) -> int:
     r.add_argument("--browser-only", action="store_true", help="skip the open sources: scores the browser tier and its model")
     r.add_argument("--workers", type=int, default=1, help="papers fetched side by side, one process each")
     r.add_argument("--shard", help=argparse.SUPPRESS)
+    rc = sub.add_parser("roles", help="check every verified supplement in the archive index is labelled one")
+    rc.add_argument("--root", default=str(HERE.parents[1]))
+    rc.add_argument("--works", help="a works.jsonl to check instead of building the index from --root")
     c = sub.add_parser("compare")
     c.add_argument("--results", required=True)
     c.add_argument("--baseline", required=True)
@@ -247,6 +305,13 @@ def main(argv=None) -> int:
         (out / "summary.md").write_text(text)
         (out / "metrics.json").write_text(json.dumps({"version": agent_version(), **by_split(rows)}, indent=1) + "\n")
         print(text)
+    elif a.cmd == "roles":
+        works = load(Path(a.works)) if a.works else index_works(Path(a.root))
+        out = role_check(works, supplement_truth.load_reference(), load(PAPERS))
+        print(json.dumps({**out, "landing_page_only": len(out["landing_page_only"])}, indent=1))
+        for w in out["landing_page_only"]:
+            print("landing page only:", w, file=sys.stderr)
+        return 1 if out["mislabelled"] or out["eval_papers_without_full_text"] else 0
     else:
         print(compare(load(Path(a.results)), load(Path(a.baseline))))
     return 0

@@ -28,7 +28,7 @@ if __package__ in (None, ""):
     __package__ = "kb.archive_agent"
 
 from . import browser as browser_tier  # noqa: E402
-from . import deepdyve, net, resolve, sources  # noqa: E402
+from . import deepdyve, net, repos, resolve, sources  # noqa: E402
 from .check import file_name, sha256, verdict  # noqa: E402
 from .llm import LLM, ModelUnavailable, SpendCapReached  # noqa: E402
 
@@ -109,7 +109,7 @@ def _preprint_supplements(xml: bytes, c: dict, files: list, log: list, have: set
 
 
 def write_upload(out: Path, day: str, upload_id: str, rec: dict, request: str, files: list[dict], log: list[dict],
-                 requested_by: str, notify_url: str | None, resolved_by: str) -> Path:
+                 requested_by: str, notify_url: str | None, resolved_by: str, code_repos: list[dict] | None = None) -> Path:
     d = out / "inbox" / day / upload_id
     d.mkdir(parents=True, exist_ok=True)
     taken, entries, detail = set(), [], []
@@ -124,9 +124,11 @@ def write_upload(out: Path, day: str, upload_id: str, rec: dict, request: str, f
         "agent_version": AGENT_VERSION, "request": request, "resolved_by": resolved_by, "record": rec,
         "files": detail, "steps": log}, indent=1) + "\n")
     # Last: its presence marks the upload complete.
-    (d / "upload.json").write_text(json.dumps({
-        "work_id": rec.get("work_id"), "title": rec.get("title") or request, "requested_by": requested_by,
-        "notify_url": notify_url, "files": entries}, indent=1) + "\n")
+    meta = {"work_id": rec.get("work_id"), "title": rec.get("title") or request, "requested_by": requested_by,
+            "notify_url": notify_url, "files": entries}
+    if code_repos:
+        meta["code_repositories"] = [{"url": r["url"], "relation": r["relation"]} for r in code_repos]
+    (d / "upload.json").write_text(json.dumps(meta, indent=1) + "\n")
     return d
 
 
@@ -241,7 +243,20 @@ def archive_one(request: str, *, llm: LLM, archived: set[str], use_browser: bool
         closed = deepdyve.lookup(rec.get("doi")) if lookup_closed else None
         return {"status": "not_found", "rec": rec, "log": log, "resolved_by": how, "deepdyve": closed,
                 "reason": "no full text passed the byte check" + ("; on DeepDyve" if closed else "")}
-    return {"status": "archived", "rec": rec, "files": files, "log": log, "resolved_by": how}
+    return {"status": "archived", "rec": rec, "files": files, "log": log, "resolved_by": how,
+            "code_repositories": code_repositories(files, rec, llm, log, get)}
+
+
+def code_repositories(files: list[dict], rec: dict, llm: LLM, log: list[dict], get=net.get) -> list[dict]:
+    """The repositories the paper's full text names (links only: GitHub and the like keep the code)."""
+    try:
+        found = repos.find(files, rec.get("title") or "", llm, get)
+    except Exception as exc:
+        log.append({"tier": "repos", "error": f"{type(exc).__name__}: {exc}"[:300]})
+        return []
+    log.append({"tier": "repos", "own": [r["url"] for r in found if r["relation"] == "own"],
+                "mentioned": len(found) - sum(r["relation"] == "own" for r in found)})
+    return found
 
 
 def cmd_fetch(a) -> int:
@@ -269,7 +284,7 @@ def cmd_fetch(a) -> int:
                 n += 1
                 uid = f"{a.upload_prefix}-{n}"
                 d = write_upload(out, day, uid, r["rec"], request, r["files"], r["log"], a.requested_by,
-                                 a.notify_url, r["resolved_by"])
+                                 a.notify_url, r["resolved_by"], r.get("code_repositories"))
                 row |= {"upload": f"inbox/{day}/{uid}/", "files": len(r["files"]),
                         "roles": sorted({f["role"] for f in r["files"]})}
                 archived.add(r["rec"]["work_id"])
@@ -336,6 +351,10 @@ def upload_dir(d: Path, out: Path, run=None) -> list[str]:
     return keys
 
 
+def sources_for(rec: dict) -> tuple[list[dict], list[dict]]:
+    return open_sources(rec)
+
+
 def cmd_stage(a, archive=None, upload=None) -> int:
     """Pipeline stage 1: one paper id or title in; its files in the bucket's inbox and manifest.json out.
     The manifest's status is archived, skipped (already archived with a full text), not_found or error."""
@@ -357,11 +376,17 @@ def cmd_stage(a, archive=None, upload=None) -> int:
          "reason": r.get("reason"), "resolved_by": r.get("resolved_by"), "deepdyve": r.get("deepdyve"),
          "blocked": blocked_links(r.get("log") or []) if r["status"] == "not_found" else [],
          "spend_usd": round(llm.spent_usd, 5), "bucket": os.environ.get("R2_BUCKET"), "upload": None, "keys": [],
-         "files": []}
-    if r["status"] == "archived":
+         "files": [], "code_repositories": []}
+    if r["status"] == "skipped" and not getattr(a, "no_repos", False):
+        # Already archived: read its open full text again for the repositories alone.
+        files, log = sources_for(rec)
+        r |= {"files": [], "log": log, "code_repositories": code_repositories(files, rec, llm, log)}
+    m["code_repositories"] = r.get("code_repositories") or []
+    if r["status"] == "archived" or (r["status"] == "skipped" and m["code_repositories"]):
         uid = a.upload_id or f"stage-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S')}"
         day = dt.date.today().isoformat()
-        d = write_upload(out, day, uid, rec, a.paper, r["files"], r["log"], a.requested_by, None, r["resolved_by"])
+        d = write_upload(out, day, uid, rec, a.paper, r["files"], r["log"], a.requested_by, None,
+                         r.get("resolved_by"), m["code_repositories"])
         up = json.loads((d / "upload.json").read_text())
         log = {f["name"]: f for f in json.loads((d / "agent-log.json").read_text())["files"]}
         m["upload"] = f"inbox/{day}/{uid}/"
@@ -444,6 +469,7 @@ def main(argv=None) -> int:
     st.add_argument("--works", help="data/archive/works.jsonl: skip a work already archived with a full text")
     st.add_argument("--cap-usd", type=float, default=0.10)
     st.add_argument("--no-browser", action="store_true")
+    st.add_argument("--no-repos", action="store_true", help="skip the repository lookup for an archived paper")
     st.add_argument("--upload", action="store_true", help="copy the files to the bucket's inbox (needs R2_* and aws)")
     st.add_argument("--upload-id")
     st.add_argument("--requested-by", default="pipeline")
