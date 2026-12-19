@@ -59,7 +59,7 @@ def test_table_cells_pairs_columns_and_keeps_numbers():
                         {"group": "", "label": "ModelB", "cells": ["", "x"]}]}]
     cfg = {**pdf_table_pages.DEFAULTS}
     assert pdf_table_pages.table_cells(tables, cfg) == [
-        {"value": "0.91", "row": ["Zero-shot", "ModelA"], "columns": ["Test", "AUROC"], "caption": "Table 1"}]
+        {"value": "0.91", "row": ["Zero-shot", "ModelA"], "system": "ModelA", "columns": ["Test", "AUROC"], "caption": "Table 1"}]
     assert len(pdf_table_pages.table_cells(tables, {**cfg, "numeric_only": False})) == 3
 
 
@@ -198,3 +198,15 @@ def test_a_pdf_kept_for_figures_is_not_walked_for_tables(tmp_path):
 def test_figure_caption_with_a_stray_colon_still_selects_the_page():
     assert pages.has_figure([{"text": "Figure: 4: The method outperforms"}], Path("paper.pdf"), 12)
     assert not pages.has_figure([{"text": "Figures are in the supplement"}], Path("paper.pdf"), 12)
+
+
+def test_a_second_label_column_of_a_pdf_table_joins_the_row_labels():
+    cols = [{"group": "", "header": h} for h in ("Precision", "Throughput", "Note", "ARI")]
+    tables = [{"caption": "Table 3", "columns": cols, "rows": [
+        {"group": "", "label": "100M", "cells": ["BF16", "613,371", "see text", "0.36"]},
+        {"group": "", "label": "100M", "cells": ["FP8 (E4M3)", "460,733", "", "0.35"]},
+        {"group": "", "label": "500M", "cells": ["BF16", "210,000", "", "0.33"]}]}]
+    cells = pdf_table_pages.table_cells(tables, {**pdf_table_pages.DEFAULTS})
+    assert [(c["value"], c["row"], c["system"]) for c in cells[:3]] == [
+        ("613,371", ["100M", "BF16"], "100M"), ("0.36", ["100M", "BF16"], "100M"), ("460,733", ["100M", "FP8 (E4M3)"], "100M")]
+    assert pdf_table_pages.label_columns(tables[0]) == {0}
