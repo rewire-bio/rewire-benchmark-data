@@ -79,10 +79,13 @@ def items(store: Store, valid: set[str], dev_papers: set[str]) -> list[dict]:
     return out
 
 
-def gold_items(store: Store, valid: set[str], gold_dir: Path = GOLD) -> list[dict]:
+def gold_items(store: Store, valid: set[str], gold_dir: Path = GOLD, named: Callable[[str], str | None] | None = None) -> list[dict]:
     """The same questions from the dev gold cells, which carry what an extraction does: row and
     column labels and the table's caption. The metric is the store's for the cell
-    (link_benchmark.cell_truth); the label that names the system is left out, as the writer does."""
+    (link_benchmark.cell_truth); the label that names the system is left out, as the writer does.
+    Two cells of a row often print the same value under different metrics, and the join by value
+    can then give one the other's metric. Where the gold's own printed metric plainly names a
+    different concept (`named`), the cell is not asked about."""
     support = known_elsewhere(store, store.reach())
     seen: set[tuple] = set()
     out = []
@@ -96,6 +99,9 @@ def gold_items(store: Store, valid: set[str], gold_dir: Path = GOLD) -> list[dic
             system = ((cell.get("semantic") or {}).get("system_printed") or "").strip()
             found = [l for l in cell_labels(cell) if l.strip() != system]
             if truth.get("metric") not in valid or truth["metric"] in NOT_A_METRIC or not found:
+                continue
+            printed = named((cell.get("semantic") or {}).get("metric_printed") or "") if named else None
+            if printed and printed != truth["metric"]:
                 continue
             key = (paper, tuple(found), cell.get("caption") or "", truth["metric"])
             if key in seen:
@@ -256,7 +262,7 @@ def main(argv: list[str] | None = None, store: Store | None = None, vocab: Any =
     store = store or Store()
     vocab = vocab or writer_vocab()
     if args.set == "gold":
-        questions = gold_items(store, set(vocab.valid), gold_dir)
+        questions = gold_items(store, set(vocab.valid), gold_dir, vocab.heading)
     else:
         questions = [i for i in items(store, set(vocab.valid), dev_gold_papers(store, gold_dir)) if i["split"] == args.set]
     if args.papers:

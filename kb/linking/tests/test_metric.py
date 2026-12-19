@@ -14,6 +14,9 @@ class Vocab:
     metrics = {"mcc": ["mcc"], "matthews correlation": ["mcc"], "auroc": ["auroc"], "mae": ["mean-absolute-error"]}
     directions = {"mcc": "higher", "auroc": "higher", "mean-absolute-error": "lower"}
 
+    def heading(self, text):
+        return (self.metrics.get(text.casefold().strip()) or [None])[0]
+
     def metric(self, pred, caption=""):
         for label in reversed(pred["labels"]):
             if label.casefold() in self.metrics:
@@ -127,5 +130,11 @@ def test_gold_cells_ask_with_their_caption_and_without_the_system_label(tmp_path
     got = metric.gold_items(store, Vocab.valid, tmp_path / "gold")
     assert [(i["labels"], i["caption"], i["truth"]["metric"], i["split"]) for i in got] == [(["median"], "Matthews correlation", "mcc", "gold")]
     assert metric.gold_items(store, Vocab.valid, tmp_path / "missing") == []
+    cells[0]["semantic"]["metric_printed"] = cells[1]["semantic"]["metric_printed"] = "AUROC"  # the join gave another metric's value
+    (folder / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    assert metric.gold_items(store, Vocab.valid, tmp_path / "gold", Vocab().heading) == []
+    for c in cells[:2]:
+        c["semantic"]["metric_printed"] = "MCC"
+    (folder / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
     assert metric.main(["--set", "gold", "--ledger", str(tmp_path / "l.jsonl")], store, Vocab(), gold_dir=tmp_path / "gold") == 0
     assert "none      1.000" in capsys.readouterr().out
