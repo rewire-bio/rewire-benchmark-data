@@ -107,6 +107,7 @@ def pins(batch: dict, work_id: str, show: int) -> None:  # pragma: no cover - re
     keys: Counter = Counter((view.paper(r), compare.system_of(view, r)) for r in new)
     print(f"-- pins: papers of the work {sorted(papers)}; new results by paper {dict(Counter(k[0] for k in keys.elements()))}")
     print(f"new results by source {dict(Counter((r.get('source_ids') or [None])[0] for r in new))}")
+    print(f"compare: {compare.compare_paper(work_id, records, old, pinned)['pinned']}")
     why: Counter = Counter()
     for r in old.results:
         if old.paper(r) not in papers or compare.evaluation_of(r) not in pinned or r.get("status") not in compare.REVIEWED:
@@ -116,7 +117,10 @@ def pins(batch: dict, work_id: str, show: int) -> None:  # pragma: no cover - re
         value = (r.get("attributes") or {}).get("printed_value")
         there = [n for n in new if compare.same_value(value, (n.get("attributes") or {}).get("printed_value"))]
         if (old.paper(r), system) not in keys:
-            why[("no new result for this system", name, bool(there))] += 1
+            names = compare.names_of(old, r)
+            under = sorted({str((view.records.get(compare.system_of(view, n) or "") or {}).get("name")) for n in there
+                            if compare.same_name(names, compare.names_of(view, n))})[:2]
+            why[("found by name" if under else "no new result for this system", name, tuple(under) or bool(there))] += 1
         elif not any(compare.system_of(view, n) == system for n in there):
             systems = sorted({str((view.records.get(compare.system_of(view, n) or "") or {}).get("name")) for n in there})[:3]
             why[("value under other systems" if there else "value not among new results", name, tuple(systems))] += 1
