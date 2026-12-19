@@ -88,7 +88,7 @@ BATCH = RecordBatch(
             "kind": "result",
             "name": "r",
             "status": "needs_review",
-            "attributes": {"extraction_id": "p1"},
+            "attributes": {"extraction_id": "p1", "metric": "auc"},
             "links": [{"relation": "evaluation", "target_id": "ev1"}],
         },
         {
@@ -112,7 +112,11 @@ def ready(view, results):
     return {"ready": 1}
 
 
-TRUTHS = {"a": {"system": "m-bert", "status": "existing"}, "b": {"system": "m-cnn", "status": "existing"}}
+AUC = {"metric": "auc", "direction": "higher"}
+TRUTHS = {
+    "a": {"system": "m-bert", "status": "existing", **AUC},
+    "b": {"system": "m-cnn", "status": "existing", **AUC},
+}
 
 
 def trace(batch=BATCH, extraction=EXTRACTION, truths=TRUTHS, ok=ready):
@@ -126,7 +130,9 @@ def test_a_cell_counts_only_when_every_stage_got_it_right():
         "extracted": 2,
         "recorded": 2,
         "linked": 1,
+        "metric": 1,
         "ready": 1,
+        "undirected": 0,
         "all_cells": 3,
         "all_extracted": 2,
         "all_recorded": 2,
@@ -160,7 +166,7 @@ def new_system(cid, parent=None):
 
 
 def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_one():
-    truths = {"a": {"system": "m-own", "status": "new"}}
+    truths = {"a": {"system": "m-own", "status": "new", **AUC}}
 
     def batch(system, extra):
         ev = {
@@ -182,7 +188,7 @@ def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_o
 
 
 def test_summarise_gives_shares_overall_and_per_paper():
-    p = {"cells": 4, "extracted": 4, "recorded": 2, "linked": 2, "ready": 1}
+    p = {"cells": 4, "extracted": 4, "recorded": 2, "linked": 2, "metric": 2, "ready": 1, "undirected": 0}
     out = e2e.summarise(
         {
             "p": {**p, "all_cells": 10, "all_extracted": 8, "all_recorded": 5},
@@ -221,3 +227,12 @@ def test_score_runs_over_the_gold_papers_that_reached_records(tmp_path, monkeypa
     assert got["papers"] == 1 and got["e2e"] == 0.5 and got["per_paper"]["doi:10.1/x"]["all_cells"] == 3
     assert asked == ["paper-x"]
     assert e2e.score([make_work()], lambda s, w: None, ready=ready, store=FakeStore(), gold_dir=tmp_path) is None
+
+
+def test_a_cell_needs_the_stores_metric_and_only_directed_cells_are_scored():
+    wrong_metric = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1"}}
+    assert trace(truths=wrong_metric)["linked"] == 1 and trace(truths=wrong_metric)["metric"] == 0
+    undirected = {**TRUTHS, "a": {**TRUTHS["a"], "direction": None}}
+    counts = trace(truths=undirected)
+    assert counts["cells"] == 1 and counts["undirected"] == 1 and counts["all_cells"] == 3
+    assert e2e.summarise({"p": counts})["not_in_store"] == 1
