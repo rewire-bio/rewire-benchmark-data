@@ -156,9 +156,9 @@ def test_gold_cells_ask_with_their_caption_and_without_the_system_label(tmp_path
     assert "none      1.000" in capsys.readouterr().out
 
 
-def test_model_takes_the_nearest_label_it_gave_a_concept():
+def test_model_takes_the_nearest_label_it_gave_a_concept_by_number_or_name():
     headings = [{"id": "h1", "paper": "p", "labels": ["(0.1, 1]", "test_auc", "mean"], "caption": ""}]
     labels = metric.paper_labels(headings)
-    answer = {"answers": [{"label": labels.index("test_auc") + 1, "concept": "k1"}, {"label": labels.index("mean") + 1, "concept": "none"}]}
+    answer = {"answers": [{"label": labels.index("test_auc") + 1, "concept": " AUROC "}, {"label": labels.index("mean") + 1, "concept": "none"}]}
     got = metric.decide(headings, "model", Vocab(), Session([answer]), {})
     assert got["h1"] == {"metric": "auroc", "by": "model", "direction": "higher"}

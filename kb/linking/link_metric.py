@@ -186,8 +186,9 @@ def name_labels(title: str, headings: list[dict], vocab: Any, session: Any) -> d
         for a in answer["data"].get("answers", []):
             key = a["concept"].strip().lower()
             if 1 <= a["label"] <= len(batch):
+                # The model answers by number ("k12") or, as often, with the concept's own name.
                 number = int(key[1:]) if key.startswith("k") and key[1:].isdigit() else 0
-                out[batch[a["label"] - 1]] = concepts[number - 1] if 1 <= number <= len(concepts) else None
+                out[batch[a["label"] - 1]] = concepts[number - 1] if 1 <= number <= len(concepts) else key if key in concepts else None
     return out
 
 
