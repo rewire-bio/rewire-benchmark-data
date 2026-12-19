@@ -1,0 +1,185 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "cf990d5f0728294516129af530073ac016c74fc74c11a22d9b3d73a8bd87ed91",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "Autonomous de novo protein binder design with Claude",
+      "id": "benchbench-cloning-20261106-method-claude-code",
+      "label": "Claude Code",
+      "kind": "method",
+      "ruling": "distinct",
+      "locator": "Different resource. The paper describes a binder-design campaign protocol and names no Claude Code product. Ruling rests on the name and the paper; the stored record was not opened."
+    },
+    {
+      "entity": "claude-protein-binder-design",
+      "id": "uc-binder-20261022-data-bindcraft-cldn1",
+      "label": "BindCraft binder design target Claudin1",
+      "kind": "dataset",
+      "ruling": "distinct",
+      "locator": "Stored name says BindCraft on one target (Claudin1); this dataset has 1,440 Claude-designed miniproteins on 16 targets."
+    },
+    {
+      "entity": "claude-protein-binder-design",
+      "id": "uc-binder-20261022-data-alphaproteo-bhrf1",
+      "label": "AlphaProteo binder design target BHRF1",
+      "kind": "dataset",
+      "ruling": "distinct",
+      "locator": "AlphaProteo dataset for a single target (BHRF1). Target overlaps, but designs and source differ."
+    },
+    {
+      "entity": "claude-protein-binder-design",
+      "id": "uc-binder-20261022-data-alphaproteo-trka",
+      "label": "AlphaProteo binder design target TrkA",
+      "kind": "dataset",
+      "ruling": "distinct",
+      "locator": "AlphaProteo dataset for a single target (TrkA). Different resource."
+    }
+  ],
+  "rejected_links": [
+    {
+      "entity": "Autonomous de novo protein binder design with Claude",
+      "relation": "uses_data",
+      "target": "e2",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "batch_sha256": "cf990d5f0728294516129af530073ac016c74fc74c11a22d9b3d73a8bd87ed91",
+    "added": [
+      {
+        "id": "intake-628-20261213-dataset-claude-protein-binder-design",
+        "kind": "dataset",
+        "label": "claude-protein-binder-design",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "uc-binder-20261022-data-bindcraft-cldn1",
+            "in": "release",
+            "kind": "dataset",
+            "label": "BindCraft binder design target Claudin1",
+            "match": "search"
+          },
+          {
+            "id": "uc-binder-20261022-data-alphaproteo-bhrf1",
+            "in": "release",
+            "kind": "dataset",
+            "label": "AlphaProteo binder design target BHRF1",
+            "match": "search"
+          },
+          {
+            "id": "uc-binder-20261022-data-alphaproteo-trka",
+            "in": "release",
+            "kind": "dataset",
+            "label": "AlphaProteo binder design target TrkA",
+            "match": "search"
+          },
+          {
+            "id": "intake-628-20261213-method-autonomous-de-novo-protein-binder-design-with-claude",
+            "in": "draft",
+            "kind": "method",
+            "label": "Autonomous de novo protein binder design with Claude",
+            "match": "near name"
+          },
+          {
+            "id": "intake-628-20261213-source-huggingface-co-datasets-anthropic-claude-protein-binder-desi",
+            "in": "draft",
+            "kind": "source",
+            "label": "huggingface.co/datasets/Anthropic/claude-protein-binder-design",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-628-20261213-method-autonomous-de-novo-protein-binder-design-with-claude",
+        "kind": "method",
+        "label": "Autonomous de novo protein binder design with Claude",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "benchbench-cloning-20261106-method-claude-code",
+            "in": "release",
+            "kind": "method",
+            "label": "Claude Code",
+            "match": "search"
+          },
+          {
+            "id": "intake-628-20261213-dataset-claude-protein-binder-design",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "claude-protein-binder-design",
+            "match": "near name"
+          },
+          {
+            "id": "intake-628-20261213-source-huggingface-co-datasets-anthropic-claude-protein-binder-desi",
+            "in": "draft",
+            "kind": "source",
+            "label": "huggingface.co/datasets/Anthropic/claude-protein-binder-design",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-628-20261213-source-assets-claude-com-30bf50e22a01388bb29bf077ee3f244531594b7a-p",
+        "kind": "source",
+        "label": "assets.claude.com/30bf50e22a01388bb29bf077ee3f244531594b7a.pdf",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      },
+      {
+        "id": "intake-628-20261213-source-huggingface-co-datasets-anthropic-claude-protein-binder-desi",
+        "kind": "source",
+        "label": "huggingface.co/datasets/Anthropic/claude-protein-binder-design",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-628-20261213-dataset-claude-protein-binder-design",
+            "in": "draft",
+            "kind": "dataset",
+            "label": "claude-protein-binder-design",
+            "match": "near name"
+          },
+          {
+            "id": "intake-628-20261213-method-autonomous-de-novo-protein-binder-design-with-claude",
+            "in": "draft",
+            "kind": "method",
+            "label": "Autonomous de novo protein binder design with Claude",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}

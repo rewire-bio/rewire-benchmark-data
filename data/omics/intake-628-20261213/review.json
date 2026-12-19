@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-13T23:39:01Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #628: intake-628-20261213-method-autonomous-de-novo-protein-binder-design-with-claude, intake-628-20261213-dataset-claude-protein-binder-design. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "cf990d5f0728294516129af530073ac016c74fc74c11a22d9b3d73a8bd87ed91",
+    "kg.json": "e7a50a370b5af1ca45385c5447550d11fa21ad9bab6cbb79f1b15fb0cc807c39"
+  },
+  "source_artifacts": {
+    "intake-628-20261213-source-assets-claude-com-30bf50e22a01388bb29bf077ee3f244531594b7a-p": "2361bb06922f18db55f76ad5da0ed6e6150df24b2aadbc30fd4ff3c54d32d4b0",
+    "intake-628-20261213-source-huggingface-co-datasets-anthropic-claude-protein-binder-desi": "5ee070cc4c5de194b7ab712f6ba4e2e49f2af4d00fcb5150e13c599e67754a9d"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/49179728381"
+}
