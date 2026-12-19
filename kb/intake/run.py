@@ -110,7 +110,8 @@ def main(argv=None) -> int:
             counts["extracted"] += 1
         folder = source_folder(work, args.out / ".work")
         captions = records.Captions(folder) if folder else None
-        result = records.build(doc, source_id, titles.get(source_id, ""), catalogue, matcher, vocab, captions)
+        result = records.build(doc, source_id, titles.get(source_id, ""), catalogue, matcher, vocab, captions,
+                                   decide=getattr(catalogue, "decide", None))
         write(args.out / extractor.slug(work["work_id"]), result, doc.get("cost_usd", 0.0))
         counts["written"] += 1
         print(work["work_id"], json.dumps(result["counts"]))

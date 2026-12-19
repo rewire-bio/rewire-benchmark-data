@@ -145,7 +145,7 @@ def run(gold_dir: Path, preds_dir: Path, vocab=None, build=None) -> dict:
 
         def build(paper, preds, source_id, doi):
             doc = {"work_id": f"doi:{doi}", "extractor_version": "eval", "records": preds}
-            return records.build(doc, source_id, "", catalogue, matcher, vocab)
+            return records.build(doc, source_id, "", catalogue, matcher, vocab, decide=getattr(catalogue, "decide", None))
     papers, total = {}, dict.fromkeys(COUNTS, 0)
     for folder in sorted(p for p in gold_dir.iterdir() if (p / "gold.jsonl").is_file()):
         preds_file = preds_dir / f"{folder.name}.jsonl"
