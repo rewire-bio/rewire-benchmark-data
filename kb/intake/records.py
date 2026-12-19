@@ -217,13 +217,25 @@ COPIED = re.compile(r"\b(taken|copied|adopted|cited|quoted|reproduced|borrowed) 
                     r"|\bfrom the (original|respective) (paper|papers|publication|publications|work|works)\b", re.I)
 
 
+OWN_DATA = (".xlsx", ".xls", ".csv", ".tsv")
+
+
 def origin_of(pred: dict, caption: str) -> str:
     """Who produced a number. A caption or label that says values come from other work makes it a
-    compilation; a caption without that makes it the authors' own; with no caption it is unreported."""
+    compilation. Otherwise it is the authors' own when it has a caption, is in the text or a figure,
+    or is in a data file of the paper (a supplementary spreadsheet, a file of its repository). A
+    table of the article with no caption read is unreported: its caption is where copying is said."""
     text = " ".join([caption, *(pred.get("labels") or []), pred.get("context") or ""])
     if COPIED.search(text):
         return "paper_compilation"
-    return "author_reported" if caption or pred["kind"] == "text" else "unreported"
+    own = caption or pred["kind"] in ("text", "figure") or (pred.get("file") or "").lower().endswith(OWN_DATA)
+    return "author_reported" if own else "unreported"
+
+
+def printed_direction(name: str) -> str | None:
+    """The direction a paper prints beside a metric's name as an arrow: "KS ↓", "Match ↑"."""
+    up, down = any(c in name for c in "↑⬆"), any(c in name for c in "↓⬇")
+    return None if up == down else ("higher" if up else "lower")
 
 
 def group_of(pred: dict) -> str:
@@ -345,6 +357,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     origins = {f["path"]: f["origin"] for f in doc.get("files") or [] if f.get("origin")}
     in_repository: dict[tuple, list[Decimal]] = {}
     reused: set[str] = set()
+    dropped: list[dict] = []
     for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
@@ -392,8 +405,10 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
 
         parent = match.get("system")
         if chosen.get("system_label") and chosen["system_label"] != label:
-            parent = None  # the record was found through another label of the value, not the one written as the system
+            parent_was, parent = parent, None  # the record was found through another label of the value, not the one written as the system
             counts["link_through_other_label"] += 1
+            dropped.append({"extraction_id": pred["pred_id"], "written_label": label, "link_label": chosen["system_label"],
+                            "system": parent_was, "by": chosen.get("by")})
         config_id = f"intake-{work}-config-{short(label.casefold())}"
         put({"id": config_id, "kind": "configuration", "name": label[:500],
              "description": f"{label}; settings beyond the label are not extracted.",
@@ -479,7 +494,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
              "links": [{"relation": "evaluation", "target_id": eval_id}],
              "attributes": {"printed_value": printed, "numeric_value": number, "metric": metric,
                             **({"metric_qualifier": "; ".join(qualifier)[:300]} if qualifier else {}),
-                            "metric_direction": vocab.directions.get(metric, "unknown"),
+                            "metric_direction": (printed_direction(printed_metric) if metric == SOURCE_DEFINED else None)
+                            or vocab.directions.get(metric, "unknown"),
                             "unit": "percent" if percent else "unit-unreported",
                             "source_locator": loc, "locator": place, "extraction_id": pred["pred_id"], **stamp,
                             **({"uncertainty": {k: v for k, v in spread[pred["pred_id"]].items() if k != "_values"}}
@@ -496,7 +512,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         counts["dataset_linked"] += linked_dataset
 
     counts["evaluation_reused"] = len(reused)
-    return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts,
+    return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
             "entity_requests": sorted(requests.values(), key=lambda r: r["name"].casefold()),
