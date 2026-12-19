@@ -3,7 +3,8 @@
 For each paper, mentions that share the same candidates found in the same labels are one question.
 The model sees the paper's title, up to three of those mentions as printed, and each candidate's
 name, kind and description, and answers with one candidate or "new". A mention with no candidate
-is new without a call. The benchmark and dataset come from the no-model matcher.
+is new without a call. A mention that carries its table's caption (an extraction does, the
+benchmark's store items do not) shows it, and the systems the caption names are offered too. The benchmark and dataset come from the no-model matcher.
 
 Calls go through kb/experiments/llm.py: pinned model id, answers cached by content, a hard cap.
 """
@@ -29,6 +30,11 @@ QUESTIONS_PER_CALL = 30
 WHY = {0: "named in the file locator", -2: "abbreviation of a label word", -3: "label spelled nearly like its name, or a label word without its version number",
        -4: "named in the paper's title"}
 POOLED = "named in other rows of this paper"
+CAPTIONED = "named in the table's caption"
+CAPTION_CHARS, CAPTION_CANDIDATES = 400, 4
+CAPTION_NOTE = ("A question may show the caption of the result's table. A label can be a short form of a system the "
+                "caption or another row names in full (\"HS\" under a caption on DRAGEN HS); pick that system when the "
+                "caption makes it plain, and \"new\" when it does not.")
 PROMPT = (HERE / "prompts/pick_system.md")
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["answers"],
@@ -52,8 +58,19 @@ def offered(items: list[dict], catalogue: Catalogue) -> dict[str, list[tuple[str
         rows = [(entity, WHY.get(rank[0], "named in the labels"), text) for rank, entity, text in found]
         if rows or item["labels"]:  # a bare address gives the model nothing to judge the paper's systems by
             rows += [(entity, POOLED, "") for entity in pool if entity not in {e for e, _, _ in rows}]
+        rows += [(entity, CAPTIONED, "") for entity in in_caption(item, catalogue) if entity not in {e for e, _, _ in rows}]
         out[item["id"]] = rows
     return out
+
+
+def in_caption(item: dict, catalogue: Catalogue) -> list[str]:
+    """Systems the caption of the item's table names, for extractions that carry one."""
+    caption = (item.get("caption") or "").strip()
+    if not caption:
+        return []
+    as_label = {**item, "labels": [caption[:CAPTION_CHARS]], "locator": ""}
+    found = candidates(as_label, catalogue, "system") + loose(as_label, catalogue, "system", limit=CAPTION_CANDIDATES)
+    return list(dict.fromkeys(entity for _, entity, _ in found))[:CAPTION_CANDIDATES]
 
 
 def questions(items: list[dict], catalogue: Catalogue) -> tuple[list[dict], dict[str, int | None]]:
@@ -67,10 +84,13 @@ def questions(items: list[dict], catalogue: Catalogue) -> tuple[list[dict], dict
             of_item[item["id"]] = None
             continue
         key = tuple(sorted((entity, text) for entity, _, text in found))
-        if all(why == POOLED for _, why, _ in found):  # nothing of its own matched: its labels are the question
+        if all(why in (POOLED, CAPTIONED) for _, why, _ in found):  # nothing of its own matched: its labels are the question
             key += (shown(item),)
+        caption = (item.get("caption") or "").strip()[:CAPTION_CHARS]
+        if caption:
+            key += (caption,)
         q = asked.setdefault(key, {"number": len(asked) + 1, "candidates": [e for e, _, _ in found],
-                                    "why": [why for _, why, _ in found], "examples": []})
+                                    "why": [why for _, why, _ in found], "examples": [], "caption": caption})
         if len(q["examples"]) < 3 and shown(item) not in q["examples"]:
             q["examples"].append(shown(item))
         of_item[item["id"]] = q["number"]
@@ -79,9 +99,13 @@ def questions(items: list[dict], catalogue: Catalogue) -> tuple[list[dict], dict
 
 def render(title: str, batch: list[dict], records: dict) -> str:
     lines = [f"Paper: {title}", ""]
+    if any(q.get("caption") for q in batch):
+        lines[1:1] = [CAPTION_NOTE]
     for q in batch:
         lines.append(f"Question {q['number']}")
         lines += [f"  result located by: {e}" for e in q["examples"]]
+        if q.get("caption"):
+            lines.append(f"  table caption: {q['caption']}")
         for n, entity in enumerate(q["candidates"], 1):
             rec = records[entity]
             lines.append(f"  c{n} [{q['why'][n - 1]}]: {rec['name']} ({rec['kind']}). {(rec.get('description') or '')[:220]}")

@@ -104,7 +104,8 @@ jobs:
                 aws s3 cp "s3://$R2_BUCKET/derived/$part/$paper.json" "$RUNNER_TEMP/${part%%/*}-$paper.json" \
                   --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
               done
-              python kb/linking/link_trace.py "$RUNNER_TEMP/extract-$paper.json" "$RUNNER_TEMP/records-$paper.json" --show 60 \
+              work=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['work_id'])" "$RUNNER_TEMP/records-$paper.json")
+              python kb/linking/link_trace.py "$RUNNER_TEMP/extract-$paper.json" "$RUNNER_TEMP/records-$paper.json" --show 60 --pins "$work" \
                 $([ "$MATCHER" = model ] && echo --ask) --cap-usd "$CAP_USD"
             done
             exit 0

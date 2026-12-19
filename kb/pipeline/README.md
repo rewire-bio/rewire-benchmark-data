@@ -8,7 +8,7 @@ eval that scores its output for that paper and costs nothing.
 |---|---|---|---|---|
 | `archive` | `kb/works/check_bytes.py` | the work manifest and a byte check of each article file | passes when at least one article file is a full text | archival agent thread |
 | `extract` (alias `intake`) | `kb/extractor/run.py` | every printed value, with file, table, cell and labels | shape checks; on dev gold papers recall, precision and F1 with the gold scorer | intake agent thread |
-| `link` | `kb/linking` (`ranked` matcher) | the system, benchmark and dataset record each value belongs to | share linked; on papers in the linking benchmark, found, wrong, duplicate and merged | rebuild thread |
+| `link` | `kb/linking` (`ranked` matcher; the model matcher with `PIPELINE_LINK_MATCHER=model` or the workflow input `link_matcher`, paid inside the run's cap) | the system, benchmark and dataset record each value belongs to | share linked; on papers in the linking benchmark, found, wrong, duplicate and merged | rebuild thread |
 | `records` | `kb/intake/records.py` (PR 688) | the `needs_review` record batch, entity and metric requests | contract, no dangling links, every result has an evaluation, share of values kept | intake agent thread |
 | `compare` | `kb/compare/compare.py` | pinned results reproduced, changed, missing; comparison-ready share | the downstream requirements check | rebuild thread |
 
