@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent when it revised this batch after a review by the reviewer agent. One revision per pull request. A cited passage, a new wording and a ruling on a possible duplicate are the intake agent's claims; the reviewer checks each against the source and the store.",
+  "pull": 624,
+  "review": {
+    "id": 6412650106,
+    "commit": "679447476006bbe18d29fe74a74428a53f2961c9",
+    "verdict_from": "marker"
+  },
+  "revised_at": "2026-12-18T16:02:07Z",
+  "model": "claude-sonnet-5-5",
+  "fields": [
+    {
+      "id": "intake-620-20261212-benchmark-a-unified-benchmark-of-deep-learning-methods-for-rna-seconda",
+      "field": "duplicates",
+      "verdict": "fail",
+      "problem": "possible duplicate lit-rna-20261011-rna3d-benchmark-ludaic2026 (\"Ludaic and Elofsson 2026 RNA structure benchmark\") in the store has no ruling in kg.json",
+      "action": "rule",
+      "rulings": [
+        {
+          "id": "lit-rna-20261011-rna3d-benchmark-ludaic2026",
+          "label": "Ludaic and Elofsson 2026 RNA structure benchmark",
+          "kind": "benchmark",
+          "ruling": "distinct",
+          "ground": "different_resource",
+          "new_quote": "length-generalization and pseudoknot scenarios",
+          "store_quote": "non-redundant monomeric RNAs",
+          "shared": [],
+          "locator": "Ruled in the revision after review: a different resource. New record: \"length-generalization and pseudoknot scenarios\". Store record lit-rna-20261011-rna3d-benchmark-ludaic2026 (benchmark): \"non-redundant monomeric RNAs\". The script compared the source URLs, DOIs and repository addresses the two records give and found none in common; it cannot see one resource cited at two unrelated addresses. The new record benchmarks RNA secondary structure prediction, while the store record benchmarks RNA 3D structure. The two share no address: the new record's only address is the Research Square preprint, and the store record's addresses are the NAR DOI, GitHub and Zenodo.",
+          "store_record": {
+            "id": "lit-rna-20261011-rna3d-benchmark-ludaic2026",
+            "kind": "benchmark",
+            "name": "Ludaic and Elofsson 2026 RNA structure benchmark",
+            "description": "Independent benchmark of ten deep learning methods on non-redundant monomeric RNAs and RNA-RNA and RNA-protein complexes released after the methods' training cut-offs, split into easy and hard sets by structural similarity to the PDB training data.",
+            "addresses": [
+              "https://doi.org/10.1093/nar/gkag813",
+              "https://github.com/iammarcol/RNA-Benchmark",
+              "https://zenodo.org/records/21241326"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "derived": [],
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/50331444144"
+}
