@@ -11,7 +11,7 @@ from pathlib import Path
 
 from arms import pdf_rules
 
-FIGURE_CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?(Figure|Fig\.?)\s*S?\d+", re.I)
+FIGURE_CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?(Figure|Fig\.?):?\s*S?\d+", re.I)
 FIGURE_FILE = re.compile(r"fig", re.I)
 
 
