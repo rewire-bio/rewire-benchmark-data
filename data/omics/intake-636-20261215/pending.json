@@ -1,0 +1,7 @@
+{
+  "note": "This batch is added to the store after the merge (npm run records -- apply-pending, run by apply-pending.yml), so the pull request changes no store file and cannot conflict with another. The pull request checks add it in their working tree first.",
+  "apply": "records add",
+  "batch": "batch.jsonl",
+  "issue": 636,
+  "pull": 638
+}
