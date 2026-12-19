@@ -211,3 +211,29 @@ def test_sources_builds_folder_and_unpacks_zip(tmp_path):
     assert manifest["doi"] == "10.1/x" and manifest["files"][1]["members"] == ["supp/data/s1.csv"]
     with pytest.raises(SystemExit):
         sources.build_folder(tmp_path / "p2", {"doi": "d", "files": [{"sha256": "zz", "path": "z"}]}, objects.get)
+
+
+def test_pdf_article_text_is_read_with_a_tight_word_tolerance(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from arms import text_results
+    asked = []
+
+    class Page:
+        def extract_text(self, x_tolerance=3):
+            asked.append(x_tolerance)
+            return "A lightweight baseline" if x_tolerance < 3 else "Alightweightbaseline"
+
+    class Pdf:
+        pages = [Page(), Page()]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(sys.modules, "pdfplumber", types.SimpleNamespace(open=lambda path: Pdf()))
+    assert text_results.article_text(tmp_path / "a.pdf") == "A lightweight baseline\n\nA lightweight baseline"
+    assert asked == [text_results.X_TOLERANCE] * 2
