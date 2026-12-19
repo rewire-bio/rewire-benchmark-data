@@ -1,0 +1,164 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "14e5a75f490eb346fb934bb82d5cbf39d26a8fedf578bfb8e5061918ffb470af",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "UNICORNE-BENCH-1",
+      "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+      "label": "BioML-bench",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "BioML-bench is an agent benchmark on drug discovery and ML tasks; UNICORNE-BENCH-1 scores protein conformational-ensemble predictors (Zenodo 24026394, Description)."
+    },
+    {
+      "entity": "UNICORNE-BENCH-1",
+      "id": "benchbench-cloning-20261106-benchmark-suite",
+      "label": "BenchBench-Cloning",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "BenchBench-Cloning is a cloning and construct-design benchmark with a cloning simulator among its evaluators; unrelated to protein conformations."
+    },
+    {
+      "entity": "UNICORNE-BENCH-1",
+      "id": "benchbench-cloning-20261106-benchmark-protocol-development",
+      "label": "BenchBench-Cloning protocol-development set",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "It is a subset of a cloning benchmark, so it is a different resource."
+    }
+  ],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "batch_sha256": "14e5a75f490eb346fb934bb82d5cbf39d26a8fedf578bfb8e5061918ffb470af",
+    "added": [
+      {
+        "id": "intake-630-20261213-benchmark-unicorne-bench-1",
+        "kind": "benchmark",
+        "label": "UNICORNE-BENCH-1",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "BioML-bench",
+            "match": "search"
+          },
+          {
+            "id": "intake-630-20261213-source-github-oliverlaboratory-unicorne-bench-code-and-data-to-repr",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - OliverLaboratory/UNICORNE-BENCH: Code and data to reproduce the UNICORNE-BENCH results (NeurIPS 2026 E&D) · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro",
+            "in": "draft",
+            "kind": "source",
+            "label": "UNICORNE-BENCH-1: benchmark data for sequence-to-ensemble protein structure predictors | Zenodo",
+            "match": "near name"
+          },
+          {
+            "id": "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro-2",
+            "in": "draft",
+            "kind": "source",
+            "label": "UNICORNE-BENCH-1: benchmark data for sequence-to-ensemble protein structure predictors | Zenodo",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-630-20261213-source-github-oliverlaboratory-unicorne-bench-code-and-data-to-repr",
+        "kind": "source",
+        "label": "GitHub - OliverLaboratory/UNICORNE-BENCH: Code and data to reproduce the UNICORNE-BENCH results (NeurIPS 2026 E&D) · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-630-20261213-benchmark-unicorne-bench-1",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "UNICORNE-BENCH-1",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro",
+        "kind": "source",
+        "label": "UNICORNE-BENCH-1: benchmark data for sequence-to-ensemble protein structure predictors | Zenodo",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-630-20261213-benchmark-unicorne-bench-1",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "UNICORNE-BENCH-1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro-2",
+            "in": "draft",
+            "kind": "source",
+            "label": "UNICORNE-BENCH-1: benchmark data for sequence-to-ensemble protein structure predictors | Zenodo",
+            "match": "same name"
+          }
+        ]
+      },
+      {
+        "id": "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro-2",
+        "kind": "source",
+        "label": "UNICORNE-BENCH-1: benchmark data for sequence-to-ensemble protein structure predictors | Zenodo",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-630-20261213-benchmark-unicorne-bench-1",
+            "in": "draft",
+            "kind": "benchmark",
+            "label": "UNICORNE-BENCH-1",
+            "match": "near name"
+          },
+          {
+            "id": "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro",
+            "in": "draft",
+            "kind": "source",
+            "label": "UNICORNE-BENCH-1: benchmark data for sequence-to-ensemble protein structure predictors | Zenodo",
+            "match": "same name"
+          }
+        ]
+      }
+    ]
+  }
+}

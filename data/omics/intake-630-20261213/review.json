@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-13T23:44:47Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #630: intake-630-20261213-benchmark-unicorne-bench-1. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "14e5a75f490eb346fb934bb82d5cbf39d26a8fedf578bfb8e5061918ffb470af",
+    "kg.json": "30cbf43dc3090f0a13904762a560ec0582c5d52819202d2bf403b3b5858660bd"
+  },
+  "source_artifacts": {
+    "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro": "fca6c5ca9e7265609ae56485268a168cc4be5853a4cd72fa0cbbc022acc20646",
+    "intake-630-20261213-source-github-oliverlaboratory-unicorne-bench-code-and-data-to-repr": "d70a41d47f3d62060288f66dfbfee670ea04225e9786e831b90c335e61af1a7e",
+    "intake-630-20261213-source-unicorne-unified-conformational-ensemble-database": "011eb1b9173cada109970b21169991c99fd86abaab8d1adcb970f47cf8c24d14",
+    "intake-630-20261213-source-unicorne-bench-1-benchmark-data-for-sequence-to-ensemble-pro-2": "a08b5797b4a900f3d5e91c040827a71b73d4c705cf2e474a6e3d1ef9b24fb602"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/49179728381"
+}
