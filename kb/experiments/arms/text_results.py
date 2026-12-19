@@ -29,6 +29,8 @@ SCHEMA = {
     "additionalProperties": False,
 }
 
+X_TOLERANCE = 1.5
+
 
 def squash(text: str) -> str:
     s = unicodedata.normalize("NFKC", text or "").replace("−", "-").replace("­", "")
@@ -47,7 +49,8 @@ def article_text(path: Path) -> str:
     if path.suffix.lower() == ".pdf":
         import pdfplumber
         with pdfplumber.open(path) as pdf:
-            return "\n\n".join(p.extract_text() or "" for p in pdf.pages)
+            # The default tolerance joins the words of tightly set PDFs into one run of letters.
+            return "\n\n".join(p.extract_text(x_tolerance=X_TOLERANCE) or "" for p in pdf.pages)
     from lxml import etree, html
     raw = path.read_bytes()
     tree = html.fromstring(raw) if path.suffix.lower() in (".html", ".htm") else etree.fromstring(raw)
