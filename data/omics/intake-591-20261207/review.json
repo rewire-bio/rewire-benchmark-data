@@ -1,0 +1,29 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-07T21:45:40Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #591: intake-591-20261207-model-ribospan-10k-15, intake-591-20261207-model-ribospan-1k-15, intake-591-20261207-model-ribospan-1k-40, intake-591-20261207-dataset-ribospan-fm-corpus, intake-591-20261207-benchmark-long-context-representation-benchmark. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "d89f4863d89a2243f972a10ebe157b8b003857165caa8c60e4df6c509fb6d8be",
+    "kg.json": "d29709f162647c20ecd5448d1c0d61c09c2a4cee692818d214b82489fa684985"
+  },
+  "source_artifacts": {
+    "intake-591-20261207-source-arxiv-org-pdf-2608-22849": "b177ba57a3774f39309823c30a01d74dbd31e49ea1022f39f63d9c46a1b936c9",
+    "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-hugging-face": "406d9da03d3b9b6bff6177d705d29441da9ff022a86de722e7f40f35837db751",
+    "intake-591-20261207-source-github-gair-nlp-ribospan-fm-ribospan-a-long-context-rna-foun": "dc4f92dd28d23a4f2b6268ec0673e0e50a02a985ec45b298fc9a044e2360aa7d",
+    "intake-591-20261207-source-paper-page-ribospan-a-long-context-rna-foundation-model-for": "1a3b2134f2d8dc48dfeab28bcabe8e3df86c25bed6d03811f203b22131347427",
+    "intake-591-20261207-source-sii-gair-nlp-ribospan-10k-15-hugging-face": "32bdfc072972e212d6be004f0b30478a831e0339b7f1b73715bb518db8d07cff",
+    "intake-591-20261207-source-sii-gair-nlp-ribospan-fm-corpus-datasets-at-hugging-face": "7aa58a98bc4af0c23db483788f86687d94b2b02b9b7cbe444101b686515b4f80",
+    "intake-591-20261207-source-sii-gair-nlp-ribospan-1k-15-hugging-face": "e8903272510a27d83b85eca837ef1032ae5d921124a5b268b7a10753ed1a9ecc",
+    "intake-591-20261207-source-sii-gair-nlp-ribospan-1k-40-hugging-face": "7bff945b7c8edb0b1a8538a04be396133a41769ce1cd3f1be16bd0113b05ffae",
+    "intake-591-20261207-source-ribospan-fm-inference-a-hugging-face-space-by-ziyuan-wang": "1f9bf00aa8fcf751d9e6d53f44bef0c11b04b06d8947423cee8c49ead99cf6fe"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/47924602216"
+}
