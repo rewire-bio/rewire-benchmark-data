@@ -89,5 +89,14 @@ to search the paper's full text for how it defines a short form.
     uv run python -m kb.pipeline.agent.cli metric --set gold --provider openrouter \
         --model deepseek/deepseek-v4-pro --cap-usd 1 --objects <downloaded article files>
 
+With `--toolset paper` the agent can also read the paper beyond a text search (`agent/paper.py`):
+`list_figures_tables` (every caption with its PDF page), `read_section` (a section by its heading) and
+`ask_image`, which sends one PDF page as an image to a multimodal model through OpenRouter
+(`--vision-model`, default `google/gemini-3.8-flash`; `--vision-cap-usd` is its own spend cap, 0 means
+no image model). `--images` adds `view_page`, which shows the page to the agent model itself; use it
+only with an agent model that reads images. Image answers are cached like the agent's
+(`llm/vision-<key>.json`), and what they cost is counted in the agent run's cost.
+
 The `Agent eval` workflow (`.github/workflows/agent-eval.yml`) downloads the article files and runs
-it. Scores go to `kb/pipeline/agent/ledger.jsonl`.
+it (inputs `toolset` and `vision`, for example `google/gemini-3.8-flash@0.5`). Scores go to
+`kb/pipeline/agent/ledger.jsonl`.
