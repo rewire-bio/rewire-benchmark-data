@@ -7,8 +7,10 @@ drop a judgement it served (docs/use-cases.md). So before a rebuilt store replac
 one, this compares the two and reports, per paper and in total:
 
     pinned     every result on an evaluation a reviewed judgement pins: reproduced (same evaluation
-               id, metric, qualifier and printed value), changed (same evaluation and metric,
-               another value) or missing
+               id, metric, qualifier and printed value), moved (the paper's rebuilt results hold
+               the same value for the same system under another evaluation id, so the pin can be
+               moved there; `repin` lists old evaluation -> new evaluation), changed (same
+               evaluation and metric, another value) or missing
     ready      share of the rebuilt store's results that a comparison can use: metric, a known
                direction, unit, a system that resolves to a model, method, pipeline or service,
                assessment and data links, and an origin on the evaluation
@@ -35,6 +37,8 @@ from link_store import Store, read_jsonl  # noqa: E402
 
 REVIEWED = {"source_checked", "reproduced"}
 READY_FIELDS = ("metric", "direction", "unit", "system", "assessment", "data", "origin")
+# Measures with no direction by design (data/vocab/metric.ttl): never comparable, so not counted as lacking one.
+BY_DESIGN = ("source-defined-measure", "count")
 
 
 def pinned_evaluations(root: Path) -> set[str]:
@@ -57,32 +61,84 @@ def key(result: dict) -> tuple:
     return evaluation_of(result), a.get("metric"), a.get("metric_qualifier")
 
 
+def same_value(a: str | None, b: str | None) -> bool:
+    """Printed values that are the same number: equal text, or equal once read as numbers."""
+    if a is None or b is None:
+        return False
+    if a.strip() == b.strip():
+        return True
+    try:
+        return float(a.replace(",", "").rstrip("%")) == float(b.replace(",", "").rstrip("%")) and a.strip().endswith("%") == b.strip().endswith("%")
+    except ValueError:
+        return False
+
+
+def system_of(store: Store, result: dict) -> str | None:
+    evaluation = store.records.get(evaluation_of(result) or "")
+    return store.system(store.link(evaluation, "system")) if evaluation else None
+
+
+STATES = ("reproduced", "moved", "changed", "missing")
+
+
 def pinned(old: Store, new: Store, pins: set[str]) -> dict:
-    """Each pinned result of the old store, looked up in the new one."""
+    """Each pinned result of the old store, looked up in the new one.
+
+    reproduced  same evaluation id, metric and qualifier, same printed value: the pin holds as it is
+    moved       not under its old evaluation id, but the same paper's rebuilt results hold the same
+                printed value for the same system under another evaluation: the value is there and
+                the pin can be moved to that evaluation (`repin`)
+    changed     same evaluation id and metric, another value
+    missing     none of these
+
+    `repin` maps an old pinned evaluation to the one new evaluation that all of its results moved to.
+    """
     have: dict[tuple, set[str]] = defaultdict(set)
+    by_content: dict[tuple, list[dict]] = defaultdict(list)
     for r in new.results:
         have[key(r)].add((r.get("attributes") or {}).get("printed_value"))
+        by_content[(new.paper(r), system_of(new, r))].append(r)
     total: Counter = Counter()
     papers: dict[str, Counter] = defaultdict(Counter)
+    went: dict[str, list[str | None]] = defaultdict(list)
     for r in old.results:
         if evaluation_of(r) not in pins or r.get("status") not in REVIEWED:
             continue
+        value = (r.get("attributes") or {}).get("printed_value")
         values = have.get(key(r))
-        state = ("missing" if not values else
-                 "reproduced" if (r.get("attributes") or {}).get("printed_value") in values else "changed")
+        if values and value in values:
+            state, target = "reproduced", evaluation_of(r)
+        else:
+            system = system_of(old, r)
+            metric = (r.get("attributes") or {}).get("metric")
+            found = [n for n in by_content.get((old.paper(r), system), []) if system
+                     and same_value(value, (n.get("attributes") or {}).get("printed_value"))]
+            found.sort(key=lambda n: ((n.get("attributes") or {}).get("metric") != metric, n["id"]))  # same metric first
+            state = "moved" if found else "changed" if values else "missing"
+            target = evaluation_of(found[0]) if found else None
+        went[evaluation_of(r)].append(target)
         total[state] += 1
         papers[old.paper(r) or "unknown"][state] += 1
-    return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in ("reproduced", "changed", "missing")},
-            "papers": {p: dict(c) for p, c in sorted(papers.items())}}
+    repin = {e: targets[0] for e, targets in sorted(went.items()) if targets[0] and targets[0] != e and len(set(targets)) == 1}
+    return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in STATES},
+            "papers": {p: dict(c) for p, c in sorted(papers.items())}, "repin": repin}
 
 
 def ready(store: Store, results: list[dict] | None = None) -> dict:
-    """Share of results a comparison can use, and what the others lack."""
+    """Share of comparable results a comparison can use, and what the others lack.
+
+    A result whose measure has no direction by design (BY_DESIGN: a count, or a measure only its
+    source defines) can never be compared; it is counted as `not_comparable` and left out of the
+    share. `share_of_all` is the share over every result.
+    """
     lacks: Counter = Counter()
-    n = usable = 0
+    n = usable = apart = 0
     for r in store.results if results is None else results:
         n += 1
         a = r.get("attributes") or {}
+        if a.get("metric") in BY_DESIGN and a.get("metric_direction") not in ("higher", "lower"):
+            apart += 1
+            continue
         evaluation = store.records.get(evaluation_of(r) or "")
         system = store.system(store.link(evaluation, "system")) if evaluation else None
         checks = {
@@ -97,7 +153,10 @@ def ready(store: Store, results: list[dict] | None = None) -> dict:
         missing = [f for f in READY_FIELDS if not checks[f]]
         lacks.update(missing)
         usable += not missing
-    return {"results": n, "ready": usable, "share": round(usable / n, 4) if n else None,
+    comparable = n - apart
+    return {"results": n, "comparable": comparable, "not_comparable": apart, "ready": usable,
+            "share": round(usable / comparable, 4) if comparable else None,
+            "share_of_all": round(usable / n, 4) if n else None,
             "lacking": {f: lacks[f] for f in READY_FIELDS}}
 
 
@@ -117,8 +176,9 @@ def compare_paper(work_id: str, records: list[dict], old: Store | None = None, p
     mine.results = [r for r in old.results if old.paper(r) in papers]
     p = pinned(mine, view, pins)
     r = ready(view)
-    return {"work_id": work_id, "pinned": {k: p[k] for k in ("reproduced", "changed", "missing")},
-            "comparison_ready": r["share"], "results": r["results"], "lacking": r["lacking"]}
+    return {"work_id": work_id, "pinned": {k: p[k] for k in STATES}, "repin": p["repin"],
+            "comparison_ready": r["share"], "results": r["results"], "not_comparable": r["not_comparable"],
+            "lacking": r["lacking"]}
 
 
 def compare(old_root: Path, new_root: Path) -> dict:
@@ -138,7 +198,8 @@ def main() -> int:
         args.json.write_text(json.dumps(report, indent=1, sort_keys=True))
     p = report["pinned"]
     print(f"pinned: {p['evaluations']} evaluations, {p['results']} results: "
-          f"{p['reproduced']} reproduced, {p['changed']} changed, {p['missing']} missing")
+          f"{p['reproduced']} reproduced, {p['moved']} moved ({len(p['repin'])} evaluations to repin), "
+          f"{p['changed']} changed, {p['missing']} missing")
     for name in ("ready_old", "ready_new"):
         r = report[name]
         print(f"{name}: {r['ready']} of {r['results']} results ({r['share']}); lacking {r['lacking']}")
