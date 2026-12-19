@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-16-156c3875b698",
+    "statements": 2896543,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "b498aa79082724f61b47ec70ebe1248589ac45f7dc9c72458908c6781675ad28",
+  "links": [],
+  "duplicate_rulings": [
+    {
+      "entity": "Dream-Folding-Bench",
+      "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+      "label": "BioML-bench",
+      "kind": "benchmark",
+      "ruling": "distinct",
+      "locator": "Stored record describes a benchmark of LLM agents on biomedical ML tasks built from science-machine/biomlbench, graded on public human leaderboards; new record is a CASP16 protein-fold benchmark with its own paper, 2612.05675 Section 2. The two share no source address."
+    }
+  ],
+  "rejected_links": [
+    {
+      "entity": "Dream-Folding-Bench",
+      "relation": "part_of",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "Dream-Folding-Bench",
+      "relation": "evaluates_task",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "Dream-Folding-Bench",
+      "relation": "uses_data",
+      "target": "",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-16-156c3875b698",
+    "manifest_sha256": "677c7e943f3de11b6fad3958ec37d4c9699deef7dbaccc407937ffb150f2f997",
+    "batch_sha256": "b498aa79082724f61b47ec70ebe1248589ac45f7dc9c72458908c6781675ad28",
+    "added": [
+      {
+        "id": "intake-599-20261208-benchmark-dream-folding-bench",
+        "kind": "benchmark",
+        "label": "Dream-Folding-Bench",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "lit-agents-20261013-biomlbench-benchmark-biomlbench",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "BioML-bench",
+            "match": "search"
+          },
+          {
+            "id": "poisk-20261115-benchmark-binder-decoy",
+            "in": "release",
+            "kind": "benchmark",
+            "label": "POISK co-folding binder-versus-decoy benchmark",
+            "match": "search"
+          }
+        ]
+      },
+      {
+        "id": "intake-599-20261208-source-arxiv-org-pdf-2612-05675",
+        "kind": "source",
+        "label": "arxiv.org/pdf/2612.05675",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-600-20261208-source-arxiv-org-pdf-2611-40614",
+            "in": "release",
+            "kind": "source",
+            "label": "arxiv.org/pdf/2611.40614",
+            "match": "search"
+          }
+        ]
+      }
+    ]
+  }
+}

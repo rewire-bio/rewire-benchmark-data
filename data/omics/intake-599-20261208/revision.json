@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent when it revised this batch after a review by the reviewer agent. One revision per pull request. A cited passage, a new wording and a ruling on a possible duplicate are the intake agent's claims; the reviewer checks each against the source and the store.",
+  "pull": 602,
+  "review": {
+    "id": 6412819169,
+    "commit": "c723fbe5c36c32246e39650a378450091fe213fa",
+    "verdict_from": "marker"
+  },
+  "revised_at": "2026-12-18T16:05:15Z",
+  "model": "claude-sonnet-5-5",
+  "fields": [
+    {
+      "id": "intake-599-20261208-benchmark-dream-folding-bench",
+      "field": "limitations",
+      "verdict": "fail",
+      "problem": "The first limitation item says the results are \"means over three runs per agent\", but Table 1 shows GPT-6.2 Sol's closed-book result 17.7 ± 0.3 with superscript 2, meaning two completed runs. The Table 1 caption and Section 3 (\"Reporting\") say means are taken across completed runs; three runs were conducted per configuration, not all completed. The item should say the results are means over completed runs, usually three. Evidence: https://arxiv.org/pdf/2612.05675 Table 1 caption and superscript 2 on GPT-6.2 Sol closed-book result; Section 3 \"Reporting\"",
+      "action": "drop",
+      "dropped": [
+        "Closed-book and open-book results are means over three runs per agent, reported with run standard deviation (Table 1, Section 3)."
+      ],
+      "before": [
+        "Closed-book and open-book results are means over three runs per agent, reported with run standard deviation (Table 1, Section 3).",
+        "Targets are grouped by template availability: 4 close, 11 remote, 16 partial and 22 none (Section 4.2).",
+        "Gemini 4 Hydrogen frequently returned empty responses, so its scores may underestimate its ability (Table 1 footnote).",
+        "Missing or invalid submissions receive a score of zero (Section 2, Post-session scoring).",
+        "Switching to Rosetta feedback changes mean GDT_TS by at most 0.5 points closed-book and 1.5 points open-book, for the four agents evaluated with both (Section 4.4)."
+      ],
+      "after": [
+        "Targets are grouped by template availability: 4 close, 11 remote, 16 partial and 22 none (Section 4.2).",
+        "Gemini 4 Hydrogen frequently returned empty responses, so its scores may underestimate its ability (Table 1 footnote).",
+        "Missing or invalid submissions receive a score of zero (Section 2, Post-session scoring).",
+        "Switching to Rosetta feedback changes mean GDT_TS by at most 0.5 points closed-book and 1.5 points open-book, for the four agents evaluated with both (Section 4.4)."
+      ]
+    }
+  ],
+  "derived": [],
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/50331515551"
+}
