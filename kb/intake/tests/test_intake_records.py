@@ -315,3 +315,17 @@ def test_a_printed_arrow_gives_a_source_defined_measure_its_direction():
     out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
                         lambda q, c: {}, records.Vocab())
     assert [r["attributes"]["metric_direction"] for r in out["records"] if r["kind"] == "result"] == ["lower"]
+
+
+def test_link_decision_names_the_system_when_the_extractor_read_a_split_or_an_aggregate():
+    words = ["split 1", "mean", "Fold_3", "Meaner"]
+    rows = [{**pred(f"p{i}", "0.9", ["RhoMax", word, "AUROC"], address=f"r{i}c1"), "column_labels": ["AUROC"], "system": word}
+            for i, word in enumerate(words)]
+
+    def decide(items, predictions, catalogue):
+        return {f"p{i}": {"system": "model-rhomax", "system_label": "RhoMax", "by": "record"} for i in range(4)}
+
+    out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
+                        lambda q, c: {"system": "model-rhomax"}, records.Vocab(), decide=decide)
+    names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
+    assert names == ["Meaner", "RhoMax"] and out["counts"]["link_through_other_label"] == 1
