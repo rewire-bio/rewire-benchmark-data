@@ -8,7 +8,8 @@ traced through the stages:
     recorded    that value became a result record (attributes.extraction_id)
     linked      the record's evaluation names the right system: the one the current store gives
                 the cell (kb/linking/link_benchmark.py cell_truth), or, when only this paper
-                supports that system, a new system the writer made (no configuration_of parent)
+                supports that system, a new system the writer made (with no configuration_of
+                parent, or one the writer also made)
     ready       the result is comparison-ready (kb/compare: metric, direction, unit, system,
                 assessment, data, origin)
 
@@ -49,8 +50,8 @@ def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made
     if target is None:
         return False
     if truth["status"] == "new":
-        parent = any(link["relation"] == "configuration_of" for link in target.get("links") or [])
-        return target["id"] in made and not parent
+        parents = [link["target_id"] for link in target.get("links") or [] if link["relation"] == "configuration_of"]
+        return target["id"] in made and all(p in made for p in parents)
     return view.system(target) == truth["system"]
 
 
