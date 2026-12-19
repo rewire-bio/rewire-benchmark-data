@@ -38,7 +38,7 @@ from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from link_benchmark import GOLD, cell_labels, cell_truth, known_elsewhere, labels, split_of  # noqa: E402
+from link_benchmark import GOLD, cell_labels, cell_truth, close_metrics, known_elsewhere, labels, split_of  # noqa: E402
 from link_score import code_version, interval  # noqa: E402
 from link_store import Store  # noqa: E402
 
@@ -231,12 +231,14 @@ def decide(headings: list[dict], matcher: str, vocab: Any, session: Any = None, 
     return out
 
 
-def per_paper(questions: list[dict], decisions: dict[str, dict]) -> dict[str, dict[str, float]]:
+def per_paper(questions: list[dict], decisions: dict[str, dict], close: dict[str, set[str]] | None = None) -> dict[str, dict[str, float]]:
+    """`close`: concepts the vocabulary calls close to one another count as the stored one."""
+    close = close_metrics() if close is None else close
     counts: dict[str, dict[str, int]] = defaultdict(lambda: dict.fromkeys(("n", *MEASURES), 0))
     for item in questions:
         row, got, truth = counts[item["paper"]], decisions.get(item["id"]) or {}, item["truth"]
         row["n"] += 1
-        state = "none" if not got.get("metric") else "found" if got["metric"] == truth["metric"] else "wrong"
+        state = "none" if not got.get("metric") else "found" if got["metric"] == truth["metric"] or got["metric"] in close.get(truth["metric"], ()) else "wrong"
         row[state] += 1
         row["direction"] += state == "found" and got.get("direction") == truth.get("direction")
     return {paper: {m: row[m] / row["n"] for m in MEASURES} for paper, row in counts.items()}

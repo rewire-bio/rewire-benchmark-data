@@ -162,3 +162,11 @@ def test_model_takes_the_nearest_label_it_gave_a_concept_by_number_or_name():
     answer = {"answers": [{"label": labels.index("test_auc") + 1, "concept": " AUROC "}, {"label": labels.index("mean") + 1, "concept": "none"}]}
     got = metric.decide(headings, "model", Vocab(), Session([answer]), {})
     assert got["h1"] == {"metric": "auroc", "by": "model", "direction": "higher"}
+
+
+def test_a_close_concept_counts_as_the_stored_one():
+    questions = [{"id": "q", "paper": "p", "truth": {"metric": "hit-ef", "direction": "higher"}}]
+    decided = {"q": {"metric": "ef", "direction": "higher"}}
+    assert metric.per_paper(questions, decided, {"hit-ef": {"ef"}})["p"]["found"] == 1.0
+    assert metric.per_paper(questions, decided, {})["p"]["wrong"] == 1.0
+    assert metric.per_paper(questions, decided)["p"]["wrong"] == 1.0  # the real vocabulary knows neither name

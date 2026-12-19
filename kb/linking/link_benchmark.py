@@ -150,6 +150,24 @@ def system_names(store: Store, rec: dict | None) -> set[str]:
     return out
 
 
+VOCAB = HERE.parents[1] / "data/vocab/metric.ttl"
+
+
+def close_metrics(path: Path = VOCAB) -> dict[str, set[str]]:
+    """Metric concepts the vocabulary says are close to one another (skos:closeMatch between
+    two of its own concepts): a heading alone cannot tell them apart, so a score counts either."""
+    out: dict[str, set[str]] = defaultdict(set)
+    concept = None
+    for line in path.read_text("utf-8").splitlines() if path.is_file() else []:
+        start = re.match(r":(\S+) a ", line)
+        concept = start.group(1) if start else concept
+        match = re.match(r"\s+skos:closeMatch :(\S+) [;.]", line)
+        if match and concept:
+            out[concept].add(match.group(1))
+            out[match.group(1)].add(concept)
+    return dict(out)
+
+
 def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, set[str]]) -> dict[str, dict]:
     """The system the store gives each gold cell of one paper: {cell id: {"system", "status"}}.
 
@@ -160,8 +178,10 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
     that names, or failing that places, give two systems is left out, and so is a cell whose
     `system_printed` is no name of the system its value was joined to. `status` says whether another paper supports the
     system (`existing`) or only this one (`new`: a rebuild is right to make its own record).
-    `metric`, `direction` and `unit` are the store's for that cell, when its results there agree.
+    `metric`, `direction` and `unit` are the store's for that cell, when its results there agree;
+    `metric_close` lists the concepts the vocabulary calls close to that metric, to be counted as it.
     """
+    close = close_metrics()
     by_value: dict[str, list[dict]] = defaultdict(list)
     for cell in cells:
         by_value[str(cell.get("printed_value", "")).strip()].append(cell)
@@ -204,6 +224,8 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
         out[cell] = {"system": system, "status": status(system, paper, support)}
         if len(measures[(cell, system)]) == 1:  # what the store measures there, when its results agree
             out[cell].update(zip(("metric", "direction", "unit"), next(iter(measures[(cell, system)]))))
+            if out[cell]["metric"] in close:
+                out[cell]["metric_close"] = sorted(close[out[cell]["metric"]])
     return out
 
 
