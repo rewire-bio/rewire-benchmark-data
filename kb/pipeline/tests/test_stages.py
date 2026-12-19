@@ -423,3 +423,76 @@ def test_compare_counts_moved_pinned_results_as_kept_and_carries_the_repin(ctx, 
     assert ev.status == "fail" and ev.notes == ["1 pinned results changed or missing"]
     assert ev.metrics["pinned_kept_share"] == 0.75 and ev.metrics["pinned_moved"] == 2
     assert ev.metrics["repinned_evaluations"] == 1
+
+
+# ------------------------------------------------------------------------------- link, model matcher
+
+
+def test_link_asks_the_model_matcher_when_set_and_charges_the_run(linked, monkeypatch):
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    session = types.SimpleNamespace(spent=0.5)
+    linked.settings["session"] = lambda cap: session
+    seen = {}
+
+    def match_paper(items, cat, records, asked):
+        seen["items"] = items
+        assert asked is session and records is cat.store.records
+        return {i["id"]: {"system": "model-b", "benchmark": None, "dataset": None} for i in items}
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", match_paper)
+    stage = link.LinkStage()
+    extraction = Extraction(
+        work_id="doi:10.1/x",
+        extractor_version="v",
+        records=[{"pred_id": "a", "kind": "table", "value": "1", "labels": ["HS"], "caption": "HS: tool B"}],
+    )
+    out = stage.run(make_work(), {"extract": extraction}, linked)
+    assert out.matcher == "model" and out.decisions[0].system == "model-b" and linked.budget.spent_usd == 0.5
+    assert seen["items"][0]["caption"] == "HS: tool B" and seen["items"][0]["id"] == "a"
+    assert len(stage.code_files()) == 6
+    with_model = stage.version()
+    monkeypatch.delenv("PIPELINE_LINK_MATCHER")
+    assert stage.version() != with_model  # the two matchers' outputs are stored apart
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    # The key is scored with the free matcher.
+    items = [
+        {
+            "id": "L1",
+            "paper": "paper-x",
+            "set": "dev",
+            "labels": ["A"],
+            "locator": "",
+            "paper_title": "",
+            "truth": {"system": "model-a", "benchmark": None, "dataset": None},
+            "status": {"system": "existing", "benchmark": "none", "dataset": "none"},
+        }
+    ]
+    linked.settings["benchmark_items"] = lambda: {"paper-x": items}
+    assert stage.evaluate(make_work(), out, {}, linked).metrics["key_system_found"] == 1.0
+    # No values, no question; the cap stops the run and what was spent is still charged.
+    empty = Extraction(work_id="doi:10.1/x", extractor_version="v", records=[])
+    assert stage.run(make_work(), {"extract": empty}, linked).decisions == []
+    llm = legacy.module("llm")
+
+    def over(items, cat, records, asked):
+        raise llm.BudgetExceeded("the cap is spent")
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", over)
+    with pytest.raises(Stop):
+        stage.run(make_work(), {"extract": extraction}, linked)
+    assert linked.budget.spent_usd == 1.0
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "guess")
+    with pytest.raises(ValueError):
+        stage.settings()
+
+
+def test_the_writer_takes_the_link_stages_system_when_the_model_chose_it():
+    def ranked(mention, cat):
+        return {"system": "r", "benchmark": "b", "dataset": None}
+
+    assert records.matcher_from(None, ranked) is ranked
+    assert records.matcher_from(Links(work_id="w", paper="p", matcher="ranked", decisions=[]), ranked) is ranked
+    links = Links(work_id="w", paper="p", matcher="model", decisions=[{"pred_id": "a", "labels": [], "system": None}])
+    matcher = records.matcher_from(links, ranked)
+    assert matcher({"id": "a"}, None) == {"system": None, "benchmark": "b", "dataset": None}
+    assert matcher({"id": "z"}, None)["system"] == "r"

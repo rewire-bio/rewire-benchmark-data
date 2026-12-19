@@ -561,3 +561,24 @@ def test_close_metrics_reads_the_vocabularys_own_close_matches(tmp_path, monkeyp
     cells = [{"cell_id": "c", "printed_value": "0.80", "row_labels": ["NewNet (ours)"], "column_headers": ["EF"]}]
     got = benchmark.cell_truth(store, cells, store.paper_of["src-a"], benchmark.known_elsewhere(store, store.reach()))
     assert got["c"]["metric"] == "ef" and got["c"]["metric_close"] == ["hit-ef"]
+
+
+def test_model_matcher_shows_a_caption_and_offers_the_systems_it_names(tmp_path):
+    import link_model
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    base = {"paper": "src-b", "paper_title": "Paper B", "locator": ""}
+    plain = [{**base, "id": "1", "labels": ["0.5-1", "v2"]}]
+    asked, of_item = link_model.questions(plain, cat)
+    assert of_item == {"1": None} and asked == []  # no candidate, no caption: new without a call
+    captioned = [{**plain[0], "caption": "Table 1. Precision of DNABERT-2 by length."}, {**base, "id": "2", "labels": []}]
+    asked, of_item = link_model.questions(captioned, cat)
+    assert of_item == {"1": 1, "2": None} and asked[0]["why"] == [link_model.CAPTIONED]
+    text = link_model.render("Paper B", asked, store.records)
+    assert link_model.CAPTION_NOTE in text and "  table caption: Table 1. Precision of DNABERT-2 by length." in text
+    assert "c1 [named in the table's caption]: DNABERT-2" in text
+    session = FakeSession()
+    got = link_model.match_all(captioned, cat, store.records, session)
+    assert got["1"]["system"] == "m-dnabert2" and got["2"]["system"] is None and len(session.asked) == 1
+    assert link_model.CAPTION_NOTE not in link_model.render("Paper B", link_model.questions(
+        [{**base, "id": "3", "labels": ["DNABERT-2", "MCC"]}], cat)[0], store.records)
