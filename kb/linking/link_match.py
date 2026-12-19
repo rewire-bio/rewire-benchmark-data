@@ -95,7 +95,8 @@ def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 5) -> list[t
     `candidates` and never used by a no-model matcher. In order: an entity whose name abbreviates
     to a word of a label (-2), one named by a label word without its trailing version digits, as
     "MetaPhlAn3" names MetaPhlAn, or by a label spelled nearly like its name, as "Unirep_evotune"
-    is nearly "Unirep evotuned" (-3), and one named in the paper's title, since a paper's tables
+    is nearly "Unirep evotuned", or one whose name without its version is a label word, as
+    "kraken" names Kraken2 (-3), and one named in the paper's title, since a paper's tables
     often leave its own method unnamed (-4)."""
     found: dict[str, tuple[tuple, str]] = {}
 
@@ -110,6 +111,7 @@ def loose(item: dict, catalogue: Catalogue, slot: str, limit: int = 5) -> list[t
             if len(word) < 2 or word in STOP or word.isdigit():
                 continue
             offer(catalogue.lookup_short(slot, word, item["paper"]), -2, len(word), label)
+            offer(catalogue.lookup_stem(slot, word, item["paper"]), -3, len(word), label)
             stem = word.rstrip("0123456789")
             if stem != word and len(stem) >= 5:
                 offer(catalogue.lookup(slot, stem, item["paper"]), -3, len(stem), label)
