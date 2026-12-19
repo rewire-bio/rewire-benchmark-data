@@ -245,9 +245,10 @@ def test_measure_the_vocabulary_lacks_is_kept_as_source_defined_with_its_printed
 
 
 def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
-    rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"]},
-            {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"]},
-            {**pred("p3", "0.7", ["dev set", "Third", "AUROC"], address="r3c1"), "column_labels": ["AUROC"]}]
+    rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"], "system": None},
+            {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"], "system": None},
+            {**pred("p3", "0.7", ["dev set", "Third", "AUROC"], address="r3c1"), "column_labels": ["AUROC"], "system": None},
+            {**pred("p4", "0.6", ["test set", "Read", "AUROC"], address="r4c1"), "column_labels": ["AUROC"], "system": "Read"}]
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     seen = {}
 
@@ -255,9 +256,10 @@ def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
         seen.update(items={i["id"]: i for i in items}, predictions=predictions)
         return {"p1": {"system": None, "system_label": "Net", "by": "position"},
                 "p2": {"system": None, "system_label": "AUROC", "by": "position"},
-                "p3": {"system": None, "system_label": None, "by": None}}
+                "p3": {"system": None, "system_label": None, "by": None},
+                "p4": {"system": "model-x", "system_label": "test set", "by": "record"}}
     out = records.build(doc, "src-x", "T", Catalogue(), lambda q, c: {}, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
-    assert names == ["Net", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
+    assert names == ["Net", "Read", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
     assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
-                                   "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3"}
+                                   "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3", "p4"}

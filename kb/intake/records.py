@@ -350,7 +350,10 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             metric, metric_label = SOURCE_DEFINED, printed_metric
             counts["source_defined"] += 1
         counts["metric_from_caption"] += read_from == "caption"
-        label = (decided.get(pred["pred_id"]) or {}).get("system_label") or ""
+        chosen = decided.get(pred["pred_id"]) or {}
+        label = chosen.get("system_label") or ""
+        if (pred.get("system") or "").strip():
+            label = ""  # the extractor read which label is the system; the link stage decides only where it did not
         if label and label != metric_label and not vocab.heading(label):
             counts["system_label_from_link"] += 1
         else:
