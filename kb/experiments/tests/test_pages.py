@@ -103,6 +103,33 @@ def test_figure_arm_sends_figure_files_and_emits_values(tmp_path):
         ("figure", "Figure 2", "a", "0.83", ["ModelA", "Task1"], "AUROC")]
 
 
+def test_figure_page_cut_off_at_the_length_limit_is_asked_again_as_grids(tmp_path):
+    make_pdf(tmp_path, "Figure6.pdf", ["heatmap"])
+    grids = {"grids": [
+        {"figure": "Figure 6", "panel": "a", "metric": "F1 gap", "columns": ["M1", "M2"],
+         "rows": [{"label": "DNA", "cells": ["-15", ""]}, {"label": "RNA", "cells": ["3", "24", "9"]}]},
+        {"figure": "Figure 6", "panel": "b", "metric": "", "columns": [], "rows": [{"label": "All", "cells": ["7"]}]}]}
+
+    class CutOff:
+        asked = []
+
+        def ask(self, model, system, content, schema, repeat, effort="high", max_tokens=64000):
+            self.asked.append((schema, max_tokens))
+            if schema is figure_values.SCHEMA:
+                return {"data": None, "stop_reason": "max_tokens"}
+            return {"data": grids, "stop_reason": "end_turn"}
+
+    session = CutOff()
+    preds = figure_values.extract(tmp_path, tmp_path, {}, session, 0)
+    assert [a[0] is figure_values.GRIDS for a in session.asked] == [False, True]
+    assert session.asked[1][1] == figure_values.GRID_TOKENS
+    assert [(p["figure_id"], p["panel"], p["value"], p["labels"], p["metric"]) for p in preds] == [
+        ("Figure 6", "a", "-15", ["DNA", "M1"], "F1 gap"), ("Figure 6", "a", "3", ["RNA", "M1"], "F1 gap"),
+        ("Figure 6", "a", "24", ["RNA", "M2"], "F1 gap"), ("Figure 6", "a", "9", ["RNA"], "F1 gap"),
+        ("Figure 6", "b", "7", ["All"], None)]
+    assert (figure_values.HERE / figure_values.PROMPTS[0]).is_file()
+
+
 def test_table_arm_falls_back_to_rules_when_the_call_fails(tmp_path, monkeypatch):
     make_pdf(tmp_path, "paper.pdf", ["blank"])
     words, page_lines = lines(["Model", "AUROC", "AUPRC"], ["A", "0.1", "0.2"], ["B", "0.3", "0.4"], ["C", "0.5", "0.6"])
@@ -148,7 +175,7 @@ def test_pipeline_runs_every_step_and_names_its_predictions(tmp_path, monkeypatc
     preds = pipeline.extract(tmp_path, tmp_path, {}, None, 0)
     assert [p["caption"] for p in preds] == ["Sheet title", None, None, None]
     assert [p["pred_id"] for p in preds] == ["column-roles:p1", "pdf-table-pages:p1", "figure-values:p1", "text-results:p1"]
-    assert len(pipeline.PROMPTS) == 4 and all((pipeline.HERE / p).is_file() for p in pipeline.PROMPTS)
+    assert len(pipeline.PROMPTS) == 5 and all((pipeline.HERE / p).is_file() for p in pipeline.PROMPTS)
 
 
 def test_table_cells_keeps_a_value_printed_with_spaces_around_its_spread():
@@ -166,3 +193,8 @@ def test_a_pdf_kept_for_figures_is_not_walked_for_tables(tmp_path):
     assert pages.figures_only(tmp_path / "none") == set()
     (tmp_path / "a.pdf").write_bytes(b"not a pdf")
     assert list(pages.walk(tmp_path, 1.5, 3, {"a.pdf"})) == []
+
+
+def test_figure_caption_with_a_stray_colon_still_selects_the_page():
+    assert pages.has_figure([{"text": "Figure: 4: The method outperforms"}], Path("paper.pdf"), 12)
+    assert not pages.has_figure([{"text": "Figures are in the supplement"}], Path("paper.pdf"), 12)

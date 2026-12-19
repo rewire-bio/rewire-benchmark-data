@@ -19,7 +19,7 @@ HERE = Path(__file__).resolve().parents[1]
 MODELS = ["claude-opus-5-5"]
 STEPS = (column_roles, pdf_table_pages, figure_values, text_results)
 PARTS = (*STEPS, grid_cells, pdf_rules, pages, captions, grid)
-PROMPTS = tuple(step.PROMPT for step in STEPS)
+PROMPTS = tuple(p for step in STEPS for p in (step.PROMPT, *getattr(step, "PROMPTS", ())))
 
 
 def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:
