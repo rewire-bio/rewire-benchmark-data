@@ -382,10 +382,15 @@ def spreads(records: list[dict]) -> dict[str, dict]:
     return out
 
 
-def mention(pred: dict, source_id: str, title: str) -> dict:
-    """A value as the link stage reads it."""
-    return {"id": pred["pred_id"], "labels": [x for x in pred.get("labels") or [] if x], "locator": where(pred),
-            "paper": source_id, "paper_title": title}
+def mention(pred: dict, source_id: str, title: str, vocab: "Vocab | None" = None, coded: frozenset[str] = frozenset()) -> dict:
+    """A value as the link stage reads it. What a metric heading says beside its metric ("HS" in
+    "Precision HS (%)") is a label of its own, so the link stage can name it as the system."""
+    labels = [x for x in pred.get("labels") or [] if x]
+    if vocab and pred.get("column_labels") and pred.get("row_labels") is not None:
+        rest = system_label(pred, vocab, coded)
+        if rest and rest not in labels:  # read from beside a metric: the rows gave no name
+            labels.append(rest)
+    return {"id": pred["pred_id"], "labels": labels, "locator": where(pred), "paper": source_id, "paper_title": title}
 
 
 def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None, systems=None,
@@ -420,9 +425,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
 
     spread = spreads(doc["records"])
     attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
-    matches = {p["pred_id"]: matcher(mention(p, source_id, title), catalogue) for p in doc["records"]}
-    decided = decide([mention(p, source_id, title) for p in doc["records"]], matches, catalogue) if decide else {}
     coded = codes(doc["records"])
+    matches = {p["pred_id"]: matcher(mention(p, source_id, title, vocab, coded), catalogue) for p in doc["records"]}
+    decided = decide([mention(p, source_id, title, vocab, coded) for p in doc["records"]], matches, catalogue) if decide else {}
     named: dict[str, dict] = {}
     if metrics:
         unnamed = {}
