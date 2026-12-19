@@ -311,6 +311,21 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     linked.settings["systems"] = over
     with pytest.raises(Stop):
         stage.run(make_work(), {"extract": EXTRACTION}, linked)
+
+    # The account's own spend limit stops the run too; any other error is the paper's.
+    def refused(candidates, title, asked):
+        raise RuntimeError("400 You have reached your specified API usage limits.")
+
+    linked.settings["systems"] = refused
+    with pytest.raises(Stop, match="no credit left"):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
+
+    def broken(candidates, title, asked):
+        raise RuntimeError("something else")
+
+    linked.settings["systems"] = broken
+    with pytest.raises(RuntimeError, match="something else"):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
     ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
     assert ev.status == "pass" and ev.metrics["kept_share"] == 0.5 and ev.metrics["entity_requests"] == 1
 

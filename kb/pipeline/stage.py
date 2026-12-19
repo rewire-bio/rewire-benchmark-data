@@ -30,6 +30,13 @@ class Stop(Exception):
     """The run must stop: the spend cap was reached."""
 
 
+def out_of_credit(error: Exception) -> bool:
+    """The API refused a call because the account's own spend limit is reached. No later paid call
+    can succeed, so a stage turns this into Stop, as at the run's cap, and finished papers keep their
+    outputs."""
+    return "usage limits" in str(error) or "credit balance" in str(error)
+
+
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
