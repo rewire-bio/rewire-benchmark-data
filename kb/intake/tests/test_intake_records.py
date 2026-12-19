@@ -411,3 +411,6 @@ def test_a_number_or_range_is_never_the_system_and_the_metric_heading_may_hold_i
     assert records.system_label({"row_labels": ["100"], "column_labels": ["TP"]}, vocab, records.codes(rows)) == "100"
     assert records.mention({**cell, "pred_id": "p", "kind": "table", "file": "a.xml"}, "src", "", vocab)["labels"] == [
         "0.5–1", "CNV length", "Precision HS (%)", "HS"]
+    assert all(records.NOT_A_NAME.match(x) for x in ("(0.1, 1]", "[0, 0.03]", "/scratch/run/fold_5_metrics.csv", "out/all/metrics.csv"))
+    assert not any(records.NOT_A_NAME.match(x) for x in ("TF", "U-Net/ResNet", "GPT-4 (0613)", "A/B"))
+    assert records.system_label({"row_labels": ["[0, 0.03]", "TF", "test_acc"], "column_labels": ["mean"]}, vocab) == "TF"

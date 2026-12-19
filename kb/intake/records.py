@@ -272,7 +272,10 @@ def group_of(pred: dict) -> str:
 
 
 # "001" is a code, not a quantity.
-NOT_A_NAME = re.compile(r"(?!0\d)[<>≤≥~≈]?\s*\d[\d.,]*\s*(?:(?:[-–—]|to)\s*[<>≤≥]?\s*\d[\d.,]*)?\s*[%+]?$")
+NOT_A_NAME = re.compile(
+    r"(?!0\d)[<>≤≥~≈]?\s*\d[\d.,]*\s*(?:(?:[-–—]|to)\s*[<>≤≥]?\s*\d[\d.,]*)?\s*[%+]?$"  # 0.5–1, >10, 95%
+    r"|[(\[]\s*-?[\d.]+\s*,\s*-?[\d.]+\s*[)\]]$"  # an interval: (0.1, 1]
+    r"|(?:/|[A-Za-z]:\\)\S*$|\S+/\S+\.\w{2,5}$")  # a file path
 
 
 def beside_metric(text: str, vocab: "Vocab") -> str:

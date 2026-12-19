@@ -331,9 +331,15 @@ def test_records_eval_fails_on_dangling_links_and_wrong_status(linked):
 def test_records_is_a_stub_until_the_writer_is_merged(monkeypatch, linked):
     monkeypatch.setattr(legacy, "exists", lambda rel: False)
     assert "PR 688" in records.RecordsStage().ready() and records.RecordsStage().code_files() == []
+    unsourced = make_work()
+    unsourced.files[0].source_ids = []
     with pytest.raises(Skip):
-        records.RecordsStage().run(make_work(roles=("supplement",)), {"extract": EXTRACTION}, linked)
+        records.RecordsStage().run(unsourced, {"extract": EXTRACTION}, linked)
     assert records.source_of(make_work()) == "src-x"
+    late = make_work(roles=("article-pdf", "landing-page"))
+    late.files[0].source_ids = []
+    late.files[1].source_ids = ["src-b", "src-a"]
+    assert records.source_of(late) == "src-a"
 
 
 # ------------------------------------------------------------------------------------------- compare
