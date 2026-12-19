@@ -60,4 +60,5 @@ class Captions:
         index = self.files[name]
         ref = (pred.get("table_ref") or "").split("#", 1)[-1]
         ctx = re.sub(r"\s+", "", pred.get("context") or "").casefold()
-        return index.get(ref) or index.get(ctx) or ""
+        # A markup table's reference ends in the part of the table read ("tbl1#0").
+        return index.get(ref) or index.get(ref.split("#", 1)[0]) or index.get(ctx) or ""
