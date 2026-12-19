@@ -245,6 +245,19 @@ def heading_of(pred: dict, caption: str, paper: str) -> dict:
     return {"id": short(json.dumps([labels, caption], ensure_ascii=False)), "paper": paper, "labels": labels, "caption": caption}
 
 
+CONTEXT_CHARS, CONTEXT_SENTENCES = 300, 3
+
+
+def defining_text(heading: dict, sentences: list[str]) -> list[str]:
+    """Sentences of the paper that hold the label nearest the value as a whole word, one that
+    defines it as a short form ("enrichment factor (EF)") first. Each is cut to CONTEXT_CHARS."""
+    label = (heading["labels"] or [""])[-1].strip()
+    word = re.compile(rf"(?<!\w){re.escape(label)}(?!\w)", 0 if len(label) <= 4 else re.I) if label else None
+    held = [s for s in sentences if word and word.search(s)]
+    held.sort(key=lambda s: f"({label})" not in s)
+    return [t[:CONTEXT_CHARS] for t in held[:CONTEXT_SENTENCES]]
+
+
 def printed_direction(name: str) -> str | None:
     """The direction a paper prints beside a metric's name as an arrow: "KS ↓", "Match ↑"."""
     up, down = any(c in name for c in "↑⬆"), any(c in name for c in "↓⬇")
@@ -343,7 +356,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
           metrics=None) -> dict:
     """`metrics(headings)` names the metric of headings the writer's own rules cannot name, as
     {heading id: {"metric", "direction", "by"}} (link_metric.decide, once per paper). A heading is
-    {"id", "paper", "labels", "caption"}; where it names no concept the measure stays source-defined.
+    {"id", "paper", "labels", "caption", "context"}, context being the sentences of the paper's text
+    results that hold the label; where it names no concept the measure stays source-defined.
     `systems(candidates, title)` says which labels with no record in the catalogue name a system, as
     {label: kind} (systems.judge). Each gets a record of that kind with its configuration under it;
     without it such labels stay configurations with no parent, listed as entity requests.
@@ -380,6 +394,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and not vocab.metric(pred, caption)[0]:
                 heading = heading_of(pred, caption, source_id)
                 unnamed.setdefault(heading["id"], heading)
+        sentences = list(dict.fromkeys(p["context"] for p in doc["records"] if p["kind"] == "text" and p.get("context")))
+        for heading in unnamed.values():
+            heading["context"] = defining_text(heading, sentences)
         named = metrics(list(unnamed.values())) if unnamed else {}
     # The paper's own repository is read first: a value the paper prints again is written once,
     # from the repository file.
