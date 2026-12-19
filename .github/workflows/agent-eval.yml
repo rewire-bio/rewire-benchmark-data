@@ -3,7 +3,8 @@ name: Agent eval
 # Scores a model step run as an agent in the Claude Agent SDK (kb/pipeline/agent) against the
 # fixed-prompt step on the same questions, and prints the ledger entry. Started by hand only.
 # Spends from ANTHROPIC_API_KEY (provider anthropic) or OPENROUTER_API_KEY (provider openrouter,
-# for example DeepSeek), up to cap_usd and no further. Agent answers are kept with the other model
+# for example DeepSeek), up to cap_usd and no further; an image model (vision input, OpenRouter)
+# has its own cap on top. Agent answers are kept with the other model
 # answers in the bucket (derived/answers/llm/), so a rerun of the same questions costs nothing.
 # The entry is added to kb/pipeline/agent/ledger.jsonl by pull request, not by this workflow.
 
@@ -45,6 +46,16 @@ on:
         required: true
         type: string
         default: "0"
+      toolset:
+        description: "text (search only), paper (also figures, tables, sections), paper+images (the agent sees pages)"
+        required: true
+        type: string
+        default: "text"
+      vision:
+        description: "Image model for ask_image as model@cap_usd (google/gemini-3.8-flash@0.5), or none"
+        required: true
+        type: string
+        default: "none"
       note:
         description: "Why this run"
         required: false
@@ -78,6 +89,8 @@ jobs:
       CAP_USD: ${{ inputs.cap_usd }}
       EFFORT: ${{ inputs.effort }}
       NOTE: ${{ inputs.note }}
+      TOOLSET: ${{ inputs.toolset }}
+      VISION: ${{ inputs.vision }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -93,6 +106,8 @@ jobs:
           [[ "$MODEL" =~ ^[a-z0-9./:-]+$ ]] || { echo "::error::model must be a model id"; exit 1; }
           [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || { echo "::error::effort must be low, medium, high, xhigh or max"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+          [[ "$TOOLSET" =~ ^(text|paper|paper\+images)$ ]] || { echo "::error::toolset must be text, paper or paper+images"; exit 1; }
+          [[ "$VISION" =~ ^(none|[a-z0-9./:-]+@[0-9]+(\.[0-9]+)?)$ ]] || { echo "::error::vision must be none or model@cap_usd"; exit 1; }
       - name: Add the answers stored in the bucket
         run: scripts/ops/answers-sync.sh pull kb/linking/.cache
       - name: Pull the bucket index and the papers' article files
@@ -114,9 +129,12 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           set -o pipefail
+          reading=(--toolset "${TOOLSET%+images}")
+          [[ "$TOOLSET" == *+images ]] && reading+=(--images)
+          [[ "$VISION" != none ]] && reading+=(--vision-model "${VISION%@*}" --vision-cap-usd "${VISION#*@}")
           uv run python -m kb.pipeline.agent.cli "$TASK" --set "$SET" --papers "$PAPERS" --provider "$PROVIDER" \
             --model "$MODEL" --effort "$EFFORT" --cap-usd "$CAP_USD" --objects "$RUNNER_TEMP/objects" --cache kb/linking/.cache \
-            --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+            "${reading[@]}" --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
           {
             echo '```'
             grep -v '^LEDGER \|^PAPER ' "$RUNNER_TEMP/out.txt" | head -60

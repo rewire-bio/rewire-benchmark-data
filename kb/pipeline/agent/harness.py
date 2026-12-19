@@ -58,6 +58,7 @@ class Task:
     answers: list[Any] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)  # also shapes the answer, e.g. a hash of the paper text
     nudge: str = ""  # said once in the same session when the agent stops without answering (not keyed)
+    side_cost: list[float] = field(default_factory=list)  # paid by the task's tools, e.g. an image model
 
 
 def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -208,7 +209,8 @@ async def _drive(
         "is_error": is_error,
         "said": said,
         "usage": usage,
-        "cost_usd": round(cost, 6),
+        "cost_usd": round(cost + sum(task.side_cost), 6),
+        "side_cost_usd": round(sum(task.side_cost), 6),
         "provider": provider,
         "model": model,
     }
