@@ -129,6 +129,28 @@ def test_grid_cells_emits_only_the_prepass_sample(tmp_path):
     assert [(p["table_ref"], p["address"], p["value"]) for p in out] == [("s.xlsx!S", "B3", "3")]
 
 
+def test_grid_cells_reads_a_sheet_title_as_caption_and_a_later_name_column_as_labels(tmp_path):
+    title = "Table S1. Performance of the callers."
+
+    def at(cell, value, header, rows=("Set1",)):
+        return {"role": "data", "value": value, "marker": None, "row_labels": list(rows), "column_headers": [title, header],
+                "locator": {"kind": "spreadsheet", "file": "s.xlsx", "sheet": "S", "cell": cell}}
+    cells = [at("B4", "3537", "True Count"), at("C4", "MuSE", "Caller"), at("D4", "0.97", "Recall"),
+             at("C5", "VarDict", "Caller"), at("D5", "0.95", "Recall"), at("AA5", "0.5", "F1"), at("D6", "0.90", "Recall")]
+    plain = {"role": "data", "value": "1", "marker": None, "row_labels": ["a"], "column_headers": ["Only"],
+             "locator": {"kind": "markup_table", "file": "a.xml", "table_id": "t1", "row": 2, "col": 1}}
+    odd = {**plain, "locator": {"kind": "spreadsheet", "file": "o.xlsx", "sheet": "S", "cell": "?"}}
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in [*cells, plain, {**plain, "value": "2"}, odd]))
+    (tmp_path / "prepass.json").write_text(json.dumps({"floor": []}))
+    out = {p["address"]: p for p in grid_cells.extract(tmp_path, tmp_path, {})}
+    assert out["D4"]["row_labels"] == ["Set1", "MuSE"] and out["D4"]["system"] == "MuSE"
+    assert out["D4"]["column_labels"] == ["Recall"] and out["D4"]["caption"] == title
+    assert out["D4"]["labels"] == ["Set1", "MuSE", "Recall"]
+    assert out["AA5"]["system"] == "VarDict" and out["B4"]["system"] is None and out["C4"]["system"] is None
+    assert out["D6"]["row_labels"] == ["Set1"] and out["D6"]["system"] is None
+    assert out["r2c1"]["column_labels"] == ["Only"] and "caption" not in out["r2c1"] and out["?"]["row_labels"] == ["a"]
+
+
 def w(text, x0, top):
     return {"text": text, "x0": x0, "x1": x0 + 6 * len(text), "top": top, "bottom": top + 8}
 

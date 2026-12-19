@@ -6,6 +6,7 @@ before any gold exists. The arm says nothing about which cells are results.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 NAME = "grid-cells"
@@ -37,7 +38,7 @@ def extract(folder: Path, prepass_dir: Path, config: dict) -> list[dict]:
         whole = config.get("max_table_cells") and (fl.get("size") or {}).get("data_cells", 0) <= config["max_table_cells"]
         if fl.get("sampled_addresses") is not None and not whole:
             sample[fl["table_locator"]] = {a.split("!")[-1] for a in fl["sampled_addresses"]}
-    preds = []
+    preds, place = [], {}
     with (prepass_dir / "grid.jsonl").open() as fh:
         for line in fh:
             cell = json.loads(line)
@@ -55,4 +56,69 @@ def extract(folder: Path, prepass_dir: Path, config: dict) -> list[dict]:
                 "context": None, "figure_id": None, "panel": None,
                 "metric": None, "system": None, "unit": None, "metric_concept": None,
             })
+            place[preds[-1]["pred_id"]] = position(loc)
+    tables: dict[str, list[dict]] = {}
+    for pred in preds:
+        tables.setdefault(pred["table_ref"], []).append(pred)
+    for cells in tables.values():
+        title_apart(cells)
+        label_columns(cells, place)
     return preds
+
+
+NUMBER = re.compile(r"^[\s<>~≤≥±+\-−]*\d[\d.,eE+\-−%×x^ ]*$")
+# A column header that says its column names what was evaluated.
+NAMES_SYSTEM = re.compile(r"^(caller|method|model|tool|algorithm|approach|predictor|classifier|software|pipeline|program)s?$", re.I)
+
+
+def position(locator: dict) -> tuple[int, int] | None:
+    """(row, column) of a cell, for cells of a spreadsheet or a markup table."""
+    if locator.get("kind") == "markup_table":
+        return locator["row"], locator["col"]
+    m = re.match(r"([A-Z]+)(\d+)$", locator.get("cell") or "")
+    if not m:
+        return None
+    col = 0
+    for ch in m.group(1):
+        col = col * 26 + ord(ch) - 64
+    return int(m.group(2)), col
+
+
+def title_apart(cells: list[dict]) -> None:
+    """A sheet's title, typed above the header row, reads as the top header of every column. It is
+    the table's caption: taken out of the column labels and kept as `caption`."""
+    tops = {(c["column_labels"] or [""])[0] for c in cells}
+    if len(tops) != 1 or len(cells) < 2 or any(len(c["column_labels"]) < 2 for c in cells):
+        return
+    title = tops.pop()
+    if len({tuple(c["column_labels"]) for c in cells}) < 2 or not title.strip():
+        return
+    for c in cells:
+        c["column_labels"] = c["column_labels"][1:]
+        c["labels"] = [*c["row_labels"], *c["column_labels"]]
+        c["caption"] = title.strip()
+
+
+def label_columns(cells: list[dict], place: dict) -> None:
+    """A column of names to the right of a numeric column (dataset, its size, then the tool) is not
+    among the leading label columns. Its text labels the numbers to its right in the same row, and
+    is the system when its header says so."""
+    by_col: dict[int, list[dict]] = {}
+    for c in cells:
+        if place.get(c["pred_id"]):
+            by_col.setdefault(place[c["pred_id"]][1], []).append(c)
+    names = [col for col, members in sorted(by_col.items())
+             if sum(not NUMBER.match(m["value"]) for m in members) > 0.6 * len(members)]
+    for col in names:
+        header = (by_col[col][0]["column_labels"] or [""])[-1].strip()
+        text = {place[m["pred_id"]][0]: m["value"].strip() for m in by_col[col] if not NUMBER.match(m["value"])}
+        for other, members in by_col.items():
+            if other <= col or other in names:
+                continue
+            for m in members:
+                name = text.get(place[m["pred_id"]][0])
+                if name:
+                    m["row_labels"] = [*m["row_labels"], name]
+                    m["labels"] = [*m["row_labels"], *m["column_labels"]]
+                    if NAMES_SYSTEM.match(header):
+                        m["system"] = name
