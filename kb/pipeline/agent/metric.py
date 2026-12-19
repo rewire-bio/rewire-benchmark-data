@@ -43,6 +43,12 @@ the rest and submit those. Do not stop before you have called submit.
 """
 
 
+NUDGE = (
+    "You have not recorded any answer: only the submit tool records one. Call submit now with every "
+    "label that names a metric and its concept number (k12) or none, from what you have read."
+)
+
+
 def article_text(files: list[tuple[str, bytes]]) -> str:
     """Plain text of a paper from its article files [(role, bytes)]: markup first, else the PDF."""
     arm = legacy.file("experiments/arms/text_results.py", "text_results_arm")
@@ -146,6 +152,9 @@ def tools(text: str, listing: str, concepts: list[str], asked: list[str], answer
                 continue
             answers.append({"label": label, "concept": concept})
             kept += 1
+        if not args.get("answers"):
+            # A submit with no labels is an answer too: no label names a metric. Label 0 marks it.
+            answers.append({"label": 0, "concept": "none"})
         lines = [f"Recorded {kept} answers."]
         if bad:
             lines.append("Not recorded (no such label or concept): " + "; ".join(bad[:20]))
@@ -184,7 +193,7 @@ def paper_task(title: str, headings: list[dict], vocab: Any, text: str) -> tuple
     )
     answers: list[dict] = []
     extra = {"text_sha": hashlib.sha256(text.encode()).hexdigest() if text else ""}
-    task = Task(system, prompt, tools(text, listing, concepts, asked, answers), answers, extra)
+    task = Task(system, prompt, tools(text, listing, concepts, asked, answers), answers, extra, NUDGE)
     return task, asked, concepts
 
 
@@ -217,13 +226,13 @@ def decide(
             named, record = name_labels(
                 (titles or {}).get(paper, ""), by_paper[paper], vocab, texts.get(paper, ""), runner
             )
-        except BudgetExceeded as stop:
-            print(f"stopped at the spend cap after {len(records)} of {len(by_paper)} papers: {stop}")
-            break
+        except BudgetExceeded as stop:  # papers with stored answers after this one still replay
+            print(f"left out at the spend cap: {paper}: {stop}")
+            continue
         records.append(
             {
                 "paper": paper,
-                **{k: record[k] for k in ("cost_usd", "turns", "stop", "cached", "usage")},
+                **{k: record.get(k) for k in ("cost_usd", "turns", "stop", "cached", "usage", "passes")},
                 "searches": sum(c["tool"] == "search_paper" for c in record["calls"]),
                 "queries": [c["input"].get("text") for c in record["calls"] if c["tool"] == "search_paper"][:12],
                 "text": bool(texts.get(paper)),
