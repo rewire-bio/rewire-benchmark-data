@@ -467,8 +467,11 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
         {"cell_id": "no-result", "printed_value": "0.33", "row_labels": ["NewNet"], "column_headers": ["MCC"]},
     ]
     got = benchmark.cell_truth(store, cells, paper, support)
-    assert got["by-place"] == {"system": store.system(store.records["m-dnabert2"]), "status": "existing"}
-    assert got["by-name"] == {"system": "m-newnet", "status": "new"}
+    measure = {"metric": None, "direction": None, "unit": None}
+    assert got["by-place"] == {"system": store.system(store.records["m-dnabert2"]), "status": "existing", **measure}
+    assert got["by-name"] == {"system": "m-newnet", "status": "new", **measure}
+    results["r-a2"]["attributes"].update(metric="mcc", metric_direction="higher", unit="unitless")
+    assert benchmark.cell_truth(store, cells, paper, support)["by-name"]["metric"] == "mcc"
     assert "no-result" not in got and "other-row" not in got
     # a cell two results place differently is left out, unless a name on the cell settles it
     results["r-a2"]["attributes"]["source_locator"] = "row 'DNABERT-2', column 'MCC'"
