@@ -114,7 +114,16 @@ def ready(view, results):
 
 def test_a_cell_counts_only_when_every_stage_got_it_right():
     counts = e2e.trace_paper(make_work(), EXTRACTION, BATCH, GOLD, items(), FakeStore(), ready, {}, "paper-x")
-    assert counts == {"cells": 3, "no_truth": 1, "extracted": 2, "recorded": 2, "linked": 1, "ready": 1}
+    assert counts == {
+        "cells": 3,
+        "no_truth": 1,
+        "checked": 2,
+        "agree": 1,
+        "extracted": 2,
+        "recorded": 2,
+        "linked": 1,
+        "ready": 1,
+    }
     not_ready = e2e.trace_paper(
         make_work(), EXTRACTION, BATCH, GOLD, items(), FakeStore(), lambda v, r: {"ready": 0}, {}, "paper-x"
     )
@@ -148,7 +157,10 @@ def test_summarise_gives_shares_overall_and_per_paper():
         }
     )
     assert out["e2e"] == out["ready_share"] == 0.25 and out["recorded_per_paper"] == 0.5 and out["papers"] == 2
-    assert e2e.summarise({"q": {k: 0 for k in ("cells", "no_truth", *e2e.STEPS)}})["e2e"] is None
+    assert out["linked_agree_share"] is None
+    assert e2e.summarise({"q": {k: 0 for k in e2e.COUNTS}})["e2e"] is None
+    checked = {**dict.fromkeys(e2e.COUNTS, 1), "checked": 4, "agree": 3}
+    assert e2e.summarise({"p": checked})["linked_agree_share"] == 0.75
 
 
 def test_score_runs_over_the_gold_papers_that_reached_records(tmp_path, monkeypatch):
@@ -170,3 +182,31 @@ def test_score_runs_over_the_gold_papers_that_reached_records(tmp_path, monkeypa
     e2e.gold_papers.cache_clear()
     assert got["papers"] == 1 and got["e2e"] == round(1 / 3, 4) and got["per_paper"]["doi:10.1/x"]["cells"] == 3
     assert e2e.score([make_work()], lambda s, w: None, ready=ready, store=FakeStore(), gold_dir=tmp_path) is None
+
+
+def test_a_cell_the_store_does_not_hold_counts_as_linked_when_it_has_a_system():
+    extraction = Extraction(
+        work_id="doi:10.1/x", extractor_version="v", records=[*EXTRACTION.records, pred("p3", "0.70", ["X", "F1"])]
+    )
+
+    def batch(system_links):
+        records = [
+            {"id": "ev3", "kind": "evaluation", "name": "e", "status": "needs_review", "links": system_links},
+            {
+                "id": "r3",
+                "kind": "result",
+                "name": "r",
+                "status": "needs_review",
+                "attributes": {"extraction_id": "p3"},
+                "links": [{"relation": "evaluation", "target_id": "ev3"}],
+            },
+        ]
+        return RecordBatch(work_id="doi:10.1/x", records=[*BATCH.records, *records])
+
+    def trace(b):
+        return e2e.trace_paper(make_work(), extraction, b, GOLD, items(), FakeStore(), ready, {}, "paper-x")
+
+    named = trace(batch([{"relation": "system", "target_id": "m-bert"}]))
+    assert named["extracted"] == 3 and named["checked"] == 2 and named["linked"] == 2
+    unnamed = trace(batch([]))
+    assert unnamed["recorded"] == 3 and unnamed["linked"] == 1
