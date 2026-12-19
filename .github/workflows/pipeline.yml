@@ -56,6 +56,12 @@ on:
         required: false
         type: boolean
         default: false
+      link_matcher:
+        description: "Matcher of the link stage: ranked (free) or model (paid, inside cap_usd)"
+        required: false
+        type: choice
+        options: [ranked, model]
+        default: ranked
   repository_dispatch:
     types: [pipeline-run]
 
@@ -87,6 +93,7 @@ env:
   # A dispatched run never spends more than the repository's automatic cap.
   CAP_USD: ${{ inputs.cap_usd || vars.PIPELINE_AUTO_CAP_USD || '0' }}
   FORCE: ${{ inputs.force || false }}
+  PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
   ROOT: ${{ github.workspace }}/.pipeline
 
 jobs:

@@ -93,8 +93,11 @@ def test_a_value_rebuilt_under_new_ids_is_moved_and_its_pin_can_follow(tmp_path)
     assert report["pinned"] == {"reproduced": 0, "moved": 1, "changed": 0, "missing": 0}
     assert report["repin"] == {"e1": "intake-e"}
     assert compare.compare_paper("doi:10.1/abc", rebuilt("0.19"), old, pins)["pinned"]["missing"] == 1
-    other = rebuilt("0.91", parent="no-such-model")
-    assert compare.compare_paper("doi:10.1/abc", other, old, pins)["pinned"]["missing"] == 1
+    # the system got a new record in the rebuild: the same value under the same name still moves
+    renamed = rebuilt("0.91", parent="no-such-model")
+    assert compare.compare_paper("doi:10.1/abc", renamed, old, pins)["pinned"]["moved"] == 1
+    renamed[0]["name"] = "Another tool"
+    assert compare.compare_paper("doi:10.1/abc", renamed, old, pins)["pinned"]["missing"] == 1
 
 
 def test_printed_values_match_as_numbers_but_a_percentage_is_not_a_ratio():

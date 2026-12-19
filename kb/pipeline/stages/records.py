@@ -4,8 +4,9 @@ Input: the extraction and the links. Output: the record batch, the systems it co
 (entity requests) and the metric names outside the vocabulary. The writer is owned by the intake
 thread; until it is merged this stage runs as a stub.
 
-Today the writer links systems itself with the same `ranked` matcher; when it takes the link
-stage's decisions instead, this stage passes them through unchanged.
+The writer asks a matcher for each value's system, benchmark and dataset. It is given `ranked`,
+which repeats what the link stage decided when that stage ran `ranked`. When the link stage ran
+another matcher (the model), the writer is given that stage's system for each value instead.
 
 Eval, free: every record passes the contract model; every result links to an evaluation in the
 batch or the store; every record is needs_review; and how many extracted values became results.
@@ -19,7 +20,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import legacy
-from kb.pipeline.contracts import EvalResult, Extraction, RecordBatch, Work
+from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Work
 from kb.pipeline.stage import Context, Skip, Stage, Stop
 from kb.pipeline.stages.link import catalogue
 
@@ -43,6 +44,20 @@ def source_of(work: Work) -> str | None:
     return others[0] if others else None
 
 
+def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
+    """The matcher the writer calls for each value: `ranked`, with the system the link stage chose
+    for that value when the link stage ran a matcher of its own."""
+    if not isinstance(links, Links) or links.matcher == "ranked":
+        return ranked
+    chosen = {d.pred_id: d.system for d in links.decisions}
+
+    def matcher(mention: dict[str, Any], cat: Any) -> dict[str, Any]:
+        found = ranked(mention, cat)
+        return {**found, "system": chosen[mention["id"]]} if mention["id"] in chosen else found
+
+    return matcher
+
+
 class RecordsStage(Stage):
     name = "records"
     folder = "records"
@@ -63,7 +78,7 @@ class RecordsStage(Stage):
             raise Skip("the main article has no source record to cite")
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
-        matcher = legacy.module("link_match").MATCHERS["ranked"]
+        matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
         title = (cat.store.records.get(source_id) or {}).get("name", "")
         vocab = ctx.settings.get("vocab") or w.Vocab()
         llm = legacy.module("llm")
