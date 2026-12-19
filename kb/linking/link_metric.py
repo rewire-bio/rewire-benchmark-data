@@ -207,8 +207,10 @@ def model(headings: list[dict], vocab: Any, session: Any, titles: dict[str, str]
             print(f"stopped at the spend cap after {len({h['paper'] for h in headings if h['id'] in out})} of {len(by_paper)} papers: {stop}")
             break
         for heading in by_paper[paper] if named is not None else []:
-            hit = next((l.strip() for l in reversed(heading["labels"]) if l.strip() in named), None)
-            out[heading["id"]] = {"metric": named[hit], "by": "model"} if hit and named[hit] else writer(heading, vocab)
+            # The nearest label the model gave a concept: under ["test_f1", "mean"] the statistic
+            # is nearest and names none, and the metric is the label before it.
+            hit = next((l.strip() for l in reversed(heading["labels"]) if named.get(l.strip())), None)
+            out[heading["id"]] = {"metric": named[hit], "by": "model"} if hit else writer(heading, vocab)
     return out
 
 

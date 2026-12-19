@@ -144,3 +144,11 @@ def test_gold_cells_ask_with_their_caption_and_without_the_system_label(tmp_path
     (folder / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
     assert metric.main(["--set", "gold", "--ledger", str(tmp_path / "l.jsonl")], store, Vocab(), gold_dir=tmp_path / "gold") == 0
     assert "none      1.000" in capsys.readouterr().out
+
+
+def test_model_takes_the_nearest_label_it_gave_a_concept():
+    headings = [{"id": "h1", "paper": "p", "labels": ["(0.1, 1]", "test_auc", "mean"], "caption": ""}]
+    labels = metric.paper_labels(headings)
+    answer = {"answers": [{"label": labels.index("test_auc") + 1, "concept": "k1"}, {"label": labels.index("mean") + 1, "concept": "none"}]}
+    got = metric.decide(headings, "model", Vocab(), Session([answer]), {})
+    assert got["h1"] == {"metric": "auroc", "by": "model", "direction": "higher"}

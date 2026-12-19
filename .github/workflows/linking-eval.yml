@@ -15,7 +15,7 @@ on:
         type: string
         default: "model"
       what:
-        description: "system (results to models, link_score.py), usecase (protocols to use cases, link_usecase.py) dropped (links the record writer dropped, link_dropped.py, free) or metric (which metric a heading names, link_metric.py)"
+        description: "system (results to models, link_score.py), usecase (protocols to use cases, link_usecase.py) dropped (links the record writer dropped, link_dropped.py, free), metric (which metric a heading names, link_metric.py) or trace (what a run wrote per heading, link_trace.py, free; note = extract version, records version, paper file names)"
         required: true
         type: string
         default: "system"
@@ -92,7 +92,21 @@ jobs:
           [[ "$SET" =~ ^(dev|test|gold)$ ]] || { echo "::error::set must be dev, test or gold"; exit 1; }
           [[ "$PAPERS" =~ ^[0-9]+$ ]] || { echo "::error::papers must be a whole number"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
-          [[ "$WHAT" =~ ^(system|usecase|dropped|metric)$ ]] || { echo "::error::what must be system, usecase, dropped or metric"; exit 1; }
+          [[ "$WHAT" =~ ^(system|usecase|dropped|metric|trace)$ ]] || { echo "::error::what must be system, usecase, dropped, metric or trace"; exit 1; }
+          if [ "$WHAT" = trace ]; then
+            # Free: what a pipeline run wrote for some papers, heading by heading. The note is
+            # "<extract version> <records version> <paper file name>...", as under derived/.
+            [[ "$NOTE" =~ ^[A-Za-z0-9._\ -]+$ ]] || { echo "::error::note must be versions and paper file names"; exit 1; }
+            read -r -a ARGS <<< "$NOTE"
+            for paper in "${ARGS[@]:2}"; do
+              for part in "extract/${ARGS[0]}" "records/${ARGS[1]}"; do
+                aws s3 cp "s3://$R2_BUCKET/derived/$part/$paper.json" "$RUNNER_TEMP/${part%%/*}-$paper.json" \
+                  --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
+              done
+              python kb/linking/link_trace.py "$RUNNER_TEMP/extract-$paper.json" "$RUNNER_TEMP/records-$paper.json" --show 60
+            done
+            exit 0
+          fi
           if [ "$WHAT" = metric ]; then
             pip install -q -r kb/intake/requirements.txt 2>/dev/null || true
             python kb/linking/link_metric.py --matcher "$MATCHER" --set "$SET" --papers "$PAPERS" \
