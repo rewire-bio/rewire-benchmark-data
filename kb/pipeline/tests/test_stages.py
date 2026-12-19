@@ -34,8 +34,16 @@ def test_archive_passes_a_full_text_and_counts_missing_objects(ctx):
     assert ev.status == "pass" and ev.metrics["not_available"] == 1
 
 
-@pytest.mark.parametrize("work", [make_work(roles=("supplement",)), make_work(kind="repository")])
-def test_archive_skips_works_without_full_text(ctx, work):
+def test_archive_passes_a_data_deposit_with_no_article(ctx):
+    work = make_work(roles=("other",))
+    out = archive.ArchiveStage().run(work, {}, ctx)
+    assert out.checks == []
+    ev = archive.ArchiveStage().evaluate(work, out, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["data_deposit"] == 1 and "data deposit" in ev.notes[0]
+
+
+@pytest.mark.parametrize("work", [make_work(roles=("code",)), make_work(kind="repository")])
+def test_archive_skips_works_without_full_text_or_data(ctx, work):
     with pytest.raises(Skip):
         archive.ArchiveStage().run(work, {}, ctx)
 
