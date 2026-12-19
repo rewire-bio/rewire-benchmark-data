@@ -62,8 +62,11 @@ on:
 permissions:
   contents: read
 
+# Runs the agents start (repository_dispatch) queue apart from runs started by hand, so a large
+# agent run never holds back or replaces an evaluation run. Both write per-paper files under
+# derived/<stage>/<version>/, so two runs at once only rewrite the same content.
 concurrency:
-  group: pipeline-run
+  group: pipeline-run-${{ github.event_name == 'repository_dispatch' && 'agents' || 'manual' }}
   cancel-in-progress: false
 
 env:
