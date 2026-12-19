@@ -16,7 +16,10 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import re
+import urllib.error
+import urllib.request
 from typing import Callable
 
 Get = Callable[[str], "bytes | None"]
@@ -117,3 +120,20 @@ def files(planned: dict, get: Get) -> list[dict]:
         for i, rows in enumerate(markdown_tables(raw.decode("utf-8", "replace")), 1):
             out.append({"path": f"{path}.table-{i}.csv", "origin": origin, "bytes": as_csv(rows)})
     return out
+
+
+HOSTS = ("https://api.github.com/", "https://raw.githubusercontent.com/")
+
+
+def github_get(url: str, timeout: int = 30) -> bytes | None:
+    """GET from GitHub's API or raw file host. A GITHUB_TOKEN in the environment raises the hourly limit."""
+    if not url.startswith(HOSTS):
+        return None
+    headers = {"User-Agent": "python-urllib", "Accept": "application/vnd.github+json"}
+    if os.environ.get("GITHUB_TOKEN") and url.startswith(HOSTS[0]):
+        headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
+            return response.read()
+    except (urllib.error.URLError, TimeoutError):
+        return None

@@ -130,7 +130,8 @@ class ExtractStage(Stage):
         session = make(ctx.budget.left)
         read = ctx.settings.get("read_object", ex.sources.release_object)
         try:
-            doc = ex.extract(work.model_dump(), ctx.workdir / "extract", session, read)
+            get = ctx.settings.get("get", ex.repo.github_get)
+            doc = ex.extract(work.model_dump(), ctx.workdir / "extract", session, read, get=get)
         except llm.BudgetExceeded as stop:
             ctx.budget.charge(session.spent)
             raise Stop(str(stop)) from stop

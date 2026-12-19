@@ -54,11 +54,12 @@ def test_has_figure_by_caption_or_figure_file():
 
 
 def test_table_cells_pairs_columns_and_keeps_numbers():
-    tables = [{"caption": "Table 1", "columns": ["AUROC", "Notes"],
-               "rows": [{"label": "Zero-shot ModelA", "cells": ["0.91", "best"]}, {"label": "ModelB", "cells": ["", "x"]}]}]
+    tables = [{"caption": "Table 1", "columns": [{"group": "Test", "header": "AUROC"}, {"group": "", "header": "Notes"}],
+               "rows": [{"group": "Zero-shot", "label": "ModelA", "cells": ["0.91", "best"]},
+                        {"group": "", "label": "ModelB", "cells": ["", "x"]}]}]
     cfg = {**pdf_table_pages.DEFAULTS}
     assert pdf_table_pages.table_cells(tables, cfg) == [
-        {"value": "0.91", "row": "Zero-shot ModelA", "columns": "AUROC", "caption": "Table 1"}]
+        {"value": "0.91", "row": ["Zero-shot", "ModelA"], "columns": ["Test", "AUROC"], "caption": "Table 1"}]
     assert len(pdf_table_pages.table_cells(tables, {**cfg, "numeric_only": False})) == 3
 
 
@@ -107,9 +108,11 @@ def test_table_arm_falls_back_to_rules_when_the_call_fails(tmp_path, monkeypatch
     words, page_lines = lines(["Model", "AUROC", "AUPRC"], ["A", "0.1", "0.2"], ["B", "0.3", "0.4"], ["C", "0.5", "0.6"])
     monkeypatch.setattr(pages, "walk", lambda folder, xt, ls, skip=(): [(folder / "paper.pdf", "paper.pdf", 1, 1, None, words, page_lines)])
     monkeypatch.setattr(pages, "png", lambda page, dpi: b"png")
-    answered = FakeSession({"tables": [{"caption": "Table 1", "columns": ["AUROC"], "rows": [{"label": "A", "cells": ["0.1"]}]}]})
+    answered = FakeSession({"tables": [{"caption": "Table 1", "columns": [{"group": "", "header": "AUROC"}],
+                                        "rows": [{"group": "Base", "label": "A", "cells": ["0.1"]}]}]})
     preds = pdf_table_pages.extract(tmp_path, tmp_path, {"min_text_words": 5}, answered, 0)
-    assert [(p["value"], p["labels"], p["context"]) for p in preds] == [("0.1", ["A", "AUROC"], "Table 1")]
+    assert [(p["value"], p["labels"], p["context"]) for p in preds] == [("0.1", ["Base", "A", "AUROC"], "Table 1")]
+    assert preds[0]["row_labels"] == ["Base", "A"] and preds[0]["column_labels"] == ["AUROC"] and preds[0]["system"] == "A"
     assert "Text layer" in answered.asked[0][1]["text"]
     failed = FakeSession(None)
     assert len(pdf_table_pages.extract(tmp_path, tmp_path, {}, failed, 0)) == 6
@@ -148,8 +151,8 @@ def test_pipeline_runs_every_step_and_names_its_predictions(tmp_path, monkeypatc
 
 
 def test_table_cells_keeps_a_value_printed_with_spaces_around_its_spread():
-    tables = [{"caption": "Table 2", "columns": ["Throughput", "Note"],
-               "rows": [{"label": "100M", "cells": ["613,371 ± 22,439", "see text"]}]}]
+    tables = [{"caption": "Table 2", "columns": [{"group": "", "header": "Throughput"}, {"group": "", "header": "Note"}],
+               "rows": [{"group": "", "label": "100M", "cells": ["613,371 ± 22,439", "see text"]}]}]
     cells = pdf_table_pages.table_cells(tables, {**pdf_table_pages.DEFAULTS})
     assert [c["value"] for c in cells] == ["613,371 ± 22,439"]
 

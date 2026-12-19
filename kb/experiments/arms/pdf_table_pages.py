@@ -27,16 +27,25 @@ SCHEMA = {
         "type": "object",
         "properties": {
             "caption": {"type": "string"},
-            "columns": {"type": "array", "items": {"type": "string"}},
+            "columns": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"group": {"type": "string"}, "header": {"type": "string"}},
+                "required": ["group", "header"], "additionalProperties": False}},
             "rows": {"type": "array", "items": {
                 "type": "object",
-                "properties": {"label": {"type": "string"}, "cells": {"type": "array", "items": {"type": "string"}}},
-                "required": ["label", "cells"], "additionalProperties": False}},
+                "properties": {"group": {"type": "string"}, "label": {"type": "string"},
+                               "cells": {"type": "array", "items": {"type": "string"}}},
+                "required": ["group", "label", "cells"], "additionalProperties": False}},
         },
         "required": ["caption", "columns", "rows"], "additionalProperties": False}}},
     "required": ["tables"],
     "additionalProperties": False,
 }
+
+
+def parts(group: str, own: str) -> list[str]:
+    """A row's or column's labels, outermost first."""
+    return [x.strip() for x in (group, own) if x.strip()]
 
 
 def table_cells(tables: list[dict], cfg: dict) -> list[dict]:
@@ -48,7 +57,8 @@ def table_cells(tables: list[dict], cfg: dict) -> list[dict]:
                 # "613,371 ± 22,439" is one number: the pattern is written for values without spaces
                 if not value or (cfg["numeric_only"] and not pdf_rules.NUMERIC.match("".join(value.split()))):
                     continue
-                cells.append({"value": value, "row": row["label"], "columns": column, "caption": t["caption"]})
+                cells.append({"value": value, "row": parts(row["group"], row["label"]),
+                              "columns": parts(column["group"], column["header"]), "caption": t["caption"]})
     return cells
 
 
@@ -78,14 +88,14 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
                 cells = grounded(table_cells(answer["data"]["tables"], cfg), words, cfg)
         if cells is None:
             rules = cfg["other_pages"] == "rules" or (cfg["other_pages"] == "failed" and sent)
-            cells = pdf_rules.page_cells(words, cfg) if rules else []
+            cells = [{**c, "row": parts("", c["row"]), "columns": parts("", c["columns"])}
+                     for c in (pdf_rules.page_cells(words, cfg) if rules else [])]
         for cell in cells:
             preds.append({
                 "pred_id": f"m{len(preds):07d}", "kind": "table", "file": rel, "table_ref": None, "address": None,
-                "value": cell["value"], "labels": [cell["row"], cell["columns"]],
-                "row_labels": [cell["row"]] if cell["row"] else [],
-                "column_labels": [cell["columns"]] if cell["columns"] else [],
+                "value": cell["value"], "labels": [*cell["row"], *cell["columns"]],
+                "row_labels": cell["row"], "column_labels": cell["columns"],
                 "context": cell.get("caption") or None, "figure_id": None, "panel": None,
-                "metric": None, "system": cell["row"] or None, "unit": None, "metric_concept": None,
+                "metric": None, "system": (cell["row"] or [None])[-1], "unit": None, "metric_concept": None,
             })
     return preds
