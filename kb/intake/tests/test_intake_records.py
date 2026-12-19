@@ -39,6 +39,7 @@ def test_captions_from_xml(tmp_path):
     caps = records.Captions(tmp_path)
     assert "AUPRC" in caps({"kind": "table", "file": "a.xml", "table_ref": "a.xml#tbl2", "context": None})
     assert "AUPRC" in caps({"kind": "table", "file": "a.xml", "table_ref": None, "context": "Table 2"})
+    assert "AUPRC" in caps({"kind": "table", "file": "a.xml", "table_ref": "a.xml#tbl2#0", "context": None})
     assert caps({"kind": "text", "file": "a.xml"}) == ""
 
 
@@ -392,3 +393,21 @@ def test_heading_context_is_the_caption_and_sentences_holding_the_label():
                   lambda q, c: {}, records.Vocab(), metrics=lambda headings: seen.extend(headings) or {})
     assert [h["context"] for h in seen if h["labels"] == ["EF"]] == [["The enrichment factor (EF) is 3.3.", long[:300]]]
     assert records.defining_text({"labels": [], "caption": ""}, [long]) == []
+
+
+def test_a_number_or_range_is_never_the_system_and_the_metric_heading_may_hold_it():
+    vocab = records.Vocab()
+    cell = {"system": None, "row_labels": ["0.5–1"], "column_labels": ["CNV length", "Precision HS (%)"],
+            "labels": ["0.5–1", "CNV length", "Precision HS (%)"]}
+    assert records.system_label(cell, vocab) == "HS"
+    assert records.system_label({**cell, "column_labels": ["CNV length", "Precision (%)"]}, vocab) == "CNV length"
+    assert records.system_label({**cell, "row_labels": ["DRAGEN", ">10"]}, vocab) == "DRAGEN"
+    assert records.system_label({"labels": ["2–5", "ModelA"]}, vocab) == "ModelA"
+    assert records.system_label({"labels": ["100M", "AUROC"]}, vocab) == "100M"
+    assert [bool(records.NOT_A_NAME.match(x)) for x in ("1", ">10", "2–5", "0.5 to 1", "95%", "100M", "v2", "3 layers", "001")] == [
+        True, True, True, True, True, False, False, False, False]
+    rows = [{"row_labels": ["001"], "labels": ["001"]}, {"row_labels": ["100"], "labels": ["100"]}, {"row_labels": ["7"]}]
+    assert records.codes(rows) == {"001", "100"}
+    assert records.system_label({"row_labels": ["100"], "column_labels": ["TP"]}, vocab, records.codes(rows)) == "100"
+    assert records.mention({**cell, "pred_id": "p", "kind": "table", "file": "a.xml"}, "src", "", vocab)["labels"] == [
+        "0.5–1", "CNV length", "Precision HS (%)", "HS"]
