@@ -297,8 +297,17 @@ def spreads(records: list[dict]) -> dict[str, dict]:
     return out
 
 
-def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None) -> dict:
-    """`captions(pred)` gives the caption of a value's table for extractions that do not carry one."""
+def mention(pred: dict, source_id: str, title: str) -> dict:
+    """A value as the link stage reads it."""
+    return {"id": pred["pred_id"], "labels": [x for x in pred.get("labels") or [] if x], "locator": where(pred),
+            "paper": source_id, "paper_title": title}
+
+
+def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None) -> dict:
+    """`captions(pred)` gives the caption of a value's table for extractions that do not carry one.
+    `decide(items, predictions, catalogue)` is the link stage's choice of which label names the
+    system (link_match.decisions); without it, or where it names none, the first label that is not
+    a metric is used."""
     work = short(source_id)
     version = doc["extractor_version"]
     stamp = {"promoted_by": f"{WRITER} from kb/extractor/run.py {version}"}
@@ -306,7 +315,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "source_defined": 0, "metric_from_caption": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -315,6 +324,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
 
     spread = spreads(doc["records"])
     attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
+    matches = {p["pred_id"]: matcher(mention(p, source_id, title), catalogue) for p in doc["records"]}
+    decided = decide([mention(p, source_id, title) for p in doc["records"]], matches, catalogue) if decide else {}
     for pred in doc["records"]:
         counts["values"] += 1
         if spread_of(pred):
@@ -339,13 +350,16 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             metric, metric_label = SOURCE_DEFINED, printed_metric
             counts["source_defined"] += 1
         counts["metric_from_caption"] += read_from == "caption"
-        label = system_label(pred, vocab)
+        label = (decided.get(pred["pred_id"]) or {}).get("system_label") or ""
+        if label and label != metric_label and not vocab.heading(label):
+            counts["system_label_from_link"] += 1
+        else:
+            label = system_label(pred, vocab)
         if not label:
             counts["no_system_label"] += 1
             continue
         loc = where(pred)
-        match = matcher({"labels": [x for x in pred.get("labels") or [] if x], "locator": loc,
-                         "paper": source_id, "paper_title": title}, catalogue)
+        match = matches[pred["pred_id"]]
         group = group_of(pred)
 
         parent = match.get("system")
@@ -459,6 +473,7 @@ def catalogue_and_matcher(name: str = "ranked"):
     store = link_store.Store()
     catalogue = Catalogue(store, store.reach())
     catalogue.store = store
+    catalogue.decide = link_match.decisions
     return catalogue, link_match.MATCHERS[name]
 
 
@@ -473,7 +488,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     catalogue, matcher = catalogue_and_matcher(args.matcher)
     result = build(json.loads(args.extraction.read_text()), args.source_id, args.title, catalogue, matcher, Vocab(),
-                   Captions(args.folder) if args.folder else None)
+                   Captions(args.folder) if args.folder else None, decide=getattr(catalogue, "decide", None))
     args.out.mkdir(parents=True, exist_ok=True)
     with (args.out / "batch.jsonl").open("w") as fh:
         for rec in result["records"]:
