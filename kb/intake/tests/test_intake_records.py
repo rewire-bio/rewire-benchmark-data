@@ -374,5 +374,20 @@ def test_metric_link_names_a_heading_the_rules_cannot():
     assert by["p2"]["metric"] == records.SOURCE_DEFINED and by["p4"]["metric"] == records.SOURCE_DEFINED
     assert by["p3"]["metric"] == "auroc" and out["counts"]["metric_from_link"] == 1
     assert sorted(tuple(h["labels"]) for h in seen) == [("Bias",), ("EP-B",), ("Odd",)] and seen[0]["paper"] == "src-x"
+    assert all(h["context"] == [] for h in seen)
+
     plain = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     assert plain["counts"]["metric_from_link"] == 0
+
+
+def test_heading_context_is_the_caption_and_sentences_holding_the_label():
+    long = "We report EF, the enrichment factor, " + "x" * 400
+    rows = [{**pred("p1", "7.5", ["Net", "EF"], address="r1c1"), "column_labels": ["EF"], "row_labels": ["Net"], "system": "Net",
+             "caption": "Table 2: Screening"},
+            {**pred("t1", "3.1", ["Net"]), "kind": "text", "context": long, "metric": "AUROC"},
+            {**pred("t2", "3.2", ["Net"]), "kind": "text", "context": "The chef made beef.", "metric": "AUROC"}]
+    seen = []
+    records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
+                  lambda q, c: {}, records.Vocab(), metrics=lambda headings: seen.extend(headings) or {})
+    assert [h["context"] for h in seen if h["labels"] == ["EF"]] == [["Table 2: Screening", long[:300]]]
+    assert records.defining_text({"labels": [], "caption": ""}, [long]) == []
