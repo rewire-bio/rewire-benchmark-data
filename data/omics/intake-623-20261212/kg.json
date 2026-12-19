@@ -1,0 +1,111 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "statements": 2896449,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "6045c138058a4db6f04241c204da648ec4d9e8ebc713da80923bddeb1131d834",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-09-bd270f2c30d1",
+    "manifest_sha256": "9a5e670d9176fbc3ee249ae9e1670bc337ac93db212d98c5d7737813411a7ead",
+    "batch_sha256": "6045c138058a4db6f04241c204da648ec4d9e8ebc713da80923bddeb1131d834",
+    "added": [
+      {
+        "id": "intake-623-20261212-method-knitnet",
+        "kind": "method",
+        "label": "KnitNet",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-623-20261212-source-2611-33812-knitnet-learning-to-search-at-inference-time-for",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2611.33812] KnitNet: Learning to Search at Inference Time for Exact RNA Inverse Design",
+            "match": "near name"
+          },
+          {
+            "id": "intake-623-20261212-source-github-antonia-panescu-knitnet-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - antonia-panescu/KnitNet · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-623-20261212-source-2611-33812-knitnet-learning-to-search-at-inference-time-for",
+        "kind": "source",
+        "label": "[2611.33812] KnitNet: Learning to Search at Inference Time for Exact RNA Inverse Design",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-623-20261212-method-knitnet",
+            "in": "draft",
+            "kind": "method",
+            "label": "KnitNet",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-623-20261212-source-arxiv-org-pdf-2611-33812",
+        "kind": "source",
+        "label": "arxiv.org/pdf/2611.33812",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-600-20261208-source-arxiv-org-pdf-2611-40614",
+            "in": "release",
+            "kind": "source",
+            "label": "arxiv.org/pdf/2611.40614",
+            "match": "search"
+          }
+        ]
+      },
+      {
+        "id": "intake-623-20261212-source-github-antonia-panescu-knitnet-github",
+        "kind": "source",
+        "label": "GitHub - antonia-panescu/KnitNet · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-623-20261212-method-knitnet",
+            "in": "draft",
+            "kind": "method",
+            "label": "KnitNet",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
