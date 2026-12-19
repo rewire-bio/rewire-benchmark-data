@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-04-807c5133e53a",
+    "statements": 2896292,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "5fdc543bbb575f3f961d7e77523dea55febcbf02e5cfb2fc56de978ddc493833",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [
+    {
+      "entity": "RIPPLE",
+      "relation": "family",
+      "target": "none",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "RIPPLE",
+      "relation": "variant_of",
+      "target": "none",
+      "reason": "not supported at a location in a source"
+    },
+    {
+      "entity": "RIPPLE",
+      "relation": "alias_of",
+      "target": "none",
+      "reason": "not supported at a location in a source"
+    }
+  ],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-04-807c5133e53a",
+    "manifest_sha256": "ca6ead5a326c628141cb43da4df9a8c785752d774a48cdd51580d246f5da0fc6",
+    "batch_sha256": "5fdc543bbb575f3f961d7e77523dea55febcbf02e5cfb2fc56de978ddc493833",
+    "added": [
+      {
+        "id": "intake-571-20261204-model-ripple",
+        "kind": "model",
+        "label": "RIPPLE",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-571-20261204-source-github-abililab-ripple-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - ABILiLab/RIPPLE · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-571-20261204-source-ripple-learning-nucleotide-relations-in-an-rna-foundation-mo",
+            "in": "draft",
+            "kind": "source",
+            "label": "RIPPLE: learning nucleotide relations in an RNA foundation model, Draconitic Research",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-571-20261204-source-github-abililab-ripple-github",
+        "kind": "source",
+        "label": "GitHub - ABILiLab/RIPPLE · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-571-20261204-model-ripple",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIPPLE",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-571-20261204-source-ripple-learning-nucleotide-relations-in-an-rna-foundation-mo",
+        "kind": "source",
+        "label": "RIPPLE: learning nucleotide relations in an RNA foundation model, Draconitic Research",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-571-20261204-model-ripple",
+            "in": "draft",
+            "kind": "model",
+            "label": "RIPPLE",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
