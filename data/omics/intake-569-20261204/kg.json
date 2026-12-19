@@ -1,0 +1,176 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-04-807c5133e53a",
+    "statements": 2896292,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "67915ce91249503875d1e571a0742e28142e1cd3142ac4b724cfcb9da73bb22e",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-04-807c5133e53a",
+    "manifest_sha256": "ca6ead5a326c628141cb43da4df9a8c785752d774a48cdd51580d246f5da0fc6",
+    "batch_sha256": "67915ce91249503875d1e571a0742e28142e1cd3142ac4b724cfcb9da73bb22e",
+    "added": [
+      {
+        "id": "intake-569-20261204-model-zo1",
+        "kind": "model",
+        "label": "zo1",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-569-20261204-source-zolabs-zo1-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "zolabs/zo1 · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-569-20261204-source-2612-04139-retrieval-not-pretraining-zo-1-sets-the-state-of",
+        "kind": "source",
+        "label": "[2612.04139] Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "expansion-p3-scperteval-paper",
+            "in": "release",
+            "kind": "source",
+            "label": "Towards Principled Evaluation of Single-Cell Perturbation Prediction Models",
+            "match": "search"
+          },
+          {
+            "id": "intake-569-20261204-source-2612-04139v1-retrieval-not-pretraining-zo-1-sets-the-state-o",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2612.04139v1] Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction",
+            "match": "near name"
+          },
+          {
+            "id": "intake-569-20261204-source-github-zo-labs-zo-1-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - Zo-Labs/zo-1 · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-569-20261204-source-2612-04139v1-retrieval-not-pretraining-zo-1-sets-the-state-o",
+        "kind": "source",
+        "label": "[2612.04139v1] Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "expansion-p3-scperteval-paper",
+            "in": "release",
+            "kind": "source",
+            "label": "Towards Principled Evaluation of Single-Cell Perturbation Prediction Models",
+            "match": "search"
+          },
+          {
+            "id": "intake-569-20261204-source-2612-04139-retrieval-not-pretraining-zo-1-sets-the-state-of",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2612.04139] Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction",
+            "match": "near name"
+          },
+          {
+            "id": "intake-569-20261204-source-github-zo-labs-zo-1-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "GitHub - Zo-Labs/zo-1 · GitHub",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-569-20261204-source-github-zo-labs-zo-1-github",
+        "kind": "source",
+        "label": "GitHub - Zo-Labs/zo-1 · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-569-20261204-source-2612-04139-retrieval-not-pretraining-zo-1-sets-the-state-of",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2612.04139] Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction",
+            "match": "near name"
+          },
+          {
+            "id": "intake-569-20261204-source-2612-04139v1-retrieval-not-pretraining-zo-1-sets-the-state-o",
+            "in": "draft",
+            "kind": "source",
+            "label": "[2612.04139v1] Retrieval, not pretraining: Zo-1 sets the state of the art in single-cell perturbation prediction",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-569-20261204-source-zolabs-zo1-hugging-face",
+        "kind": "source",
+        "label": "zolabs/zo1 · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "finedna-20261101-source-finedna-card",
+            "in": "release",
+            "kind": "source",
+            "label": "FineDNA dataset card (HuggingFaceBio/FineDNA on Hugging Face)",
+            "match": "search"
+          },
+          {
+            "id": "finedna-20261101-source-carbon-x-card",
+            "in": "release",
+            "kind": "source",
+            "label": "Carbon-X model card (HuggingFaceBio/Carbon-X on Hugging Face)",
+            "match": "search"
+          },
+          {
+            "id": "model-pages-20261126-batch4-carbon-x-source-hf-api",
+            "in": "release",
+            "kind": "source",
+            "label": "Hugging Face metadata for HuggingFaceBio/Carbon-X, as served on 2026-11-26",
+            "match": "search"
+          },
+          {
+            "id": "intake-569-20261204-model-zo1",
+            "in": "draft",
+            "kind": "model",
+            "label": "zo1",
+            "match": "near name"
+          }
+        ]
+      }
+    ]
+  }
+}
