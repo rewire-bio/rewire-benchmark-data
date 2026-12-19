@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import link_metric as metric  # noqa: E402
 import link_model  # noqa: E402
@@ -99,8 +101,16 @@ def test_the_model_names_labels_once_per_paper_and_the_rules_fill_in():
     session = Session([{"answers": []}])
     metric.decide(told, "model", Vocab(), session, {})
     assert session.asked[0][1].count("- We report the median absolute error.") == 1 and "- MCC is the Matthews correlation." in session.asked[0][1]
-    stopped = metric.decide(headings, "model", Vocab(), Session([], fail=link_model.llm.BudgetExceeded("cap")), {})
-    assert stopped == {}
+    with pytest.raises(link_model.llm.BudgetExceeded):  # no paper named: the caller hears of it
+        metric.decide(headings, "model", Vocab(), Session([], fail=link_model.llm.BudgetExceeded("cap")), {})
+
+    class Capped(Session):
+        def ask(self, *args, **kwargs):
+            self.fail = link_model.llm.BudgetExceeded("cap") if self.calls["paid"] else None
+            return super().ask(*args, **kwargs)
+
+    partly = metric.decide(headings, "model", Vocab(), Capped([{"answers": []}]), {})
+    assert set(partly) == {"h1", "h2", "h3"}  # the paper finished before the cap is kept
 
 
 def test_main_scores_and_records(tmp_path, capsys):

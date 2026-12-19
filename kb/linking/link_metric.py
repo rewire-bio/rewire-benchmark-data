@@ -194,7 +194,7 @@ def name_labels(title: str, headings: list[dict], vocab: Any, session: Any) -> d
 def model(headings: list[dict], vocab: Any, session: Any, titles: dict[str, str] | None = None) -> dict[str, dict]:
     """One reading of each paper's labels by a pinned model, then each heading takes the metric of
     its nearest label that names one. Where the model names none, the writer's rules decide. A
-    run stopped at its spend cap returns the papers it finished."""
+    run stopped at its spend cap returns the papers it finished, and raises when it finished none."""
     import link_model
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for heading in headings:
@@ -204,6 +204,8 @@ def model(headings: list[dict], vocab: Any, session: Any, titles: dict[str, str]
         try:
             named = name_labels((titles or {}).get(paper, ""), by_paper[paper], vocab, session)
         except link_model.llm.BudgetExceeded as stop:
+            if not out:
+                raise  # nothing was named: the caller must hear of it, not write every heading unnamed
             print(f"stopped at the spend cap after {len({h['paper'] for h in headings if h['id'] in out})} of {len(by_paper)} papers: {stop}")
             break
         for heading in by_paper[paper] if named is not None else []:
