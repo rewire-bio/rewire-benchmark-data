@@ -1,0 +1,103 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent. The links and duplicate rulings come from its verification pass; summary is the rdf-kg-mcp draft overlay diff of this batch against the knowledge graph release. records -- add is the gate; this file is a receipt for the reviewer (#256).",
+  "kg": {
+    "release": "2026-12-16-156c3875b698",
+    "statements": 2896543,
+    "iri_base": "https://benchmarks.rewire.it/id/",
+    "kinds": {
+      "model": "rb:Model",
+      "method": "rb:Method",
+      "configuration": "rb:Configuration",
+      "pipeline": "rb:Pipeline",
+      "service": "rb:Service",
+      "benchmark": "rb:Benchmark",
+      "task": "rb:Task",
+      "protocol": "rb:Protocol",
+      "evaluator": "rb:Evaluator",
+      "dataset": "rb:Dataset",
+      "dataset_subset": "rb:DatasetSubset",
+      "baseline": "rb:Baseline",
+      "evaluation": "rb:Evaluation",
+      "result": "rb:Result",
+      "source": "rb:Source",
+      "claim": "rb:Claim",
+      "use_case": "rb:UseCase"
+    }
+  },
+  "batch_sha256": "02c4eaf27279109a3b6377beb4d54833c2a100644be43a990392ca572850a986",
+  "links": [],
+  "duplicate_rulings": [],
+  "rejected_links": [],
+  "failures": [],
+  "summary": {
+    "release": "2026-12-16-156c3875b698",
+    "manifest_sha256": "677c7e943f3de11b6fad3958ec37d4c9699deef7dbaccc407937ffb150f2f997",
+    "batch_sha256": "02c4eaf27279109a3b6377beb4d54833c2a100644be43a990392ca572850a986",
+    "added": [
+      {
+        "id": "intake-580-20261206-model-bridgerna",
+        "kind": "model",
+        "label": "BridgeRNA",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-580-20261206-source-ai4ls-bridgerna-at-bridgerna-release-nasa-ai4ls-github",
+            "in": "draft",
+            "kind": "source",
+            "label": "AI4LS/BridgeRNA at bridgerna-release · nasa/AI4LS · GitHub",
+            "match": "near name"
+          },
+          {
+            "id": "intake-580-20261206-source-nasa-compbio-nasa-bridgerna-foundation-model-hugging-face",
+            "in": "draft",
+            "kind": "source",
+            "label": "nasa-compbio/NASA-BridgeRNA-Foundation-Model · Hugging Face",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-580-20261206-source-ai4ls-bridgerna-at-bridgerna-release-nasa-ai4ls-github",
+        "kind": "source",
+        "label": "AI4LS/BridgeRNA at bridgerna-release · nasa/AI4LS · GitHub",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-580-20261206-model-bridgerna",
+            "in": "draft",
+            "kind": "model",
+            "label": "BridgeRNA",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-580-20261206-source-nasa-compbio-nasa-bridgerna-foundation-model-hugging-face",
+        "kind": "source",
+        "label": "nasa-compbio/NASA-BridgeRNA-Foundation-Model · Hugging Face",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": [
+          {
+            "id": "intake-580-20261206-model-bridgerna",
+            "in": "draft",
+            "kind": "model",
+            "label": "BridgeRNA",
+            "match": "near name"
+          }
+        ]
+      },
+      {
+        "id": "intake-580-20261206-source-nasa-launches-foundation-model-to-support-medical-research-n",
+        "kind": "source",
+        "label": "NASA Launches Foundation Model to Support Medical Research - NASA Science",
+        "links": [],
+        "warnings": [],
+        "possible_duplicates": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "schema_version": "1.0",
+  "note": "Written by the intake agent when it revised this batch after a review by the reviewer agent. One revision per pull request. A cited passage, a new wording and a ruling on a possible duplicate are the intake agent's claims; the reviewer checks each against the source and the store.",
+  "pull": 583,
+  "review": {
+    "id": 6413064283,
+    "commit": "6bce60facf91c7abf49a3503a558f7b5396b9b53",
+    "verdict_from": "marker"
+  },
+  "revised_at": "2026-12-18T16:14:32Z",
+  "model": "claude-sonnet-5-5",
+  "fields": [
+    {
+      "id": "intake-580-20261206-model-bridgerna",
+      "field": "version",
+      "verdict": "fail",
+      "problem": "r7hnr92k is the name of the training checkpoint, not a version of the resource. No version number is stated in any source. The only other identifier is the pinned revision commit, which the card calls the \"initial weights commit\". Evidence: HF model card, \"Model\" section",
+      "action": "drop",
+      "before": "r7hnr92k",
+      "after": null
+    },
+    {
+      "id": "intake-580-20261206-model-bridgerna",
+      "field": "access",
+      "verdict": "fail",
+      "problem": "Weights, config and gene tables at nasa-compbio/NASA-BridgeRNA-Foundation-Model on HF are correct. The code location is wrong: the GitHub page states BridgeRNA has moved to nasa/BridgeRNA, where all future development will happen, but the record points to github.com/nasa/AI4LS. The record's \"installed with pip\" is also unsupported: the HF card only says to \"Install the AI4LS/BridgeRNA package\" and no cited page mentions pip. Evidence: GitHub BridgeRNA page opening notice; HF model card, \"Files and use\" section and \"Install\" instruction",
+      "action": "drop",
+      "before": "Weights, config and gene tables on Hugging Face at nasa-compbio/NASA-BridgeRNA-Foundation-Model; code at github.com/nasa/AI4LS (BridgeRNA directory), installed with pip from the AI4LS repository.",
+      "after": null
+    }
+  ],
+  "derived": [],
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/50331589531"
+}
