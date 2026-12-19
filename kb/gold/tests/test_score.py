@@ -180,3 +180,11 @@ def test_qualitative_result_is_primary():
     agg = score.aggregate({"p": r})
     assert agg["precision_primary"] == 1.0 and agg["recall_primary"]["weighted"] == 1.0
     assert agg["recall_qualitative"]["weighted"] == 1.0 and agg["recall_result"]["weighted"] is None
+
+
+def test_figure_key_keeps_supplementary_figures_apart_and_consistent():
+    same = {score.fig_key(x) for x in ("Supplementary Figure S10", "Supplementary Figure 10", "Fig. S10", "Supp. Fig 10")}
+    assert same == {"figure s10"}
+    assert score.fig_key("Figure 10") == "figure 10" and score.fig_key("Figure: 4") == "figure 4"
+    assert score.fig_key("Extended Data Fig. 3") == "figure e3" and score.fig_key("Graphical abstract") == "graphical abstract"
+    assert score.fig_key(None) is None

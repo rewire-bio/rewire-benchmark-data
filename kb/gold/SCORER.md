@@ -99,8 +99,9 @@ stages. Each gold slot takes at most one prediction, and each prediction matches
   figure cells. Text: the value matches a slot and the `norm` tokens of the prediction's context
   (or its labels, if it has no context) cover at least TAU of the tokens of the gold context
   sentence, or the gold sentence's tokens cover at least TAU of the prediction context's tokens.
-  Figure: the value matches a slot and the normalised figure id (`fig`, `figure` and `supplementary
-  figure` forms reduced to `figure N` or `figure sN`) is equal; if both sides give a panel, the panels
+  Figure: the value matches a slot and the normalised figure id (`fig` and `figure` forms reduced to `figure N`;
+  a supplementary figure, written `Supplementary Figure 10`, `Supplementary Figure S10` or `Fig. S10`,
+  to `figure s10`; an extended data figure to `figure eN`) is equal; if both sides give a panel, the panels
   must be equal.
 
 **Split components.** Two predictions that match different slots of one cell (for example `0.85` to
