@@ -17,6 +17,7 @@ from link_store import SLOT_OF_KIND, SYSTEM_KINDS, Store, norm, tokens  # noqa: 
 
 SLOT_KINDS = {"system": SYSTEM_KINDS, "benchmark": {"benchmark"}, "dataset": {"dataset"}}
 BRACKETED = re.compile(r"\(([A-Za-z][A-Za-z0-9-]{1,11})\)")
+PLAIN = re.compile(r"[A-Z]?[a-z]+")
 # The closing version of a name: "2" of Kraken2, " v2" of Nucleotide Transformer v2, "-1.5" of a release.
 VERSION = re.compile(r"[\s_-]*[vV]?\d+(\.\d+)*[a-z]?$")
 
@@ -55,6 +56,7 @@ class Catalogue:
             self.name_of[entity] = store.records[entity].get("name") or ""
             own = set(tokens(store.records[entity].get("name") or ""))
             own_squashed = "".join(tokens(store.records[entity].get("name") or ""))
+            first = (tokens(store.records[entity].get("name") or "") or [""])[0]
             for name in (rec.get("name"), (rec.get("attributes") or {}).get("reported_name")):
                 key = norm(name or "")
                 # A configuration is often named after its data or setting ("K562"). Its name
@@ -62,7 +64,11 @@ class Catalogue:
                 # name or starts with it ("DNABERT2 117M" for "DNABERT-2").
                 shares = any(len(t) >= 3 and t in own for t in key.split()) or (
                     len(own_squashed) >= 4 and key.replace(" ", "").startswith(own_squashed))
-                if rec["kind"] == "configuration" and not shares:
+                # One plain word out of the middle of the system's name ("Coverage" for "Fragment
+                # coverage (fragment midpoint counts)") is a measure or a feature, not its name. A
+                # word written as a name is ("AVI", "GATK", "DeepSets").
+                inside = bool(PLAIN.fullmatch((name or "").strip())) and key in own and key != first
+                if rec["kind"] == "configuration" and (not shares or inside):
                     continue
                 if len(key) >= 2:
                     self.names[slot][key][entity] |= papers
