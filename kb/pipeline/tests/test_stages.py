@@ -246,8 +246,9 @@ def test_link_helpers():
 
 
 def writer_module(records_out):
-    def build(doc, source_id, title, cat, matcher, vocab, captions, decide=None, reuse=None):
+    def build(doc, source_id, title, cat, matcher, vocab, captions, decide=None, reuse=None, systems=None):
         assert source_id == "src-x" and title == "Title" and vocab == "V"
+        assert systems([{"name": "B"}], title) == {"B": "model"}
         return {
             "records": records_out,
             "entity_requests": [{"name": "B"}],
@@ -279,10 +280,23 @@ GOOD = [
 def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     monkeypatch.setattr(legacy, "exists", lambda rel: True)
     linked.settings["writer"] = lambda: writer_module(GOOD)
+    session = types.SimpleNamespace(spent=0.25)
+    linked.settings["session"] = lambda cap: session
+    linked.settings["systems"] = lambda candidates, title, asked: {
+        c["name"]: "model" for c in candidates if asked is session
+    }
     stage = records.RecordsStage()
-    assert stage.ready() is None and len(stage.code_files()) == 2
+    assert stage.ready() is None and len(stage.code_files()) == 4
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
-    assert isinstance(out, RecordBatch) and len(out.records) == 2
+    assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
+    llm = legacy.module("llm")
+
+    def over(candidates, title, asked):
+        raise llm.BudgetExceeded("the cap is spent")
+
+    linked.settings["systems"] = over
+    with pytest.raises(Stop):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
     ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
     assert ev.status == "pass" and ev.metrics["kept_share"] == 0.5 and ev.metrics["entity_requests"] == 1
 

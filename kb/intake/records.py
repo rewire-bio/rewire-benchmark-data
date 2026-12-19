@@ -329,8 +329,11 @@ def mention(pred: dict, source_id: str, title: str) -> dict:
             "paper": source_id, "paper_title": title}
 
 
-def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None) -> dict:
-    """`reuse` maps an evaluation id this writer would make to the id of the same evaluation already in
+def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None, systems=None) -> dict:
+    """`systems(candidates, title)` says which labels with no record in the catalogue name a system, as
+    {label: kind} (systems.judge). Each gets a record of that kind with its configuration under it;
+    without it such labels stay configurations with no parent, listed as entity requests.
+    `reuse` maps an evaluation id this writer would make to the id of the same evaluation already in
     the store (the inverse of compare's `repin`). Results then link to the existing evaluation and no
     new evaluation record is written.
     `captions(pred)` gives the caption of a value's table for extractions that do not carry one.
@@ -344,7 +347,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "system_created": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -423,9 +426,13 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                                                  "parameters": {"reason": "unextracted"}}, **stamp}})
         if not parent:
             req = requests.setdefault(label.casefold(), {"name": label, "kind": "model or method",
-                                                         "work_id": doc["work_id"], "where": []})
+                                                         "work_id": doc["work_id"], "where": [], "beside": []})
             if len(req["where"]) < 3 and loc not in req["where"]:
                 req["where"].append(loc)
+            req["configuration"] = config_id
+            for other in pred.get("labels") or []:
+                if other and other != label and other not in req["beside"] and len(req["beside"]) < 6:
+                    req["beside"].append(other)
 
         benchmark = match.get("benchmark")
         proto_id = f"intake-{work}-protocol-{short(group)}"
@@ -515,10 +522,28 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         counts["dataset_linked"] += linked_dataset
 
     counts["evaluation_reused"] = len(reused)
+    kinds = systems(list(requests.values()), title) if systems and requests else {}
+    for key, req in list(requests.items()):
+        kind = kinds.get(req["name"])
+        if not kind:
+            continue
+        label, config = req["name"], out[req["configuration"]]
+        system_id = f"intake-{work}-{kind}-{short(label.casefold())}"
+        out[system_id] = {"id": system_id, "kind": kind, "name": label[:500],
+                          "description": f"{label}, as named in {title or source_id}."[:1000],
+                          "status": "needs_review", "facets": {}, "source_ids": [source_id], "links": [],
+                          "attributes": {"reported_name": label, "source_locator": config["attributes"]["source_locator"],
+                                         "provenance_note": "Created from a result label judged to name a system; "
+                                                            "no record in the catalogue matched it.",
+                                         "missing_metadata": {"version": {"reason": "unextracted"}}, **stamp}}
+        config["links"] = [{"relation": "configuration_of", "target_id": system_id}]
+        counts["system_created"] += 1
+        del requests[key]
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
-            "entity_requests": sorted(requests.values(), key=lambda r: r["name"].casefold()),
+            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside")} for r in requests.values()),
+                                      key=lambda r: r["name"].casefold()),
             "metric_requests": sorted(({"printed": k, "values": n} for k, n in unknown_metrics.items()),
                                       key=lambda r: -r["values"])}
 
