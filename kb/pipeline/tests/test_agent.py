@@ -162,6 +162,32 @@ def test_runner_failed_run_is_not_stored(tmp_path: Path) -> None:
     assert not (tmp_path / "llm").exists()
 
 
+def test_runner_keeps_answers_when_claude_code_exits_with_an_error(tmp_path: Path) -> None:
+    from claude_agent_sdk import ClaudeSDKError
+
+    def failing(with_result: bool):
+        async def query(prompt: str, options: Any):
+            async for message in scripted([("submit", {"x": "c"})], result(error=True) if with_result else None)(
+                prompt, options
+            ):
+                yield message
+            raise ClaudeSDKError("Reached maximum number of turns")
+
+        return query
+
+    answers: list = []
+    runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=failing(True))
+    record = runner.run(Task("s", "p", [submit_tool(answers)], answers))
+    assert record["answers"] == ["c"] and record["stop"] == "error_max_turns" and runner.counts["paid"] == 1
+    again: list = []
+    runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=failing(False))
+    record = runner.run(Task("s2", "p", [submit_tool(again)], again))
+    assert record["stop"].startswith("error: Reached") and record["turns"] == 1
+    assert record["cost_usd"] == pytest.approx(harness.worst_cost("deepseek/deepseek-v4-pro", "s2", "p", 30), abs=1e-6)
+    lost = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=failing(False))
+    assert lost.run(Task("s3", "p", [submit_tool([])], []))["is_error"] and lost.counts["failed"] == 1
+
+
 def test_runner_without_result_raises(tmp_path: Path) -> None:
     runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=scripted([]))
     with pytest.raises(RuntimeError):

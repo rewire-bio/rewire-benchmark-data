@@ -130,7 +130,7 @@ def _sdk_query() -> QueryFn:  # pragma: no cover - the real SDK, which starts Cl
 async def _drive(
     task: Task, provider: str, model: str, effort: str, max_turns: int, budget: float, query: QueryFn
 ) -> dict[str, Any]:
-    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, ToolUseBlock
+    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKError, ResultMessage, ToolUseBlock
 
     server = server_for(task.tools)
     options = ClaudeAgentOptions(
@@ -149,13 +149,30 @@ async def _drive(
     )
     calls: list[dict[str, Any]] = []
     result: Any = None
-    async for message in query(prompt=task.prompt, options=options):
-        if isinstance(message, AssistantMessage):
-            for block in message.content:
-                if isinstance(block, ToolUseBlock):
-                    calls.append({"tool": block.name.rsplit("__", 1)[-1], "input": block.input})
-        elif isinstance(message, ResultMessage):
-            result = message
+    try:
+        async for message in query(prompt=task.prompt, options=options):
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, ToolUseBlock):
+                        calls.append({"tool": block.name.rsplit("__", 1)[-1], "input": block.input})
+            elif isinstance(message, ResultMessage):
+                result = message
+    except ClaudeSDKError as error:
+        # Claude Code exits with an error after an error result (for example the turn limit); the
+        # answers submitted before it are kept. With no result there is no usage: the worst case is
+        # counted as spent.
+        if result is None:
+            return {
+                "answers": task.answers,
+                "calls": calls,
+                "turns": len(calls),
+                "stop": f"error: {str(error)[:200]}",
+                "is_error": True,
+                "usage": {},
+                "cost_usd": round(worst_cost(model, task.system, task.prompt, max_turns), 6),
+                "provider": provider,
+                "model": model,
+            }
     if result is None:
         raise RuntimeError("the agent ended without a result")
     usage = dict(result.usage or {})
@@ -183,7 +200,7 @@ class Runner:
         provider: str,
         model: str,
         effort: str = "medium",
-        max_turns: int = 16,
+        max_turns: int = 30,
         query: QueryFn | None = None,
     ):
         if provider not in PROVIDERS:
@@ -213,7 +230,7 @@ class Runner:
         )
         self.spent += record["cost_usd"]
         self.answers_cost += record["cost_usd"]
-        if record["is_error"] or not record["answers"]:
+        if not record["answers"]:
             self.counts["failed"] += 1
             return {**record, "cached": False}  # not stored: a later run asks again
         self.counts["paid"] += 1
