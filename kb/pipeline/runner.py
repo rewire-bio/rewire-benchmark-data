@@ -9,8 +9,9 @@ For each paper, each stage in order:
   `force` reruns every stage from `start` even when its output is current.
 - A stage that is not ready runs as a stub: nothing is stored and later stages are skipped for the
   paper, with the reason in the report.
-- A paid stage spends from one budget for the whole run; at the cap the run stops, and what was
-  made so far is kept.
+- A paid stage spends from one budget for the whole run. A stage that would go past the cap stops
+  for that paper (the stages after it are skipped); later papers still run, so those whose outputs
+  are stored are scored without spending.
 """
 
 from __future__ import annotations
@@ -81,8 +82,8 @@ def run_paper(
     start: int,
     stop: int,
     force: bool,
-) -> tuple[PaperRun, bool]:
-    """One paper through the stages. Returns its report and whether the run must stop (cap reached)."""
+) -> PaperRun:
+    """One paper through the stages."""
     outputs: dict[str, BaseModel] = {}
     hashes: dict[str, str] = {}
     runs: list[StageRun] = []
@@ -178,7 +179,8 @@ def run_paper(
                         cost_usd=round(ctx.budget.spent_usd - spent_before, 4),
                     )
                 )
-                return PaperRun(work_id=work.work_id, stages=runs), True
+                blocked = f"{stage.name} stopped at the spend cap"
+                continue
             except Exception as exc:
                 tail = traceback.format_exception_only(exc)[-1].strip()
                 runs.append(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=tail))
@@ -204,7 +206,7 @@ def run_paper(
         assert output is not None
         outputs[stage.name] = output
         hashes[stage.name] = payload_hash(env.payload)
-    return PaperRun(work_id=work.work_id, stages=runs), False
+    return PaperRun(work_id=work.work_id, stages=runs)
 
 
 def summary(stages: list[Stage], papers: list[PaperRun]) -> dict[str, dict[str, Any]]:
@@ -245,12 +247,7 @@ def run(
     for s in stages[start : stop + 1]:
         if versions[s.name] != "stub":
             store.describe(s.folder, versions[s.name], {**s.describe(), **made_by})
-    papers = []
-    for work in works:
-        paper, halt = run_paper(work, stages, versions, store, ctx, start, stop, force)
-        papers.append(paper)
-        if halt:
-            break
+    papers = [run_paper(work, stages, versions, store, ctx, start, stop, force) for work in works]
     return RunReport(
         run_id=run_id or started.replace(":", "").replace("-", ""),
         started_at=started,
