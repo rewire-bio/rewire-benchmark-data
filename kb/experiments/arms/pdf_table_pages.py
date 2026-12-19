@@ -48,16 +48,41 @@ def parts(group: str, own: str) -> list[str]:
     return [x.strip() for x in (group, own) if x.strip()]
 
 
+LABEL_CHARS = 40
+
+
+def is_number(value: str) -> bool:
+    # "613,371 ± 22,439" is one number: the pattern is written for values without spaces
+    return bool(pdf_rules.NUMERIC.match("".join(value.split())))
+
+
+def label_columns(table: dict) -> set[int]:
+    """Columns that hold a second row label (a "Precision" column of BF16, FP8): most of their
+    filled cells are short text, not numbers."""
+    out = set()
+    for i in range(len(table["columns"])):
+        filled = [row["cells"][i].strip() for row in table["rows"] if i < len(row["cells"]) and row["cells"][i].strip()]
+        text = [v for v in filled if not is_number(v) and len(v) <= LABEL_CHARS]
+        if len(filled) >= 2 and 2 * len(text) > len(filled):
+            out.add(i)
+    return out
+
+
 def table_cells(tables: list[dict], cfg: dict) -> list[dict]:
+    """A value's row labels are the row's group and label, then the row's cells in label columns
+    to the left of the value. `system` is the row's own label."""
     cells = []
     for t in tables:
+        labels = label_columns(t) if cfg["numeric_only"] else set()
         for row in t["rows"]:
-            for column, value in zip(t["columns"], row["cells"]):
+            for i, (column, value) in enumerate(zip(t["columns"], row["cells"])):
                 value = value.strip()
-                # "613,371 ± 22,439" is one number: the pattern is written for values without spaces
-                if not value or (cfg["numeric_only"] and not pdf_rules.NUMERIC.match("".join(value.split()))):
+                if not value or (cfg["numeric_only"] and not is_number(value)):
                     continue
-                cells.append({"value": value, "row": parts(row["group"], row["label"]),
+                own = parts(row["group"], row["label"])
+                more = [row["cells"][j].strip() for j in sorted(labels) if j < i and row["cells"][j].strip()
+                        and not is_number(row["cells"][j])]
+                cells.append({"value": value, "row": [*own, *more], "system": (own or [None])[-1],
                               "columns": parts(column["group"], column["header"]), "caption": t["caption"]})
     return cells
 
@@ -96,6 +121,6 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
                 "value": cell["value"], "labels": [*cell["row"], *cell["columns"]],
                 "row_labels": cell["row"], "column_labels": cell["columns"],
                 "context": cell.get("caption") or None, "figure_id": None, "panel": None,
-                "metric": None, "system": (cell["row"] or [None])[-1], "unit": None, "metric_concept": None,
+                "metric": None, "system": cell.get("system") or (cell["row"] or [None])[-1], "unit": None, "metric_concept": None,
             })
     return preds
