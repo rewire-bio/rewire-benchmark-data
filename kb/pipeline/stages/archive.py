@@ -2,7 +2,9 @@
 
 Input: one work manifest (kb/works/build.py). Output: the manifest and a byte check of each article
 file (kb/works/check_bytes.py). Eval: the paper passes when at least one article file is a real full
-text; a landing page, an abstract or a missing object fails it.
+text; a landing page, an abstract or a missing object fails it. A data deposit (a work with data
+files and no article, such as a Zenodo record whose tables are the results) passes with no checks,
+and the extract stage reads its data files.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from kb.pipeline.contracts import Archived, EvalResult, FileCheck, Work
 from kb.pipeline.stage import Context, Skip, Stage
 
 ARTICLE_ROLES = ("article-xml", "article-pdf", "article-html")
+DATA_ROLES = ("supplement", "other")
 
 
 def release_object(sha: str) -> bytes | None:  # pragma: no cover - network
@@ -32,8 +35,9 @@ class ArchiveStage(Stage):
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Archived:
         articles = [f for f in work.files if f.role in ARTICLE_ROLES]
-        if work.kind != "paper" or not articles:
-            raise Skip("no full text in the archive")
+        data = [f for f in work.files if f.role in DATA_ROLES]
+        if work.kind != "paper" or not (articles or data):
+            raise Skip("no full text or data files in the archive")
         checks_by_role = legacy.module("check_bytes").CHECKS
         read = ctx.settings.get("read_object", release_object)
         checks = []
@@ -48,13 +52,17 @@ class ArchiveStage(Stage):
         ok = sum(c.verdict == "ok" for c in output.checks)
         missing = sum(c.verdict == "not-available" for c in output.checks)
         notes = [f"{c.role} {c.sha256[:12]} is {c.verdict}" for c in output.checks if c.verdict != "ok"]
+        deposit = not output.checks
+        if deposit:
+            notes.append("a data deposit: no article, its data files are read")
         return EvalResult(
-            status="pass" if ok else "fail",
+            status="pass" if ok or deposit else "fail",
             metrics={
                 "article_files": len(output.checks),
                 "article_ok": ok,
                 "not_available": missing,
                 "full_text": int(ok > 0),
+                "data_deposit": int(deposit),
             },
             notes=notes,
         )
