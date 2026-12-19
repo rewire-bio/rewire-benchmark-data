@@ -214,3 +214,45 @@ def test_ingest_files_uploads_and_unindexed_objects(tmp_path, monkeypatch):
         assert validate.validate(str(tmp_path / "out/archive")) == (True, 3, 3)
     assert ingest.normalise("arxiv:2401.01234v2") == "arxiv:2401.01234"
     assert ingest.normalise("doi:10.1101/2024.01.02.123456v2") == "doi:10.1101/2024.01.02.123456"
+
+
+def test_code_repositories_ride_along_without_new_versions(tmp_path):
+    import ingest
+    pdf = b"%PDF article"
+    objects = store(tmp_path, [pdf])
+    w = work("doi:10.1/x", "paper", [pdf], [("article-pdf", "application/pdf", "https://x.org/x.pdf")])
+    first = migrate.migrate([w], objects, None, tmp_path / "a", CREATED, "first")
+    again = migrate.migrate([w], objects, tmp_path / "a/archive", tmp_path / "b", CREATED, "same")
+    assert first["outcome"] == {"new": 1} and again["outcome"] == {"unchanged": 1}
+    up = tmp_path / "inbox/2026-12-18/r1"
+    up.mkdir(parents=True)
+    (up / "upload.json").write_text(json.dumps({"work_id": "doi:10.1/x", "files": [], "code_repositories": [
+        {"url": "https://github.com/a/b", "relation": "own"}, {"url": "https://github.com/c/d"}, "junk"]}))
+    lost = tmp_path / "inbox/2026-12-18/r2"
+    lost.mkdir(parents=True)
+    (lost / "upload.json").write_text(json.dumps({"work_id": "doi:10.9/none", "files": [],
+                                                  "code_repositories": [{"url": "https://github.com/e/f"}]}))
+    extras = ingest.run([], tmp_path / "inbox", objects, tmp_path / "a/archive", tmp_path / "reports", CREATED)
+    repo_only = [x for x in extras if x["work_id"] == "doi:10.1/x"][0]
+    assert repo_only["files"] == [] and len(repo_only["code_repositories"]) == 2
+    rep = migrate.migrate([w], objects, tmp_path / "a/archive", tmp_path / "c", CREATED, "repos", extras)
+    assert rep["outcome"] == {"new-version": 1}
+    doc = json.loads(next((tmp_path / "c/archive").rglob("ro-crate-metadata.json")).read_text())
+    root = next(e for e in doc["@graph"] if e["@id"] == "./")
+    assert root["codeRepository"] == ["https://github.com/a/b"]
+    back, _, _ = crate.files_from_crate(doc)
+    assert back["code_repositories"][1] == {"url": "https://github.com/c/d", "relation": "mentioned"}
+    merged = migrate.merge_repos([{"url": "u", "relation": "mentioned"}], [{"url": "u", "relation": "own"}])
+    assert merged == [{"url": "u", "relation": "own"}]
+
+
+def test_data_files_are_supplements():
+    import build
+    paper = lambda origin, media="binary/octet-stream": build.file_role({"media_type": media, "origin": origin}, "paper")
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/sciadv.x_data_files_s1_and_s2.zip") == "supplement"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/elife-1-supp1.xlsx") == "supplement"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/ADVS-s001.docx") == "supplement"
+    assert paper("https://zenodo.org/api/records/1/files/calls.bed/content") == "supplement"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.pdf", "application/pdf") == "article-pdf"
+    assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.xml", "application/xml") == "article-xml"
+    assert paper("https://x.org/paper.pdf", "application/pdf") == "article-pdf"

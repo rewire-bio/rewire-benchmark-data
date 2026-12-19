@@ -141,6 +141,10 @@ def crate(work: dict, names: dict[str, str]) -> dict:
             "rw:sourceRecords": [{k: v for k, v in r.items() if v is not None} for r in work.get("versions") or []]}
     if work.get("year"):
         root["datePublished"] = str(work["year"])
+    repos = work.get("code_repositories") or []
+    if repos:
+        root["codeRepository"] = [r["url"] for r in repos if r.get("relation") == "own"]
+        root["rw:codeRepositories"] = [{"url": r["url"], "relation": r.get("relation", "mentioned")} for r in repos]
     if len(licences) == 1 and None not in licences:
         root["license"] = {"@id": licences.pop()}
     descriptor = {"@id": METADATA, "@type": "CreativeWork", "conformsTo": {"@id": RO_CRATE}, "about": {"@id": "./"}}
@@ -167,4 +171,6 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
     work = {"work_id": root["identifier"], "kind": root.get("rw:kind", "other"), "title": root.get("name"),
             "year": root.get("datePublished"), "flags": root.get("rw:flags", []),
             "versions": root.get("rw:sourceRecords", []), "files": files}
+    if root.get("rw:codeRepositories"):
+        work["code_repositories"] = root["rw:codeRepositories"]
     return work, files, names

@@ -266,6 +266,8 @@ jobs:
       - run: python3 kb/board.py
       - name: Duplicate rules against the store
         run: python3 -m unittest discover -s kb/tests
+      - name: Every verified supplement in the archive index is labelled as one
+        run: python3 kb/archive_agent/eval.py roles
       - name: Deterministic record identity on fixture
         run: python3 kb/tools/ingest_twice.py
       - name: Find discrepancies from the database

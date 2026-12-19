@@ -135,7 +135,7 @@ class TestArchiveOne(unittest.TestCase):
         self.assertEqual(sorted(f["role"] for f in r["files"]), ["article-pdf", "supplement"])
         with mock.patch.object(agent.browser_tier, "run", side_effect=RuntimeError("crash")):
             r = self.run_one([{"raw": PDF, "role": "article-pdf", "via": "pmc-oa", "url": "u"}], browser_factory=B)
-        self.assertIn("crash", r["log"][-1]["error"])
+        self.assertIn("crash", [s for s in r["log"] if s["tier"] == 3][-1]["error"])
 
 
 class TestOpenSources(unittest.TestCase):
