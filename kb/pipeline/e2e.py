@@ -10,14 +10,17 @@ traced through the stages:
                 the cell (kb/linking/link_benchmark.py cell_truth), or, when only this paper
                 supports that system, a new system the writer made (with no configuration_of
                 parent, or one the writer also made)
+    metric      the result's metric is the one the store gives the cell
     ready       the result is comparison-ready (kb/compare: metric, direction, unit, system,
                 assessment, data, origin)
 
-Whether a system is right can only be checked on the cells the store gives a system for, so the
-score is taken over those cells: `e2e` is the share of them that pass all four steps, and each
-step's share of them is reported, so the stage that loses most cells is the one to fix. The
-other cells are reported beside it ("not in the store"), with how many were extracted and
-recorded. The target is 0.90.
+Whether a system is right can only be checked on the cells the store gives a system for, and
+whether one result can be compared with another only where the store gives a metric with a
+direction (higher or lower is better), so the score is taken over those cells: `e2e` is the
+share of them that pass every step, and each step's share of them is reported, so the stage
+that loses most cells is the one to fix. The other cells are reported beside it ("not in the
+store", and "undirected" for cells the store holds with no metric direction), with how many of
+all cells were extracted and recorded. The target is 0.90.
 """
 
 from __future__ import annotations
@@ -33,11 +36,14 @@ from kb.pipeline import legacy
 from kb.pipeline.contracts import Extraction, RecordBatch, Work
 from kb.pipeline.stages.extract import GOLD, extractor, gold_papers, gold_paths, remap
 
-STEPS = ("extracted", "recorded", "linked", "ready")
-# Over the cells the store gives a system for (STEPS), and over every primary cell (all_*).
-COUNTS = ("cells", *STEPS, "all_cells", "all_extracted", "all_recorded")
+STEPS = ("extracted", "recorded", "linked", "metric", "ready")
+DIRECTED = ("higher", "lower")
+# Over the cells scored (STEPS), the checkable cells with no direction, and every primary cell (all_*).
+COUNTS = ("cells", *STEPS, "undirected", "all_cells", "all_extracted", "all_recorded")
 
-Truths = dict[str, dict[str, Any]]  # cell id -> {"system": canonical id, "status": "existing" | "new"}
+# cell id -> {"system": canonical id, "status": "existing" | "new", and when the store's results
+# there agree: "metric", "direction", "unit"}
+Truths = dict[str, dict[str, Any]]
 
 
 def primary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -84,6 +90,9 @@ def trace_paper(
     counts = dict.fromkeys(COUNTS, 0)
     for cell in primary(gold_rows):
         truth = truths.get(cell["cell_id"])
+        if truth is not None and truth.get("direction") not in DIRECTED:
+            counts["undirected"] += 1
+            truth = None
         counts["all_cells"] += 1
         counts["cells"] += truth is not None
         pred = matched.get(cell["cell_id"])
@@ -102,6 +111,9 @@ def trace_paper(
         if not linked(view, view.link(evaluation, "system") if evaluation else None, truth, made):
             continue
         counts["linked"] += 1
+        if (result.get("attributes") or {}).get("metric") != truth.get("metric"):
+            continue
+        counts["metric"] += 1
         if ready(view, [result]).get("ready"):
             counts["ready"] += 1
     return counts
@@ -128,7 +140,11 @@ def share(n: int, d: int) -> float | None:
 def summarise(per_paper: dict[str, dict[str, int]]) -> dict[str, Any]:
     """Shares per step, over all cells and averaged per paper."""
     total = {k: sum(c.get(k, 0) for c in per_paper.values()) for k in COUNTS}
-    out: dict[str, Any] = {"papers": len(per_paper), **total, "not_in_store": total["all_cells"] - total["cells"]}
+    out: dict[str, Any] = {
+        "papers": len(per_paper),
+        **total,
+        "not_in_store": total["all_cells"] - total["cells"] - total["undirected"],
+    }
     for step in STEPS:
         out[f"{step}_share"] = share(total[step], total["cells"])
         shares = [c[step] / c["cells"] for c in per_paper.values() if c.get("cells")]

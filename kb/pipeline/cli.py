@@ -99,10 +99,11 @@ def table(report: RunReport) -> str:
         lines += [
             "",
             f"End to end on {e['papers']} dev gold papers: e2e {e['e2e']} over the {e['cells']} result cells "
-            f"the store gives a system for (extracted {e['extracted_share']}, recorded {e['recorded_share']}, "
-            f"linked {e['linked_share']}, ready {e['ready_share']}). Of all {e['all_cells']} cells, "
-            f"extracted {e['all_extracted_share']}, recorded {e['all_recorded_share']}; "
-            f"{e['not_in_store']} are not in the store.",
+            f"the store gives a system and a metric direction for (extracted {e['extracted_share']}, "
+            f"recorded {e['recorded_share']}, linked {e['linked_share']}, metric {e.get('metric_share')}, "
+            f"ready {e['ready_share']}). Of all {e['all_cells']} cells, extracted {e['all_extracted_share']}, "
+            f"recorded {e['all_recorded_share']}; {e['not_in_store']} are not in the store and "
+            f"{e.get('undirected', 0)} have no direction there.",
         ]
     if reasons:
         lines += ["", *(f"- {x}" for x in reasons)]
