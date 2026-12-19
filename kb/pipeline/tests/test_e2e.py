@@ -112,55 +112,84 @@ def ready(view, results):
     return {"ready": 1}
 
 
+TRUTHS = {"a": {"system": "m-bert", "status": "existing"}, "b": {"system": "m-cnn", "status": "existing"}}
+
+
+def trace(batch=BATCH, extraction=EXTRACTION, truths=TRUTHS, ok=ready):
+    return e2e.trace_paper(make_work(), extraction, batch, GOLD, items(), FakeStore(), ok, {}, truths)
+
+
 def test_a_cell_counts_only_when_every_stage_got_it_right():
-    counts = e2e.trace_paper(make_work(), EXTRACTION, BATCH, GOLD, items(), FakeStore(), ready, {}, "paper-x")
+    counts = trace()
     assert counts == {
-        "cells": 3,
-        "no_truth": 1,
-        "checked": 2,
-        "agree": 1,
+        "cells": 2,
         "extracted": 2,
         "recorded": 2,
         "linked": 1,
         "ready": 1,
+        "all_cells": 3,
+        "all_extracted": 2,
+        "all_recorded": 2,
     }
-    not_ready = e2e.trace_paper(
-        make_work(), EXTRACTION, BATCH, GOLD, items(), FakeStore(), lambda v, r: {"ready": 0}, {}, "paper-x"
-    )
+    not_ready = trace(ok=lambda v, r: {"ready": 0})
     assert not_ready["ready"] == 0 and not_ready["linked"] == 1
-    unrecorded = e2e.trace_paper(
-        make_work(),
-        EXTRACTION,
-        RecordBatch(work_id="w", records=BATCH.records[:2]),
-        GOLD,
-        items(),
-        FakeStore(),
-        ready,
-        {},
-        "paper-x",
+    unrecorded = trace(batch=RecordBatch(work_id="w", records=BATCH.records[:2]))
+    assert unrecorded["extracted"] == 2 and unrecorded["recorded"] == 0 and unrecorded["all_recorded"] == 0
+
+
+def test_cells_the_store_has_no_system_for_are_counted_apart():
+    extraction = Extraction(
+        work_id="doi:10.1/x", extractor_version="v", records=[*EXTRACTION.records, pred("p3", "0.70", ["X", "F1"])]
     )
-    assert unrecorded["extracted"] == 2 and unrecorded["recorded"] == 0
+    r3 = {
+        "id": "r3",
+        "kind": "result",
+        "name": "r",
+        "status": "needs_review",
+        "attributes": {"extraction_id": "p3"},
+        "links": [{"relation": "evaluation", "target_id": "ev1"}],
+    }
+    counts = trace(batch=RecordBatch(work_id="w", records=[*BATCH.records, r3]), extraction=extraction)
+    assert counts["all_extracted"] == counts["all_recorded"] == 3
+    assert counts["cells"] == counts["recorded"] == 2 and counts["linked"] == 1
 
 
-def test_truth_join_skips_ties_and_values_without_shared_labels():
-    store = FakeStore()
-    store.results.append({"id": "s5", "attributes": {"printed_value": "0.5", "source_locator": "A"}, "_t": "z"})
-    rows = [*GOLD, cell("e", "0.5", ["A"], []), cell("f", "0.5", ["A"], [])]
-    assert e2e.truth_by_cell(store, rows, "paper-x") == {"a": "m-bert", "b": "m-cnn"}
+def new_system(cid, parent=None):
+    links = [{"relation": "configuration_of", "target_id": parent}] if parent else []
+    return {"id": cid, "kind": "configuration", "name": "c", "status": "needs_review", "links": links}
+
+
+def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_one():
+    truths = {"a": {"system": "m-own", "status": "new"}}
+
+    def batch(system, extra):
+        ev = {
+            "id": "ev1",
+            "kind": "evaluation",
+            "name": "e",
+            "status": "needs_review",
+            "links": [{"relation": "system", "target_id": system}],
+        }
+        return RecordBatch(work_id="w", records=[ev, *extra, BATCH.records[2]])
+
+    assert trace(batch("c-new", [new_system("c-new")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", "m-bert")]), truths=truths)["linked"] == 0
+    assert trace(batch("m-bert", []), truths=truths)["linked"] == 0
+    no_system = RecordBatch(work_id="w", records=[{**BATCH.records[0].model_dump(), "links": []}, BATCH.records[2]])
+    assert trace(no_system, truths=truths)["recorded"] == 1 and trace(no_system, truths=truths)["linked"] == 0
 
 
 def test_summarise_gives_shares_overall_and_per_paper():
+    p = {"cells": 4, "extracted": 4, "recorded": 2, "linked": 2, "ready": 1}
     out = e2e.summarise(
         {
-            "p": {"cells": 4, "no_truth": 0, "extracted": 4, "recorded": 2, "linked": 2, "ready": 1},
-            "q": {"cells": 0, "no_truth": 0, "extracted": 0, "recorded": 0, "linked": 0, "ready": 0},
+            "p": {**p, "all_cells": 10, "all_extracted": 8, "all_recorded": 5},
+            "q": dict.fromkeys(e2e.COUNTS, 0),
         }
     )
     assert out["e2e"] == out["ready_share"] == 0.25 and out["recorded_per_paper"] == 0.5 and out["papers"] == 2
-    assert out["linked_agree_share"] is None
-    assert e2e.summarise({"q": {k: 0 for k in e2e.COUNTS}})["e2e"] is None
-    checked = {**dict.fromkeys(e2e.COUNTS, 1), "checked": 4, "agree": 3}
-    assert e2e.summarise({"p": checked})["linked_agree_share"] == 0.75
+    assert out["all_extracted_share"] == 0.8 and out["all_recorded_share"] == 0.5 and out["not_in_store"] == 6
+    assert e2e.summarise({"q": dict.fromkeys(e2e.COUNTS, 0)})["e2e"] is None
 
 
 def test_score_runs_over_the_gold_papers_that_reached_records(tmp_path, monkeypatch):
@@ -172,41 +201,21 @@ def test_score_runs_over_the_gold_papers_that_reached_records(tmp_path, monkeypa
     monkeypatch.setattr(e2e, "gold_paths", lambda p: {})
     e2e.gold_papers.cache_clear()
     outputs = {"extract": EXTRACTION, "records": BATCH}
+    asked = []
+
+    def truths(store, rows, paper):
+        asked.append(paper)
+        return TRUTHS
+
     got = e2e.score(
         [make_work(), make_work("doi:10.1/other"), make_work("github:o/r")],
         lambda stage, work: outputs[stage] if work.work_id == "doi:10.1/x" else None,
         ready=ready,
         store=FakeStore(),
         gold_dir=tmp_path,
+        truths=truths,
     )
     e2e.gold_papers.cache_clear()
-    assert got["papers"] == 1 and got["e2e"] == round(1 / 3, 4) and got["per_paper"]["doi:10.1/x"]["cells"] == 3
+    assert got["papers"] == 1 and got["e2e"] == 0.5 and got["per_paper"]["doi:10.1/x"]["all_cells"] == 3
+    assert asked == ["paper-x"]
     assert e2e.score([make_work()], lambda s, w: None, ready=ready, store=FakeStore(), gold_dir=tmp_path) is None
-
-
-def test_a_cell_the_store_does_not_hold_counts_as_linked_when_it_has_a_system():
-    extraction = Extraction(
-        work_id="doi:10.1/x", extractor_version="v", records=[*EXTRACTION.records, pred("p3", "0.70", ["X", "F1"])]
-    )
-
-    def batch(system_links):
-        records = [
-            {"id": "ev3", "kind": "evaluation", "name": "e", "status": "needs_review", "links": system_links},
-            {
-                "id": "r3",
-                "kind": "result",
-                "name": "r",
-                "status": "needs_review",
-                "attributes": {"extraction_id": "p3"},
-                "links": [{"relation": "evaluation", "target_id": "ev3"}],
-            },
-        ]
-        return RecordBatch(work_id="doi:10.1/x", records=[*BATCH.records, *records])
-
-    def trace(b):
-        return e2e.trace_paper(make_work(), extraction, b, GOLD, items(), FakeStore(), ready, {}, "paper-x")
-
-    named = trace(batch([{"relation": "system", "target_id": "m-bert"}]))
-    assert named["extracted"] == 3 and named["checked"] == 2 and named["linked"] == 2
-    unnamed = trace(batch([]))
-    assert unnamed["recorded"] == 3 and unnamed["linked"] == 1

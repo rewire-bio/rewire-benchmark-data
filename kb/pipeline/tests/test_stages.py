@@ -378,3 +378,28 @@ def test_legacy_loader(tmp_path, monkeypatch):
     with pytest.raises(SyntaxError):
         legacy.file("broken.py", "kb_broken")
     assert "kb_broken" not in __import__("sys").modules
+
+
+def test_compare_counts_moved_pinned_results_as_kept_and_carries_the_repin(ctx, monkeypatch):
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+
+    def compare_paper(work_id, records, old=None, pins=None):
+        return {
+            "work_id": work_id,
+            "pinned": {"reproduced": 1, "moved": 2, "changed": 0, "missing": 1},
+            "comparison_ready": 1.0,
+            "results": 2,
+            "lacking": {},
+            "repin": {"e-old": "e-new"},
+        }
+
+    ctx.settings.update(
+        current=lambda: ("OLD", set()), check=lambda: types.SimpleNamespace(compare_paper=compare_paper)
+    )
+    stage = compare.CompareStage()
+    out = stage.run(make_work(), {"records": RecordBatch(work_id="doi:10.1/x", records=GOOD)}, ctx)
+    assert out.repin == {"e-old": "e-new"}
+    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert ev.status == "fail" and ev.notes == ["1 pinned results changed or missing"]
+    assert ev.metrics["pinned_kept_share"] == 0.75 and ev.metrics["pinned_moved"] == 2
+    assert ev.metrics["repinned_evaluations"] == 1
