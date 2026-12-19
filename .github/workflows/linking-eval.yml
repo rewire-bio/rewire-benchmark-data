@@ -98,12 +98,14 @@ jobs:
             # "<extract version> <records version> <paper file name>...", as under derived/.
             [[ "$NOTE" =~ ^[A-Za-z0-9._\ -]+$ ]] || { echo "::error::note must be versions and paper file names"; exit 1; }
             read -r -a ARGS <<< "$NOTE"
+            pip install -q -r kb/intake/requirements.txt 2>/dev/null || true
             for paper in "${ARGS[@]:2}"; do
               for part in "extract/${ARGS[0]}" "records/${ARGS[1]}"; do
                 aws s3 cp "s3://$R2_BUCKET/derived/$part/$paper.json" "$RUNNER_TEMP/${part%%/*}-$paper.json" \
                   --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
               done
-              python kb/linking/link_trace.py "$RUNNER_TEMP/extract-$paper.json" "$RUNNER_TEMP/records-$paper.json" --show 60
+              python kb/linking/link_trace.py "$RUNNER_TEMP/extract-$paper.json" "$RUNNER_TEMP/records-$paper.json" --show 60 \
+                $([ "$MATCHER" = model ] && echo --ask) --cap-usd "$CAP_USD"
             done
             exit 0
           fi

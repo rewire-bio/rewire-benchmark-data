@@ -42,3 +42,40 @@ def test_main_prints_each_view(tmp_path, capsys):
     assert link_trace.main([str(tmp_path / "e.json"), str(tmp_path / "r.json"), "--show", "5"]) == 0
     out = capsys.readouterr().out
     assert "TRACE r: 3 values, 2 results" in out and "-- systems" in out and '"label": "EF"' in out
+
+
+class Writer:
+    @staticmethod
+    def numeric(printed):
+        return (printed if printed.replace(".", "").isdigit() else None, False)
+
+    @staticmethod
+    def spread_of(value):
+        return ("standard_deviation", "value") if value.get("spread") else None
+
+    @staticmethod
+    def heading_of(value, caption, paper):
+        return {"id": "|".join(value["labels"]) + caption, "paper": paper, "labels": value["labels"], "caption": caption}
+
+    @staticmethod
+    def defining_text(heading, sentences):
+        return [s for s in sentences if heading["labels"][-1] in s]
+
+
+class Vocab:
+    @staticmethod
+    def metric(value, caption=""):
+        return ("accuracy", "label", "Acc") if "Acc" in value["labels"] else (None, "", "")
+
+
+def test_unnamed_headings_are_the_ones_the_writer_sends():
+    extraction = {"records": [
+        {"kind": "table", "value": "4.1", "labels": ["A", "EF"], "caption": "Enrichment"},
+        {"kind": "table", "value": "4.3", "labels": ["A", "EF"], "caption": "Enrichment"},
+        {"kind": "table", "value": "0.9", "labels": ["A", "Acc"]},
+        {"kind": "table", "value": "0.1", "labels": ["A", "sd"], "spread": True},
+        {"kind": "table", "value": "n/a", "labels": ["A", "odd"]},
+        {"kind": "text", "value": "x", "labels": [], "context": "The enrichment factor (EF) is high."},
+    ]}
+    got = link_trace.unnamed(extraction, Writer, Vocab, "p")
+    assert [(h["labels"], h["caption"], h["context"]) for h in got] == [(["A", "EF"], "Enrichment", ["The enrichment factor (EF) is high."])]

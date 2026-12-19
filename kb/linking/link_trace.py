@@ -47,11 +47,51 @@ def trace(extraction: dict, batch: dict) -> dict[str, Any]:
             "unwritten": unwritten, "requests": body(batch).get("metric_requests") or []}
 
 
+def unnamed(extraction: dict, writer: Any, vocab: Any, paper: str) -> list[dict]:
+    """The headings the record writer sends to the metric step: those of numeric values its
+    rules cannot name, each with the paper's sentences that hold its label (records.build)."""
+    values = body(extraction)["records"]
+    out: dict[str, dict] = {}
+    for value in values:
+        caption = value.get("caption") or ""
+        if writer.numeric(value["value"].strip())[0] is not None and not writer.spread_of(value) and not vocab.metric(value, caption)[0]:
+            heading = writer.heading_of(value, caption, paper)
+            out.setdefault(heading["id"], heading)
+    sentences = list(dict.fromkeys(v["context"] for v in values if v["kind"] == "text" and v.get("context")))
+    for heading in out.values():
+        heading["context"] = writer.defining_text(heading, sentences)
+    return list(out.values())
+
+
+def answers(extraction: dict, title: str, cache: Path, cap_usd: float) -> None:  # pragma: no cover - the paid client
+    """Print what the metric step's model says of each unnamed label of the paper. Answers a
+    pipeline run already paid for are replayed from the cache."""
+    import link_metric
+    import link_model
+    vocab = link_metric.writer_vocab()
+    import records
+    asked = unnamed(extraction, records, vocab, "paper")
+    session = link_model.llm.Session(cache, cap_usd)
+    print(f"-- model: {len(asked)} unnamed headings")
+    for caption in sorted({h["caption"] for h in asked} - {""})[:20]:
+        print(f"caption: {caption[:400]}")
+    for text in list(dict.fromkeys(t for h in asked for t in h["context"]))[:40]:
+        print(f"sentence: {text}")
+    named = link_metric.name_labels(title, asked, vocab, session) or {}
+    for label in link_metric.paper_labels(asked):
+        print(f"label {label!r}: {named.get(label, 'not answered')}")
+    print(f"spent ${session.spent:.4f}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("extraction", type=Path)
     ap.add_argument("records", type=Path)
     ap.add_argument("--show", type=int, default=40)
+    ap.add_argument("--ask", action="store_true", help="also print the metric step's answer for each unnamed label")
+    ap.add_argument("--title", default="")
+    ap.add_argument("--cache", type=Path, default=Path(__file__).resolve().parent / ".cache")
+    ap.add_argument("--cap-usd", type=float, default=0.0)
     args = ap.parse_args(argv)
     got = trace(json.loads(args.extraction.read_text()), json.loads(args.records.read_text()))
     print(f"TRACE {args.records.stem}: {got['values']} values, {got['results']} results")
@@ -59,9 +99,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"-- {name}")
         for key, n in got[name].most_common(args.show):
             print(f"x{n} {key!r}")
+    print(f"-- counts {json.dumps(body(json.loads(args.records.read_text())).get('counts') or {})}")
     print("-- metric requests")
     for request in got["requests"][: args.show]:
         print(json.dumps(request)[:300])
+    if args.ask:  # pragma: no cover - the paid client
+        answers(json.loads(args.extraction.read_text()), args.title, args.cache, args.cap_usd)
     return 0
 
 
