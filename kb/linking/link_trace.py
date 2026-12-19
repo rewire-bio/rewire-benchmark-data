@@ -16,7 +16,8 @@ from typing import Any
 
 def body(doc: dict) -> dict:
     """The stage's document, with or without the pipeline's envelope round it."""
-    return doc["output"] if "records" not in doc and isinstance(doc.get("output"), dict) else doc
+    inner = next((doc[k] for k in ("payload", "output") if isinstance(doc.get(k), dict)), None)
+    return inner if "records" not in doc and inner is not None else doc
 
 
 def trace(extraction: dict, batch: dict) -> dict[str, Any]:

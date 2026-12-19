@@ -7,7 +7,7 @@ import link_trace  # noqa: E402
 
 
 def docs():
-    extraction = {"output": {"records": [
+    extraction = {"payload": {"records": [
         {"pred_id": "v1", "labels": ["Model A", "EF"], "caption": "Table 1"},
         {"pred_id": "v2", "labels": ["Model A", "Acc"], "context": "Table 2"},
         {"pred_id": "v3", "labels": ["n"]},
