@@ -70,6 +70,7 @@ class RecordsStage(Stage):
             vocab,
             None,
             decide=legacy.module("link_match").decisions,
+            reuse=ctx.settings.get("reuse_evaluations"),
         )
         return RecordBatch(
             work_id=work.work_id,

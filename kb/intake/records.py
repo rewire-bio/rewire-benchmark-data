@@ -314,8 +314,11 @@ def mention(pred: dict, source_id: str, title: str) -> dict:
             "paper": source_id, "paper_title": title}
 
 
-def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None) -> dict:
-    """`captions(pred)` gives the caption of a value's table for extractions that do not carry one.
+def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None) -> dict:
+    """`reuse` maps an evaluation id this writer would make to the id of the same evaluation already in
+    the store (the inverse of compare's `repin`). Results then link to the existing evaluation and no
+    new evaluation record is written.
+    `captions(pred)` gives the caption of a value's table for extractions that do not carry one.
     `decide(items, predictions, catalogue)` is the link stage's choice of which label names the
     system (link_match.decisions); without it, or where it names none, the first label that is not
     a metric is used."""
@@ -341,6 +344,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     # from the repository file.
     origins = {f["path"]: f["origin"] for f in doc.get("files") or [] if f.get("origin")}
     in_repository: dict[tuple, list[Decimal]] = {}
+    reused: set[str] = set()
     for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
@@ -428,18 +432,22 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                                           "missing_metadata": {"split_manifest": {"reason": "unextracted"}}}})
 
         eval_id = f"intake-{work}-eval-{short(config_id, proto_id, dataset)}"
-        put({"id": eval_id, "kind": "evaluation", "name": f"{label}: {name}"[:500],
-             "description": f"Evaluation of {label} under {name[:250].rstrip('.')}.",
-             "status": "needs_review", "facets": {}, "source_ids": [source_id],
-             "links": [{"relation": "assessment", "target_id": proto_id},
-                       {"relation": "data", "target_id": dataset},
-                       {"relation": "system", "target_id": config_id}],
-             "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)},
-                            "origin": origin_of(pred, caption),
-                            "protocol": name[:500], "source_locator": loc, **stamp,
-                            "missing_metadata": {"budget": {"reason": "unreported"},
-                                                 "checkpoint_revision": {"reason": "unextracted"},
-                                                 "split_manifest": {"reason": "unextracted"}}}})
+        if eval_id in (reuse or {}):
+            eval_id = reuse[eval_id]
+            reused.add(eval_id)
+        else:
+            put({"id": eval_id, "kind": "evaluation", "name": f"{label}: {name}"[:500],
+                 "description": f"Evaluation of {label} under {name[:250].rstrip('.')}.",
+                 "status": "needs_review", "facets": {}, "source_ids": [source_id],
+                 "links": [{"relation": "assessment", "target_id": proto_id},
+                           {"relation": "data", "target_id": dataset},
+                           {"relation": "system", "target_id": config_id}],
+                 "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)},
+                                "origin": origin_of(pred, caption),
+                                "protocol": name[:500], "source_locator": loc, **stamp,
+                                "missing_metadata": {"budget": {"reason": "unreported"},
+                                                     "checkpoint_revision": {"reason": "unextracted"},
+                                                     "split_manifest": {"reason": "unextracted"}}}})
 
         # A label that is only the metric's name adds nothing; "AUROC (test)" stays, as it tells two results apart.
         bare = metric_label if printed_metric or metric_label.strip().casefold() in vocab.metrics else None
@@ -487,6 +495,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         counts["benchmark_linked"] += bool(benchmark)
         counts["dataset_linked"] += linked_dataset
 
+    counts["evaluation_reused"] = len(reused)
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,

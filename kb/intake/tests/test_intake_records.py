@@ -294,3 +294,13 @@ def test_cells_with_the_same_labels_keep_the_printed_metric_name_first():
                         lambda q, c: {}, records.Vocab())
     qualifiers = sorted(r["attributes"]["metric_qualifier"] for r in out["records"] if r["kind"] == "result")
     assert qualifiers == ["metric as printed: Vendi", "metric as printed: Vendi; cell r2c1"]
+
+
+def test_an_evaluation_already_in_the_store_is_linked_to_and_not_written_again():
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": [pred("p1", "0.9", ["Net", "AUROC"], address="r1c1")]}
+    first = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    made = next(r["id"] for r in first["records"] if r["kind"] == "evaluation")
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), reuse={made: "old-eval"})
+    assert not [r for r in out["records"] if r["kind"] == "evaluation"] and out["counts"]["evaluation_reused"] == 1
+    result = next(r for r in out["records"] if r["kind"] == "result")
+    assert result["links"] == [{"relation": "evaluation", "target_id": "old-eval"}] and first["counts"]["evaluation_reused"] == 0
