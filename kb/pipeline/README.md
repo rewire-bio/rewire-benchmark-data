@@ -53,7 +53,8 @@ id's sha256 whenever that changed it, so two ids never share a file. For each pa
 - **The extract stage adopts the bucket runner's work.** A document stored by `extract-bucket.yml`
   at `derived/extractions/<version>/` is used when its version and source files match the paper.
 - **One spend cap per run.** Paid stages spend from `--cap-usd` (default 0, which only replays
-  stored answers). At the cap the run stops and keeps what it made.
+  stored answers). A paper whose next call would pass the cap stops there; the other papers
+  still run, so stored outputs are scored for free.
 - **Every run writes a report** to `derived/runs/<run>.json`: each paper and stage, its status, cost
   and eval, and per stage the eval averaged over papers. `--summary` writes the table as Markdown.
   The exit code is 1 when a stage errors, and with `--strict` also when an eval fails.

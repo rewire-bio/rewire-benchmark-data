@@ -97,11 +97,13 @@ def test_an_error_is_reported_not_stored(tmp_path, ctx):
     assert store.read("a", "v1", "doi:10.1/x") is None and len(report.papers) == 2
 
 
-def test_the_cap_stops_the_whole_run(tmp_path):
+def test_the_cap_stops_a_paper_and_later_papers_still_run(tmp_path):
     ctx = Context(workdir=tmp_path, budget=Budget(cap_usd=1.0))
     report = runner.run([make_work(), make_work("doi:10.1/y")], chain("stop", ""), Store(tmp_path), ctx)
-    assert len(report.papers) == 1 and report.spent_usd == 0.5
-    assert report.papers[0].stages[0].cost_usd == 0.5 and "spend cap" in report.papers[0].stages[0].reason
+    assert len(report.papers) == 2 and report.spent_usd == 1.0
+    first = report.papers[0].stages
+    assert first[0].cost_usd == 0.5 and "spend cap" in first[0].reason
+    assert first[1].status == "skipped" and first[1].reason == "a stopped at the spend cap"
 
 
 def test_spend_is_recorded_per_stage(tmp_path):
