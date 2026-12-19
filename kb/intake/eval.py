@@ -127,6 +127,41 @@ def score_paper(gold: list[dict], items: dict, preds: list[dict], built: dict, v
     return n
 
 
+def repository(gold: list[dict], preds: list[dict], vocab) -> dict[str, int]:
+    """How the values read from the paper's own repository agree with the gold of the paper.
+
+    A gold result cell printed with at least two decimals is paired with a repository value when
+    exactly one rounds to it. For the pairs: whether the repository value's system label is the
+    gold's system, and whether its metric is the gold's. `covered` over `gold_decimal` is the share
+    of the paper's printed results the repository also holds."""
+    from decimal import Decimal
+    stored = []
+    for p in preds:
+        number = records.numeric(p["value"].strip())[0] if (p.get("file") or "").startswith("repository-") else None
+        if number is not None:
+            stored.append((Decimal(number), p))
+    n = dict.fromkeys(("repository_values", "gold_decimal", "covered", "paired", "system_agree", "metric_judged", "metric_agree"), 0)
+    n["repository_values"] = len(stored)
+    for cell in gold:
+        printed, percent = records.numeric(str(cell.get("printed_value") or "").strip())
+        if cell.get("category") != "result" or printed is None or -Decimal(printed).as_tuple().exponent < 2:
+            continue
+        n["gold_decimal"] += 1
+        twins = [p for number, p in stored if records.rounds_to(number, printed, True)]
+        n["covered"] += bool(twins)
+        if len(twins) != 1:
+            continue
+        n["paired"] += 1
+        sem = cell.get("semantic") or {}
+        ours = records.system_label(twins[0], vocab)
+        n["system_agree"] += bool(sem.get("system_printed")) and (same(ours, sem["system_printed"]) or within(ours, sem["system_printed"]))
+        concept = sem.get("metric_concept") or vocab.named(sem.get("metric_printed") or "")[0]
+        if concept:
+            n["metric_judged"] += 1
+            n["metric_agree"] += vocab.metric(twins[0], twins[0].get("caption") or "")[0] == concept
+    return n
+
+
 def shares(n: dict[str, int]) -> dict[str, float | None]:
     def share(a, b):
         return round(n[a] / n[b], 4) if n[b] else None
@@ -169,7 +204,17 @@ def main(argv=None) -> int:
     ap.add_argument("--gold", required=True, type=Path)
     ap.add_argument("--preds", required=True, type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--repository", action="store_true", help="score repository values against the gold instead")
     args = ap.parse_args(argv)
+    if args.repository:
+        vocab, total = records.Vocab(), {}
+        for folder in sorted(p for p in args.gold.iterdir() if (args.preds / f"{p.name}.jsonl").is_file()):
+            gold = [json.loads(x) for x in (folder / "gold.jsonl").read_text().splitlines() if x.strip()]
+            preds = [json.loads(x) for x in (args.preds / f"{folder.name}.jsonl").read_text().splitlines() if x.strip()]
+            for k, v in repository(gold, preds, vocab).items():
+                total[k] = total.get(k, 0) + v
+        print(json.dumps(total))
+        return 0
     result = run(args.gold, args.preds)
     if args.out:
         args.out.write_text(json.dumps(result, indent=1) + "\n")

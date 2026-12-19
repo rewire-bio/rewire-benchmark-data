@@ -114,7 +114,7 @@ class ExtractStage(Stage):
         if raw.get("extractor_version") != self.version():
             return None
         files = sorted(f["sha256"] for f in ex.paper_files(work.model_dump()))
-        if sorted(raw.get("sources") or []) != files:
+        if sorted(raw.get("sources") or []) != files or not ex.repositories_read(raw, work.model_dump()):
             return None
         return Extraction.model_validate(raw)
 
@@ -130,7 +130,8 @@ class ExtractStage(Stage):
         session = make(ctx.budget.left)
         read = ctx.settings.get("read_object", ex.sources.release_object)
         try:
-            doc = ex.extract(work.model_dump(), ctx.workdir / "extract", session, read)
+            get = ctx.settings.get("get", ex.repo.github_get)
+            doc = ex.extract(work.model_dump(), ctx.workdir / "extract", session, read, get=get)
         except llm.BudgetExceeded as stop:
             ctx.budget.charge(session.spent)
             raise Stop(str(stop)) from stop

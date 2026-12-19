@@ -160,6 +160,7 @@ jobs:
       - name: Run
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}  # reads public repositories of papers at a higher hourly limit
         run: |
           extra=()
           [ "$FORCE" = "true" ] && extra+=(--force)

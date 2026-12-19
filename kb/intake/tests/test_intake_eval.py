@@ -66,3 +66,21 @@ def test_writer_is_scored_on_gold_result_cells(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(records, "catalogue_and_matcher", lambda: (Catalogue(), lambda q, c: {}))
     assert writer_eval.main(["--gold", str(tmp_path / "gold"), "--preds", str(preds), "--out", str(tmp_path / "o.json")]) == 0
     assert json.loads(capsys.readouterr().out)["written"] == 0.8 and (tmp_path / "o.json").is_file()
+
+
+def test_repository_values_are_scored_against_the_gold(tmp_path, capsys):
+    def stored(pid, value, row, col, file="repository-0/results.csv"):
+        return {**pred(pid, "B2", value, row, col), "file": file}
+    gold = [cell("c1", "r1c1", "0.91", "AUROC", "Net"), cell("c2", "r2c1", "0.80", "AUROC", "BLAST"),
+            cell("c3", "r3c1", "12", "n", "Net"), cell("c4", "r4c1", "0.55", "AUROC", "Other")]
+    preds = [stored("q1", "0.9127", "Net", "AUROC"), stored("q2", "0.8011", "Tool", "F1"), stored("q3", "0.8049", "X", "F1"),
+             stored("q4", "0.5512", "Other", "AUROC", file="article.xml"), stored("q5", "n/a", "Net", "AUROC")]
+    got = writer_eval.repository(gold, preds, records.Vocab())
+    assert got == {"repository_values": 3, "gold_decimal": 3, "covered": 2, "paired": 1, "system_agree": 1,
+                   "metric_judged": 1, "metric_agree": 1}
+    folder = tmp_path / "gold" / "p1"
+    folder.mkdir(parents=True)
+    (folder / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in gold))
+    (tmp_path / "p1.jsonl").write_text("".join(json.dumps(p) + "\n" for p in preds))
+    assert writer_eval.main(["--gold", str(tmp_path / "gold"), "--preds", str(tmp_path), "--repository"]) == 0
+    assert json.loads(capsys.readouterr().out)["paired"] == 1

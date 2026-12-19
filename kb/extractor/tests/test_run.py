@@ -1,6 +1,8 @@
 import hashlib
 import io
 import json
+
+import pytest
 import sys
 import zipfile
 from pathlib import Path
@@ -16,6 +18,7 @@ SHA = hashlib.sha256(XML).hexdigest()
 
 class Session:
     answers_cost = 0.0
+    columns = ("1",)
 
     def __init__(self):
         self.calls = {"cached": 0, "paid": 0, "failed": 0}
@@ -24,7 +27,7 @@ class Session:
         self.calls["paid"] += 1
         self.answers_cost += 0.01
         if "columns" in schema["properties"]:
-            return {"data": {"columns": [{"column": "1", "role": "result", "metric": "AUROC", "unit": ""}]}}
+            return {"data": {"columns": [{"column": c, "role": "result", "metric": "AUROC", "unit": ""} for c in self.columns]}}
         return {"data": None}
 
 
@@ -126,7 +129,7 @@ def test_command_extracts_pending_papers_and_stops_at_the_cap(tmp_path, monkeypa
     session.spent = 0.0
     monkeypatch.setattr(run.llm, "Session", lambda cache, cap, fallback=None: session)
     monkeypatch.setattr(run.sources, "release_object", lambda sha: XML if sha == SHA else None)
-    monkeypatch.setattr(run.extract, "__defaults__", (run.sources.release_object,))
+    monkeypatch.setattr(run.extract, "__defaults__", (run.sources.release_object, None))
     assert run.main(["--works", str(works), "--out", str(tmp_path / "out"), "--list-sources", str(tmp_path / "ids")]) == 0
     assert (tmp_path / "ids").read_text() == "s1\n"
     assert run.main(["--works", str(works), "--out", str(tmp_path / "out")]) == 0
@@ -161,3 +164,74 @@ def test_untyped_file_is_typed_from_its_bytes_when_the_paper_is_read(tmp_path):
     finally:
         run.sources.build_folder = real
     assert seen["paths"] == ["article-xml-0.xml", "supplement-1.pdf"]
+
+
+def test_result_files_of_the_papers_own_repository_are_extracted_with_their_origin(tmp_path):
+    api, raw = "https://api.github.com/repos/lab/tool", "https://raw.githubusercontent.com/lab/tool/abc"
+    tree = {"tree": [{"path": "results/scores.csv", "type": "blob", "size": 30}]}
+    pages = {f"{api}/commits/HEAD": json.dumps({"sha": "abc"}).encode(),
+             f"{api}/git/trees/abc?recursive=1": json.dumps(tree).encode(),
+             f"{raw}/results/scores.csv": b"Model,AUROC\nA,0.93\nB,0.81\n"}
+    paper = {**work([f("article-xml")]), "code_repositories": [
+        {"url": "https://github.com/lab/tool", "relation": "own"}, {"url": "https://github.com/other/lib", "relation": "mentioned"},
+        {"url": "https://github.com/lab/gone", "relation": "own"}]}
+    session = Session()
+    session.columns = ("1", "B")  # the markup table's second column, and column B of the repository's sheet
+    doc = run.extract(paper, tmp_path, session, read_object=lambda sha: XML if sha == SHA else None, get=pages.get)
+    gone, tool = "https://github.com/lab/gone", "https://github.com/lab/tool"
+    assert doc["repositories"] == [{"url": gone, "repository": gone, "commit": None, "files": 0},
+                                   {"url": tool, "repository": tool, "commit": "abc", "files": 1, "truncated": False}]
+    assert run.repositories_read(doc, paper) and not run.repositories_read(doc, {**paper, "code_repositories": []})
+    assert not run.repositories_read({}, paper) and run.repositories_read({}, work([]))
+    pinned = {**paper, "code_repositories": [{"url": tool, "relation": "own", "commit": "abc"}]}
+    only_raw = {k: v for k, v in pages.items() if "commits/HEAD" not in k}
+    again = run.extract(pinned, tmp_path / "c", session, read_object=lambda sha: XML if sha == SHA else None, get=only_raw.get)
+    assert again["repositories"][0]["commit"] == "abc" and again["repositories"][0]["files"] == 1
+    assert doc["sources"] == [SHA]
+    [from_repo] = [x for x in doc["files"] if "origin" in x]
+    assert from_repo["path"] == "repository-1/results/scores.csv" and from_repo["origin"] == f"{raw}/results/scores.csv"
+    values = sorted(r["value"] for r in doc["records"] if r["file"].startswith("repository-1/"))
+    assert values == ["0.81", "0.93"]
+    without = run.extract(paper, tmp_path / "b", Session(), read_object=lambda sha: XML if sha == SHA else None)
+    assert without["repositories"] == [] and all("origin" not in x for x in without["files"])
+
+
+def test_repository_paths_that_leave_the_folder_are_dropped(monkeypatch):
+    monkeypatch.setattr(run.repo, "plan", lambda url, get, commit=None: {"repository": url, "commit": "c", "paths": [], "truncated": False})
+    monkeypatch.setattr(run.repo, "files", lambda planned, get: [{"path": "../x.csv", "origin": "o", "bytes": b"a,b\n"},
+                                                                 {"path": "ok.csv", "origin": "o", "bytes": b"a,b\n"}])
+    entries, read, blobs = run.repository_files({"code_repositories": [{"url": "https://github.com/a/b", "relation": "own"}]}, None)
+    assert [e["path"] for e in entries] == ["repository-0/ok.csv"] and len(blobs) == 1 and read[0]["files"] == 2
+
+
+def test_github_get_asks_only_github(monkeypatch):
+    asked = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b"ok"
+
+    def urlopen(request, timeout):
+        asked.append((request.full_url, request.get_header("Authorization")))
+        if "fail" in request.full_url:
+            raise run.repo.urllib.error.URLError("down")
+        if "gone" in request.full_url or "limited" in request.full_url:
+            code = 404 if "gone" in request.full_url else 403
+            raise run.repo.urllib.error.HTTPError(request.full_url, code, "no", {}, None)
+        return Response()
+    monkeypatch.setattr(run.repo.urllib.request, "urlopen", urlopen)
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    assert run.repo.github_get("https://example.org/x") is None and asked == []
+    assert run.repo.github_get("https://api.github.com/repos/a/b") == b"ok"
+    assert run.repo.github_get("https://raw.githubusercontent.com/a/b/c/f.csv") == b"ok"
+    assert run.repo.github_get("https://api.github.com/repos/a/gone") is None
+    for url in ("https://api.github.com/fail", "https://api.github.com/limited"):
+        with pytest.raises(run.repo.Unavailable):
+            run.repo.github_get(url)
+    assert [a[1] for a in asked] == ["Bearer t", None, "Bearer t", "Bearer t", "Bearer t"]
