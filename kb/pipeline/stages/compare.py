@@ -5,7 +5,9 @@ judgements rest on them), how many the rebuild reproduced, changed or lost; and 
 paper's rebuilt results that a comparison can use, with what the others lack
 (/mnt/project-files/research/downstream-requirements-2026-12-18.md).
 
-Eval, free: passes when no pinned result is changed or missing. A paper the store pins nothing for
+Eval, free: passes when no pinned result is changed or missing. A pinned result found with the
+same system and printed value under a new evaluation is "moved", not lost; `repin` maps the old
+evaluation to the new one so the judgements resting on it can be repinned. A paper the store pins nothing for
 passes on that count, and its comparison-ready share is still reported.
 """
 
@@ -59,6 +61,7 @@ class CompareStage(Stage):
             comparison_ready=out["comparison_ready"],
             results=out["results"],
             lacking=out["lacking"],
+            repin=out.get("repin", {}),
         )
 
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
@@ -69,6 +72,8 @@ class CompareStage(Stage):
             "pinned": pinned,
             **{f"pinned_{k}": v for k, v in sorted(p.items())},
             "pinned_reproduced_share": round(p.get("reproduced", 0) / pinned, 4) if pinned else None,
+            "pinned_kept_share": round((p.get("reproduced", 0) + p.get("moved", 0)) / pinned, 4) if pinned else None,
+            "repinned_evaluations": len(output.repin),
             "comparison_ready": output.comparison_ready,
             "results": output.results,
         }

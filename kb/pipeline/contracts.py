@@ -154,10 +154,11 @@ class Comparison(Closed):
     """Stage compare: the rebuilt records against the current store, for one paper."""
 
     work_id: str
-    pinned: dict[str, int]  # reproduced, changed, missing
+    pinned: dict[str, int]  # reproduced, moved (same content, new evaluation), changed, missing
     comparison_ready: float | None = None  # share of the paper's rebuilt results a comparison can use
     results: int = 0
     lacking: dict[str, int] = {}  # what the results that are not comparison-ready lack, by field
+    repin: dict[str, str] = {}  # pinned evaluation id -> the rebuilt evaluation holding its results
 
 
 # ------------------------------------------------------------------------------------------ envelope

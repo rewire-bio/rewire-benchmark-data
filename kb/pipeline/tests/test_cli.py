@@ -148,7 +148,10 @@ def test_the_end_to_end_score_is_reported_when_records_ran(tmp_path, works, monk
             "recorded_share": 1.0,
             "linked_share": 0.5,
             "ready_share": 0.5,
-            "no_truth": 0,
+            "all_cells": 5,
+            "all_extracted_share": 0.8,
+            "all_recorded_share": 0.6,
+            "not_in_store": 2,
         }
 
     monkeypatch.setattr(cli.e2e, "score", score)
@@ -166,6 +169,6 @@ def test_the_end_to_end_score_is_reported_when_records_ran(tmp_path, works, monk
     ]
     assert cli.main(args) == 0
     assert seen["out"].value == 2 and seen["none"] is None
-    assert "End to end on 1 dev gold papers, 3 result cells: e2e 0.5" in summary.read_text()
+    assert "End to end on 1 dev gold papers: e2e 0.5 over the 3 result cells" in summary.read_text()
     monkeypatch.setattr(cli.legacy, "exists", lambda rel: False)
     assert cli.main(args) == 0 and "End to end" not in summary.read_text()

@@ -2,18 +2,21 @@
 
 For each dev gold paper a run took to the records stage, every gold cell of a primary category
 (kb/gold/SCORER.md: result, rank, change or difference, derived aggregate, qualitative result) is
-traced through the stages, and counts only when every step is right:
+traced through the stages:
 
     extracted   a value the extractor read is matched to the cell by the gold scorer
     recorded    that value became a result record (attributes.extraction_id)
-    linked      the record's evaluation names a system, and where the current store holds the
-                result (joined by printed value and labels) it is the store's system; the share
-                of those checked cells that agree is reported as `linked_agree_share`
+    linked      the record's evaluation names the right system: the one the current store gives
+                the cell (kb/linking/link_benchmark.py cell_truth), or, when only this paper
+                supports that system, a new system the writer made (no configuration_of parent)
     ready       the result is comparison-ready (kb/compare: metric, direction, unit, system,
                 assessment, data, origin)
 
-`e2e` is the share of cells that pass all four; each step's share is reported too, so the stage
-that loses most cells is the one to fix. The target is 0.90.
+Whether a system is right can only be checked on the cells the store gives a system for, so the
+score is taken over those cells: `e2e` is the share of them that pass all four steps, and each
+step's share of them is reported, so the stage that loses most cells is the one to fix. The
+other cells are reported beside it ("not in the store"), with how many were extracted and
+recorded. The target is 0.90.
 """
 
 from __future__ import annotations
@@ -30,7 +33,10 @@ from kb.pipeline.contracts import Extraction, RecordBatch, Work
 from kb.pipeline.stages.extract import GOLD, extractor, gold_papers, gold_paths, remap
 
 STEPS = ("extracted", "recorded", "linked", "ready")
-COUNTS = ("cells", "no_truth", "checked", "agree", *STEPS)
+# Over the cells the store gives a system for (STEPS), and over every primary cell (all_*).
+COUNTS = ("cells", *STEPS, "all_cells", "all_extracted", "all_recorded")
+
+Truths = dict[str, dict[str, Any]]  # cell id -> {"system": canonical id, "status": "existing" | "new"}
 
 
 def primary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -38,32 +44,14 @@ def primary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r for r in rows if r.get("category") in kept]
 
 
-def truth_by_cell(store: Any, rows: list[dict[str, Any]], paper: str) -> dict[str, str | None]:
-    """The system the current store gives each gold cell, joined by printed value and labels.
-
-    The same join as the linking benchmark's gold set (kb/linking/link_benchmark.py gold_items): a
-    store result is joined to the cell with its printed value whose labels appear most in its
-    locator, and to none on a tie.
-    """
-    cells: dict[str, list[dict[str, Any]]] = {}
-    for c in rows:
-        cells.setdefault(str(c.get("printed_value", "")).strip(), []).append(c)
-    out: dict[str, str | None] = {}
-    for result in sorted((r for r in store.results if store.paper(r) == paper), key=lambda r: r["id"]):
-        a = result.get("attributes") or {}
-        options = cells.get(str(a.get("printed_value") or "").strip(), [])
-        locator = str(a.get("source_locator") or "").lower()
-        ranked = sorted(
-            ((sum(lab.lower() in locator for lab in labels(c)), i) for i, c in enumerate(options)), reverse=True
-        )
-        if not ranked or ranked[0][0] == 0 or (len(ranked) > 1 and ranked[0][0] == ranked[1][0]):
-            continue
-        out.setdefault(options[ranked[0][1]]["cell_id"], store.truth(result)["system"])
-    return out
-
-
-def labels(cell: dict[str, Any]) -> list[str]:
-    return [x for x in [*(cell.get("row_labels") or []), *(cell.get("column_headers") or [])] if x]
+def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made: set[str]) -> bool:
+    """Whether the system record a result's evaluation links to is the right one for the cell."""
+    if target is None:
+        return False
+    if truth["status"] == "new":
+        parent = any(link["relation"] == "configuration_of" for link in target.get("links") or [])
+        return target["id"] in made and not parent
+    return view.system(target) == truth["system"]
 
 
 def trace_paper(
@@ -75,7 +63,7 @@ def trace_paper(
     store: Any,
     ready: Callable[[Any, list[dict[str, Any]]], dict[str, Any]],
     paths: dict[str, str],
-    paper: str,
+    truths: Truths,
 ) -> dict[str, int]:
     """Counts of cells passing each step, cumulatively, for one paper."""
     score = legacy.module("score")
@@ -89,32 +77,29 @@ def trace_paper(
     }
     records = [r.model_dump() for r in batch.records]
     results = {r["attributes"].get("extraction_id"): r for r in records if r["kind"] == "result"}
+    made = {r["id"] for r in records if r["kind"] != "result"}
     view = copy.copy(store)
     view.records = {**store.records, **{r["id"]: r for r in records if r["kind"] != "result"}}
-    truths = truth_by_cell(store, gold_rows, paper)
     counts = dict.fromkeys(COUNTS, 0)
     for cell in primary(gold_rows):
-        counts["cells"] += 1
         truth = truths.get(cell["cell_id"])
-        if truth is None:
-            counts["no_truth"] += 1
+        counts["all_cells"] += 1
+        counts["cells"] += truth is not None
         pred = matched.get(cell["cell_id"])
         if pred is None:
             continue
-        counts["extracted"] += 1
+        counts["all_extracted"] += 1
+        counts["extracted"] += truth is not None
         result = results.get(pred)
         if result is None:
             continue
+        counts["all_recorded"] += 1
+        if truth is None:
+            continue
         counts["recorded"] += 1
         evaluation = view.link(result, "evaluation")
-        system = view.system(view.link(evaluation, "system")) if evaluation else None
-        if system is None:
+        if not linked(view, view.link(evaluation, "system") if evaluation else None, truth, made):
             continue
-        if truth is not None:
-            counts["checked"] += 1
-            if system != truth:
-                continue
-            counts["agree"] += 1
         counts["linked"] += 1
         if ready(view, [result]).get("ready"):
             counts["ready"] += 1
@@ -126,15 +111,29 @@ def current_store() -> Any:  # pragma: no cover - reads the whole store; tests p
     return legacy.module("link_store").Store()
 
 
+@cache
+def support_of(store: Any) -> Any:  # pragma: no cover - the real store; tests pass their own truths
+    return legacy.module("link_benchmark").known_elsewhere(store, store.reach())
+
+
+def store_truths(store: Any, rows: list[dict[str, Any]], paper: str) -> Truths:  # pragma: no cover - as above
+    return legacy.module("link_benchmark").cell_truth(store, rows, paper, support_of(store))
+
+
+def share(n: int, d: int) -> float | None:
+    return round(n / d, 4) if d else None
+
+
 def summarise(per_paper: dict[str, dict[str, int]]) -> dict[str, Any]:
     """Shares per step, over all cells and averaged per paper."""
     total = {k: sum(c.get(k, 0) for c in per_paper.values()) for k in COUNTS}
-    out: dict[str, Any] = {"papers": len(per_paper), **total}
-    out["linked_agree_share"] = round(total["agree"] / total["checked"], 4) if total["checked"] else None
+    out: dict[str, Any] = {"papers": len(per_paper), **total, "not_in_store": total["all_cells"] - total["cells"]}
     for step in STEPS:
-        out[f"{step}_share"] = round(total[step] / total["cells"], 4) if total["cells"] else None
-        shares = [c[step] / c["cells"] for c in per_paper.values() if c["cells"]]
+        out[f"{step}_share"] = share(total[step], total["cells"])
+        shares = [c[step] / c["cells"] for c in per_paper.values() if c.get("cells")]
         out[f"{step}_per_paper"] = round(sum(shares) / len(shares), 4) if shares else None
+    out["all_extracted_share"] = share(total["all_extracted"], total["all_cells"])
+    out["all_recorded_share"] = share(total["all_recorded"], total["all_cells"])
     out["e2e"] = out["ready_share"]
     out["per_paper"] = per_paper
     return out
@@ -146,6 +145,7 @@ def score(
     ready: Callable[[Any, list[dict[str, Any]]], dict[str, Any]] | None = None,
     store: Any = None,
     gold_dir: Path = GOLD,
+    truths: Callable[[Any, list[dict[str, Any]], str], Truths] = store_truths,
 ) -> dict[str, Any] | None:
     """The end-to-end score over the dev gold papers among `works` that have extract and records outputs.
 
@@ -159,20 +159,13 @@ def score(
         extraction, batch = outputs("extract", work), outputs("records", work)
         if not paper or extraction is None or batch is None:
             continue
-        if ready is None:  # pragma: no cover - the real check, once kb/compare is merged
+        if ready is None:  # pragma: no cover - the real check
             ready = legacy.file("compare/compare.py", "kb_compare").ready
         store = store if store is not None else current_store()
         gold_rows, items = ledger.load_gold(gold_dir / paper)
         source = json.loads((gold_dir / paper / "metadata.json").read_text())["source_id"]
+        key = store.paper_of.get(source, source)
         per_paper[work.work_id] = trace_paper(
-            work,
-            extraction,
-            batch,
-            gold_rows,
-            items,
-            store,
-            ready,
-            gold_paths(paper),
-            store.paper_of.get(source, source),
+            work, extraction, batch, gold_rows, items, store, ready, gold_paths(paper), truths(store, gold_rows, key)
         )
     return summarise(per_paper) if per_paper else None
