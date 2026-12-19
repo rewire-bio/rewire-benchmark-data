@@ -495,6 +495,21 @@ def test_link_asks_the_model_matcher_when_set_and_charges_the_run(linked, monkey
     with pytest.raises(Stop):
         stage.run(make_work(), {"extract": extraction}, linked)
     assert linked.budget.spent_usd == 1.0
+
+    # The account's own spend limit stops the run too; any other error is the paper's.
+    def refused(items, cat, records, asked):
+        raise RuntimeError("400 You have reached your specified API usage limits.")
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", refused)
+    with pytest.raises(Stop, match="no credit left"):
+        stage.run(make_work(), {"extract": extraction}, linked)
+
+    def broken(items, cat, records, asked):
+        raise RuntimeError("something else")
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", broken)
+    with pytest.raises(RuntimeError, match="something else"):
+        stage.run(make_work(), {"extract": extraction}, linked)
     monkeypatch.setenv("PIPELINE_LINK_MATCHER", "guess")
     with pytest.raises(ValueError):
         stage.settings()

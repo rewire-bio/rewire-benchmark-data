@@ -41,6 +41,12 @@ def chosen_matcher() -> str:
     return name
 
 
+def out_of_credit(error: Exception) -> bool:
+    """The API refused the call because the account's spend limit is reached. No later call in this
+    run can succeed, so the run stops as it does at its own cap and finished papers keep their outputs."""
+    return "usage limits" in str(error) or "credit balance" in str(error)
+
+
 @cache
 def catalogue() -> Any:  # pragma: no cover - reads the whole store; tests pass their own
     store = legacy.module("link_store").Store()
@@ -104,6 +110,10 @@ class LinkStage(Stage):
             return legacy.module("link_model").match_paper(items, cat, cat.store.records, session)
         except llm.BudgetExceeded as stop:
             raise Stop(str(stop)) from stop
+        except Exception as error:
+            if not out_of_credit(error):
+                raise
+            raise Stop(f"the API account has no credit left: {error}") from error
         finally:
             ctx.budget.charge(session.spent)
 
