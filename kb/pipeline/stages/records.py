@@ -21,7 +21,7 @@ from pydantic import BaseModel
 
 from kb.pipeline import legacy
 from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Work
-from kb.pipeline.stage import Context, Skip, Stage, Stop
+from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue
 
 WRITER = "intake/records.py"
@@ -110,9 +110,13 @@ class RecordsStage(Stage):
                 else None,
             )
         except llm.BudgetExceeded as stop:
-            ctx.budget.charge(session.spent)
             raise Stop(str(stop)) from stop
-        ctx.budget.charge(session.spent)
+        except Exception as error:
+            if not out_of_credit(error):
+                raise
+            raise Stop(f"the API account has no credit left: {error}") from error
+        finally:
+            ctx.budget.charge(session.spent)
         return RecordBatch(
             work_id=work.work_id,
             records=out["records"],
