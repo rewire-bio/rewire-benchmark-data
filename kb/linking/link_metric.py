@@ -15,6 +15,7 @@ not know; the writer then keeps the measure as source-defined, as it does now.
 
 Eval: `items` builds one question per paper, labels and stored metric from the store's curated
 results (the labels quoted in each locator), split into dev and test as the linking benchmark is.
+`gold_items` asks the same of the dev gold cells, which also carry captions (set `gold`).
 A matcher is scored per paper: `found` (the stored concept), `wrong` (another concept) and `none`,
 with a 95% bootstrap interval over papers, and `direction` (found, and the direction is the
 store's). Entries go to ledger-metric.jsonl and are never rewritten.
@@ -35,7 +36,7 @@ from typing import Any, Callable
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from link_benchmark import GOLD, labels, split_of  # noqa: E402
+from link_benchmark import GOLD, cell_labels, cell_truth, known_elsewhere, labels, split_of  # noqa: E402
 from link_score import code_version, interval  # noqa: E402
 from link_store import Store  # noqa: E402
 
@@ -46,7 +47,7 @@ PROMPT = HERE / "prompts/name_metrics.md"
 MODEL = "claude-sonnet-5-5"  # kb/experiments/llm.py PRICES; one reading per paper
 MAX_TOKENS = 16000
 MAX_LABELS = 400
-LABELS_PER_CALL = 200
+LABELS_PER_CALL = 100  # 200 labels of one paper once ran past the answer limit
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["answers"],
     "properties": {"answers": {"type": "array", "items": {
@@ -75,6 +76,36 @@ def items(store: Store, valid: set[str], dev_papers: set[str]) -> list[dict]:
             "split": split_of(paper, dev_papers, store.parts(paper)), "labels": found, "caption": "",
             "truth": {"metric": metric, "direction": a.get("metric_direction"), "unit": a.get("unit")},
         })
+    return out
+
+
+def gold_items(store: Store, valid: set[str], gold_dir: Path = GOLD) -> list[dict]:
+    """The same questions from the dev gold cells, which carry what an extraction does: row and
+    column labels and the table's caption. The metric is the store's for the cell
+    (link_benchmark.cell_truth); the label that names the system is left out, as the writer does."""
+    support = known_elsewhere(store, store.reach())
+    seen: set[tuple] = set()
+    out = []
+    for folder in sorted(p for p in gold_dir.iterdir() if p.is_dir()) if gold_dir.is_dir() else []:
+        source = json.loads((folder / "metadata.json").read_text())["source_id"]
+        paper = store.paper_of.get(source, source)
+        cells = [json.loads(line) for line in (folder / "gold.jsonl").read_text().splitlines() if line.strip()]
+        truths = cell_truth(store, cells, paper, support)
+        for cell in cells:
+            truth = truths.get(cell["cell_id"]) or {}
+            system = ((cell.get("semantic") or {}).get("system_printed") or "").strip()
+            found = [l for l in cell_labels(cell) if l.strip() != system]
+            if truth.get("metric") not in valid or truth["metric"] in NOT_A_METRIC or not found:
+                continue
+            key = (paper, tuple(found), cell.get("caption") or "", truth["metric"])
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({
+                "id": "N" + hashlib.sha256(json.dumps(key).encode()).hexdigest()[:12], "paper": paper, "split": "gold",
+                "labels": found, "caption": cell.get("caption") or "",
+                "truth": {"metric": truth["metric"], "direction": truth.get("direction"), "unit": truth.get("unit")},
+            })
     return out
 
 
@@ -210,20 +241,24 @@ def writer_vocab() -> Any:  # pragma: no cover - loads the vocabulary and the re
     return records.Vocab()
 
 
-def main(argv: list[str] | None = None, store: Store | None = None, vocab: Any = None, session: Any = None) -> int:
+def main(argv: list[str] | None = None, store: Store | None = None, vocab: Any = None, session: Any = None,
+         gold_dir: Path = GOLD) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--matcher", choices=sorted([*MATCHERS, "model"]), default="writer")
     ap.add_argument("--papers", type=int, default=0, help="only the first N papers by id; 0 is all")
     ap.add_argument("--cap-usd", type=float, default=0.0)
     ap.add_argument("--cache", type=Path, default=HERE / ".cache")
-    ap.add_argument("--set", choices=("dev", "test"), default="dev")
+    ap.add_argument("--set", choices=("dev", "test", "gold"), default="dev")
     ap.add_argument("--show-errors", type=int, default=0)
     ap.add_argument("--record", help="add the entry to the ledger with this note")
     ap.add_argument("--ledger", type=Path, default=LEDGER)
     args = ap.parse_args(argv)
     store = store or Store()
     vocab = vocab or writer_vocab()
-    questions = [i for i in items(store, set(vocab.valid), dev_gold_papers(store)) if i["split"] == args.set]
+    if args.set == "gold":
+        questions = gold_items(store, set(vocab.valid), gold_dir)
+    else:
+        questions = [i for i in items(store, set(vocab.valid), dev_gold_papers(store, gold_dir)) if i["split"] == args.set]
     if args.papers:
         kept = set(sorted({i["paper"] for i in questions})[: args.papers])
         questions = [i for i in questions if i["paper"] in kept]

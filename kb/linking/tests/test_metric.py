@@ -107,3 +107,25 @@ def test_main_scores_and_records(tmp_path, capsys):
     assert "spend: paid $0.00" in out and "LEDGER " in out
     assert metric.main(["--set", split, "--matcher", "none", "--show-errors", "2", "--ledger", str(ledger)], store, Vocab()) == 0
     assert "decided=None stored=mcc" in capsys.readouterr().out
+
+
+def test_gold_cells_ask_with_their_caption_and_without_the_system_label(tmp_path, capsys):
+    store = store_with_metrics(tmp_path)
+    for r in store.results:
+        r["attributes"]["printed_value"] = {"r-a1": "0.71", "r-a2": "0.80"}.get(r["id"], "9")
+    folder = tmp_path / "gold" / "p1"
+    folder.mkdir(parents=True)
+    (folder / "metadata.json").write_text(json.dumps({"source_id": "src-a"}))
+    cells = [
+        {"cell_id": "c1", "printed_value": "0.80", "row_labels": ["NewNet"], "column_headers": ["median"],
+         "caption": "Matthews correlation", "semantic": {"system_printed": "NewNet"}},
+        {"cell_id": "c2", "printed_value": "0.80", "row_labels": ["NewNet"], "column_headers": ["median"],
+         "caption": "Matthews correlation", "semantic": {"system_printed": "NewNet"}},
+        {"cell_id": "c3", "printed_value": "0.33", "row_labels": ["Other"], "column_headers": ["MCC"]},
+    ]
+    (folder / "gold.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    got = metric.gold_items(store, Vocab.valid, tmp_path / "gold")
+    assert [(i["labels"], i["caption"], i["truth"]["metric"], i["split"]) for i in got] == [(["median"], "Matthews correlation", "mcc", "gold")]
+    assert metric.gold_items(store, Vocab.valid, tmp_path / "missing") == []
+    assert metric.main(["--set", "gold", "--ledger", str(tmp_path / "l.jsonl")], store, Vocab(), gold_dir=tmp_path / "gold") == 0
+    assert "none      1.000" in capsys.readouterr().out
