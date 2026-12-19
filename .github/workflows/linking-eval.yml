@@ -3,8 +3,8 @@ name: Linking eval
 # Scores a matcher of kb/linking on the linking benchmark and prints the ledger entry.
 # Started by hand only. The "model" matcher spends from ANTHROPIC_API_KEY, up to cap_usd and no
 # further: the run stops before a call that could pass the cap. Answers are kept in the Actions
-# cache, so a rerun of the same questions costs nothing. The entry is added to
-# kb/linking/ledger.jsonl by pull request, not by this workflow.
+# cache and in the bucket (derived/answers/llm/), so a rerun of the same questions costs nothing.
+# The entry is added to kb/linking/ledger.jsonl by pull request, not by this workflow.
 
 on:
   workflow_dispatch:
@@ -63,6 +63,13 @@ jobs:
           path: kb/linking/.cache
           key: linking-answers-${{ github.run_id }}
           restore-keys: linking-answers-
+      - name: Add the answers stored in the bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: scripts/ops/answers-sync.sh pull kb/linking/.cache
       - name: Score the matcher
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -91,6 +98,14 @@ jobs:
             grep -v '^LEDGER ' "$RUNNER_TEMP/out.txt" | head -60
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Store new answers in the bucket
+        if: always()
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: scripts/ops/answers-sync.sh push kb/linking/.cache
       - name: Keep paid answers, also when the run stopped at the cap
         if: always()
         uses: actions/cache/save@v4
