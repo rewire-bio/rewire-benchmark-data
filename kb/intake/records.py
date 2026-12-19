@@ -503,7 +503,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         group = group_of(pred)
 
         parent = match.get("system")
-        if chosen.get("system_label") and chosen["system_label"] != label:
+        # A label the link stage took by table position is no evidence of how the record was found
+        # (a system named in the table's caption): the link is kept under the label written.
+        if chosen.get("system_label") and chosen["system_label"] != label and chosen.get("by") != "position":
             parent_was, parent = parent, None  # the record was found through another label of the value, not the one written as the system
             counts["link_through_other_label"] += 1
             dropped.append({"extraction_id": pred["pred_id"], "written_label": label, "link_label": chosen["system_label"],

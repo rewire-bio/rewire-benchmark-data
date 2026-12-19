@@ -266,7 +266,7 @@ def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
     out = records.build(doc, "src-x", "T", Catalogue(), lambda q, c: {}, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
     assert names == ["Net", "Read", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
-    assert out["counts"]["link_through_other_label"] == 2  # p2 (the metric's label) and p4 (not the label the extractor read)
+    assert out["counts"]["link_through_other_label"] == 1  # p4: not the label the extractor read
     assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
                                    "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3", "p4"}
 
@@ -414,3 +414,19 @@ def test_a_number_or_range_is_never_the_system_and_the_metric_heading_may_hold_i
     assert all(records.NOT_A_NAME.match(x) for x in ("(0.1, 1]", "[0, 0.03]", "/scratch/run/fold_5_metrics.csv", "out/all/metrics.csv"))
     assert not any(records.NOT_A_NAME.match(x) for x in ("TF", "U-Net/ResNet", "GPT-4 (0613)", "A/B"))
     assert records.system_label({"row_labels": ["[0, 0.03]", "TF", "test_acc"], "column_labels": ["mean"]}, vocab) == "TF"
+
+
+def test_a_link_whose_label_came_from_table_position_is_kept_under_the_written_label():
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": [
+        {**pred("p1", "0.9", ["Large", "v2", "AUROC"], address="r1c1"), "column_labels": ["AUROC"], "system": "v2"}]}
+
+    def build(by):
+        return records.build(doc, "src-x", "", Catalogue(), lambda q, c: {"system": "model-x"}, records.Vocab(),
+                             decide=lambda items, predictions, catalogue: {
+                                 "p1": {"system": "model-x", "system_label": "Large", "by": by}})
+
+    out = build("position")
+    config = [r for r in out["records"] if r["kind"] == "configuration"]
+    assert [(c["name"], [link["target_id"] for link in c["links"]]) for c in config] == [("v2", ["model-x"])]
+    assert out["counts"]["link_through_other_label"] == 0
+    assert build("record")["counts"]["link_through_other_label"] == 1
