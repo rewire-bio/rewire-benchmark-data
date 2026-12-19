@@ -33,7 +33,9 @@ from kb.pipeline.stages.extract import gold_papers
 from kb.pipeline.store import Store
 
 ARTICLE = ("article-xml", "article-pdf", "article-html")
-NEEDED = (*ARTICLE, "supplement")
+# Every file the archive check or the extractor reads: each article form, and what the extractor
+# takes as a supplement ("other" is a data file attached to the paper).
+NEEDED = (*ARTICLE, "supplement", "other")
 
 
 def choose(works: list[Work], papers: list[str] | None, all_: bool, gold: bool, limit: int | None) -> list[Work]:
@@ -98,7 +100,8 @@ def table(report: RunReport) -> str:
             "",
             f"End to end on {e['papers']} dev gold papers, {e['cells']} result cells: e2e {e['e2e']} "
             f"(extracted {e['extracted_share']}, recorded {e['recorded_share']}, linked {e['linked_share']}, "
-            f"ready {e['ready_share']}; {e['no_truth']} cells have no system in the store)",
+            f"ready {e['ready_share']}; system agrees with the store on {e.get('linked_agree_share')} of "
+            f"{e.get('checked', 0)} cells it could check, {e['no_truth']} cells the store does not hold)",
         ]
     if reasons:
         lines += ["", *(f"- {x}" for x in reasons)]

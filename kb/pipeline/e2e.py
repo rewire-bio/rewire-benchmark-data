@@ -6,8 +6,9 @@ traced through the stages, and counts only when every step is right:
 
     extracted   a value the extractor read is matched to the cell by the gold scorer
     recorded    that value became a result record (attributes.extraction_id)
-    linked      the record's evaluation names the system the current store gives that result
-                (cells the store holds no system for are reported apart, not counted as right)
+    linked      the record's evaluation names a system, and where the current store holds the
+                result (joined by printed value and labels) it is the store's system; the share
+                of those checked cells that agree is reported as `linked_agree_share`
     ready       the result is comparison-ready (kb/compare: metric, direction, unit, system,
                 assessment, data, origin)
 
@@ -29,6 +30,7 @@ from kb.pipeline.contracts import Extraction, RecordBatch, Work
 from kb.pipeline.stages.extract import GOLD, extractor, gold_papers, gold_paths, remap
 
 STEPS = ("extracted", "recorded", "linked", "ready")
+COUNTS = ("cells", "no_truth", "checked", "agree", *STEPS)
 
 
 def primary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -90,7 +92,7 @@ def trace_paper(
     view = copy.copy(store)
     view.records = {**store.records, **{r["id"]: r for r in records if r["kind"] != "result"}}
     truths = truth_by_cell(store, gold_rows, paper)
-    counts = dict.fromkeys(("cells", "no_truth", *STEPS), 0)
+    counts = dict.fromkeys(COUNTS, 0)
     for cell in primary(gold_rows):
         counts["cells"] += 1
         truth = truths.get(cell["cell_id"])
@@ -106,8 +108,13 @@ def trace_paper(
         counts["recorded"] += 1
         evaluation = view.link(result, "evaluation")
         system = view.system(view.link(evaluation, "system")) if evaluation else None
-        if truth is None or system != truth:
+        if system is None:
             continue
+        if truth is not None:
+            counts["checked"] += 1
+            if system != truth:
+                continue
+            counts["agree"] += 1
         counts["linked"] += 1
         if ready(view, [result]).get("ready"):
             counts["ready"] += 1
@@ -121,8 +128,9 @@ def current_store() -> Any:  # pragma: no cover - reads the whole store; tests p
 
 def summarise(per_paper: dict[str, dict[str, int]]) -> dict[str, Any]:
     """Shares per step, over all cells and averaged per paper."""
-    total = {k: sum(c[k] for c in per_paper.values()) for k in ("cells", "no_truth", *STEPS)}
+    total = {k: sum(c.get(k, 0) for c in per_paper.values()) for k in COUNTS}
     out: dict[str, Any] = {"papers": len(per_paper), **total}
+    out["linked_agree_share"] = round(total["agree"] / total["checked"], 4) if total["checked"] else None
     for step in STEPS:
         out[f"{step}_share"] = round(total[step] / total["cells"], 4) if total["cells"] else None
         shares = [c[step] / c["cells"] for c in per_paper.values() if c["cells"]]
