@@ -76,3 +76,18 @@ Two older generations of the same pipeline are still in the repo: the rules pipe
 (`kb/ingest.py`, `paper_pipeline.py`, `promote.py`, `ground.py`) with its benchmark (`kb/benchmark/`),
 and the entity intake agent in `scripts/agents/`. They are removed in one change once this pipeline
 runs the gold papers end to end with every stage real and its evals at least as good.
+
+## Model steps as agents (trial)
+
+`kb/pipeline/agent/` runs a model step as an agent in the Claude Agent SDK, beside the fixed-prompt
+step it may replace, and scores both on the same questions. The agent gets in-process tools (the SDK's
+own file, shell and web tools are off) and answers only through a `submit` tool, so any model that
+calls tools can run it: Claude through the Anthropic API, or DeepSeek and others through OpenRouter's
+Anthropic-format endpoint. The first task is the metric step (`kb/linking/link_metric.py`), with tools
+to search the paper's full text for how it defines a short form.
+
+    uv run python -m kb.pipeline.agent.cli metric --set gold --provider openrouter \
+        --model deepseek/deepseek-v4-pro --cap-usd 1 --objects <downloaded article files>
+
+The `Agent eval` workflow (`.github/workflows/agent-eval.yml`) downloads the article files and runs
+it. Scores go to `kb/pipeline/agent/ledger.jsonl`.
