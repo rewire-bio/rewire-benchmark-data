@@ -9,8 +9,10 @@ Interface for the record writer:
 
     decide(headings, matcher, vocab) -> {heading id: {"metric", "direction", "by"}}
 
-where a heading is {"id", "labels", "caption", "paper"}: the labels that locate a value with its
-system left out where known, and the caption of its table. `metric` is None when the step does
+where a heading is {"id", "labels", "caption", "paper"} and, optionally, "context": the labels
+that locate a value with its system left out where known, the caption of its table, and
+sentences of the paper's text that use one of the labels (a string or a list; the first 300
+characters of at most 40 are shown to the model, since a paper defines its short forms there). `metric` is None when the step does
 not know; the writer then keeps the measure as source-defined, as it does now.
 
 Eval: `items` builds one question per paper, labels and stored metric from the store's curated
@@ -47,6 +49,8 @@ PROMPT = HERE / "prompts/name_metrics.md"
 MODEL = "claude-sonnet-5-5"  # kb/experiments/llm.py PRICES; one reading per paper
 MAX_TOKENS = 16000
 MAX_LABELS = 400
+MAX_CONTEXT = 40
+CONTEXT_CHARS = 300
 LABELS_PER_CALL = 100  # 200 labels of one paper once ran past the answer limit
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["answers"],
@@ -160,11 +164,19 @@ def name_labels(title: str, headings: list[dict], vocab: Any, session: Any) -> d
     listing, concepts = render_vocabulary(vocab)
     system = PROMPT.read_text() + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings} - {""})[:20]
+    said: list[str] = []
+    for h in headings:
+        given = h.get("context") or []
+        for text in [given] if isinstance(given, str) else given:
+            if text.strip() and text.strip()[:CONTEXT_CHARS] not in said:
+                said.append(text.strip()[:CONTEXT_CHARS])
+    context = ["Sentences of the paper that use these labels (a short form is often defined here):",
+               *(f"- {t}" for t in said[:MAX_CONTEXT]), ""] if said else []
     asked = paper_labels(headings)
     out: dict[str, str | None] = {}
     for start in range(0, len(asked), LABELS_PER_CALL):
         batch = asked[start:start + LABELS_PER_CALL]
-        text = "\n".join([f"Paper: {title}", *(f"Caption: {c[:400]}" for c in captions), "", "Labels:",
+        text = "\n".join([f"Paper: {title}", *(f"Caption: {c[:400]}" for c in captions), "", *context, "Labels:",
                           *(f"{n}. {label}" for n, label in enumerate(batch, 1))])
         answer = link_model.ask_patiently(session, system, [{"type": "text", "text": text}], schema=SCHEMA,
                                           max_tokens=MAX_TOKENS, model=MODEL)

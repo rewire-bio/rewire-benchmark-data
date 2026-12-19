@@ -93,6 +93,12 @@ def test_the_model_names_labels_once_per_paper_and_the_rules_fill_in():
     assert got["h2"]["by"] == "label" and got["h3"]["metric"] is None  # rules fill in; a metric with no concept stays unnamed
     assert "h4" not in got  # a lost answer leaves the paper undecided
     assert "Paper: A paper" in session.asked[0][1] and "Caption: Mean Nanometer Loss" in session.asked[0][1]
+    assert "Sentences of the paper" not in session.asked[0][1]
+    told = [{**headings[0], "context": ["We report the median absolute error.", " ", "We report the median absolute error."]},
+            {**headings[1], "context": "MCC is the Matthews correlation."}]
+    session = Session([{"answers": []}])
+    metric.decide(told, "model", Vocab(), session, {})
+    assert session.asked[0][1].count("- We report the median absolute error.") == 1 and "- MCC is the Matthews correlation." in session.asked[0][1]
     stopped = metric.decide(headings, "model", Vocab(), Session([], fail=link_model.llm.BudgetExceeded("cap")), {})
     assert stopped == {}
 
