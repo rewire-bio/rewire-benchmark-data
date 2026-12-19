@@ -142,15 +142,25 @@ def sniffed(raw: bytes) -> str | None:
     return None
 
 
+def own_repositories(work: dict) -> list[tuple[str, str | None]]:
+    """The paper's own repositories as (URL, commit to read or None for the head), in URL order."""
+    own = {r["url"]: r.get("commit") for r in work.get("code_repositories") or [] if r.get("relation") == "own"}
+    return sorted(own.items())
+
+
+def repositories_read(doc: dict, work: dict) -> bool:
+    """Whether a stored extraction read the repositories the work lists as its own today."""
+    return sorted(r.get("url") or r["repository"] for r in doc.get("repositories") or []) == [u for u, _ in own_repositories(work)]
+
+
 def repository_files(work: dict, get) -> tuple[list[dict], list[dict], dict[str, bytes]]:
     """Result files of the paper's own repositories, read from GitHub at a pinned commit: the
     folder entries, what was read of each repository, and the bytes by sha256."""
     entries, read, blobs = [], [], {}
-    own = sorted({r["url"] for r in work.get("code_repositories") or [] if r.get("relation") == "own"})
-    for i, url in enumerate(own):
-        planned = repo.plan(url, get)
+    for i, (url, commit) in enumerate(own_repositories(work)):
+        planned = repo.plan(url, get, commit)
         if planned is None:
-            read.append({"repository": url, "commit": None, "files": 0})
+            read.append({"url": url, "repository": url, "commit": None, "files": 0})
             continue
         got = repo.files(planned, get)
         for f in got:
@@ -160,7 +170,7 @@ def repository_files(work: dict, get) -> tuple[list[dict], list[dict], dict[str,
             blobs[sha] = f["bytes"]
             entries.append({"sha256": sha, "role": "repository", "media_type": "text/csv", "stem": f"repository-{i}",
                             "path": f"repository-{i}/{f['path']}", "origin": f["origin"]})
-        read.append({"repository": planned["repository"], "commit": planned["commit"], "files": len(got),
+        read.append({"url": url, "repository": planned["repository"], "commit": planned["commit"], "files": len(got),
                      "truncated": planned["truncated"]})
     return entries, read, blobs
 

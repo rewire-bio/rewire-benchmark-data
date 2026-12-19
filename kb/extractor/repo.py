@@ -60,16 +60,19 @@ def wanted(entry: dict) -> bool:
     return path.endswith(MARKDOWN) and LIKELY.search(path) is not None
 
 
-def plan(url: str, get: Get) -> dict | None:
-    """{"repository", "commit", "paths", "truncated"} for a repository URL, or None when it cannot be read."""
+def plan(url: str, get: Get, commit: str | None = None) -> dict | None:
+    """{"repository", "commit", "paths", "truncated"} for a repository URL, or None when it does not
+    exist. `commit` reads the repository as it was at that commit; without it the head is pinned."""
     parsed = parse(url)
     if not parsed:
         return None
     owner, name = parsed
-    head = get(f"https://api.github.com/repos/{owner}/{name}/commits/HEAD")
-    if head is None:
-        return None
-    sha = json.loads(head)["sha"]
+    sha = commit
+    if not sha:
+        head = get(f"https://api.github.com/repos/{owner}/{name}/commits/HEAD")
+        if head is None:
+            return None
+        sha = json.loads(head)["sha"]
     listing = get(f"https://api.github.com/repos/{owner}/{name}/git/trees/{sha}?recursive=1")
     if listing is None:
         return None
@@ -135,8 +138,13 @@ def files(planned: dict, get: Get) -> list[dict]:
 HOSTS = ("https://api.github.com/", "https://raw.githubusercontent.com/")
 
 
+class Unavailable(RuntimeError):
+    """GitHub did not answer (rate limit, outage). The paper is not extracted without its repository."""
+
+
 def github_get(url: str, timeout: int = 30) -> bytes | None:
-    """GET from GitHub's API or raw file host. A GITHUB_TOKEN in the environment raises the hourly limit."""
+    """GET from GitHub's API or raw file host: None when the address does not exist, Unavailable for
+    any other failure. A GITHUB_TOKEN in the environment raises the hourly limit."""
     if not url.startswith(HOSTS):
         return None
     headers = {"User-Agent": "python-urllib", "Accept": "application/vnd.github+json"}
@@ -145,5 +153,9 @@ def github_get(url: str, timeout: int = 30) -> bytes | None:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as response:
             return response.read()
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError):
-        return None
+    except urllib.error.HTTPError as error:
+        if error.code in (404, 409, 451):  # gone, empty repository, taken down
+            return None
+        raise Unavailable(f"{error.code} from {url}") from error
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError) as error:
+        raise Unavailable(f"{error} from {url}") from error

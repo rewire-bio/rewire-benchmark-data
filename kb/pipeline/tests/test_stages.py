@@ -92,6 +92,15 @@ def test_extract_adopts_only_a_current_document_of_the_same_files():
     assert stage.adopt(doc, make_work()).work_id == "doi:10.1/x"
     assert stage.adopt({**doc, "sources": ["0" * 64]}, make_work()) is None
     assert stage.adopt({**doc, "extractor_version": "old"}, make_work()) is None
+    with_repo = make_work().model_copy(
+        update={"code_repositories": [{"url": "https://github.com/lab/tool", "relation": "own"}]}
+    )
+    assert stage.adopt(doc, with_repo) is None
+    read = {
+        **doc,
+        "repositories": [{"url": "https://github.com/lab/tool", "repository": "x", "commit": "abc", "files": 1}],
+    }
+    assert stage.adopt(read, with_repo).work_id == "doi:10.1/x"
 
 
 def test_extract_scores_a_gold_paper_with_paths_mapped_to_the_gold(ctx, monkeypatch):

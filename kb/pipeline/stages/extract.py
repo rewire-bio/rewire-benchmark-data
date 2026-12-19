@@ -114,7 +114,7 @@ class ExtractStage(Stage):
         if raw.get("extractor_version") != self.version():
             return None
         files = sorted(f["sha256"] for f in ex.paper_files(work.model_dump()))
-        if sorted(raw.get("sources") or []) != files:
+        if sorted(raw.get("sources") or []) != files or not ex.repositories_read(raw, work.model_dump()):
             return None
         return Extraction.model_validate(raw)
 

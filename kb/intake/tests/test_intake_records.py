@@ -261,6 +261,7 @@ def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
     out = records.build(doc, "src-x", "T", Catalogue(), lambda q, c: {}, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
     assert names == ["Net", "Read", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
+    assert out["counts"]["link_through_other_label"] == 2  # p2 (the metric's label) and p4 (not the label the extractor read)
     assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
                                    "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3", "p4"}
 
@@ -279,6 +280,11 @@ def test_value_the_paper_prints_again_is_written_once_from_the_repository_file()
     assert set(by) == {"p3", "p4"} and out["counts"]["also_in_repository"] == 2
     assert by["p4"]["locator"]["origin"] == origin and "origin" not in by["p3"]["locator"]
     assert records.rounds_to(records.Decimal("0.9127"), "0.91") and not records.rounds_to(records.Decimal("0.9127"), "0.92")
+    assert not records.rounds_to(records.Decimal("4.6"), "5") and records.rounds_to(records.Decimal("5"), "5")
+    assert not records.rounds_to(records.Decimal("0.913"), "91.3") and records.rounds_to(records.Decimal("0.913"), "91.3", True)
+    again = {**doc, "files": [doc["files"][0], {**doc["files"][1], "origin": origin.replace("/abc/", "/def/")}]}
+    moved = records.build(again, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert sorted(r["id"] for r in moved["records"]) == sorted(r["id"] for r in out["records"])
 
 
 def test_cells_with_the_same_labels_keep_the_printed_metric_name_first():
