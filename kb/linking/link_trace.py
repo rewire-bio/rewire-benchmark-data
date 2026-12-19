@@ -72,6 +72,14 @@ def answers(extraction: dict, title: str, cache: Path, cap_usd: float) -> None: 
     import records
     asked = unnamed(extraction, records, vocab, "paper")
     session = link_model.llm.Session(cache, cap_usd)
+    ask = session.ask
+
+    def shown(*args: Any, **kwargs: Any) -> dict:
+        answer = ask(*args, **kwargs)
+        print(f"raw answer ({answer.get('stop_reason')}): {json.dumps(answer.get('data'))[:1500]}")
+        return answer
+
+    session.ask = shown  # type: ignore[method-assign]
     print(f"-- model: {len(asked)} unnamed headings")
     for caption in sorted({h["caption"] for h in asked} - {""})[:20]:
         print(f"caption: {caption[:400]}")
