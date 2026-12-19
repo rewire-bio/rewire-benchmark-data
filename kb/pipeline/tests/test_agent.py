@@ -250,6 +250,14 @@ def test_concepts_and_answers() -> None:
     assert metric.read_concept("k9", concepts) is False and metric.read_concept("x", concepts) is False
 
 
+class FixedAnswers:
+    def __init__(self, answers: list[dict]):
+        self.answers = answers
+
+    def run(self, task: Task) -> dict:
+        return {"answers": self.answers}
+
+
 def test_tools() -> None:
     answers: list = []
     listing = "k1 | area-under-roc | auroc | higher"
@@ -267,6 +275,9 @@ def test_tools() -> None:
         {"answers": [{"label": 1, "concept": "k1"}, {"label": 5, "concept": "k1"}, {"label": 1, "concept": "k7"}]},
     )
     assert out.startswith("Recorded 1 answers.") and "5: k1" in out and answers == [{"label": 1, "concept": "k1"}]
+    assert call(submit, {"answers": []}) == "Recorded 0 answers." and answers[-1] == {"label": 0, "concept": "none"}
+    named, _ = metric.name_labels("t", HEADINGS[:1], Vocab(), "", FixedAnswers([{"label": 0, "concept": "none"}]))
+    assert named == {}
     blank, _, _ = metric.tools("", listing, [], [], [])
     assert "not available" in call(blank, {"text": "EF"})
 

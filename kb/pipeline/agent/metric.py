@@ -152,6 +152,9 @@ def tools(text: str, listing: str, concepts: list[str], asked: list[str], answer
                 continue
             answers.append({"label": label, "concept": concept})
             kept += 1
+        if not args.get("answers"):
+            # A submit with no labels is an answer too: no label names a metric. Label 0 marks it.
+            answers.append({"label": 0, "concept": "none"})
         lines = [f"Recorded {kept} answers."]
         if bad:
             lines.append("Not recorded (no such label or concept): " + "; ".join(bad[:20]))
