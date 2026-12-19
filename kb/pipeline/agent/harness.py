@@ -57,6 +57,7 @@ class Task:
     tools: list[Any]
     answers: list[Any] = field(default_factory=list)
     extra: dict[str, Any] = field(default_factory=dict)  # also shapes the answer, e.g. a hash of the paper text
+    nudge: str = ""  # said once in the same session when the agent stops without answering (not keyed)
 
 
 def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -127,10 +128,33 @@ def _sdk_query() -> QueryFn:  # pragma: no cover - the real SDK, which starts Cl
     return query
 
 
+async def _pass(query: QueryFn, prompt: str, options: Any, calls: list[dict[str, Any]]) -> tuple[Any, str | None]:
+    """One query: its result message (or None) and the error Claude Code exited with, if any.
+    Claude Code exits with an error after an error result (for example the turn limit)."""
+    from claude_agent_sdk import AssistantMessage, ClaudeSDKError, ResultMessage, ToolUseBlock
+
+    result: Any = None
+    try:
+        async for message in query(prompt=prompt, options=options):
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, ToolUseBlock):
+                        calls.append({"tool": block.name.rsplit("__", 1)[-1], "input": block.input})
+            elif isinstance(message, ResultMessage):
+                result = message
+    except ClaudeSDKError as error:
+        return result, str(error)[:300]
+    return result, None
+
+
 async def _drive(
     task: Task, provider: str, model: str, effort: str, max_turns: int, budget: float, query: QueryFn
 ) -> dict[str, Any]:
-    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKError, ResultMessage, ToolUseBlock
+    """Run the task; if the agent stops without answering, ask it once more (`task.nudge`) in the
+    same session. Usage and cost are summed over both passes."""
+    import dataclasses
+
+    from claude_agent_sdk import ClaudeAgentOptions
 
     server = server_for(task.tools)
     options = ClaudeAgentOptions(
@@ -148,42 +172,42 @@ async def _drive(
         env=env_for(provider, model),
     )
     calls: list[dict[str, Any]] = []
-    result: Any = None
-    try:
-        async for message in query(prompt=task.prompt, options=options):
-            if isinstance(message, AssistantMessage):
-                for block in message.content:
-                    if isinstance(block, ToolUseBlock):
-                        calls.append({"tool": block.name.rsplit("__", 1)[-1], "input": block.input})
-            elif isinstance(message, ResultMessage):
-                result = message
-    except ClaudeSDKError as error:
-        # Claude Code exits with an error after an error result (for example the turn limit); the
-        # answers submitted before it are kept. With no result there is no usage: the worst case is
-        # counted as spent.
+    usage: dict[str, float] = {}
+    cost, turns, passes = 0.0, 0, 0
+    stop, said, is_error = "", "", False
+    prompt: str | None = task.prompt
+    while prompt is not None:
+        passes += 1
+        result, error = await _pass(query, prompt, options, calls)
+        prompt = None
         if result is None:
-            return {
-                "answers": task.answers,
-                "calls": calls,
-                "turns": len(calls),
-                "stop": f"error: {str(error)[:200]}",
-                "is_error": True,
-                "usage": {},
-                "cost_usd": round(worst_cost(model, task.system, task.prompt, max_turns), 6),
-                "provider": provider,
-                "model": model,
-            }
-    if result is None:
-        raise RuntimeError("the agent ended without a result")
-    usage = dict(result.usage or {})
-    cost = (result.total_cost_usd or 0.0) if provider == "anthropic" else usage_cost(model, usage)
+            if error is None:
+                raise RuntimeError("the agent ended without a result")
+            # No usage was reported: the worst case is counted as spent.
+            cost += worst_cost(model, task.system, task.prompt, max_turns)
+            turns += len(calls)
+            stop, is_error = f"error: {error}", True
+            break
+        got = {k: v for k, v in (result.usage or {}).items() if isinstance(v, int | float)}
+        for k, v in got.items():
+            usage[k] = usage.get(k, 0) + v
+        cost += (result.total_cost_usd or 0.0) if provider == "anthropic" else usage_cost(model, got)
+        turns += result.num_turns or 0
+        stop, is_error, said = result.subtype, result.is_error, (result.result or "")[:500]
+        if not got.get("output_tokens"):
+            stop, is_error = f"{stop}: no tokens written", True
+        elif not task.answers and task.nudge and passes == 1 and result.session_id:
+            prompt = task.nudge
+            options = dataclasses.replace(options, resume=result.session_id, max_turns=min(max_turns, 6))
     return {
         "answers": task.answers,
         "calls": calls,
-        "turns": result.num_turns,
-        "stop": result.subtype,
-        "is_error": result.is_error,
-        "usage": {k: v for k, v in usage.items() if isinstance(v, int | float)},
+        "turns": turns,
+        "passes": passes,
+        "stop": stop,
+        "is_error": is_error,
+        "said": said,
+        "usage": usage,
         "cost_usd": round(cost, 6),
         "provider": provider,
         "model": model,
@@ -221,8 +245,12 @@ class Runner:
             self.counts["cached"] += 1
             self.answers_cost += stored["cost_usd"]
             return {**stored, "cached": True}
-        worst = worst_cost(self.model, task.system, task.prompt, self.max_turns)
-        if self.spent + worst > self.cap_usd:
+        # Claude Code stops a Claude run itself once it has spent max_budget_usd (the rest of the
+        # cap), so a Claude task needs only some cap left; other providers need room for the worst case.
+        worst = (
+            0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
+        )
+        if self.spent + worst >= self.cap_usd:
             raise BudgetExceeded(f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}")
         query = self.query or _sdk_query()
         record = asyncio.run(
@@ -231,6 +259,7 @@ class Runner:
         self.spent += record["cost_usd"]
         self.answers_cost += record["cost_usd"]
         if not record["answers"]:
+            print(f"no answer ({record['stop']}): {record['said'][:300]!r}")
             self.counts["failed"] += 1
             return {**record, "cached": False}  # not stored: a later run asks again
         self.counts["paid"] += 1
