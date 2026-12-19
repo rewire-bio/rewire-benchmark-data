@@ -251,11 +251,15 @@ def test_concepts_and_answers() -> None:
 
 
 class FixedAnswers:
+    """A runner that gives the same answers to every task, and keeps the prompts it was given."""
+
     def __init__(self, answers: list[dict]):
-        self.answers = answers
+        self.answers, self.prompts = answers, []
 
     def run(self, task: Task) -> dict:
-        return {"answers": self.answers}
+        self.prompts.append(task.prompt)
+        usage = {"input_tokens": 10, "output_tokens": 2}
+        return {"answers": self.answers, "calls": [], "cost_usd": 0.01, "turns": 2, "stop": "success", "usage": usage}
 
 
 def test_tools() -> None:
@@ -323,18 +327,21 @@ def test_decide_with_the_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_name_labels_skips_answers_for_unknown_labels(tmp_path: Path) -> None:
-    class Fixed:
-        def run(self, task: Task) -> dict:
-            return {
-                "answers": [
-                    {"label": 9, "concept": "k1"},
-                    {"label": 1, "concept": "k99"},
-                    {"label": 3, "concept": "k2"},
-                ]
-            }
+    fixed = FixedAnswers([{"label": 9, "concept": "k1"}, {"label": 1, "concept": "k99"}, {"label": 3, "concept": "k2"}])
+    named, record = metric.name_labels("t", HEADINGS[:2], Vocab(), "", fixed)  # type: ignore[arg-type]
+    assert named == {"EF": "enrichment-factor"} and record["batches"] == 1
 
-    named, _ = metric.name_labels("t", HEADINGS[:2], Vocab(), "", Fixed())  # type: ignore[arg-type]
-    assert named == {"EF": "enrichment-factor"}
+
+def test_name_labels_asks_long_label_lists_in_batches() -> None:
+    headings = [{"id": f"h{n}", "paper": "p", "labels": [f"Label {n:03d}"], "caption": ""} for n in range(150)]
+    fixed = FixedAnswers([{"label": 1, "concept": "k1"}])
+    named, record = metric.name_labels("t", headings, Vocab(), "", fixed)  # type: ignore[arg-type]
+    assert named == {"Label 000": "area-under-roc", "Label 100": "area-under-roc"}
+    assert record["batches"] == 2 and record["cost_usd"] == 0.02 and record["turns"] == 4
+    assert record["usage"] == {"input_tokens": 20, "output_tokens": 4} and not record["cached"]
+    assert "Label 099" in fixed.prompts[0] and "Label 100" not in fixed.prompts[0]
+    lost = FixedAnswers([])
+    assert metric.name_labels("t", headings, Vocab(), "", lost)[0] is None and len(lost.prompts) == 1
 
 
 # ----------------------------------------------------------------------------------------------- cli
