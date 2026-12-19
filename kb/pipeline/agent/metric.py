@@ -175,12 +175,15 @@ def read_concept(answer: str, concepts: list[str]) -> str | bool | None:
     return next((c for c in concepts if c.lower() == key), False)
 
 
-def paper_task(title: str, headings: list[dict], vocab: Any, text: str) -> tuple[Task, list[str], list[str]]:
+def paper_task(
+    title: str, headings: list[dict], vocab: Any, text: str, labels: list[str] | None = None
+) -> tuple[Task, list[str], list[str]]:
+    """The task for one paper, or for `labels`, one batch of its labels."""
     lm = legacy.module("link_metric")
     listing, concepts = lm.render_vocabulary(vocab)
     system = lm.PROMPT.read_text() + AGENT_NOTE + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings} - {""})[:20]
-    asked = lm.paper_labels(headings)
+    asked = labels if labels is not None else lm.paper_labels(headings)
     prompt = "\n".join(
         [
             f"Paper: {title}",
@@ -197,18 +200,44 @@ def paper_task(title: str, headings: list[dict], vocab: Any, text: str) -> tuple
     return task, asked, concepts
 
 
+def merged(records: list[dict]) -> dict:
+    """One record for the batches of a paper: costs, turns, calls and usage summed."""
+    usage: dict[str, float] = {}
+    for r in records:
+        for k, v in (r.get("usage") or {}).items():
+            usage[k] = usage.get(k, 0) + v
+    return {
+        "answers": [a for r in records for a in r["answers"]],
+        "calls": [c for r in records for c in r["calls"]],
+        "cost_usd": round(sum(r["cost_usd"] for r in records), 6),
+        "turns": sum(r.get("turns") or 0 for r in records),
+        "passes": sum(r.get("passes") or 1 for r in records),
+        "stop": records[-1]["stop"],
+        "cached": all(r.get("cached") for r in records),
+        "usage": usage,
+        "batches": len(records),
+    }
+
+
 def name_labels(title: str, headings: list[dict], vocab: Any, text: str, runner: Runner) -> tuple[dict | None, dict]:
-    """{label: concept or None} for one paper, and the run record; None when the agent gave no answer."""
-    task, asked, concepts = paper_task(title, headings, vocab, text)
-    record = runner.run(task)
-    if not record["answers"]:
-        return None, record
+    """{label: concept or None} for one paper, and the run record; None when a batch gave no answer.
+    A paper's labels are asked in batches of link_metric.LABELS_PER_CALL, one agent run each, as the
+    fixed step does: one run over hundreds of labels answers only some of them."""
+    lm = legacy.module("link_metric")
+    labels = lm.paper_labels(headings)
     out: dict[str, str | None] = {}
-    for a in record["answers"]:
-        concept = read_concept(a["concept"], concepts)
-        if 1 <= a["label"] <= len(asked) and concept is not False:
-            out[asked[a["label"] - 1]] = concept
-    return out, record
+    records: list[dict] = []
+    for start in range(0, max(len(labels), 1), lm.LABELS_PER_CALL):
+        task, asked, concepts = paper_task(title, headings, vocab, text, labels[start : start + lm.LABELS_PER_CALL])
+        record = runner.run(task)
+        records.append(record)
+        if not record["answers"]:
+            return None, merged(records)
+        for a in record["answers"]:
+            concept = read_concept(a["concept"], concepts)
+            if 1 <= a["label"] <= len(asked) and concept is not False:
+                out[asked[a["label"] - 1]] = concept
+    return out, merged(records)
 
 
 def decide(
@@ -232,7 +261,7 @@ def decide(
         records.append(
             {
                 "paper": paper,
-                **{k: record.get(k) for k in ("cost_usd", "turns", "stop", "cached", "usage", "passes")},
+                **{k: record.get(k) for k in ("cost_usd", "turns", "stop", "cached", "usage", "passes", "batches")},
                 "searches": sum(c["tool"] == "search_paper" for c in record["calls"]),
                 "queries": [c["input"].get("text") for c in record["calls"] if c["tool"] == "search_paper"][:12],
                 "text": bool(texts.get(paper)),
