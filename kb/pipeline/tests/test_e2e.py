@@ -174,6 +174,8 @@ def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_o
 
     assert trace(batch("c-new", [new_system("c-new")]), truths=truths)["linked"] == 1
     assert trace(batch("c-new", [new_system("c-new", "m-bert")]), truths=truths)["linked"] == 0
+    made_parent = [new_system("c-new", "m-made"), new_system("m-made")]
+    assert trace(batch("c-new", made_parent), truths=truths)["linked"] == 1
     assert trace(batch("m-bert", []), truths=truths)["linked"] == 0
     no_system = RecordBatch(work_id="w", records=[{**BATCH.records[0].model_dump(), "links": []}, BATCH.records[2]])
     assert trace(no_system, truths=truths)["recorded"] == 1 and trace(no_system, truths=truths)["linked"] == 0
