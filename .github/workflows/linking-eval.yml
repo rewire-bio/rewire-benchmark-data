@@ -15,7 +15,7 @@ on:
         type: string
         default: "model"
       what:
-        description: "system (results to models, link_score.py), usecase (protocols to use cases, link_usecase.py) or dropped (links the record writer dropped, link_dropped.py, free)"
+        description: "system (results to models, link_score.py), usecase (protocols to use cases, link_usecase.py) dropped (links the record writer dropped, link_dropped.py, free) or metric (which metric a heading names, link_metric.py)"
         required: true
         type: string
         default: "system"
@@ -92,8 +92,12 @@ jobs:
           [[ "$SET" =~ ^(dev|test|gold)$ ]] || { echo "::error::set must be dev, test or gold"; exit 1; }
           [[ "$PAPERS" =~ ^[0-9]+$ ]] || { echo "::error::papers must be a whole number"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
-          [[ "$WHAT" =~ ^(system|usecase|dropped)$ ]] || { echo "::error::what must be system, usecase or dropped"; exit 1; }
-          if [ "$WHAT" = dropped ]; then
+          [[ "$WHAT" =~ ^(system|usecase|dropped|metric)$ ]] || { echo "::error::what must be system, usecase, dropped or metric"; exit 1; }
+          if [ "$WHAT" = metric ]; then
+            pip install -q -r kb/intake/requirements.txt 2>/dev/null || true
+            python kb/linking/link_metric.py --matcher "$MATCHER" --set "$SET" --papers "$PAPERS" \
+              --cap-usd "$CAP_USD" --show-errors 40 --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+          elif [ "$WHAT" = dropped ]; then
             # Free: the links the record writer dropped (written by the intake work), sorted by
             # whether the written label names the same record, another one or none.
             aws s3 cp "s3://$R2_BUCKET/derived/reports/intake/dropped-links-dev.jsonl" "$RUNNER_TEMP/dropped.jsonl" \
