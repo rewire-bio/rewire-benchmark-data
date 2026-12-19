@@ -62,6 +62,18 @@ class TestNamesPaper(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("too short", why)
 
+    def test_research_square_title_from_the_versioned_doi(self):
+        from kb.archive_agent import resolve
+        web = FakeWeb({"https://api.crossref.org/works/10.21203/rs.3.rs-11/v1": {"message": {"title": ["A preprint"]}}})
+        rec = resolve.lookup_ids({"kind": "doi", "value": "10.21203/rs.3.rs-11", "work_id": "doi:10.21203/rs.3.rs-11"},
+                                 web.get_json, web.get)
+        self.assertEqual(rec["title"], "A preprint")
+
+    def test_versioned_preprint_doi_matches(self):
+        rec = {"doi": "10.21203/rs.3.rs-11", "title": "x"}
+        ok, role, why = agent.names_paper(article_pdf("DOI: https://doi.org/10.21203/rs.3.rs-11/v1"), rec)
+        self.assertTrue(ok, why)
+
     def test_supplement_pdf_is_refused(self):
         ok, _, why = agent.names_paper(article_pdf("Supplementary Information for doi: 10.1234/paper"), REC)
         self.assertFalse(ok)

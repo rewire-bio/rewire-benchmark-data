@@ -273,9 +273,13 @@ def lookup_ids(req: dict, get_json=net.get_json, get=net.get) -> dict:
             if h.get(k) and not rec.get(k):
                 rec[k] = pmc_id(h[k]) if k == "pmcid" else h[k]
     if not rec["title"] and rec.get("doi"):
-        data = get_json(f"https://api.crossref.org/works/{Q(rec['doi'], safe='/')}") or {}
-        msg = data.get("message") or {}
-        rec["title"] = " ".join(msg.get("title") or [])
+        # Research Square registers only the versioned DOI (10.21203/rs.3.rs-N/v1), which the work id drops.
+        tries = [rec["doi"]] + ([rec["doi"] + "/v1"] if PREPRINT_DOI.match(rec["doi"]) else [])
+        for doi in tries:
+            msg = (get_json(f"https://api.crossref.org/works/{Q(doi, safe='/')}") or {}).get("message") or {}
+            rec["title"] = " ".join(msg.get("title") or [])
+            if rec["title"]:
+                break
     if not rec["title"] and rec.get("arxiv"):
         hits = arxiv_search("", get, id_list=rec["arxiv"])
         rec["title"] = hits[0]["title"] if hits else ""
