@@ -76,13 +76,17 @@ def summary_line(name: str, summary: dict) -> str:
 
 def baseline(lm: Any, blind: list[dict], vocab: Any, cache: Path, titles: dict[str, str]) -> dict[str, dict]:
     """The fixed-prompt step from stored answers only, paper by paper."""
-    session = legacy.module("link_model").llm.Session(cache, 0.0)
+    llm = legacy.module("link_model").llm
+    session = llm.Session(cache, 0.0)
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for heading in blind:
         by_paper[heading["paper"]].append(heading)
     out: dict[str, dict] = {}
     for paper in sorted(by_paper):
-        out.update(lm.decide(by_paper[paper], "model", vocab, session, titles))
+        try:
+            out.update(lm.decide(by_paper[paper], "model", vocab, session, titles))
+        except llm.BudgetExceeded:  # no stored answer for this paper
+            continue
     return out
 
 
@@ -158,7 +162,7 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--provider", choices=PROVIDERS, default="openrouter")
     m.add_argument("--model", default="deepseek/deepseek-v4-pro")
     m.add_argument("--effort", default="medium")
-    m.add_argument("--max-turns", type=int, default=16)
+    m.add_argument("--max-turns", type=int, default=30)
     m.add_argument("--cap-usd", type=float, default=0.0)
     m.add_argument("--cache", type=Path, default=CACHE)
     m.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")

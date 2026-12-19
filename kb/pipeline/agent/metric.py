@@ -32,11 +32,14 @@ MAX_CONCEPTS = 15
 AGENT_NOTE = """
 You can read the paper. Before you answer a short form, a symbol or a heading that is not plainly a
 metric name, search the paper's text for it (search_paper) and read how the paper defines it. Search
-for the short form itself and, where it helps, for words of its expansion. find_concepts searches the
+for the short form itself and, where it helps, for words of its expansion. You have a limited number
+of turns: make several searches in one turn (call search_paper for each phrase at once), and do not
+search for labels that plainly name a metric or plainly do not. find_concepts searches the
 vocabulary by name. When you have decided, call submit with every label that names a metric (you may
 call submit more than once; a later answer for a label replaces an earlier one). A label you leave
 out is read as not a metric. Answer with concept numbers, for example "k12", or "none" where the
-label names a metric that no concept fits. Do not stop before you have called submit.
+label names a metric that no concept fits. Submit the labels you are sure of early, then search for
+the rest and submit those. Do not stop before you have called submit.
 """
 
 
@@ -222,6 +225,7 @@ def decide(
                 "paper": paper,
                 **{k: record[k] for k in ("cost_usd", "turns", "stop", "cached", "usage")},
                 "searches": sum(c["tool"] == "search_paper" for c in record["calls"]),
+                "queries": [c["input"].get("text") for c in record["calls"] if c["tool"] == "search_paper"][:12],
                 "text": bool(texts.get(paper)),
             }
         )
