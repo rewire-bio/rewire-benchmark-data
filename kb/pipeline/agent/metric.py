@@ -25,6 +25,8 @@ from typing import Any
 from kb.pipeline import legacy
 from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task
 from kb.pipeline.agent.paper import READING_NOTE, VIEW_NOTE, Paper, Vision, reading_tools
+from kb.pipeline.agent.tools import Transcript, workspace_tools
+from kb.pipeline.agent.workspace import Workspace
 
 ARTICLE_SUFFIX = {"article-xml": ".xml", "article-html": ".html", "article-pdf": ".pdf"}
 PASSAGE = 500  # characters shown around each hit
@@ -49,6 +51,29 @@ NUDGE = (
     "You have not recorded any answer: only the submit tool records one. Call submit now with every "
     "label that names a metric and its concept number (k12) or none, from what you have read."
 )
+
+
+WORKSPACE_NOTE = """
+You work inside this paper's workspace: its sections, tables (as grids with footnotes), PDF pages,
+supplementary data files and the code of the repositories it links, each with a locator. Work in
+this order:
+1. Find where the labels come from: call find with a few of the labels and words of the caption, then
+   open the table or data file. contents lists everything in the workspace.
+2. For each label that names a metric, settle which concept it is from what the paper prints: the
+   table's caption and footnotes, the header cells, the methods section, or the code that computes it.
+   Use rows on large data files.
+3. Call record with the label number, the concept number (k12), the locator you opened and the exact
+   words printed there that settle it (a footnote, a sentence, a header cell, a line of code). An
+   answer whose words are not printed at that locator is refused: open the right place and record
+   again. Answer "none" (no locator needed) for a label that names a metric no concept fits.
+Leave out labels that name a method, dataset, subset or setting. Make independent tool calls in the
+same turn. Record the labels you are sure of early, and do not stop before you have recorded them.
+"""
+WORKSPACE_NUDGE = (
+    "You have not recorded any answer: only the record tool records one. Record now every label that "
+    "names a metric, with its concept number, the locator you opened and the exact words there."
+)
+SESSION_LABELS = 25  # labels asked in one agent session
 
 
 def article_text(files: list[tuple[str, bytes]]) -> str:
@@ -228,6 +253,47 @@ def paper_task(
     return task, asked, concepts
 
 
+def sessions(headings: list[dict]) -> list[list[str]]:
+    """The labels of one paper split into agent sessions: one per table caption where captions are
+    known, at most SESSION_LABELS labels each."""
+    lm = legacy.module("link_metric")
+    by_caption: dict[str, list[dict]] = defaultdict(list)
+    for heading in headings:
+        by_caption[heading.get("caption") or ""].append(heading)
+    out: list[list[str]] = []
+    seen: set[str] = set()
+    for caption in sorted(by_caption):
+        labels = [label for label in lm.paper_labels(by_caption[caption]) if label not in seen]
+        seen.update(labels)
+        out += [labels[i : i + SESSION_LABELS] for i in range(0, len(labels), SESSION_LABELS)]
+    return out
+
+
+def workspace_task(
+    title: str, headings: list[dict], vocab: Any, space: Workspace, labels: list[str], vision: Vision | None = None
+) -> tuple[Task, list[str], list[str]]:
+    """One session over `labels` of one paper, inside its workspace; every answer must cite a quote."""
+    lm = legacy.module("link_metric")
+    listing, concepts = lm.render_vocabulary(vocab)
+    system = lm.PROMPT.read_text() + WORKSPACE_NOTE + "\n" + listing
+    captions = sorted({h.get("caption") or "" for h in headings if set(h["labels"]) & set(labels)} - {""})[:5]
+    prompt = "\n".join(
+        [
+            f"Paper: {title}",
+            *(f"Caption: {c[:400]}" for c in captions),
+            "",
+            "Labels:",
+            *(f"{n}. {label}" for n, label in enumerate(labels, 1)),
+        ]
+    )
+    answers: list[dict] = []
+    side: list[float] = []
+    transcript = Transcript()
+    given = workspace_tools(space, labels, concepts, listing, answers, vision, side, transcript)
+    extra = {"workspace": space.key(), "vision": vision.model if vision else None}
+    return Task(system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript), labels, concepts
+
+
 def merged(records: list[dict]) -> dict:
     """One record for the batches of a paper: costs, turns, calls and usage summed."""
     usage: dict[str, float] = {}
@@ -245,31 +311,46 @@ def merged(records: list[dict]) -> dict:
         "cached": all(r.get("cached") for r in records),
         "usage": usage,
         "batches": len(records),
+        "transcript": [e for r in records for e in r.get("transcript") or []],
     }
 
 
 def name_labels(
-    title: str, headings: list[dict], vocab: Any, text: str, runner: Runner, reading: Reading | None = None
+    title: str,
+    headings: list[dict],
+    vocab: Any,
+    text: str,
+    runner: Runner,
+    reading: Reading | None = None,
+    space: Workspace | None = None,
+    vision: Vision | None = None,
 ) -> tuple[dict | None, dict]:
     """{label: concept or None} for one paper, and the run record; None when a batch gave no answer.
     A paper's labels are asked in batches of link_metric.LABELS_PER_CALL, one agent run each, as the
     fixed step does: one run over hundreds of labels answers only some of them."""
     lm = legacy.module("link_metric")
-    labels = lm.paper_labels(headings)
+    if space is not None:
+        batches = sessions(headings)
+    else:
+        labels = lm.paper_labels(headings)
+        batches = [labels[i : i + lm.LABELS_PER_CALL] for i in range(0, max(len(labels), 1), lm.LABELS_PER_CALL)]
     out: dict[str, str | None] = {}
     records: list[dict] = []
-    for start in range(0, max(len(labels), 1), lm.LABELS_PER_CALL):
-        task, asked, concepts = paper_task(
-            title, headings, vocab, text, labels[start : start + lm.LABELS_PER_CALL], reading
-        )
+    for batch in batches:
+        if space is not None:
+            task, asked, concepts = workspace_task(title, headings, vocab, space, batch, vision)
+        else:
+            task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading)
         record = runner.run(task)
         records.append(record)
-        if not record["answers"]:
+        if not record["answers"] and space is None:
             return None, merged(records)
         for a in record["answers"]:
             concept = read_concept(a["concept"], concepts)
             if 1 <= a["label"] <= len(asked) and concept is not False:
                 out[asked[a["label"] - 1]] = concept
+    if not any(r["answers"] for r in records):
+        return None, merged(records)
     return out, merged(records)
 
 
@@ -280,6 +361,8 @@ def decide(
     texts: dict[str, str],
     titles: dict[str, str] | None = None,
     readings: dict[str, Reading] | None = None,
+    spaces: dict[str, Workspace] | None = None,
+    vision: Vision | None = None,
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
     `readings` gives the papers whose agent also gets the reading tools."""
@@ -298,6 +381,8 @@ def decide(
                 texts.get(paper, ""),
                 runner,
                 (readings or {}).get(paper),
+                (spaces or {}).get(paper),
+                vision,
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
             print(f"left out at the spend cap: {paper}: {stop}")
@@ -311,6 +396,12 @@ def decide(
                 "tools": dict(Counter(c["tool"] for c in record["calls"])),
                 "queries": [c["input"].get("text") for c in record["calls"] if c["tool"] == "search_paper"][:12],
                 "text": bool(texts.get(paper)),
+                "refused": sum(
+                    e["output"].count("label ")
+                    for e in record.get("transcript") or []
+                    if e["tool"] == "record" and "Refused:" in e["output"]
+                ),
+                "transcript": record.get("transcript") or [],
             }
         )
         if named is None:

@@ -24,15 +24,38 @@ from kb.pipeline import works as works_mod
 from kb.pipeline.agent import metric
 from kb.pipeline.agent.harness import PROVIDERS, Runner
 from kb.pipeline.agent.paper import VISION_PRICES, Paper, Vision
+from kb.pipeline.agent.workspace import Workspace
 
 HERE = Path(__file__).resolve().parent
 LEDGER = HERE / "ledger.jsonl"
 CACHE = legacy.KB / "linking/.cache"
 
 
+HARD = HERE / "hard-cases.jsonl"
+
+
+def hard_cases(store: Any, vocab: Any, per_label: int = 1) -> list[dict]:
+    """Gold questions the writer's rules get wrong, one per paper, last label and stored metric: the
+    suite every candidate agent must keep passing. `why` is filled in by hand as failures are read."""
+    lm = legacy.module("link_metric")
+    gold = lm.gold_items(store, set(vocab.valid), lm.GOLD, vocab.heading)
+    rules = lm.decide([lm.blind(i) for i in gold], "writer", vocab)
+    seen: Counter = Counter()
+    out = []
+    for item in sorted(gold, key=lambda i: (i["paper"], i["labels"][-1], i["id"])):
+        key = (item["paper"], item["labels"][-1].strip().lower(), item["truth"]["metric"])
+        if rules[item["id"]]["metric"] == item["truth"]["metric"] or seen[key] >= per_label:
+            continue
+        seen[key] += 1
+        out.append({**item, "split": "hard", "rules": rules[item["id"]]["metric"], "why": ""})
+    return out
+
+
 def questions(store: Any, vocab: Any, which: str, papers: int) -> list[dict]:
     lm = legacy.module("link_metric")
-    if which == "gold":
+    if which == "hard":
+        out = [json.loads(line) for line in HARD.read_text().splitlines() if line.strip()]
+    elif which == "gold":
         out = lm.gold_items(store, set(vocab.valid), lm.GOLD, vocab.heading)
     else:
         out = [i for i in lm.items(store, set(vocab.valid), lm.dev_gold_papers(store)) if i["split"] == which]
@@ -42,12 +65,32 @@ def questions(store: Any, vocab: Any, which: str, papers: int) -> list[dict]:
     return out
 
 
-def article_files(store: Any, works: list[Any], papers: set[str]) -> dict[str, list[tuple[str, str]]]:
-    """{paper: [(role, sha256)]} of the article files whose source records belong to each paper."""
+DATA_MEDIA = {
+    "text/csv": ".csv",
+    "text/tab-separated-values": ".tsv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
+}
+
+
+def github_get() -> Any:  # pragma: no cover - network
+    return legacy.file("extractor/repo.py", "extractor_repo").github_get
+
+
+def file_names(works: list[Any]) -> dict[str, str]:
+    """{sha256: a name with the extension its media type implies}, for the workspace's data files."""
+    return {f.sha256: f.sha256[:12] + DATA_MEDIA.get(f.media_type, "") for w in works for f in w.files}
+
+
+def article_files(
+    store: Any, works: list[Any], papers: set[str], data: bool = False
+) -> dict[str, list[tuple[str, str]]]:
+    """{paper: [(role, sha256)]} of the article files whose source records belong to each paper; with
+    `data`, also its CSV, TSV and Excel files (supplements and deposits)."""
     out: dict[str, set[tuple[str, str]]] = defaultdict(set)
     for work in works:
         for f in work.files:
-            if f.role not in metric.ARTICLE_SUFFIX:
+            if f.role not in metric.ARTICLE_SUFFIX and not (data and f.media_type in DATA_MEDIA):
                 continue
             for source in f.source_ids:
                 paper = store.paper_of.get(source, source)
@@ -60,17 +103,33 @@ def index_paths(index: Path) -> dict[str, str]:
     return {f["sha256"]: f["path"] for f in works_mod.read_jsonl(index / "files.jsonl") if f.get("path")}
 
 
-def loaded(files: dict[str, list[tuple[str, str]]], objects: Path | None) -> dict[str, list[tuple[str, bytes]]]:
-    """{paper: [(role, bytes)]} of the article files found in `objects`."""
+def loaded(
+    files: dict[str, list[tuple[str, str]]], objects: Path | None, names: dict[str, str] | None = None
+) -> dict[str, list[tuple[str, str, bytes]]]:
+    """{paper: [(role, name, bytes)]} of the files found in `objects`."""
     read = works_mod.object_reader(objects, lambda sha: None)
     return {
-        paper: [(role, data) for role, sha in found if (data := read(sha)) is not None]
+        paper: [(role, (names or {}).get(sha, sha), data) for role, sha in found if (data := read(sha)) is not None]
         for paper, found in files.items()
     }
 
 
+def articles(files: dict[str, list[tuple[str, str, bytes]]]) -> dict[str, list[tuple[str, bytes]]]:
+    return {p: [(role, data) for role, _, data in found if role in metric.ARTICLE_SUFFIX] for p, found in files.items()}
+
+
 def texts(files: dict[str, list[tuple[str, bytes]]]) -> dict[str, str]:
     return {paper: metric.article_text(found) for paper, found in files.items()}
+
+
+def spaces(
+    args: argparse.Namespace, files: dict[str, list[tuple[str, str, bytes]]], get: Any = None
+) -> tuple[dict[str, Workspace], Vision | None]:
+    """The workspace of each paper (--toolset workspace): its files and, through `get`, its GitHub repositories."""
+    if args.toolset != "workspace":
+        return {}, None
+    vision = Vision(args.cache, args.vision_cap_usd, args.vision_model) if args.vision_cap_usd > 0 else None
+    return {paper: Workspace.build(found, get=get) for paper, found in files.items() if found}, vision
 
 
 def readings(args: argparse.Namespace, files: dict[str, list[tuple[str, bytes]]]) -> tuple[dict, Vision | None]:
@@ -111,12 +170,16 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
     asked = questions(store, vocab, args.set, args.papers)
     papers = {i["paper"] for i in asked}
     titles = {p: (store.records.get(p) or {}).get("name") or "" for p in papers}
-    files = loaded(article_files(store, works, papers), args.objects)
-    paper_texts = texts(files)
-    reading, vision = readings(args, files)
+    workspace = args.toolset == "workspace"
+    listed = article_files(store, works, papers, data=workspace)
+    files = loaded(listed, args.objects, file_names(works))
+    paper_texts = texts(articles(files))
+    reading, vision = readings(args, articles(files))
+    spaced, space_vision = spaces(args, files, github_get() if workspace and not args.offline else None)
+    vision = vision or space_vision
     print(f"{len(asked)} questions, {len(papers)} papers, full text for {sum(bool(t) for t in paper_texts.values())}")
     blind = [lm.blind(i) for i in asked]
-    decided, records = metric.decide(blind, vocab, runner, paper_texts, titles, reading)
+    decided, records = metric.decide(blind, vocab, runner, paper_texts, titles, reading, spaced, space_vision)
     scored = [i for i in asked if i["id"] in decided]
     done = {i["paper"] for i in scored}
     results = {"agent": lm.summarise(lm.per_paper(scored, decided))}
@@ -136,6 +199,19 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
             wrong[(item["labels"][-1], got, item["truth"]["metric"])] += 1
     for (label, got, truth), n in sorted(wrong.items(), key=lambda kv: -kv[1])[: args.show_errors]:
         print(f"x{n} {label!r} decided={got} stored={truth}")
+    kept = [{"paper": r["paper"], "transcript": r.pop("transcript", [])} for r in records]
+    if args.transcripts:
+        misses: dict[str, list[dict]] = defaultdict(list)
+        for item in scored:
+            got = decided[item["id"]]["metric"]
+            if got != item["truth"]["metric"]:
+                misses[item["paper"]].append(
+                    {"labels": item["labels"], "decided": got, "stored": item["truth"]["metric"]}
+                )
+        args.transcripts.parent.mkdir(parents=True, exist_ok=True)
+        with args.transcripts.open("w") as f:
+            for k in kept:
+                f.write(json.dumps({**k, "wrong": misses.get(k["paper"], [])}, ensure_ascii=False) + "\n")
     for r in records:
         print("PAPER " + json.dumps(r, sort_keys=True))
     cost = sum(r["cost_usd"] for r in records)
@@ -147,6 +223,7 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
         "effort": runner.effort,
         "max_turns": runner.max_turns,
         "toolset": args.toolset,
+        "refused": sum(r.get("refused") or 0 for r in records),
         "vision_model": vision.model if vision else None,
         "vision": {"paid_usd": round(vision.spent, 4), **vision.counts} if vision else None,
         "images": bool(args.images and reading),
@@ -176,9 +253,12 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
+    hard = sub.add_parser("hard-cases", help="write the hard-case suite (gold questions the rules miss)")
+    hard.add_argument("--out", type=Path, default=HARD)
     for name in ("keys", "metric"):
         p = sub.add_parser(name)
-        p.add_argument("--set", choices=("dev", "test", "gold"), default="gold")
+        p.add_argument("--data", action="store_true", help="keys: also the papers' CSV, TSV and Excel files")
+        p.add_argument("--set", choices=("dev", "test", "gold", "hard"), default="gold")
         p.add_argument("--papers", type=int, default=0, help="only the first N papers by id; 0 is all")
         p.add_argument("--index", type=Path, help="bucket index folder (works.jsonl, files.jsonl)")
     m = sub.choices["metric"]
@@ -189,7 +269,14 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--cap-usd", type=float, default=0.0)
     m.add_argument("--cache", type=Path, default=CACHE)
     m.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
-    m.add_argument("--toolset", choices=("text", "paper"), default="text", help="paper adds figures, sections, pages")
+    m.add_argument(
+        "--toolset",
+        choices=("text", "paper", "workspace"),
+        default="text",
+        help="paper adds figures, sections, pages; workspace is the cited-evidence design (tables, data, code)",
+    )
+    m.add_argument("--offline", action="store_true", help="workspace without GitHub repositories")
+    m.add_argument("--transcripts", type=Path, help="write each paper's tool calls and outputs here (JSONL)")
     m.add_argument("--vision-model", choices=sorted(VISION_PRICES), default="google/gemini-3.8-flash")
     m.add_argument("--vision-cap-usd", type=float, default=0.0, help="0 gives no image model")
     m.add_argument("--images", action="store_true", help="the agent model itself sees page images")
@@ -212,13 +299,18 @@ def main(
     vocab = vocab or legacy.module("link_metric").writer_vocab()
     # Source record ids, which tie a file to a paper, come from the works built in this repository.
     works = works_mod.from_repository() if works is None else works
+    if args.command == "hard-cases":
+        cases = hard_cases(store, vocab)
+        args.out.write_text("".join(json.dumps(c, sort_keys=True, ensure_ascii=False) + "\n" for c in cases))
+        print(f"{len(cases)} hard cases from {len({c['paper'] for c in cases})} papers -> {args.out}")
+        return 0
     if args.command == "keys":
         papers = {i["paper"] for i in questions(store, vocab, args.set, args.papers)}
         paths = index_paths(args.index) if args.index else {}
         rows = sorted(
             {
                 (sha, paths[sha])
-                for found in article_files(store, works, papers).values()
+                for found in article_files(store, works, papers, data=args.data).values()
                 for _, sha in found
                 if sha in paths
             }
