@@ -1,0 +1,177 @@
+"""The metric step run inside a paper workspace: sessions per table, cited answers, local models, transcripts."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from kb.pipeline.agent import cli, harness, metric
+from kb.pipeline.agent import workspace as ws
+from kb.pipeline.agent.harness import Runner
+from kb.pipeline.contracts import Work
+from kb.pipeline.tests.test_agent import Vocab, plain_server, questions, result, scripted
+from kb.pipeline.tests.test_workspace import JATS
+
+__all__ = ["plain_server"]
+
+HEADINGS = [
+    {"id": "h1", "paper": "p1", "labels": ["Method", "EF1%"], "caption": "Docking results on DUD-E."},
+    {"id": "h2", "paper": "p1", "labels": ["Method", "AUROC"], "caption": "Docking results on DUD-E."},
+    {"id": "h3", "paper": "p1", "labels": ["Runtime"], "caption": ""},
+]
+
+
+def space() -> ws.Workspace:
+    return ws.Workspace.build([("article-xml", "p.xml", JATS)])
+
+
+def test_sessions_follow_captions_and_cap_their_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert metric.sessions(HEADINGS) == [["Runtime"], ["Method", "AUROC", "EF1%"]]
+    monkeypatch.setattr(metric, "SESSION_LABELS", 2)
+    assert metric.sessions(HEADINGS) == [["Runtime"], ["Method", "AUROC"], ["EF1%"]]
+
+
+def test_workspace_task_asks_for_cited_answers() -> None:
+    task, asked, _concepts = metric.workspace_task("DockBench", HEADINGS, Vocab(), space(), ["EF1%", "AUROC"])
+    assert asked == ["EF1%", "AUROC"] and "Caption: Docking results on DUD-E." in task.prompt
+    assert metric.WORKSPACE_NOTE in task.system and task.extra["workspace"] == space().key()
+    assert [t.name for t in task.tools] == ["contents", "find", "open", "rows", "find_concepts", "record"]
+    assert task.transcript is not None and task.nudge == metric.WORKSPACE_NUDGE
+
+
+def test_decide_in_the_workspace_keeps_only_cited_answers(tmp_path: Path) -> None:
+    # Vocab concepts: k1 area-under-roc, k2 enrichment-factor (render_vocabulary order).
+    script = [
+        ("find", {"query": "EF1% AUROC"}),
+        ("record", {"answers": [{"label": 2, "concept": "k1", "locator": "table:Table 1", "quote": "AUROC"}]}),
+        ("open", {"locator": "table:Table 1"}),
+        (
+            "record",
+            {
+                "answers": [
+                    {"label": 2, "concept": "k1", "locator": "table:Table 1", "quote": "AUROC"},
+                    {"label": 3, "concept": "k2", "locator": "table:Table 1", "quote": "enrichment factor at 1%"},
+                ]
+            },
+        ),
+    ]
+    seen: list = []
+    runner = Runner(tmp_path, 0.0, "local", "qwen3.6:35b-a3b", query=scripted(script, result(cost=0.0), seen))
+    decided, records = metric.decide(HEADINGS[:2], Vocab(), runner, {}, {"p1": "DockBench"}, spaces={"p1": space()})
+    assert decided["h2"] == {"metric": "area-under-roc", "by": "agent", "direction": "higher"}
+    assert decided["h1"]["metric"] == "enrichment-factor"
+    assert records[0]["refused"] == 1 and records[0]["tools"] == {"find": 1, "record": 2, "open": 1}
+    assert [e["tool"] for e in records[0]["transcript"]] == ["find", "record", "open", "record"]
+    assert seen[0].env["ANTHROPIC_BASE_URL"] == harness.LOCAL and runner.spent == 0.0
+    stored = json.loads(next((tmp_path / "llm").glob("agent-*.json")).read_text())
+    assert len(stored["transcript"]) == 4  # kept with the answer, so a replay can be read too
+
+
+def test_a_session_with_no_answer_does_not_end_the_paper(tmp_path: Path) -> None:
+    headings = [*HEADINGS, {"id": "h4", "paper": "p1", "labels": ["Depth"], "caption": "Other table"}]
+    calls = {"n": 0}
+
+    async def query(prompt: str, options: Any):
+        calls["n"] += 1
+        script = [("open", {"locator": "table:Table 1"})]
+        if "EF1%" in prompt:
+            script.append(
+                ("record", {"answers": [{"label": 3, "concept": "k2", "locator": "table:Table 1", "quote": "EF1%"}]})
+            )
+        async for m in scripted(script, result(cost=0.0))(prompt, options):
+            yield m
+
+    runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=query)
+    decided, _ = metric.decide(headings, Vocab(), runner, {}, {}, spaces={"p1": space()})
+    assert decided["h1"]["metric"] == "enrichment-factor" and calls["n"] >= 3
+    nothing = Runner(tmp_path / "b", 0.0, "local", "glm-4.7-flash", query=scripted([], result(cost=0.0)))
+    assert metric.decide(headings, Vocab(), nothing, {}, {}, spaces={"p1": space()})[0] == {}
+
+
+def test_local_provider() -> None:
+    env = harness.env_for("local", "qwen3.6:35b-a3b", {"LOCAL_MODEL_URL": "http://mac:8080"})
+    assert env["ANTHROPIC_BASE_URL"] == "http://mac:8080" and env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "qwen3.6:35b-a3b"
+    assert harness.usage_cost("qwen3.6:35b-a3b", {"input_tokens": 10**6}) == 0.0
+    with pytest.raises(ValueError):
+        Runner(Path("."), 0.0, "openrouter", "qwen3.6:35b-a3b")
+
+
+class Store:
+    paper_of: dict = {"src-1": "p1"}  # noqa: RUF012
+    records: dict = {"p1": {"name": "DockBench"}}  # noqa: RUF012
+
+
+def test_cli_runs_the_workspace_and_writes_transcripts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    article, sheet = JATS, b"model,ef\nours,25.3\n"
+    files = [
+        {
+            "sha256": hashlib.sha256(article).hexdigest(),
+            "role": "article-xml",
+            "media_type": "application/xml",
+            "source_ids": ["src-1"],
+        },
+        {
+            "sha256": hashlib.sha256(sheet).hexdigest(),
+            "role": "supplement",
+            "media_type": "text/csv",
+            "source_ids": ["src-1"],
+        },
+    ]
+    objects = tmp_path / "objects"
+    objects.mkdir()
+    for f, body in zip(files, (article, sheet), strict=True):
+        (objects / f["sha256"]).write_bytes(body)
+    work = Work(work_id="doi:10.1/x", kind="paper", files=files)
+    monkeypatch.setattr(cli, "questions", questions)
+    script = [("open", {"locator": "data:" + files[1]["sha256"][:12] + ".csv"}), ("record", {"answers": []})]
+    runner = Runner(tmp_path / "cache", 0.0, "local", "qwen3.6:35b-a3b", query=scripted(script, result(cost=0.0)))
+    out = tmp_path / "t" / "transcripts.jsonl"
+    argv = [
+        "metric",
+        "--objects",
+        str(objects),
+        "--toolset",
+        "workspace",
+        "--offline",
+        "--no-baseline",
+        "--transcripts",
+        str(out),
+    ]
+    entry = cli.run_metric(cli.parser().parse_args(argv), Store(), Vocab(), runner, [work])
+    assert entry["toolset"] == "workspace" and entry["refused"] == 0
+    lines = [json.loads(line) for line in out.read_text().splitlines()]
+    assert lines[0]["paper"] == "p1" and lines[0]["transcript"][0]["tool"] == "open"
+    assert "PAPER" in capsys.readouterr().out
+    keys = cli.article_files(Store(), [work], {"p1"}, data=True)
+    assert len(keys["p1"]) == 2 and len(cli.article_files(Store(), [work], {"p1"})["p1"]) == 1
+
+
+def test_hard_cases_are_the_rules_misses_once_each(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    gold = [
+        {"id": "a", "paper": "p", "labels": ["EF"], "caption": "", "truth": {"metric": "enrichment-factor"}},
+        {"id": "b", "paper": "p", "labels": ["ef "], "caption": "T2", "truth": {"metric": "enrichment-factor"}},
+        {"id": "c", "paper": "p", "labels": ["AUROC"], "caption": "", "truth": {"metric": "area-under-roc"}},
+    ]
+    fake = SimpleNamespace(
+        GOLD=tmp_path,
+        gold_items=lambda store, valid, folder, named: gold,
+        blind=lambda i: i,
+        decide=lambda items, how, vocab: {
+            i["id"]: {"metric": "area-under-roc" if i["id"] == "c" else None} for i in items
+        },
+    )
+    monkeypatch.setattr(cli.legacy, "module", lambda name: fake)
+    cases = cli.hard_cases(Store(), Vocab())
+    assert [c["id"] for c in cases] == ["a"] and cases[0]["split"] == "hard" and cases[0]["rules"] is None
+    out = tmp_path / "hard.jsonl"
+    monkeypatch.setattr(cli, "HARD", out)
+    assert cli.main(["hard-cases", "--out", str(out)], Store(), Vocab(), []) == 0
+    assert [q["id"] for q in cli.questions(Store(), Vocab(), "hard", 0)] == ["a"]

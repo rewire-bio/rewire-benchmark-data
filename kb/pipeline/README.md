@@ -97,6 +97,19 @@ no image model). `--images` adds `view_page`, which shows the page to the agent 
 only with an agent model that reads images. Image answers are cached like the agent's
 (`llm/vision-<key>.json`), and what they cost is counted in the agent run's cost.
 
+`--toolset workspace` is the redesign (review: https://claude.ai/artifact/KmAPefmk7mBqqT4bauWs28).
+Each paper gets a workspace (`agent/workspace.py`): sections, captions, tables as grids with their
+footnotes, PDF pages, its CSV, TSV and Excel files, and the text and table files of every GitHub
+repository it links, each under a locator such as `table:Table 2` or `code:owner/repo/eval.py`. The
+agent's tools (`agent/tools.py`) are `contents`, `find` (BM25), `open`, `rows`, `find_concepts`,
+`look` (image model) and `record`. `record` keeps an answer only when its quote is printed at its
+locator and the run opened that locator, so an answer can always be checked. Labels are asked one
+table caption at a time. `--transcripts` writes every tool call and its output per paper.
+
+`--provider local --model <name>` runs the agent on a model served on the same machine through the
+Anthropic Messages API (Ollama or llama.cpp at `http://localhost:11434`, or `LOCAL_MODEL_URL`), at
+no cost and with no cap.
+
 The `Agent eval` workflow (`.github/workflows/agent-eval.yml`) downloads the article files and runs
 it (inputs `toolset` and `vision`, for example `google/gemini-3.8-flash@0.5`). Scores go to
 `kb/pipeline/agent/ledger.jsonl`.
