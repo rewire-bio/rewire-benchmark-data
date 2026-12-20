@@ -38,8 +38,10 @@ PRICES: dict[str, tuple[float, float]] = {
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
 }
-PROVIDERS = ("anthropic", "openrouter")
+PROVIDERS = ("anthropic", "openrouter", "local")
 OPENROUTER = "https://openrouter.ai/api"
+# A model served on this machine with the Anthropic Messages API (Ollama, llama.cpp server). Free.
+LOCAL = "http://localhost:11434"
 SERVER = "task"
 TURN_TOKENS = (1_500, 1_500)  # worst case per turn: tool output read, tokens written
 
@@ -59,6 +61,7 @@ class Task:
     extra: dict[str, Any] = field(default_factory=dict)  # also shapes the answer, e.g. a hash of the paper text
     nudge: str = ""  # said once in the same session when the agent stops without answering (not keyed)
     side_cost: list[float] = field(default_factory=list)  # paid by the task's tools, e.g. an image model
+    transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
 
 
 def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -79,11 +82,22 @@ def env_for(provider: str, model: str, environ: dict[str, str] | None = None) ->
             "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
             "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
         }
+    if provider == "local":
+        return {
+            **base,
+            "ANTHROPIC_BASE_URL": environ.get("LOCAL_MODEL_URL", LOCAL),
+            "ANTHROPIC_AUTH_TOKEN": "local",
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_SMALL_FAST_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+        }
     raise ValueError(f"unknown provider {provider}")
 
 
 def usage_cost(model: str, usage: dict[str, Any]) -> float:
-    price_in, price_out = PRICES[model]
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))  # a local model is free
     read = sum(
         int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
     )
@@ -92,7 +106,7 @@ def usage_cost(model: str, usage: dict[str, Any]) -> float:
 
 def worst_cost(model: str, system: str, prompt: str, max_turns: int) -> float:
     """Every turn re-reads the prompt and all tool output so far, and writes TURN_TOKENS[1]."""
-    price_in, price_out = PRICES[model]
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))  # a local model is free
     base = (len(system) + len(prompt)) / 2.5
     read = sum(base + turn * TURN_TOKENS[0] for turn in range(max_turns))
     return (read * price_in + max_turns * TURN_TOKENS[1] * price_out) / 1_000_000
@@ -210,6 +224,7 @@ async def _drive(
         "said": said,
         "usage": usage,
         "cost_usd": round(cost + sum(task.side_cost), 6),
+        "transcript": task.transcript.events if task.transcript is not None else [],
         "side_cost_usd": round(sum(task.side_cost), 6),
         "provider": provider,
         "model": model,
@@ -231,7 +246,7 @@ class Runner:
     ):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider}")
-        if model not in PRICES:
+        if model not in PRICES and provider != "local":
             raise ValueError(f"model {model} has no pinned price; add it to PRICES")
         self.cache, self.cap_usd, self.provider, self.model = cache, cap_usd, provider, model
         self.effort, self.max_turns, self.query = effort, max_turns, query
@@ -252,7 +267,7 @@ class Runner:
         worst = (
             0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
         )
-        if self.spent + worst >= self.cap_usd:
+        if self.provider != "local" and self.spent + worst >= self.cap_usd:
             raise BudgetExceeded(f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}")
         query = self.query or _sdk_query()
         record = asyncio.run(
