@@ -1,0 +1,258 @@
+"""One paper's workspace: what the agent has found, tried and kept, and the rules it cannot break.
+
+The agent acts only through these methods (tools.py serves them to the model). Each returns the text
+the model reads. Code does every download and every check:
+
+- a file is kept only if it passes the archive's byte check (kb/works/check_bytes.py) and, for an
+  article, the identity check (identity.py) against the chosen paper;
+- `submit` is refused without a kept full text;
+- `give_up` as closed is refused while a listed copy is still untried, so the agent cannot stop early;
+- after `max_actions` actions every tool but submit and give_up answers that the limit is reached.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from kb.pipeline.agent.archival import copies as copy_sources
+from kb.pipeline.agent.archival import identity, pages
+from kb.pipeline.agent.archival.web import Response, Web
+
+FULL_TEXT = ("article-pdf", "article-xml", "article-html", "preprint")
+ROLES = (*FULL_TEXT, "supplement")
+VERDICTS = ("closed", "not_a_paper", "not_found")
+MAX_CANDIDATES = 8
+PREPRINT_HOST = re.compile(
+    r"^https?://(?:www\.)?(?:biorxiv\.org|medrxiv\.org|arxiv\.org|export\.arxiv\.org|researchsquare\.com"
+    r"|chemrxiv\.org|preprints\.org|ssrn\.com|osf\.io)/",
+    re.I,
+)
+MAX_SUPPLEMENTS = 40
+
+
+def byte_check(raw: bytes, role: str) -> tuple[bool, str, str]:
+    from kb.archive_agent.check import verdict
+
+    return verdict(raw, role)
+
+
+def kind_of(raw: bytes) -> str:
+    from kb.archive_agent.check import sniff
+
+    return sniff(raw)
+
+
+@dataclass
+class Kept:
+    raw: bytes
+    role: str
+    url: str
+    final_url: str
+    why: str
+    licence: str | None = None
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.raw).hexdigest()
+
+
+@dataclass
+class Workspace:
+    request: str
+    web: Web
+    max_actions: int = 40
+    rec: dict[str, Any] | None = None
+    candidates: list[dict[str, Any]] = field(default_factory=list)
+    copies: list[copy_sources.Copy] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    tried: dict[str, str] = field(default_factory=dict)  # url -> outcome
+    kept: list[Kept] = field(default_factory=list)
+    page: pages.Page | None = None
+    actions: int = 0
+    outcome: dict[str, Any] | None = None
+    find_copies: Any = copy_sources.find
+    records_for: Any = copy_sources.records_for
+
+    # --- helpers -------------------------------------------------------------------------------
+
+    def _act(self) -> str | None:
+        self.actions += 1
+        if self.actions > self.max_actions:
+            return f"Action limit ({self.max_actions}) reached. Call submit if you have the full text, else give_up."
+        return None
+
+    def paper(self) -> identity.Paper:
+        rec = self.rec or {}
+        aliases = [a.removeprefix("doi:") for a in rec.get("aliases") or [] if a.startswith("doi:")]
+        return identity.Paper(title=rec.get("title") or self.request, doi=rec.get("doi"), aliases=aliases)
+
+    def _resolve(self, target: str) -> tuple[str | None, str]:
+        """A copy ref (c3), a link ref on the open page (L12) or a URL -> (url, how)."""
+        t = target.strip()
+        if re.fullmatch(r"[cC]\d+", t):
+            n = int(t[1:])
+            if 1 <= n <= len(self.copies):
+                return self.copies[n - 1].url, f"copy {t}"
+            return None, f"there is no copy {t}; list_copies shows c1 to c{len(self.copies)}"
+        if re.fullmatch(r"[lL]?\d+", t):
+            if self.page is None:
+                return None, "no page is open; open_page first"
+            link = self.page.link(int(t.lstrip("lL")))
+            if link is None:
+                return None, f"the open page has no link {t}"
+            return link.href, f"link {t} on {self.page.url}"
+        if t.startswith(("http://", "https://")):
+            return t, "URL"
+        return None, f"cannot read {target!r}: give a copy ref like c3, a link ref like L12, or a URL"
+
+    def have(self) -> list[str]:
+        return sorted({k.role for k in self.kept})
+
+    def untried(self) -> list[tuple[int, copy_sources.Copy]]:
+        return [(i, c) for i, c in enumerate(self.copies, 1) if c.url not in self.tried]
+
+    # --- tools ---------------------------------------------------------------------------------
+
+    def find_paper(self, query: str) -> str:
+        if stop := self._act():
+            return stop
+        found = self.records_for(query, self.web)[:MAX_CANDIDATES]
+        if not found:
+            return "No records found. Try fewer words, the title without punctuation, or a DOI."
+        start = len(self.candidates)
+        self.candidates += found
+        lines = [f"{len(found)} records (choose one with choose_paper):"]
+        for i, r in enumerate(found, start + 1):
+            authors = ", ".join(a for a in (r.get("authors") or [])[:3] if a)
+            lines.append(
+                f"[p{i}] {r.get('title')} | {authors} | {r.get('year')} | {r.get('venue') or ''} | "
+                f"{r.get('type') or ''} | {r.get('work_id')} | aliases {', '.join(r.get('aliases') or []) or 'none'}"
+            )
+        return "\n".join(lines)
+
+    def choose_paper(self, ref: str) -> str:
+        if stop := self._act():
+            return stop
+        m = re.fullmatch(r"[pP]?(\d+)", ref.strip())
+        if not m or not 1 <= int(m.group(1)) <= len(self.candidates):
+            return f"No record {ref}; find_paper lists records p1 to p{len(self.candidates)}."
+        self.rec = dict(self.candidates[int(m.group(1)) - 1])
+        return self._load_copies()
+
+    def set_record(self, rec: dict[str, Any]) -> None:
+        self.rec = dict(rec)
+        self._load_copies()
+
+    def _load_copies(self) -> str:
+        assert self.rec is not None
+        self.copies, self.notes = self.find_copies(self.rec, self.web)
+        return f"Chose {self.rec.get('work_id')}: {self.rec.get('title')}\n" + self.list_copies(count=False)
+
+    def list_copies(self, count: bool = True) -> str:
+        if count and (stop := self._act()):
+            return stop
+        if self.rec is None:
+            return "Choose the paper first (find_paper, then choose_paper)."
+        lines = [f"{len(self.copies)} copies known for {self.rec.get('work_id')}:"]
+        for i, c in enumerate(self.copies, 1):
+            done = self.tried.get(c.url)
+            lines.append(c.line(i) + (f"  -> tried: {done}" if done else ""))
+        lines += [f"note: {n}" for n in self.notes]
+        lines.append(f"Kept so far: {', '.join(self.have()) or 'nothing'}.")
+        return "\n".join(lines)
+
+    def open_page(self, target: str, part: int = 1) -> str:
+        if stop := self._act():
+            return stop
+        url, how = self._resolve(target)
+        if url is None:
+            return how
+        r = self.web.get(url, accept="text/html,application/xhtml+xml,*/*")
+        if not r.ok:
+            self.tried.setdefault(url, f"page did not open ({r.status or r.note or 'no answer'})")
+            return f"The page did not open: status {r.status}, {r.note or 'no body'}."
+        if kind_of(r.body) == "pdf":
+            return f"{url} is a PDF, not a page: use fetch on it."
+        self.page = pages.parse(r.body, r.url)
+        self.tried.setdefault(url, "page opened")
+        return self.page.summary(part)
+
+    def read_page(self, part: int = 0, links_from: int = 0) -> str:
+        if stop := self._act():
+            return stop
+        if self.page is None:
+            return "No page is open; open_page first."
+        if links_from:
+            return self.page.all_links(links_from - 1)
+        n = max(1, min(part or 2, self.page.parts()))
+        return f"Text, part {n} of {self.page.parts()}:\n{self.page.part(n)}"
+
+    def fetch(self, target: str, role: str) -> str:
+        if stop := self._act():
+            return stop
+        if self.rec is None:
+            return "Choose the paper first (find_paper, then choose_paper)."
+        if role not in ROLES:
+            return f"role must be one of {', '.join(ROLES)}"
+        if role == "supplement" and sum(k.role == "supplement" for k in self.kept) >= MAX_SUPPLEMENTS:
+            return f"Already {MAX_SUPPLEMENTS} supplements kept; that is the limit."
+        url, how = self._resolve(target)
+        if url is None:
+            return how
+        r = self.web.get(url)
+        outcome, text = self._judge(r, role)
+        self.tried[url] = outcome
+        return text
+
+    def _judge(self, r: Response, role: str) -> tuple[str, str]:
+        if not r.ok:
+            why = f"no file (status {r.status}{', ' + r.note if r.note else ''})"
+            return why, f"Not kept: {why}."
+        ok, got_role, why = byte_check(r.body, role)
+        if ok and role == "supplement" and kind_of(r.body) == "html":
+            ok, why = False, "a web page, not a supplementary file"
+        if not ok:
+            hint = " It looks like a web page: open_page it to find the file." if kind_of(r.body) == "html" else ""
+            return f"failed byte check: {why}", f"Not kept: failed the byte check ({why}).{hint}"
+        if role != "supplement":
+            front = identity.front_text(r.body, kind_of(r.body))
+            same, as_role, who = identity.check(front, self.paper())
+            if not same:
+                return f"not this paper: {who}", f"Not kept: not this paper ({who})."
+            got_role = as_role or got_role
+            if got_role != "preprint" and PREPRINT_HOST.search(r.url) and not identity.is_preprint(self.paper()):
+                got_role, why = "preprint", f"{why}; on a preprint server"
+            why = f"{why}; {who}"
+        sha = hashlib.sha256(r.body).hexdigest()
+        if any(k.sha256 == sha for k in self.kept):
+            return "duplicate", "Not kept: the same bytes are already kept."
+        self.kept.append(Kept(r.body, got_role, r.url, r.url, why))
+        return f"kept as {got_role}", f"Kept as {got_role} ({why}). Kept so far: {', '.join(self.have())}."
+
+    def submit(self, note: str = "") -> str:
+        if self.rec is None:
+            return "Refused: no paper chosen."
+        if not set(self.have()) & set(FULL_TEXT):
+            return "Refused: no full text is kept yet. Fetch an article PDF, XML or full-text page, or give_up."
+        self.outcome = {"status": "archived", "note": note}
+        return f"Accepted: {len(self.kept)} files ({', '.join(self.have())}). Stop now."
+
+    def give_up(self, verdict: str, reason: str) -> str:
+        if verdict not in VERDICTS:
+            return f"verdict must be one of {', '.join(VERDICTS)}"
+        if verdict == "closed" and self.rec is not None and self.actions < self.max_actions:
+            left = self.untried()
+            if left:
+                lines = [f"Refused: {len(left)} copies are untried. Try them (fetch a file, open_page a page):"]
+                lines += [c.line(i) for i, c in left[:10]]
+                return "\n".join(lines)
+        if verdict == "not_a_paper" and self.rec is not None:
+            doi = self.rec.get("doi") or ""
+            kind = (self.rec.get("type") or "").lower()
+            if not (copy_sources.DEPOSIT_HINT.search(doi) or any(k in kind for k in ("dataset", "software", "other"))):
+                return f"Refused: {self.rec.get('work_id')} is recorded as {kind or 'an article'}, not a deposit."
+        self.outcome = {"status": verdict, "note": reason}
+        return "Accepted. Stop now."

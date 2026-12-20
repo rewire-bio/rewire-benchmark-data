@@ -29,3 +29,4 @@ kb/linking/.cache/
 .pipeline/
 .venv/
 .coverage
+kb/pipeline/agent/archival/.cache/
