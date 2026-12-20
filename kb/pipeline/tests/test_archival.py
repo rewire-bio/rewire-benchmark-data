@@ -1,0 +1,634 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from kb.pipeline.agent.archival import copies, identity, pages
+from kb.pipeline.agent.archival.web import Web
+from kb.pipeline.agent.archival.workspace import Workspace
+from kb.pipeline.tests.archival_fixtures import (
+    BOT_PAGE,
+    article_pdf,
+    as_json,
+    fake_fetch,
+    jats,
+    landing_page,
+    make_pdf,
+)
+
+TITLE = "Deep learning predicts splicing from primary sequence in many tissues"
+DOI = "10.1016/j.cell.2019.01.001"
+PAPER = identity.Paper(TITLE, DOI, aliases=["10.1101/2018.01.01.000001"])
+
+
+# --- web: record and replay ---------------------------------------------------------------------
+
+
+def test_web_records_lasting_answers_and_replays_them(tmp_path: Path) -> None:
+    routes = {"https://a.org/x": (200, b"hello"), "https://a.org/busy": (429, b"slow down")}
+    rec = Web(live=fake_fetch(routes), tape=tmp_path)
+    assert rec.get("https://a.org/x").body == b"hello"
+    assert rec.get("https://a.org/busy").status == 429
+    assert rec.get("https://a.org/gone").status == 404
+    replay = Web(tape=tmp_path)
+    again = replay.get("https://a.org/x")
+    assert (again.status, again.body, again.note) == (200, b"hello", "replayed")
+    assert replay.get("https://a.org/gone").status == 404  # a lasting 404 is kept
+    missing = replay.get("https://a.org/busy")  # a rate limit is not kept
+    assert (missing.status, missing.note, missing.ok) == (None, "not recorded", False)
+    assert [e["note"] for e in replay.log] == ["replayed", "replayed", "not recorded"]
+
+
+def test_web_json_and_legacy_shape() -> None:
+    web = Web(live=fake_fetch({"https://api/x": as_json({"a": 1}), "https://api/bad": (200, b"{no")}))
+    assert web.get_json("https://api/x") == {"a": 1}
+    assert web.get_json("https://api/bad") is None
+    assert web.get_json("https://api/none") is None
+    assert web.legacy_get("https://api/x")[0] == 200
+    assert Web().get("https://nowhere").note == "not recorded"
+
+
+# --- identity -----------------------------------------------------------------------------------
+
+
+def test_identity_by_doi_preprint_and_other_doi() -> None:
+    assert identity.check(f"{TITLE}\ndoi: {DOI}", PAPER)[:2] == (True, None)
+    ok, role, why = identity.check("Preprint. https://doi.org/10.1101/2018.01.01.000001 words", PAPER)
+    assert (ok, role) == (True, "preprint") and "10.1101" in why
+    assert identity.check("A review. doi:10.1038/s41586-020-0000-0", PAPER)[0] is False
+    # Another DOI on the page (a citation) does not refuse the full title.
+    assert identity.check(f"{TITLE} cites 10.1038/nature1", PAPER)[0] is True
+
+
+def test_identity_by_title_supplement_and_versions() -> None:
+    assert identity.check(TITLE.upper(), identity.Paper(TITLE))[0] is True
+    assert identity.check("Deep learning", identity.Paper(TITLE))[0] is False
+    assert identity.check("Supplementary Information for " + TITLE, PAPER)[2] == "a supplement, not the article"
+    assert identity.check("   ", PAPER)[2] == "no readable text"
+    assert identity.check("Hi there", identity.Paper("Gene maps"))[2] == "title too short to match without the DOI"
+    rs = identity.Paper("x", "10.21203/rs.3.rs-11210923")
+    assert identity.check("DOI 10.21203/rs.3.rs-11210923/v1", rs)[0] is True
+    assert identity.unversioned("10.26434/chemrxiv-2023-vsmpx-v2") == "10.26434/chemrxiv-2023-vsmpx"
+
+
+def test_identity_front_text_of_each_kind() -> None:
+    pdf = identity.front_text(article_pdf(TITLE, DOI), "pdf")
+    assert "Deep learning" in pdf
+    assert identity.check(pdf, PAPER)[2] == f"names {DOI}"  # the DOI is split over two lines
+    assert identity.front_text(b"not a pdf", "pdf") == ""
+    xml = identity.front_text(jats(TITLE, DOI), "xml")
+    assert DOI in xml and "word word" not in xml
+    page = identity.front_text(landing_page(TITLE, DOI, "https://x/p.pdf"), "html")
+    assert DOI in page
+
+
+# --- pages --------------------------------------------------------------------------------------
+
+
+def test_page_reads_meta_links_headings_and_parts() -> None:
+    extra = '<a href="https://x.org/suppl/mmc1.xlsx">Table S1</a><a href="https://x.org/data">Supplementary data</a>'
+    page = pages.parse(landing_page(TITLE, DOI, "/content/p.pdf", extra), "https://x.org/article/1")
+    assert page.title.startswith("Deep learning")
+    assert page.meta["citation_pdf_url"] == ["/content/p.pdf"]
+    assert page.headings == [TITLE]
+    assert [ln.href for ln in page.file_links()] == [
+        "https://x.org/content/p.pdf",
+        "https://x.org/suppl/mmc1.xlsx",
+        "https://x.org/data",
+    ]
+    assert page.link(4).href == "https://x.org/about" and page.link(99) is None
+    text = page.summary()
+    assert "meta citation_doi" in text and "[2] Table S1" in text and "Other links: 1" in text
+    assert "var x" not in page.text and not page.bot_check
+    assert page.parts() == 1 and "Links 1 to 2 of 4" in page.all_links(0, 2)
+
+
+def test_page_bot_check_and_long_text() -> None:
+    assert pages.parse(BOT_PAGE, "https://x").bot_check
+    assert "bot check" in pages.parse(BOT_PAGE, "https://x").summary()
+    long = pages.parse(b"<p>" + b"word " * 2000 + b"</p><br><a title='t' href='https://y'></a>", "https://x")
+    assert long.parts() == 4 and long.part(4).strip()
+    assert long.links[0].text == "t"
+
+
+# --- copies -------------------------------------------------------------------------------------
+
+
+def test_copies_from_new_sources() -> None:
+    routes = {
+        f"{copies.IDCONV}?ids=10.1016%2Fj.cell.2019.01.001&format=json": as_json({"records": [{"pmcid": "PMC9"}]}),
+        f"https://api.crossref.org/works/{DOI}": as_json(
+            {
+                "message": {
+                    "link": [
+                        {"URL": "https://pub/x.pdf", "content-type": "application/pdf", "content-version": "vor"},
+                        {"URL": "https://pub/x.xml", "content-type": "text/xml", "content-version": "am"},
+                        {"URL": "https://pub/s", "intended-application": "similarity-checking"},
+                        {"URL": "https://pub/h", "content-type": "unspecified"},
+                    ]
+                }
+            }
+        ),
+        f"https://api.openalex.org/works/doi:{DOI}": as_json(
+            {
+                "locations": [
+                    {
+                        "is_oa": True,
+                        "pdf_url": "https://repo/a.pdf",
+                        "landing_page_url": "https://repo/a",
+                        "source": {"display_name": "Repo"},
+                        "version": "acceptedVersion",
+                    },
+                    {"is_oa": False, "pdf_url": "https://closed/a.pdf"},
+                    {"is_oa": True, "landing_page_url": "https://pub/x.pdf"},
+                ]
+            }
+        ),
+        f"https://api.semanticscholar.org/graph/v1/paper/DOI:{DOI}?fields=openAccessPdf": as_json(
+            {"openAccessPdf": {"url": "https://s2/a.pdf"}}
+        ),
+    }
+    web = Web(live=fake_fetch(routes))
+    rec = {"doi": DOI}
+
+    def broken(rec: dict, web: Web) -> list:
+        raise ValueError("down")
+
+    found, notes = copies.find(
+        rec,
+        web,
+        (
+            broken,
+            copies.pmc_page,
+            copies.crossref_links,
+            copies.openalex_locations,
+            copies.semantic_scholar,
+            copies.doi_page,
+        ),
+    )
+    urls = [c.url for c in found]
+    assert urls == [
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC9/",
+        "https://pub/x.pdf",
+        "https://pub/x.xml",
+        "https://pub/h",
+        "https://repo/a.pdf",
+        "https://repo/a",
+        "https://s2/a.pdf",
+        f"https://doi.org/{DOI}",
+    ]
+    assert rec["pmcid"] == "PMC9" and notes == ["broken failed: ValueError: down"]
+    assert [c.role for c in found[1:4]] == ["article-pdf", "article-xml", "article-html"]
+    assert found[0].line(1).startswith("[c1] page page via pmc")
+
+
+def test_copies_without_a_doi_and_with_nothing_found() -> None:
+    web = Web(live=fake_fetch({}))
+    for fn in (
+        copies.crossref_links,
+        copies.openalex_locations,
+        copies.semantic_scholar,
+        copies.doi_page,
+        copies.pmc_page,
+    ):
+        assert fn({}, web) == []
+    assert copies.pmc_page({"doi": DOI}, web) == []
+    assert copies.semantic_scholar({"doi": DOI}, web) == []
+    assert copies.doi_page({"doi": "10.48550/arXiv.1"}, web) == []
+    assert copies.pmcid_for({"pmcid": "PMC1"}, web) == "PMC1"
+
+
+def test_copies_legacy_sources_and_records(monkeypatch) -> None:
+    from kb.archive_agent import resolve, sources
+
+    monkeypatch.setattr(
+        sources,
+        "candidates",
+        lambda rec, get_json: [
+            {
+                "url": "https://pmc-oa/x.pdf",
+                "role_hint": "article-pdf",
+                "via": "pmc-oa",
+                "licence": "CC BY",
+                "licence_evidence": "PMC OA",
+            }
+        ],
+    )
+    got = copies.legacy_copies({"doi": DOI}, Web())
+    assert (got[0].url, got[0].licence, got[0].note) == ("https://pmc-oa/x.pdf", "CC BY", "PMC OA")
+    hit = {"titles": [TITLE], "title": TITLE}
+    monkeypatch.setattr(resolve, "crossref_search", lambda t, g: [])
+    monkeypatch.setattr(resolve, "openalex_search", lambda t, g: [])
+    monkeypatch.setattr(resolve, "europepmc_search", lambda q, g: [])
+    monkeypatch.setattr(resolve, "arxiv_search", lambda q, g: [])
+    monkeypatch.setattr(resolve, "merge", lambda hits: [{"titles": ["Other"], "title": "Other"}, hit])
+    assert copies.records_for(TITLE, Web())[0] is hit
+    monkeypatch.setattr(
+        resolve, "lookup_ids", lambda req, g, h: {"doi": req["value"], "title": "T" if "j.cell" in req["value"] else ""}
+    )
+    assert copies.record_for_id(f"doi:{DOI}", Web()) == {"doi": DOI, "title": "T"}
+    assert copies.records_for(f"https://doi.org/{DOI}", Web()) == [{"doi": DOI, "title": "T"}]
+    assert copies.records_for("doi:10.1234/unknown", Web()) == []
+    assert copies.record_for_id(TITLE, Web()) is None
+
+
+# --- workspace ----------------------------------------------------------------------------------
+
+REC = {
+    "title": TITLE,
+    "doi": DOI,
+    "work_id": f"doi:{DOI}",
+    "aliases": ["doi:10.1101/2018.01.01.000001"],
+    "authors": ["Jaganathan", "Kyriazopoulou"],
+    "year": 2019,
+    "type": "journal-article",
+}
+
+
+def workspace(routes: dict, found: list | None = None, max_actions: int = 40) -> Workspace:
+    cs = (
+        found
+        if found is not None
+        else [
+            copies.Copy("https://pub/landing", "page", "page", "doi"),
+            copies.Copy("https://repo/a.pdf", "file", "article-pdf", "openalex"),
+        ]
+    )
+    return Workspace(
+        TITLE,
+        Web(live=fake_fetch(routes)),
+        max_actions=max_actions,
+        find_copies=lambda rec, web: (list(cs), ["semantic_scholar failed: 429"]),
+        records_for=lambda q, web: [REC, {**REC, "title": "Other", "work_id": "doi:10.1/other"}],
+    )
+
+
+def test_workspace_finds_chooses_and_keeps_the_article() -> None:
+    pdf = article_pdf(TITLE, DOI)
+    ws = workspace(
+        {
+            "https://pub/landing": (
+                200,
+                landing_page(TITLE, DOI, "https://pub/p.pdf", '<a href="https://pub/mmc1.xlsx">Table S1</a>'),
+            ),
+            "https://pub/p.pdf": (200, pdf),
+            "https://pub/mmc1.xlsx": (200, b"PK\x03\x04" + b"x" * 30000),
+        }
+    )
+    assert "Choose the paper first" in ws.fetch("c1", "article-pdf")
+    assert "Choose the paper first" in ws.list_copies()
+    found = ws.find_paper(TITLE)
+    assert "[p1] Deep learning" in found and "[p2] Other" in found
+    assert "No record" in ws.choose_paper("p9")
+    text = ws.choose_paper("p1")
+    assert "[c1] page page via doi" in text and "note: semantic_scholar failed" in text
+    assert "no page is open" in ws.fetch("L3", "article-pdf")
+    page = ws.open_page("c1")
+    assert "meta citation_pdf_url: https://pub/p.pdf" in page
+    assert "Kept as article-pdf" in ws.fetch("L1", "article-pdf")
+    assert "same bytes" in ws.fetch("https://pub/p.pdf", "article-pdf")
+    assert "Kept as supplement" in ws.fetch("L2", "supplement")
+    assert ws.have() == ["article-pdf", "supplement"]
+    assert "tried: kept as article-pdf" not in ws.list_copies()  # the copy list tracks copies, not page links
+    assert "Accepted" in ws.submit("done")
+    assert ws.outcome == {"status": "archived", "note": "done"}
+
+
+def test_workspace_refuses_wrong_paper_bot_pages_and_bad_targets() -> None:
+    other = article_pdf("A completely different paper about protein folding kinetics", "10.1038/other")
+    ws = workspace(
+        {
+            "https://repo/a.pdf": (200, other),
+            "https://pub/landing": (200, BOT_PAGE),
+            "https://pub/thin.html": (200, b"<html><body>short</body></html>"),
+            "https://pub/pdf-at-page": (200, make_pdf(["x"])),
+        }
+    )
+    ws.set_record(REC)
+    assert "not this paper (names another DOI" in ws.fetch("c2", "article-pdf")
+    assert "bot check" in ws.open_page("c1")
+    assert "open_page it" in ws.fetch("https://pub/thin.html", "article-html")
+    assert "is a PDF" in ws.open_page("https://pub/pdf-at-page")
+    assert "did not open" in ws.open_page("https://pub/missing")
+    assert "status 404" in ws.fetch("https://pub/missing", "article-pdf")
+    assert "role must be" in ws.fetch("c2", "figure")
+    assert "no copy c9" in ws.fetch("c9", "article-pdf")
+    assert "has no link L99" in ws.fetch("L99", "article-pdf")
+    assert "cannot read" in ws.fetch("somewhere", "article-pdf")
+    assert "Refused: no full text" in ws.submit()
+    assert ws.outcome is None
+
+
+def test_workspace_give_up_rules_and_limits() -> None:
+    ws = workspace({})
+    assert "Refused: no paper chosen" in ws.submit()
+    assert "verdict must be" in ws.give_up("maybe", "x")
+    ws.set_record(REC)
+    refused = ws.give_up("closed", "paywalled")
+    assert "2 copies are untried" in refused and "[c2]" in refused
+    assert "not a deposit" in ws.give_up("not_a_paper", "x")
+    ws.fetch("c2", "article-pdf")
+    ws.open_page("c1")
+    assert ws.give_up("closed", "paywalled") == "Accepted. Stop now."
+    deposit = workspace({}, found=[])
+    deposit.set_record({**REC, "doi": "10.5281/zenodo.123", "type": "dataset"})
+    assert deposit.give_up("not_a_paper", "a data deposit") == "Accepted. Stop now."
+    assert deposit.outcome == {"status": "not_a_paper", "note": "a data deposit"}
+    limited = workspace({}, max_actions=1)
+    limited.set_record(REC)
+    limited.list_copies()
+    assert "Action limit (1) reached" in limited.open_page("c1")
+    assert limited.give_up("closed", "ran out") == "Accepted. Stop now."
+
+
+def test_workspace_reading_pages_and_supplement_limit() -> None:
+    ws = workspace({"https://pub/landing": (200, b"<p>" + b"word " * 1300 + b"</p><a href='https://a'>A</a>")})
+    assert "No page is open" in ws.read_page()
+    ws.set_record(REC)
+    ws.open_page("c1")
+    assert ws.read_page().startswith("Text, part 2 of 3")
+    assert ws.read_page(part=9).startswith("Text, part 3 of 3")
+    assert "Links 1 to 1 of 1" in ws.read_page(links_from=1)
+    assert "No records found" in Workspace(TITLE, Web(), records_for=lambda q, w: []).find_paper(TITLE)
+    from kb.pipeline.agent.archival import workspace as wmod
+    from kb.pipeline.agent.archival.workspace import Kept
+
+    ws.kept = [Kept(b"x", "supplement", "u", "u", "") for _ in range(wmod.MAX_SUPPLEMENTS)]
+    assert "that is the limit" in ws.fetch("c2", "supplement")
+
+
+# --- the agent task, driven by a scripted model -------------------------------------------------
+
+from kb.pipeline.agent.archival import task as archival_task  # noqa: E402
+from kb.pipeline.agent.harness import Runner  # noqa: E402
+from kb.pipeline.tests.test_agent import plain_server, result, scripted  # noqa: E402, F401
+
+
+def agent_runner(tmp_path: Path, calls: list[tuple[str, dict]], end=None) -> Runner:
+    return Runner(tmp_path / "cache", 1.0, "anthropic", "claude-haiku-5-5", query=scripted(calls, end or result()))
+
+
+ROUTES = {
+    "https://pub/landing": (200, landing_page(TITLE, DOI, "https://pub/p.pdf")),
+    "https://pub/p.pdf": (200, article_pdf(TITLE, DOI)),
+}
+
+
+def test_agent_archives_a_paper_by_title(tmp_path: Path) -> None:
+    calls = [
+        ("find_paper", {"query": TITLE}),
+        ("choose_paper", {"record": "p1"}),
+        ("list_copies", {}),
+        ("open_page", {"target": "c1"}),
+        ("read_page", {"links_from": 1}),
+        ("fetch", {"target": "L1", "role": "article-pdf"}),
+        ("submit", {"note": "version of record"}),
+    ]
+    ws = workspace(ROUTES)
+    got = archival_task.archive(TITLE, agent_runner(tmp_path, calls), ws.web, workspace=ws)
+    assert got.status == "archived" and got.record["work_id"] == f"doi:{DOI}"
+    assert [f["role"] for f in got.files] == ["article-pdf"] and got.files[0]["raw"].startswith(b"%PDF")
+    assert [c["tool"] for c in got.calls] == [c[0] for c in calls]
+    row = got.row()
+    assert row["files"][0]["url"] == "https://pub/p.pdf" and "raw" not in row["files"][0]
+    assert '"status": "archived"' in archival_task.dumps(got)
+    # The same task again is replayed from the cache: the decision, not the bytes.
+    again = archival_task.archive(TITLE, agent_runner(tmp_path, []), ws.web, workspace=workspace(ROUTES))
+    assert again.status == "archived" and again.files[0]["sha256"] == got.files[0]["sha256"]
+
+
+def test_agent_gives_up_only_after_trying_every_copy(tmp_path: Path) -> None:
+    calls = [
+        ("give_up", {"verdict": "closed", "reason": "paywall"}),  # refused: copies untried
+        ("fetch", {"target": "c2", "role": "article-pdf"}),
+        ("open_page", {"target": "c1"}),
+        ("give_up", {"verdict": "closed", "reason": "paywall"}),
+        ("submit", {}),  # after the outcome: ignored
+    ]
+    ws = workspace({})
+    ws.set_record(REC)
+    got = archival_task.archive(TITLE, agent_runner(tmp_path, calls), ws.web, workspace=ws)
+    assert (got.status, got.note, got.files) == ("closed", "paywall", [])
+
+
+def test_agent_that_never_finishes_is_unfinished(tmp_path: Path) -> None:
+    ws = workspace({})
+    got = archival_task.archive(TITLE, agent_runner(tmp_path, [("list_copies", {})]), ws.web, workspace=ws)
+    assert got.status == "unfinished" and got.record is None
+
+
+def test_agent_starts_from_the_record_of_an_id(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(archival_task.copies, "record_for_id", lambda request, web: dict(REC))
+    seen: list = []
+    ws = workspace(ROUTES)
+
+    def runner_seeing_prompt() -> Runner:
+        query = scripted([("fetch", {"target": "c2", "role": "article-pdf"})], result())
+
+        async def wrapped(prompt: str, options):
+            seen.append(prompt)
+            async for m in query(prompt, options):
+                yield m
+
+        return Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=wrapped)
+
+    got = archival_task.archive(f"doi:{DOI}", runner_seeing_prompt(), ws.web, workspace=ws)
+    assert "its record is chosen: doi:10.1016/j.cell.2019.01.001" in seen[0] and "[c1] page" in seen[0]
+    assert got.status == "unfinished"
+
+
+# --- cases, the fixed policy and the run command ------------------------------------------------
+
+from kb.pipeline.agent.archival import cases as case_sets  # noqa: E402
+from kb.pipeline.agent.archival import cli as archival_cli  # noqa: E402
+from kb.pipeline.agent.archival import policy  # noqa: E402
+
+
+def test_case_sets_load_and_split() -> None:
+    hard = case_sets.cases(["hard"], "all")
+    assert {c["group"] for c in hard} == {"closed-18dec", "deposit", "malformed-id"}
+    assert len(hard) == 18 + 49 + 7
+    reg = case_sets.cases(["regression"], "test")
+    assert reg and all(c["split"] == "test" and c["expect"] == "archived" for c in reg)
+    assert case_sets.cases(["nothing"]) == []
+
+
+def test_scores_every_expectation() -> None:
+    row = {
+        "status": "archived",
+        "files": [{"role": "article-pdf"}],
+        "record": {"work_id": "doi:a", "aliases": ["doi:b"]},
+    }
+    archived = {"id": "x", "expect": "archived", "work_ids": ["doi:B"]}
+    assert case_sets.score(archived, row)["right"] is True
+    wrong = case_sets.score({**archived, "work_ids": ["doi:c"]}, row)
+    assert (wrong["right"], wrong["wrong_files"]) == (False, 1)
+    anyc = {"id": "y", "expect": "any", "work_ids": []}
+    assert case_sets.score(anyc, {"status": "closed"})["right"] is True
+    assert case_sets.score(anyc, {"status": "not_found"})["right"] is False
+    assert case_sets.score({"id": "z", "expect": "not_a_paper"}, {"status": "not_a_paper"})["right"] is True
+    supp_only = {**row, "files": [{"role": "supplement"}]}
+    assert case_sets.score(archived, supp_only)["full_text"] is False
+    s = case_sets.summary([case_sets.score(archived, row), wrong])
+    assert s["right"] == 0.5 and s["wrong_files"] == 1 and s["by_group"]["None/archived"]["cases"] == 2
+    assert case_sets.summary([])["mean_actions"] == 0
+
+
+def test_policy_baseline(tmp_path: Path) -> None:
+    ws = workspace(
+        {
+            "https://pub/landing": (
+                200,
+                landing_page(TITLE, DOI, "https://pub/p.pdf", '<a href="https://pub/mmc1.xlsx">Table S1</a>'),
+            ),
+            "https://pub/p.pdf": (200, article_pdf(TITLE, DOI)),
+            "https://pub/mmc1.xlsx": (200, b"PK\x03\x04" + b"x" * 30000),
+        },
+        found=[
+            copies.Copy("https://repo/supp.zip", "file", "supplement", "pmc-oa"),
+            copies.Copy("https://repo/a.pdf", "file", "article-pdf", "openalex"),
+            copies.Copy("https://pub/missing", "page", "page", "openalex"),
+            copies.Copy("https://pub/landing", "page", "page", "doi"),
+        ],
+    )
+    got = policy.run(TITLE, ws.web, workspace=ws)
+    assert got.status == "archived" and sorted(f["role"] for f in got.files) == ["article-pdf", "supplement"]
+    closed = policy.run(TITLE, Web(), workspace=workspace({}))
+    assert closed.status == "closed" and closed.files == []
+    none = policy.run(TITLE, Web(), workspace=Workspace(TITLE, Web(), records_for=lambda q, w: []))
+    assert none.status == "not_found"
+    deposit = workspace({}, found=[])
+    deposit.set_record({**REC, "doi": "10.5281/zenodo.1"})
+    assert policy.run("doi:10.5281/zenodo.1", Web(), workspace=deposit).status == "not_a_paper"
+
+
+def test_run_command_scores_cases(tmp_path: Path, monkeypatch) -> None:
+    hard = [
+        {
+            "id": "doi:a",
+            "request": TITLE,
+            "split": "dev",
+            "set": "hard",
+            "group": "g",
+            "expect": "archived",
+            "work_ids": [f"doi:{DOI}"],
+        },
+        {"id": "doi:b", "request": "boom", "split": "dev", "set": "hard", "group": "g", "expect": "closed"},
+        {"id": "doi:c", "request": "other", "split": "dev", "set": "hard", "group": "h", "expect": "closed"},
+    ]
+    monkeypatch.setattr(case_sets, "cases", lambda sets, split: hard)
+    calls = [
+        ("find_paper", {"query": TITLE}),
+        ("choose_paper", {"record": "p1"}),
+        ("fetch", {"target": "c2", "role": "article-pdf"}),
+        ("submit", {}),
+    ]
+
+    real_archive = archival_task.archive
+
+    def fake_archive(request, runner, web, max_actions, system):
+        if request == "boom":
+            raise RuntimeError("broken case")
+        ws = workspace({"https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+        return real_archive(request, runner, ws.web, workspace=ws)
+
+    monkeypatch.setattr(archival_cli.archival_task, "archive", fake_archive)
+    made: list = []
+
+    def runner_for(cache, cap, provider, model, max_turns):
+        made.append((provider, model, max_turns))
+        return agent_runner(tmp_path, calls)
+
+    system = tmp_path / "variant.md"
+    system.write_text("You archive papers.")
+    out = tmp_path / "run"
+    code = archival_cli.main(
+        [
+            "run",
+            "--model",
+            "m",
+            "--tape",
+            str(tmp_path / "tape"),
+            "--out",
+            str(out),
+            "--group",
+            "g",
+            "--system",
+            str(system),
+        ],
+        runner_for=runner_for,
+    )
+    assert code == 0 and made == [("local", "m", 40)]
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["cases"] == 2 and summary["right"] == 0.5
+    rows = [json.loads(x) for x in (out / "results.jsonl").read_text().splitlines()]
+    assert rows[1]["status"] == "error" and "broken case" in rows[1]["note"]
+
+
+def test_run_command_stops_at_the_spend_cap(tmp_path: Path, monkeypatch) -> None:
+    from kb.pipeline.agent.harness import BudgetExceeded
+
+    def capped(*a, **k):
+        raise BudgetExceeded("cap")
+
+    monkeypatch.setattr(archival_cli.archival_task, "archive", capped)
+    summary = archival_cli.run_cases([{"id": "a", "request": "x", "expect": "closed"}], object(), Web, tmp_path, 5)
+    assert summary["cases"] == 0
+
+
+def test_run_command_without_a_model_runs_the_policy(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(case_sets, "cases", lambda sets, split: [{"id": "a", "request": "x", "expect": "closed"}])
+    monkeypatch.setattr(
+        policy, "run", lambda request, web, max_actions: archival_task.Result(request, "closed", None, [], "", 3)
+    )
+    assert archival_cli.main(["run", "--tape", str(tmp_path / "t"), "--out", str(tmp_path / "o")]) == 0
+    assert json.loads((tmp_path / "o" / "summary.json").read_text())["right"] == 1.0
+
+
+def test_preprint_copies_html_supplements_and_same_page_links() -> None:
+    preprint_url = "https://www.biorxiv.org/content/10.1101/2025.06.26.661135v1.full.pdf"
+    ws = workspace(
+        {
+            preprint_url: (200, article_pdf(TITLE, None)),
+            "https://pub/supp.html": (200, b"<html><body>" + b"word " * 9000 + b"</body></html>"),
+        }
+    )
+    ws.set_record(REC)
+    assert "Kept as preprint" in ws.fetch(preprint_url, "article-pdf")
+    assert "a web page, not a supplementary file" in ws.fetch("https://pub/supp.html", "supplement")
+    on_server = workspace({preprint_url: (200, article_pdf(TITLE, None))})
+    on_server.set_record({**REC, "doi": "10.1101/2025.06.26.661135"})
+    assert "Kept as article-pdf" in on_server.fetch(preprint_url, "article-pdf")
+    page = pages.parse(
+        b'<a href="#SD2">Data S1</a><a href="https://x.org/a#top">Top</a><a href="https://x.org/b#f">B</a>',
+        "https://x.org/a#here",
+    )
+    assert [ln.href for ln in page.links] == ["https://x.org/b"]
+
+
+def test_data_deposits_are_looked_up_in_datacite(monkeypatch) -> None:
+    from kb.archive_agent import resolve
+
+    monkeypatch.setattr(resolve, "lookup_ids", lambda req, g, h: {"doi": req["value"], "title": ""})
+    web = Web(
+        live=fake_fetch(
+            {
+                "https://api.datacite.org/dois/10.7910/dvn/yup2g5": as_json(
+                    {
+                        "data": {
+                            "attributes": {
+                                "titles": [{"title": "eQTL data"}],
+                                "types": {"resourceTypeGeneral": "Dataset"},
+                                "publicationYear": 2025,
+                            }
+                        }
+                    }
+                )
+            }
+        )
+    )
+    rec = copies.record_for_id("doi:10.7910/dvn/yup2g5", web)
+    assert (rec["title"], rec["type"], rec["year"]) == ("eQTL data", "dataset", 2025)
+    assert copies.record_for_id("doi:10.7910/dvn/none", web) is None
+    ws = Workspace("doi:10.7910/dvn/yup2g5", web, find_copies=lambda rec, web: ([], []))
+    assert policy.run("doi:10.7910/dvn/yup2g5", web, workspace=ws).status == "not_a_paper"
