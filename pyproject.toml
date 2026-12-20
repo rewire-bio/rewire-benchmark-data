@@ -51,7 +51,7 @@ addopts = "-p no:cacheprovider"
 [tool.coverage.run]
 source = ["kb/pipeline"]
 branch = true
-omit = ["kb/pipeline/tests/*", "kb/pipeline/__main__.py"]
+omit = ["kb/pipeline/tests/*", "kb/pipeline/__main__.py", "kb/pipeline/agent/archival/__main__.py"]
 
 [tool.coverage.report]
 fail_under = 90
