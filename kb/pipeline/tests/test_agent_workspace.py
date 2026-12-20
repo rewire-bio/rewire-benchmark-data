@@ -150,3 +150,28 @@ def test_cli_runs_the_workspace_and_writes_transcripts(
     assert "PAPER" in capsys.readouterr().out
     keys = cli.article_files(Store(), [work], {"p1"}, data=True)
     assert len(keys["p1"]) == 2 and len(cli.article_files(Store(), [work], {"p1"})["p1"]) == 1
+
+
+def test_hard_cases_are_the_rules_misses_once_each(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    gold = [
+        {"id": "a", "paper": "p", "labels": ["EF"], "caption": "", "truth": {"metric": "enrichment-factor"}},
+        {"id": "b", "paper": "p", "labels": ["ef "], "caption": "T2", "truth": {"metric": "enrichment-factor"}},
+        {"id": "c", "paper": "p", "labels": ["AUROC"], "caption": "", "truth": {"metric": "area-under-roc"}},
+    ]
+    fake = SimpleNamespace(
+        GOLD=tmp_path,
+        gold_items=lambda store, valid, folder, named: gold,
+        blind=lambda i: i,
+        decide=lambda items, how, vocab: {
+            i["id"]: {"metric": "area-under-roc" if i["id"] == "c" else None} for i in items
+        },
+    )
+    monkeypatch.setattr(cli.legacy, "module", lambda name: fake)
+    cases = cli.hard_cases(Store(), Vocab())
+    assert [c["id"] for c in cases] == ["a"] and cases[0]["split"] == "hard" and cases[0]["rules"] is None
+    out = tmp_path / "hard.jsonl"
+    monkeypatch.setattr(cli, "HARD", out)
+    assert cli.main(["hard-cases", "--out", str(out)], Store(), Vocab(), []) == 0
+    assert [q["id"] for q in cli.questions(Store(), Vocab(), "hard", 0)] == ["a"]

@@ -31,9 +31,31 @@ LEDGER = HERE / "ledger.jsonl"
 CACHE = legacy.KB / "linking/.cache"
 
 
+HARD = HERE / "hard-cases.jsonl"
+
+
+def hard_cases(store: Any, vocab: Any, per_label: int = 1) -> list[dict]:
+    """Gold questions the writer's rules get wrong, one per paper, last label and stored metric: the
+    suite every candidate agent must keep passing. `why` is filled in by hand as failures are read."""
+    lm = legacy.module("link_metric")
+    gold = lm.gold_items(store, set(vocab.valid), lm.GOLD, vocab.heading)
+    rules = lm.decide([lm.blind(i) for i in gold], "writer", vocab)
+    seen: Counter = Counter()
+    out = []
+    for item in sorted(gold, key=lambda i: (i["paper"], i["labels"][-1], i["id"])):
+        key = (item["paper"], item["labels"][-1].strip().lower(), item["truth"]["metric"])
+        if rules[item["id"]]["metric"] == item["truth"]["metric"] or seen[key] >= per_label:
+            continue
+        seen[key] += 1
+        out.append({**item, "split": "hard", "rules": rules[item["id"]]["metric"], "why": ""})
+    return out
+
+
 def questions(store: Any, vocab: Any, which: str, papers: int) -> list[dict]:
     lm = legacy.module("link_metric")
-    if which == "gold":
+    if which == "hard":
+        out = [json.loads(line) for line in HARD.read_text().splitlines() if line.strip()]
+    elif which == "gold":
         out = lm.gold_items(store, set(vocab.valid), lm.GOLD, vocab.heading)
     else:
         out = [i for i in lm.items(store, set(vocab.valid), lm.dev_gold_papers(store)) if i["split"] == which]
@@ -231,10 +253,12 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
+    hard = sub.add_parser("hard-cases", help="write the hard-case suite (gold questions the rules miss)")
+    hard.add_argument("--out", type=Path, default=HARD)
     for name in ("keys", "metric"):
         p = sub.add_parser(name)
         p.add_argument("--data", action="store_true", help="keys: also the papers' CSV, TSV and Excel files")
-        p.add_argument("--set", choices=("dev", "test", "gold"), default="gold")
+        p.add_argument("--set", choices=("dev", "test", "gold", "hard"), default="gold")
         p.add_argument("--papers", type=int, default=0, help="only the first N papers by id; 0 is all")
         p.add_argument("--index", type=Path, help="bucket index folder (works.jsonl, files.jsonl)")
     m = sub.choices["metric"]
@@ -275,6 +299,11 @@ def main(
     vocab = vocab or legacy.module("link_metric").writer_vocab()
     # Source record ids, which tie a file to a paper, come from the works built in this repository.
     works = works_mod.from_repository() if works is None else works
+    if args.command == "hard-cases":
+        cases = hard_cases(store, vocab)
+        args.out.write_text("".join(json.dumps(c, sort_keys=True, ensure_ascii=False) + "\n" for c in cases))
+        print(f"{len(cases)} hard cases from {len({c['paper'] for c in cases})} papers -> {args.out}")
+        return 0
     if args.command == "keys":
         papers = {i["paper"] for i in questions(store, vocab, args.set, args.papers)}
         paths = index_paths(args.index) if args.index else {}
