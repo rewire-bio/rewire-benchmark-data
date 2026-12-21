@@ -70,11 +70,18 @@ def commonest(misses: list[dict], kept: int = KEPT) -> list[str]:
     """The writer's commonest wrong answers, one line each with how many cells it cost:
     'writer metric x40: "Frac. hits (%)" written proportion, gold recall'."""
     tally: dict[tuple[str, str, str, str], int] = {}
+    seen: dict[tuple[str, str, str, str], list[str]] = {}
     for m in misses:
         key = (m["what"], m["printed"], m["written"] or "(none)", m["gold"])
         tally[key] = tally.get(key, 0) + 1
+        seen.setdefault(key, m.get("labels") or [])
     top = sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))[:kept]
     return [
-        f'writer {what} x{n}: "{printed}" written {written}' + (f", gold {gold}" if what == "metric" else "")
-        for (what, printed, written, gold), n in top
+        (
+            f'writer {what} x{n}: "{printed}" written {written}'
+            + (f", gold {gold}" if what == "metric" else "")
+            + (f"; labels {' | '.join(seen[key])}"[:200] if seen[key] else "")
+        )
+        for key, n in top
+        for what, printed, written, gold in [key]
     ]

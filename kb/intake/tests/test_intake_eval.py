@@ -100,4 +100,8 @@ def test_score_paper_lists_the_cells_the_writer_got_wrong():
     writer_eval.score_paper(wrong, items, PREDS, built, vocab, misses=misses)
     assert {(m["cell"], m["what"], m["written"]) for m in misses} == {
         ("c1", "metric", "auroc"), ("c3", "system", "Baseline BLAST"), ("c4", "system", "Baseline BLAST")}
+    assert misses[0]["labels"] == ["Net", "AUROC"]
+    old_name = [{**c, "semantic": {**c["semantic"], "metric_concept": "auc-roc"}} if c["cell_id"] == "c1" else c for c in GOLD]
+    assert writer_eval.score_paper(old_name, items, PREDS, built, vocab)["metric_agree"] == writer_eval.score_paper(
+        GOLD, items, PREDS, built, vocab)["metric_agree"]
     assert writer_eval.score_paper(GOLD, items, PREDS, built, vocab) == writer_eval.score_paper(GOLD, items, PREDS, built, vocab, misses=[])

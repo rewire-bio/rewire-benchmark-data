@@ -570,10 +570,16 @@ def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
 def test_writer_rules_list_the_commonest_wrong_answers_first():
     from kb.pipeline import writer_rules
 
-    miss = {"what": "metric", "printed": "Frac. hits (%)", "written": "proportion", "gold": "recall"}
+    miss = {
+        "what": "metric",
+        "printed": "Frac. hits (%)",
+        "written": "proportion",
+        "gold": "recall",
+        "labels": ["GLM-5.1", "Frac. hits (%)"],
+    }
     other = {"what": "system", "printed": "BLASSO", "written": "", "gold": "BLASSO"}
     assert writer_rules.commonest([miss, other, miss], kept=5) == [
-        'writer metric x2: "Frac. hits (%)" written proportion, gold recall',
+        'writer metric x2: "Frac. hits (%)" written proportion, gold recall; labels GLM-5.1 | Frac. hits (%)',
         'writer system x1: "BLASSO" written (none)',
     ]
     assert len(writer_rules.commonest([other] * 3 + [miss], kept=1)) == 1
