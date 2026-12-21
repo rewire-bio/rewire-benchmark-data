@@ -125,6 +125,8 @@ def trace(batch=BATCH, extraction=EXTRACTION, truths=TRUTHS, ok=ready):
 
 def test_a_cell_counts_only_when_every_stage_got_it_right():
     counts = trace()
+    losses = counts.pop("losses")
+    assert losses["linked"]["n"] == 1 and losses["linked"]["examples"][0]["got_system"] == "m-wrong"
     assert counts == {
         "cells": 2,
         "extracted": 2,
@@ -137,8 +139,9 @@ def test_a_cell_counts_only_when_every_stage_got_it_right():
         "all_extracted": 2,
         "all_recorded": 2,
     }
-    not_ready = trace(ok=lambda v, r: {"ready": 0})
+    not_ready = trace(ok=lambda v, r: {"ready": 0, "lacking": {"unit": 1, "origin": 0}})
     assert not_ready["ready"] == 0 and not_ready["linked"] == 1
+    assert not_ready["losses"]["ready"]["examples"][0]["lacking"] == ["unit"]
     unrecorded = trace(batch=RecordBatch(work_id="w", records=BATCH.records[:2]))
     assert unrecorded["extracted"] == 2 and unrecorded["recorded"] == 0 and unrecorded["all_recorded"] == 0
 
@@ -238,3 +241,13 @@ def test_a_cell_needs_the_stores_metric_and_only_directed_cells_are_scored():
     counts = trace(truths=undirected)
     assert counts["cells"] == 1 and counts["undirected"] == 1 and counts["all_cells"] == 3
     assert e2e.summarise({"p": counts})["not_in_store"] == 1
+
+
+def test_losses_count_every_cell_and_keep_a_few_examples(monkeypatch):
+    monkeypatch.setattr(e2e, "LOSSES_KEPT", 2)
+    losses = {}
+    for i in range(3):
+        e2e.lose(losses, "metric", {"cell": i})
+    assert losses == {"metric": {"n": 3, "examples": [{"cell": 0}, {"cell": 1}]}}
+    wrong_metric = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1"}}
+    assert trace(truths=wrong_metric)["losses"]["metric"]["examples"][0]["truth_metric"] == "f1"
