@@ -34,6 +34,8 @@ PREPRINT_HOST = re.compile(
 )
 MAX_SUPPLEMENTS = 40
 MAX_SEARCHES = 3
+MAX_READS = 3  # text parts read per page: the text is not the file, and reading a whole page costs minutes
+HAVE_FULL = "You keep a full text already: fetch supplement files if the page lists them, then submit."
 
 
 def byte_check(raw: bytes, role: str) -> tuple[bool, str, str]:
@@ -80,6 +82,7 @@ class Workspace:
     actions: int = 0
     outcome: dict[str, Any] | None = None
     steps: list[dict[str, Any]] = field(default_factory=list)  # each model tool call and its reply's first line
+    reads: dict[str, int] = field(default_factory=dict)  # page url -> text parts read
     last_search: str = ""  # a search code ran before handing the request to the agent
     find_copies: Any = copy_sources.find
     records_for: Any = copy_sources.records_for
@@ -94,6 +97,12 @@ class Workspace:
             text = run()
         self.steps.append({"tool": tool, "input": args, "reply": (text.splitlines() or [""])[0][:200]})
         return text
+
+    def _full(self) -> bool:
+        return bool(set(self.have()) & set(FULL_TEXT))
+
+    def _full_hint(self) -> str:
+        return f"\n{HAVE_FULL}" if self._full() else ""
 
     def _all_tried(self) -> str:
         if self.untried():
@@ -260,7 +269,7 @@ class Workspace:
         self.page = pages.parse(r.body, r.url)
         self._learn(self.page)
         self.tried.setdefault(url, "page opened")
-        return self.page.summary(part)
+        return self.page.summary(part) + self._full_hint()
 
     def read_page(self, part: int = 0, links_from: int = 0) -> str:
         if stop := self._act():
@@ -269,8 +278,16 @@ class Workspace:
             return "No page is open; open_page first."
         if links_from:
             return self.page.all_links(links_from - 1)
+        url = self.page.url
+        if self.reads.get(url, 0) >= MAX_READS:
+            return (
+                f"Read limit reached for this page ({MAX_READS} parts). The text is not the file: fetch a file "
+                "link (L5), fetch the page itself as article-html if it is the full text, or "
+                + ("submit." if self._full() else "try another copy.")
+            )
+        self.reads[url] = self.reads.get(url, 0) + 1
         n = max(1, min(part or 2, self.page.parts()))
-        return f"Text, part {n} of {self.page.parts()}:\n{self.page.part(n)}"
+        return f"Text, part {n} of {self.page.parts()}:\n{self.page.part(n)}" + self._full_hint()
 
     def fetch(self, target: str, role: str) -> str:
         if stop := self._act():
@@ -317,7 +334,9 @@ class Workspace:
         if any(k.sha256 == sha for k in self.kept):
             return "duplicate", "Not kept: the same bytes are already kept."
         self.kept.append(Kept(r.body, got_role, r.url, r.url, why))
-        return f"kept as {got_role}", f"Kept as {got_role} ({why}). Kept so far: {', '.join(self.have())}."
+        return f"kept as {got_role}", f"Kept as {got_role} ({why}). Kept so far: {', '.join(self.have())}." + (
+            f" {HAVE_FULL}" if got_role != "supplement" else ""
+        )
 
     def submit(self, note: str = "") -> str:
         if self.rec is None:
