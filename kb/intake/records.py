@@ -277,7 +277,12 @@ NOT_A_NAME = re.compile(
     r"|[(\[]\s*-?[\d.]+\s*,\s*-?[\d.]+\s*[)\]]$"  # an interval: (0.1, 1]
     r"|(?:/|[A-Za-z]:\\)\S*$|\S+/\S+\.\w{2,5}$"  # a file path
     r"|(?i:(?:split|fold|repeat|seed|run|iteration|replicate|trial)\s*#?\s*\d+)$"  # a split of the data: split 4
-    r"|(?i:mean|median|average|avg|mean and (?:standard deviation|sd|std)|mean\s*(?:±|\+/-)\s*(?:sd|std|se))$")
+    r"|(?i:mean|median|average|avg|mean and (?:standard deviation|sd|std)|mean\s*(?:±|\+/-)\s*(?:sd|std|se)"
+    r"|all|overall|total)(?:\s*\([^()]*\))?$"  # a summary: "median (eV)", "all"
+    r"|-?\d[\d.,]*\s*%?\s*(?:±|\+/-)\s*\d[\d.,]*\s*%?$")  # a printed value: 0.045 ± 0.06
+
+# A citation mark after a name: "BPMF [41]", "MAML (w/ BPMF embs.) [12, 41]".
+CITATION = re.compile(r"\s*\[\d+(?:\s*[,–-]\s*\d+)*\]\s*$")
 
 
 def beside_metric(text: str, vocab: "Vocab") -> str:
@@ -491,6 +496,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["system_label_from_link"] += 1
         else:
             label = system_label(pred, vocab, coded)
+        label = CITATION.sub("", label)
         if not label:
             counts["no_system_label"] += 1
             continue
