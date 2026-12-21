@@ -217,9 +217,10 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
     vision = vision or space_vision
     print(f"{len(asked)} questions, {len(papers)} papers, full text for {sum(bool(t) for t in paper_texts.values())}")
     blind = [lm.blind(i) for i in asked]
+    tweaks = frozenset(t for t in (args.tweaks or "").split(",") if t)
     on_paper = writer_for(args, asked, vocab)
     decided, records = metric.decide(
-        blind, vocab, runner, paper_texts, titles, reading, spaced, space_vision, on_paper=on_paper
+        blind, vocab, runner, paper_texts, titles, reading, spaced, space_vision, on_paper=on_paper, tweaks=tweaks
     )
     scored = [i for i in asked if i["id"] in decided]
     done = {i["paper"] for i in scored}
@@ -270,7 +271,11 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
         "mean_searches": round(sum(r["searches"] for r in records) / len(records), 2) if records else 0.0,
         "tool_calls": dict(sum((Counter(r.get("tools") or {}) for r in records), Counter())),
         "note": args.record or "",
+        "tweaks": sorted(tweaks),
+        "context": runner.context,
+        "repeat": runner.repeat,
         "scores": results,
+        "outcomes": {i["id"]: [decided[i["id"]]["metric"], i["truth"]["metric"]] for i in scored},
     }
     print(f"spend: paid ${runner.spent:.2f} this run, answers worth ${cost:.2f}, {runner.counts}")
     print("LEDGER " + json.dumps(entry, sort_keys=True))
@@ -280,11 +285,50 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
     return entry
 
 
+def sign_test(wins: int, losses: int) -> float:
+    """Two-sided exact sign test p-value for `wins` against `losses` (ties left out)."""
+    from math import comb
+
+    n, k = wins + losses, min(wins, losses)
+    if n == 0:
+        return 1.0
+    return min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2**n)
+
+
+def compare(ledger: Path, before: str, after: str) -> dict:
+    """The two latest ledger entries with these notes, question by question on the questions both
+    answered: how many only `after` gets right (wins), only `before` (losses), and the sign test."""
+    entries = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
+    picked = []
+    for note in (before, after):
+        found = [e for e in entries if e.get("note") == note and e.get("outcomes")]
+        if not found:
+            raise SystemExit(f"no ledger entry with note {note!r} and per-question outcomes")
+        picked.append(found[-1]["outcomes"])
+    a, b = picked
+    shared = sorted(set(a) & set(b))
+    right_a = {q for q in shared if a[q][0] == a[q][1]}
+    right_b = {q for q in shared if b[q][0] == b[q][1]}
+    wins, losses = len(right_b - right_a), len(right_a - right_b)
+    return {
+        "questions": len(shared),
+        "before_right": len(right_a),
+        "after_right": len(right_b),
+        "wins": wins,
+        "losses": losses,
+        "p": round(sign_test(wins, losses), 4),
+    }
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
     hard = sub.add_parser("hard-cases", help="write the hard-case suite (gold questions the rules miss)")
     hard.add_argument("--out", type=Path, default=HARD)
+    cmp = sub.add_parser("compare", help="paired comparison of two ledger entries, by note")
+    cmp.add_argument("before")
+    cmp.add_argument("after")
+    cmp.add_argument("--ledger", type=Path, default=LEDGER)
     for name in ("keys", "metric"):
         p = sub.add_parser(name)
         p.add_argument("--data", action="store_true", help="keys: also the papers' CSV, TSV and Excel files")
@@ -314,6 +358,8 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--no-baseline", action="store_true")
     m.add_argument("--show-errors", type=int, default=30)
     m.add_argument("--record", help="add the entry to the ledger with this note")
+    m.add_argument("--repeat", type=int, default=0, help="ask again instead of replaying (run-to-run noise)")
+    m.add_argument("--tweaks", default="", help="comma list of changes under trial: " + ", ".join(metric.TWEAKS))
     m.add_argument("--ledger", type=Path, default=LEDGER)
     return ap
 
@@ -330,6 +376,12 @@ def main(
     vocab = vocab or legacy.module("link_metric").writer_vocab()
     # Source record ids, which tie a file to a paper, come from the works built in this repository.
     works = works_mod.from_repository() if works is None else works
+    unknown = {t for t in (getattr(args, "tweaks", "") or "").split(",") if t} - set(metric.TWEAKS)
+    if unknown:
+        raise SystemExit(f"unknown tweaks {sorted(unknown)}; known: {', '.join(metric.TWEAKS)}")
+    if args.command == "compare":
+        print("COMPARE " + json.dumps(compare(args.ledger, args.before, args.after), sort_keys=True))
+        return 0
     if args.command == "hard-cases":
         cases = hard_cases(store, vocab)
         args.out.write_text("".join(json.dumps(c, sort_keys=True, ensure_ascii=False) + "\n" for c in cases))
@@ -361,7 +413,14 @@ def main(
     if args.max_turns is None:
         args.max_turns = LOCAL_TURNS if args.provider == "local" else 30
     runner = runner or Runner(
-        args.cache, args.cap_usd, args.provider, args.model, args.effort, args.max_turns, context=context
+        args.cache,
+        args.cap_usd,
+        args.provider,
+        args.model,
+        args.effort,
+        args.max_turns,
+        context=context,
+        repeat=args.repeat,
     )
     run_metric(args, store, vocab, runner, works)
     return 0

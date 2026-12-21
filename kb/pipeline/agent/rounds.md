@@ -1,0 +1,55 @@
+# Tuning rounds for the metric agent
+
+Each round runs the hard-case set (`--set hard`: 69 gold questions over 10 papers that the writer
+rules miss, so the rules score 0 by construction). The model runs locally on Tim's Mac (qwen3.5:9b
+in Ollama at a 32k context) unless a row says otherwise. Every scored round goes into `ledger.jsonl`
+with `--record <round>`, including its per-question outcomes.
+
+## Method
+
+- Change one thing per round. Changes under trial are switches (`--tweaks`, listed in
+  `metric.TWEAKS`), so a later round can turn an earlier change off again.
+- Compare a round with the round before it question by question:
+  `uv run python -m kb.pipeline.agent.cli compare <before> <after>`. That prints the wins (questions
+  only the new round gets right), the losses, and a two-sided sign test.
+- Keep a change when it wins more questions than it loses and `wrong` does not rise. With about 60
+  questions, a difference of a few questions is within run-to-run noise. Round r4b repeats r4 to
+  measure that noise (`--repeat 1` asks again instead of replaying stored answers).
+- A change that was tried and dropped stays in the table below, so it is not tried again unchanged.
+- Harness fixes that stop a run from breaking (context limits, cache keys) are not trials. They are
+  always on and are listed under "Fixes".
+
+## Rounds
+
+| round | commit | setup | found | wrong | none | papers | decision |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| r1 | fff3facd | 4k context (Ollama default) | - | - | - | - | void: input cut off, every answer "none" |
+| r2 | a01bbf34 | 32k context | - | - | - | 2 | void: papers 1-2 replayed 4k answers; paper 3 overflowed 32k and Ollama ran out of memory |
+| r3 | e9cb9b2e | 32k, 6k-char results, half-context reading budget in characters, 15 turns | 0.189 [0.014, 0.467] | 0.220 | 0.591 | 8 of 10 | baseline (no per-question outcomes kept) |
+
+Writer rules on the same 8 papers: found 0.000, wrong 0.125, none 0.875.
+
+r3 failures (from transcripts): (1) tables that exist only as PDF page text: `find kind=table` and
+`open table:Table N` fail and the model keeps retrying (4 papers); (2) after "context is nearly
+full" the model kept calling reading tools and never recorded (2 papers); (3) "none" given without
+a vocabulary search, and quotes cited at the wrong locator (3 refusals on one paper). Prompt peak
+31,660 of 32,768 tokens: the reading budget counted characters, and spreadsheet grids cost far
+more tokens per character than prose.
+
+## Fixes (always on)
+
+- PR 753: refuse a local model served under 16k context; local answers keyed on the context.
+- Reading budget counted in tokens (`tools.tokens`: one per mark, one per four letters), not
+  characters. After the budget, the nudge pass offers only `record`.
+
+## Trials
+
+| tweak | what it changes | first round | result |
+| --- | --- | --- | --- |
+| page-tables | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | |
+| none-check | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | |
+| quote-moves | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | |
+
+Planned order: r4 (fixes only, new baseline with outcomes), r4b (repeat of r4, noise), r5
+(+page-tables), r6 (+none-check), r7 (+quote-moves). Each later round keeps only the earlier tweaks
+that were kept.

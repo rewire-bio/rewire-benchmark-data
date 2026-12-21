@@ -335,6 +335,12 @@ class Workspace:
             return "\n".join(f"{n}: {line}" for n, line in enumerate(chosen, start + 1))
         return "\n".join(doc.text.splitlines()[start : start + lines])
 
+    def where(self, quote: str) -> list[str]:
+        """The locators whose text holds `quote` (spacing and case aside), opened ones first."""
+        want = _clean(quote).lower()
+        found = [d.locator for d in self.docs if want and want in _clean(d.text).lower()]
+        return sorted(found, key=lambda loc: loc not in self.opened)
+
     def check(self, locator: str, quote: str) -> tuple[bool, str]:
         """Is `quote` printed at `locator`, and did the run open it? (True, "") or (False, reason)."""
         doc = self.doc(locator)
