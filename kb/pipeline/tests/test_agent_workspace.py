@@ -207,6 +207,15 @@ def test_a_local_model_with_a_short_context_is_refused(monkeypatch: pytest.Monke
     ran: list = []
     monkeypatch.setattr(cli, "run_metric", lambda args, store, vocab, runner, works: ran.append(runner))
     monkeypatch.setattr(harness, "local_context", lambda model, base: 32768)
-    assert cli.main(argv, Store(), Vocab(), []) == 0 and ran[0].provider == "local"
+    assert cli.main(argv, Store(), Vocab(), []) == 0 and ran[0].provider == "local" and ran[0].context == 32768
     assert "context 32768" in capsys.readouterr().out
-    assert cli.main([*argv, "--allow-short-context"], Store(), Vocab(), []) == 0
+    monkeypatch.setattr(harness, "local_context", lambda model, base: 4096)
+    assert cli.main([*argv, "--allow-short-context"], Store(), Vocab(), []) == 0 and ran[-1].context == 4096
+
+
+def test_a_local_answer_is_keyed_on_the_served_context() -> None:
+    task = harness.Task(system="s", prompt="p", tools=[])
+    plain = harness.task_key("local", "qwen3.5:9b", "medium", 30, task)
+    assert plain == harness.task_key("local", "qwen3.5:9b", "medium", 30, task, None)
+    short = harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 4096)
+    assert len({plain, short, harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 32768)}) == 3

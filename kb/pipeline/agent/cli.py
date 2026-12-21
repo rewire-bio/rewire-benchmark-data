@@ -347,16 +347,19 @@ def main(
         )
         print("".join(f"{sha} {path}\n" for sha, path in rows), end="")
         return 0
-    if args.provider == "local" and runner is None and not args.allow_short_context:
+    context = None
+    if args.provider == "local" and runner is None:
         context = harness.local_context(args.model, os.environ.get("LOCAL_MODEL_URL", harness.LOCAL))
-        if context is not None and context < harness.MIN_CONTEXT:
+        if context is not None and context < harness.MIN_CONTEXT and not args.allow_short_context:
             print(
                 f"refused: the local server gives {args.model} a {context}-token context, under {harness.MIN_CONTEXT}. "
                 "Restart it with OLLAMA_CONTEXT_LENGTH=32768, or pass --allow-short-context."
             )
             return 2
         print(f"local model {args.model}: context {context if context is not None else 'unknown'}")
-    runner = runner or Runner(args.cache, args.cap_usd, args.provider, args.model, args.effort, args.max_turns)
+    runner = runner or Runner(
+        args.cache, args.cap_usd, args.provider, args.model, args.effort, args.max_turns, context=context
+    )
     run_metric(args, store, vocab, runner, works)
     return 0
 

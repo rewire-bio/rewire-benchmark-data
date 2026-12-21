@@ -140,7 +140,9 @@ def worst_cost(model: str, system: str, prompt: str, max_turns: int) -> float:
     return (read * price_in + max_turns * TURN_TOKENS[1] * price_out) / 1_000_000
 
 
-def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task) -> str:
+def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task, context: int | None = None) -> str:
+    """A local server's context length changes the answers (a short one truncates the input), so it is
+    part of a local answer's key; paid providers keep their old keys."""
     body = {
         "harness": "claude-agent-sdk",
         "provider": provider,
@@ -152,6 +154,8 @@ def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task)
         "tools": sorted(t.name for t in task.tools),
         "extra": task.extra,
     }
+    if context is not None:
+        body["context"] = context
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -271,19 +275,20 @@ class Runner:
         effort: str = "medium",
         max_turns: int = 30,
         query: QueryFn | None = None,
+        context: int | None = None,
     ):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider}")
         if model not in PRICES and provider != "local":
             raise ValueError(f"model {model} has no pinned price; add it to PRICES")
         self.cache, self.cap_usd, self.provider, self.model = cache, cap_usd, provider, model
-        self.effort, self.max_turns, self.query = effort, max_turns, query
+        self.effort, self.max_turns, self.query, self.context = effort, max_turns, query, context
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.counts = {"cached": 0, "paid": 0, "failed": 0}
 
     def run(self, task: Task) -> dict[str, Any]:
-        key = task_key(self.provider, self.model, self.effort, self.max_turns, task)
+        key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context)
         path = self.cache / "llm" / f"agent-{key}.json"
         if path.exists():
             stored = json.loads(path.read_text())
