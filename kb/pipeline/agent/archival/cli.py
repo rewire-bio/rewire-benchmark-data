@@ -101,6 +101,7 @@ def ledger_row(a: argparse.Namespace, system: str, summary: dict[str, Any], seco
         "sets": a.sets,
         "split": a.split,
         "group": a.group,
+        "shard": a.shard,
         "fast": a.fast,
         "max_turns": a.max_turns,
         "minutes": round(seconds / 60, 1),
@@ -131,6 +132,7 @@ def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runn
     r.add_argument("--split", default="dev", choices=("dev", "test", "all"))
     r.add_argument("--group", default="", help="only cases of this group (closed-18dec, deposit, malformed-id)")
     r.add_argument("--limit", type=int, default=0)
+    r.add_argument("--shard", default="", help="i/n: every n-th case from the i-th, to split a long round")
     r.add_argument("--provider", default="local")
     r.add_argument("--model", default="", help="the model; leave out to run the fixed policy (the baseline)")
     r.add_argument("--cap-usd", type=float, default=0.0)
@@ -156,6 +158,9 @@ def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runn
     chosen = case_sets.cases(a.sets.split(","), a.split)
     if a.group:
         chosen = [c for c in chosen if c.get("group") == a.group]
+    if a.shard:
+        i, n = (int(x) for x in a.shard.split("/"))
+        chosen = chosen[i - 1 :: n]
     chosen = chosen[: a.limit or None]
     runner = runner_for(Path(a.cache), a.cap_usd, a.provider, a.model, max_turns=a.max_turns) if a.model else None
     tape = Path(a.tape).expanduser()

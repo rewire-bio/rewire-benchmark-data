@@ -21,6 +21,8 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
 | r1 | refuse repeated URLs and URLs never shown; 3 searches; id requests locked to their work | hard 0.78 -> 0.82 | 1 -> 0 | yes (PR 750) |
 | r2 | repair junk ids in code; Hugging Face and lost Zenodo records are deposits; nothing after the verdict; log every step | hard 0.82 -> 0.94 | 0 -> 0 | yes (PR 752) |
 | r2 | Ollama context 4k -> 32k (server setting, not code) | rounds 0 and 1 ran with cut prompts | | yes |
+| r3 | the model chooses the work for vague title requests (code takes the first hit only when it carries the requested title) | vague short names, first 21 dev: code 7/21 -> 19/21 | 9 -> 0 | yes (PR 756); round stopped at case 22 |
+| r4 | read_page gives 3 text parts per page; every reply after a kept full text says to fetch supplements and submit | r3: GenePT read 29 parts and never submitted; cases took 2.3 min median | | measuring |
 | base | the fixed policy fetches a page copy that turns out to be a PDF; it always ends with a verdict | vague: DRAGEN was unfinished | | yes |
 
 ## Baselines (code only, no model)
@@ -39,7 +41,8 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
 
 ## Next
 
-- r3: with `--fast`, code no longer takes the first hit for a title request unless that hit carries
-  the requested title; the model gets the search results and chooses (vague and hard dev).
-- Then, from the r3 transcripts: query forms that find the work (Crossref bibliographic search for
-  citations, OpenAlex search), and what the model gets wrong when choosing.
+- r4 on vague dev in two shards (`--shard 1/2`, `2/2`), each about an hour, so the Mac's GPU can
+  alternate with the extraction thread's rounds; then hard dev.
+- Choosing between sibling papers (CAMI II has two papers in the same issue): show the record's
+  first author and page count? Look at what the model saw first.
+- Query forms that find the work (Crossref bibliographic search for citations, OpenAlex search).
