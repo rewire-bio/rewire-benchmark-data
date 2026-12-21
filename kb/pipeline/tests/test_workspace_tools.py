@@ -114,3 +114,16 @@ def test_transcript_keeps_every_call_and_its_output(space: ws.Workspace) -> None
     assert [e["tool"] for e in transcript.events] == ["open", "find"]
     assert transcript.events[0]["input"] == {"locator": "table:Table 1"} and "Ours" in transcript.events[0]["output"]
     assert transcript.used("open") and not transcript.used("look")
+
+
+def test_a_session_stops_reading_when_its_budget_is_spent(space: ws.Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from kb.pipeline.agent import tools as tl
+
+    monkeypatch.setattr(tl, "RESULT_CHARS", 20)
+    answers: list[dict] = []
+    tools = tools_by_name(space, answers=answers, budget=30)
+    first = call(tools["open"], {"locator": "table:Table 1"})
+    assert first.endswith(tl.CUT.format(n=20)) and len(first) < 200
+    assert call(tools["find"], {"query": "enrichment"}) == tl.FULL
+    assert call(tools["record"], {"answers": [{"label": 2, "concept": "none"}]}) == "Recorded 1 answers."
+    assert answers == [{"label": 2, "concept": "none", "locator": "", "quote": ""}]

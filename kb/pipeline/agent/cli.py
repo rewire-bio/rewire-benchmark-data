@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
 from kb.pipeline import legacy
 from kb.pipeline import works as works_mod
-from kb.pipeline.agent import metric
+from kb.pipeline.agent import harness, metric
 from kb.pipeline.agent.harness import PROVIDERS, Runner
 from kb.pipeline.agent.paper import VISION_PRICES, Paper, Vision
 from kb.pipeline.agent.workspace import Workspace
@@ -31,6 +32,7 @@ LEDGER = HERE / "ledger.jsonl"
 CACHE = legacy.KB / "linking/.cache"
 
 
+LOCAL_TURNS = 15  # every turn re-reads the conversation: a small local context fills by then
 HARD = HERE / "hard-cases.jsonl"
 
 
@@ -293,7 +295,7 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--provider", choices=PROVIDERS, default="openrouter")
     m.add_argument("--model", default="deepseek/deepseek-v4-pro")
     m.add_argument("--effort", default="medium")
-    m.add_argument("--max-turns", type=int, default=30)
+    m.add_argument("--max-turns", type=int, default=None, help="default 30, or 15 for a local model")
     m.add_argument("--cap-usd", type=float, default=0.0)
     m.add_argument("--cache", type=Path, default=CACHE)
     m.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
@@ -303,6 +305,7 @@ def parser() -> argparse.ArgumentParser:
         default="text",
         help="paper adds figures, sections, pages; workspace is the cited-evidence design (tables, data, code)",
     )
+    m.add_argument("--allow-short-context", action="store_true", help="run a local model under MIN_CONTEXT tokens")
     m.add_argument("--offline", action="store_true", help="workspace without GitHub repositories")
     m.add_argument("--transcripts", type=Path, help="write each paper's tool calls and outputs here (JSONL)")
     m.add_argument("--vision-model", choices=sorted(VISION_PRICES), default="google/gemini-3.8-flash")
@@ -345,7 +348,21 @@ def main(
         )
         print("".join(f"{sha} {path}\n" for sha, path in rows), end="")
         return 0
-    runner = runner or Runner(args.cache, args.cap_usd, args.provider, args.model, args.effort, args.max_turns)
+    context = None
+    if args.provider == "local" and runner is None:
+        context = harness.local_context(args.model, os.environ.get("LOCAL_MODEL_URL", harness.LOCAL))
+        if context is not None and context < harness.MIN_CONTEXT and not args.allow_short_context:
+            print(
+                f"refused: the local server gives {args.model} a {context}-token context, under {harness.MIN_CONTEXT}. "
+                "Restart it with OLLAMA_CONTEXT_LENGTH=32768, or pass --allow-short-context."
+            )
+            return 2
+        print(f"local model {args.model}: context {context if context is not None else 'unknown'}")
+    if args.max_turns is None:
+        args.max_turns = LOCAL_TURNS if args.provider == "local" else 30
+    runner = runner or Runner(
+        args.cache, args.cap_usd, args.provider, args.model, args.effort, args.max_turns, context=context
+    )
     run_metric(args, store, vocab, runner, works)
     return 0
 

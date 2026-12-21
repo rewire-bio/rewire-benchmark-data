@@ -50,6 +50,33 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+MIN_CONTEXT = 16_384  # tokens: the system prompt, tool list and one opened table need about this much
+
+
+def local_context(model: str, base: str = LOCAL, http: Callable[[str, dict | None], dict] | None = None) -> int | None:
+    """The context length an Ollama server is serving `model` with, after loading it; None if unknown.
+    Ollama's default (4,096 tokens on some installs) silently cuts an agent's prompt."""
+    http = http or _http_json
+    try:
+        http(f"{base}/api/generate", {"model": model, "prompt": "", "keep_alive": "15m"})
+        loaded = http(f"{base}/api/ps", None)
+    except Exception:
+        return None
+    for m in loaded.get("models") or []:
+        if m.get("name") == model or m.get("model") == model:
+            return m.get("context_length")
+    return None
+
+
+def _http_json(url: str, body: dict | None) -> dict:  # pragma: no cover - network
+    import urllib.request
+
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.loads(response.read() or b"{}")
+
+
 @dataclass
 class Task:
     """One agent run. `tools` are SdkMcpTool objects; `answers` is filled by the task's own tools."""
@@ -113,7 +140,9 @@ def worst_cost(model: str, system: str, prompt: str, max_turns: int) -> float:
     return (read * price_in + max_turns * TURN_TOKENS[1] * price_out) / 1_000_000
 
 
-def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task) -> str:
+def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task, context: int | None = None) -> str:
+    """A local server's context length changes the answers (a short one truncates the input), so it is
+    part of a local answer's key; paid providers keep their old keys."""
     body = {
         "harness": "claude-agent-sdk",
         "provider": provider,
@@ -125,6 +154,8 @@ def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task)
         "tools": sorted(t.name for t in task.tools),
         "extra": task.extra,
     }
+    if context is not None:
+        body["context"] = context
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -244,19 +275,20 @@ class Runner:
         effort: str = "medium",
         max_turns: int = 30,
         query: QueryFn | None = None,
+        context: int | None = None,
     ):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider}")
         if model not in PRICES and provider != "local":
             raise ValueError(f"model {model} has no pinned price; add it to PRICES")
         self.cache, self.cap_usd, self.provider, self.model = cache, cap_usd, provider, model
-        self.effort, self.max_turns, self.query = effort, max_turns, query
+        self.effort, self.max_turns, self.query, self.context = effort, max_turns, query, context
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.counts = {"cached": 0, "paid": 0, "failed": 0}
 
     def run(self, task: Task) -> dict[str, Any]:
-        key = task_key(self.provider, self.model, self.effort, self.max_turns, task)
+        key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context)
         path = self.cache / "llm" / f"agent-{key}.json"
         if path.exists():
             stored = json.loads(path.read_text())

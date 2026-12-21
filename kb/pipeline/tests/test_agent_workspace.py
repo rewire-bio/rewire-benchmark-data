@@ -184,3 +184,51 @@ def test_hard_cases_are_the_rules_misses_once_each(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(cli, "HARD", out)
     assert cli.main(["hard-cases", "--out", str(out)], Store(), Vocab(), []) == 0
     assert [q["id"] for q in cli.questions(Store(), Vocab(), "hard", 0)] == ["a"]
+
+
+def test_a_local_model_with_a_short_context_is_refused(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    served = {"models": [{"name": "qwen3.5:9b", "context_length": 4096}]}
+    asked: list[str] = []
+
+    def http(url: str, body: dict | None) -> dict:
+        asked.append(url.rsplit("/", 1)[-1])
+        return served if url.endswith("/api/ps") else {}
+
+    assert harness.local_context("qwen3.5:9b", "http://x", http) == 4096 and asked == ["generate", "ps"]
+    assert harness.local_context("other", "http://x", http) is None
+
+    def down(url: str, body: dict | None) -> dict:
+        raise OSError("refused")
+
+    assert harness.local_context("qwen3.5:9b", "http://x", down) is None
+    monkeypatch.setattr(harness, "local_context", lambda model, base: 4096)
+    argv = ["metric", "--provider", "local", "--model", "qwen3.5:9b"]
+    assert cli.main(argv, Store(), Vocab(), []) == 2 and "OLLAMA_CONTEXT_LENGTH" in capsys.readouterr().out
+    ran: list = []
+    monkeypatch.setattr(cli, "run_metric", lambda args, store, vocab, runner, works: ran.append(runner))
+    monkeypatch.setattr(harness, "local_context", lambda model, base: 32768)
+    assert (
+        cli.main(argv, Store(), Vocab(), []) == 0
+        and ran[0].provider == "local"
+        and ran[0].context == 32768
+        and ran[0].max_turns == cli.LOCAL_TURNS
+    )
+    assert "context 32768" in capsys.readouterr().out
+    monkeypatch.setattr(harness, "local_context", lambda model, base: 4096)
+    assert cli.main([*argv, "--allow-short-context"], Store(), Vocab(), []) == 0 and ran[-1].context == 4096
+
+
+def test_a_local_answer_is_keyed_on_the_served_context() -> None:
+    task = harness.Task(system="s", prompt="p", tools=[])
+    plain = harness.task_key("local", "qwen3.5:9b", "medium", 30, task)
+    assert plain == harness.task_key("local", "qwen3.5:9b", "medium", 30, task, None)
+    short = harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 4096)
+    assert len({plain, short, harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 32768)}) == 3
+
+
+def test_the_reading_budget_fits_the_local_context() -> None:
+    from kb.pipeline.agent import metric
+
+    assert metric.reading_budget(None, "s", "p") is None
+    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 11_000) * 0.5 * 3)
+    assert metric.reading_budget(1000, "s" * 30_000, "") == 0

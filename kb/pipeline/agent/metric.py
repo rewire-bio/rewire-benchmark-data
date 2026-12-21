@@ -74,6 +74,16 @@ WORKSPACE_NUDGE = (
     "names a metric, with its concept number, the locator you opened and the exact words there."
 )
 SESSION_LABELS = 25  # labels asked in one agent session
+CHARS_PER_TOKEN = 3
+READING_SHARE = 0.5  # of the context left after the prompt; the rest is the model's own turns
+
+
+def reading_budget(context: int | None, system: str, prompt: str) -> int | None:
+    """Characters of tool output one session may read inside a `context`-token window (None: no limit)."""
+    if context is None:
+        return None
+    left = context - (len(system) + len(prompt)) / CHARS_PER_TOKEN
+    return max(0, int(left * READING_SHARE * CHARS_PER_TOKEN))
 
 
 def article_text(files: list[tuple[str, bytes]]) -> str:
@@ -270,7 +280,13 @@ def sessions(headings: list[dict]) -> list[list[str]]:
 
 
 def workspace_task(
-    title: str, headings: list[dict], vocab: Any, space: Workspace, labels: list[str], vision: Vision | None = None
+    title: str,
+    headings: list[dict],
+    vocab: Any,
+    space: Workspace,
+    labels: list[str],
+    vision: Vision | None = None,
+    context: int | None = None,
 ) -> tuple[Task, list[str], list[str]]:
     """One session over `labels` of one paper, inside its workspace; every answer must cite a quote."""
     lm = legacy.module("link_metric")
@@ -289,7 +305,8 @@ def workspace_task(
     answers: list[dict] = []
     side: list[float] = []
     transcript = Transcript()
-    given = workspace_tools(space, labels, concepts, listing, answers, vision, side, transcript)
+    budget = reading_budget(context, system, prompt)
+    given = workspace_tools(space, labels, concepts, listing, answers, vision, side, transcript, budget)
     extra = {"workspace": space.key(), "vision": vision.model if vision else None}
     task = Task(system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True)
     return task, labels, concepts
@@ -339,7 +356,7 @@ def name_labels(
     records: list[dict] = []
     for batch in batches:
         if space is not None:
-            task, asked, concepts = workspace_task(title, headings, vocab, space, batch, vision)
+            task, asked, concepts = workspace_task(title, headings, vocab, space, batch, vision, runner.context)
         else:
             task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading)
         record = runner.run(task)
