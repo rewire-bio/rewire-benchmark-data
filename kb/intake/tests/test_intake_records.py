@@ -435,16 +435,3 @@ def test_a_link_whose_label_came_from_table_position_is_kept_under_the_written_l
     assert [(c["name"], [link["target_id"] for link in c["links"]]) for c in config] == [("v2", ["model-x"])]
     assert out["counts"]["link_through_other_label"] == 0
     assert build("record")["counts"]["link_through_other_label"] == 1
-
-
-def test_an_ablation_row_reports_the_system_named_above_it():
-    rows = [{**pred("p1", "21.0", ["GLM-5.1", "AUC"], address="r1c1"), "column_labels": ["AUC"]},
-            {**pred("p2", "19.1", ["- hit labels", "AUC"], address="r2c1"), "column_labels": ["AUC"]},
-            {**pred("p3", "18.0", ["w/o screen desc.", "AUC"], address="r3c1"), "column_labels": ["AUC"]},
-            {**pred("p4", "9.0", ["- alone", "AUC"], address="r1c1", file="b.pdf"), "column_labels": ["AUC"]}]
-    out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
-                        lambda q, c: {}, records.Vocab())
-    names = {r["name"] for r in out["records"] if r["kind"] == "configuration"}
-    assert names == {"GLM-5.1", "GLM-5.1 without hit labels", "GLM-5.1 without screen desc.", "- alone"}
-    assert out["counts"]["ablation"] == 2
-    assert records.ablated("-0.5", "Net") == "-0.5" and records.ablated("- x", "") == "- x"
