@@ -18,6 +18,11 @@ with `--record <round>`, including its per-question outcomes.
 - A change that was tried and dropped stays in the table below, so it is not tried again unchanged.
 - Harness fixes that stop a run from breaking (context limits, cache keys) are not trials. They are
   always on and are listed under "Fixes".
+- Every change is tagged **general** (better tools, data or checks; should help any model) or
+  **small-model** (a workaround for a 9B model's limits: short context, weak instruction following).
+  Kept changes are rerun on a stronger model (DeepSeek V4 Pro via OpenRouter, after 23 Dec) on the
+  hard and gold sets, one switch on and off, before they become defaults; a small-model workaround
+  that costs a strong model points stays local-only.
 
 ## Rounds
 
@@ -38,17 +43,20 @@ more tokens per character than prose.
 
 ## Fixes (always on)
 
-- PR 753: refuse a local model served under 16k context; local answers keyed on the context.
-- Reading budget counted in tokens (`tools.tokens`: one per mark, one per four letters), not
-  characters. After the budget, the nudge pass offers only `record`.
+- PR 753: refuse a local model served under 16k context; local answers keyed on the context
+  (general). Per-result cut at 6,000 characters and the reading budget (small-model; no budget
+  unless the server reports a context, so paid providers are unaffected).
+- PR 755: reading budget counted in tokens (`tools.tokens`: one per mark, one per four letters),
+  not characters (small-model). The nudge pass offers only `record` (general: an agent asked to
+  answer should not read on).
 
 ## Trials
 
-| tweak | what it changes | first round | result |
-| --- | --- | --- | --- |
-| page-tables | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | |
-| none-check | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | |
-| quote-moves | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | |
+| tweak | kind | what it changes | first round | result | strong model |
+| --- | --- | --- | --- | --- | --- |
+| page-tables | general | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | | |
+| none-check | small-model | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | | |
+| quote-moves | general | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | | |
 
 Planned order: r4 (fixes only, new baseline with outcomes), r4b (repeat of r4, noise), r5
 (+page-tables), r6 (+none-check), r7 (+quote-moves). Each later round keeps only the earlier tweaks
