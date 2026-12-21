@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from kb.pipeline.agent.archival import pages as page_mod
 from kb.pipeline.agent.archival import task as archival_task
-from kb.pipeline.agent.archival.copies import is_deposit, same_title
+from kb.pipeline.agent.archival.copies import cited, is_deposit, same_title
 from kb.pipeline.agent.archival.web import Web
 from kb.pipeline.agent.archival.workspace import FULL_TEXT, Workspace
 
@@ -39,6 +39,9 @@ def attempt(ws: Workspace, guess: bool = True) -> str | None:
         if "[p1]" not in found:
             return "not_found"
         if not guess and not same_title(ws.request, ws.candidates[0].get("title") or ""):
+            author, year, words = cited(ws.request)
+            if author or year:  # a citation: search by its first author and year too
+                found += "\n" + ws.search(words, author, year)
             ws.last_search = found
             return None
         ws.choose_paper("p1")

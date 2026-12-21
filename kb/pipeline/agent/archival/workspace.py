@@ -167,7 +167,7 @@ class Workspace:
 
     # --- tools ---------------------------------------------------------------------------------
 
-    def find_paper(self, query: str) -> str:
+    def find_paper(self, query: str, author: str = "", year: int = 0) -> str:
         if stop := self._act():
             return stop
         if self.searches >= MAX_SEARCHES:
@@ -176,12 +176,23 @@ class Workspace:
                 f"p{len(self.candidates)}), or give_up with not_found."
             )
         self.searches += 1
-        found = self.records_for(query, self.web)[:MAX_CANDIDATES]
+        return self.search(query, author, year)
+
+    def search(self, query: str, author: str = "", year: int = 0) -> str:
+        """List the records a search finds as p1, p2, ... after those already listed (no limit: code's own
+        searches use it directly)."""
+        if author or year:
+            found = self.records_for(query, self.web, author=author, year=year)[:MAX_CANDIDATES]
+        else:
+            found = self.records_for(query, self.web)[:MAX_CANDIDATES]
         if not found:
-            return "No records found. Try fewer words, the title without punctuation, or a DOI."
+            return (
+                "No records found. Try fewer words, the title without punctuation, a first author and year, or a DOI."
+            )
         start = len(self.candidates)
         self.candidates += found
-        lines = [f"{len(found)} records (choose one with choose_paper):"]
+        what = " ".join(x for x in (query, f"author {author}" if author else "", f"year {year}" if year else "") if x)
+        lines = [f"{len(found)} records for {what} (choose one with choose_paper):"]
         for i, r in enumerate(found, start + 1):
             authors = ", ".join(a for a in (r.get("authors") or [])[:3] if a)
             lines.append(
