@@ -88,8 +88,13 @@ def test_a_session_with_no_answer_does_not_end_the_paper(tmp_path: Path) -> None
     runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=query)
     decided, _ = metric.decide(headings, Vocab(), runner, {}, {}, spaces={"p1": space()})
     assert decided["h1"]["metric"] == "enrichment-factor" and calls["n"] >= 3
+    # A session that ends normally without recording anything has answered: no label names a metric,
+    # so the writer's rules decide. Only a run that errored leaves the paper unscored.
     nothing = Runner(tmp_path / "b", 0.0, "local", "glm-4.7-flash", query=scripted([], result(cost=0.0)))
-    assert metric.decide(headings, Vocab(), nothing, {}, {}, spaces={"p1": space()})[0] == {}
+    decided, _ = metric.decide(headings, Vocab(), nothing, {}, {}, spaces={"p1": space()})
+    assert set(decided) == {"h1", "h2", "h3", "h4"} and decided["h1"]["by"] != "agent"
+    broken = Runner(tmp_path / "c", 0.0, "local", "glm-4.7-flash", query=scripted([], result(cost=0.0, error=True)))
+    assert metric.decide(headings, Vocab(), broken, {}, {}, spaces={"p1": space()})[0] == {}
 
 
 def test_local_provider() -> None:
