@@ -181,3 +181,10 @@ def test_an_unreadable_repository_is_noted_not_fatal() -> None:
 
     space = ws.Workspace.build([("article-xml", "p.xml", JATS)], get=flaky)
     assert space.doc("code:acme/dockbench/src/score.py") is None and space.doc("code:acme/dockbench/README.md")
+
+
+def test_a_pasted_find_line_still_opens(workspace: ws.Workspace) -> None:
+    # Small models copy the whole find line ("locator :: snippet") into open; the locator is what counts.
+    assert "Ours" in workspace.open("table:Table 1 :: Docking results on DUD-E. | row | A |")
+    assert workspace.check("table:Table 1 :: anything", "Ours | 25.3") == (True, "")
+    assert workspace.open("  section:Methods ").startswith("We report")

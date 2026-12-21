@@ -349,7 +349,7 @@ def name_labels(
             concept = read_concept(a["concept"], concepts)
             if 1 <= a["label"] <= len(asked) and concept is not False:
                 out[asked[a["label"] - 1]] = concept
-    if not any(r["answers"] for r in records):
+    if not any(r["answers"] for r in records) and (space is None or all(r["is_error"] for r in records)):
         return None, merged(records)
     return out, merged(records)
 
