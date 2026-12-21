@@ -107,7 +107,7 @@ def test_page_bot_check_and_long_text() -> None:
     assert pages.parse(BOT_PAGE, "https://x").bot_check
     assert "bot check" in pages.parse(BOT_PAGE, "https://x").summary()
     long = pages.parse(b"<p>" + b"word " * 2000 + b"</p><br><a title='t' href='https://y'></a>", "https://x")
-    assert long.parts() == 4 and long.part(4).strip()
+    assert long.parts() == 7 and long.part(7).strip()
     assert long.links[0].text == "t"
 
 
@@ -346,8 +346,8 @@ def test_workspace_reading_pages_and_supplement_limit() -> None:
     assert "No page is open" in ws.read_page()
     ws.set_record(REC)
     ws.open_page("c1")
-    assert ws.read_page().startswith("Text, part 2 of 3")
-    assert ws.read_page(part=9).startswith("Text, part 3 of 3")
+    assert ws.read_page().startswith("Text, part 2 of 5")
+    assert ws.read_page(part=9).startswith("Text, part 5 of 5")
     assert "Links 1 to 1 of 1" in ws.read_page(links_from=1)
     assert "No records found" in Workspace(TITLE, Web(), records_for=lambda q, w: []).find_paper(TITLE)
     from kb.pipeline.agent.archival import workspace as wmod
@@ -526,7 +526,7 @@ def test_run_command_scores_cases(tmp_path: Path, monkeypatch) -> None:
 
     real_archive = archival_task.archive
 
-    def fake_archive(request, runner, web, max_actions, system):
+    def fake_archive(request, runner, web, max_actions, system, fast):
         if request == "boom":
             raise RuntimeError("broken case")
         ws = workspace({"https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
@@ -632,3 +632,37 @@ def test_data_deposits_are_looked_up_in_datacite(monkeypatch) -> None:
     assert copies.record_for_id("doi:10.7910/dvn/none", web) is None
     ws = Workspace("doi:10.7910/dvn/yup2g5", web, find_copies=lambda rec, web: ([], []))
     assert policy.run("doi:10.7910/dvn/yup2g5", web, workspace=ws).status == "not_a_paper"
+
+
+def test_fast_path_settles_plain_cases_without_the_model(tmp_path: Path) -> None:
+    never = Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=None)  # would fail if called
+    ws = workspace(ROUTES)
+    got = archival_task.archive(TITLE, never, ws.web, workspace=ws, fast=True)
+    assert got.status == "archived" and got.files[0]["role"] == "article-pdf" and got.calls == []
+    none = Workspace(TITLE, Web(), records_for=lambda q, w: [])
+    assert archival_task.archive(TITLE, never, Web(), workspace=none, fast=True).status == "not_found"
+
+
+def test_fast_path_hands_the_rest_to_the_agent(tmp_path: Path) -> None:
+    other = "https://elsewhere/a.pdf"
+    ws = workspace({other: (200, article_pdf(TITLE, DOI))})
+    seen: list = []
+    query = scripted([("fetch", {"target": other, "role": "article-pdf"}), ("submit", {})], result())
+
+    async def wrapped(prompt: str, options):
+        seen.append(prompt)
+        async for m in query(prompt, options):
+            yield m
+
+    runner = Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=wrapped)
+    got = archival_task.archive(TITLE, runner, ws.web, workspace=ws, fast=True)
+    assert got.status == "archived" and got.calls[0]["tool"] == "fetch"
+    assert "tried: no file (status 404)" in seen[0] and "tried: page did not open" in seen[0]
+
+
+def test_page_summary_leaves_out_reference_tags() -> None:
+    refs = "".join(f'<meta name="citation_reference" content="ref {i}">' for i in range(200))
+    page = pages.parse(
+        f"<html><head>{refs}<meta name='citation_doi' content='{DOI}'></head></html>".encode(), "https://x"
+    )
+    assert list(page.meta) == ["citation_doi"]
