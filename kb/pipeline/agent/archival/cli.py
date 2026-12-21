@@ -6,14 +6,22 @@
 `--tape` keeps every web answer; with `--live` unknown URLs are fetched and recorded, without it the
 run is offline and a URL not on tape answers "not recorded". Each run writes `results.jsonl` (one
 row per case, with the agent's tool calls), `scores.jsonl` and `summary.json` to `--out`.
+
+Every scored round is kept: `--round r3 --note "what changed"` appends a row (code version, model,
+case set, scores) to `ledger.jsonl` beside this file, and `rounds.md` says for each idea whether
+it was kept or reverted. `diff OLD_OUT NEW_OUT` lists the cases a change won and lost.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,24 +40,34 @@ def run_cases(
     max_actions: int,
     system: str = archival_task.SYSTEM,
     fast: bool = False,
+    workers: int = 1,
 ) -> dict[str, Any]:
-    """Run each case with the agent, or with the fixed policy when `runner` is None."""
+    """Run each case with the agent, or with the fixed policy when `runner` is None. Code-only runs
+    may use several `workers` (cases are independent); a local model serves one case at a time."""
     out.mkdir(parents=True, exist_ok=True)
+
+    def one(case: dict[str, Any]) -> dict[str, Any]:
+        try:
+            if runner is None:
+                return policy.run(case["request"], web_for(), max_actions=max_actions).row()
+            return archival_task.archive(
+                case["request"], runner, web_for(), max_actions=max_actions, system=system, fast=fast
+            ).row()
+        except BudgetExceeded:
+            raise
+        except Exception as exc:  # one broken case must not end the run
+            return {"request": case["request"], "status": "error", "note": f"{type(exc).__name__}: {exc}"[:300]}
+
     scores = []
-    with open(out / "results.jsonl", "w") as res, open(out / "scores.jsonl", "w") as sc:
+    pool = ThreadPoolExecutor(max(1, workers) if runner is None else 1)
+    with pool, open(out / "results.jsonl", "w") as res, open(out / "scores.jsonl", "w") as sc:
+        rows = pool.map(one, chosen)
         for case in chosen:
             try:
-                if runner is None:
-                    got = policy.run(case["request"], web_for(), max_actions=max_actions).row()
-                else:
-                    got = archival_task.archive(
-                        case["request"], runner, web_for(), max_actions=max_actions, system=system, fast=fast
-                    ).row()
+                got = next(rows)
             except BudgetExceeded as exc:
                 print(f"stopped: {exc}")
                 break
-            except Exception as exc:  # one broken case must not end the run
-                got = {"request": case["request"], "status": "error", "note": f"{type(exc).__name__}: {exc}"[:300]}
             s = case_sets.score(case, got)
             res.write(json.dumps({"case": case["id"], **got}, ensure_ascii=False) + "\n")
             sc.write(json.dumps(s) + "\n")
@@ -62,11 +80,54 @@ def run_cases(
     return summary
 
 
+LEDGER = Path(__file__).resolve().parent / "ledger.jsonl"
+
+
+def code_version(system: str) -> str:
+    """A hash of the agent's code and its system prompt: two runs with the same version ran the same agent."""
+    h = hashlib.sha256(system.encode())
+    for f in sorted(Path(__file__).resolve().parent.glob("*.py")):
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def ledger_row(a: argparse.Namespace, system: str, summary: dict[str, Any], seconds: float) -> dict[str, Any]:
+    return {
+        "round": a.round,
+        "date": datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ"),
+        "code": code_version(system),
+        "model": a.model or "none (fixed policy)",
+        "provider": a.provider if a.model else "",
+        "sets": a.sets,
+        "split": a.split,
+        "group": a.group,
+        "fast": a.fast,
+        "max_turns": a.max_turns,
+        "minutes": round(seconds / 60, 1),
+        "cases": summary["cases"],
+        "right": summary["right"],
+        "wrong_files": summary["wrong_files"],
+        "by_group": {k: v["right"] for k, v in summary["by_group"].items()},
+        "note": a.note,
+    }
+
+
+def diff(old: Path, new: Path) -> list[str]:
+    """Cases whose `right` changed between two runs' scores.jsonl."""
+    before = {r["id"]: r for r in map(json.loads, (old / "scores.jsonl").read_text().splitlines())}
+    lines = []
+    for r in map(json.loads, (new / "scores.jsonl").read_text().splitlines()):
+        b = before.get(r["id"])
+        if b is not None and b["right"] != r["right"]:
+            lines.append(f"{'WIN ' if r['right'] else 'LOSS'} {r['id']}: {b['status']} -> {r['status']}")
+    return lines
+
+
 def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runner) -> int:
     p = argparse.ArgumentParser(prog="archival")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run the agent on cases and score it")
-    r.add_argument("--sets", default="hard", help="comma list: hard, regression")
+    r.add_argument("--sets", default="hard", help="comma list: hard, vague, regression")
     r.add_argument("--split", default="dev", choices=("dev", "test", "all"))
     r.add_argument("--group", default="", help="only cases of this group (closed-18dec, deposit, malformed-id)")
     r.add_argument("--limit", type=int, default=0)
@@ -81,7 +142,17 @@ def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runn
     r.add_argument("--system", default="", help="a file with another system prompt (a variant)")
     r.add_argument("--out", required=True)
     r.add_argument("--fast", action="store_true", help="run the fixed policy first; ask the model only when it fails")
+    r.add_argument("--workers", type=int, default=1, help="cases at once, for code-only runs")
+    r.add_argument("--round", default="", help="name of this round in the ledger (no ledger row when empty)")
+    r.add_argument("--note", default="", help="what this round changed, for the ledger")
+    r.add_argument("--ledger", default=str(LEDGER))
+    d = sub.add_parser("diff", help="cases won and lost between two runs")
+    d.add_argument("old")
+    d.add_argument("new")
     a = p.parse_args(argv)
+    if a.cmd == "diff":
+        print("\n".join(diff(Path(a.old), Path(a.new))) or "no case changed")
+        return 0
     chosen = case_sets.cases(a.sets.split(","), a.split)
     if a.group:
         chosen = [c for c in chosen if c.get("group") == a.group]
@@ -90,8 +161,16 @@ def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runn
     tape = Path(a.tape).expanduser()
     live = live_fetch() if a.live else None
     system = Path(a.system).read_text() if a.system else archival_task.SYSTEM
-    summary = run_cases(chosen, runner, lambda: Web(live=live, tape=tape), Path(a.out), a.max_actions, system, a.fast)
+    start = time.monotonic()
+    summary = run_cases(
+        chosen, runner, lambda: Web(live=live, tape=tape), Path(a.out), a.max_actions, system, a.fast, a.workers
+    )
     print(json.dumps(summary, indent=1))
+    if a.round:
+        row = ledger_row(a, system, summary, time.monotonic() - start)
+        (Path(a.out) / "ledger-row.json").write_text(json.dumps(row) + "\n")
+        with open(a.ledger, "a") as f:
+            f.write(json.dumps(row) + "\n")
     return 0
 
 
