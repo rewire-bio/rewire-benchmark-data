@@ -152,6 +152,10 @@ def test_cli_runs_the_workspace_and_writes_transcripts(
     assert entry["toolset"] == "workspace" and entry["refused"] == 0
     lines = [json.loads(line) for line in out.read_text().splitlines()]
     assert lines[0]["paper"] == "p1" and lines[0]["transcript"][0]["tool"] == "open"
+    assert len(lines[0]["questions"]) == 3 and "transcript" not in lines[0]["record"]
+    assert {"stored", "rules", "labels", "caption"} <= set(lines[0]["questions"][0])
+    # The session recorded nothing but ended normally: that is an answer, stored and replayed for free.
+    assert entry["counts"]["failed"] == 0 and list((tmp_path / "cache" / "llm").glob("agent-*.json"))
     assert "PAPER" in capsys.readouterr().out
     keys = cli.article_files(Store(), [work], {"p1"}, data=True)
     assert len(keys["p1"]) == 2 and len(cli.article_files(Store(), [work], {"p1"})["p1"]) == 1

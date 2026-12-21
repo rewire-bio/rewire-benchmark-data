@@ -291,7 +291,8 @@ def workspace_task(
     transcript = Transcript()
     given = workspace_tools(space, labels, concepts, listing, answers, vision, side, transcript)
     extra = {"workspace": space.key(), "vision": vision.model if vision else None}
-    return Task(system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript), labels, concepts
+    task = Task(system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True)
+    return task, labels, concepts
 
 
 def merged(records: list[dict]) -> dict:
@@ -363,9 +364,11 @@ def decide(
     readings: dict[str, Reading] | None = None,
     spaces: dict[str, Workspace] | None = None,
     vision: Vision | None = None,
+    on_paper: Any = None,
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
-    `readings` gives the papers whose agent also gets the reading tools."""
+    `readings` gives the papers whose agent also gets the reading tools. `on_paper(record)` is called
+    as each paper finishes, so a long run that is stopped keeps what it did."""
     lm = legacy.module("link_metric")
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for heading in headings:
@@ -404,6 +407,8 @@ def decide(
                 "transcript": record.get("transcript") or [],
             }
         )
+        if on_paper is not None:
+            on_paper(records[-1])
         if named is None:
             print(f"no answer ({record['stop']}): {paper}")
             continue
