@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urljoin
@@ -78,10 +79,25 @@ class Workspace:
     _known: set[str] = field(default_factory=set)
     actions: int = 0
     outcome: dict[str, Any] | None = None
+    steps: list[dict[str, Any]] = field(default_factory=list)  # each model tool call and its reply's first line
     find_copies: Any = copy_sources.find
     records_for: Any = copy_sources.records_for
 
     # --- helpers -------------------------------------------------------------------------------
+
+    def call(self, tool: str, args: dict[str, Any], run: Callable[[], str]) -> str:
+        """Run one model tool call and log it; once the agent has finished, every call is refused."""
+        if self.outcome is not None:
+            text = f"Finished already ({self.outcome['status']}). Stop now: make no more calls."
+        else:
+            text = run()
+        self.steps.append({"tool": tool, "input": args, "reply": (text.splitlines() or [""])[0][:200]})
+        return text
+
+    def _all_tried(self) -> str:
+        if self.untried():
+            return ""
+        return " Every listed copy has been tried: submit if a full text is kept, else give_up."
 
     def _act(self) -> str | None:
         self.actions += 1
@@ -228,7 +244,9 @@ class Workspace:
         if url is None:
             return how
         if ("open", url) in self.done:
-            return f"Already opened {url} ({self.tried.get(url)}). Use read_page, or try another copy."
+            return (
+                f"Already opened {url} ({self.tried.get(url)}). Use read_page, or try another copy." + self._all_tried()
+            )
         if not self.known(url):
             return f"{url} is not a URL the tools have shown. Use a copy ref (c3), a link ref (L5) or a URL listed."
         self.done.add(("open", url))
@@ -266,7 +284,7 @@ class Workspace:
         if url is None:
             return how
         if ("fetch", url) in self.done:
-            return f"Already tried: {self.tried.get(url)}. Try another copy, or give_up."
+            return f"Already tried {url}: {self.tried.get(url)}. Try another copy." + self._all_tried()
         if not self.known(url):
             return f"{url} is not a URL the tools have shown. Use a copy ref (c3), a link ref (L5) or a URL listed."
         self.done.add(("fetch", url))
@@ -318,9 +336,8 @@ class Workspace:
                 lines += [c.line(i) for i, c in left[:10]]
                 return "\n".join(lines)
         if verdict == "not_a_paper" and self.rec is not None:
-            doi = self.rec.get("doi") or ""
             kind = (self.rec.get("type") or "").lower()
-            if not (copy_sources.DEPOSIT_HINT.search(doi) or any(k in kind for k in ("dataset", "software", "other"))):
+            if not (copy_sources.is_deposit(self.rec) or "other" in kind):
                 return f"Refused: {self.rec.get('work_id')} is recorded as {kind or 'an article'}, not a deposit."
         self.outcome = {"status": verdict, "note": reason}
         return "Accepted. Stop now."

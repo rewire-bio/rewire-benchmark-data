@@ -46,6 +46,7 @@ Rules the tools enforce, so do not waste turns on them:
 - When the request is an id, stay on that work. Choosing its preprint adds the preprint's copies; a
   related paper or a dataset's paper is a different work.
 - When every copy is tried and nothing passed, give_up with closed at once.
+- submit and give_up end the task: every call after them is refused.
 Several independent tool calls may go in one turn."""
 
 NUDGE = "You have not finished. Call submit if a full text is kept, otherwise give_up with a verdict and reason."
@@ -60,6 +61,7 @@ class Result:
     note: str
     actions: int
     calls: list[dict[str, Any]] = field(default_factory=list)
+    steps: list[dict[str, Any]] = field(default_factory=list)
     cost_usd: float = 0.0
     turns: int = 0
 
@@ -75,6 +77,7 @@ class Result:
             "turns": self.turns,
             "cost_usd": self.cost_usd,
             "calls": self.calls,
+            "steps": self.steps,
         }
 
 
@@ -90,7 +93,7 @@ def tools(ws: Workspace) -> list[Any]:
         {"query": str},
     )
     async def find_paper(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.find_paper(str(args.get("query", ""))))
+        return reply(ws.call("find_paper", args, lambda: ws.find_paper(str(args.get("query", "")))))
 
     @tool(
         "choose_paper",
@@ -98,11 +101,11 @@ def tools(ws: Workspace) -> list[Any]:
         {"record": str},
     )
     async def choose_paper(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.choose_paper(str(args.get("record", ""))))
+        return reply(ws.call("choose_paper", args, lambda: ws.choose_paper(str(args.get("record", "")))))
 
     @tool("list_copies", "The known copies of the chosen paper, what was tried, and what is kept.", {})
     async def list_copies(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.list_copies())
+        return reply(ws.call("list_copies", args, lambda: ws.list_copies()))
 
     @tool(
         "open_page",
@@ -110,7 +113,7 @@ def tools(ws: Workspace) -> list[Any]:
         {"target": str},
     )
     async def open_page(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.open_page(str(args.get("target", ""))))
+        return reply(ws.call("open_page", args, lambda: ws.open_page(str(args.get("target", "")))))
 
     @tool(
         "read_page",
@@ -118,7 +121,11 @@ def tools(ws: Workspace) -> list[Any]:
         {"part": int, "links_from": int},
     )
     async def read_page(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.read_page(int(args.get("part") or 0), int(args.get("links_from") or 0)))
+        return reply(
+            ws.call(
+                "read_page", args, lambda: ws.read_page(int(args.get("part") or 0), int(args.get("links_from") or 0))
+            )
+        )
 
     @tool(
         "fetch",
@@ -127,11 +134,11 @@ def tools(ws: Workspace) -> list[Any]:
         {"target": str, "role": str},
     )
     async def fetch(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.fetch(str(args.get("target", "")), str(args.get("role", ""))))
+        return reply(ws.call("fetch", args, lambda: ws.fetch(str(args.get("target", "")), str(args.get("role", "")))))
 
     @tool("submit", "Finish: the kept files are the paper. Refused without a kept full text.", {"note": str})
     async def submit(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.submit(str(args.get("note", ""))))
+        return reply(ws.call("submit", args, lambda: ws.submit(str(args.get("note", "")))))
 
     @tool(
         "give_up",
@@ -139,7 +146,9 @@ def tools(ws: Workspace) -> list[Any]:
         {"verdict": str, "reason": str},
     )
     async def give_up(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.give_up(str(args.get("verdict", "")), str(args.get("reason", ""))))
+        return reply(
+            ws.call("give_up", args, lambda: ws.give_up(str(args.get("verdict", "")), str(args.get("reason", ""))))
+        )
 
     return [find_paper, choose_paper, list_copies, open_page, read_page, fetch, submit, give_up]
 
@@ -152,7 +161,10 @@ def prompt_for(ws: Workspace) -> str:
             "tail, doubled dashes). Repair it and look it up with find_paper, or give_up with not_found."
         )
     if ws.rec is not None:
-        lines.append(f"The request is an id, and its record is chosen: {ws.rec.get('work_id')}: {ws.rec.get('title')}")
+        fixed = f" (the id repaired from {ws.rec['repaired_from']})" if ws.rec.get("repaired_from") else ""
+        lines.append(
+            f"The request is an id, and its record is chosen{fixed}: {ws.rec.get('work_id')}: {ws.rec.get('title')}"
+        )
         lines.append(ws.list_copies(count=False))
     return "\n".join(lines)
 
@@ -203,6 +215,7 @@ def archive(
             stored.get("files", []),
             stored.get("note", ""),
             stored.get("actions", 0),
+            steps=stored.get("steps", []),
         )
     else:
         result = finished(ws)
@@ -225,7 +238,7 @@ def finished(ws: Workspace) -> Result:
         if status == "archived"
         else []
     )
-    return Result(ws.request, status, ws.rec, files, (ws.outcome or {}).get("note", ""), ws.actions)
+    return Result(ws.request, status, ws.rec, files, (ws.outcome or {}).get("note", ""), ws.actions, steps=ws.steps)
 
 
 def _watch(ws: Workspace, answers: list[Any]) -> None:
@@ -241,6 +254,7 @@ def _watch(ws: Workspace, answers: list[Any]) -> None:
                         **ws.outcome,
                         "record": ws.rec,
                         "actions": ws.actions,
+                        "steps": ws.steps,
                         "files": [
                             {"role": k.role, "url": k.url, "sha256": k.sha256, "bytes": len(k.raw)} for k in ws.kept
                         ]

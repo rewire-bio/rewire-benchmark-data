@@ -286,7 +286,7 @@ def test_workspace_finds_chooses_and_keeps_the_article() -> None:
     page = ws.open_page("c1")
     assert "meta citation_pdf_url: https://pub/p.pdf" in page
     assert "Kept as article-pdf" in ws.fetch("L1", "article-pdf")
-    assert "Already tried: kept as article-pdf" in ws.fetch("https://pub/p.pdf", "article-pdf")
+    assert "Already tried https://pub/p.pdf: kept as article-pdf" in ws.fetch("https://pub/p.pdf", "article-pdf")
     assert "Kept as supplement" in ws.fetch("L2", "supplement")
     assert ws.have() == ["article-pdf", "supplement"]
     assert "tried: kept as article-pdf" not in ws.list_copies()  # the copy list tracks copies, not page links
@@ -681,7 +681,7 @@ def test_a_tried_url_is_not_fetched_or_opened_again() -> None:
     ws.fetch("c2", "article-pdf")
     calls = len(ws.web.log)
     again = ws.fetch("https://repo/a.pdf", "article-pdf")
-    assert "Already tried: no file (status 404)" in again and len(ws.web.log) == calls
+    assert "Already tried https://repo/a.pdf: no file (status 404)" in again and len(ws.web.log) == calls
     ws.open_page("c1")
     assert "Already opened" in ws.open_page("c1")
     # A page that opened can still be kept as the full text itself.
@@ -741,3 +741,92 @@ def test_an_id_request_takes_the_copies_of_its_preprint() -> None:
     assert "another version of the requested work: its 1 copies are added" in text
     assert ws.rec["work_id"] == f"doi:{DOI}" and "doi:10.1101/2018.01.01.000002" in ws.rec["aliases"]
     assert "Kept as preprint" in ws.fetch("c1", "preprint")
+
+
+# --- round 2: from the round 1 transcripts (21 Dec) ---------------------------------------------
+
+
+def test_calls_after_finishing_are_refused_and_every_call_is_logged() -> None:
+    ws = workspace({})
+    ws.set_record(REC)
+    ws.call("fetch", {"target": "c2"}, lambda: ws.fetch("c2", "article-pdf"))
+    ws.call("open_page", {"target": "c1"}, lambda: ws.open_page("c1"))
+    assert "Accepted" in ws.call("give_up", {"verdict": "closed"}, lambda: ws.give_up("closed", "403"))
+    assert "Finished already (closed)" in ws.call("submit", {}, lambda: ws.submit())
+    assert [s["tool"] for s in ws.steps] == ["fetch", "open_page", "give_up", "submit"]
+    assert ws.steps[0]["reply"].startswith("Not kept") and ws.steps[3]["reply"].startswith("Finished already")
+    assert archival_task.finished(ws).row()["steps"] == ws.steps
+
+
+def test_a_repeat_says_so_when_every_copy_is_tried() -> None:
+    ws = workspace({})
+    ws.set_record(REC)
+    assert "Every listed copy" not in ws.fetch("c2", "article-pdf") + ws.fetch("c2", "article-pdf")
+    ws.open_page("c1")
+    assert "Every listed copy has been tried" in ws.fetch("c2", "article-pdf")
+    assert "Every listed copy has been tried" in ws.open_page("c1")
+
+
+def test_agent_steps_are_kept_with_the_answer(tmp_path: Path) -> None:
+    calls = [("fetch", {"target": "c2", "role": "article-pdf"}), ("open_page", {"target": "c1"})]
+    calls.append(("give_up", {"verdict": "closed", "reason": "403"}))
+    ws = workspace({})
+    ws.set_record(REC)
+    got = archival_task.archive(TITLE, agent_runner(tmp_path, calls), ws.web, workspace=ws)
+    assert [s["tool"] for s in got.steps] == ["fetch", "open_page", "give_up"]
+    again = workspace({})
+    again.set_record(REC)
+    replayed = archival_task.archive(TITLE, agent_runner(tmp_path, calls), again.web, workspace=again)
+    assert [s["tool"] for s in replayed.steps] == ["fetch", "open_page", "give_up"]
+
+
+def test_ids_with_junk_are_repaired() -> None:
+    assert copies.repaired_ids("doi:10.1038/s41592--024--02487--0-1f77b4.svg") == [
+        "doi:10.1038/s41592-024-02487-0-1f77b4.svg",
+        "doi:10.1038/s41592-024-02487-0-1f77b4",
+        "doi:10.1038/s41592-024-02487-0",
+    ]
+    assert copies.repaired_ids("doi:10.3389/fmicb.2023.1331233/full") == ["doi:10.3389/fmicb.2023.1331233"]
+    assert copies.repaired_ids("doi:10.1021/acs.jcim.5c02441.spr") == ["doi:10.1021/acs.jcim.5c02441"]
+    assert copies.repaired_ids(f"doi:{DOI}") == [] and copies.repaired_ids(TITLE) == []
+
+
+def test_a_repaired_id_finds_its_record(monkeypatch, tmp_path: Path) -> None:
+    from kb.archive_agent import resolve
+
+    good = "10.1021/acs.jcim.5c02441"
+    monkeypatch.setattr(
+        resolve, "lookup_ids", lambda req, g, h: {"doi": req["value"], "title": "CACHE" if req["value"] == good else ""}
+    )
+    web = Web(live=fake_fetch({}))
+    rec = copies.record_for_id(f"doi:{good}.spr", web)
+    assert (rec["doi"], rec["repaired_from"]) == (good, f"doi:{good}.spr")
+    assert copies.record_for_id("doi:10.1234/mifst", web) is None
+    seen: list = []
+    query = scripted([("give_up", {"verdict": "closed", "reason": "403"})], result())
+
+    async def wrapped(prompt: str, options):
+        seen.append(prompt)
+        async for m in query(prompt, options):
+            yield m
+
+    ws = Workspace(f"doi:{good}.spr", web, find_copies=lambda rec, web: ([], []))
+    runner = Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=wrapped)
+    archival_task.archive(f"doi:{good}.spr", runner, web, workspace=ws)
+    assert f"(the id repaired from doi:{good}.spr)" in seen[0]
+
+
+def test_deposits_by_prefix_type_and_zenodo_api(monkeypatch) -> None:
+    from kb.archive_agent import resolve
+
+    assert copies.is_deposit({"doi": "10.57967/hf/2465"}) and copies.is_deposit({"type": "model"})
+    assert not copies.is_deposit({"doi": DOI, "type": "journal-article"})
+    monkeypatch.setattr(resolve, "lookup_ids", lambda req, g, h: {"doi": req["value"], "title": ""})
+    zen = {"metadata": {"title": "LM-Design weights", "resource_type": {"type": "publication"}}}
+    zen["metadata"]["publication_date"] = "2023-10-27"
+    web = Web(live=fake_fetch({"https://zenodo.org/api/records/10046338": as_json(zen)}))
+    rec = copies.record_for_id("doi:10.5281/zenodo.10046338", web)
+    assert (rec["title"], rec["type"], rec["year"]) == ("LM-Design weights", "publication", "2023")
+    assert copies.record_for_id("doi:10.5281/zenodo.1", web) is None
+    ws = Workspace("doi:10.5281/zenodo.10046338", web, find_copies=lambda rec, web: ([], []))
+    assert policy.run("doi:10.5281/zenodo.10046338", web, workspace=ws).status == "not_a_paper"
