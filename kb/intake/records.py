@@ -89,6 +89,18 @@ def rounds_to(full: Decimal, printed: str, percent: bool = False) -> bool:
 # A row label that names a split or an aggregate, not a system: "split 1", "fold 3", "mean".
 NOT_A_SYSTEM = re.compile(r"(?:(?:split|fold|seed|run|rep|replicate|trial)[ _#-]*\d+|mean|median|average|avg|std|sd|overall|total|all)$", re.I)
 
+# A row of an ablation: "- hit labels", "w/o MSA", "without pretraining". It names what was taken
+# away from the system in the rows above it, not a system.
+ABLATION = re.compile(r"^(?:[-−–]\s+|w/o\s+|without\s+)(?=\w)(.+)$", re.I)
+
+
+def ablated(label: str, base: str) -> str:
+    """The system an ablation row reports: "GLM-5.1 without hit labels" for "- hit labels" under
+    "GLM-5.1". The label as it is when it is no ablation or no system stands above it."""
+    m = ABLATION.match(label)
+    return f"{base} without {m.group(1).strip()}" if m and base else label
+
+
 SOURCE_DEFINED = "source-defined-measure"  # data/vocab/metric.ttl
 
 # A header that is a tally: "Missing Count", "n called", "No. of variants".
@@ -421,7 +433,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0, "ablation": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -451,6 +463,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     in_repository: dict[tuple, list[Decimal]] = {}
     reused: set[str] = set()
     dropped: list[dict] = []
+    above: dict[str, str] = {}  # the last system named in each table, in reading order
     for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
@@ -494,6 +507,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if not label:
             counts["no_system_label"] += 1
             continue
+        group = group_of(pred)
+        if ABLATION.match(label):
+            label = ablated(label, above.get(group, ""))
+            counts["ablation"] += not ABLATION.match(label)
+        else:
+            above[group] = label
         same = (re.sub(r"[\W_]+", "", label.casefold()), metric, re.sub(r"[\W_]+", "", printed_metric.casefold()))
         if pred.get("file") in origins:
             in_repository.setdefault(same, []).append(Decimal(number))
@@ -502,7 +521,6 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             continue
         loc = where(pred)
         match = matches[pred["pred_id"]]
-        group = group_of(pred)
 
         parent = match.get("system")
         # A label the link stage took by table position is no evidence of how the record was found

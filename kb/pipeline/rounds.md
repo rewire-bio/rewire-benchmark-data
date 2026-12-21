@@ -24,6 +24,7 @@ cells each step lost.
 | 10 | 21 Dec 21:58 | 50908694974 | scoring: a system the writer made for a "new" cell must carry all words of one of the store's names for it (round 9 counted "- hit labels" as GLM-5.1) | 609 | 0.931 | 0.890 | 0.608 | 0.447 | 0.447 | stricter scoring; too strict for short forms ("BLASSO") |
 | 11 | 21 Dec 22:36 | 50916041980 | scoring: a short written name inside the store's name also counts; the store truth is not joined to a gold cell whose metric concept is another (s41598: one value printed as VarDict's F1 and its precision) | 550 | 0.944 | 0.902 | 0.607 | 0.440 | 0.438 | yes (eval fix: 59 cells the store truth joined to the wrong metric drop out). Writer rules, free: system named 0.824, system agrees 0.770, metric agrees 0.810 |
 | 12 | 21 Dec 22:37 | 50916190741 | writer: a split of the data ("split 4", "fold 2") or a summary statistic ("mean", "median", "mean and standard deviation") is never the system (acs.jcim.4c00467) | 218 | | | | | (not comparable: 13 papers, 5 stop at records for paid judge calls) | yes: writer system named 0.824 to 0.848, system agrees 0.770 to 0.795, metric agrees 0.810 unchanged |
+| 13 | 21 Dec | next | writer: an ablation row ("- hit labels", "w/o MSA") is written as the system named above it in the same table, "GLM-5.1 without hit labels" (arxiv:2609.11877) | | | | | | | |
 
 Free fixes found in round 10's examples, for the writer (records stage):
 - table headings taken for the system: "split 4", "mean", "median", "- hit labels", "- screen desc."
