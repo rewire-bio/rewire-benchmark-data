@@ -156,18 +156,31 @@ def archive(
     max_actions: int = 40,
     system: str = SYSTEM,
     workspace: Workspace | None = None,
+    fast: bool = False,
 ) -> Result:
+    """Archive one request. With `fast`, the fixed policy runs first and the model is asked only
+    when code alone cannot settle the case; the agent then starts from what code tried."""
     ws = workspace or Workspace(request, web, max_actions=max_actions)
+    if fast:
+        from kb.pipeline.agent.archival import policy
+
+        decided = policy.attempt(ws)
+        if decided is not None:
+            if decided == "archived":
+                ws.submit("code fast path")
+            else:
+                ws.give_up(decided, "code fast path")
+            return finished(ws)
+        ws.actions = 0
     if ws.rec is None and (rec := copies.record_for_id(request, web)):
         ws.set_record(rec)
     answers: list[Any] = []  # the harness stores a task only once it holds an answer: _watch fills it
-    task_tools = tools(ws)
     task = Task(
         system=system,
         prompt=prompt_for(ws),
-        tools=task_tools,
+        tools=tools(ws),
         answers=answers,
-        extra={"agent": "archival", "max_actions": max_actions},
+        extra={"agent": "archival", "max_actions": max_actions, "fast": fast},
         nudge=NUDGE,
     )
     _watch(ws, answers)
@@ -175,17 +188,26 @@ def archive(
     stored = (record.get("answers") or [None])[0] or {}
     if record.get("cached") and stored:
         # A replayed answer: the files are not stored with it, so report what was decided.
-        return Result(
+        result = Result(
             request,
             stored.get("status", "unfinished"),
             stored.get("record"),
             stored.get("files", []),
             stored.get("note", ""),
             stored.get("actions", 0),
-            record.get("calls", []),
-            record.get("cost_usd", 0.0),
-            record.get("turns", 0),
         )
+    else:
+        result = finished(ws)
+    result.calls, result.cost_usd, result.turns = (
+        record.get("calls", []),
+        record.get("cost_usd", 0.0),
+        record.get("turns", 0),
+    )
+    return result
+
+
+def finished(ws: Workspace) -> Result:
+    """The workspace's outcome as a Result, with the kept files' bytes when it archived."""
     status = (ws.outcome or {}).get("status", "unfinished")
     files = (
         [
@@ -195,17 +217,7 @@ def archive(
         if status == "archived"
         else []
     )
-    return Result(
-        request,
-        status,
-        ws.rec,
-        files,
-        (ws.outcome or {}).get("note", ""),
-        ws.actions,
-        record.get("calls", []),
-        record.get("cost_usd", 0.0),
-        record.get("turns", 0),
-    )
+    return Result(ws.request, status, ws.rec, files, (ws.outcome or {}).get("note", ""), ws.actions)
 
 
 def _watch(ws: Workspace, answers: list[Any]) -> None:

@@ -31,6 +31,7 @@ def run_cases(
     out: Path,
     max_actions: int,
     system: str = archival_task.SYSTEM,
+    fast: bool = False,
 ) -> dict[str, Any]:
     """Run each case with the agent, or with the fixed policy when `runner` is None."""
     out.mkdir(parents=True, exist_ok=True)
@@ -42,7 +43,7 @@ def run_cases(
                     got = policy.run(case["request"], web_for(), max_actions=max_actions).row()
                 else:
                     got = archival_task.archive(
-                        case["request"], runner, web_for(), max_actions=max_actions, system=system
+                        case["request"], runner, web_for(), max_actions=max_actions, system=system, fast=fast
                     ).row()
             except BudgetExceeded as exc:
                 print(f"stopped: {exc}")
@@ -79,6 +80,7 @@ def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runn
     r.add_argument("--live", action="store_true", help="fetch and record URLs not on tape")
     r.add_argument("--system", default="", help="a file with another system prompt (a variant)")
     r.add_argument("--out", required=True)
+    r.add_argument("--fast", action="store_true", help="run the fixed policy first; ask the model only when it fails")
     a = p.parse_args(argv)
     chosen = case_sets.cases(a.sets.split(","), a.split)
     if a.group:
@@ -88,7 +90,7 @@ def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runn
     tape = Path(a.tape).expanduser()
     live = live_fetch() if a.live else None
     system = Path(a.system).read_text() if a.system else archival_task.SYSTEM
-    summary = run_cases(chosen, runner, lambda: Web(live=live, tape=tape), Path(a.out), a.max_actions, system)
+    summary = run_cases(chosen, runner, lambda: Web(live=live, tape=tape), Path(a.out), a.max_actions, system, a.fast)
     print(json.dumps(summary, indent=1))
     return 0
 
