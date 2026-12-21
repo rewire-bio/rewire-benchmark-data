@@ -125,5 +125,43 @@ def test_a_session_stops_reading_when_its_budget_is_spent(space: ws.Workspace, m
     first = call(tools["open"], {"locator": "table:Table 1"})
     assert first.endswith(tl.CUT.format(n=20)) and len(first) < 200
     assert call(tools["find"], {"query": "enrichment"}) == tl.FULL
-    assert call(tools["record"], {"answers": [{"label": 2, "concept": "none"}]}) == "Recorded 1 answers."
+    assert call(tools["record"], {"answers": [{"label": 2, "concept": "none"}]}).startswith("Recorded 1 answers.")
     assert answers == [{"label": 2, "concept": "none", "locator": "", "quote": ""}]
+    assert tl.tokens("| 1 | ours | 25.3 |") == 9
+
+
+def test_none_needs_a_vocabulary_search_under_the_none_check(space: ws.Workspace) -> None:
+    from kb.pipeline.agent import tools as tl
+
+    answers: list[dict] = []
+    tools = tools_by_name(space, answers=answers, tweaks=frozenset({"none-check"}))
+    assert tl.NONE_FIRST in call(tools["record"], {"answers": [{"label": 2, "concept": "none"}]}) and not answers
+    call(tools["find_concepts"], {"query": "auroc"})
+    assert call(tools["record"], {"answers": [{"label": 2, "concept": "none"}]}).startswith("Recorded 1")
+
+
+def test_a_quote_found_elsewhere_moves_or_points_under_quote_moves(space: ws.Workspace) -> None:
+    answers: list[dict] = []
+    tools = tools_by_name(space, answers=answers, tweaks=frozenset({"quote-moves"}))
+    call(tools["open"], {"locator": "section:Methods"})
+    quote = space.doc("section:Methods").text.split(".")[0]
+    out = call(tools["record"], {"answers": [{"label": 1, "concept": "k1", "locator": "data:S1.csv", "quote": quote}]})
+    assert out.startswith("Recorded 1") and answers[0]["locator"] == "section:Methods"
+    space.opened.discard("section:Methods")
+    space.opened.add("data:S1.csv")
+    out = call(tools["record"], {"answers": [{"label": 1, "concept": "k1", "locator": "data:S1.csv", "quote": quote}]})
+    assert "the quote is at section:Methods: open it" in out
+    assert space.where("") == [] and space.where("zzzz not here") == []
+
+
+def test_page_tables_points_a_pdf_only_paper_to_its_pages() -> None:
+    from kb.pipeline.agent import tools as tl
+
+    pdf = make_pdf([["Introduction."], ["Table 4. Variant calling F1 on HG008.", "DeepVariant 0.99"]])
+    paper = ws.Workspace.build([("article-pdf", "p.pdf", pdf)])
+    plain = tools_by_name(paper)
+    assert call(plain["find"], {"query": "F1", "kind": "table"}).startswith("Nothing matches")
+    tools = tools_by_name(paper, tweaks=frozenset({"page-tables"}))
+    assert call(tools["find"], {"query": "F1", "kind": "table"}) == tl.PAGE_TABLES
+    opened = call(tools["open"], {"locator": "table:Table 4"})
+    assert opened.startswith(tl.PAGE_TABLES) and "page:2" in opened

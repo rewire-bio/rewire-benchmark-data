@@ -192,7 +192,7 @@ def test_runner_asks_once_more_when_the_agent_stops_without_answering(tmp_path: 
     seen: list = []
 
     async def query(prompt: str, options: Any):
-        seen.append((prompt, options.resume, options.max_turns))
+        seen.append((prompt, options.resume, options.max_turns, len(options.allowed_tools)))
         calls = [("submit", {"x": "d"})] if options.resume else []
         async for message in scripted(calls, result())(prompt, options):
             yield message
@@ -202,7 +202,15 @@ def test_runner_asks_once_more_when_the_agent_stops_without_answering(tmp_path: 
     record = runner.run(Task("s", "p", [submit_tool(answers)], answers, nudge="Call submit now."))
     assert record["answers"] == ["d"] and record["passes"] == 2 and record["turns"] == 6
     assert record["usage"]["output_tokens"] == 200
-    assert seen == [("p", None, 30), ("Call submit now.", "s", 6)]
+    assert seen == [("p", None, 30, 1), ("Call submit now.", "s", 6, 1)]
+    # With an answer tool, the second pass offers only that tool, so the agent answers instead of reading on.
+    seen.clear()
+    answers = []
+    other = submit_tool([])
+    other.name = "read"
+    task = Task("s2", "p", [submit_tool(answers), other], answers, nudge="Now.", answer_tool="submit")
+    Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=query).run(task)
+    assert [n for *_, n in seen] == [2, 1]
 
 
 def test_runner_flags_a_run_with_no_tokens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

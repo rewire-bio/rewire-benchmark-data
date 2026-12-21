@@ -90,6 +90,7 @@ class Task:
     side_cost: list[float] = field(default_factory=list)  # paid by the task's tools, e.g. an image model
     transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
     empty_ok: bool = False  # a run that ends normally without answers has answered (stored, not asked again)
+    answer_tool: str = ""  # the only tool offered in the nudge pass, so the agent answers instead of reading on
 
 
 def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -140,7 +141,9 @@ def worst_cost(model: str, system: str, prompt: str, max_turns: int) -> float:
     return (read * price_in + max_turns * TURN_TOKENS[1] * price_out) / 1_000_000
 
 
-def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task, context: int | None = None) -> str:
+def task_key(
+    provider: str, model: str, effort: str, max_turns: int, task: Task, context: int | None = None, repeat: int = 0
+) -> str:
     """A local server's context length changes the answers (a short one truncates the input), so it is
     part of a local answer's key; paid providers keep their old keys."""
     body = {
@@ -156,6 +159,8 @@ def task_key(provider: str, model: str, effort: str, max_turns: int, task: Task,
     }
     if context is not None:
         body["context"] = context
+    if repeat:
+        body["repeat"] = repeat  # a second run of the same setup, to measure run-to-run noise
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -245,7 +250,10 @@ async def _drive(
             stop, is_error = f"{stop}: no tokens written", True
         elif not task.answers and task.nudge and passes == 1 and result.session_id:
             prompt = task.nudge
-            options = dataclasses.replace(options, resume=result.session_id, max_turns=min(max_turns, 6))
+            only = [f"mcp__{SERVER}__{task.answer_tool}"] if task.answer_tool else options.allowed_tools
+            options = dataclasses.replace(
+                options, resume=result.session_id, max_turns=min(max_turns, 6), allowed_tools=only
+            )
     return {
         "answers": task.answers,
         "calls": calls,
@@ -276,6 +284,7 @@ class Runner:
         max_turns: int = 30,
         query: QueryFn | None = None,
         context: int | None = None,
+        repeat: int = 0,
     ):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider}")
@@ -283,12 +292,13 @@ class Runner:
             raise ValueError(f"model {model} has no pinned price; add it to PRICES")
         self.cache, self.cap_usd, self.provider, self.model = cache, cap_usd, provider, model
         self.effort, self.max_turns, self.query, self.context = effort, max_turns, query, context
+        self.repeat = repeat
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.counts = {"cached": 0, "paid": 0, "failed": 0}
 
     def run(self, task: Task) -> dict[str, Any]:
-        key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context)
+        key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
         path = self.cache / "llm" / f"agent-{key}.json"
         if path.exists():
             stored = json.loads(path.read_text())
