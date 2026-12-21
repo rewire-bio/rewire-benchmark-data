@@ -193,6 +193,8 @@ def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_o
     # A made system must carry one of the store's names for it, or its made parent must.
     assert trace(batch("c-new", [new_system("c-new", name="- hit labels")]), truths=truths)["linked"] == 0
     assert trace(batch("c-new", [new_system("c-new", name="ON 2 (fine-tuned)")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", name="Own")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", name="2")]), truths=truths)["linked"] == 0
     named_parent = [new_system("c-new", "m-made", name="split 4"), new_system("m-made", name="Own Net")]
     assert trace(batch("c-new", named_parent), truths=truths)["linked"] == 1
     unnamed = {"a": {**truths["a"], "system": "m-unknown"}}

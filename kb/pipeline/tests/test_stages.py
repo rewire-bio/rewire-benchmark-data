@@ -188,6 +188,7 @@ def fake_ranked(item, catalogue):
 def linked(ctx, monkeypatch):
     monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", fake_ranked)
     ctx.settings["catalogue"] = Cat
+    ctx.settings["writer_rules"] = lambda work, extraction, cat: {}
     return ctx
 
 
@@ -478,7 +479,7 @@ def test_link_asks_the_model_matcher_when_set_and_charges_the_run(linked, monkey
     out = stage.run(make_work(), {"extract": extraction}, linked)
     assert out.matcher == "model" and out.decisions[0].system == "model-b" and linked.budget.spent_usd == 0.5
     assert seen["items"][0]["caption"] == "HS: tool B" and seen["items"][0]["id"] == "a"
-    assert len(stage.code_files()) == 6
+    assert len(stage.code_files()) == 9
     with_model = stage.version()
     monkeypatch.delenv("PIPELINE_LINK_MATCHER")
     assert stage.version() != with_model  # the two matchers' outputs are stored apart
@@ -540,3 +541,26 @@ def test_the_writer_takes_the_link_stages_system_when_the_model_chose_it():
     matcher = records.matcher_from(links, ranked)
     assert matcher({"id": "a"}, None) == {"system": None, "benchmark": "b", "dataset": None}
     assert matcher({"id": "z"}, None)["system"] == "r"
+
+
+def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
+    seen = {}
+
+    def rules(work, extraction, cat):
+        seen["args"] = (work.work_id, extraction.extractor_version, cat)
+        return {"writer_system_named": 0.5}
+
+    linked.settings["writer_rules"] = rules
+    linked.settings["benchmark_items"] = lambda: {}
+    stage = link.LinkStage()
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
+    assert ev.metrics["writer_system_named"] == 0.5 and seen["args"][:2] == ("doi:10.1/x", "v")
+    assert "writer_system_named" not in stage.evaluate(make_work(), out, {}, linked).metrics
+
+    def broken(work, extraction, cat):
+        raise KeyError("gold.jsonl")
+
+    linked.settings["writer_rules"] = broken
+    ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
+    assert ev.notes[0].startswith("writer rules not scored: KeyError")
