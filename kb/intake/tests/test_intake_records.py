@@ -413,6 +413,11 @@ def test_a_number_or_range_is_never_the_system_and_the_metric_heading_may_hold_i
         "0.5–1", "CNV length", "Precision HS (%)", "HS"]
     assert all(records.NOT_A_NAME.match(x) for x in ("(0.1, 1]", "[0, 0.03]", "/scratch/run/fold_5_metrics.csv", "out/all/metrics.csv"))
     assert not any(records.NOT_A_NAME.match(x) for x in ("TF", "U-Net/ResNet", "GPT-4 (0613)", "A/B"))
+    # a split of the data or a summary statistic is never the system (acs.jcim.4c00467: "split 4", "mean")
+    assert all(records.NOT_A_NAME.match(x) for x in ("split 4", "Fold 2", "seed #3", "mean", "Median",
+                                                     "mean and standard deviation", "mean ± SD"))
+    assert not any(records.NOT_A_NAME.match(x) for x in ("SplitNet", "Mean Teacher", "RunDiffusion 2", "BLASSO"))
+    assert records.system_label({"labels": ["split 4", "mean", "BLASSO"]}) == "BLASSO"
     assert records.system_label({"row_labels": ["[0, 0.03]", "TF", "test_acc"], "column_labels": ["mean"]}, vocab) == "TF"
 
 

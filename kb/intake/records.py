@@ -275,7 +275,9 @@ def group_of(pred: dict) -> str:
 NOT_A_NAME = re.compile(
     r"(?!0\d)[<>≤≥~≈]?\s*\d[\d.,]*\s*(?:(?:[-–—]|to)\s*[<>≤≥]?\s*\d[\d.,]*)?\s*[%+]?$"  # 0.5–1, >10, 95%
     r"|[(\[]\s*-?[\d.]+\s*,\s*-?[\d.]+\s*[)\]]$"  # an interval: (0.1, 1]
-    r"|(?:/|[A-Za-z]:\\)\S*$|\S+/\S+\.\w{2,5}$")  # a file path
+    r"|(?:/|[A-Za-z]:\\)\S*$|\S+/\S+\.\w{2,5}$"  # a file path
+    r"|(?i:(?:split|fold|repeat|seed|run|iteration|replicate|trial)\s*#?\s*\d+)$"  # a split of the data: split 4
+    r"|(?i:mean|median|average|avg|mean and (?:standard deviation|sd|std)|mean\s*(?:±|\+/-)\s*(?:sd|std|se))$")
 
 
 def beside_metric(text: str, vocab: "Vocab") -> str:

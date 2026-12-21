@@ -22,7 +22,8 @@ cells each step lost.
 | 8 | 19 Dec 13:52 | 50495204154 | link stage with the model matcher (PR 740) | | | | | | | no result: API credit spent |
 | 9 | 21 Dec 21:15 | 50900325441 | baseline on main 441432b (data deposits read, PRs 738-744); 15 papers, 3 stop at records (need a paid call) | 609 | 0.931 | 0.890 | 0.749 | 0.491 | 0.473 | baseline |
 | 10 | 21 Dec 21:58 | 50908694974 | scoring: a system the writer made for a "new" cell must carry all words of one of the store's names for it (round 9 counted "- hit labels" as GLM-5.1) | 609 | 0.931 | 0.890 | 0.608 | 0.447 | 0.447 | stricter scoring; too strict for short forms ("BLASSO") |
-| 11 | 21 Dec | next | scoring: a short written name inside the store's name also counts; the store truth is not joined to a gold cell whose metric concept is another (s41598: one value printed as VarDict's F1 and its precision) | | | | | | | eval fix |
+| 11 | 21 Dec 22:36 | next | scoring: a short written name inside the store's name also counts; the store truth is not joined to a gold cell whose metric concept is another (s41598: one value printed as VarDict's F1 and its precision) | | | | | | | eval fix; adds writer_* rule scores (link stage) |
+| 12 | 21 Dec | next | writer: a split of the data ("split 4", "fold 2") or a summary statistic ("mean", "median", "mean and standard deviation") is never the system (acs.jcim.4c00467) | | | | | | | |
 
 Free fixes found in round 10's examples, for the writer (records stage):
 - table headings taken for the system: "split 4", "mean", "median", "- hit labels", "- screen desc."
