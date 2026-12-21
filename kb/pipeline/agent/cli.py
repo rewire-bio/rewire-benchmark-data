@@ -165,6 +165,42 @@ def baseline(lm: Any, blind: list[dict], vocab: Any, cache: Path, titles: dict[s
     return out
 
 
+def writer_for(args: argparse.Namespace, asked: list[dict], vocab: Any) -> Any:
+    """With --transcripts, a callback that appends each paper's transcript, PAPER line and wrong answers
+    the moment the paper finishes, so a run that is stopped keeps every finished paper."""
+    if not args.transcripts:
+        return None
+    lm = legacy.module("link_metric")
+    args.transcripts.parent.mkdir(parents=True, exist_ok=True)
+    args.transcripts.write_text("")
+    by_paper: dict[str, list[dict]] = defaultdict(list)
+    for item in asked:
+        by_paper[item["paper"]].append(item)
+
+    def write(record: dict) -> None:
+        items = by_paper[record["paper"]]
+        rules = lm.decide([lm.blind(i) for i in items], "writer", vocab)
+        row = {
+            "paper": record["paper"],
+            "record": {k: v for k, v in record.items() if k != "transcript"},
+            "questions": [
+                {
+                    "labels": i["labels"],
+                    "caption": i.get("caption", ""),
+                    "stored": i["truth"]["metric"],
+                    "rules": rules[i["id"]]["metric"],
+                }
+                for i in items
+            ],
+            "transcript": record.get("transcript") or [],
+        }
+        with args.transcripts.open("a") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        print(f"paper done: {record['paper']} turns={record.get('turns')} tools={record.get('tools')}", flush=True)
+
+    return write
+
+
 def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner, works: list[Any]) -> dict:
     lm = legacy.module("link_metric")
     asked = questions(store, vocab, args.set, args.papers)
@@ -179,7 +215,10 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
     vision = vision or space_vision
     print(f"{len(asked)} questions, {len(papers)} papers, full text for {sum(bool(t) for t in paper_texts.values())}")
     blind = [lm.blind(i) for i in asked]
-    decided, records = metric.decide(blind, vocab, runner, paper_texts, titles, reading, spaced, space_vision)
+    on_paper = writer_for(args, asked, vocab)
+    decided, records = metric.decide(
+        blind, vocab, runner, paper_texts, titles, reading, spaced, space_vision, on_paper=on_paper
+    )
     scored = [i for i in asked if i["id"] in decided]
     done = {i["paper"] for i in scored}
     results = {"agent": lm.summarise(lm.per_paper(scored, decided))}
@@ -199,19 +238,8 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
             wrong[(item["labels"][-1], got, item["truth"]["metric"])] += 1
     for (label, got, truth), n in sorted(wrong.items(), key=lambda kv: -kv[1])[: args.show_errors]:
         print(f"x{n} {label!r} decided={got} stored={truth}")
-    kept = [{"paper": r["paper"], "transcript": r.pop("transcript", [])} for r in records]
-    if args.transcripts:
-        misses: dict[str, list[dict]] = defaultdict(list)
-        for item in scored:
-            got = decided[item["id"]]["metric"]
-            if got != item["truth"]["metric"]:
-                misses[item["paper"]].append(
-                    {"labels": item["labels"], "decided": got, "stored": item["truth"]["metric"]}
-                )
-        args.transcripts.parent.mkdir(parents=True, exist_ok=True)
-        with args.transcripts.open("w") as f:
-            for k in kept:
-                f.write(json.dumps({**k, "wrong": misses.get(k["paper"], [])}, ensure_ascii=False) + "\n")
+    for r in records:
+        r.pop("transcript", None)
     for r in records:
         print("PAPER " + json.dumps(r, sort_keys=True))
     cost = sum(r["cost_usd"] for r in records)

@@ -62,6 +62,7 @@ class Task:
     nudge: str = ""  # said once in the same session when the agent stops without answering (not keyed)
     side_cost: list[float] = field(default_factory=list)  # paid by the task's tools, e.g. an image model
     transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
+    empty_ok: bool = False  # a run that ends normally without answers has answered (stored, not asked again)
 
 
 def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -275,7 +276,7 @@ class Runner:
         )
         self.spent += record["cost_usd"]
         self.answers_cost += record["cost_usd"]
-        if not record["answers"]:
+        if not record["answers"] and not (task.empty_ok and not record["is_error"]):
             print(f"no answer ({record['stop']}): {record['said'][:300]!r}")
             self.counts["failed"] += 1
             return {**record, "cached": False}  # not stored: a later run asks again
