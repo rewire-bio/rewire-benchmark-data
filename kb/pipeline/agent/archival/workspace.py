@@ -16,6 +16,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urljoin
 
 from kb.pipeline.agent.archival import copies as copy_sources
 from kb.pipeline.agent.archival import identity, pages
@@ -31,6 +32,7 @@ PREPRINT_HOST = re.compile(
     re.I,
 )
 MAX_SUPPLEMENTS = 40
+MAX_SEARCHES = 3
 
 
 def byte_check(raw: bytes, role: str) -> tuple[bool, str, str]:
@@ -69,8 +71,11 @@ class Workspace:
     copies: list[copy_sources.Copy] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     tried: dict[str, str] = field(default_factory=dict)  # url -> outcome
+    done: set[tuple[str, str]] = field(default_factory=set)  # (fetch | open, url) already done
+    searches: int = 0
     kept: list[Kept] = field(default_factory=list)
     page: pages.Page | None = None
+    _known: set[str] = field(default_factory=set)
     actions: int = 0
     outcome: dict[str, Any] | None = None
     find_copies: Any = copy_sources.find
@@ -108,6 +113,26 @@ class Workspace:
             return t, "URL"
         return None, f"cannot read {target!r}: give a copy ref like c3, a link ref like L12, or a URL"
 
+    def known(self, url: str) -> bool:
+        """URLs the tools have shown: copies, links and meta values of opened pages, final URLs."""
+        return url in self._known or any(c.url == url for c in self.copies)
+
+    def _learn(self, page: pages.Page) -> None:
+        self._known.update(ln.href for ln in page.links)
+        for values in page.meta.values():
+            self._known.update(urljoin(page.url, v) for v in values if v.startswith(("http", "/")))
+        self._known.add(page.url)
+
+    def _locked_to(self) -> str | None:
+        """The work an id request names, once a record for it is chosen: the agent may not swap it for
+        another work (a deposit for its paper, a journal version for a preprint record)."""
+        req = copy_sources.request_id(self.request)
+        return req if req and self.rec is not None and req in self._ids(self.rec) else None
+
+    @staticmethod
+    def _ids(rec: dict[str, Any]) -> set[str]:
+        return {(rec.get("work_id") or "").lower(), *(a.lower() for a in rec.get("aliases") or [])}
+
     def have(self) -> list[str]:
         return sorted({k.role for k in self.kept})
 
@@ -119,6 +144,12 @@ class Workspace:
     def find_paper(self, query: str) -> str:
         if stop := self._act():
             return stop
+        if self.searches >= MAX_SEARCHES:
+            return (
+                f"Search limit ({MAX_SEARCHES}) reached. Choose from the records listed (p1 to "
+                f"p{len(self.candidates)}), or give_up with not_found."
+            )
+        self.searches += 1
         found = self.records_for(query, self.web)[:MAX_CANDIDATES]
         if not found:
             return "No records found. Try fewer words, the title without punctuation, or a DOI."
@@ -139,8 +170,34 @@ class Workspace:
         m = re.fullmatch(r"[pP]?(\d+)", ref.strip())
         if not m or not 1 <= int(m.group(1)) <= len(self.candidates):
             return f"No record {ref}; find_paper lists records p1 to p{len(self.candidates)}."
-        self.rec = dict(self.candidates[int(m.group(1)) - 1])
+        chosen = self.candidates[int(m.group(1)) - 1]
+        locked = self._locked_to()
+        if locked and locked not in self._ids(chosen):
+            if copy_sources.same_title(chosen.get("title") or "", (self.rec or {}).get("title") or ""):
+                return self._add_version(chosen)
+            return (
+                f"The request names {locked}; stay on that work. {chosen.get('work_id')} is a different work "
+                "(a related paper or dataset is not this request)."
+            )
+        self.rec = dict(chosen)
         return self._load_copies()
+
+    def _add_version(self, other: dict[str, Any]) -> str:
+        """Another version of the requested work (its preprint): its copies join this paper's list, and
+        what they give is kept as a preprint of this paper."""
+        found, _ = self.find_copies(dict(other), self.web)
+        have = {c.url for c in self.copies}
+        added = [c for c in found if c.url not in have]
+        self.copies += added
+        assert self.rec is not None
+        self.rec.setdefault("aliases", [])
+        for wid in [other.get("work_id"), *(other.get("aliases") or [])]:
+            if wid and wid.startswith("doi:") and wid not in self.rec["aliases"]:
+                self.rec["aliases"].append(wid)
+        return (
+            f"{other.get('work_id')} is another version of the requested work: its {len(added)} copies are added "
+            "to this paper's list (fetch them as preprint).\n" + self.list_copies(count=False)
+        )
 
     def set_record(self, rec: dict[str, Any]) -> None:
         self.rec = dict(rec)
@@ -170,6 +227,11 @@ class Workspace:
         url, how = self._resolve(target)
         if url is None:
             return how
+        if ("open", url) in self.done:
+            return f"Already opened {url} ({self.tried.get(url)}). Use read_page, or try another copy."
+        if not self.known(url):
+            return f"{url} is not a URL the tools have shown. Use a copy ref (c3), a link ref (L5) or a URL listed."
+        self.done.add(("open", url))
         r = self.web.get(url, accept="text/html,application/xhtml+xml,*/*")
         if not r.ok:
             self.tried.setdefault(url, f"page did not open ({r.status or r.note or 'no answer'})")
@@ -177,6 +239,7 @@ class Workspace:
         if kind_of(r.body) == "pdf":
             return f"{url} is a PDF, not a page: use fetch on it."
         self.page = pages.parse(r.body, r.url)
+        self._learn(self.page)
         self.tried.setdefault(url, "page opened")
         return self.page.summary(part)
 
@@ -202,6 +265,11 @@ class Workspace:
         url, how = self._resolve(target)
         if url is None:
             return how
+        if ("fetch", url) in self.done:
+            return f"Already tried: {self.tried.get(url)}. Try another copy, or give_up."
+        if not self.known(url):
+            return f"{url} is not a URL the tools have shown. Use a copy ref (c3), a link ref (L5) or a URL listed."
+        self.done.add(("fetch", url))
         r = self.web.get(url)
         outcome, text = self._judge(r, role)
         self.tried[url] = outcome
