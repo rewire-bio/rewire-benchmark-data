@@ -46,6 +46,9 @@ def test_workspace_task_asks_for_cited_answers() -> None:
         "DockBench", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"none-check"})
     )
     assert metric.NONE_NOTE in tried.system and tried.extra["tweaks"] == ["none-check"]
+    assert "budget" not in tried.extra
+    local, *_ = metric.workspace_task("DockBench", HEADINGS, Vocab(), space(), ["EF1%"], context=32768)
+    assert local.extra["budget"][0] == metric.reading_budget(32768, local.system, local.prompt)
 
 
 def test_decide_in_the_workspace_keeps_only_cited_answers(tmp_path: Path) -> None:

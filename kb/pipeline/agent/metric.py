@@ -25,7 +25,7 @@ from typing import Any
 from kb.pipeline import legacy
 from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task
 from kb.pipeline.agent.paper import READING_NOTE, VIEW_NOTE, Paper, Vision, reading_tools
-from kb.pipeline.agent.tools import Transcript, tokens, workspace_tools
+from kb.pipeline.agent.tools import CALL_COST, RESULT_CHARS, TOKEN_SCALE, Transcript, tokens, workspace_tools
 from kb.pipeline.agent.workspace import Workspace
 
 ARTICLE_SUFFIX = {"article-xml": ".xml", "article-html": ".html", "article-pdf": ".pdf"}
@@ -316,6 +316,8 @@ def workspace_task(
     extra = {"workspace": space.key(), "vision": vision.model if vision else None}
     if tweaks:
         extra["tweaks"] = sorted(tweaks)
+    if budget is not None:  # a change to the budget's rules must not replay answers made under the old ones
+        extra["budget"] = [budget, READING_SHARE, TOKEN_SCALE, CALL_COST, RESULT_CHARS]
     task = Task(
         system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True, answer_tool="record"
     )
