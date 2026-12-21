@@ -25,7 +25,7 @@ from typing import Any
 from kb.pipeline import legacy
 from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task
 from kb.pipeline.agent.paper import READING_NOTE, VIEW_NOTE, Paper, Vision, reading_tools
-from kb.pipeline.agent.tools import Transcript, workspace_tools
+from kb.pipeline.agent.tools import Transcript, tokens, workspace_tools
 from kb.pipeline.agent.workspace import Workspace
 
 ARTICLE_SUFFIX = {"article-xml": ".xml", "article-html": ".html", "article-pdf": ".pdf"}
@@ -65,25 +65,29 @@ this order:
 3. Call record with the label number, the concept number (k12), the locator you opened and the exact
    words printed there that settle it (a footnote, a sentence, a header cell, a line of code). An
    answer whose words are not printed at that locator is refused: open the right place and record
-   again. Answer "none" (no locator needed) for a label that names a metric no concept fits.
+   again. Answer "none" (no locator needed) for a label that names a metric no concept fits.{none}
 Leave out labels that name a method, dataset, subset or setting. Make independent tool calls in the
 same turn. Record the labels you are sure of early, and do not stop before you have recorded them.
+When a tool says the context is full, call record at once: nothing else works after that.
 """
+NONE_NOTE = """
+   Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
+   column of errors is a median absolute error); record refuses "none" until you have."""
+TWEAKS = ("page-tables", "none-check", "quote-moves")  # tool and instruction changes under trial (rounds.md)
 WORKSPACE_NUDGE = (
     "You have not recorded any answer: only the record tool records one. Record now every label that "
     "names a metric, with its concept number, the locator you opened and the exact words there."
 )
 SESSION_LABELS = 25  # labels asked in one agent session
-CHARS_PER_TOKEN = 3
 READING_SHARE = 0.5  # of the context left after the prompt; the rest is the model's own turns
 
 
 def reading_budget(context: int | None, system: str, prompt: str) -> int | None:
-    """Characters of tool output one session may read inside a `context`-token window (None: no limit)."""
+    """Tokens of tool output (tools.tokens) one session may read inside a `context`-token window
+    (None: no limit)."""
     if context is None:
         return None
-    left = context - (len(system) + len(prompt)) / CHARS_PER_TOKEN
-    return max(0, int(left * READING_SHARE * CHARS_PER_TOKEN))
+    return max(0, int((context - tokens(system) - tokens(prompt)) * READING_SHARE))
 
 
 def article_text(files: list[tuple[str, bytes]]) -> str:
@@ -287,11 +291,13 @@ def workspace_task(
     labels: list[str],
     vision: Vision | None = None,
     context: int | None = None,
+    tweaks: frozenset[str] = frozenset(),
 ) -> tuple[Task, list[str], list[str]]:
     """One session over `labels` of one paper, inside its workspace; every answer must cite a quote."""
     lm = legacy.module("link_metric")
     listing, concepts = lm.render_vocabulary(vocab)
-    system = lm.PROMPT.read_text() + WORKSPACE_NOTE + "\n" + listing
+    note = WORKSPACE_NOTE.format(none=NONE_NOTE if "none-check" in tweaks else "")
+    system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings if set(h["labels"]) & set(labels)} - {""})[:5]
     prompt = "\n".join(
         [
@@ -306,9 +312,13 @@ def workspace_task(
     side: list[float] = []
     transcript = Transcript()
     budget = reading_budget(context, system, prompt)
-    given = workspace_tools(space, labels, concepts, listing, answers, vision, side, transcript, budget)
+    given = workspace_tools(space, labels, concepts, listing, answers, vision, side, transcript, budget, tweaks)
     extra = {"workspace": space.key(), "vision": vision.model if vision else None}
-    task = Task(system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True)
+    if tweaks:
+        extra["tweaks"] = sorted(tweaks)
+    task = Task(
+        system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True, answer_tool="record"
+    )
     return task, labels, concepts
 
 
@@ -342,6 +352,7 @@ def name_labels(
     reading: Reading | None = None,
     space: Workspace | None = None,
     vision: Vision | None = None,
+    tweaks: frozenset[str] = frozenset(),
 ) -> tuple[dict | None, dict]:
     """{label: concept or None} for one paper, and the run record; None when a batch gave no answer.
     A paper's labels are asked in batches of link_metric.LABELS_PER_CALL, one agent run each, as the
@@ -356,7 +367,7 @@ def name_labels(
     records: list[dict] = []
     for batch in batches:
         if space is not None:
-            task, asked, concepts = workspace_task(title, headings, vocab, space, batch, vision, runner.context)
+            task, asked, concepts = workspace_task(title, headings, vocab, space, batch, vision, runner.context, tweaks)
         else:
             task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading)
         record = runner.run(task)
@@ -382,6 +393,7 @@ def decide(
     spaces: dict[str, Workspace] | None = None,
     vision: Vision | None = None,
     on_paper: Any = None,
+    tweaks: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
     `readings` gives the papers whose agent also gets the reading tools. `on_paper(record)` is called
@@ -403,6 +415,7 @@ def decide(
                 (readings or {}).get(paper),
                 (spaces or {}).get(paper),
                 vision,
+                tweaks,
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
             print(f"left out at the spend cap: {paper}: {stop}")

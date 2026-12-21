@@ -32,6 +32,19 @@ FULL = (
 )
 
 
+PAGE_TABLES = (
+    "This paper has no tables as grids: its tables are only in the PDF page text. "
+    "Call find with kind page and the table's words, then open the page:N it gives."
+)
+NONE_FIRST = "search the vocabulary with find_concepts for this label before answering none"
+
+
+def tokens(text: str) -> int:
+    """About how many model tokens `text` takes: one per mark and one per four letters of a word, so a
+    grid of `|` cells counts for what it costs, not for its few characters."""
+    return sum(-(-len(m) // 4) for m in re.findall(r"\w+|[^\w\s]", text))
+
+
 @dataclass
 class Transcript:
     events: list[dict] = field(default_factory=list)
@@ -61,10 +74,12 @@ def workspace_tools(
     side: list[float] | None = None,
     transcript: Transcript | None = None,
     budget: int | None = None,
+    tweaks: frozenset[str] = frozenset(),
 ) -> list[Any]:
     """The tools of one agent session. `asked` are the labels the session must answer (numbered from 1).
-    `budget` is how many characters of tool output the session may read (None: no limit); once it is
-    spent every tool but record answers FULL, so the session ends before the model's context overflows."""
+    `budget` is how many tokens (see `tokens`) of tool output the session may read (None: no limit);
+    once it is spent every tool but record answers FULL, so the session ends before the model's
+    context overflows. `tweaks` switches on changes under trial (metric.TWEAKS)."""
     from claude_agent_sdk import tool
 
     log = transcript or Transcript()
@@ -79,7 +94,7 @@ def workspace_tools(
         if name != "record" and budget is not None:
             if spent[0] >= budget:
                 text = FULL
-            spent[0] += len(text)
+            spent[0] += tokens(text)
         log.add(name, args, text)
         return {"content": [{"type": "text", "text": text}]}
 
@@ -107,8 +122,10 @@ def workspace_tools(
         },
     )
     async def find(args: dict) -> dict:
-        query = str(args.get("query", ""))
-        hits = space.find(query, kind=args.get("kind") or None)
+        query, kind = str(args.get("query", "")), args.get("kind") or None
+        if "page-tables" in tweaks and kind in ("table", "caption") and not any(d.kind == kind for d in space.docs):
+            return out("find", args, [PAGE_TABLES])
+        hits = space.find(query, kind=kind)
         lines = [f"{d.locator} :: {snippet(d.text, query)}" for d in hits]
         return out("find", args, lines or ["Nothing matches. Try other words, or contents to see what is here."])
 
@@ -123,7 +140,15 @@ def workspace_tools(
         },
     )
     async def open_(args: dict) -> dict:
-        text = space.open(str(args.get("locator", "")), int(args.get("start") or 0), int(args.get("lines") or 200))
+        locator = str(args.get("locator", ""))
+        text = space.open(locator, int(args.get("start") or 0), int(args.get("lines") or 200))
+        if (
+            "page-tables" in tweaks
+            and text.startswith("No such locator")
+            and not any(d.kind == "table" for d in space.docs)
+        ):
+            pages = [d.locator for d in space.find(space.bare(locator).split(":", 1)[-1], kind="page", k=3)]
+            text = PAGE_TABLES + (" Best pages: " + ", ".join(pages) if pages else "")
         return out("open", args, [text])
 
     @tool(
@@ -211,10 +236,19 @@ def workspace_tools(
                     refused.append(f"label {label}: no such concept {concept}")
                     continue
                 ok, reason = space.check(locator, quote)
+                if not ok and "quote-moves" in tweaks and quote.strip():
+                    places = space.where(quote)
+                    if places and places[0] in space.opened:
+                        locator, ok = places[0], True  # the quote is printed where the run read it
+                    elif places:
+                        reason = f"the quote is at {places[0]}: open it, then record again"
                 if not ok:
                     refused.append(f"label {label}: {reason}")
                     continue
             else:
+                if "none-check" in tweaks and not log.used("find_concepts"):
+                    refused.append(f"label {label}: {NONE_FIRST}")
+                    continue
                 locator, quote = "", ""
             answers.append({"label": label, "concept": concept, "locator": locator, "quote": quote})
             kept += 1

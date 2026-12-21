@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from kb.pipeline.agent import cli, harness, metric
+from kb.pipeline.agent import cli, harness, metric, tools
 from kb.pipeline.agent import workspace as ws
 from kb.pipeline.agent.harness import Runner
 from kb.pipeline.contracts import Work
@@ -38,9 +38,14 @@ def test_sessions_follow_captions_and_cap_their_size(monkeypatch: pytest.MonkeyP
 def test_workspace_task_asks_for_cited_answers() -> None:
     task, asked, _concepts = metric.workspace_task("DockBench", HEADINGS, Vocab(), space(), ["EF1%", "AUROC"])
     assert asked == ["EF1%", "AUROC"] and "Caption: Docking results on DUD-E." in task.prompt
-    assert metric.WORKSPACE_NOTE in task.system and task.extra["workspace"] == space().key()
+    assert metric.WORKSPACE_NOTE.format(none="") in task.system and task.extra["workspace"] == space().key()
     assert [t.name for t in task.tools] == ["contents", "find", "open", "rows", "find_concepts", "record"]
-    assert task.transcript is not None and task.nudge == metric.WORKSPACE_NUDGE
+    assert task.transcript is not None and task.nudge == metric.WORKSPACE_NUDGE and task.answer_tool == "record"
+    assert "tweaks" not in task.extra and metric.NONE_NOTE not in task.system
+    tried, *_ = metric.workspace_task(
+        "DockBench", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"none-check"})
+    )
+    assert metric.NONE_NOTE in tried.system and tried.extra["tweaks"] == ["none-check"]
 
 
 def test_decide_in_the_workspace_keeps_only_cited_answers(tmp_path: Path) -> None:
@@ -223,12 +228,33 @@ def test_a_local_answer_is_keyed_on_the_served_context() -> None:
     plain = harness.task_key("local", "qwen3.5:9b", "medium", 30, task)
     assert plain == harness.task_key("local", "qwen3.5:9b", "medium", 30, task, None)
     short = harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 4096)
-    assert len({plain, short, harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 32768)}) == 3
+    again = harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 4096, repeat=1)
+    assert len({plain, short, again, harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 32768)}) == 4
 
 
 def test_the_reading_budget_fits_the_local_context() -> None:
     from kb.pipeline.agent import metric
 
     assert metric.reading_budget(None, "s", "p") is None
-    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 11_000) * 0.5 * 3)
+    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 7_500 - 750) * 0.5)
     assert metric.reading_budget(1000, "s" * 30_000, "") == 0
+    assert tools.tokens("| 1 | ours | 25.3 |") == 9 and tools.tokens("enrichment") == 3
+
+
+def test_compare_pairs_two_ledger_entries(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger.jsonl"
+    before = {"note": "r3", "outcomes": {"a": ["x", "x"], "b": ["y", "z"], "c": ["y", "z"], "d": [None, "z"]}}
+    after = {"note": "r4", "outcomes": {"a": ["x", "x"], "b": ["z", "z"], "c": ["z", "z"], "e": ["q", "q"]}}
+    ledger.write_text("\n".join(json.dumps(e) for e in ({"note": "r3"}, before, after)) + "\n")
+    got = cli.compare(ledger, "r3", "r4")
+    assert got == {"questions": 3, "before_right": 1, "after_right": 3, "wins": 2, "losses": 0, "p": 0.5}
+    assert cli.sign_test(0, 0) == 1.0 and cli.sign_test(10, 0) == round(2 / 1024, 10)
+    assert cli.main(["compare", "r3", "r4", "--ledger", str(ledger)], Store(), Vocab(), []) == 0
+    with pytest.raises(SystemExit):
+        cli.compare(ledger, "r3", "r9")
+
+
+def test_unknown_tweaks_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(harness, "local_context", lambda model, base: 32768)
+    with pytest.raises(SystemExit):
+        cli.main(["metric", "--provider", "local", "--model", "m", "--tweaks", "magic"], Store(), Vocab(), [])
