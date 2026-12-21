@@ -10,7 +10,11 @@ from .conftest import make_work
 
 class FakeStore:
     def __init__(self):
-        self.records = {"m-bert": {"id": "m-bert"}, "m-wrong": {"id": "m-wrong"}}
+        self.records = {
+            "m-bert": {"id": "m-bert"},
+            "m-wrong": {"id": "m-wrong"},
+            "m-own": {"id": "m-own", "name": "Own-Net", "attributes": {"reported_name": "ON 2"}},
+        }
         self.results = [
             {"id": "s1", "attributes": {"printed_value": "0.91", "source_locator": "table 1 BERT AUC"}, "_t": "m-bert"},
             {"id": "s2", "attributes": {"printed_value": "0.80", "source_locator": "table 1 CNN AUC"}, "_t": "m-cnn"},
@@ -163,9 +167,9 @@ def test_cells_the_store_has_no_system_for_are_counted_apart():
     assert counts["cells"] == counts["recorded"] == 2 and counts["linked"] == 1
 
 
-def new_system(cid, parent=None):
+def new_system(cid, parent=None, name="Own Net + retinal"):
     links = [{"relation": "configuration_of", "target_id": parent}] if parent else []
-    return {"id": cid, "kind": "configuration", "name": "c", "status": "needs_review", "links": links}
+    return {"id": cid, "kind": "configuration", "name": name, "status": "needs_review", "links": links}
 
 
 def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_one():
@@ -186,6 +190,13 @@ def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_o
     made_parent = [new_system("c-new", "m-made"), new_system("m-made")]
     assert trace(batch("c-new", made_parent), truths=truths)["linked"] == 1
     assert trace(batch("m-bert", []), truths=truths)["linked"] == 0
+    # A made system must carry one of the store's names for it, or its made parent must.
+    assert trace(batch("c-new", [new_system("c-new", name="- hit labels")]), truths=truths)["linked"] == 0
+    assert trace(batch("c-new", [new_system("c-new", name="ON 2 (fine-tuned)")]), truths=truths)["linked"] == 1
+    named_parent = [new_system("c-new", "m-made", name="split 4"), new_system("m-made", name="Own Net")]
+    assert trace(batch("c-new", named_parent), truths=truths)["linked"] == 1
+    unnamed = {"a": {**truths["a"], "system": "m-unknown"}}
+    assert trace(batch("c-new", [new_system("c-new", name="anything")]), truths=unnamed)["linked"] == 1
     no_system = RecordBatch(work_id="w", records=[{**BATCH.records[0].model_dump(), "links": []}, BATCH.records[2]])
     assert trace(no_system, truths=truths)["recorded"] == 1 and trace(no_system, truths=truths)["linked"] == 0
 
