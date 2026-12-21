@@ -38,7 +38,15 @@ How to work:
 6. Finish with submit once you have the full text and the supplements you could reach. If no copy
    gives a full text, give_up with closed (code refuses this while a listed copy is untried). If the
    record is a data or software deposit, not a paper, give_up with not_a_paper.
-Several independent tool calls may go in one turn. Do not repeat a call that already failed."""
+Rules the tools enforce, so do not waste turns on them:
+- Use only URLs the tools have shown you (copy refs, link refs, meta tags). Never build or guess a URL.
+- Each URL is fetched or opened once; a second try is refused. A 403, 429, bot check or reCAPTCHA will not
+  change: move on.
+- find_paper may be called 3 times. Rewording a title does not find new copies of the same paper.
+- When the request is an id, stay on that work. Choosing its preprint adds the preprint's copies; a
+  related paper or a dataset's paper is a different work.
+- When every copy is tried and nothing passed, give_up with closed at once.
+Several independent tool calls may go in one turn."""
 
 NUDGE = "You have not finished. Call submit if a full text is kept, otherwise give_up with a verdict and reason."
 
