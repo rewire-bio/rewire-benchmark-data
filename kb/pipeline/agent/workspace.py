@@ -295,7 +295,13 @@ class Workspace:
         body = json.dumps(sorted((d.locator, d.text) for d in self.docs), ensure_ascii=False)
         return hashlib.sha256(body.encode()).hexdigest()
 
+    @staticmethod
+    def bare(locator: str) -> str:
+        """The locator itself, when a whole find line ("locator :: snippet") was passed."""
+        return locator.split(" :: ", 1)[0].strip()
+
     def doc(self, locator: str) -> Doc | None:
+        locator = self.bare(locator)
         return next((d for d in self.docs if d.locator == locator), None)
 
     def find(self, query: str, kind: str | None = None, k: int = 8) -> list[Doc]:
@@ -322,8 +328,8 @@ class Workspace:
         """The content at `locator`, from line `start` (0-based); code is numbered from 1."""
         doc = self.doc(locator)
         if doc is None:
-            return f"No such locator: {locator}"
-        self.opened.add(locator)
+            return f"No such locator: {locator}. Call contents to list them."
+        self.opened.add(doc.locator)
         if doc.kind == "code":
             chosen = doc.text.splitlines()[start : start + lines]
             return "\n".join(f"{n}: {line}" for n, line in enumerate(chosen, start + 1))
@@ -334,8 +340,8 @@ class Workspace:
         doc = self.doc(locator)
         if doc is None:
             return False, f"no such locator: {locator}"
-        if locator not in self.opened:
-            return False, f"{locator} was never opened"
+        if doc.locator not in self.opened:
+            return False, f"{doc.locator} was never opened"
         if _clean(quote).lower() not in _clean(doc.text).lower():
-            return False, f"the quote is not in {locator}"
+            return False, f"the quote is not in {doc.locator}"
         return True, ""
