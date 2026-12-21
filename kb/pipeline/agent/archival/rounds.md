@@ -22,8 +22,15 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
 | r2 | repair junk ids in code; Hugging Face and lost Zenodo records are deposits; nothing after the verdict; log every step | hard 0.82 -> 0.94 | 0 -> 0 | yes (PR 752) |
 | r2 | Ollama context 4k -> 32k (server setting, not code) | rounds 0 and 1 ran with cut prompts | | yes |
 | r3 | the model chooses the work for vague title requests (code takes the first hit only when it carries the requested title) | vague short names, first 21 dev: code 7/21 -> 19/21 | 9 -> 0 | yes (PR 756); round stopped at case 22 |
-| r4 | read_page gives 3 text parts per page; every reply after a kept full text says to fetch supplements and submit | r3: GenePT read 29 parts and never submitted; cases took 2.3 min median | | measuring |
+| r4 | read_page gives 3 text parts per page; every reply after a kept full text says to fetch supplements and submit | shard 1/2, 21 cases: 20/21; vs r3: GenePT won, BEELINE lost (search, not reading) | 0 -> 0 | yes (PR 758); median time unchanged (2.4 min) |
+| r5 | search by first author and year (OpenAlex filter), code runs it for citations before the agent; tables, figures, reviews dropped from records | search-eval vague dev: work listed in 8 records 0.917 -> 0.979; short names 23/26 -> 26/26 | | measuring |
 | base | the fixed policy fetches a page copy that turns out to be a PDF; it always ends with a verdict | vague: DRAGEN was unfinished | | yes |
+
+## Search eval (no model)
+
+`search-eval` checks whether code's searches list the requested work among the 8 records the agent
+sees. Vague dev, 48 cases: plain search lists it for 0.917 (first for 0.604); with the author and year
+search for citations, 0.979.
 
 ## Baselines (code only, no model)
 
@@ -43,6 +50,7 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
 
 - r4 on vague dev in two shards (`--shard 1/2`, `2/2`), each about an hour, so the Mac's GPU can
   alternate with the extraction thread's rounds; then hard dev.
-- Choosing between sibling papers (CAMI II has two papers in the same issue): show the record's
-  first author and page count? Look at what the model saw first.
-- Query forms that find the work (Crossref bibliographic search for citations, OpenAlex search).
+- Choosing between sibling papers (CAMI II has two papers in the same issue): the author search
+  now lists Meyer's paper first; check in r5.
+- Slow turns (45 to 60 s) when replies are long: shorter replies (fewer links per page, records
+  without aliases) if r5 is still slow.

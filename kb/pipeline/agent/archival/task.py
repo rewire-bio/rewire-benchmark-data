@@ -42,7 +42,9 @@ Rules the tools enforce, so do not waste turns on them:
 - Use only URLs the tools have shown you (copy refs, link refs, meta tags). Never build or guess a URL.
 - Each URL is fetched or opened once; a second try is refused. A 403, 429, bot check or reCAPTCHA will not
   change: move on.
-- find_paper may be called 3 times. Rewording a title does not find new copies of the same paper.
+- find_paper may be called 3 times. Rewording a title does not find new copies of the same paper. For a
+  short name or a citation, search with the first author's surname and the year.
+- A table, figure, supplement or review of a paper is not the paper.
 - When the request is an id, stay on that work. Choosing its preprint adds the preprint's copies; a
   related paper or a dataset's paper is a different work.
 - When every copy is tried and nothing passed, give_up with closed at once.
@@ -91,11 +93,29 @@ def tools(ws: Workspace) -> list[Any]:
 
     @tool(
         "find_paper",
-        "Search Crossref, OpenAlex, Europe PMC and arXiv for a title; lists records p1, p2, ...",
-        {"query": str},
+        "Search Crossref, OpenAlex, Europe PMC and arXiv for a title; lists records p1, p2, ... For a short name "
+        "or a citation, give the first author's surname and the year as well: query then holds only the "
+        "distinctive words (a tool or model name).",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "author": {"type": "string", "description": "first author's surname, if known"},
+                "year": {"type": "integer", "description": "publication year, if known"},
+            },
+            "required": ["query"],
+        },
     )
     async def find_paper(args: dict[str, Any]) -> dict[str, Any]:
-        return reply(ws.call("find_paper", args, lambda: ws.find_paper(str(args.get("query", "")))))
+        return reply(
+            ws.call(
+                "find_paper",
+                args,
+                lambda: ws.find_paper(
+                    str(args.get("query", "")), str(args.get("author") or ""), int(args.get("year") or 0)
+                ),
+            )
+        )
 
     @tool(
         "choose_paper",
@@ -164,10 +184,10 @@ def prompt_for(ws: Workspace) -> str:
         )
     if ws.rec is None and ws.last_search:
         lines.append(
-            "Code searched the request as given and found no record with that exact title. Its search "
-            "(one of your 3) found:\n" + ws.last_search + "\nChoose the record that is the requested work "
-            "(check authors, year and venue against the request), or search again with the paper's full title "
-            "or other words."
+            "Code searched the request and found no record with that exact title. Its searches (one of your "
+            "3) found:\n" + ws.last_search + "\nChoose the record that is the requested work (check authors, "
+            "year and venue against the request), or search again: the paper's full title, or its distinctive "
+            "words with author and year."
         )
     if ws.rec is not None:
         fixed = f" (the id repaired from {ws.rec['repaired_from']})" if ws.rec.get("repaired_from") else ""

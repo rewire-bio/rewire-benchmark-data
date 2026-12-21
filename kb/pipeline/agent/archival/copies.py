@@ -165,18 +165,62 @@ def find(
     return out, notes
 
 
-def records_for(title: str, web: Web) -> list[dict[str, Any]]:
+# Records that are parts of a work or about it, never the paper: tables, figures, supplements, peer
+# review reports, eLife assessments.
+PART_TYPES = {"component", "peer-review"}
+PART_DOI = re.compile(r"/(table|fig|figure)-\d+$|\.sm\d+$|-rc\d+$|\.sa\d+$", re.I)
+NAME = r"([A-Z][A-Za-z'\u00C0-\u017F-]{2,})"
+# First author, most explicit form first: "Pacesa et al.", "Chen and Zou", "(Roohani, Huang, Leskovec)".
+AUTHORS = [re.compile(NAME + p) for p in (r"\s+et\s+al\b", r"\s+(?:and|&)\s+[A-Z]", r",\s+[A-Z][a-z]+(?:,|\s+and\b)")]
+YEAR = re.compile(r"\b(19[5-9]\d|20[0-4]\d)\b")
+NOISE = re.compile(
+    r"\b(et al|and|the|in|of|paper|preprint|nature|science|cell|biorxiv|medrxiv|arxiv|neurips|icml|iclr|"
+    r"nat|methods|genet|genetics|biotechnology|communications|bmc|bioinformatics|elife|journal|pnas)\b\.?",
+    re.I,
+)
+
+
+def cited(request: str) -> tuple[str, int, str]:
+    """A citation-style request's first author, year and remaining keywords ("BindCraft, Pacesa et al.
+    2025" -> Pacesa, 2025, "BindCraft"); empty when the request names none."""
+    a, y = next((m for p in AUTHORS if (m := p.search(request))), None), YEAR.search(request)
+    author, year = (a.group(1) if a else ""), (int(y.group(1)) if y else 0)
+    words = NOISE.sub(" ", YEAR.sub(" ", request.replace(author, " ") if author else YEAR.sub(" ", request)))
+    return author, year, " ".join(re.sub(r"[^\w\s+-]", " ", words).split())
+
+
+def is_part(rec: dict[str, Any]) -> bool:
+    types = {t.strip() for t in (rec.get("type") or "").split(",") if t.strip()}
+    return bool(PART_DOI.search(rec.get("doi") or "")) or (bool(types) and types <= PART_TYPES)
+
+
+def records_for(title: str, web: Web, author: str = "", year: int = 0) -> list[dict[str, Any]]:
     """Merged metadata records for a title, from the old agent's resolver (Crossref, OpenAlex, Europe
-    PMC, arXiv), best title match first."""
+    PMC, arXiv), best title match first. With an `author` surname or a `year`, an OpenAlex search
+    narrowed to them (keywords, then the request's most name-like word, then the filters alone): how
+    short names and citations find their paper. Parts of works (tables, figures, reviews) are dropped."""
     from kb.archive_agent import resolve
 
     if resolve.parse_request(title)["kind"] != "title":
         rec = record_for_id(title, web)
         return [rec] if rec else []
-    hits = resolve.crossref_search(title, web.get_json) + resolve.openalex_search(title, web.get_json)
-    hits += resolve.europepmc_search(f'TITLE:"{title}"', web.get_json)
-    hits += resolve.arxiv_search(f'ti:"{title}"', web.legacy_get)
-    recs = resolve.merge(hits)
+    if author or year:
+        filters = ",".join(
+            f
+            for f in (f"raw_author_name.search:{author}" if author else "", f"publication_year:{year}" if year else "")
+            if f
+        )
+        names = [w for w in title.split() if re.search(r"[A-Z].*[A-Z0-9]|\d", w[1:]) and len(w) > 2]
+        hits: list[dict[str, Any]] = []
+        for words in dict.fromkeys([title, *names[:1], ""]):
+            hits = resolve.openalex_search(words, web.get_json, filters=filters)
+            if hits:
+                break
+    else:
+        hits = resolve.crossref_search(title, web.get_json) + resolve.openalex_search(title, web.get_json)
+        hits += resolve.europepmc_search(f'TITLE:"{title}"', web.get_json)
+        hits += resolve.arxiv_search(f'ti:"{title}"', web.legacy_get)
+    recs = [r for r in resolve.merge(hits) if not is_part(r)]
     return sorted(recs, key=lambda r: -max(resolve.title_similarity(title, t) for t in r.get("titles") or [r["title"]]))
 
 

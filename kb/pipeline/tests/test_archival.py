@@ -259,7 +259,7 @@ def workspace(routes: dict, found: list | None = None, max_actions: int = 40) ->
         Web(live=fake_fetch(routes)),
         max_actions=max_actions,
         find_copies=lambda rec, web: (list(cs), ["semantic_scholar failed: 429"]),
-        records_for=lambda q, web: [REC, {**REC, "title": "Other", "work_id": "doi:10.1/other"}],
+        records_for=lambda q, web, **kw: [REC, {**REC, "title": "Other", "work_id": "doi:10.1/other"}],
     )
 
 
@@ -952,3 +952,95 @@ def test_a_long_round_can_be_split_into_shards(tmp_path: Path, monkeypatch) -> N
     args = ["run", "--tape", str(tmp_path / "t"), "--out", str(tmp_path / "o"), "--shard", "2/2"]
     assert archival_cli.main([*args, "--round", "r", "--ledger", str(ledger)]) == 0
     assert json.loads(ledger.read_text())["cases"] == 2 and json.loads(ledger.read_text())["shard"] == "2/2"
+
+
+# --- round 5: searching by first author and year (21 Dec) ---------------------------------------
+
+
+def test_citations_give_their_first_author_year_and_keywords() -> None:
+    assert copies.cited("BEELINE (Pratapa et al. 2020), GRN inference benchmark") == (
+        "Pratapa",
+        2020,
+        "BEELINE GRN inference benchmark",
+    )
+    assert copies.cited("GenePT, Chen and Zou, bioRxiv 2023") == ("Chen", 2023, "GenePT Zou")
+    assert copies.cited("GEARS (Roohani, Huang, Leskovec), Nature Biotechnology")[:2] == ("Roohani", 0)
+    assert copies.cited("the Evo 2 paper in Nature") == ("", 0, "Evo 2")
+    assert copies.cited("SegmentNT, Nature Methods 2025") == ("", 2025, "SegmentNT")
+
+
+def test_parts_of_works_are_not_records() -> None:
+    assert copies.is_part({"doi": "10.7717/peerj.5692/table-3"}) and copies.is_part({"doi": "10.1017/x.sm001"})
+    assert copies.is_part({"doi": "10.5194/acp-2018-376-rc1"}) and copies.is_part({"doi": "10.7554/elife.1.sa0"})
+    assert copies.is_part({"doi": "10.1/x", "type": "component"})
+    assert not copies.is_part({"doi": "10.1/x", "type": "component, journal-article"})
+    assert not copies.is_part({"doi": DOI, "type": "journal-article"})
+
+
+def test_records_by_author_and_year(monkeypatch) -> None:
+    from kb.archive_agent import resolve
+
+    urls: list = []
+    beeline = {
+        "title": "Benchmarking algorithms for gene regulatory network inference",
+        "doi": "10.1038/s41592-019-0690-6",
+    }
+
+    def get_json(url, **_):
+        urls.append(url)
+        if "search=BEELINE+GRN" in url or "search=BEELINE%20GRN" in url:
+            return {"results": []}
+        return {"results": [{**beeline, "doi": "https://doi.org/" + beeline["doi"], "publication_year": 2020}]}
+
+    web = Web()
+    monkeypatch.setattr(web, "get_json", get_json)
+    got = copies.records_for("BEELINE GRN", web, author="Pratapa", year=2020)
+    assert got[0]["doi"] == beeline["doi"]
+    assert "filter=raw_author_name.search:Pratapa,publication_year:2020" in urls[0] and len(urls) == 2
+    assert "search=BEELINE&" in urls[1]  # the name-like word alone
+    urls.clear()
+    monkeypatch.setattr(web, "get_json", lambda url, **_: urls.append(url) or {"results": []})
+    assert copies.records_for("gene networks", web, year=2020) == []
+    assert urls[-1].endswith("filter=publication_year:2020") and "search=" not in urls[-1]
+    assert resolve.openalex_search("x", lambda url: {"results": []}) == []
+
+
+def test_code_searches_a_citation_by_author_and_year_before_the_agent(tmp_path: Path) -> None:
+    seen: list = []
+    query = scripted([("give_up", {"verdict": "not_found", "reason": "none"})], result())
+
+    async def wrapped(prompt: str, options):
+        seen.append(prompt)
+        async for m in query(prompt, options):
+            yield m
+
+    asked: list = []
+
+    def records_for(q, web, **kw):
+        asked.append((q, kw))
+        return [{**REC, "title": "Other", "work_id": "doi:10.1/other"}] if not kw else [REC]
+
+    ws = Workspace(
+        "SpliceAI, Jaganathan et al. 2019", Web(), records_for=records_for, find_copies=lambda r, w: ([], [])
+    )
+    runner = Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=wrapped)
+    archival_task.archive(ws.request, runner, ws.web, workspace=ws, fast=True)
+    assert asked[1] == ("SpliceAI", {"author": "Jaganathan", "year": 2019})
+    assert "records for SpliceAI author Jaganathan year 2019" in seen[0] and "[p2] Deep learning" in seen[0]
+    assert ws.searches == 1
+    tools = {t.name: t for t in archival_task.tools(ws)}
+    assert tools["find_paper"].input_schema["required"] == ["query"]
+    assert "No records found" in Workspace("x", Web(), records_for=lambda q, w, **kw: []).find_paper("x", "A", 2020)
+
+
+def test_search_eval_counts_where_the_work_is_listed(tmp_path: Path, monkeypatch) -> None:
+    cases_ = [
+        {"id": "a", "request": "SpliceAI, Jaganathan et al. 2019", "work_ids": [f"doi:{DOI}"], "title": TITLE},
+        {"id": "b", "request": TITLE, "work_ids": [f"doi:{DOI}"], "title": TITLE},
+    ]
+    other = {**REC, "title": "Other", "work_id": "doi:10.1/other", "aliases": []}
+    monkeypatch.setattr(copies, "records_for", lambda q, web, **kw: [REC] if kw or q == TITLE else [other, other])
+    got = archival_cli.search_eval(cases_, Web())
+    assert got == {"cases": 2, "plain_found": 0.5, "plain_first": 0.5, "either_found": 1.0}
+    monkeypatch.setattr(case_sets, "cases", lambda sets, split: cases_)
+    assert archival_cli.main(["search-eval", "--tape", str(tmp_path)]) == 0
