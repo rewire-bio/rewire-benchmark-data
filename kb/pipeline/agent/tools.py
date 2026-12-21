@@ -39,6 +39,10 @@ PAGE_TABLES = (
 NONE_FIRST = "search the vocabulary with find_concepts for this label before answering none"
 
 
+TOKEN_SCALE = 1.3  # tokens() runs 10-40% under Ollama's tokenizer on PDF page text (r4 check)
+CALL_COST = 450  # the model's own reasoning and call arguments per tool call, kept in the context (r4)
+
+
 def tokens(text: str) -> int:
     """About how many model tokens `text` takes: one per mark and one per four letters of a word, so a
     grid of `|` cells counts for what it costs, not for its few characters."""
@@ -77,9 +81,11 @@ def workspace_tools(
     tweaks: frozenset[str] = frozenset(),
 ) -> list[Any]:
     """The tools of one agent session. `asked` are the labels the session must answer (numbered from 1).
-    `budget` is how many tokens (see `tokens`) of tool output the session may read (None: no limit);
-    once it is spent every tool but record answers FULL, so the session ends before the model's
-    context overflows. `tweaks` switches on changes under trial (metric.TWEAKS)."""
+    `budget` is how many tokens the session may add to the context after its prompt (None: no
+    limit): each call costs its result (`tokens` x TOKEN_SCALE) plus CALL_COST for the model's own
+    turn. A result that would pass the budget is not given; every tool but record answers FULL
+    instead, so the session ends before the model's context overflows. `tweaks` switches on changes
+    under trial (metric.TWEAKS)."""
     from claude_agent_sdk import tool
 
     log = transcript or Transcript()
@@ -91,10 +97,11 @@ def workspace_tools(
         text = "\n".join(lines)
         if len(text) > RESULT_CHARS:
             text = text[:RESULT_CHARS] + "\n" + CUT.format(n=RESULT_CHARS)
-        if name != "record" and budget is not None:
-            if spent[0] >= budget:
-                text = FULL
-            spent[0] += tokens(text)
+        if budget is not None:
+            cost = CALL_COST + int(tokens(text) * TOKEN_SCALE)
+            if name != "record" and spent[0] + cost > budget:
+                text, cost = FULL, CALL_COST + tokens(FULL)  # checked before the result is read, so no overshoot
+            spent[0] += cost
         log.add(name, args, text)
         return {"content": [{"type": "text", "text": text}]}
 

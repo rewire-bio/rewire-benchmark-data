@@ -236,7 +236,7 @@ def test_the_reading_budget_fits_the_local_context() -> None:
     from kb.pipeline.agent import metric
 
     assert metric.reading_budget(None, "s", "p") is None
-    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 7_500 - 750) * 0.5)
+    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 7_500 - 750) * 0.7)
     assert metric.reading_budget(1000, "s" * 30_000, "") == 0
     assert tools.tokens("| 1 | ours | 25.3 |") == 9 and tools.tokens("enrichment") == 3
 

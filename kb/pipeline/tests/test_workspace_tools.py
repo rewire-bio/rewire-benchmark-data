@@ -120,10 +120,12 @@ def test_a_session_stops_reading_when_its_budget_is_spent(space: ws.Workspace, m
     from kb.pipeline.agent import tools as tl
 
     monkeypatch.setattr(tl, "RESULT_CHARS", 20)
+    monkeypatch.setattr(tl, "CALL_COST", 10)
     answers: list[dict] = []
-    tools = tools_by_name(space, answers=answers, budget=30)
+    tools = tools_by_name(space, answers=answers, budget=60)
     first = call(tools["open"], {"locator": "table:Table 1"})
     assert first.endswith(tl.CUT.format(n=20)) and len(first) < 200
+    # The next result would pass the budget, so it is not given (checked before, not after).
     assert call(tools["find"], {"query": "enrichment"}) == tl.FULL
     assert call(tools["record"], {"answers": [{"label": 2, "concept": "none"}]}).startswith("Recorded 1 answers.")
     assert answers == [{"label": 2, "concept": "none", "locator": "", "quote": ""}]

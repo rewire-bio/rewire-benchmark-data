@@ -79,12 +79,12 @@ WORKSPACE_NUDGE = (
     "names a metric, with its concept number, the locator you opened and the exact words there."
 )
 SESSION_LABELS = 25  # labels asked in one agent session
-READING_SHARE = 0.5  # of the context left after the prompt; the rest is the model's own turns
+READING_SHARE = 0.7  # of the context left after the prompt, for tool results and the model's turns
+# (tools.CALL_COST); the rest is headroom for the final record turn and estimate error
 
 
 def reading_budget(context: int | None, system: str, prompt: str) -> int | None:
-    """Tokens of tool output (tools.tokens) one session may read inside a `context`-token window
-    (None: no limit)."""
+    """Tokens one session may add after its prompt inside a `context`-token window (None: no limit)."""
     if context is None:
         return None
     return max(0, int((context - tokens(system) - tokens(prompt)) * READING_SHARE))
