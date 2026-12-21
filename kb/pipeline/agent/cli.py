@@ -32,6 +32,7 @@ LEDGER = HERE / "ledger.jsonl"
 CACHE = legacy.KB / "linking/.cache"
 
 
+LOCAL_TURNS = 15  # every turn re-reads the conversation: a small local context fills by then
 HARD = HERE / "hard-cases.jsonl"
 
 
@@ -294,7 +295,7 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--provider", choices=PROVIDERS, default="openrouter")
     m.add_argument("--model", default="deepseek/deepseek-v4-pro")
     m.add_argument("--effort", default="medium")
-    m.add_argument("--max-turns", type=int, default=30)
+    m.add_argument("--max-turns", type=int, default=None, help="default 30, or 15 for a local model")
     m.add_argument("--cap-usd", type=float, default=0.0)
     m.add_argument("--cache", type=Path, default=CACHE)
     m.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
@@ -357,6 +358,8 @@ def main(
             )
             return 2
         print(f"local model {args.model}: context {context if context is not None else 'unknown'}")
+    if args.max_turns is None:
+        args.max_turns = LOCAL_TURNS if args.provider == "local" else 30
     runner = runner or Runner(
         args.cache, args.cap_usd, args.provider, args.model, args.effort, args.max_turns, context=context
     )

@@ -207,7 +207,12 @@ def test_a_local_model_with_a_short_context_is_refused(monkeypatch: pytest.Monke
     ran: list = []
     monkeypatch.setattr(cli, "run_metric", lambda args, store, vocab, runner, works: ran.append(runner))
     monkeypatch.setattr(harness, "local_context", lambda model, base: 32768)
-    assert cli.main(argv, Store(), Vocab(), []) == 0 and ran[0].provider == "local" and ran[0].context == 32768
+    assert (
+        cli.main(argv, Store(), Vocab(), []) == 0
+        and ran[0].provider == "local"
+        and ran[0].context == 32768
+        and ran[0].max_turns == cli.LOCAL_TURNS
+    )
     assert "context 32768" in capsys.readouterr().out
     monkeypatch.setattr(harness, "local_context", lambda model, base: 4096)
     assert cli.main([*argv, "--allow-short-context"], Store(), Vocab(), []) == 0 and ran[-1].context == 4096
@@ -219,3 +224,11 @@ def test_a_local_answer_is_keyed_on_the_served_context() -> None:
     assert plain == harness.task_key("local", "qwen3.5:9b", "medium", 30, task, None)
     short = harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 4096)
     assert len({plain, short, harness.task_key("local", "qwen3.5:9b", "medium", 30, task, 32768)}) == 3
+
+
+def test_the_reading_budget_fits_the_local_context() -> None:
+    from kb.pipeline.agent import metric
+
+    assert metric.reading_budget(None, "s", "p") is None
+    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 11_000) * 0.5 * 3)
+    assert metric.reading_budget(1000, "s" * 30_000, "") == 0

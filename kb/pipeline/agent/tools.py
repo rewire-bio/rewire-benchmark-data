@@ -24,6 +24,12 @@ from kb.pipeline.agent.workspace import Workspace, render_grid
 
 SNIPPET = 160
 OUTPUT_KEPT = 2_000
+RESULT_CHARS = 6_000  # one tool result, about 2k tokens: a small local model's context fills fast
+CUT = "[cut at {n} characters: open with a later start, or use rows or find, to read less at once]"
+FULL = (
+    "The context is nearly full: no more reading in this session. Call record now with every label you "
+    "can settle from what you have opened (none where no concept fits); labels you leave out stay unanswered."
+)
 
 
 @dataclass
@@ -54,15 +60,26 @@ def workspace_tools(
     vision: Vision | None = None,
     side: list[float] | None = None,
     transcript: Transcript | None = None,
+    budget: int | None = None,
 ) -> list[Any]:
-    """The tools of one agent session. `asked` are the labels the session must answer (numbered from 1)."""
+    """The tools of one agent session. `asked` are the labels the session must answer (numbered from 1).
+    `budget` is how many characters of tool output the session may read (None: no limit); once it is
+    spent every tool but record answers FULL, so the session ends before the model's context overflows."""
     from claude_agent_sdk import tool
 
     log = transcript or Transcript()
     paid = side if side is not None else []
 
+    spent = [0]
+
     def out(name: str, args: dict, lines: list[str]) -> dict:
         text = "\n".join(lines)
+        if len(text) > RESULT_CHARS:
+            text = text[:RESULT_CHARS] + "\n" + CUT.format(n=RESULT_CHARS)
+        if name != "record" and budget is not None:
+            if spent[0] >= budget:
+                text = FULL
+            spent[0] += len(text)
         log.add(name, args, text)
         return {"content": [{"type": "text", "text": text}]}
 
