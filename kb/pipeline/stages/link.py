@@ -24,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import legacy
+from kb.pipeline import legacy, writer_rules
 from kb.pipeline.contracts import EvalResult, Extraction, LinkDecision, Links, Work
 from kb.pipeline.stage import Context, Stage, Stop
 
@@ -94,7 +94,10 @@ class LinkStage(Stage):
         files = ["link_match.py", "link_catalogue.py", "link_store.py"]
         if self.settings()["matcher"] == "model":
             files += ["link_model.py", "prompts/pick_system.md"]
-        return [Path(__file__), *(LINKING / f for f in files)]
+        # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
+        # runs the stage again; its decisions do not depend on them.
+        rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
+        return [Path(__file__), *(LINKING / f for f in files), *rules]
 
     def ask(self, items: list[dict[str, Any]], cat: Any, ctx: Context) -> dict[str, dict[str, Any]]:
         """The model matcher's choice for every value of one paper, charged to the run's budget."""
@@ -163,9 +166,17 @@ class LinkStage(Stage):
                 for slot in ("system", "benchmark", "dataset")
             },
         }
+        notes: list[str] = []
+        extraction = inputs.get("extract")
+        if isinstance(extraction, Extraction):
+            rules = ctx.settings.get("writer_rules", writer_rules.score)
+            try:
+                metrics.update(rules(work, extraction, ctx.settings.get("catalogue", catalogue)()))
+            except Exception as error:  # a fault in the side score must not cost the stage its output
+                notes.append(f"writer rules not scored: {type(error).__name__}: {error}"[:300])
         items = ctx.settings.get("benchmark_items", benchmark_items)().get(output.paper, [])
         if not items:
-            return EvalResult(status="measured", metrics=metrics, notes=["paper not in the linking benchmark"])
+            return EvalResult(status="measured", metrics=metrics, notes=[*notes, "paper not in the linking benchmark"])
         score = legacy.module("link_score")
         cat = ctx.settings.get("catalogue", catalogue)()
         preds = score.predict(FREE if output.matcher == "model" else output.matcher, items, cat)
@@ -177,5 +188,5 @@ class LinkStage(Stage):
         return EvalResult(
             status="measured",
             metrics={**metrics, "key_items": len(items)},
-            notes=[f"scored on {len(items)} linking benchmark items ({', '.join(sets)})"],
+            notes=[*notes, f"scored on {len(items)} linking benchmark items ({', '.join(sets)})"],
         )
