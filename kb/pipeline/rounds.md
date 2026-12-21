@@ -20,6 +20,19 @@ cells each step lost.
 | 6 | 19 Dec 07:44 | 50461094020 | metric step in e2e, directed cells only (PR 721); extractor e2a2f0778024 | 922 | 0.91 | 0.88 | 0.59 | 0.25 | 0.25 | yes (stricter scoring) |
 | 7 | 19 Dec 12:01 | 50484533508 | metric step reads concept names, close metrics count (PRs 728, 730); extractor 3724c8b86e9f | 625 | 0.93 | 0.89 | 0.76 | 0.50 | 0.46 | yes |
 | 8 | 19 Dec 13:52 | 50495204154 | link stage with the model matcher (PR 740) | | | | | | | no result: API credit spent |
+| 9 | 21 Dec 21:15 | 50900325441 | baseline on main 441432b (data deposits read, PRs 738-744); 15 papers, 3 stop at records (need a paid call) | 609 | 0.931 | 0.890 | 0.749 | 0.491 | 0.473 | baseline |
+| 10 | 21 Dec | next | scoring: a system the writer made for a "new" cell must carry one of the store's names for it (round 9 counted "- hit labels" as GLM-5.1) | | | | | | | stricter scoring |
+
+Stage evals in round 9: extract F1 0.814 (PDF tables 0.60, text 0.67); link found 0.67, wrong 0.05;
+records kept 0.90; compare comparison_ready 0.62, pinned kept 0.27.
+
+Losses in round 9 (run 50902870314, same outputs, with examples):
+- metric 78 on arxiv:2609.11877 (recall written as proportion, proportion as source-defined-measure),
+  43 on acs.jcim.4c00467 (MAE and median AE written as source-defined-measure), 14 on s41436 (counts
+  as source-defined-measure), 16 on s41598 (precision, recall and F1 swapped).
+- linked 29 on 2026.08.09.743676 (configs "100M" etc. for GenomeOcean), 20 on acs.jcim, 21 on
+  2609.11877, 12 on bioadv.vbaf071 ("HS", "HS-F" for DRAGEN).
+- ready 11 on 2609.11877: system lacking for configs named after table headings ("- hit labels").
 
 Stage evals in round 7: extract F1 0.81 (PDF tables 0.50, text 0.67); link found 0.67, wrong 0.05;
 records kept 0.89; compare comparison_ready 0.60, pinned kept 0.15.

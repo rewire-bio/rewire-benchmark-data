@@ -58,8 +58,26 @@ def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made
         return False
     if truth["status"] == "new":
         parents = [link["target_id"] for link in target.get("links") or [] if link["relation"] == "configuration_of"]
-        return target["id"] in made and all(p in made for p in parents)
+        if target["id"] not in made or not all(p in made for p in parents):
+            return False
+        return names_agree(view, [target, *(view.records.get(p) or {} for p in parents)], truth["system"])
     return view.system(target) == truth["system"]
+
+
+def names_agree(view: Any, written: list[dict[str, Any]], system: str) -> bool:
+    """Whether a system the writer made is named for the store's system: every word of one of the
+    store's names for it (name, reported name) is among the words of the written name or of its
+    parent's. A configuration adds its settings ("RhoMax + retinal" for RhoMax); a table heading
+    taken for the system ("- hit labels" for GLM-5.1) does not. With no name in the store, any
+    system the writer made counts."""
+    tokens = legacy.module("link_store").tokens
+    record = view.records.get(system) or {}
+    known = [record.get("name"), (record.get("attributes") or {}).get("reported_name")]
+    wanted = [set(tokens(n)) for n in known if n and tokens(n)]
+    if not wanted:
+        return True
+    words = [set(tokens(r.get("name") or "")) for r in written]
+    return any(w <= have for w in wanted for have in words)
 
 
 def trace_paper(
@@ -84,6 +102,7 @@ def trace_paper(
         for m in score.score_paper(gold_rows, items, preds, tau)["matches"]
         if m["slot"] in ("point", "stored")
     }
+    by_pred = {r["pred_id"]: r for r in preds}
     records = [r.model_dump() for r in batch.records]
     results = {r["attributes"].get("extraction_id"): r for r in records if r["kind"] == "result"}
     made = {r["id"] for r in records if r["kind"] != "result"}
@@ -113,8 +132,12 @@ def trace_paper(
         evaluation = view.link(result, "evaluation")
         system = view.link(evaluation, "system") if evaluation else None
         metric = (result.get("attributes") or {}).get("metric")
+        written = by_pred.get(pred) or {}
         seen = {
             "cell": cell["cell_id"],
+            "value": written.get("value"),
+            "labels": (written.get("labels") or [])[:8],
+            "table": " ".join(filter(None, [written.get("table_ref"), written.get("context")]))[:120],
             "truth_system": truth.get("system"),
             "truth_status": truth.get("status"),
             "truth_metric": truth.get("metric"),
