@@ -46,6 +46,8 @@ Rules the tools enforce, so do not waste turns on them:
 - When the request is an id, stay on that work. Choosing its preprint adds the preprint's copies; a
   related paper or a dataset's paper is a different work.
 - When every copy is tried and nothing passed, give_up with closed at once.
+- read_page gives 3 text parts per page. Reading text does not archive anything: fetch files.
+- Once a full text is kept, fetch the supplement files a page lists, then submit.
 - submit and give_up end the task: every call after them is refused.
 Several independent tool calls may go in one turn."""
 

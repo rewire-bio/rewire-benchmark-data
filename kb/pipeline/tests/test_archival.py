@@ -914,3 +914,41 @@ def test_fast_path_leaves_a_vague_request_to_the_agent(tmp_path: Path) -> None:
     # The fixed policy (no model) still takes the first hit.
     blind = workspace({"https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
     assert policy.run("the splicing paper", blind.web, workspace=blind).status == "archived"
+
+
+# --- round 4: from the round 3 transcripts (21 Dec) ---------------------------------------------
+
+
+def test_page_reads_are_limited_and_a_kept_full_text_says_submit() -> None:
+    long_page = b"<p>" + b"word " * 3000 + b"</p><a href='https://pub/p.pdf'>PDF</a>"
+    ws = workspace({"https://pub/landing": (200, long_page), "https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+    ws.set_record(REC)
+    assert "You keep a full text" not in ws.open_page("c1")
+    for _ in range(3):
+        assert ws.read_page().startswith("Text, part")
+    limited = ws.read_page()
+    assert "Read limit reached" in limited and limited.endswith("try another copy.")
+    assert "Links 1 to" in ws.read_page(links_from=1)  # links are not text: not limited
+    kept = ws.fetch("c2", "article-pdf")
+    assert "Kept as article-pdf" in kept and "then submit" in kept
+    assert ws.read_page().endswith("submit.")
+    fresh = workspace({"https://pub/landing": (200, long_page), "https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+    fresh.set_record(REC)
+    fresh.fetch("c2", "article-pdf")
+    assert fresh.open_page("c1").endswith("then submit.") and fresh.read_page().endswith("then submit.")
+
+
+def test_a_long_round_can_be_split_into_shards(tmp_path: Path, monkeypatch) -> None:
+    rows = [{"id": str(i), "request": "x", "expect": "closed", "set": "hard"} for i in range(5)]
+    monkeypatch.setattr(case_sets, "cases", lambda sets, split: rows)
+    seen: list = []
+
+    def fake_run(request, web, max_actions):
+        seen.append(request)
+        return archival_task.Result(request, "closed", None, [], "", 1)
+
+    monkeypatch.setattr(policy, "run", fake_run)
+    ledger = tmp_path / "l.jsonl"
+    args = ["run", "--tape", str(tmp_path / "t"), "--out", str(tmp_path / "o"), "--shard", "2/2"]
+    assert archival_cli.main([*args, "--round", "r", "--ledger", str(ledger)]) == 0
+    assert json.loads(ledger.read_text())["cases"] == 2 and json.loads(ledger.read_text())["shard"] == "2/2"
