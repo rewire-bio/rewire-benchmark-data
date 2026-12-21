@@ -21,6 +21,15 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
 | r1 | refuse repeated URLs and URLs never shown; 3 searches; id requests locked to their work | hard 0.78 -> 0.82 | 1 -> 0 | yes (PR 750) |
 | r2 | repair junk ids in code; Hugging Face and lost Zenodo records are deposits; nothing after the verdict; log every step | hard 0.82 -> 0.94 | 0 -> 0 | yes (PR 752) |
 | r2 | Ollama context 4k -> 32k (server setting, not code) | rounds 0 and 1 ran with cut prompts | | yes |
+| base | the fixed policy fetches a page copy that turns out to be a PDF; it always ends with a verdict | vague: DRAGEN was unfinished | | yes |
+
+## Baselines (code only, no model)
+
+| set | dev right | wrong files | where |
+| --- | --- | --- | --- |
+| hard | 0.82 (Mac), 0.94 after PR 752 | 0 | Mac |
+| vague | 0.542 | 14 | container: takes the first search hit, so "the Evo 2 paper" archives "Evolutionary Connectionism" |
+| regression | 0.987 (78 of 79) | 0 | container; the miss is BioToken (doi:10.1101/2025.03.27.645711), no copy opens there |
 
 ## Known limits
 
@@ -28,8 +37,9 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
   hard dev cases (bts617, nar/28.1.235, cell.2026.07.052) cannot pass there.
 - The container's network blocks most publishers; code baselines from it are lower bounds.
 
-## Not tried yet
+## Next
 
-- Code baseline on vague and regression (running).
-- The model choosing the work on vague requests (the code takes the first search hit: wrong work on
-  "the Evo 2 paper" and "BindCraft, Pacesa et al. 2025").
+- r3: with `--fast`, code no longer takes the first hit for a title request unless that hit carries
+  the requested title; the model gets the search results and chooses (vague and hard dev).
+- Then, from the r3 transcripts: query forms that find the work (Crossref bibliographic search for
+  citations, OpenAlex search), and what the model gets wrong when choosing.

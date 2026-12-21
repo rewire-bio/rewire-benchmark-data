@@ -160,6 +160,13 @@ def prompt_for(ws: Workspace) -> str:
             "The request is an id that no service resolves: it may be cut short or carry junk (a /full or .svg "
             "tail, doubled dashes). Repair it and look it up with find_paper, or give_up with not_found."
         )
+    if ws.rec is None and ws.last_search:
+        lines.append(
+            "Code searched the request as given and found no record with that exact title. Its search "
+            "(one of your 3) found:\n" + ws.last_search + "\nChoose the record that is the requested work "
+            "(check authors, year and venue against the request), or search again with the paper's full title "
+            "or other words."
+        )
     if ws.rec is not None:
         fixed = f" (the id repaired from {ws.rec['repaired_from']})" if ws.rec.get("repaired_from") else ""
         lines.append(
@@ -184,7 +191,7 @@ def archive(
     if fast:
         from kb.pipeline.agent.archival import policy
 
-        decided = policy.attempt(ws)
+        decided = policy.attempt(ws, guess=False)
         if decided is not None:
             if decided == "archived":
                 ws.submit("code fast path")

@@ -86,6 +86,7 @@ def score(case: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": case["id"],
         "set": case.get("set"),
+        "group": case.get("group"),
         "split": case.get("split"),
         "expect": expect,
         "status": status,
@@ -103,7 +104,7 @@ def summary(scores: list[dict[str, Any]]) -> dict[str, Any]:
 
     groups: dict[str, list[dict[str, Any]]] = {}
     for s in scores:
-        groups.setdefault(f"{s['set']}/{s['expect']}", []).append(s)
+        groups.setdefault(f"{s['set']}/{s.get('group') or s['expect']}", []).append(s)
     return {
         "cases": len(scores),
         "right": rate(scores, "right"),

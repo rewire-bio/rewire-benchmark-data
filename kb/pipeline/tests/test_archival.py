@@ -872,3 +872,45 @@ def test_rounds_are_kept_in_the_ledger_and_diffed(tmp_path: Path, monkeypatch) -
     assert archival_cli.diff(old, new) == ["LOSS a: archived -> closed", "WIN  b: closed -> archived"]
     assert archival_cli.main(["diff", str(old), str(new)]) == 0
     assert archival_cli.main(["diff", str(old), str(old)]) == 0
+
+
+def test_policy_fetches_a_page_copy_that_is_a_pdf_and_always_ends() -> None:
+    ws = workspace(
+        {"https://pub/landing": (200, article_pdf(TITLE, DOI))},
+        found=[copies.Copy("https://pub/landing", "page", "page", "doi")],
+    )
+    assert policy.run(TITLE, ws.web, workspace=ws).status == "archived"
+    pdf_elsewhere = workspace(
+        {"https://pub/landing": (200, article_pdf("Another paper entirely", "10.1/other"))},
+        found=[copies.Copy("https://pub/landing", "page", "page", "doi")],
+    )
+    assert policy.run(TITLE, pdf_elsewhere.web, workspace=pdf_elsewhere).status == "closed"
+    limited = workspace({}, max_actions=2)
+    limited.set_record(REC)
+    limited.actions = 1  # copies untried when the actions run out: closed all the same
+    got = policy.run(TITLE, limited.web, workspace=limited)
+    assert got.status == "closed"
+
+
+def test_fast_path_leaves_a_vague_request_to_the_agent(tmp_path: Path) -> None:
+    seen: list = []
+    query = scripted(
+        [("choose_paper", {"record": "p1"}), ("fetch", {"target": "c2", "role": "article-pdf"}), ("submit", {})],
+        result(),
+    )
+
+    async def wrapped(prompt: str, options):
+        seen.append(prompt)
+        async for m in query(prompt, options):
+            yield m
+
+    ws = workspace({"https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+    ws.request = "the splicing paper, Jaganathan et al. 2019"
+    runner = Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=wrapped)
+    got = archival_task.archive(ws.request, runner, ws.web, workspace=ws, fast=True)
+    assert got.status == "archived" and got.calls[0]["tool"] == "choose_paper"
+    assert "found no record with that exact title" in seen[0] and "[p1] Deep learning" in seen[0]
+    assert ws.searches == 1
+    # The fixed policy (no model) still takes the first hit.
+    blind = workspace({"https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+    assert policy.run("the splicing paper", blind.web, workspace=blind).status == "archived"
