@@ -170,6 +170,20 @@ def records_for(title: str, web: Web) -> list[dict[str, Any]]:
     return sorted(recs, key=lambda r: -max(resolve.title_similarity(title, t) for t in r.get("titles") or [r["title"]]))
 
 
+def same_title(a: str, b: str) -> bool:
+    from kb.archive_agent import resolve
+
+    return bool(a and b) and resolve.title_similarity(a, b) >= 0.9
+
+
+def request_id(request: str) -> str | None:
+    """The work id a request names (doi:…, arxiv:…, pmc:…), lower case, or None for a title."""
+    from kb.archive_agent import resolve
+
+    wid = resolve.parse_request(request).get("work_id")
+    return wid.lower() if wid else None
+
+
 def is_id(request: str) -> bool:
     from kb.archive_agent import resolve
 

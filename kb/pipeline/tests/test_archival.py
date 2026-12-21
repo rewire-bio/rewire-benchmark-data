@@ -286,7 +286,7 @@ def test_workspace_finds_chooses_and_keeps_the_article() -> None:
     page = ws.open_page("c1")
     assert "meta citation_pdf_url: https://pub/p.pdf" in page
     assert "Kept as article-pdf" in ws.fetch("L1", "article-pdf")
-    assert "same bytes" in ws.fetch("https://pub/p.pdf", "article-pdf")
+    assert "Already tried: kept as article-pdf" in ws.fetch("https://pub/p.pdf", "article-pdf")
     assert "Kept as supplement" in ws.fetch("L2", "supplement")
     assert ws.have() == ["article-pdf", "supplement"]
     assert "tried: kept as article-pdf" not in ws.list_copies()  # the copy list tracks copies, not page links
@@ -305,6 +305,7 @@ def test_workspace_refuses_wrong_paper_bot_pages_and_bad_targets() -> None:
         }
     )
     ws.set_record(REC)
+    ws._known.update(["https://pub/thin.html", "https://pub/pdf-at-page", "https://pub/missing"])
     assert "not this paper (names another DOI" in ws.fetch("c2", "article-pdf")
     assert "bot check" in ws.open_page("c1")
     assert "open_page it" in ws.fetch("https://pub/thin.html", "article-html")
@@ -594,10 +595,12 @@ def test_preprint_copies_html_supplements_and_same_page_links() -> None:
         }
     )
     ws.set_record(REC)
+    ws._known.update([preprint_url, "https://pub/supp.html"])
     assert "Kept as preprint" in ws.fetch(preprint_url, "article-pdf")
     assert "a web page, not a supplementary file" in ws.fetch("https://pub/supp.html", "supplement")
     on_server = workspace({preprint_url: (200, article_pdf(TITLE, None))})
     on_server.set_record({**REC, "doi": "10.1101/2025.06.26.661135"})
+    on_server._known.add(preprint_url)
     assert "Kept as article-pdf" in on_server.fetch(preprint_url, "article-pdf")
     page = pages.parse(
         b'<a href="#SD2">Data S1</a><a href="https://x.org/a#top">Top</a><a href="https://x.org/b#f">B</a>',
@@ -646,6 +649,7 @@ def test_fast_path_settles_plain_cases_without_the_model(tmp_path: Path) -> None
 def test_fast_path_hands_the_rest_to_the_agent(tmp_path: Path) -> None:
     other = "https://elsewhere/a.pdf"
     ws = workspace({other: (200, article_pdf(TITLE, DOI))})
+    ws._known.add(other)
     seen: list = []
     query = scripted([("fetch", {"target": other, "role": "article-pdf"}), ("submit", {})], result())
 
@@ -666,3 +670,74 @@ def test_page_summary_leaves_out_reference_tags() -> None:
         f"<html><head>{refs}<meta name='citation_doi' content='{DOI}'></head></html>".encode(), "https://x"
     )
     assert list(page.meta) == ["citation_doi"]
+
+
+# --- round 1: guards from the first local-model transcripts (21 Dec) ---------------------------
+
+
+def test_a_tried_url_is_not_fetched_or_opened_again() -> None:
+    ws = workspace({"https://pub/landing": (200, BOT_PAGE)})
+    ws.set_record(REC)
+    ws.fetch("c2", "article-pdf")
+    calls = len(ws.web.log)
+    again = ws.fetch("https://repo/a.pdf", "article-pdf")
+    assert "Already tried: no file (status 404)" in again and len(ws.web.log) == calls
+    ws.open_page("c1")
+    assert "Already opened" in ws.open_page("c1")
+    # A page that opened can still be kept as the full text itself.
+    assert "Already tried" not in ws.fetch("c1", "article-html")
+
+
+def test_urls_must_come_from_the_tools() -> None:
+    ws = workspace(
+        {
+            "https://pub/landing": (200, landing_page(TITLE, DOI, "https://pub/p.pdf")),
+            "https://pub/p.pdf": (200, article_pdf(TITLE, DOI)),
+        }
+    )
+    ws.set_record(REC)
+    assert "not a URL the tools have shown" in ws.fetch("https://science.sciencemag.org/made/up.pdf", "article-pdf")
+    assert "not a URL the tools have shown" in ws.open_page("https://search.crossref.org/x")
+    ws.open_page("c1")
+    assert "Kept as article-pdf" in ws.fetch("https://pub/p.pdf", "article-pdf")  # from the page's meta tag
+
+
+def test_searches_are_limited() -> None:
+    ws = workspace({})
+    for _ in range(3):
+        assert "[p" in ws.find_paper(TITLE)
+    assert "Search limit (3) reached" in ws.find_paper("another wording")
+
+
+def test_an_id_request_stays_on_its_work() -> None:
+    ws = workspace({})
+    ws.request = f"doi:{DOI}"
+    ws.set_record(REC)
+    ws.find_paper(TITLE)
+    assert "The request names doi:10.1016/j.cell.2019.01.001" in ws.choose_paper("p2")
+    assert ws.rec["work_id"] == f"doi:{DOI}"
+    assert "Chose" in ws.choose_paper("p1")
+    loose = workspace({})  # a title request may choose any record
+    loose.find_paper(TITLE)
+    assert "Chose doi:10.1/other" in loose.choose_paper("p2")
+
+
+def test_an_id_request_takes_the_copies_of_its_preprint() -> None:
+    preprint = {**REC, "work_id": "doi:10.1101/2018.01.01.000002", "doi": "10.1101/2018.01.01.000002", "aliases": []}
+    ws = Workspace(
+        f"doi:{DOI}",
+        Web(live=fake_fetch({"https://biorxiv/p.pdf": (200, article_pdf(TITLE, preprint["doi"]))})),
+        records_for=lambda q, w: [preprint],
+        find_copies=lambda rec, web: (
+            [copies.Copy("https://biorxiv/p.pdf", "file", "preprint", "biorxiv")]
+            if rec["work_id"] == preprint["work_id"]
+            else [],
+            [],
+        ),
+    )
+    ws.set_record(REC)
+    ws.find_paper(TITLE)
+    text = ws.choose_paper("p1")
+    assert "another version of the requested work: its 1 copies are added" in text
+    assert ws.rec["work_id"] == f"doi:{DOI}" and "doi:10.1101/2018.01.01.000002" in ws.rec["aliases"]
+    assert "Kept as preprint" in ws.fetch("c1", "preprint")
