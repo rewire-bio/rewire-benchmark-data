@@ -830,3 +830,87 @@ def test_deposits_by_prefix_type_and_zenodo_api(monkeypatch) -> None:
     assert copies.record_for_id("doi:10.5281/zenodo.1", web) is None
     ws = Workspace("doi:10.5281/zenodo.10046338", web, find_copies=lambda rec, web: ([], []))
     assert policy.run("doi:10.5281/zenodo.10046338", web, workspace=ws).status == "not_a_paper"
+
+
+# --- evals: the vague set, the ledger and run diffs ---------------------------------------------
+
+
+def test_vague_cases_and_same_title_versions() -> None:
+    vague = case_sets.cases(["vague"], "all")
+    assert {c["group"] for c in vague} == {"short-name", "typo", "plain", "truncated"}
+    assert all(c["expect"] == "archived" and c["title"] and c["work_ids"] for c in vague)
+    case = {"id": "v", "expect": "archived", "work_ids": ["doi:10.1/journal"], "title": TITLE}
+    preprint = {"status": "archived", "files": [{"role": "preprint"}], "record": {"work_id": "doi:10.1101/x"}}
+    assert case_sets.score(case, {**preprint, "record": {"work_id": "doi:10.1101/x", "title": TITLE}})["right"]
+    other = case_sets.score(case, {**preprint, "record": {"work_id": "doi:10.1/o", "title": "Evaluating BindCraft"}})
+    assert (other["right"], other["wrong_files"]) == (False, 1)
+
+
+def test_rounds_are_kept_in_the_ledger_and_diffed(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(
+        case_sets, "cases", lambda sets, split: [{"id": "a", "request": "x", "expect": "closed", "set": "hard"}]
+    )
+    monkeypatch.setattr(
+        policy, "run", lambda request, web, max_actions: archival_task.Result(request, "closed", None, [], "", 3)
+    )
+    ledger = tmp_path / "ledger.jsonl"
+    args = ["run", "--tape", str(tmp_path / "t"), "--out", str(tmp_path / "o"), "--ledger", str(ledger)]
+    assert archival_cli.main(args) == 0 and not ledger.exists()  # no --round: no row
+    assert archival_cli.main([*args, "--round", "r9", "--note", "try x", "--workers", "2"]) == 0
+    row = json.loads(ledger.read_text())
+    assert (row["round"], row["model"], row["right"], row["note"]) == ("r9", "none (fixed policy)", 1.0, "try x")
+    assert row["by_group"] == {"hard/closed": 1.0} and len(row["code"]) == 12
+    assert json.loads((tmp_path / "o" / "ledger-row.json").read_text()) == row
+    assert archival_cli.code_version("a") != archival_cli.code_version("b")
+    old, new = tmp_path / "old", tmp_path / "new"
+    for d, rights in ((old, [True, False, True]), (new, [False, True, True])):
+        d.mkdir()
+        rows = [
+            {"id": i, "right": r, "status": "archived" if r else "closed"} for i, r in zip("abc", rights, strict=True)
+        ]
+        (d / "scores.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    assert archival_cli.diff(old, new) == ["LOSS a: archived -> closed", "WIN  b: closed -> archived"]
+    assert archival_cli.main(["diff", str(old), str(new)]) == 0
+    assert archival_cli.main(["diff", str(old), str(old)]) == 0
+
+
+def test_policy_fetches_a_page_copy_that_is_a_pdf_and_always_ends() -> None:
+    ws = workspace(
+        {"https://pub/landing": (200, article_pdf(TITLE, DOI))},
+        found=[copies.Copy("https://pub/landing", "page", "page", "doi")],
+    )
+    assert policy.run(TITLE, ws.web, workspace=ws).status == "archived"
+    pdf_elsewhere = workspace(
+        {"https://pub/landing": (200, article_pdf("Another paper entirely", "10.1/other"))},
+        found=[copies.Copy("https://pub/landing", "page", "page", "doi")],
+    )
+    assert policy.run(TITLE, pdf_elsewhere.web, workspace=pdf_elsewhere).status == "closed"
+    limited = workspace({}, max_actions=2)
+    limited.set_record(REC)
+    limited.actions = 1  # copies untried when the actions run out: closed all the same
+    got = policy.run(TITLE, limited.web, workspace=limited)
+    assert got.status == "closed"
+
+
+def test_fast_path_leaves_a_vague_request_to_the_agent(tmp_path: Path) -> None:
+    seen: list = []
+    query = scripted(
+        [("choose_paper", {"record": "p1"}), ("fetch", {"target": "c2", "role": "article-pdf"}), ("submit", {})],
+        result(),
+    )
+
+    async def wrapped(prompt: str, options):
+        seen.append(prompt)
+        async for m in query(prompt, options):
+            yield m
+
+    ws = workspace({"https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+    ws.request = "the splicing paper, Jaganathan et al. 2019"
+    runner = Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=wrapped)
+    got = archival_task.archive(ws.request, runner, ws.web, workspace=ws, fast=True)
+    assert got.status == "archived" and got.calls[0]["tool"] == "choose_paper"
+    assert "found no record with that exact title" in seen[0] and "[p1] Deep learning" in seen[0]
+    assert ws.searches == 1
+    # The fixed policy (no model) still takes the first hit.
+    blind = workspace({"https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+    assert policy.run("the splicing paper", blind.web, workspace=blind).status == "archived"

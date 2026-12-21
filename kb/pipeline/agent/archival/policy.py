@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from kb.pipeline.agent.archival import pages as page_mod
 from kb.pipeline.agent.archival import task as archival_task
-from kb.pipeline.agent.archival.copies import is_deposit
+from kb.pipeline.agent.archival.copies import is_deposit, same_title
 from kb.pipeline.agent.archival.web import Web
 from kb.pipeline.agent.archival.workspace import FULL_TEXT, Workspace
 
@@ -24,16 +24,23 @@ def run(request: str, web: Web, max_actions: int = 40, workspace: Workspace | No
         ws.give_up(decided, "fixed policy")
     else:
         ws.give_up("closed", "fixed policy: no copy passed")
+        # Out of actions with copies left: the policy stops there too.
+        ws.outcome = ws.outcome or {"status": "closed", "note": "fixed policy: action limit with copies untried"}
     return _result(ws)
 
 
-def attempt(ws: Workspace) -> str | None:
+def attempt(ws: Workspace, guess: bool = True) -> str | None:
     """Do what code alone can: archived, not_a_paper or not_found when that is plain, else None (the
-    workspace then holds what was tried, for the agent to carry on from)."""
+    workspace then holds what was tried, for the agent to carry on from). With `guess` off, a title
+    request whose first search hit does not carry the requested title is left to the agent: a short
+    name, a citation, a typo or a cut-off title needs judgement to choose the work."""
     if ws.rec is None:
         found = ws.find_paper(ws.request)
         if "[p1]" not in found:
             return "not_found"
+        if not guess and not same_title(ws.request, ws.candidates[0].get("title") or ""):
+            ws.last_search = found
+            return None
         ws.choose_paper("p1")
     rec = ws.rec or {}
     if is_deposit(rec):
@@ -47,6 +54,9 @@ def attempt(ws: Workspace) -> str | None:
         if c.kind != "page" or ws.actions >= ws.max_actions:
             continue
         text = ws.open_page(f"c{i}")
+        if "is a PDF, not a page" in text and not _have_full(ws):
+            ws.fetch(f"c{i}", "article-pdf")  # a page copy that serves the PDF itself
+            continue
         page = ws.page
         if page is None or not text.startswith("URL:"):
             continue
