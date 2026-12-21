@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from kb.pipeline.agent.archival import pages as page_mod
 from kb.pipeline.agent.archival import task as archival_task
-from kb.pipeline.agent.archival.copies import DEPOSIT_HINT
+from kb.pipeline.agent.archival.copies import is_deposit
 from kb.pipeline.agent.archival.web import Web
 from kb.pipeline.agent.archival.workspace import FULL_TEXT, Workspace
 
@@ -36,7 +36,7 @@ def attempt(ws: Workspace) -> str | None:
             return "not_found"
         ws.choose_paper("p1")
     rec = ws.rec or {}
-    if DEPOSIT_HINT.search(rec.get("doi") or "") or (rec.get("type") or "") in ("dataset", "software"):
+    if is_deposit(rec):
         return "not_a_paper"
     for i, c in enumerate(list(ws.copies), 1):
         if c.kind == "file" and c.role != "supplement" and not _have_full(ws):
