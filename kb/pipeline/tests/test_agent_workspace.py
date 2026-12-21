@@ -184,3 +184,29 @@ def test_hard_cases_are_the_rules_misses_once_each(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(cli, "HARD", out)
     assert cli.main(["hard-cases", "--out", str(out)], Store(), Vocab(), []) == 0
     assert [q["id"] for q in cli.questions(Store(), Vocab(), "hard", 0)] == ["a"]
+
+
+def test_a_local_model_with_a_short_context_is_refused(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    served = {"models": [{"name": "qwen3.5:9b", "context_length": 4096}]}
+    asked: list[str] = []
+
+    def http(url: str, body: dict | None) -> dict:
+        asked.append(url.rsplit("/", 1)[-1])
+        return served if url.endswith("/api/ps") else {}
+
+    assert harness.local_context("qwen3.5:9b", "http://x", http) == 4096 and asked == ["generate", "ps"]
+    assert harness.local_context("other", "http://x", http) is None
+
+    def down(url: str, body: dict | None) -> dict:
+        raise OSError("refused")
+
+    assert harness.local_context("qwen3.5:9b", "http://x", down) is None
+    monkeypatch.setattr(harness, "local_context", lambda model, base: 4096)
+    argv = ["metric", "--provider", "local", "--model", "qwen3.5:9b"]
+    assert cli.main(argv, Store(), Vocab(), []) == 2 and "OLLAMA_CONTEXT_LENGTH" in capsys.readouterr().out
+    ran: list = []
+    monkeypatch.setattr(cli, "run_metric", lambda args, store, vocab, runner, works: ran.append(runner))
+    monkeypatch.setattr(harness, "local_context", lambda model, base: 32768)
+    assert cli.main(argv, Store(), Vocab(), []) == 0 and ran[0].provider == "local"
+    assert "context 32768" in capsys.readouterr().out
+    assert cli.main([*argv, "--allow-short-context"], Store(), Vocab(), []) == 0

@@ -15,13 +15,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
 from kb.pipeline import legacy
 from kb.pipeline import works as works_mod
-from kb.pipeline.agent import metric
+from kb.pipeline.agent import harness, metric
 from kb.pipeline.agent.harness import PROVIDERS, Runner
 from kb.pipeline.agent.paper import VISION_PRICES, Paper, Vision
 from kb.pipeline.agent.workspace import Workspace
@@ -303,6 +304,7 @@ def parser() -> argparse.ArgumentParser:
         default="text",
         help="paper adds figures, sections, pages; workspace is the cited-evidence design (tables, data, code)",
     )
+    m.add_argument("--allow-short-context", action="store_true", help="run a local model under MIN_CONTEXT tokens")
     m.add_argument("--offline", action="store_true", help="workspace without GitHub repositories")
     m.add_argument("--transcripts", type=Path, help="write each paper's tool calls and outputs here (JSONL)")
     m.add_argument("--vision-model", choices=sorted(VISION_PRICES), default="google/gemini-3.8-flash")
@@ -345,6 +347,15 @@ def main(
         )
         print("".join(f"{sha} {path}\n" for sha, path in rows), end="")
         return 0
+    if args.provider == "local" and runner is None and not args.allow_short_context:
+        context = harness.local_context(args.model, os.environ.get("LOCAL_MODEL_URL", harness.LOCAL))
+        if context is not None and context < harness.MIN_CONTEXT:
+            print(
+                f"refused: the local server gives {args.model} a {context}-token context, under {harness.MIN_CONTEXT}. "
+                "Restart it with OLLAMA_CONTEXT_LENGTH=32768, or pass --allow-short-context."
+            )
+            return 2
+        print(f"local model {args.model}: context {context if context is not None else 'unknown'}")
     runner = runner or Runner(args.cache, args.cap_usd, args.provider, args.model, args.effort, args.max_turns)
     run_metric(args, store, vocab, runner, works)
     return 0

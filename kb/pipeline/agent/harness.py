@@ -50,6 +50,33 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+MIN_CONTEXT = 16_384  # tokens: the system prompt, tool list and one opened table need about this much
+
+
+def local_context(model: str, base: str = LOCAL, http: Callable[[str, dict | None], dict] | None = None) -> int | None:
+    """The context length an Ollama server is serving `model` with, after loading it; None if unknown.
+    Ollama's default (4,096 tokens on some installs) silently cuts an agent's prompt."""
+    http = http or _http_json
+    try:
+        http(f"{base}/api/generate", {"model": model, "prompt": "", "keep_alive": "15m"})
+        loaded = http(f"{base}/api/ps", None)
+    except Exception:
+        return None
+    for m in loaded.get("models") or []:
+        if m.get("name") == model or m.get("model") == model:
+            return m.get("context_length")
+    return None
+
+
+def _http_json(url: str, body: dict | None) -> dict:  # pragma: no cover - network
+    import urllib.request
+
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.loads(response.read() or b"{}")
+
+
 @dataclass
 class Task:
     """One agent run. `tools` are SdkMcpTool objects; `answers` is filled by the task's own tools."""
