@@ -50,8 +50,12 @@ def crossref_search(title: str, get_json=net.get_json) -> list[dict]:
     return out
 
 
-def openalex_search(title: str, get_json=net.get_json) -> list[dict]:
-    data = get_json(f"https://api.openalex.org/works?per-page=5&search={Q(title)}") or {}
+def openalex_search(title: str, get_json=net.get_json, filters: str = "") -> list[dict]:
+    """OpenAlex works for a title; `filters` (e.g. raw_author_name.search:Pratapa,publication_year:2020)
+    narrows the search, and with no title lists the works the filters match."""
+    params = [f"search={Q(title)}"] if title else []
+    params += [f"filter={Q(filters, safe=':,')}"] if filters else []
+    data = get_json(f"https://api.openalex.org/works?per-page={8 if filters else 5}&" + "&".join(params)) or {}
     out = []
     for it in data.get("results", []):
         doi = (it.get("doi") or "").removeprefix("https://doi.org/").lower() or None

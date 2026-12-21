@@ -124,6 +124,33 @@ def diff(old: Path, new: Path) -> list[str]:
     return lines
 
 
+def search_eval(chosen: list[dict[str, Any]], web: Web) -> dict[str, Any]:
+    """How often code's searches list the requested work among the 8 records the agent sees: the plain
+    search of the request, and (for citations) the search by first author and year. No model."""
+    from kb.pipeline.agent.archival import copies
+
+    def rank(recs: list[dict[str, Any]], case: dict[str, Any]) -> int:
+        for i, r in enumerate(recs[:8], 1):
+            if case_sets.same_work({"record": r}, case):
+                return i
+        return 0
+
+    rows = []
+    for c in chosen:
+        author, year, words = copies.cited(c["request"])
+        plain = rank(copies.records_for(c["request"], web), c)
+        cite = rank(copies.records_for(words, web, author=author, year=year), c) if (author or year) else 0
+        rows.append({"id": c["id"], "plain": plain, "cited": cite})
+        print(f"{plain:2} {cite:2}  {c['request'][:70]}")
+    n = len(rows) or 1
+    return {
+        "cases": len(rows),
+        "plain_found": round(sum(bool(r["plain"]) for r in rows) / n, 3),
+        "plain_first": round(sum(r["plain"] == 1 for r in rows) / n, 3),
+        "either_found": round(sum(bool(r["plain"] or r["cited"]) for r in rows) / n, 3),
+    }
+
+
 def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runner) -> int:
     p = argparse.ArgumentParser(prog="archival")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -148,10 +175,19 @@ def main(argv: list[str] | None = None, runner_for: Callable[..., Runner] = Runn
     r.add_argument("--round", default="", help="name of this round in the ledger (no ledger row when empty)")
     r.add_argument("--note", default="", help="what this round changed, for the ledger")
     r.add_argument("--ledger", default=str(LEDGER))
+    se = sub.add_parser("search-eval", help="does code's search list the requested work? (no model)")
+    se.add_argument("--sets", default="vague")
+    se.add_argument("--split", default="dev", choices=("dev", "test", "all"))
+    se.add_argument("--tape", required=True)
+    se.add_argument("--live", action="store_true")
     d = sub.add_parser("diff", help="cases won and lost between two runs")
     d.add_argument("old")
     d.add_argument("new")
     a = p.parse_args(argv)
+    if a.cmd == "search-eval":
+        web = Web(live=live_fetch() if a.live else None, tape=Path(a.tape).expanduser())
+        print(json.dumps(search_eval(case_sets.cases(a.sets.split(","), a.split), web), indent=1))
+        return 0
     if a.cmd == "diff":
         print("\n".join(diff(Path(a.old), Path(a.new))) or "no case changed")
         return 0
