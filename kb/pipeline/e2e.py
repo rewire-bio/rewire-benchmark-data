@@ -65,11 +65,12 @@ def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made
 
 
 def names_agree(view: Any, written: list[dict[str, Any]], system: str) -> bool:
-    """Whether a system the writer made is named for the store's system: every word of one of the
-    store's names for it (name, reported name) is among the words of the written name or of its
-    parent's. A configuration adds its settings ("RhoMax + retinal" for RhoMax); a table heading
-    taken for the system ("- hit labels" for GLM-5.1) does not. With no name in the store, any
-    system the writer made counts."""
+    """Whether a system the writer made is named for the store's system: the words of one of the
+    store's names for it (name, reported name) are all among the words of the written name or of
+    its parent's, or the other way round. A configuration adds its settings ("RhoMax + retinal" for
+    RhoMax), a short form leaves words out ("BLASSO"); a table heading taken for the system
+    ("- hit labels" for GLM-5.1) shares no words. With no name in the store, any system the writer
+    made counts."""
     tokens = legacy.module("link_store").tokens
     record = view.records.get(system) or {}
     known = [record.get("name"), (record.get("attributes") or {}).get("reported_name")]
@@ -77,7 +78,13 @@ def names_agree(view: Any, written: list[dict[str, Any]], system: str) -> bool:
     if not wanted:
         return True
     words = [set(tokens(r.get("name") or "")) for r in written]
-    return any(w <= have for w in wanted for have in words)
+    return any(w <= have or (have <= w and distinctive(have)) for w in wanted for have in words)
+
+
+def distinctive(words: set[str]) -> bool:
+    """A written name short enough to sit inside the store's ("BLASSO" for "BLASSO rhodopsin
+    predictor") still names it when one of its words is a word of three letters or more."""
+    return any(len(w) >= 3 and not w.isdigit() for w in words)
 
 
 def trace_paper(

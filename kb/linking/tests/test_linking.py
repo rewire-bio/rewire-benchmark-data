@@ -472,6 +472,12 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     assert got["by-name"] == {"system": "m-newnet", "status": "new", **measure}
     results["r-a2"]["attributes"].update(metric="mcc", metric_direction="higher", unit="unitless")
     assert benchmark.cell_truth(store, cells, paper, support)["by-name"]["metric"] == "mcc"
+    # the gold gives the cell another metric concept: the result is not joined to it
+    f1 = [{**cells[1], "semantic": {"metric_concept": "f1-score"}}]
+    assert benchmark.cell_truth(store, f1, paper, support) == {}
+    same = [{**cells[1], "semantic": {"metric_concept": "mcc"}}]
+    assert benchmark.cell_truth(store, same, paper, support)["by-name"]["metric"] == "mcc"
+    assert benchmark.other_metric({"semantic": {"metric_concept": "a"}}, "b", {"b": {"a"}}) is False
     assert "no-result" not in got and "other-row" not in got
     # a cell two results place differently is left out, unless a name on the cell settles it
     results["r-a2"]["attributes"]["source_locator"] = "row 'DNABERT-2', column 'MCC'"
