@@ -25,7 +25,17 @@ from kb.pipeline.agent.archival.web import Web
 
 Q = urllib.parse.quote
 # Data and software deposits (Zenodo, figshare, Dryad, Dataverse, OSF): not papers.
-DEPOSIT_HINT = re.compile(r"^10\.(5281/zenodo|6084/m9\.figshare|5061/dryad|7910/dvn|17605/osf)", re.I)
+DEPOSIT_HINT = re.compile(r"^10\.(5281/zenodo|6084/m9\.figshare|5061/dryad|7910/dvn|17605/osf|57967/hf)", re.I)
+# DataCite resource types of deposits (Hugging Face registers models as "model").
+DEPOSIT_TYPES = ("dataset", "software", "model")
+# Junk that ids pick up when copied from figure files and web pages: /full tails, file extensions,
+# doubled dashes, a trailing colour code.
+REPAIRS: tuple[tuple[str, str], ...] = (
+    (r"-{2,}", "-"),
+    (r"/(full|abstract|pdf|epdf|html)$", ""),
+    (r"\.(svg|png|jpe?g|gif|spr|pdf|html?|xml|txt|zip)$", ""),
+    (r"-[0-9a-f]{6}$", ""),
+)
 IDCONV = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
 PMC_PAGE = "https://pmc.ncbi.nlm.nih.gov/articles/{}/"
 
@@ -190,7 +200,36 @@ def is_id(request: str) -> bool:
     return resolve.parse_request(request)["kind"] != "title"
 
 
+def is_deposit(rec: dict[str, Any]) -> bool:
+    return bool(DEPOSIT_HINT.search(rec.get("doi") or "")) or (rec.get("type") or "").lower() in DEPOSIT_TYPES
+
+
+def repaired_ids(request: str) -> list[str]:
+    """Cleaner forms of a DOI request, each repair applied on top of the last, original left out."""
+    from kb.archive_agent import resolve
+
+    req = resolve.parse_request(request)
+    if req["kind"] != "doi":
+        return []
+    doi, out = req["value"], []
+    for pattern, repl in REPAIRS:
+        doi = re.sub(pattern, repl, doi)
+        if doi != req["value"] and f"doi:{doi}" not in out:
+            out.append(f"doi:{doi}")
+    return out
+
+
 def record_for_id(request: str, web: Web) -> dict[str, Any] | None:
+    """The record an id names; when no service knows it, the first repaired form one does."""
+    rec = _lookup(request, web)
+    for repaired in [] if rec or not is_id(request) else repaired_ids(request):
+        if rec := _lookup(repaired, web):
+            rec["repaired_from"] = request
+            break
+    return rec  # None: an id no service knows, even repaired; the agent must search or give up
+
+
+def _lookup(request: str, web: Web) -> dict[str, Any] | None:
     from kb.archive_agent import resolve
 
     req = resolve.parse_request(request)
@@ -199,7 +238,19 @@ def record_for_id(request: str, web: Web) -> dict[str, Any] | None:
     rec = resolve.lookup_ids(req, web.get_json, web.legacy_get)
     if not rec.get("title") and rec.get("doi"):
         datacite(rec, web)
-    return rec if rec.get("title") else None  # an id no service knows: the agent must repair or search
+    if not rec.get("title") and (m := re.match(r"10\.5281/zenodo\.(\d+)$", rec.get("doi") or "")):
+        zenodo(rec, m.group(1), web)
+    return rec if rec.get("title") else None
+
+
+def zenodo(rec: dict[str, Any], record: str, web: Web) -> None:
+    """A Zenodo record whose DOI DataCite has lost: Zenodo's own API still describes it."""
+    data = web.get_json(f"https://zenodo.org/api/records/{record}") or {}
+    meta = data.get("metadata") or {}
+    if meta.get("title"):
+        rec["title"] = meta["title"]
+        rec["type"] = ((meta.get("resource_type") or {}).get("type") or "").lower() or None
+        rec["year"] = (meta.get("publication_date") or "")[:4] or None
 
 
 def datacite(rec: dict[str, Any], web: Web) -> None:
