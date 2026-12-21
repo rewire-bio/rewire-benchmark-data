@@ -72,8 +72,9 @@ def trace_paper(
     ready: Callable[[Any, list[dict[str, Any]]], dict[str, Any]],
     paths: dict[str, str],
     truths: Truths,
-) -> dict[str, int]:
-    """Counts of cells passing each step, cumulatively, for one paper."""
+) -> dict[str, Any]:
+    """Counts of cells passing each step, cumulatively, for one paper, and under "losses" how many
+    scored cells each step lost with examples (truth and what the run wrote) to read the cause from."""
     score = legacy.module("score")
     tau = json.loads((legacy.KB / "gold/scorer-threshold.json").read_text())["tau"]
     ours = {f["sha256"]: f["path"] for f in extractor().paper_files(work.model_dump())}
@@ -89,6 +90,7 @@ def trace_paper(
     view = copy.copy(store)
     view.records = {**store.records, **{r["id"]: r for r in records if r["kind"] != "result"}}
     counts = dict.fromkeys(COUNTS, 0)
+    losses: dict[str, Any] = {}
     for cell in primary(gold_rows):
         truth = truths.get(cell["cell_id"])
         if truth is not None and truth.get("direction") not in DIRECTED:
@@ -109,16 +111,43 @@ def trace_paper(
             continue
         counts["recorded"] += 1
         evaluation = view.link(result, "evaluation")
-        if not linked(view, view.link(evaluation, "system") if evaluation else None, truth, made):
+        system = view.link(evaluation, "system") if evaluation else None
+        metric = (result.get("attributes") or {}).get("metric")
+        seen = {
+            "cell": cell["cell_id"],
+            "truth_system": truth.get("system"),
+            "truth_status": truth.get("status"),
+            "truth_metric": truth.get("metric"),
+            "got_system": (system or {}).get("id"),
+            "got_system_name": (system or {}).get("name"),
+            "got_metric": metric,
+        }
+        if not linked(view, system, truth, made):
+            lose(losses, "linked", seen)
             continue
         counts["linked"] += 1
-        metric = (result.get("attributes") or {}).get("metric")
         if metric != truth.get("metric") and metric not in (truth.get("metric_close") or []):
+            lose(losses, "metric", seen)
             continue
         counts["metric"] += 1
-        if ready(view, [result]).get("ready"):
+        check = ready(view, [result])
+        if check.get("ready"):
             counts["ready"] += 1
+        else:
+            lose(losses, "ready", {**seen, "lacking": [f for f, n in (check.get("lacking") or {}).items() if n]})
+    counts["losses"] = losses  # type: ignore[assignment]
     return counts
+
+
+LOSSES_KEPT = 25  # examples kept per paper and step; the counts are complete
+
+
+def lose(losses: dict[str, Any], step: str, seen: dict[str, Any]) -> None:
+    """Note one cell lost at `step`: every cell is counted, the first LOSSES_KEPT are kept as examples."""
+    entry = losses.setdefault(step, {"n": 0, "examples": []})
+    entry["n"] += 1
+    if len(entry["examples"]) < LOSSES_KEPT:
+        entry["examples"].append(seen)
 
 
 @cache
@@ -139,7 +168,7 @@ def share(n: int, d: int) -> float | None:
     return round(n / d, 4) if d else None
 
 
-def summarise(per_paper: dict[str, dict[str, int]]) -> dict[str, Any]:
+def summarise(per_paper: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Shares per step, over all cells and averaged per paper."""
     total = {k: sum(c.get(k, 0) for c in per_paper.values()) for k in COUNTS}
     out: dict[str, Any] = {
@@ -172,7 +201,7 @@ def score(
     """
     papers = gold_papers(gold_dir)
     ledger = legacy.module("ledger")
-    per_paper: dict[str, dict[str, int]] = {}
+    per_paper: dict[str, dict[str, Any]] = {}
     for work in works:
         paper = papers.get(work.work_id.lower())
         extraction, batch = outputs("extract", work), outputs("records", work)
