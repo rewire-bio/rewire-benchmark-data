@@ -46,6 +46,9 @@ def test_workspace_task_asks_for_cited_answers() -> None:
         "DockBench", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"none-check"})
     )
     assert metric.NONE_NOTE in tried.system and tried.extra["tweaks"] == ["none-check"]
+    assert "budget" not in tried.extra
+    local, *_ = metric.workspace_task("DockBench", HEADINGS, Vocab(), space(), ["EF1%"], context=32768)
+    assert local.extra["budget"][0] == metric.reading_budget(32768, local.system, local.prompt)
 
 
 def test_decide_in_the_workspace_keeps_only_cited_answers(tmp_path: Path) -> None:
@@ -236,7 +239,7 @@ def test_the_reading_budget_fits_the_local_context() -> None:
     from kb.pipeline.agent import metric
 
     assert metric.reading_budget(None, "s", "p") is None
-    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 7_500 - 750) * 0.5)
+    assert metric.reading_budget(32768, "s" * 30_000, "p" * 3_000) == int((32768 - 7_500 - 750) * 0.7)
     assert metric.reading_budget(1000, "s" * 30_000, "") == 0
     assert tools.tokens("| 1 | ours | 25.3 |") == 9 and tools.tokens("enrichment") == 3
 
