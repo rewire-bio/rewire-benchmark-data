@@ -31,6 +31,7 @@ with `--record <round>`, including its per-question outcomes.
 | r1 | fff3facd | 4k context (Ollama default) | - | - | - | - | void: input cut off, every answer "none" |
 | r2 | a01bbf34 | 32k context | - | - | - | 2 | void: papers 1-2 replayed 4k answers; paper 3 overflowed 32k and Ollama ran out of memory |
 | r3 | e9cb9b2e | 32k, 6k-char results, half-context reading budget in characters, 15 turns | 0.189 [0.014, 0.467] | 0.220 | 0.591 | 8 of 10 | baseline (no per-question outcomes kept) |
+| r4 (1st try) | d6979537 | fixes only | - | - | - | 2 | stopped: paper 3 (brca) prompt reached 32,863 tokens; the model's own reasoning and call arguments (~9k) were not in the budget |
 
 Writer rules on the same 8 papers: found 0.000, wrong 0.125, none 0.875.
 
@@ -48,7 +49,10 @@ more tokens per character than prose.
   unless the server reports a context, so paid providers are unaffected).
 - PR 755: reading budget counted in tokens (`tools.tokens`: one per mark, one per four letters),
   not characters (small-model). The nudge pass offers only `record` (general: an agent asked to
-  answer should not read on).
+  answer should not read on). After the first r4 try: the budget covers the whole session after
+  the prompt (70% of what is left), each call costs its result x 1.3 (`tokens` runs 10-40% under
+  Ollama's tokenizer on page text) plus 450 tokens for the model's own turn, and a result that
+  would pass the budget is not given (small-model).
 
 ## Trials
 

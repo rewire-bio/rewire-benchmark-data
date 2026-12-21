@@ -25,7 +25,7 @@ from typing import Any
 from kb.pipeline import legacy
 from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task
 from kb.pipeline.agent.paper import READING_NOTE, VIEW_NOTE, Paper, Vision, reading_tools
-from kb.pipeline.agent.tools import Transcript, tokens, workspace_tools
+from kb.pipeline.agent.tools import CALL_COST, RESULT_CHARS, TOKEN_SCALE, Transcript, tokens, workspace_tools
 from kb.pipeline.agent.workspace import Workspace
 
 ARTICLE_SUFFIX = {"article-xml": ".xml", "article-html": ".html", "article-pdf": ".pdf"}
@@ -79,12 +79,12 @@ WORKSPACE_NUDGE = (
     "names a metric, with its concept number, the locator you opened and the exact words there."
 )
 SESSION_LABELS = 25  # labels asked in one agent session
-READING_SHARE = 0.5  # of the context left after the prompt; the rest is the model's own turns
+READING_SHARE = 0.7  # of the context left after the prompt, for tool results and the model's turns
+# (tools.CALL_COST); the rest is headroom for the final record turn and estimate error
 
 
 def reading_budget(context: int | None, system: str, prompt: str) -> int | None:
-    """Tokens of tool output (tools.tokens) one session may read inside a `context`-token window
-    (None: no limit)."""
+    """Tokens one session may add after its prompt inside a `context`-token window (None: no limit)."""
     if context is None:
         return None
     return max(0, int((context - tokens(system) - tokens(prompt)) * READING_SHARE))
@@ -316,6 +316,8 @@ def workspace_task(
     extra = {"workspace": space.key(), "vision": vision.model if vision else None}
     if tweaks:
         extra["tweaks"] = sorted(tweaks)
+    if budget is not None:  # a change to the budget's rules must not replay answers made under the old ones
+        extra["budget"] = [budget, READING_SHARE, TOKEN_SCALE, CALL_COST, RESULT_CHARS]
     task = Task(
         system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True, answer_tool="record"
     )
