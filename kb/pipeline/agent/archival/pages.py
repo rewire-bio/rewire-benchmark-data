@@ -13,8 +13,15 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
-META_KEEP = re.compile(r"^(citation_|dc\.|prism\.|og:title|og:type)", re.I)
-PART = 3000  # characters of text in one part
+# The tags that say what the page is and where its files are. Not citation_reference or
+# citation_author_institution: a page can carry hundreds, and a small model reads every token.
+META_KEEP = re.compile(
+    r"^(citation_(title|doi|pdf_url|xml_url|full_html_url|fulltext_html_url|publisher|journal_title|date"
+    r"|publication_date|online_date|firstpage|abstract_html_url|supplementary_material|dataset)|dc\.identifier"
+    r"|dc\.type|og:title|og:type)$",
+    re.I,
+)
+PART = 1500  # characters of text in one part: small models pay for every token
 FILE_LINK = re.compile(r"\.(?:pdf|xml|docx?|xlsx?|zip|csv|tsv|pptx?|gz|tar|txt)(?:[?#]|$)|/pdf\b|download", re.I)
 SUPP_WORDS = re.compile(
     r"supplement|supporting|additional file|extended data|source data|\bdataset\b|\bmmc\d|/esm/|moesm|media-\d"
@@ -57,16 +64,16 @@ class Page:
     def link(self, ref: int) -> Link | None:
         return next((ln for ln in self.links if ln.ref == ref), None)
 
-    def summary(self, part: int = 1, max_links: int = 80) -> str:
+    def summary(self, part: int = 1, max_links: int = 30) -> str:
         """What the agent sees when it opens or reads a page."""
         lines = [f"URL: {self.url}", f"Title: {self.title}"]
         if self.bot_check:
             lines.append("NOTE: this page is a bot check or an access block; a script cannot get past it.")
         for name in sorted(self.meta):
-            for value in self.meta[name][:6]:
+            for value in self.meta[name][:3]:
                 lines.append(f"meta {name}: {value[:200]}")
         if self.headings:
-            lines.append("Headings: " + " | ".join(h[:80] for h in self.headings[:30]))
+            lines.append("Headings: " + " | ".join(h[:60] for h in self.headings[:15]))
         files = self.file_links()
         if files:
             lines.append("File and supplement links:")
@@ -77,7 +84,7 @@ class Page:
         lines.append(self.part(part))
         return "\n".join(lines)
 
-    def all_links(self, start: int = 0, count: int = 100) -> str:
+    def all_links(self, start: int = 0, count: int = 40) -> str:
         chosen = self.links[start : start + count]
         out = [f"Links {start + 1} to {start + len(chosen)} of {len(self.links)}:"]
         out += [f"  [{ln.ref}] {ln.text[:80]} -> {ln.href[:200]}" for ln in chosen]

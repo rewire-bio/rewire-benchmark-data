@@ -17,16 +17,27 @@ from kb.pipeline.agent.archival.workspace import FULL_TEXT, Workspace
 
 def run(request: str, web: Web, max_actions: int = 40, workspace: Workspace | None = None) -> archival_task.Result:
     ws = workspace or Workspace(request, web, max_actions=max_actions)
+    decided = attempt(ws)
+    if decided == "archived":
+        ws.submit("fixed policy")
+    elif decided in ("not_a_paper", "not_found"):
+        ws.give_up(decided, "fixed policy")
+    else:
+        ws.give_up("closed", "fixed policy: no copy passed")
+    return _result(ws)
+
+
+def attempt(ws: Workspace) -> str | None:
+    """Do what code alone can: archived, not_a_paper or not_found when that is plain, else None (the
+    workspace then holds what was tried, for the agent to carry on from)."""
     if ws.rec is None:
-        found = ws.find_paper(request)
+        found = ws.find_paper(ws.request)
         if "[p1]" not in found:
-            ws.give_up("not_found", "no record")
-            return _result(ws)
+            return "not_found"
         ws.choose_paper("p1")
     rec = ws.rec or {}
     if DEPOSIT_HINT.search(rec.get("doi") or "") or (rec.get("type") or "") in ("dataset", "software"):
-        ws.give_up("not_a_paper", "a data or software deposit")
-        return _result(ws)
+        return "not_a_paper"
     for i, c in enumerate(list(ws.copies), 1):
         if c.kind == "file" and c.role != "supplement" and not _have_full(ws):
             ws.fetch(f"c{i}", "preprint" if c.role == "preprint" else c.role)
@@ -46,11 +57,7 @@ def run(request: str, web: Web, max_actions: int = 40, workspace: Workspace | No
             # A full-text page (PMC's, a journal's HTML view) is the article when no PDF can be had.
             ws.fetch(page.url, "article-html")
         _supplements(ws, page)
-    if _have_full(ws):
-        ws.submit("fixed policy")
-    else:
-        ws.give_up("closed", "fixed policy: no copy passed")
-    return _result(ws)
+    return "archived" if _have_full(ws) else None
 
 
 def _have_full(ws: Workspace) -> bool:
@@ -64,10 +71,7 @@ def _supplements(ws: Workspace, page: page_mod.Page) -> None:
 
 
 def _result(ws: Workspace) -> archival_task.Result:
-    out = ws.outcome or {"status": "unfinished", "note": ""}
-    files = (
-        [{"role": k.role, "url": k.url, "sha256": k.sha256, "bytes": len(k.raw), "check": k.why} for k in ws.kept]
-        if out["status"] == "archived"
-        else []
-    )
-    return archival_task.Result(ws.request, out["status"], ws.rec, files, out.get("note", ""), ws.actions)
+    result = archival_task.finished(ws)
+    for f in result.files:
+        f.pop("raw", None)
+    return result
