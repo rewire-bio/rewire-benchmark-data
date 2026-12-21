@@ -6,6 +6,10 @@ Two sets, both in kb/pipeline/agent/archival/cases/:
   data deposits it was asked for, and the 7 malformed ids. Each case says what must happen:
   `archived` (a full text of this work), `closed` (no full text, every copy tried), `not_a_paper`,
   `not_found`, or `any` (archived scores as a win, closed is accepted).
+- `vague.jsonl`: requests written the way people write them, for 62 archived papers of the old eval
+  set: short names and citations ("BindCraft, Pacesa et al. 2025"), and titles with a typo, without
+  punctuation or cut short. Code alone takes the first search hit; these test choosing the work.
+  A record with the paper's title (its preprint or journal version) counts as the same work.
 - `regression`: the old eval set (kb/archive_agent/eval-set/papers.jsonl, 118 archived papers);
   each must be archived as the same work.
 
@@ -24,6 +28,7 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 HARD = HERE / "cases" / "hard.jsonl"
+VAGUE = HERE / "cases" / "vague.jsonl"
 REGRESSION = HERE.parents[2] / "archive_agent" / "eval-set" / "papers.jsonl"
 FULL_TEXT = {"article-pdf", "article-xml", "article-html", "preprint"}
 
@@ -49,7 +54,7 @@ def regression(path: Path = REGRESSION) -> list[dict[str, Any]]:
 def cases(sets: Iterable[str], split: str | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for s in sets:
-        out += load(HARD) if s == "hard" else regression() if s == "regression" else []
+        out += load(HARD) if s == "hard" else load(VAGUE) if s == "vague" else regression() if s == "regression" else []
     return [c for c in out if split in (None, "all", c.get("split"))]
 
 
@@ -59,7 +64,11 @@ def same_work(row: dict[str, Any], case: dict[str, Any]) -> bool:
         return True
     rec = row.get("record") or {}
     got = {(rec.get("work_id") or "").lower(), *(a.lower() for a in rec.get("aliases") or [])}
-    return bool(want & got)
+    if want & got:
+        return True
+    from kb.pipeline.agent.archival.copies import same_title
+
+    return bool(case.get("title")) and same_title(rec.get("title") or "", case["title"])
 
 
 def score(case: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
@@ -77,6 +86,7 @@ def score(case: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": case["id"],
         "set": case.get("set"),
+        "group": case.get("group"),
         "split": case.get("split"),
         "expect": expect,
         "status": status,
@@ -94,7 +104,7 @@ def summary(scores: list[dict[str, Any]]) -> dict[str, Any]:
 
     groups: dict[str, list[dict[str, Any]]] = {}
     for s in scores:
-        groups.setdefault(f"{s['set']}/{s['expect']}", []).append(s)
+        groups.setdefault(f"{s['set']}/{s.get('group') or s['expect']}", []).append(s)
     return {
         "cases": len(scores),
         "right": rate(scores, "right"),

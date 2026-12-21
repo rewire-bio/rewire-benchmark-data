@@ -80,6 +80,7 @@ class Workspace:
     actions: int = 0
     outcome: dict[str, Any] | None = None
     steps: list[dict[str, Any]] = field(default_factory=list)  # each model tool call and its reply's first line
+    last_search: str = ""  # a search code ran before handing the request to the agent
     find_copies: Any = copy_sources.find
     records_for: Any = copy_sources.records_for
 
