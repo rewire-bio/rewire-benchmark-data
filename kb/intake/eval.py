@@ -86,8 +86,11 @@ def pairs(gold: list[dict], items: dict, preds: list[dict], tau: float) -> dict[
     return out
 
 
-def score_paper(gold: list[dict], items: dict, preds: list[dict], built: dict, vocab, tau: float = 0.5) -> dict[str, int]:
-    """`built` is the writer's output: its records, and which spread values it attached to a result."""
+def score_paper(gold: list[dict], items: dict, preds: list[dict], built: dict, vocab, tau: float = 0.5,
+                misses: list[dict] | None = None) -> dict[str, int]:
+    """`built` is the writer's output: its records, and which spread values it attached to a result.
+    `misses`, when given, gets one entry per judged cell the writer got wrong: {"cell", "what"
+    (metric or system), "printed", "written", "gold"}."""
     batch, attached = built["records"], built.get("uncertainty_of") or {}
     found = pairs(gold, items, preds, tau)
     written = {r["attributes"]["extraction_id"]: r for r in batch if r["kind"] == "result"}
@@ -121,11 +124,17 @@ def score_paper(gold: list[dict], items: dict, preds: list[dict], built: dict, v
         if concept:
             n["metric_judged"] += 1
             n["metric_agree"] += rec["attributes"]["metric"] == concept
+            if misses is not None and rec["attributes"]["metric"] != concept:
+                misses.append({"cell": cell["cell_id"], "what": "metric", "printed": sem.get("metric_printed") or "",
+                               "written": rec["attributes"]["metric"], "gold": concept})
         if sem.get("system_printed"):
             n["system_judged"] += 1
             ours = system.get(rec["id"], "")
             n["system_agree"] += same(ours, sem["system_printed"])
             n["system_within"] += same(ours, sem["system_printed"]) or within(ours, sem["system_printed"])
+            if misses is not None and not same(ours, sem["system_printed"]):
+                misses.append({"cell": cell["cell_id"], "what": "system", "printed": sem["system_printed"],
+                               "written": ours, "gold": sem["system_printed"]})
     # Records the writer made for labels judged to name a system: how many the gold also names as one.
     named = [c["semantic"]["system_printed"] for c in gold if (c.get("semantic") or {}).get("system_printed")]
     for rec in batch:

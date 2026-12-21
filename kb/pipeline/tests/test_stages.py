@@ -548,7 +548,7 @@ def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
 
     def rules(work, extraction, cat):
         seen["args"] = (work.work_id, extraction.extractor_version, cat)
-        return {"writer_system_named": 0.5}
+        return {"writer_system_named": 0.5, "notes": ['writer system x3: "BLASSO" written split 4']}
 
     linked.settings["writer_rules"] = rules
     linked.settings["benchmark_items"] = lambda: {}
@@ -556,6 +556,7 @@ def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
     assert ev.metrics["writer_system_named"] == 0.5 and seen["args"][:2] == ("doi:10.1/x", "v")
+    assert ev.notes[0] == 'writer system x3: "BLASSO" written split 4' and "notes" not in ev.metrics
     assert "writer_system_named" not in stage.evaluate(make_work(), out, {}, linked).metrics
 
     def broken(work, extraction, cat):
@@ -564,3 +565,15 @@ def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
     linked.settings["writer_rules"] = broken
     ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
     assert ev.notes[0].startswith("writer rules not scored: KeyError")
+
+
+def test_writer_rules_list_the_commonest_wrong_answers_first():
+    from kb.pipeline import writer_rules
+
+    miss = {"what": "metric", "printed": "Frac. hits (%)", "written": "proportion", "gold": "recall"}
+    other = {"what": "system", "printed": "BLASSO", "written": "", "gold": "BLASSO"}
+    assert writer_rules.commonest([miss, other, miss], kept=5) == [
+        'writer metric x2: "Frac. hits (%)" written proportion, gold recall',
+        'writer system x1: "BLASSO" written (none)',
+    ]
+    assert len(writer_rules.commonest([other] * 3 + [miss], kept=1)) == 1
