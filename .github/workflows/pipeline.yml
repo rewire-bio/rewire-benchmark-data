@@ -62,6 +62,11 @@ on:
         type: choice
         options: [ranked, model]
         default: ranked
+      link_voters:
+        description: "With link_matcher model: comma-separated Claude models that each answer; the majority wins (empty: Opus alone)"
+        required: false
+        type: string
+        default: ""
       llm_provider:
         description: "Where paid Claude calls go: anthropic (ANTHROPIC_API_KEY) or openrouter (OPENROUTER_API_KEY); same models and cache"
         required: false
@@ -101,6 +106,7 @@ env:
   FORCE: ${{ inputs.force || false }}
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
   LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
+  PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
   ROOT: ${{ github.workspace }}/.pipeline
 
 jobs:

@@ -588,3 +588,32 @@ def test_model_matcher_shows_a_caption_and_offers_the_systems_it_names(tmp_path)
     assert got["1"]["system"] == "m-dnabert2" and got["2"]["system"] is None and len(session.asked) == 1
     assert link_model.CAPTION_NOTE not in link_model.render("Paper B", link_model.questions(
         [{**base, "id": "3", "labels": ["DNABERT-2", "MCC"]}], cat)[0], store.records)
+
+
+def test_model_matcher_takes_the_majority_of_several_models(tmp_path, monkeypatch):
+    import link_model
+
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    base = {"paper": "src-a", "paper_title": "Paper A on GUE", "locator": ""}
+    items = [{**base, "id": "1", "labels": ["DNABERT-2", "MCC"]}]
+
+    class Voters(FakeSession):
+        """Opus says new, the other two pick the first candidate."""
+        def ask(self, model, system, content, schema, repeat, effort="high", max_tokens=0):
+            out = super().ask(model, system, content, schema, repeat, effort, max_tokens)
+            self.asked[-1] = model
+            if model == "claude-opus-5-5":
+                out["data"]["answers"] = [{**a, "choice": "new"} for a in out["data"]["answers"]]
+            return out
+
+    session = Voters()
+    got = link_model.match_paper(items, cat, store.records, session,
+                                 models=["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"])
+    assert got["1"]["system"] == "m-dnabert2" and session.asked == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert link_model.match_paper(items, cat, store.records, Voters(), models=["claude-opus-5-5", "claude-sonnet-5-5"])["1"]["system"] is None
+    assert link_model.vote(["a", None, None, "a", "b"]) == "a" and link_model.vote([None]) is None
+    monkeypatch.setenv("PIPELINE_LINK_VOTERS", "claude-sonnet-5-5, claude-haiku-5-5")
+    assert link_model.voters() == ["claude-sonnet-5-5", "claude-haiku-5-5"]
+    monkeypatch.delenv("PIPELINE_LINK_VOTERS")
+    assert link_model.voters() == [link_model.MODEL]

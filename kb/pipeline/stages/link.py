@@ -88,7 +88,10 @@ class LinkStage(Stage):
     needs = ("extract",)
 
     def settings(self) -> dict[str, Any]:
-        return {"matcher": chosen_matcher()}
+        matcher = chosen_matcher()
+        if matcher == "model":
+            return {"matcher": matcher, "voters": legacy.module("link_model").voters()}
+        return {"matcher": matcher}
 
     def code_files(self) -> list[Path]:
         files = ["link_match.py", "link_catalogue.py", "link_store.py"]
