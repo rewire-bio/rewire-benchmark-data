@@ -25,6 +25,9 @@ TOOLSET = "PIPELINE_METRIC_TOOLSET"
 EFFORT = "medium"
 MAX_TURNS = 30
 WORKERS = 6  # sessions of one paper asked at once
+# The most one paper's sessions may cost in a run. Nearly every paper is named for under 30 cents; a
+# paper with a dozen wide tables asked for 1.93 dollars of sessions and was still asking (22 Dec 2026).
+PAPER_USD = 0.6
 # Labels are asked from the value outwards, so a table's row labels are asked only where its
 # columns name no metric: asking every label cost about $1 a paper (rounds.md, round 22).
 TWEAKS = frozenset({"nearest-first"})
@@ -105,6 +108,7 @@ def metrics(
             tweaks=TWEAKS,
             strict=True,
             workers=WORKERS,
+            ceiling=PAPER_USD,
         )
         return out
 
