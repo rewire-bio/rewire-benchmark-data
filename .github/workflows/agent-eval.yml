@@ -76,7 +76,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-eval
+  # One run per setup at a time; different models, sets and settings run side by side.
+  group: agent-eval-${{ inputs.provider }}-${{ inputs.model }}-${{ inputs.set }}-${{ inputs.toolset }}-${{ inputs.tweaks }}-${{ inputs.votes }}
   cancel-in-progress: false
 
 jobs:
