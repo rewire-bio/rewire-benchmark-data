@@ -773,6 +773,7 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
     def catalogue():
         cat = Cat()
         cat.store.records["model-b"] = {"name": "ToolB", "description": "a caller"}
+        cat.store.records["model-a"] = {"name": "Model A"}
         return cat
 
     linked.settings["catalogue"] = catalogue
@@ -831,6 +832,7 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
     ]
     assert "  its other labels: F1" in table
     assert "sentence: ToolC got 0.6" in loose and "Table:" not in loose
+    assert "c2: Model A." in match  # the system the paper's other values are linked to is offered too
     assert "c1: ToolB. a caller" in match and "Question 1: ToolB" in match and "the paper: HS is the high" in match
     assert stage.settings() == {"matcher": "resolve", "model": "claude-haiku-5-5"}
     assert {f.name for f in stage.code_files()} >= {"resolve.py", "context_probe.py"}

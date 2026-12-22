@@ -62,16 +62,16 @@ on:
         type: string
         default: ""
       link_matcher:
-        description: "Matcher of the link stage: ranked (free), model (paid, inside cap_usd) or resolve (two steps on the source store: name the system, then match it; paid, inside cap_usd)"
+        description: "Matcher of the link stage: resolve (the ranked links, then for values left unlinked a model names the system from the source store and matches it; paid inside cap_usd, and ranked alone when cap_usd is 0), ranked (free) or model (paid)"
         required: false
         type: choice
-        options: [ranked, model, resolve]
-        default: ranked
+        options: [resolve, ranked, model]
+        default: resolve
       link_resolve_model:
-        description: "With link_matcher resolve: the model that names and matches (empty: Haiku 5.5; deepseek/deepseek-v4.1-flash needs llm_provider openrouter)"
+        description: "With link_matcher resolve: the model that names and matches (deepseek/deepseek-v4.1-flash needs llm_provider openrouter; empty: Haiku 5.5)"
         required: false
         type: string
-        default: ""
+        default: "deepseek/deepseek-v4.1-flash"
       link_context:
         description: "What the link stage is shown around each value: extractor (its labels as extracted) or store (plus the row and column labels and caption the source store prints there)"
         required: false
@@ -87,8 +87,8 @@ on:
         description: "Where paid Claude calls go: anthropic (ANTHROPIC_API_KEY) or openrouter (OPENROUTER_API_KEY); same models and cache"
         required: false
         type: choice
-        options: [anthropic, openrouter]
-        default: anthropic
+        options: [openrouter, anthropic]
+        default: openrouter
       metric_agent:
         description: "Name metrics in the records stage with the metric agent, <provider>:<model> (e.g. openrouter:deepseek/deepseek-v4.1-flash); empty keeps the one-call step"
         required: false
@@ -125,11 +125,11 @@ env:
   # A dispatched run never spends more than the repository's automatic cap.
   CAP_USD: ${{ inputs.cap_usd || vars.PIPELINE_AUTO_CAP_USD || '0' }}
   FORCE: ${{ inputs.force || false }}
-  PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
+  PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'resolve' }}
   PIPELINE_LINK_CONTEXT: ${{ inputs.link_context || 'extractor' }}
-  PIPELINE_LINK_RESOLVE_MODEL: ${{ inputs.link_resolve_model || '' }}
+  PIPELINE_LINK_RESOLVE_MODEL: ${{ inputs.link_resolve_model || 'deepseek/deepseek-v4.1-flash' }}
   PIPELINE_TABLE_READER: ${{ inputs.table_reader }}
-  LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
+  LLM_PROVIDER: ${{ inputs.llm_provider || 'openrouter' }}
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
   PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
   ROOT: ${{ github.workspace }}/.pipeline
@@ -213,6 +213,11 @@ jobs:
         run: |
           extra=()
           [ "$FORCE" = "true" ] && extra+=(--force)
+          # The two-step linker is paid. A run given no money links with the free matcher alone.
+          if [ "$PIPELINE_LINK_MATCHER" = "resolve" ] && [ "${CAP_USD%.*}" = "0" ] && [ "${CAP_USD#*.}" = "$CAP_USD" ]; then
+            echo "cap_usd is 0: linking with the ranked matcher alone"
+            export PIPELINE_LINK_MATCHER=ranked
+          fi
           # shellcheck disable=SC2086
           uv run pipeline run $CHOICE --objects "$ROOT/objects" --from "$FROM" --to "$TO" --cap-usd "$CAP_USD" --root "$ROOT" \
             --summary "$RUNNER_TEMP/summary.md" "${extra[@]}"

@@ -195,9 +195,11 @@ def pick(choice: str, listed: list[str]) -> str | None:
     return "new" if choice == "new" else None
 
 
-def match_names(answers: dict[int, dict], paper: str, title: str, catalogue: Any, records: dict, ask: Any) -> None:
+def match_names(answers: dict[int, dict], paper: str, title: str, catalogue: Any, records: dict, ask: Any,
+                also: tuple[str, ...] = ()) -> None:  # fmt: skip
     """The second step of `resolve`: each distinct system name of the paper gets one record, or "new",
-    and every question that named it takes that answer."""
+    and every question that named it takes that answer. `also` are records offered as candidates
+    whatever the names are: the systems the paper is already known to evaluate."""
     named: dict[str, dict] = {}
     for a in answers.values():
         if a["system"]:
@@ -207,7 +209,9 @@ def match_names(answers: dict[int, dict], paper: str, title: str, catalogue: Any
     items = [{"id": n, "labels": [a["system"]], "locator": "", "paper": paper, "paper_title": title}
              for n, a in enumerate(named.values(), 1)]  # fmt: skip
     found = legacy.module("link_model").offered(items, catalogue)
-    listed = list(dict.fromkeys(e for item in items for e, _, _ in found[item["id"]]))
+    listed = list(
+        dict.fromkeys([e for item in items for e, _, _ in found[item["id"]]] + [e for e in also if e in records])
+    )
     lines = [f"Paper: {title}", "", "Candidates:" if listed else "Candidates: none"]
     lines += [
         f"c{n}: {records[e]['name']}. {(records[e].get('description') or '')[:220]}" for n, e in enumerate(listed, 1)
