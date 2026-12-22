@@ -599,6 +599,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         res_id = f"intake-{work}-result-{short(json.dumps(place, sort_keys=True, ensure_ascii=False), label.casefold(), metric)}"
         if pred.get("file") in origins:
             place["origin"] = origins[pred["file"]]  # the file at the pinned commit; not part of the id
+        if pred.get("printed_at"):
+            place["address"] = pred["printed_at"]  # the exact place in the archived file; not part of the id either
         if res_id in out:
             counts["duplicate"] += 1
             continue

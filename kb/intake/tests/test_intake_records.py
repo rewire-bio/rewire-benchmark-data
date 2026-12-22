@@ -76,6 +76,12 @@ def test_build_writes_linked_records_and_requests():
     assert by_kind["result"][0]["attributes"]["locator"]["table"] == "Table 1"
     again = records.build(doc, "src-x", "", Catalogue(), matcher, records.Vocab())
     assert [r["id"] for r in again["records"]] == [r["id"] for r in out["records"]]
+    # An address goes into the locator as given and changes nothing else, ids included.
+    printed = {"file": "a" * 64, "member": None, "kind": "pdf-rect", "value": "page=3&viewrect=1,2,3,4", "exact": "0.91"}
+    placed = records.build({**doc, "records": [{**doc["records"][0], "printed_at": printed}, *doc["records"][1:]]},
+                           "src-x", "", Catalogue(), matcher, records.Vocab())["records"]
+    held = [r["attributes"]["locator"].pop("address") for r in placed if "address" in r["attributes"].get("locator", {})]
+    assert held == [printed] and placed == out["records"]
     for ev in by_kind["evaluation"]:
         assert sorted(link["relation"] for link in ev["links"]) == ["assessment", "data", "system"]
         assert len(ev["attributes"]["comparison"]) == 9 and ev["attributes"]["comparison"]["split"] is None
