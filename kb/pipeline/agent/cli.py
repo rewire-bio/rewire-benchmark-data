@@ -22,7 +22,7 @@ from typing import Any
 
 from kb.pipeline import legacy
 from kb.pipeline import works as works_mod
-from kb.pipeline.agent import harness, metric
+from kb.pipeline.agent import harness, metric, store_space, table_reader
 from kb.pipeline.agent.harness import PROVIDERS, Runner
 from kb.pipeline.agent.paper import VISION_PRICES, Paper, Vision
 from kb.pipeline.agent.step import DATA_MEDIA
@@ -127,6 +127,26 @@ def spaces(
     return {paper: Workspace.build(found, get=get) for paper, found in files.items() if found}, vision
 
 
+def store_spaces(
+    args: argparse.Namespace, listed: dict[str, list[tuple[str, str]]]
+) -> tuple[dict[str, Workspace], Any]:
+    """The workspace of each paper over its normalised store (--toolset store), and the PDF table
+    reader that was paid for it (--table-reader, inside --cap-usd), if any."""
+    if args.toolset != "store":
+        return {}, None
+    read = works_mod.object_reader(args.objects, lambda sha: None)
+    reader = table_reader.Reader(args.cache, args.cap_usd, args.table_reader) if args.table_reader else None
+    out = {}
+    for paper, found in sorted(listed.items()):
+        files = [(sha, role, data) for role, sha in found if (data := read(sha)) is not None]
+        if files:
+            if reader is not None:
+                table_reader.warm(reader, [(sha, role, sha[:12], data) for sha, role, data in files])
+            doc = store_space.document(paper, files, reader, args.table_reader or "")
+            out[paper] = store_space.space(doc, [(r, d) for _, r, d in files if r in metric.ARTICLE_SUFFIX])
+    return out, reader
+
+
 def readings(args: argparse.Namespace, files: dict[str, list[tuple[str, bytes]]]) -> tuple[dict, Vision | None]:
     """The reading tools of each paper (--toolset paper), with one image model shared by all."""
     if args.toolset != "paper":
@@ -201,12 +221,18 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
     asked = questions(store, vocab, args.set, args.papers)
     papers = {i["paper"] for i in asked}
     titles = {p: (store.records.get(p) or {}).get("name") or "" for p in papers}
-    workspace = args.toolset == "workspace"
+    workspace = args.toolset in ("workspace", "store")
     listed = article_files(store, works, papers, data=workspace)
     files = loaded(listed, args.objects, file_names(works))
     paper_texts = texts(articles(files))
     reading, vision = readings(args, articles(files))
-    spaced, space_vision = spaces(args, files, github_get() if workspace and not args.offline else None)
+    spaced, space_vision = spaces(
+        args, files, github_get() if args.toolset == "workspace" and not args.offline else None
+    )
+    stored, reader = store_spaces(args, listed)
+    spaced = spaced or stored
+    if reader is not None:
+        print(f"PDF tables read by {reader.model}: ${reader.spent:.4f} {reader.counts}")
     vision = vision or space_vision
     print(f"{len(asked)} questions, {len(papers)} papers, full text for {sum(bool(t) for t in paper_texts.values())}")
     blind = [lm.blind(i) for i in asked]
@@ -353,10 +379,12 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
     m.add_argument(
         "--toolset",
-        choices=("text", "paper", "workspace"),
+        choices=("text", "paper", "workspace", "store"),
         default="text",
-        help="paper adds figures, sections, pages; workspace is the cited-evidence design (tables, data, code)",
+        help="paper adds figures, sections, pages; workspace is the cited-evidence design (tables, data, code); "
+        "store is the workspace tools over the paper's normalised store",
     )
+    m.add_argument("--table-reader", help="model that reads PDF tables for --toolset store (table_reader.PRICES)")
     m.add_argument("--allow-short-context", action="store_true", help="run a local model under MIN_CONTEXT tokens")
     m.add_argument("--offline", action="store_true", help="workspace without GitHub repositories")
     m.add_argument("--transcripts", type=Path, help="write each paper's tool calls and outputs here (JSONL)")

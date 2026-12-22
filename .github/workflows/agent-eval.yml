@@ -47,7 +47,7 @@ on:
         type: string
         default: "0"
       toolset:
-        description: "text (search only), paper (figures, sections), paper+images, workspace (cited answers; tables, data, code)"
+        description: "text (search only), paper (figures, sections), paper+images, workspace (cited answers; tables, data, code), store (the workspace tools over the normalised store, PDF tables read by Luna inside cap_usd)"
         required: true
         type: string
         default: "text"
@@ -128,7 +128,7 @@ jobs:
           [[ "$MODEL" =~ ^[a-z0-9./:-]+$ ]] || { echo "::error::model must be a model id"; exit 1; }
           [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || { echo "::error::effort must be low, medium, high, xhigh or max"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
-          [[ "$TOOLSET" =~ ^(text|paper|paper\+images|workspace|(rules|docling|page|image|text|pdf|crop)(,(rules|docling|page|image|text|pdf|crop))*)$ ]] || { echo "::error::toolset must be text, paper, paper+images or workspace (or arms for task tables)"; exit 1; }
+          [[ "$TOOLSET" =~ ^(text|paper|paper\+images|workspace|store|(rules|docling|page|image|text|pdf|crop)(,(rules|docling|page|image|text|pdf|crop))*)$ ]] || { echo "::error::toolset must be text, paper, paper+images, workspace or store (or arms for task tables)"; exit 1; }
           [[ "$VISION" =~ ^(none|[a-z0-9./:-]+@[0-9]+(\.[0-9]+)?)$ ]] || { echo "::error::vision must be none or model@cap_usd"; exit 1; }
       - name: Add the answers stored in the bucket
         run: scripts/ops/answers-sync.sh pull kb/linking/.cache
@@ -139,7 +139,7 @@ jobs:
           for f in works.jsonl files.jsonl; do
             aws s3 cp "s3://$R2_BUCKET/index/$f" "$RUNNER_TEMP/index/$f" --endpoint-url "$endpoint" --only-show-errors
           done
-          data=(); [[ "$TOOLSET" == workspace ]] && data=(--data)
+          data=(); [[ "$TOOLSET" == workspace || "$TOOLSET" == store ]] && data=(--data)
           if [ "$TASK" = context ]; then
             uv run python -m kb.pipeline.agent.context_probe keys --index "$RUNNER_TEMP/index" > "$RUNNER_TEMP/keys.txt"
           elif [ "$TASK" = tables ]; then
@@ -174,6 +174,7 @@ jobs:
           fi
           reading=(--toolset "${TOOLSET%+images}")
           [[ "$TOOLSET" == *+images ]] && reading+=(--images)
+          [[ "$TOOLSET" == store ]] && reading+=(--table-reader openai/gpt-5.6-luna)
           [[ "$VISION" != none ]] && reading+=(--vision-model "${VISION%@*}" --vision-cap-usd "${VISION#*@}")
           uv run python -m kb.pipeline.agent.cli "$TASK" --set "$SET" --papers "$PAPERS" --provider "$PROVIDER" \
             --model "$MODEL" --effort "$EFFORT" --cap-usd "$CAP_USD" --objects "$RUNNER_TEMP/objects" --cache kb/linking/.cache \
