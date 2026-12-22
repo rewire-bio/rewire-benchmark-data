@@ -22,8 +22,13 @@ VERSION = "1"
 TEXT_SUFFIX = (".md", ".txt", ".rst")
 DELIMITED = {".csv": ",", ".tsv": "\t"}
 MAX_MEMBER_BYTES = 20_000_000
-TITLES = ("title", "h1", "h2", "h3")
+TITLES = ("title", "label", "h1", "h2", "h3")
+FLOATS = ("table-wrap", "fig", "figure")  # a passage inside one stands under its label
+SECTIONS = ("sec", "section", "abstract")
 A1 = re.compile(r"^'(.*)'!([A-Z]+)(\d+)$")
+
+
+NO_READER = "a PDF, and no table reader was given"  # its paragraphs are read, its tables are not
 
 
 class Unresolved(Exception):
@@ -238,9 +243,11 @@ def read_markup(data: bytes, html: bool, at: dict[str, Any], number: int) -> tup
     passages = []
     for p in tree.iter():
         inside = {tag(a) for a in p.iterancestors()}
-        if tag(p) != "p" or not text_of(p) or inside & {"table-wrap", "table", "fig", "figure", "ref-list", "p"}:
+        # A caption or a footnote is prose too. The cells of a table are not: they are its cells.
+        if tag(p) not in ("p", "figcaption") or not text_of(p) or inside & {"table", "ref-list", "p", "figcaption"}:
             continue
-        titled = (child(a, *TITLES) for a in p.iterancestors() if tag(a) in ("sec", "section", "abstract"))
+        floats = [a for a in p.iterancestors() if tag(a) in FLOATS]
+        titled = (child(a, *TITLES) for a in floats or p.iterancestors() if tag(a) in (*FLOATS, *SECTIONS))
         heading = next((text_of(t) for t in titled if t is not None), "")
         address = Address(**at, kind="xpath", value=tree.getpath(p), exact=text_of(p))
         passages.append(Passage(id=f"p{number + len(passages)}", section=heading, text=text_of(p), address=address))
@@ -267,6 +274,24 @@ def read_text(data: bytes, at: dict[str, Any], name: str, number: int) -> list[P
 
 
 Read = tuple[list[Table], list[Passage], dict[str, str]]
+MAX_TABLE_CELLS = 20_000  # a longer table is per-item data; its first rows show what it holds
+
+
+def capped(tables: list[Table], name: str) -> tuple[list[Table], dict[str, str]]:
+    """Each table cut to the rows that fit in MAX_TABLE_CELLS, and what was cut. A sheet of raw
+    per-item rows can hold a million cells, and the store is read whole by every later stage."""
+    out, cut = [], {}
+    for table in tables:
+        if len(table.cells) <= MAX_TABLE_CELLS:
+            out.append(table)
+            continue
+        last = sorted(c.row for c in table.cells)[MAX_TABLE_CELLS]  # the first row that does not fit whole
+        kept = [c for c in table.cells if c.row < last]
+        cut[f"{name} {table.label}"] = (
+            f"rows from {last} of {table.rows} not read: the table has {len(table.cells)} cells, over {MAX_TABLE_CELLS}"
+        )
+        out.append(table.model_copy(update={"cells": kept, "rows": last - 1}))
+    return out, cut
 
 
 def read_file(sha: str, name: str, data: bytes, member: str | None = None, start: tuple[int, int] = (1, 1),
@@ -277,21 +302,27 @@ def read_file(sha: str, name: str, data: bytes, member: str | None = None, start
     kind = kind_of(member or name, data)
     try:
         if kind in ("csv", "tsv"):
-            return read_delimited(data, DELIMITED["." + kind], at, shown_name, start[0]), [], {}
+            tables, cut = capped(read_delimited(data, DELIMITED["." + kind], at, shown_name, start[0]), shown_name)
+            return tables, [], cut
         if kind == "xlsx":
-            return read_sheets(data, at, start[0]), [], {}
+            tables, cut = capped(read_sheets(data, at, start[0]), shown_name)
+            return tables, [], cut
         if kind in ("xml", "html"):
             return (*read_markup(data, kind == "html", at, start[0]), {})
         if kind == "text":
             return [], read_text(data, at, shown_name, start[1]), {}
-        if kind == "pdf" and tables_of is not None:
-            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of)
-            return [t.model_copy(update={"read_by": by}) for t in tables], [], unread
+        if kind == "pdf":
+            pages = pdf.pages_of(data)
+            passages, lost = pdf.read_prose(pages, at, shown_name, start[1])
+            if tables_of is None:
+                return [], passages, {**lost, shown_name: NO_READER}
+            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of, pages)
+            return [t.model_copy(update={"read_by": by}) for t in tables], passages, {**lost, **unread}
         if kind == "zip" and member is None:
             return read_archive(sha, data, start, tables_of, by)
     except Exception as error:
         return [], [], {shown_name: f"unreadable: {type(error).__name__}"}
-    why = {"zip": "an archive inside an archive", "pdf": "a PDF, and no table reader was given"}
+    why = {"zip": "an archive inside an archive"}
     return [], [], {shown_name: why.get(kind, "no reader for this kind of file")}
 
 

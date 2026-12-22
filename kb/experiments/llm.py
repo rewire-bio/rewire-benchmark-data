@@ -32,6 +32,8 @@ PRICES = {
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-fable-5-2": (8.00, 40.00),
+    # Not Claude: asked through OpenRouter only, under its own id (price read there 22 Dec 2026).
+    "deepseek/deepseek-v4.1-flash": (0.13, 0.59),
 }
 # Asked when the pinned model refuses a call, in runs that build the knowledge base. Experiments
 # that compare models leave it off.
@@ -208,7 +210,10 @@ STOPS = {"stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"
 
 
 def openrouter_model(model: str) -> str:
-    """OpenRouter's id of a pinned Claude model: claude-haiku-5-5 is anthropic/claude-haiku-5.5."""
+    """OpenRouter's id of a pinned model: claude-haiku-5-5 is anthropic/claude-haiku-5.5; a model
+    pinned under OpenRouter's own id ("deepseek/...") keeps it."""
+    if "/" in model:
+        return model
     name, major, minor = model.rsplit("-", 2)
     return f"anthropic/{name}-{major}.{minor}"
 

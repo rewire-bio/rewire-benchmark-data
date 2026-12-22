@@ -31,7 +31,7 @@ def test_markup_and_data_are_read_and_the_articles_pdf_is_left_to_its_markup(ctx
     ctx.settings["read_object"] = lambda s: None if held.get(s) == b"gone" else held.get(s)
     stage = structure.StructureStage()
     out = stage.run(paper, {}, ctx)
-    assert (out.table_reader, out.cost_usd, len(out.document.tables), len(out.document.passages)) == ("", 0.0, 2, 2)
+    assert (out.table_reader, out.cost_usd, len(out.document.tables), len(out.document.passages)) == ("", 0.0, 2, 4)
     why = {k.split(":")[1]: v for k, v in out.document.unread.items()}
     assert why == {"article-pdf": "the article's markup is read instead", "other": "not held"}
     ev = stage.evaluate(paper, out, {}, ctx)

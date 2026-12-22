@@ -6,7 +6,7 @@ import json
 import pytest
 
 from kb.pipeline.agent import table_reader
-from kb.pipeline.structure import pdf, read, store
+from kb.pipeline.structure import locate, pdf, read, store
 
 HIGH = 792
 PRINTED = [
@@ -111,8 +111,35 @@ def zipped_pdf(data: bytes) -> bytes:
     return out.getvalue()
 
 
+def test_a_pdfs_paragraphs_are_passages_with_the_rectangle_that_holds_them():
+    lines = [
+        "The first paragraph runs over two",
+        "lines and ends here.",
+        "A second one starts further in and",
+        "goes on.",
+    ]
+    left = [(72, 100 + 12 * i, text) for i, text in enumerate(lines)]
+    left[2] = (84, left[2][1], left[2][2])
+    right = [(330, 100, "A second column of five words"), (330, 112, "continues below it.")]
+    crossing = [(72, 300, "Five words that sit below"), (72, 312, "a note"), (120, 306, "x")]  # x lies in their box
+    data = make_pdf([[*left, *right, (72, 200, "12"), *crossing]])
+    sha = hashlib.sha256(data).hexdigest()
+    doc = store.build("w", [(sha, "article-pdf", "a.pdf", data)])
+    assert [p.text for p in doc.passages] == [
+        "The first paragraph runs over two lines and ends here.",
+        "A second column of five words continues below it.",
+        "A second one starts further in and goes on.",
+    ]
+    assert {p.section for p in doc.passages} == {"page 1"} and store.check(doc, {sha: data}.get) == []
+    assert doc.unread[f"{sha[:12]}:a.pdf prose"].startswith("1 blocks of text not read")
+    assert doc.unread[f"{sha[:12]}:a.pdf"] == "a PDF, and no table reader was given"
+    found = locate.Locator(doc)
+    assert found.sentence(sha, "two", "runs over two lines")[0] == doc.passages[0].address
+    assert found.sentence(sha, "two", "runs over two li- nes")[0] == doc.passages[0].address  # a word cut at a line end
+
+
 def test_a_pdf_without_a_reader_or_an_answer_is_listed_unread():
-    assert list(built(None).unread.values()) == ["a PDF, and no table reader was given"]
+    assert list(built(None).unread.values()) == ["a PDF, and no table reader was given"] and built(None).passages
     doc = built(lambda data, number, lines: None)
     assert doc.tables == [] and list(doc.unread.values()) == ["the table reader gave no answer"]
     assert built(pdf.ruled).tables == []  # nothing is ruled on this page
@@ -302,9 +329,8 @@ def test_agents_find_read_view_and_cite_through_the_store(tmp_path):
         "t1!r4c3 prints: 0.85", "table: Table 1 Table 1. Accuracy of callers", "headings above: Score > Recall",
         "labels in its row: Strelka"]  # fmt: skip
     assert tools.cell("t1").startswith("t1 is not a cell") and "no cell at row 99" in tools.cell("t1!r99c1")
-    assert tools.find("union caller").startswith("p1 | Methods | Union required") or "p2 | Methods" in tools.find(
-        "union caller"
-    )
+    assert " | Methods | Union required one caller." in tools.find("union caller")
+    assert tools.find("three callers").startswith("p1 | page 1 | Methods. We ran three callers")  # the PDF's prose
     assert tools.find("zzz") == "No passage holds all of those words."
     assert tools.view("t1")[:4] == b"\x89PNG" and tools.view("t1!r4c3")[:4] == b"\x89PNG"
     passage = tools.find("union caller").split(" | ")[0]

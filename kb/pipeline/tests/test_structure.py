@@ -74,7 +74,8 @@ def test_markup_tables_keep_spans_headers_caption_and_paths():
     assert by_place[2, 3].text == "HS-F" and by_place[3, 3].text == "0.95" and not by_place[3, 2].header
     assert (4, 2) not in by_place and by_place[4, 3].col_span == 1  # an empty cell is not stored; a bad span is 1
     assert store.grid_of(table)[0] == ["Length", "Precision", "Precision"] and store.grid_of(table)[1][0] == "Length"
-    assert [p.section for p in doc.passages] == ["", "Methods"]
+    assert [p.section for p in doc.passages] == ["", "Methods", "Table 1.", "Table 1."]
+    assert [p.text for p in doc.passages[2:]] == ["Precision by mode.", "HS-F: filtered."]  # caption and footnote
     assert doc.passages[1].text == "We ran DRAGEN in high-sensitivity mode, hereafter DRAGEN HS."
     assert store.check(doc, held.get) == []
 
@@ -252,6 +253,15 @@ def test_context_carries_a_group_label_down_its_rows(tmp_path):
     cell = next(c for c in doc.tables[0].cells if c.text == "2")
     assert again.at(cell.address) == ("t1", 3, 3) and again.context(*again.at(cell.address))["rows"] == ["A", "y"]
     assert again.at(cell.address.model_copy(update={"value": "cell=9,9"})) is None
+
+
+def test_a_table_of_per_item_rows_is_cut_and_the_cut_is_reported(monkeypatch):
+    monkeypatch.setattr(read, "MAX_TABLE_CELLS", 5)
+    doc, held = one("raw.tsv", b"id\tscore\n" + b"".join(b"%d\t0.%d\n" % (i, i) for i in range(1, 6)))
+    table = doc.tables[0]
+    assert (table.rows, len(table.cells), table.cells[-1].text) == (2, 4, "0.1")  # whole rows only
+    assert list(doc.unread.values()) == ["rows from 3 of 6 not read: the table has 12 cells, over 5"]
+    assert store.check(doc, held.get) == []
 
 
 def test_an_empty_delimited_file_has_no_table():

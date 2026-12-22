@@ -62,11 +62,16 @@ on:
         type: string
         default: ""
       link_matcher:
-        description: "Matcher of the link stage: ranked (free) or model (paid, inside cap_usd)"
+        description: "Matcher of the link stage: ranked (free), model (paid, inside cap_usd) or resolve (two steps on the source store: name the system, then match it; paid, inside cap_usd)"
         required: false
         type: choice
-        options: [ranked, model]
+        options: [ranked, model, resolve]
         default: ranked
+      link_resolve_model:
+        description: "With link_matcher resolve: the model that names and matches (empty: Haiku 5.5; deepseek/deepseek-v4.1-flash needs llm_provider openrouter)"
+        required: false
+        type: string
+        default: ""
       link_context:
         description: "What the link stage is shown around each value: extractor (its labels as extracted) or store (plus the row and column labels and caption the source store prints there)"
         required: false
@@ -122,6 +127,7 @@ env:
   FORCE: ${{ inputs.force || false }}
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
   PIPELINE_LINK_CONTEXT: ${{ inputs.link_context || 'extractor' }}
+  PIPELINE_LINK_RESOLVE_MODEL: ${{ inputs.link_resolve_model || '' }}
   PIPELINE_TABLE_READER: ${{ inputs.table_reader }}
   LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}

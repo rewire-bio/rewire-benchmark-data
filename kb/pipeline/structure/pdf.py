@@ -17,7 +17,7 @@ from collections.abc import Callable
 from statistics import median
 from typing import Any
 
-from kb.pipeline.structure.model import Address, Cell, Table
+from kb.pipeline.structure.model import Address, Cell, Passage, Table
 
 Word = dict[str, Any]  # text, x0, x1, top, bottom
 Box = tuple[float, float, float, float]  # left, top, right, bottom
@@ -253,13 +253,82 @@ def printed_at(value: str, pages: list[list[list[Word]]]) -> str | None:
     return line_text(inside(pages[int(found.group(1)) - 1], (left, top, left + wide, top + high)))
 
 
+GUTTER = 10.0  # points between two words that are not in the same column
+LEADING = 0.9  # a line belongs to the block above when it starts within this share of a line's height
+MIN_WORDS = 5
+INDENT = 6.0  # points a paragraph's first line starts further in
+
+
+def blocks_of(lines: list[list[Word]]) -> list[list[list[Word]]]:
+    """A page's words as blocks of lines: a line is cut where a gutter separates two columns, and a
+    piece joins the block right above it that it shares its width with."""
+    blocks: list[list[list[Word]]] = []
+    for line in lines:
+        pieces = [[line[0]]]
+        for word in line[1:]:
+            if word["x0"] - pieces[-1][-1]["x1"] > GUTTER:
+                pieces.append([word])
+            else:
+                pieces[-1].append(word)
+        for piece in pieces:
+            left, right, top = piece[0]["x0"], piece[-1]["x1"], min(w["top"] for w in piece)
+            high = max(w["bottom"] for w in piece) - top
+            for block in reversed(blocks):
+                last = block[-1]
+                shared = min(right, last[-1]["x1"]) - max(left, last[0]["x0"])
+                below = top - max(w["bottom"] for w in last)
+                near = -high * 0.5 <= below <= high * LEADING
+                if near and shared > 0.5 * min(right - left, last[-1]["x1"] - last[0]["x0"]):
+                    # a paragraph ends on a short line, and the next one starts further in
+                    widest = max(x[-1]["x1"] for x in block)
+                    ended = last[-1]["x1"] < widest - INDENT * 3 or left > last[0]["x0"] + INDENT
+                    if ended:
+                        blocks.append([piece])
+                    else:
+                        block.append(piece)
+                    break
+            else:
+                blocks.append([piece])
+    return blocks
+
+
+def read_prose(
+    pages: list[list[list[Word]]], at: dict[str, Any], name: str, number: int
+) -> tuple[list[Passage], dict[str, str]]:
+    """Each block of running text as a passage with its rectangle. A block is kept only when the
+    rectangle holds exactly its words, so a passage's address always leads back to its text."""
+    passages: list[Passage] = []
+    lost = 0
+    for n, lines in enumerate(pages, 1):
+        for block in blocks_of(lines):
+            words = [w for piece in block for w in piece]
+            if len(words) < MIN_WORDS or all(numeric_row(piece) for piece in block):
+                continue
+            text = " ".join(line_text(piece) for piece in block)
+            box = (min(w["x0"] for w in words), min(w["top"] for w in words),
+                   max(w["x1"] for w in words), max(w["bottom"] for w in words))  # fmt: skip
+            address = Address(**at, kind="pdf-rect", value=rect(n, box), exact=text)
+            if printed_at(address.value, pages) != text:
+                lost += 1
+                continue
+            passages.append(Passage(id=f"p{number + len(passages)}", section=f"page {n}", text=text, address=address))
+    return passages, (
+        {f"{name} prose": f"{lost} blocks of text not read: their words are not alone in a rectangle"} if lost else {}
+    )
+
+
 def read_pdf(
-    data: bytes, at: dict[str, Any], name: str, number: int, transcribe: Transcribe
+    data: bytes,
+    at: dict[str, Any],
+    name: str,
+    number: int,
+    transcribe: Transcribe,
+    pages: list[list[list[Word]]] | None = None,
 ) -> tuple[list[Table], dict[str, str]]:
     """The tables of each page that seems to hold one, and what was left out."""
     tables: list[Table] = []
     unread: dict[str, str] = {}
-    pages = pages_of(data)
+    pages = pages_of(data) if pages is None else pages
     for n, lines in enumerate(pages, 1):
         if not has_table(lines):
             continue

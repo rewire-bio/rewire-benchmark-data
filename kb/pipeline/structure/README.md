@@ -34,6 +34,7 @@ Each rule names what enforces it. A rule with no enforcement is a wish; do not a
 | 8 | The parser version is 12 hex of the sha256 of this package's code and the PDF table reader's name, so two readers or two versions of the code never share a folder. | `store.version`; `test_check_follows_table_addresses_and_the_version_names_the_reader` |
 | 9 | The pipeline writes the store for every paper, in the `structure` stage straight after `archive`, and checks every address again in that stage's eval. A paper whose only full text is a PDF fails the eval until a table reader is set. | `kb/pipeline/stages/structure.py`; `test_stage_order_and_aliases`; `test_a_pdf_only_paper_needs_a_reader` |
 | 10 | The extract stage puts the store's address on each value (`printed_at`) and counts every value without one by reason. An address is given only where the store prints the value. | `kb/pipeline/stages/extract.py`; `test_extract_addresses_each_value_and_counts_the_rest_by_reason`; `test_a_place_that_prints_something_else_is_refused` |
+| 11 | A table is stored up to 20,000 cells, in whole rows; the rows after that are listed in `unread`. A sheet of per-item rows can hold a million cells, and every later stage reads the store whole. | `read.capped`; `test_a_table_of_per_item_rows_is_cut_and_the_cut_is_reported` |
 
 These tests run in `pipeline-ci.yml` on every pull request, inside the 90% coverage gate.
 
@@ -105,6 +106,13 @@ value the gold rounds differently (0.625 shown as 0.63, gold 0.62). By text and 
 of 9,413. A sheet number is stored as the sheet prints it (`read.shown`: a fixed number of decimals,
 thousands, per cent), which is what a reader of the sheet copies.
 
+## PDF prose, captions and footnotes
+
+A PDF's running text is read for free: `pdf.read_prose` cuts each page's lines at column gutters, joins
+the pieces into paragraphs, and keeps a paragraph as a passage only when its rectangle holds exactly
+its words. The rest is counted in `unread`. In markup, the paragraphs of a table's caption and
+footnotes and of a figure's caption are passages too, under the table's or figure's label.
+
 ## PDF tables
 
 A PDF prints a table as loose words. `pdf.read_pdf` asks a reader for the grid of each table on a
@@ -118,8 +126,6 @@ go in `kb/pipeline/agent/ledger-tables.jsonl`; a reader becomes the default only
 
 ## Not built yet
 
-- **Captions and footnotes as passages.** A table's caption and footnotes are fields of the table; a
-  figure's caption is not read. 40 of 604 gold text values on the held papers are printed only there.
-- **PDF prose and scanned PDFs.** PDF tables are read (above); a PDF's paragraphs are not yet passages,
-  and a PDF with no text layer gives no cells, because nothing could be checked.
+- **Scanned PDFs and figures.** A PDF with no text layer gives no cells or passages, because nothing
+  could be checked. Values read from a figure have no address.
 - **Old spreadsheets (.xls), Word files, JSON.** Listed as `unread`.

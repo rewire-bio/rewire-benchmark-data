@@ -37,7 +37,7 @@ from kb.pipeline.structure import pdf, store
 MARKUP = ("article-xml", "article-html")
 MAX_BYTES = 60_000_000
 RULES = "ruling-lines"
-CACHE = Path(__file__).resolve().parents[2] / "linking/.cache"
+CACHE = Path(__file__).resolve().parents[2] / "experiments/.cache"  # kept between runs by the workflow
 
 
 def chosen_reader() -> str:
@@ -106,7 +106,8 @@ class StructureStage(Stage):
         pdfs = sum("no table reader was given" in v for v in doc.unread.values())
         notes = [f"{k}: {v}" for k, v in sorted(doc.unread.items())][:12] + misses[:5]
         return EvalResult(
-            status="pass" if not misses and (doc.tables or doc.passages) else "fail",
+            # a paper with no table at all and a PDF nobody read the tables of is not yet read
+            status="pass" if not misses and (doc.tables or (doc.passages and not pdfs)) else "fail",
             metrics={
                 "files": len(doc.files),
                 "tables": len(doc.tables),
