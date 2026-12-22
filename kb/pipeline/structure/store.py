@@ -12,6 +12,7 @@ point into the archive, never rows of this store.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -22,7 +23,16 @@ from kb.pipeline.structure import pdf
 from kb.pipeline.structure import read as readers
 from kb.pipeline.structure.model import Address, Document, Parser, SourceFile, Table
 
-PARSER = Parser(name="kb.pipeline.structure", version=readers.VERSION)
+
+def version(by: str = "") -> str:
+    """The parser version: 12 hex of the sha256 of this package's code and the name of the PDF table
+    reader, so two readers, or two versions of the code, never write to the same folder."""
+    digest = hashlib.sha256(by.encode())
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
 Read = Callable[[str], "bytes | None"]
 
 
@@ -34,7 +44,7 @@ def build(work_id: str, files: list[tuple[str, str, str, bytes]], tables_of: pdf
           by: str = "") -> Document:  # fmt: skip
     """`files` are (sha256, role, name, bytes) of one work's archived files. `tables_of` proposes the
     grids of PDF tables and `by` names it (a model id, or "ruling lines"); without it PDFs are listed as unread."""
-    doc = Document(work_id=work_id, parser=PARSER, files=[])
+    doc = Document(work_id=work_id, parser=Parser(name="kb.pipeline.structure", version=version(by)), files=[])
     for sha, role, name, data in sorted(files, key=lambda f: (f[1], f[0])):
         doc.files.append(SourceFile(sha256=sha, role=role, name=name))
         tables, passages, unread = readers.read_file(
@@ -54,7 +64,8 @@ def addresses(doc: Document) -> list[tuple[str, Address]]:
 
 
 def check(doc: Document, read: Read) -> list[str]:
-    """Each address that does not resolve to its `exact` text in the original, with why."""
+    """Each cell or passage address that does not resolve to its `exact` text in the original, and
+    each table address that names no region of its file, with why."""
     names = {f.sha256: f.name for f in doc.files}
     misses = []
     cache: dict = {}
@@ -70,6 +81,13 @@ def check(doc: Document, read: Read) -> list[str]:
             continue
         if found != address.exact:
             misses.append(f"{where}: {address.value} prints {found[:60]!r}, not {address.exact[:60]!r}")
+    for table in doc.tables:
+        data = read(table.address.file)
+        try:
+            if data is not None:  # a file that is not held is already a miss of each of the table's cells
+                readers.exists(table.address, data, names.get(table.address.file, ""), cache)
+        except readers.Unresolved as error:
+            misses.append(f"{table.id}: {error}")
     return misses
 
 
@@ -131,10 +149,10 @@ class Index:
 
     def tables(self, query: str = "") -> list[dict]:
         """Every table, or those whose label, caption or footnotes hold every word of the query."""
-        sql = "select id, label, caption, footnotes, rows, cols from tbl"
+        sql = "select id, label, caption, footnotes, rows, cols, read_by from tbl"
         if phrase(query):
             sql += " where id in (select tbl from caption where caption match ?)"
-        keys = ("id", "label", "caption", "footnotes", "rows", "cols")
+        keys = ("id", "label", "caption", "footnotes", "rows", "cols", "read_by")
         return [
             dict(zip(keys, r, strict=True)) for r in self.db.execute(sql, (phrase(query),) if phrase(query) else ())
         ]
@@ -147,11 +165,35 @@ class Index:
         keys = ("row", "col", "row_span", "col_span", "header", "text")
         return [{**dict(zip(keys, r[:6], strict=True)), "address": Address.model_validate_json(r[6])} for r in rows]
 
+    def address(self, ref: str) -> Address:
+        """The address a short reference stands for: `t3` (a table), `t3!r4c2` (the cell at row 4,
+        column 2) or `p12` (a passage). These are what agents cite; a record stores the address."""
+        found = REF.fullmatch(ref.strip())
+        if not found:
+            raise KeyError(f"not a reference: {ref} (use t3, t3!r4c2 or p12)")
+        if found.group("passage"):
+            row = self.db.execute("select address from passage where id = ?", (found.group("passage"),)).fetchone()
+        elif found.group("row"):
+            at = [
+                c
+                for c in self.cells(found.group("table"))
+                if covers(c, int(found.group("row")), int(found.group("col")))
+            ]
+            return at[0]["address"] if at else self._none(ref)
+        else:
+            row = self.db.execute("select address from tbl where id = ?", (found.group("table"),)).fetchone()
+        return Address.model_validate_json(row[0]) if row else self._none(ref)
+
+    @staticmethod
+    def _none(ref: str) -> Address:
+        raise KeyError(f"nothing at {ref}")
+
     def context(self, table: str, row: int, col: int) -> dict:
         """What a reader of the table sees around one cell: caption, headings above, labels to the left.
 
         Headings are the header cells over the column; where a file marks none (a spreadsheet), the
-        cells above that are not numbers. Labels are the same, to the left in the row.
+        cells above that are not numbers. Labels are the cells to the left in the row that are not
+        numbers, after the nearest row above that prints a single label (a section of the table).
         """
         found = self.db.execute("select label, caption, footnotes from tbl where id = ?", (table,)).fetchone()
         cells = self.cells(table)
@@ -162,13 +204,30 @@ class Index:
         names = [c for c in cells if (c["header"] if marked else not NUMBER.fullmatch(c["text"]))]
         above = [c["text"] for c in names if c["row"] < at[0]["row"] and c["col"] <= col < c["col"] + c["col_span"]]
         left = [c["text"] for c in cells if c["col"] < at[0]["col"] and c["row"] <= row < c["row"] + c["row_span"]]
+        alone: dict[int, list[dict]] = {}
+        for c in cells:
+            alone.setdefault(c["row"], []).append(c)
+        # a row that prints one label and nothing else heads the rows under it, up to the next such row
+        lone = [r[0] for n, r in sorted(alone.items()) if n < at[0]["row"] and len(r) == 1]
+        heads = [c["text"] for c in lone if not c["header"] and not NUMBER.fullmatch(c["text"])]
+        section = heads[-1:] if len(alone[at[0]["row"]]) > 1 else []
+        # a label printed once for a group of rows: where this row prints nothing in a column to the
+        # left, the label is the nearest one above it in that column, down to the last section row
+        floor = max((c["row"] for c in lone if not c["header"]), default=0)
+        mine = {k for c in alone[at[0]["row"]] for k in range(c["col"], c["col"] + c["col_span"])}
+        for k in sorted(set(range(1, at[0]["col"])) - mine if section or left else ()):
+            over = [c for c in cells if c["col"] == k and floor < c["row"] < at[0]["row"] and not c["header"]]
+            if over and not NUMBER.fullmatch(over[-1]["text"]):
+                left.insert(0, over[-1]["text"])
         return {
             "table": found[0], "caption": found[1], "footnotes": found[2], "columns": above,
-            "rows": [t for t in left if not NUMBER.fullmatch(t)], "text": at[0]["text"], "address": at[0]["address"],
+            "rows": [*section, *(t for t in left if not NUMBER.fullmatch(t))],
+            "text": at[0]["text"], "address": at[0]["address"],
         }  # fmt: skip
 
 
-NUMBER = re.compile(r"[-+\u2212]?[\d.,]+\s*%?")
+REF = re.compile(r"(?P<table>t\d+)(?:!r(?P<row>\d+)c(?P<col>\d+))?|(?P<passage>p\d+)")
+NUMBER = re.compile(r"[-+\u2212\u00b1(]*[\d.,]+\s*%?(\s*[(\u00b1]\s*[\d.,]+\s*%?\)?)?")
 
 
 def covers(cell: dict, row: int, col: int) -> bool:

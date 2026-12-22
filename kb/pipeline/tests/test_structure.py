@@ -131,6 +131,17 @@ def test_check_names_every_address_that_does_not_lead_back():
                                           "t1 r1 c2: not a csv-cell address: row=1"]  # fmt: skip
 
 
+def test_check_follows_table_addresses_and_the_version_names_the_reader():
+    doc, held = one("t.tsv", TSV)
+    assert doc.tables[0].address.value == "cell=1,1-3,2"
+    doc.tables[0].address.value = "cell=1,1-9,2"
+    assert store.check(doc, held.get) == ["t1: cell=1,1-9,2 is outside the file"]
+    doc, held = one("a.xml", JATS, "article-xml")
+    doc.tables[0].address.value = "/article/gone"
+    assert store.check(doc, held.get) == ["t1: /article/gone selects 0 elements"]
+    assert doc.parser.version == store.version() != store.version("some reader") and len(store.version()) == 12
+
+
 def at(kind: str, value: str, data: bytes, member: str | None = None) -> Address:
     return Address(file=sha(data), member=member, kind=kind, value=value, exact="")
 
@@ -219,6 +230,24 @@ def test_context_gives_the_caption_headings_and_row_labels_of_a_cell(tmp_path):
     doc, held = one("s.xlsx", xlsx())  # no marked headers: the words above and to the left
     seen = store.Index(store.save(doc, tmp_path / "s", held.get)).context("t1", 2, 2)
     assert (seen["columns"], seen["rows"], seen["text"]) == (["Table S1. Callers"], [], "0.5")
+
+
+def test_context_adds_the_section_a_row_stands_under(tmp_path):
+    data = b"m\ta\tb\nGroup A\t\t\nx\t1 (0.2)\t2\nGroup B\t\t\ny\t3\t4\n9\t\t\nz\t5\t6\n"
+    doc, held = one("g.tsv", data)
+    index = store.Index(store.save(doc, tmp_path, held.get))
+    assert index.context("t1", 3, 3)["rows"] == ["Group A", "x"]  # "1 (0.2)" is a number, not a label
+    assert index.context("t1", 5, 2)["rows"] == ["Group B", "y"]
+    assert index.context("t1", 7, 2)["rows"] == ["Group B", "z"]  # a lone number is no section
+    assert index.context("t1", 4, 1)["rows"] == []  # a section row is not under a section
+
+
+def test_context_carries_a_group_label_down_its_rows(tmp_path):
+    doc, held = one("g.tsv", b"g\tm\tv\nA\tx\t1\n\ty\t2\nB\tz\t3\n\t\t4\n")
+    index = store.Index(store.save(doc, tmp_path, held.get))
+    assert index.context("t1", 3, 3)["rows"] == ["A", "y"]
+    assert index.context("t1", 4, 3)["rows"] == ["B", "z"]
+    assert index.context("t1", 5, 3)["rows"] == []  # a row with no label of its own takes none
 
 
 def test_an_empty_delimited_file_has_no_table():

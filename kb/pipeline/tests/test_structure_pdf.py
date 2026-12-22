@@ -80,6 +80,37 @@ def test_cells_take_their_text_and_place_from_the_text_layer(tmp_path):
     assert seen["address"].annotation()["selector"]["conformsTo"] == "http://tools.ietf.org/rfc/rfc8118"
 
 
+def test_sections_and_symbols_the_text_layer_leaves_out(tmp_path):
+    printed = [(72, 80, "Table 2. Scores"), (72, 100, "Method"), (200, 100, "EF ( )"), (300, 100, "AUC"),
+               (150, 115, "Base models"), (72, 130, "GLM"), (200, 130, "4.00"), (300, 130, "16.3"),
+               (72, 145, "Qwen"), (200, 145, "4.00"), (300, 145, "4.00")]  # fmt: skip
+    data = make_pdf([printed])
+    rows = [["Method", "EF (\u2191)", "AUC"], ["Base models"] * 3, ["GLM", "4.00", "16.3"], ["Qwen", "4.00", "4.00"]]
+    grid = {"label": "Table 2", "header_rows": 1, "rows": rows}
+    sha = hashlib.sha256(data).hexdigest()
+    doc = store.build("w", [(sha, "article-pdf", "b.pdf", data)], lambda d, n, lines: [grid], "test reader")
+    by_place = {(c.row, c.col): c for c in doc.tables[0].cells}
+    assert by_place[1, 2].text == "EF ( )"  # the arrow is drawn, not text: the stored text is the page's
+    assert (by_place[2, 1].col_span, len(by_place)) == (3, 10)  # one section cell; equal numbers stay apart
+    seen = store.Index(store.save(doc, tmp_path, {sha: data}.get)).context("t1", 4, 2)
+    assert (seen["columns"], seen["rows"], seen["text"]) == (["EF ( )"], ["Base models", "Qwen"], "4.00")
+    archive = zipped_pdf(data)
+    assert table_reader.heights(archive) == [[HIGH]] and [n for _, n, _ in table_reader.pages(archive)] == [1]
+    assert table_reader.pdfs(b"PK\x03\x04 not a zip") == [] and table_reader.heights(b"%PDF-1.4 cut") == []
+
+
+def zipped_pdf(data: bytes) -> bytes:
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("d/x.pdf", data)
+        z.writestr("d/bad.pdf", b"not a pdf")
+        z.writestr("d/notes.txt", b"hello")
+    return out.getvalue()
+
+
 def test_a_pdf_without_a_reader_or_an_answer_is_listed_unread():
     assert list(built(None).unread.values()) == ["a PDF, and no table reader was given"]
     doc = built(lambda data, number, lines: None)
@@ -136,13 +167,67 @@ def test_reader_asks_once_keeps_the_answer_and_stops_at_the_cap(tmp_path):
     assert "Table 1. Accuracy of callers" in sent[0]["messages"][0]["content"][2]["text"]
     crop = table_reader.Reader(tmp_path, 1.0, "google/gemini-3.8-flash", "crop", post)
     assert len(crop(PDF, 2, lines)) == 1 and len(sent) == 2  # a different picture is a new question
+    fresh = table_reader.Reader(tmp_path / "w", 1.0, "google/gemini-3.8-flash", "page", post)
+    assert table_reader.warm(fresh, [(SHA, "article-pdf", "a.pdf", PDF)]) == 1 and fresh.counts["paid"] == 1
     poor = table_reader.Reader(tmp_path / "other", 0.0001, "google/gemini-3.8-flash", "page", post)
-    assert poor(PDF, 2, lines) is None and poor.counts["over the cap"] == 1 and len(sent) == 2
+    assert poor(PDF, 2, lines) is None and poor.counts["over the cap"] == 1 and len(sent) == 3
     broken = table_reader.Reader(tmp_path / "b", 1.0, "google/gemini-3.8-flash", "page", lambda p: {"choices": []})
     assert broken(PDF, 2, lines) is None and broken.counts["no answer"] == 1
     assert table_reader.parse('{"tables": [{"rows": [[1, "a"]]}]}') == [
         {"label": "", "header_rows": 0, "rows": [["1", "a"]]}
     ]
+
+
+def test_each_arm_shows_the_model_what_it_says(tmp_path):
+    sent = []
+
+    def post(payload):
+        sent.append(payload)
+        return reply([GRID], fence=False)
+
+    lines = pdf.pages_of(PDF)[1]
+    kinds = {}
+    for arm in ("image", "text", "pdf"):
+        reader = table_reader.Reader(tmp_path, 1.0, "anthropic/claude-haiku-5.5", arm, post)
+        assert reader(PDF, 2, lines)[0]["label"] == "Table 1" and reader(PDF, 2, lines) and reader.counts["paid"] == 1
+        kinds[arm] = [part["type"] for part in sent[-1]["messages"][0]["content"]]
+    assert kinds == {"image": ["text", "image_url"], "text": ["text", "text"], "pdf": ["text", "file"]}
+    assert sent[-1]["plugins"] == [{"id": "file-parser", "pdf": {"engine": "native"}}] and "plugins" not in sent[0]
+    assert "text layer" not in sent[0]["messages"][0]["content"][0]["text"]
+    one_page = pdf.page_pdf(PDF, 2)
+    assert one_page[:5] == b"%PDF-" and len(pdf.pages_of(one_page)) == 1
+    assert pdf.line_text(pdf.pages_of(one_page)[0][0]) == "Table 1. Accuracy of callers"
+    for model, arm in (("unpriced/model", "page"), ("google/gemini-3.8-flash", "sideways")):
+        with pytest.raises(ValueError, match="no pinned price"):
+            table_reader.Reader(tmp_path, 1.0, model, arm)
+
+
+def test_docling_tables_become_grids_for_the_same_placing():
+    from types import SimpleNamespace as N
+
+    def cell(text, r, c, wide=1, head=False):
+        return N(text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                 end_col_offset_idx=c + wide, column_header=head)  # fmt: skip
+
+    cells = [cell("Caller", 0, 0, head=True), cell("Score", 0, 1, 2, head=True), cell("Strelka", 1, 0),
+             cell("0.91", 1, 1), cell("0.85", 1, 2), cell("off the grid", 1, 2, 5)]  # fmt: skip
+    cells[-1].text = "0.85"
+    table = N(prov=[N(page_no=2)], data=N(num_rows=2, num_cols=3, table_cells=cells))
+    other = N(prov=[], data=None)
+    grids = table_reader.grids_of([table, other], 2)
+    assert grids == [
+        {"label": "", "header_rows": 1, "rows": [["Caller", "Score", "Score"], ["Strelka", "0.91", "0.85"]]}
+    ]
+    assert table_reader.grids_of([table], 1) == []
+    calls = []
+    reader = table_reader.Docling(lambda data: calls.append(1) or [table])
+    doc = store.build("w", [(SHA, "article-pdf", "a.pdf", PDF)], reader, "docling")
+    assert len(calls) == 1 and [c.text for c in doc.tables[0].cells] == ["Caller", "Score", "Strelka", "0.91", "0.85"]
+
+    def broken(data):
+        raise RuntimeError("no model")
+
+    assert table_reader.Docling(broken)(PDF, 2, []) is None
 
 
 def gold_folder(tmp_path):
@@ -167,7 +252,9 @@ def test_gold_cells_are_scored_through_the_store(tmp_path):
     gold = table_reader.gold_cells(gold_folder(tmp_path))
     assert list(gold) == ["source-p1"] and len(gold["source-p1"]) == 4
     files = [(SHA, "article-pdf", "a.pdf", PDF)]
-    counts = table_reader.run_paper(files, gold["source-p1"], fixed, "test reader")
+    misses: list[dict] = []
+    counts = table_reader.run_paper(files, gold["source-p1"], fixed, "test reader", misses)
+    assert [(m["text"], m["lost"], m["rows"]) for m in misses] == [("0.80", ["Majority"], ["Union"])]
     # 0.91 and 0.85 are found with their labels; 0.80 is found under another label; 0.75 is not at that place
     assert counts == {"gold": 4, "answered": 4, "found": 3, "labelled": 2, "stored": 13, "not placed": 4}
     none = table_reader.run_paper(files, gold["source-p1"], lambda d, n, lines: None, "silent")
@@ -176,3 +263,84 @@ def test_gold_cells_are_scored_through_the_store(tmp_path):
         "gold": 8, "answered": 4, "found": 3, "labelled": 2, "stored": 13, "papers": 1,
         "found_mean": 0.75, "labelled_mean": 0.5}  # fmt: skip
     assert table_reader.summary({"b": none})["found_mean"] is None
+    bad = [(SHA, "article-pdf", "a.pdf", PDF), ("0" * 64, "supplement", "b.pdf", b"%PDF-1.4 cut short"),
+           ("1" * 64, "supplement", "c.zip", b"PK\x03\x04")]  # fmt: skip
+    assert table_reader.run_paper(bad, gold["source-p1"], fixed, "test reader")["found"] == 3
+    assert table_reader.pages(b"%PDF-1.4 cut short") == [] and table_reader.pages(b"x") == []
+    inside = [("2" * 64, "supplement", "deposit", zipped_pdf(PDF))]
+    assert table_reader.run_paper(inside, gold["source-p1"], fixed, "test reader")["found"] == 3
+
+
+# ------------------------------------------------------------------------- the agent's tools
+
+
+def test_agents_find_read_view_and_cite_through_the_store(tmp_path):
+    import asyncio
+
+    from kb.pipeline.agent.store_tools import StoreTools, sdk_tools
+
+    text = b"# Methods\n\nUnion required one caller.\n"
+    files = [(SHA, "article-pdf", "a.pdf", PDF), (hashlib.sha256(text).hexdigest(), "supplement", "README.md", text)]
+    doc = store.build("w", files, fixed, "test reader")
+    held = {sha: data for sha, _, _, data in files}
+    tools = StoreTools(store.Index(store.save(doc, tmp_path, held.get)), held.get)
+    assert tools.tables() == "t1 | Table 1 | 6x3 | read from test reader | Table 1. Accuracy of callers"
+    assert tools.tables("nothing") == "No table matches." and tools.tables("accuracy").startswith("t1 |")
+    grid = tools.table("t1").splitlines()
+    assert (
+        grid[1] == "row | c1 | c2 | c3"
+        and grid[2] == "r1 | Caller | Score | Score"
+        and grid[5] == "r4 | Strelka | 0.91 | 0.85"
+    )
+    assert tools.table("t1", 4, 1).splitlines()[2:] == [
+        "r4 | Strelka | 0.91 | 0.85",
+        "Rows 4 to 4 of 6. Call table with start 5 for more.",
+    ]
+    assert tools.table("t9").startswith("No table t9")
+    assert tools.where("t1", "0.85") == "t1!r4c3 | 0.85" and tools.where("t1", "zzz") == "No cell of t1 prints zzz."
+    assert tools.cell("t1!r4c3").splitlines() == [
+        "t1!r4c3 prints: 0.85", "table: Table 1 Table 1. Accuracy of callers", "headings above: Score > Recall",
+        "labels in its row: Strelka"]  # fmt: skip
+    assert tools.cell("t1").startswith("t1 is not a cell") and "no cell at row 99" in tools.cell("t1!r99c1")
+    assert tools.find("union caller").startswith("p1 | Methods | Union required") or "p2 | Methods" in tools.find(
+        "union caller"
+    )
+    assert tools.find("zzz") == "No passage holds all of those words."
+    assert tools.view("t1")[:4] == b"\x89PNG" and tools.view("t1!r4c3")[:4] == b"\x89PNG"
+    passage = tools.find("union caller").split(" | ")[0]
+    assert (
+        "not in a PDF" in tools.view(passage)
+        and tools.view("t9") == "nothing at t9"
+        and "not a reference" in tools.view("x")
+    )
+    assert (
+        tools.cite("t1!r4c3", "0.85") == "Accepted: t1!r4c3."
+        and tools.cite(passage, "one caller") == f"Accepted: {passage}."
+    )
+    assert tools.cite("t1", "Accuracy of callers") == "Accepted: t1."
+    assert tools.cite("t1!r4c3", "0.99").startswith("Not accepted: t1!r4c3 does not print that quote. It prints: 0.85")
+    assert (
+        tools.cite("t1!r4c3", " ").startswith("Not accepted") and tools.cite("t1!r99c9", "x") == "nothing at t1!r99c9"
+    )
+    assert tools.cite("p99", "x") == "nothing at p99"
+    assert [c["ref"] for c in tools.cited] == ["t1!r4c3", passage, "t1"] and tools.cited[0][
+        "address"
+    ].kind == "pdf-rect"
+    assert StoreTools(tools.index).view("t1").endswith("read it with table or cell.")  # no file reader given
+    made = {t.name: t for t in sdk_tools(tools)}
+    assert sorted(made) == ["cell", "cite", "find", "table", "tables", "view", "where"]
+
+    def call(name, **args):
+        return asyncio.run(made[name].handler(args))["content"][0]
+
+    assert call("tables")["text"].startswith("t1 |") and call("table", ref="t1")["text"].startswith("t1 Table 1")
+    assert (
+        call("where", ref="t1", text="0.85")["text"] == "t1!r4c3 | 0.85"
+        and "Strelka" in call("cell", ref="t1!r4c3")["text"]
+    )
+    assert call("find", query="union")["text"].startswith("p") and call("cite", ref="t1!r4c3", quote="0.85")[
+        "text"
+    ].startswith("Acc")
+    assert call("view", ref="t1")["mimeType"] == "image/png" and call("view", ref="x")["text"].startswith(
+        "not a reference"
+    )

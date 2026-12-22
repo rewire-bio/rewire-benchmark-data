@@ -206,7 +206,7 @@ def read_markup(data: bytes, html: bool, at: dict[str, Any], number: int) -> tup
             id=f"t{number + len(tables)}", label=text_of(child(wrap, "label")) or wrap.get("id") or "", caption=caption,
             footnotes=text_of(child(wrap, "table-wrap-foot", "tfoot")), rows=max(x.row + x.row_span - 1 for x in cells),
             cols=max(x.col + x.col_span - 1 for x in cells), cells=cells,
-            address=Address(**at, kind="xpath", value=tree.getpath(wrap), exact=caption),
+            address=Address(**at, kind="xpath", value=tree.getpath(wrap), exact=""),
         ))  # fmt: skip
     passages = []
     for p in tree.iter():
@@ -291,17 +291,23 @@ def read_archive(sha: str, data: bytes, start: tuple[int, int], tables_of: pdf.T
 # -------------------------------------------------------------------------------------------- resolve
 
 
+def member_of(address: Address, data: bytes) -> bytes:
+    """The bytes an address points into: the file, or its member when the file is an archive."""
+    if address.member is None:
+        return data
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.read(address.member)
+    except Exception as error:
+        raise Unresolved(f"no member {address.member}") from error
+
+
 def opened(address: Address, data: bytes, name: str, cache: dict | None = None) -> tuple[str, Any]:
     """The file or member an address names, parsed once per `cache`: (name, rows, workbook, tree or lines)."""
     key = (address.file, address.member, address.kind)
     if cache is not None and key in cache:
         return cache[key]
-    if address.member is not None:
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                data, name = z.read(address.member), address.member
-        except Exception as error:
-            raise Unresolved(f"no member {address.member}") from error
+    data, name = member_of(address, data), address.member or name
     if address.kind == "csv-cell":
         parsed: Any = rows_of(data, DELIMITED.get("." + kind_of(name, data), ","))
     elif address.kind == "sheet-cell":
@@ -315,6 +321,22 @@ def opened(address: Address, data: bytes, name: str, cache: dict | None = None) 
     if cache is not None:
         cache[key] = (name, parsed)
     return name, parsed
+
+
+RANGE = re.compile(r"cell=(\d+),(\d+)-(\d+),(\d+)")
+
+
+def exists(address: Address, data: bytes, name: str = "", cache: dict | None = None) -> None:
+    """Raise Unresolved unless a table's address names a region of the file. A table's content is
+    checked cell by cell; this checks that the region it claims is there."""
+    span = RANGE.fullmatch(address.value) if address.kind == "csv-cell" else None
+    if span is None:
+        resolve(address, data, name, cache)
+        return
+    _, rows = opened(address, data, name, cache)
+    top, left, bottom, right = (int(x) for x in span.groups())
+    if not (1 <= top <= bottom <= len(rows) and 1 <= left <= right <= max(map(len, rows))):
+        raise Unresolved(f"{address.value} is outside the file")
 
 
 FORMS = {
