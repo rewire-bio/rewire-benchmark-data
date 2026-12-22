@@ -115,7 +115,7 @@ def test_migrate_builds_objects_index_and_versions(tmp_path):
     meta = json.loads((paper / "v1/content/ro-crate-metadata.json").read_text())
     root_entity = meta["@graph"][1]
     assert root_entity["identifier"] == "doi:10.1/x" and root_entity["license"]["@id"].endswith("/by/4.0/")
-    assert {e["@id"] for e in meta["@graph"][2:]} == {"article.pdf", "article.xml"}
+    assert {e["@id"] for e in meta["@graph"] if e["@type"] == "File"} == {"article.pdf", "article.xml"}
     rows = [json.loads(x) for x in (tmp_path / "out/index/files.jsonl").read_text().splitlines()]
     assert {r["path"] for r in rows} >= {"archive/papers/doi/10.1_x/v1/content/article.pdf",
                                           "archive/repositories/github/o_r/v1/content/files/run.py"}
@@ -269,6 +269,47 @@ def test_code_repositories_ride_along_without_new_versions(tmp_path):
     assert back["code_repositories"][1] == {"url": "https://github.com/c/d", "relation": "mentioned"}
     merged = migrate.merge_repos([{"url": "u", "relation": "mentioned"}], [{"url": "u", "relation": "own"}])
     assert merged == [{"url": "u", "relation": "own"}]
+
+
+OLD = {"@context": [], "@graph": [
+    {"@id": "ro-crate-metadata.json"},
+    {"@id": "./", "identifier": "doi:10.1/x", "name": "doi:10.1/x", "rw:kind": "paper", "rw:flags": [],
+     "rw:sourceRecords": [{"source_id": "s 1", "url": "https://x.org", "stored": True, "licence": "MIT"}],
+     "rw:codeRepositories": [{"url": "https://github.com/a/b", "relation": "own"}]},
+    {"@id": "article.pdf", "@type": "File", "sha256": "a" * 64, "encodingFormat": "application/pdf",
+     "contentSize": "3", "sdDatePublished": "2026-12-01T00:00:00Z", "rw:role": "article-pdf", "rw:tier": "t0-public",
+     "rw:visibility": "public", "rw:copies": ["r2"], "rw:sourceIds": ["s 1"],
+     "rw:checkResult": {"verdict": "ok", "words": 5000}}]}
+
+
+def test_metadata_of_the_old_form_is_read_and_rewritten_once():
+    """The nested form written until 22 December 2026 loses nothing but its tiers, and the new form
+    read back and written again is the same document, so a build does not add a version every run."""
+    w, _, names = crate.files_from_crate(OLD)
+    new = crate.crate(w, names)
+    back, _, names_again = crate.files_from_crate(new)
+    assert (back, names_again) == (w, names)
+    assert crate.crate(back, names_again) == new
+    assert back["files"][0]["check"] == {"verdict": "ok", "words": 5000}
+    assert back["versions"] == OLD["@graph"][1]["rw:sourceRecords"]
+    root = new["@graph"][1]
+    assert (root["datePublished"], root["rw:datePublishedFrom"], back["year"]) == ("2026-12-01", "retrieval", None)
+    assert root["license"] == crate.NO_LICENCE
+    assert "rw:tier" not in json.dumps(new)
+
+
+def test_the_root_licence_and_date():
+    w = work("doi:10.1/x", "paper", [b"a", b"b"], [("article-pdf", "application/pdf", "https://x.org/x.pdf"),
+                                                  ("supplement", "text/csv", "https://x.org/s.csv")])
+    root = lambda: crate.crate(w, crate.file_names(w["files"]))["@graph"][1]
+    assert root()["license"] == {"@id": "https://creativecommons.org/licenses/by/4.0/"}
+    assert (root()["datePublished"], root()["rw:datePublishedFrom"]) == ("2025", "work")
+    w["files"][1]["licence"] = "MIT"
+    assert root()["license"] == crate.MIXED_LICENCE
+    w.update(files=[], year=None, versions=[{"source_id": "s", "retrieved_at": "2026-09-16T10:31:54.531595+00:00"}])
+    assert root()["datePublished"] == "2026-09-16" and root()["license"] == crate.NO_LICENCE
+    assert crate.licence_entity("https://spdx.org/licenses/MIT")["name"] == "MIT"
+    assert crate.licence_entity("https://creativecommons.org/licenses/by-nc/4.0/")["name"] == "CC BY-NC 4.0"
 
 
 def test_data_files_are_supplements():

@@ -34,6 +34,9 @@ def from_index(index: Path, known: list[Work] | None = None) -> list[Work]:
 
     The index does not carry source record ids; a file this repository also lists (`known`, by
     sha256) takes its source ids from there, so the record writer can cite them.
+
+    The archive version (`head`, `metadata`) is left out: a stage reruns when its input changes, and
+    a new version that only rewrites the metadata changes nothing a stage reads.
     """
     sources = {f.sha256: f.source_ids for w in known or [] for f in w.files if f.source_ids}
     files: dict[str, list[dict]] = {}
@@ -45,7 +48,7 @@ def from_index(index: Path, known: list[Work] | None = None) -> list[Work]:
         out.append(
             Work.model_validate(
                 {
-                    **{k: v for k, v in w.items() if k != "files"},
+                    **{k: v for k, v in w.items() if k not in ("files", "head", "metadata")},
                     "title": w.get("title") or "",
                     "files": files.get(w["work_id"], []),
                 }

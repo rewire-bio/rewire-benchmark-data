@@ -88,13 +88,6 @@
    "title": "Licences",
    "type": "array"
   },
-  "tiers": {
-   "items": {
-    "type": "string"
-   },
-   "title": "Tiers",
-   "type": "array"
-  },
   "flags": {
    "items": {
     "enum": [
@@ -122,7 +115,6 @@
   "files",
   "roles",
   "licences",
-  "tiers",
   "flags"
  ],
  "title": "IndexWork",
