@@ -130,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for paid model calls in this run")
     run.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     run.add_argument("--force", action="store_true", help="rerun stages from --from even when current")
+    run.add_argument("--workers", type=int, default=6, help="papers run at once; each is offered its share of the cap")
     run.add_argument("--strict", action="store_true", help="exit 1 when any eval fails, not only on errors")
     run.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
     sub.choices["sources"].add_argument(
@@ -171,7 +172,7 @@ def main(argv: list[str] | None = None) -> int:
         settings={"read_object": works_mod.object_reader(args.objects, release_object)},
     )
     store = Store(args.root)
-    report = runner.run(works, stages, store, ctx, start, stop, args.force)
+    report = runner.run(works, stages, store, ctx, start, stop, args.force, workers=args.workers)
     print(f"{runner.now()} stages done; scoring end to end", file=sys.stderr, flush=True)
     report.e2e = end_to_end(works, stages, report, store)
     path = store.write_report(report)

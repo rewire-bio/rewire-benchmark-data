@@ -24,6 +24,7 @@ import sys
 import time
 import traceback
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -164,7 +165,7 @@ def run_paper(
                 )
             )
         else:
-            spent_before = ctx.budget.spent_usd
+            spent_before = ctx.budget.mine
             try:
                 output = stage.run(work, inputs, ctx)
                 evaluation = stage.evaluate(work, output, inputs, ctx)
@@ -189,7 +190,7 @@ def run_paper(
                         status="error",
                         reused=False,
                         reason=f"stopped at the spend cap: {cap}",
-                        cost_usd=round(ctx.budget.spent_usd - spent_before, 4),
+                        cost_usd=round(ctx.budget.mine - spent_before, 4),
                     )
                 )
                 blocked = f"{stage.name} stopped at the spend cap"
@@ -202,7 +203,7 @@ def run_paper(
             env = Envelope(
                 **common,
                 status="ok",
-                cost_usd=round(ctx.budget.spent_usd - spent_before, 4),
+                cost_usd=round(ctx.budget.mine - spent_before, 4),
                 created_at=now(),
                 payload=output.model_dump(),
                 eval=evaluation,
@@ -260,6 +261,7 @@ def run(
     stop: int | None = None,
     force: bool = False,
     run_id: str | None = None,
+    workers: int = 1,
 ) -> RunReport:
     stop = len(stages) - 1 if stop is None else stop
     if not 0 <= start <= stop < len(stages):
@@ -270,7 +272,10 @@ def run(
     for s in stages[start : stop + 1]:
         if versions[s.name] != "stub":
             store.describe(s.folder, versions[s.name], {**s.describe(), **made_by})
-    papers = [run_paper(work, stages, versions, store, ctx, start, stop, force) for work in works]
+    # Papers wait on model calls, not on this machine, so several run at once; reports keep the order.
+    ctx.budget.shares = max(1, min(workers, len(works)))
+    with ThreadPoolExecutor(max_workers=ctx.budget.shares) as pool:
+        papers = list(pool.map(lambda work: run_paper(work, stages, versions, store, ctx, start, stop, force), works))
     return RunReport(
         run_id=run_id or started.replace(":", "").replace("-", ""),
         started_at=started,

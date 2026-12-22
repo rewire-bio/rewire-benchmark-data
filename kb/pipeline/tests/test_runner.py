@@ -255,3 +255,16 @@ def test_describe_lists_code_files_with_hashes(tmp_path):
     info = Described("d").describe()
     assert {c["path"] for c in info["code_files"]} == {"code.py", "kb/pipeline/tests/test_runner.py"}
     assert info["output"] == "Out" and info["settings"] == {}
+
+
+def test_papers_run_at_once_keep_their_order_and_their_own_spend(tmp_path):
+    works = [make_work(f"doi:10.1/{n}") for n in "abcdef"]
+    ctx = Context(workdir=tmp_path, budget=Budget(cap_usd=3.0))
+    report = runner.run(works, chain("pay", ""), Store(tmp_path), ctx, workers=4)
+    assert [p.work_id for p in report.papers] == [w.work_id for w in works]
+    # each paper is charged its own 0.25, whatever the others spent meanwhile
+    assert [p.stages[0].cost_usd for p in report.papers] == [0.25] * 6 and report.spent_usd == 1.5
+    assert ctx.budget.shares == 4 and ctx.budget.left == pytest.approx(1.5 / 4)
+    one = Context(workdir=tmp_path / "one", budget=Budget(cap_usd=1.0))
+    runner.run(works[:1], chain(""), Store(tmp_path / "one"), one, workers=4)
+    assert one.budget.shares == 1 and one.budget.left == 1.0
