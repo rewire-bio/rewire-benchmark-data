@@ -74,7 +74,7 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels", "near-labels")
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels", "near-labels", "nearest-first")
 NEAR_LABELS = 2  # with the near-labels tweak, only each heading's two labels nearest its value are asked
 # Always on since 22 Dec: 39 wins, 0 losses on the gold set (rounds.md).
 GENERIC_NOTE = """
@@ -434,7 +434,7 @@ def name_labels(
     records: list[dict] = []
     if space is not None:
 
-        def ask(n: int, batch: list[str]) -> tuple[list[dict], dict[str, str | None]]:
+        def ask(n: int, of: int, batch: list[str]) -> tuple[list[dict], dict[str, str | None]]:
             done, ballots = [], []
             for vote in range(votes):
                 task, asked, concepts = workspace_task(
@@ -444,13 +444,22 @@ def name_labels(
                 done.append(record)
                 ballots.append(answered(record, asked, concepts))
                 cost = 0.0 if record.get("cached") else record["cost_usd"]
-                print(f"session {n}/{len(batches)}: {len(batch)} labels, {record['stop']}, ${cost:.3f}", flush=True)
+                print(f"session {n}/{of}: {len(batch)} labels, {record['stop']}, ${cost:.3f}", flush=True)
             return done, majority(ballots)
 
-        with ThreadPoolExecutor(max_workers=max(workers, 1)) as pool:
-            for done, ballot in pool.map(ask, range(1, len(batches) + 1), batches):
-                records += done
-                out.update(ballot)
+        def ask_all(given: list[list[str]]) -> dict[str, str | None]:
+            got: dict[str, str | None] = {}
+            with ThreadPoolExecutor(max_workers=max(workers, 1)) as pool:
+                numbers = range(1, len(given) + 1)
+                for done, ballot in pool.map(ask, numbers, [len(given)] * len(given), given):
+                    records.extend(done)
+                    got.update(ballot)
+            return got
+
+        if "nearest-first" in tweaks:
+            out.update(nearest_first(headings, ask_all))
+        else:
+            out.update(ask_all(batches))
         batches = []
     for batch in batches:  # text and paper tools, one batch after another
         task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading, tweaks)
@@ -462,6 +471,62 @@ def name_labels(
     if not any(r["answers"] for r in records) and (space is None or all(r["is_error"] for r in records)):
         return None, merged(records)
     return out, merged(records)
+
+
+def summary(label: str) -> bool:
+    """A label the writer reads as a summary, a split, a range or a printed value ("mean", "split 2",
+    "(0.1, 1]"), which names a metric only when nothing else in its heading does."""
+    return bool(legacy.file("intake/records.py", "kb_intake_records").NOT_A_NAME.match(label))
+
+
+def at_depth(headings: list[dict], named: dict[str, str | None], depth: int, last: bool) -> dict[str, list[str]]:
+    """{caption: labels, most used first} of the labels `depth` places from the value in the headings
+    that no nearer label has named, leaving out labels already asked. Summary labels are left out
+    until the `last` round, which asks every label not yet asked in the headings still unnamed."""
+    counts: dict[str, Counter] = defaultdict(Counter)
+    for heading in headings:
+        labels = [label.strip() for label in heading["labels"]]
+        if last:
+            asked = [] if nearest({"labels": labels}, named) else labels
+        elif len(labels) < depth or nearest({"labels": labels[len(labels) - depth + 1 :]}, named):
+            continue
+        else:
+            asked = [labels[-depth]] if not summary(labels[-depth]) else []
+        for label in asked:
+            if 1 < len(label) <= 80 and label not in named:
+                counts[heading.get("caption") or ""][label] += 1
+    out: dict[str, list[str]] = {}
+    seen: set[str] = set()
+    for caption, count in sorted(counts.items()):  # a label of two tables is asked once
+        labels = sorted(set(count) - seen, key=lambda label: (-count[label], label))
+        seen.update(labels)
+        if labels:
+            out[caption] = labels
+    return out
+
+
+def nearest_first(headings: list[dict], ask_all: Any) -> dict[str, str | None]:
+    """Name a paper's labels from the value outwards. A heading takes the metric of its nearest
+    named label, so a label further out is asked only for the headings no nearer label named: in a
+    table of genes by metrics, the metric columns are asked and the gene rows never are. Labels in
+    one place of one table are one kind of thing: its most used SESSION_LABELS are asked first, and
+    the rest only if one of those names a metric. A summary label ("mean" under "test_auroc") is
+    asked last, and only where no other label named the heading: asked on its own, the agent gives
+    it the paper's main metric. `ask_all(batches)` gives {label: concept or None}."""
+    named: dict[str, str | None] = {}
+    deepest = max((len(h["labels"]) for h in headings), default=0)
+    for depth in range(1, deepest + 2):
+        tables = at_depth(headings, named, depth, last=depth > deepest)
+        first = {caption: labels[:SESSION_LABELS] for caption, labels in tables.items()}
+        got = ask_all(list(first.values()))
+        rest: list[list[str]] = []
+        for caption, labels in tables.items():
+            more = labels[SESSION_LABELS:]
+            if any(got.get(label) for label in first[caption]):
+                rest += [more[i : i + SESSION_LABELS] for i in range(0, len(more), SESSION_LABELS)]
+        got.update(ask_all(rest))
+        named.update({label: got.get(label) for labels in tables.values() for label in labels})
+    return named
 
 
 def answered(record: dict, asked: list[str], concepts: list[str]) -> dict[str, str | None]:

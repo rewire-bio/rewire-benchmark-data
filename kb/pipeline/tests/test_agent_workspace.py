@@ -125,6 +125,20 @@ def test_sessions_in_parallel_give_the_same_answers(tmp_path: Path, capsys: pyte
     assert abs(many.reserved) < 1e-9 and many.spent == pytest.approx(one.spent) and many.counts == one.counts
     assert "session 3/3" in capsys.readouterr().out
 
+    # Asked from the value outwards, the same headings get the same metrics.
+    async def second(prompt: str, options: Any):  # "EF1%" is the second label of its session here
+        answer = {"label": 2, "concept": "k2", "locator": "table:Table 1", "quote": "EF1%"}
+        script = [("open", {"locator": "table:Table 1"})]
+        script += [("record", {"answers": [answer]})] if "EF1%" in prompt else []
+        async for m in scripted(script, result(cost=0.01))(prompt, options):
+            yield m
+
+    outwards = Runner(tmp_path / "c", 5.0, "openrouter", "deepseek/deepseek-v4.1-flash", query=second)
+    nearest, _ = metric.decide(
+        headings, Vocab(), outwards, {}, {}, spaces={"p1": space()}, tweaks=frozenset({"nearest-first"})
+    )
+    assert {k: v["metric"] for k, v in nearest.items()} == {k: v["metric"] for k, v in alone.items()}
+
 
 def test_local_provider() -> None:
     env = harness.env_for("local", "qwen3.6:35b-a3b", {"LOCAL_MODEL_URL": "http://mac:8080"})
@@ -345,3 +359,42 @@ def test_near_labels_asks_only_labels_nearest_the_value() -> None:
     assert set(metric.sessions(headings)[0]) == {"BRCA1", "BRCA2", "Assay", "AUROC", "AUPRC"}
     assert set(metric.sessions(headings, 2)[0]) == {"Assay", "AUROC", "AUPRC"}
     assert headings[0]["labels"][0] == "BRCA1"  # the headings themselves are not changed
+
+
+def test_nearest_first_asks_outer_labels_only_where_the_nearer_one_names_nothing() -> None:
+    headings = [
+        {"id": "a", "paper": "p", "labels": ["BRCA1", "AUROC"], "caption": "T1"},
+        {"id": "b", "paper": "p", "labels": ["BRCA2", "AUROC"], "caption": "T1"},
+        {"id": "c", "paper": "p", "labels": ["Recall", "mean"], "caption": "T2"},
+        {"id": "d", "paper": "p", "labels": ["x" * 81, "AUROC"], "caption": "T2"},
+    ]
+    asked: list[list[list[str]]] = []
+    concepts = {"AUROC": "auroc", "Recall": "recall"}
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: concepts.get(label) for batch in batches for label in batch}
+
+    headings.append({"id": "e", "paper": "p", "labels": ["Errors", "median (eV)"], "caption": "T3"})
+    named = metric.nearest_first(headings, ask_all)
+    # The gene rows are never asked and AUROC is asked once. "mean" is a summary, so "Recall" is asked
+    # in its place; "median (eV)" is asked in the last round, because "Errors" named nothing.
+    assert asked == [[["AUROC"]], [], [["Recall"], ["Errors"]], [], [["median (eV)"]], []]
+    assert named == {"AUROC": "auroc", "Recall": "recall", "Errors": None, "median (eV)": None}
+    assert metric.nearest(headings[2], named) == "Recall"
+
+
+def test_nearest_first_asks_the_rest_of_a_table_only_when_its_most_used_labels_name_a_metric(monkeypatch) -> None:
+    monkeypatch.setattr(metric, "SESSION_LABELS", 2)
+    genes = [{"id": f"g{i}", "paper": "p", "labels": [f"gene{i}"], "caption": "T1"} for i in range(5)]
+    metrics = [{"id": f"m{i}", "paper": "p", "labels": [f"metric{i}"], "caption": "T2"} for i in range(5)]
+    asked: list[list[list[str]]] = []
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: "auroc" if label.startswith("metric") else None for batch in batches for label in batch}
+
+    named = metric.nearest_first(genes + metrics, ask_all)
+    assert asked[:2] == [[["gene0", "gene1"], ["metric0", "metric1"]], [["metric2", "metric3"], ["metric4"]]]
+    assert asked[2:] == [[], []]  # the last round does not ask the genes that were left out again
+    assert named["gene4"] is None and named["metric4"] == "auroc"  # gene4 was never asked

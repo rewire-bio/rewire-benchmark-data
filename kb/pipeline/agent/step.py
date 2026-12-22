@@ -20,6 +20,9 @@ ENV = "PIPELINE_METRIC_AGENT"
 EFFORT = "medium"
 MAX_TURNS = 30
 WORKERS = 6  # sessions of one paper asked at once
+# Labels are asked from the value outwards, so a table's row labels are asked only where its
+# columns name no metric: asking every label cost about $1 a paper (rounds.md, round 22).
+TWEAKS = frozenset({"nearest-first"})
 DATA_MEDIA = {
     "text/csv": ".csv",
     "text/tab-separated-values": ".tsv",
@@ -69,7 +72,15 @@ def metrics(
             built.append(Workspace.build(files_of(work, read)))
         papers = {h["paper"] for h in headings}
         out, _ = metric.decide(
-            headings, vocab, runner, {}, titles, spaces={p: built[0] for p in papers}, strict=True, workers=WORKERS
+            headings,
+            vocab,
+            runner,
+            {},
+            titles,
+            spaces={p: built[0] for p in papers},
+            tweaks=TWEAKS,
+            strict=True,
+            workers=WORKERS,
         )
         return out
 
