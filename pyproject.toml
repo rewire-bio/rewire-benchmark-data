@@ -26,6 +26,7 @@ dev = [
     "pytest==8.3.3",
     "pytest-cov>=6.0",
     "ruff>=0.8",
+    "roc-validator==0.14.0",
 ]
 
 [build-system]

@@ -144,8 +144,21 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 
 | Entity | Required | Written when known |
 | --- | --- | --- |
-| Work | `@id`, `@type`, `identifier`, `name`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `datePublished`, `license`, `codeRepository`, `rw:codeRepositories` |
-| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkResult` |
+| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories` |
+| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords` |
+| Source record, code repository, licence | `@id`, `@type`, `name` | What the record or licence says about itself; `rw:relation` on a repository |
+
+RO-Crate requires a `datePublished` and a `license` on the root, and we often know neither. The
+document says so and does not guess:
+
+- `rw:datePublishedFrom` is `work` when `datePublished` is the work's own year. It is `retrieval` when
+  the year is not known and the date is the day the first file was fetched. A reader MUST NOT take a
+  `retrieval` date as the date of the paper.
+- `license` on the root is a link only when every file has the same licence. Otherwise it is a
+  sentence saying that no licence is recorded, or that the files differ.
+
+Versions written before 22 December 2026 nest source records, repositories and check results, and
+carry `rw:tier` and `rw:visibility`. They are never changed. Only a work's current version follows this section.
 
 | Flag | Meaning |
 | --- | --- |
@@ -160,8 +173,9 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 | --- | --- | --- |
 | A11 | Every file MUST be described by one `File` entity, and `hasPart` MUST list exactly those. | `kb/pipeline/spec/formats.py::check_crate`, `.github/workflows/archive-build.yml::kb.pipeline.spec crates` |
 | A12 | The licence MUST be kept word for word in `rw:licenceStatement`. `license` holds a URL only when the statement names one licence plainly. | `kb/archive/tests/test_archive.py::test_licence_url` |
-| A13 | The document MUST be conformant RO-Crate 1.2: a `description`, `datePublished` and `license` on the root, and no nested entities. | Gap G8 |
-| A14 | `rw:tier` and `rw:visibility` MUST NOT be written. They are left over from the public/private split dropped on 2026-12-17. | Gap G9 |
+| A13 | The document MUST meet every MUST of RO-Crate 1.2, among them a `description`, `datePublished` and `license` on the root, and no nested entities. | `kb/pipeline/spec/formats.py::check_crate` on every work, and the published validator: `kb/pipeline/tests/test_spec.py::test_the_metadata_conforms_to_ro_crate`, `.github/workflows/archive-build.yml::kb.pipeline.spec conform` |
+| A14 | `rw:tier` and `rw:visibility` MUST NOT be written. They are left over from the public/private split dropped on 2026-12-17. | `kb/pipeline/spec/formats.py::DROPPED`, `kb/pipeline/tests/test_spec.py::test_metadata_that_is_not_flat_and_complete_is_named` |
+| A18 | Metadata read back from the archive and written again MUST be the same document, so a build adds a version only when something changed. | `kb/archive/tests/test_archive.py::test_metadata_of_the_old_form_is_read_and_rewritten_once` |
 
 ### 4.4 Intake
 
@@ -187,8 +201,8 @@ then `upload.json` ([schema](schemas/upload.schema.json)), written last to mark 
 
 | File | One line per | Schema |
 | --- | --- | --- |
-| `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `tiers`, `flags` | [index-work](schemas/index-work.schema.json) |
-| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, `tier`, `visibility` | [index-file](schemas/index-file.schema.json) |
+| `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags` | [index-work](schemas/index-work.schema.json) |
+| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence` | [index-file](schemas/index-file.schema.json) |
 | `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
 | `report.json` | Counts and what the last build did | |
 
@@ -412,8 +426,6 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
 | G6 | `store.check` follows cell and passage addresses but not table addresses. A CSV table's address is a range the resolver cannot follow. | The resolver taking ranges, and `check` covering tables |
 | G7 | The parser version is the constant `1`, whichever code or PDF table reader made the store. | A version hashed from the code and the reader's name |
-| G8 | The metadata has no `description`, gives `datePublished` and `license` only when known, and nests `rw:sourceRecords`, `rw:codeRepositories` and `rw:checkResult`. | One change to `crate.py`, which gives every work one new version |
-| G9 | `rw:tier` and `rw:visibility` are still written. | The same change as G8 |
 | G10 | The build, ingest and some older tools still read the flat store and the git index. | Making the archive the only source of a build |
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | A report that resolves old locators through the store, then a reviewed change |
 | G12 | Nothing checks that no archived file is published, or that no code reads an id from a path. | A release check that no published file has an archived file's hash, and a lint |

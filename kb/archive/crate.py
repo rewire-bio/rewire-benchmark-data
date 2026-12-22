@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 
 RO_CRATE = "https://w3id.org/ro/crate/1.2"
 RW = "https://rewire.it/ns/archive#"
@@ -29,7 +29,7 @@ EXTENSIONS = {
 ROLE_NAME = {"article-pdf": "article", "article-xml": "article", "article-html": "article",
              "landing-page": "landing-page", "abstract": "abstract", "preprint": "preprint", "unidentified": "object"}
 ROLE_FOLDER = {"supplement": "supplements", "metadata": "metadata", "other": "other", "file": "files"}
-TYPES = {"paper": ["Dataset", "ScholarlyArticle"], "repository": ["Dataset", "SoftwareSourceCode"],
+TYPES = {"paper": ["Dataset", "ScholarlyArticle"], "repository": ["Dataset"],
          "other": ["Dataset", "WebPage"], "unidentified": ["Dataset"]}
 
 
@@ -117,60 +117,129 @@ def licence_url(text: str | None) -> str | None:
     return None
 
 
+LICENCE_NAMES = {"http://arxiv.org/licenses/nonexclusive-distrib/1.0/": "arXiv non-exclusive distribution licence 1.0"}
+NO_LICENCE = "No licence is recorded for these files, so no permission to reuse them is stated."
+MIXED_LICENCE = "The files do not share one licence. See license and rw:licenceStatement on each file."
+# A source record as stored in the index, and the terms it is written with.
+RECORD_TERMS = {"source_id": "identifier", "url": "url", "version": "version", "status": "rw:status",
+                "publication_status": "rw:publicationStatus", "doi": "rw:doi", "retrieved_at": "rw:retrievedAt",
+                "licence": "rw:licenceStatement", "stored": "rw:stored"}
+
+
+def licence_entity(url: str) -> dict:
+    """The entity a `license` link leads to."""
+    if "creativecommons.org" in url:
+        kind, version = url.rstrip("/").rsplit("/", 2)[-2:]
+        name = f"CC {kind.upper()} {version}"
+    else:
+        name = LICENCE_NAMES.get(url) or url.rsplit("/", 1)[-1]
+    return {"@id": url, "@type": "CreativeWork", "name": name, "description": f"The licence published at {url}"}
+
+
+def published(work: dict) -> tuple[str | None, str | None]:
+    """The root's datePublished, which RO-Crate requires, and what it dates: the work's own year, or,
+    when that is not known, the day its first file (or source record) was fetched."""
+    if work.get("year"):
+        return str(work["year"]), "work"
+    for dates in ([f.get("first_seen_at") for f in work["files"]],
+                  [r.get("retrieved_at") for r in work.get("versions") or []]):
+        if any(dates):
+            return min(d for d in dates if d)[:10], "retrieval"
+    return None, None
+
+
+def describe(work: dict) -> str:
+    """One sentence on what the crate holds, the same for the same files."""
+    count: dict[str, int] = {}
+    for f in work["files"]:
+        count[f["role"]] = count.get(f["role"], 0) + 1
+    held = ", ".join(f"{n} {role}" for role, n in sorted(count.items())) or "none"
+    kind = {"paper": "paper", "repository": "repository", "other": "web page"}.get(work["kind"], "unidentified work")
+    return f"Files archived for the {kind} {work['work_id']}, as fetched. Files by role: {held}."
+
+
 def crate(work: dict, names: dict[str, str]) -> dict:
-    """The RO-Crate metadata document for one work."""
+    """The RO-Crate metadata document for one work: flat, every link leading to an entity in it."""
     files = sorted(work["files"], key=lambda f: names[f["sha256"]])
-    entities = []
+    entities, linked = [], {}
     for f in files:
+        check = f.get("check") or {}
         e = {"@id": names[f["sha256"]], "@type": "File", "name": names[f["sha256"]].rsplit("/", 1)[-1],
              "encodingFormat": f["media_type"], "contentSize": str(f["bytes"]), "sha256": f["sha256"],
              "contentUrl": f.get("origin") or None, "sdDatePublished": f.get("first_seen_at"),
-             "rw:role": f["role"], "rw:tier": f.get("tier"), "rw:visibility": f.get("visibility"),
+             "rw:role": f["role"],
              "rw:copies": f.get("copies") or [], "rw:sourceIds": f.get("source_ids") or [],
              "rw:licenceStatement": f.get("licence"),
              "rw:licenceEvidence": f.get("licence_evidence"), "rw:identifiedBy": f.get("identified_by"),
-             "rw:doiSeen": f.get("doi_seen"), "rw:checkResult": f.get("check")}
+             "rw:doiSeen": f.get("doi_seen"), "rw:checkVerdict": check.get("verdict"),
+             "rw:checkWords": check.get("words")}
         url = licence_url(f.get("licence"))
         if url:
             e["license"] = {"@id": url}
+            linked[url] = licence_entity(url)
         entities.append({k: v for k, v in e.items() if v is not None})
     licences = {licence_url(f.get("licence")) for f in files}
+    records = []
+    for r in work.get("versions") or []:
+        e = {"@id": f"#source-record-{quote(r['source_id'], safe='')}", "@type": "CreativeWork", "name": r["source_id"]}
+        e.update({term: r[key] for key, term in RECORD_TERMS.items() if r.get(key) is not None})
+        linked[e["@id"]] = e
+        records.append({"@id": e["@id"]})
     root = {"@id": "./", "@type": TYPES[work["kind"]], "identifier": work["work_id"],
-            "name": work.get("title") or work["work_id"], "rw:kind": work["kind"],
+            "name": work.get("title") or work["work_id"], "description": describe(work), "rw:kind": work["kind"],
             "hasPart": [{"@id": names[f["sha256"]]} for f in files], "rw:flags": work.get("flags") or [],
-            "rw:sourceRecords": [{k: v for k, v in r.items() if v is not None} for r in work.get("versions") or []]}
-    if work.get("year"):
-        root["datePublished"] = str(work["year"])
+            "rw:sourceRecords": records}
+    date, dated = published(work)
+    if date:
+        root["datePublished"], root["rw:datePublishedFrom"] = date, dated
     repos = work.get("code_repositories") or []
     if repos:
         root["codeRepository"] = [r["url"] for r in repos if r.get("relation") == "own"]
-        root["rw:codeRepositories"] = [{"url": r["url"], "relation": r.get("relation", "mentioned")} for r in repos]
+        root["rw:codeRepositories"] = [{"@id": r["url"]} for r in repos]
+        for r in repos:
+            linked[r["url"]] = {"@id": r["url"], "@type": "CreativeWork", "name": r["url"].split("://", 1)[-1],
+                                "url": r["url"], "rw:relation": r.get("relation", "mentioned")}
     if len(licences) == 1 and None not in licences:
         root["license"] = {"@id": licences.pop()}
+    else:
+        root["license"] = NO_LICENCE if not any(f.get("licence") for f in files) else MIXED_LICENCE
     descriptor = {"@id": METADATA, "@type": "CreativeWork", "conformsTo": {"@id": RO_CRATE}, "about": {"@id": "./"}}
-    return {"@context": [f"{RO_CRATE}/context", {"rw": RW}], "@graph": [descriptor, root, *entities]}
+    return {"@context": [f"{RO_CRATE}/context", {"rw": RW}],
+            "@graph": [descriptor, root, *entities, *(linked[k] for k in sorted(linked))]}
 
 
 def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
     """The work, its files and their names, read back from a RO-Crate document this module wrote.
-    Used to carry forward what the archive already holds, so a build never drops a file."""
+    Used to carry forward what the archive already holds, so a build never drops a file. Documents
+    written before 22 December 2026 nest source records, repositories and check results in place of
+    links, and give a year only when it is known; they are read too."""
     graph = doc["@graph"]
-    root = next(e for e in graph if e.get("@id") == "./")
+    entity = {e["@id"]: e for e in graph}
+    root = entity["./"]
     files, names = [], {}
     for e in graph:
         if e.get("@type") != "File":
             continue
         names[e["sha256"]] = e["@id"]
+        check = {k: e[t] for k, t in (("verdict", "rw:checkVerdict"), ("words", "rw:checkWords")) if t in e}
         files.append({k: v for k, v in {
             "sha256": e["sha256"], "role": e.get("rw:role", "other"), "media_type": e.get("encodingFormat", ""),
             "bytes": int(e.get("contentSize", 0)), "origin": e.get("contentUrl"),
             "first_seen_at": e.get("sdDatePublished"), "licence": e.get("rw:licenceStatement"),
-            "licence_evidence": e.get("rw:licenceEvidence"), "tier": e.get("rw:tier"), "visibility": e.get("rw:visibility"), "copies": e.get("rw:copies", []),
+            "licence_evidence": e.get("rw:licenceEvidence"), "copies": e.get("rw:copies", []),
             "source_ids": e.get("rw:sourceIds", []), "identified_by": e.get("rw:identifiedBy"),
-            "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult")}.items() if v is not None})
-    work = {"work_id": root["identifier"], "kind": root.get("rw:kind", "other"), "title": root.get("name"),
-            "year": root.get("datePublished"), "flags": root.get("rw:flags", []),
-            "versions": root.get("rw:sourceRecords", []), "files": files}
+            "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult") or check or None}.items() if v is not None})
+    records = []
+    for r in root.get("rw:sourceRecords", []):
+        if set(r) == {"@id"}:
+            r = {key: entity[r["@id"]][term] for key, term in RECORD_TERMS.items() if term in entity[r["@id"]]}
+        records.append(r)
+    work = {"work_id": root["identifier"], "kind": root.get("rw:kind", "other"),
+            "title": root.get("name") if root.get("name") != root["identifier"] else None,
+            "year": root.get("datePublished") if root.get("rw:datePublishedFrom", "work") == "work" else None,
+            "flags": root.get("rw:flags", []), "versions": records, "files": files}
     if root.get("rw:codeRepositories"):
-        work["code_repositories"] = root["rw:codeRepositories"]
+        work["code_repositories"] = [
+            {"url": entity[r["@id"]]["url"], "relation": entity[r["@id"]]["rw:relation"]} if "@id" in r else r
+            for r in root["rw:codeRepositories"]]
     return work, files, names

@@ -35,6 +35,10 @@ Flag = Literal[
 ]  # fmt: skip
 
 
+# Terms of the public/private split that ended on 2026-12-17.
+DROPPED = {"rw:tier", "rw:visibility"}
+
+
 class Closed(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -89,7 +93,6 @@ class IndexWork(Closed):
     files: int = Field(ge=0)
     roles: list[Role]
     licences: list[str]
-    tiers: list[str]
     flags: list[Flag]
 
 
@@ -105,11 +108,16 @@ class IndexFile(Closed):
     bytes: int = Field(ge=0)
     origin: str | None
     licence: str | None
-    tier: str | None
-    visibility: str | None
 
 
 # ------------------------------------------------------------------------------------------ metadata
+
+
+class Link(Closed):
+    """A link to another entity of the same document. RO-Crate allows no other nested object."""
+
+    model_config = ConfigDict(extra="forbid", validate_by_name=True, validate_by_alias=True)
+    id: str = Field(alias="@id")
 
 
 class CrateWork(Named):
@@ -121,7 +129,12 @@ class CrateWork(Named):
     name: str = Field(min_length=1)
     kind: WorkKind = Field(alias="rw:kind")
     flags: list[Flag] = Field(alias="rw:flags")
-    hasPart: list[dict[str, str]]
+    description: str = Field(min_length=1)
+    datePublished: str = Field(pattern=r"^\d{4}(-\d{2}(-\d{2})?)?$")
+    datePublishedFrom: Literal["work", "retrieval"] = Field(alias="rw:datePublishedFrom")
+    license: Link | str
+    sourceRecords: list[Link] = Field(alias="rw:sourceRecords")
+    hasPart: list[Link]
 
 
 class CrateFile(Named):
@@ -182,7 +195,8 @@ def check_index(works: list[dict], files: list[dict]) -> list[str]:
 
 
 def check_crate(doc: dict, where: str) -> list[str]:
-    """One ro-crate-metadata.json: its root, its files, and that the root lists exactly those files."""
+    """One ro-crate-metadata.json: its root, its files, that the root lists exactly those files, and
+    that the document is flat, every link leads to an entity in it, and no dropped term is left."""
     graph = doc.get("@graph") or []
     roots = [e for e in graph if e.get("@id") == "./"]
     if len(roots) != 1:
@@ -191,6 +205,16 @@ def check_crate(doc: dict, where: str) -> list[str]:
     out = faults(CrateWork, roots[0], where)
     for e in files:
         out += faults(CrateFile, e, f"{where} {e.get('@id')}")
+    held = {e.get("@id") for e in graph}
+    for e in graph:
+        for term, value in e.items():
+            if term in DROPPED:
+                out.append(f"{where} {e.get('@id')}: {term} is no longer written")
+            for v in value if isinstance(value, list) else [value]:
+                if isinstance(v, dict) and set(v) != {"@id"}:
+                    out.append(f"{where} {e.get('@id')}: {term} holds a nested entity")
+                elif isinstance(v, dict) and v["@id"] not in held and term != "conformsTo":
+                    out.append(f"{where} {e.get('@id')}: {term} leads to {v['@id']}, which is not in the document")
     if not out and sorted(p.get("@id", "") for p in roots[0]["hasPart"]) != sorted(e["@id"] for e in files):
         out.append(f"{where}: hasPart does not list the File entities")
     return out

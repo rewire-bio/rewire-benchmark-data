@@ -67,28 +67,6 @@
     }
    ],
    "title": "Licence"
-  },
-  "tier": {
-   "anyOf": [
-    {
-     "type": "string"
-    },
-    {
-     "type": "null"
-    }
-   ],
-   "title": "Tier"
-  },
-  "visibility": {
-   "anyOf": [
-    {
-     "type": "string"
-    },
-    {
-     "type": "null"
-    }
-   ],
-   "title": "Visibility"
   }
  },
  "required": [
@@ -100,9 +78,7 @@
   "media_type",
   "bytes",
   "origin",
-  "licence",
-  "tier",
-  "visibility"
+  "licence"
  ],
  "title": "IndexFile",
  "type": "object"

@@ -4,13 +4,14 @@ import gzip
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 
 import pytest
 
 from kb.pipeline.spec import __main__ as cli
-from kb.pipeline.spec import formats
+from kb.pipeline.spec import formats, ro_crate
 from kb.pipeline.stage import ROOT
 from kb.pipeline.structure import model, read
 
@@ -159,9 +160,75 @@ def test_broken_metadata_is_named(built, tmp_path, capsys):
     next(e for e in doc["@graph"] if e.get("@type") == "File")["rw:role"] = "main-text"
     assert "rw:role" in formats.check_crate(doc, "w")[0]
     assert formats.check_crate({"@graph": []}, "w") == ["w: 0 root entities"]
-    (tmp_path / "ro-crate-metadata.json").write_text("{}")
+    old = tmp_path / "papers"
+    shutil.copytree(path.parents[2], old)
+    (old / path.relative_to(path.parents[2])).write_text("{}")
     assert cli.main(["crates", str(tmp_path)]) == 1
     assert "1 faults" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("change", "why"), [
+    (lambda root, file: root.pop("description"), "description: Field required"),
+    (lambda root, file: root.pop("datePublished"), "datePublished: Field required"),
+    (lambda root, file: root.pop("license"), "license"),
+    (lambda root, file: file.update({"rw:tier": "t0-public"}), "rw:tier is no longer written"),
+    (lambda root, file: file.update({"rw:check": {"verdict": "ok"}}), "holds a nested entity"),
+    (lambda root, file: file.update(license={"@id": "https://x.org/l"}), "which is not in the document"),
+])  # fmt: skip
+def test_metadata_that_is_not_flat_and_complete_is_named(built, change, why):
+    path = next((built / "out/archive/papers").rglob("ro-crate-metadata.json"))
+    doc = json.loads(path.read_text())
+    assert formats.check_crate(doc, "w") == []
+    change(doc["@graph"][1], next(e for e in doc["@graph"] if e.get("@type") == "File"))
+    assert why in "\n".join(formats.check_crate(doc, "w"))
+
+
+def test_the_metadata_conforms_to_ro_crate(built, tmp_path, capsys):
+    """The published RO-Crate 1.2 profile, run by its own validator, on every kind of work."""
+    assert cli.main(["conform", str(built / "out/archive"), "10"]) == 0
+    assert "3 of 3 metadata files against RO-Crate 1.2, checked: all follow" in capsys.readouterr().out
+    doc = json.loads(next((built / "out/archive/papers").rglob("ro-crate-metadata.json")).read_text())
+    del doc["@graph"][1]["license"]
+    broken = tmp_path / "ro-crate-metadata.json"
+    broken.write_text(json.dumps(doc))
+    assert any("license" in fault for fault in ro_crate.conforms(broken))
+
+
+def test_a_failed_fetch_of_the_context_is_not_a_fault_of_the_file(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from rocrate_validator import services
+
+    answers = [["Unable to retrieve the JSON-LD context"], [], *[["Unable to retrieve the JSON-LD context"]] * 2]
+    issues = lambda *_: SimpleNamespace(get_issues=lambda: [SimpleNamespace(message=m) for m in answers.pop(0)])  # noqa: E731
+    monkeypatch.setattr(services, "validate_metadata_as_dict", issues)
+    monkeypatch.setattr(ro_crate, "WAITS", (0, 0))
+    path = tmp_path / "ro-crate-metadata.json"
+    path.write_text("{}")
+    assert ro_crate.conforms(path) == []
+    with pytest.raises(ro_crate.Unreachable):
+        ro_crate.conforms(path)
+
+
+def test_the_current_metadata_is_checked_across_a_build_and_what_it_adds_to(tmp_path):
+    """Old versions stay as they were written, so only each work's head is held to the format."""
+
+    def put(folder, version):
+        name = f"v{version}/content/ro-crate-metadata.json"
+        (folder / "papers/x" / name).parent.mkdir(parents=True)
+        (folder / "papers/x" / name).write_text("{}")
+        states = {f"v{n}": {"state": {f"d{n}": ["ro-crate-metadata.json"]}} for n in range(1, version + 1)}
+        paths = {f"d{n}": [f"v{n}/content/ro-crate-metadata.json"] for n in range(1, version + 1)}
+        text = json.dumps({"head": f"v{version}", "versions": states, "manifest": paths})
+        for place in ("inventory.json", f"v{version}/inventory.json"):
+            (folder / "papers/x" / place).write_text(text)
+
+    held, added = tmp_path / "held", tmp_path / "added"
+    put(held, 1)
+    added.mkdir()
+    assert cli.heads([held, added]) == {"papers/x": held / "papers/x/v1/content/ro-crate-metadata.json"}
+    put(added, 2)
+    assert cli.heads([held, added]) == {"papers/x": added / "papers/x/v2/content/ro-crate-metadata.json"}
 
 
 def test_command_line_writes_schemas_and_explains_itself(tmp_path, monkeypatch, capsys):

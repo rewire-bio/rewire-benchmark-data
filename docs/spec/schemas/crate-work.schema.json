@@ -1,4 +1,21 @@
 {
+ "$defs": {
+  "Link": {
+   "additionalProperties": false,
+   "description": "A link to another entity of the same document. RO-Crate allows no other nested object.",
+   "properties": {
+    "@id": {
+     "title": "@Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "@id"
+   ],
+   "title": "Link",
+   "type": "object"
+  }
+ },
  "additionalProperties": true,
  "description": "The root entity `./` of a work's ro-crate-metadata.json.",
  "properties": {
@@ -49,12 +66,45 @@
    "title": "Rw:Flags",
    "type": "array"
   },
+  "description": {
+   "minLength": 1,
+   "title": "Description",
+   "type": "string"
+  },
+  "datePublished": {
+   "pattern": "^\\d{4}(-\\d{2}(-\\d{2})?)?$",
+   "title": "Datepublished",
+   "type": "string"
+  },
+  "rw:datePublishedFrom": {
+   "enum": [
+    "work",
+    "retrieval"
+   ],
+   "title": "Rw:Datepublishedfrom",
+   "type": "string"
+  },
+  "license": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/Link"
+    },
+    {
+     "type": "string"
+    }
+   ],
+   "title": "License"
+  },
+  "rw:sourceRecords": {
+   "items": {
+    "$ref": "#/$defs/Link"
+   },
+   "title": "Rw:Sourcerecords",
+   "type": "array"
+  },
   "hasPart": {
    "items": {
-    "additionalProperties": {
-     "type": "string"
-    },
-    "type": "object"
+    "$ref": "#/$defs/Link"
    },
    "title": "Haspart",
    "type": "array"
@@ -67,6 +117,11 @@
   "name",
   "rw:kind",
   "rw:flags",
+  "description",
+  "datePublished",
+  "rw:datePublishedFrom",
+  "license",
+  "rw:sourceRecords",
   "hasPart"
  ],
  "title": "CrateWork",

@@ -62,20 +62,20 @@ entity per file.
 | Term | On | Meaning |
 | --- | --- | --- |
 | `identifier` | work | The work id |
-| `name`, `datePublished` | work | Title and year as recorded on the source records |
-| `license` | work, file | The licence as a URL, when the statement names one licence plainly |
+| `name`, `description` | work | Title from the source records, and one sentence on what is held |
+| `datePublished`, `rw:datePublishedFrom` | work | The work's year (`work`) or, when that is not known, the day its first file was fetched (`retrieval`) |
+| `license` | work, file | A link to the licence, when the statement names one licence plainly; the work has one only when every file agrees, else a sentence saying so |
 | `hasPart` | work | Every file |
 | `encodingFormat`, `contentSize`, `sha256` | file | Media type, bytes, checksum |
 | `contentUrl`, `sdDatePublished` | file | Where the file was fetched from and when it was first stored |
 | `rw:kind` | work | `paper`, `repository`, `other` or `unidentified` |
 | `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file`, `origin-unknown` |
-| `rw:sourceRecords` | work | The source records (`data/entities/sources.jsonl`) the work was built from |
+| `rw:sourceRecords` | work | Links to the source records (`data/entities/sources.jsonl`) the work was built from |
 | `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `preprint`, `other`, `file`, `unidentified` |
 | `rw:licenceStatement` | file | The licence as it was recorded, word for word |
-| `rw:tier`, `rw:visibility` | file | Publication tier `t0-public` to `t4-private`; what may be mirrored publicly |
 | `rw:licenceEvidence` | file | How the licence was found, when the uploader said |
 | `rw:identifiedBy`, `rw:doiSeen` | file | How the file was tied to its work (`inbox:<upload>`, `doi-in-first-4kb`, `none`); the first DOI seen in its bytes |
-| `rw:checkResult` | file | The byte check of a file offered as the article: verdict and words |
+| `rw:checkVerdict`, `rw:checkWords` | file | The byte check of a file offered as the article: verdict and words |
 | `rw:copies` | file | Where else a copy is kept (`r2`, `github-release`) |
 | `rw:sourceIds` | file | The source records this file was stored for |
 

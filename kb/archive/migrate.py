@@ -205,7 +205,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             "work_id": w["work_id"], "kind": w["kind"], "title": w.get("title"), "year": w.get("year"),
             "path": base, "head": head, "metadata": f"{base}/{inventory['manifest'][ocfl.sha256(state[crate.METADATA])][0]}",
             "files": len(w["files"]), "roles": sorted({f["role"] for f in w["files"]}),
-            "licences": licences, "tiers": sorted({f.get("tier") or "" for f in w["files"]} - {""}),
+            "licences": licences,
             "flags": w.get("flags") or [],
         })
         for f in w["files"]:
@@ -213,7 +213,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
                 "sha256": f["sha256"], "work_id": w["work_id"], "name": names[f["sha256"]],
                 "path": f"{base}/{inventory['manifest'][f['sha256']][0]}", "role": f["role"],
                 "media_type": f["media_type"], "bytes": f["bytes"], "origin": f.get("origin"),
-                "licence": f.get("licence"), "tier": f.get("tier"), "visibility": f.get("visibility"),
+                "licence": f.get("licence"),
             })
     work_rows.sort(key=lambda r: r["work_id"])
     file_rows.sort(key=lambda r: (r["work_id"], r["name"]))
