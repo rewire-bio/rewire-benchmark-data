@@ -241,3 +241,78 @@ def test_gold_cells_are_scored_through_the_store(tmp_path):
     assert table_reader.pages(b"%PDF-1.4 cut short") == [] and table_reader.pages(b"x") == []
     inside = [("2" * 64, "supplement", "deposit", zipped_pdf(PDF))]
     assert table_reader.run_paper(inside, gold["source-p1"], fixed, "test reader")["found"] == 3
+
+
+# ------------------------------------------------------------------------- the agent's tools
+
+
+def test_agents_find_read_view_and_cite_through_the_store(tmp_path):
+    import asyncio
+
+    from kb.pipeline.agent.store_tools import StoreTools, sdk_tools
+
+    text = b"# Methods\n\nUnion required one caller.\n"
+    files = [(SHA, "article-pdf", "a.pdf", PDF), (hashlib.sha256(text).hexdigest(), "supplement", "README.md", text)]
+    doc = store.build("w", files, fixed, "test reader")
+    held = {sha: data for sha, _, _, data in files}
+    tools = StoreTools(store.Index(store.save(doc, tmp_path, held.get)), held.get)
+    assert tools.tables() == "t1 | Table 1 | 6x3 | read from test reader | Table 1. Accuracy of callers"
+    assert tools.tables("nothing") == "No table matches." and tools.tables("accuracy").startswith("t1 |")
+    grid = tools.table("t1").splitlines()
+    assert (
+        grid[1] == "row | c1 | c2 | c3"
+        and grid[2] == "r1 | Caller | Score | Score"
+        and grid[5] == "r4 | Strelka | 0.91 | 0.85"
+    )
+    assert tools.table("t1", 4, 1).splitlines()[2:] == [
+        "r4 | Strelka | 0.91 | 0.85",
+        "Rows 4 to 4 of 6. Call table with start 5 for more.",
+    ]
+    assert tools.table("t9").startswith("No table t9")
+    assert tools.where("t1", "0.85") == "t1!r4c3 | 0.85" and tools.where("t1", "zzz") == "No cell of t1 prints zzz."
+    assert tools.cell("t1!r4c3").splitlines() == [
+        "t1!r4c3 prints: 0.85", "table: Table 1 Table 1. Accuracy of callers", "headings above: Score > Recall",
+        "labels in its row: Strelka"]  # fmt: skip
+    assert tools.cell("t1").startswith("t1 is not a cell") and "no cell at row 99" in tools.cell("t1!r99c1")
+    assert tools.find("union caller").startswith("p1 | Methods | Union required") or "p2 | Methods" in tools.find(
+        "union caller"
+    )
+    assert tools.find("zzz") == "No passage holds all of those words."
+    assert tools.view("t1")[:4] == b"\x89PNG" and tools.view("t1!r4c3")[:4] == b"\x89PNG"
+    passage = tools.find("union caller").split(" | ")[0]
+    assert (
+        "not in a PDF" in tools.view(passage)
+        and tools.view("t9") == "nothing at t9"
+        and "not a reference" in tools.view("x")
+    )
+    assert (
+        tools.cite("t1!r4c3", "0.85") == "Accepted: t1!r4c3."
+        and tools.cite(passage, "one caller") == f"Accepted: {passage}."
+    )
+    assert tools.cite("t1", "Accuracy of callers") == "Accepted: t1."
+    assert tools.cite("t1!r4c3", "0.99").startswith("Not accepted: t1!r4c3 does not print that quote. It prints: 0.85")
+    assert (
+        tools.cite("t1!r4c3", " ").startswith("Not accepted") and tools.cite("t1!r99c9", "x") == "nothing at t1!r99c9"
+    )
+    assert tools.cite("p99", "x") == "nothing at p99"
+    assert [c["ref"] for c in tools.cited] == ["t1!r4c3", passage, "t1"] and tools.cited[0][
+        "address"
+    ].kind == "pdf-rect"
+    assert StoreTools(tools.index).view("t1").endswith("read it with table or cell.")  # no file reader given
+    made = {t.name: t for t in sdk_tools(tools)}
+    assert sorted(made) == ["cell", "cite", "find", "table", "tables", "view", "where"]
+
+    def call(name, **args):
+        return asyncio.run(made[name].handler(args))["content"][0]
+
+    assert call("tables")["text"].startswith("t1 |") and call("table", ref="t1")["text"].startswith("t1 Table 1")
+    assert (
+        call("where", ref="t1", text="0.85")["text"] == "t1!r4c3 | 0.85"
+        and "Strelka" in call("cell", ref="t1!r4c3")["text"]
+    )
+    assert call("find", query="union")["text"].startswith("p") and call("cite", ref="t1!r4c3", quote="0.85")[
+        "text"
+    ].startswith("Acc")
+    assert call("view", ref="t1")["mimeType"] == "image/png" and call("view", ref="x")["text"].startswith(
+        "not a reference"
+    )

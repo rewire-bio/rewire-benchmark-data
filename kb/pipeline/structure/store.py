@@ -149,10 +149,10 @@ class Index:
 
     def tables(self, query: str = "") -> list[dict]:
         """Every table, or those whose label, caption or footnotes hold every word of the query."""
-        sql = "select id, label, caption, footnotes, rows, cols from tbl"
+        sql = "select id, label, caption, footnotes, rows, cols, read_by from tbl"
         if phrase(query):
             sql += " where id in (select tbl from caption where caption match ?)"
-        keys = ("id", "label", "caption", "footnotes", "rows", "cols")
+        keys = ("id", "label", "caption", "footnotes", "rows", "cols", "read_by")
         return [
             dict(zip(keys, r, strict=True)) for r in self.db.execute(sql, (phrase(query),) if phrase(query) else ())
         ]
@@ -164,6 +164,29 @@ class Index:
                                (table, text) if text is not None else (table,)).fetchall()  # fmt: skip
         keys = ("row", "col", "row_span", "col_span", "header", "text")
         return [{**dict(zip(keys, r[:6], strict=True)), "address": Address.model_validate_json(r[6])} for r in rows]
+
+    def address(self, ref: str) -> Address:
+        """The address a short reference stands for: `t3` (a table), `t3!r4c2` (the cell at row 4,
+        column 2) or `p12` (a passage). These are what agents cite; a record stores the address."""
+        found = REF.fullmatch(ref.strip())
+        if not found:
+            raise KeyError(f"not a reference: {ref} (use t3, t3!r4c2 or p12)")
+        if found.group("passage"):
+            row = self.db.execute("select address from passage where id = ?", (found.group("passage"),)).fetchone()
+        elif found.group("row"):
+            at = [
+                c
+                for c in self.cells(found.group("table"))
+                if covers(c, int(found.group("row")), int(found.group("col")))
+            ]
+            return at[0]["address"] if at else self._none(ref)
+        else:
+            row = self.db.execute("select address from tbl where id = ?", (found.group("table"),)).fetchone()
+        return Address.model_validate_json(row[0]) if row else self._none(ref)
+
+    @staticmethod
+    def _none(ref: str) -> Address:
+        raise KeyError(f"nothing at {ref}")
 
     def context(self, table: str, row: int, col: int) -> dict:
         """What a reader of the table sees around one cell: caption, headings above, labels to the left.
@@ -203,6 +226,7 @@ class Index:
         }  # fmt: skip
 
 
+REF = re.compile(r"(?P<table>t\d+)(?:!r(?P<row>\d+)c(?P<col>\d+))?|(?P<passage>p\d+)")
 NUMBER = re.compile(r"[-+\u2212\u00b1(]*[\d.,]+\s*%?(\s*[(\u00b1]\s*[\d.,]+\s*%?\)?)?")
 
 

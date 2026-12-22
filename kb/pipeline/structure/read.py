@@ -291,17 +291,23 @@ def read_archive(sha: str, data: bytes, start: tuple[int, int], tables_of: pdf.T
 # -------------------------------------------------------------------------------------------- resolve
 
 
+def member_of(address: Address, data: bytes) -> bytes:
+    """The bytes an address points into: the file, or its member when the file is an archive."""
+    if address.member is None:
+        return data
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.read(address.member)
+    except Exception as error:
+        raise Unresolved(f"no member {address.member}") from error
+
+
 def opened(address: Address, data: bytes, name: str, cache: dict | None = None) -> tuple[str, Any]:
     """The file or member an address names, parsed once per `cache`: (name, rows, workbook, tree or lines)."""
     key = (address.file, address.member, address.kind)
     if cache is not None and key in cache:
         return cache[key]
-    if address.member is not None:
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
-                data, name = z.read(address.member), address.member
-        except Exception as error:
-            raise Unresolved(f"no member {address.member}") from error
+    data, name = member_of(address, data), address.member or name
     if address.kind == "csv-cell":
         parsed: Any = rows_of(data, DELIMITED.get("." + kind_of(name, data), ","))
     elif address.kind == "sheet-cell":

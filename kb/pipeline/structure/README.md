@@ -69,6 +69,15 @@ index.context("t3", 4, 2)                  # caption, headings above, row labels
 
 `document.json` is the contract (`model.Document`); `index.sqlite` holds the same content for search.
 
+## The tools agents use
+
+`kb/pipeline/agent/store_tools.py` gives every agent step the same seven tools over `Index`:
+`tables`, `table`, `where`, `cell`, `find`, `view` (the picture of a PDF table or cell) and `cite`.
+An agent names content by a short reference: `t3` is a table, `t3!r4c2` the cell at row 4 and
+column 2, `p12` a passage. `Index.address(ref)` turns a reference into the standard address, and
+`cite` accepts a reference only when the quote given is printed there. A step keeps the address,
+so its evidence can be followed back to the archived bytes without the store.
+
 ## PDF tables
 
 A PDF prints a table as loose words. `pdf.read_pdf` asks a reader for the grid of each table on a
