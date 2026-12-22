@@ -73,7 +73,30 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves")  # tool and instruction changes under trial (rounds.md)
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates")
+CANDIDATES = 5  # vocabulary concepts shown under each label with the candidates tweak
+
+
+def _grams(text: str) -> set[str]:
+    flat = " " + re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() + " "
+    return {flat[i : i + 3] for i in range(len(flat) - 2)}
+
+
+def candidates(label: str, listing: str, k: int = CANDIDATES) -> list[str]:
+    """The `k` vocabulary lines whose names and printed names are closest to `label` (character
+    trigram Dice against the best of the line's names), best first: retrieve, then let the agent rerank."""
+    want = _grams(label)
+    scored = []
+    for line in listing.splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 3:
+            continue
+        names = [parts[1].replace("-", " "), *[n for n in parts[2].split(";") if n.strip()]]
+        best = max((2 * len(want & g) / (len(want) + len(g)) for g in map(_grams, names) if g), default=0.0)
+        scored.append((-best, line))
+    return [line for _, line in sorted(scored)[:k]]  # tool and instruction changes under trial (rounds.md)
+
+
 WORKSPACE_NUDGE = (
     "You have not recorded any answer: only the record tool records one. Record now every label that "
     "names a metric, with its concept number, the locator you opened and the exact words there."
@@ -306,7 +329,15 @@ def workspace_task(
             *(f"Caption: {c[:400]}" for c in captions),
             "",
             "Labels:",
-            *(f"{n}. {label}" for n, label in enumerate(labels, 1)),
+            *(
+                f"{n}. {label}"
+                + (
+                    "".join(f"\n   candidate: {c}" for c in candidates(label, listing))
+                    if "candidates" in tweaks
+                    else ""
+                )
+                for n, label in enumerate(labels, 1)
+            ),
         ]
     )
     answers: list[dict] = []

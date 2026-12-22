@@ -291,3 +291,13 @@ def test_votes_run_each_session_again_and_keep_the_majority(tmp_path: Path) -> N
     assert len(seen) == 3 and records[0]["batches"] == 3  # three runs, three cache entries
     assert len(list((tmp_path / "llm").glob("agent-*.json"))) == 3
     assert decided["h2"]["metric"] == "area-under-roc"
+
+
+def test_candidates_list_the_closest_concepts_under_each_label() -> None:
+    listing = (
+        "k1 | area-under-roc | auroc; roc auc | higher\nk2 | enrichment-factor | ef; enrichment factor | higher\nbad"
+    )
+    assert metric.candidates("AUROC (%)", listing, k=1) == ["k1 | area-under-roc | auroc; roc auc | higher"]
+    assert metric.candidates("Enrichment factor 1%", listing)[0].startswith("k2")
+    task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"candidates"}))
+    assert "1. EF1%\n   candidate: k" in task.prompt
