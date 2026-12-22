@@ -32,7 +32,7 @@ A gap means today's code or data may break the rule. New work MUST NOT add to it
 | --- | --- | --- |
 | L1 | A layer MUST be built only from the layers above it in this table. Layer 2 MUST be rebuildable from layer 1 alone. | `kb/pipeline/tests/test_structure.py::test_rule_the_store_depends_on_no_later_stage_and_calls_no_model` |
 | L2 | A fact in layer 3 MUST cite the place in layer 1 it rests on, never a row or a file of layer 2. | Gap G2, G4 |
-| L3 | Every archived file is private. Only metadata, addresses, short quotes and records MAY be published. | Gap G12 |
+| L3 | Every archived file is private. Only metadata, addresses, short quotes and records MAY be published. | Gap G12. No new copies: `kb/tests/test_archive_rules.py::test_no_new_copy_of_an_archived_file_is_published`, `kb/tests/test_archive_rules.py::test_the_website_package_holds_no_archived_file` |
 
 ## 3. Identifiers
 
@@ -65,7 +65,7 @@ A preprint and its published article are two works, joined in layer 3 by `compan
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | N1 | A work MUST have exactly one id, in the form above. | `kb/pipeline/spec/formats.py::WORK_ID`, `kb/archive/tests/test_archive.py::test_a_work_id_has_one_spelling` |
-| N2 | A program MUST take the id from metadata and MUST NOT parse it back out of a folder or file name. | Gap G12 |
+| N2 | A program MUST take the id from metadata and MUST NOT parse it back out of a folder or file name. | `kb/tests/test_archive_rules.py::test_no_code_reads_an_id_back_out_of_a_path` |
 | N3 | Two works MUST NOT share an archive folder or a derived file name. | `kb/archive/tests/test_archive.py::test_clashing_folders_are_refused`, `kb/pipeline/tests/test_runner.py::test_slugs_never_collide_and_safe_ids_keep_their_name` |
 | N4 | A file MUST be named by the hash of its bytes, and a reader MUST check the hash after fetching. | `kb/archive/tests/test_archive.py::test_bytes_that_do_not_match_their_key_are_refused`, `kb/pipeline/works.py::object_reader` |
 
@@ -212,7 +212,7 @@ then `upload.json` ([schema](schemas/upload.schema.json)), written last to mark 
 | --- | --- | --- |
 | I1 | Both files MUST follow their schemas, agree with each other, and list only paths that exist. | `kb/pipeline/spec/formats.py::check_index`, `.github/workflows/archive-build.yml::indexed files present in the bucket` |
 | I2 | A reader MUST find files through `files.jsonl`. It MUST NOT list bucket folders. | Gap G10 |
-| I3 | The flat `<sha256>.gz` store, `data/archive/objects/` and `works/` are legacy. New code MUST NOT read them. | Gap G10 |
+| I3 | The flat `<sha256>.gz` store, `data/archive/objects/` and `works/` are legacy. New code MUST NOT read them. | `kb/tests/test_archive_rules.py::test_no_new_code_reads_the_legacy_stores` |
 
 ## 6. Layer 2: the source store
 
@@ -248,11 +248,11 @@ Schema: [document.schema.json](../../kb/pipeline/structure/document.schema.json)
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | S1 | Every cell and passage MUST have an address that leads back to the same text in the archived file. A document with one that does not MUST NOT be stored. | `kb/pipeline/tests/test_structure.py::test_save_refuses_an_unfaithful_document_and_writes_a_searchable_one` |
-| S2 | Every table MUST have an address that can be followed in the same way. | Gap G6 |
+| S2 | Every table MUST have an address that names a region of its file. Its `exact` is empty, because its content is checked cell by cell. | `kb/pipeline/tests/test_structure.py::test_check_follows_table_addresses_and_the_version_names_the_reader` |
 | S3 | The store MUST NOT hold a system, metric, unit, direction or any other judgement, and MUST NOT have fields outside the schema. | `kb/pipeline/tests/test_structure.py::test_the_contract_has_no_room_for_judgements` |
 | S4 | A file or archive member that was not read MUST be listed in `unread` with the reason. | `kb/pipeline/tests/test_structure.py::test_unreadable_file_is_reported_not_raised` |
 | S5 | A model MAY propose a table's grid. Every stored character and its place MUST come from the file. A cell that cannot be found there is left out and counted in `unread`. | `kb/pipeline/tests/test_structure_pdf.py::test_cells_take_their_text_and_place_from_the_text_layer` |
-| S6 | Two stores made by different code, or with a different table reader, MUST have different parser versions. | Gap G7 |
+| S6 | Two stores made by different code, or with a different table reader, MUST have different parser versions. The version is 12 hex digits of the sha256 of the package's code and the reader's name. | `kb/pipeline/structure/store.py::version`, `kb/pipeline/tests/test_structure.py::test_check_follows_table_addresses_and_the_version_names_the_reader` |
 | S7 | A stage that writes the store from the archive MUST run before extraction, for every work with a full text or data files. | `kb/pipeline/tests/test_stages.py::test_stage_order_and_aliases`, `kb/pipeline/tests/test_stage_structure.py::test_markup_and_data_are_read_and_the_articles_pdf_is_left_to_its_markup` |
 | S8 | The store MUST cover every way a source prints results: tables, prose, figures and scanned pages. | Gap G5 |
 
@@ -286,6 +286,7 @@ exact    = the text printed there                 ; white space collapsed
 | `kind` | `value` | Standard | Use |
 | --- | --- | --- | --- |
 | `csv-cell` | `cell=<row>,<column>`: from 1, the header row counted | RFC 7111 | CSV, TSV |
+| `csv-cell`, a table | `cell=<top>,<left>-<bottom>,<right>` | RFC 7111 | The region a CSV table covers |
 | `sheet-cell` | `'<sheet name>'!<column letters><row>`: the name always in single quotes | A1 notation, ECMA-376 | xlsx |
 | `xpath` | XPath 1.0 that selects exactly one element | W3C XPathSelector | JATS XML, HTML |
 | `text-line` | `line=<from>,<to>`: positions between lines, from 0, so line 17 is `line=16,17` | RFC 5147 | Text, Markdown |
@@ -423,11 +424,9 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G3 | Extract, the metric step and the agents parse source files themselves. | Moving them onto `Index`, with an import test like the store's own |
 | G4 | The record check accepts a result with any free-text locator. | A typed `locator` in the attribute registry, required on new results, once G2 is closed |
 | G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
-| G6 | `store.check` follows cell and passage addresses but not table addresses. A CSV table's address is a range the resolver cannot follow. | The resolver taking ranges, and `check` covering tables |
-| G7 | The parser version is the constant `1`, whichever code or PDF table reader made the store. | A version hashed from the code and the reader's name |
-| G10 | The build, ingest and some older tools still read the flat store and the git index. | Making the archive the only source of a build |
+| G10 | 18 programs and workflows still read the flat store or the git index, the archive build among them. They are listed in [legacy-readers.txt](ratchet/legacy-readers.txt), which can only get shorter. | Making the archive the only source of a build, then moving each reader to `files.jsonl` |
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | A report that resolves old locators through the store, then a reviewed change |
-| G12 | Nothing checks that no archived file is published, or that no code reads an id from a path. | A release check that no published file has an archived file's hash, and a lint |
+| G12 | This repository is public and holds 1,300 byte-for-byte copies of archived files, at least 92 of them paper texts or supplements. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Replacing each copy with its sha256 |
 
 ## 12. Standards
 
