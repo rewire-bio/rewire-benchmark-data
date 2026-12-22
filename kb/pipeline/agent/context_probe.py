@@ -196,16 +196,17 @@ def pick(choice: str, listed: list[str]) -> str | None:
 
 
 def match_names(answers: dict[int, dict], paper: str, title: str, catalogue: Any, records: dict, ask: Any,
-                also: tuple[str, ...] = ()) -> None:  # fmt: skip
+                also: tuple[str, ...] = ()) -> bool:  # fmt: skip
     """The second step of `resolve`: each distinct system name of the paper gets one record, or "new",
     and every question that named it takes that answer. `also` are records offered as candidates
-    whatever the names are: the systems the paper is already known to evaluate."""
+    whatever the names are: the systems the paper is already known to evaluate. False when the model
+    gave no answer that could be read (a reply cut at its length limit), so the caller can ask for less."""
     named: dict[str, dict] = {}
     for a in answers.values():
         if a["system"]:
             named.setdefault(a["system"].lower(), a)
     if not named:
-        return
+        return True
     items = [{"id": n, "labels": [a["system"]], "locator": "", "paper": paper, "paper_title": title}
              for n, a in enumerate(named.values(), 1)]  # fmt: skip
     found = legacy.module("link_model").offered(items, catalogue)
@@ -224,6 +225,7 @@ def match_names(answers: dict[int, dict], paper: str, title: str, catalogue: Any
               if 1 <= a["question"] <= len(names)}  # fmt: skip
     for a in answers.values():
         a["choice"] = chosen.get(a["system"].lower())
+    return data is not None
 
 
 def read_answers(data: dict | None, batch: list[dict], offered: list[list[str]], shown: str) -> dict[int, dict]:
