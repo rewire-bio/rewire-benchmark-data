@@ -102,7 +102,12 @@ jobs:
           node scripts/release/commit.mjs verify HEAD
           gh run download "$run" --repo "$GITHUB_REPOSITORY" -n unpublished-release
           grep -q "\"release_id\": *\"$named\"" website/manifest.json
-          RELEASE_TARGET_SHA=$commit npm run serving:publish || GH_TOKEN="$APP_TOKEN" RELEASE_TARGET_SHA=$commit npm run serving:publish
+          # With the tag already pushed, publish on it and name no target: GitHub refuses (HTTP 403)
+          # a target whose workflow files differ from main's, even when the tag exists.
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/serving/$named" --jq ".[] | select(.ref == \"refs/tags/serving/$named\") | .object.sha")
+          if [ -n "$tagged" ] && [ "$tagged" != "$commit" ]; then echo "::error::serving/$named names $tagged, not the release commit $commit."; exit 1; fi
+          target=$commit; if [ -n "$tagged" ]; then target=; fi
+          RELEASE_TARGET_SHA=$target npm run serving:publish || GH_TOKEN="$APP_TOKEN" RELEASE_TARGET_SHA=$target npm run serving:publish
           cd "$GITHUB_WORKSPACE" && git worktree remove --force "$RUNNER_TEMP/unpublished"
           GH_TOKEN="${{ secrets.WEBSITE_DISPATCH_TOKEN }}" node scripts/release/dispatch-website.mjs || echo "::warning::Could not ask the website to adopt $named."
       - name: Build a candidate release dated now
