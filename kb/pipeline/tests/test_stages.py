@@ -760,6 +760,7 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
         {"pred_id": "d", "kind": "text", "value": "0.6", "system": "ToolC", "labels": [], "context": "ToolC got 0.6"},
         {"pred_id": "f", "kind": "table", "value": "3", "labels": ["X"], "table_ref": "Table 7", "caption": "Seven."},
         {"pred_id": "e", "kind": "text", "value": "0.5", "labels": []},
+        {"pred_id": "g", "kind": "table", "value": "0.4", "labels": ["A", "Kept"], "table_ref": "Table 8"},
     ]
     inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **structured}
     found = {"toolb": [("model-b", "", "")], "toola": [], "toolc": [("model-b", "", "")]}
@@ -812,7 +813,9 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
         ("d", None),
         ("f", None),
         ("e", None),
+        ("g", "model-a"),  # the free matcher links it, so the model is not asked about it
     ]
+    assert not any("Kept" in text for _, _, text in asked)
     # One reading call for each table and one for the values outside any, then one matching call for the paper.
     assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 4
     table, loose, named, match = (text for _, _, text in asked)
@@ -836,7 +839,7 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
     # Nothing the model names: no matching call. No values: no call at all.
     asked.clear()
     Session.ask = lambda self, *a, **k: asked.append(a) or {"data": None}
-    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions) and len(asked) == 3
+    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions[:-1]) and len(asked) == 3
     asked.clear()
     empty = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=[]), **structured}
     assert stage.run(make_work(), empty, linked).decisions == [] and asked == []
