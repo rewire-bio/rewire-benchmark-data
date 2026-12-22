@@ -28,6 +28,7 @@ uv run pipeline run --all --from link                    # start at link, reuse 
 uv run pipeline run --paper X --to extract               # stop after extract
 uv run pipeline sources --gold                           # source ids whose files a run needs
 uv run pipeline schema --out schemas/                    # JSON Schema of every contract
+uv run pipeline status                                   # what the latest run has done and is doing now
 ```
 
 The paper files come from the object cache (`data/archive/cache`), filled from R2 by
@@ -59,6 +60,38 @@ id's sha256 whenever that changed it, so two ids never share a file. For each pa
 - **Every run writes a report** to `derived/runs/<run>.json`: each paper and stage, its status, cost
   and eval, and per stage the eval averaged over papers. `--summary` writes the table as Markdown.
   The exit code is 1 when a stage errors, and with `--strict` also when an eval fails.
+
+## Watching a run
+
+A run says what it is doing while it does it (`events.py`). The log (stderr) gets one line when a
+paper starts a stage and one when it ends it, with the status, seconds, cost and reason. A stage
+that raises writes its full traceback then, not at the end of the run, and on GitHub also an error
+annotation on the run's page. Every `--beat` seconds (default 60) a heartbeat lists each paper in a
+stage: how long it has been there, its model calls, open agent sessions, tool calls, spend seen so
+far and how long ago its last event was, which is how a hung call shows.
+
+The same events, and the ones too many for the log, go to `derived/runs/<run>.events.jsonl`, one
+JSON line each, flushed as written:
+
+| Event | What it records |
+|---|---|
+| `run_start`, `run_end` | papers, stages, versions, cap, commit; spend at the end |
+| `stage_start`, `stage_end` | paper, stage, status, stored or run, seconds, cost, eval, reason |
+| `stage_error` | the error and full traceback of a stage that raised |
+| `model_call` | model, stored or paid, seconds, tokens, cost, stop reason, or the error |
+| `agent_start`, `agent_end` | one agent session: stop reason, turns, tool counts, cost, or the error |
+| `agent_tool` | each tool an agent calls, as it calls it |
+| `heartbeat`, `paper_end` | progress |
+
+`uv run pipeline status [--root R] [--run ID]` reads the file back: papers done, each paper in a
+stage now, failed calls and every stage error with its traceback. It works on a run that is still
+going (`tail -f` on the file does too). Events hold names, counts, seconds, tokens and costs, never
+a prompt, an answer or what a tool was given or returned. An error is written as it was raised: its
+message cut to 500 characters, a stage's traceback whole. A call refused at the spend cap is marked
+`refused`, not `error`.
+
+The model session, the agent runner and the PDF table reader are watched from `cli.py`, through the
+makers the stages already take from the run's settings, so watching changes no stage's version.
 
 ## Adding or changing a stage
 

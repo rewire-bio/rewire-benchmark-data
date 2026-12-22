@@ -12,6 +12,10 @@ name: Pipeline run
 # Model calls spend from ANTHROPIC_API_KEY up to cap_usd and no further; cap 0 replays stored
 # answers only. The log and the report hold counts and scores, never paper text.
 #
+# While it runs, the log says each stage a paper starts and ends, a failed stage's traceback when
+# it fails, and every minute what each paper in flight is doing. The same events, with every model
+# call, agent session and tool call, are in derived/runs/<run>.events.jsonl (kb/pipeline/events.py).
+#
 # Started by hand, or by repository_dispatch type pipeline-run with client_payload
 # {"papers": [work ids], "from", "to", "cap_usd"}: the archive build sends one for the papers it has
 # just filed. A dispatched run spends at most the repository variable PIPELINE_AUTO_CAP_USD
@@ -140,6 +144,7 @@ env:
   PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
   PIPELINE_METRIC_TOOLSET: ${{ inputs.metric_toolset || 'workspace' }}
   ROOT: ${{ github.workspace }}/.pipeline
+  PYTHONUNBUFFERED: "1"  # every line reaches the log as it is printed
 
 jobs:
   run:
@@ -240,6 +245,10 @@ jobs:
         if: always()
         run: |
           [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          # What the run did, from its events: also there when the run was stopped or timed out.
+          if uv run pipeline status --root "$ROOT" > "$RUNNER_TEMP/status.txt" 2>/dev/null; then
+            { echo; echo '```'; cat "$RUNNER_TEMP/status.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Store the outputs in the bucket
         if: always()
         run: |
