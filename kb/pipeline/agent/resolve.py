@@ -2,11 +2,16 @@
 
 Step one reads. For each table of the paper, the model is shown what the source store prints there
 (caption, footnotes, the head of the table, sentences that mention the table or define a label) and
-the distinct label sets of the table's values, and names the base system of each. No candidate
-record is shown, so the answer comes from the paper and not from a list.
+each label the table's values carry, and says which base system the label stands for, or none (a
+metric, a dataset, an item). No candidate record is shown, so the answer comes from the paper and
+not from a list. A label is asked once per table, so the cost grows with the table's headings and
+not with its cells.
 
-Step two matches. The paper's distinct system names are matched to the store's records in one call:
-a record, or "new".
+Step two matches. The paper's distinct system names are matched to the store's records, forty
+names to a call: a record, or "new".
+
+The link stage gives it only the values its free matcher could not link, so a link the free matcher
+already makes is kept and the model is paid only for what is left.
 
 Everything shown comes through `structure.store.Index`, from the address the extract stage put on
 the value; no source file is opened. The prompts and the matching step are those of the context
@@ -20,6 +25,7 @@ probe (context_probe.py), which scored this design on the dev gold: 0.869 with H
 from __future__ import annotations
 
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from kb.pipeline.agent import context_probe as probe
@@ -30,6 +36,9 @@ PER_CALL = 25
 HEAD_ROWS = 6
 CAPTION_CHARS, SENTENCE_CHARS, GRID_CHARS = 1200, 420, 3000
 MENTIONS, DEFINED, LABELS = 4, 2, 12
+ASKED_PER_TABLE = 75
+MATCHED_PER_CALL = 40
+AT_ONCE = 6
 
 Ask = Any  # (prompt, text, schema) -> the model's answer as a dict, or None
 
@@ -66,55 +75,92 @@ def table_text(index: Index, table: str, labels: list[str]) -> str:
     return "\n".join(lines)
 
 
-def grouped(values: list[ExtractedValue], index: Index) -> dict[str, dict[tuple[str, ...], list[ExtractedValue]]]:
-    """Values by the table the store holds them in ("" when a value has no cell there), then by
-    their labels: values with the same labels are one question."""
-    groups: dict[str, dict[tuple[str, ...], list[ExtractedValue]]] = defaultdict(lambda: defaultdict(list))
+def labels_of(value: ExtractedValue) -> list[str]:
+    return [x for x in ([value.system] if value.system else []) + list(value.labels) if x]
+
+
+def table_of(value: ExtractedValue, index: Index) -> tuple[str, str]:
+    place = index.at(value.printed_at) if value.printed_at else None
+    return ("store", place[0]) if place else ("extractor", value.table_ref or "")
+
+
+def grouped(values: list[ExtractedValue], tables: dict[str, tuple[str, str]]) -> dict[tuple[str, str], dict]:
+    """Values by table, then by each label they carry. A table is the one the store holds the value
+    in, or else the table the extractor named, or else none; a label is one question however many
+    values carry it, so a table of a thousand rows under five tools asks about five tools."""
+    groups: dict[tuple[str, str], dict[str, list[ExtractedValue]]] = defaultdict(lambda: defaultdict(list))
     for value in values:
-        place = index.at(value.printed_at) if value.printed_at else None
-        labels = tuple(x for x in ([value.system] if value.system else []) + list(value.labels) if x)
-        if labels:
-            groups[place[0] if place else ""][labels].append(value)
+        for label in labels_of(value):
+            groups[tables[value.pred_id]][label].append(value)
     return groups
 
 
-def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[str, dict]:
-    """Step one. pred_id to {"system", "change", "quote"} as the model read them from the paper."""
-    read: dict[str, dict] = {}
-    for table, questions in groups.items():
-        asked = list(questions.items())
+def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple[tuple[str, str], str], dict]:
+    """Step one. (table, label) to {"system", "change", "quote"} as the model read it from the paper.
+    In each table the labels most values carry are asked, up to ASKED_PER_TABLE: a label on a
+    handful of values in a long table is an item of the benchmark (a gene, a sample), not a system."""
+    calls = []
+    for key, labels in groups.items():
+        asked = sorted(labels.items(), key=lambda kv: -len(kv[1]))[:ASKED_PER_TABLE]
         for start in range(0, len(asked), PER_CALL):
             batch = asked[start : start + PER_CALL]
             lines = [f"Paper: {title}", ""]
-            if table:
-                lines += [table_text(index, table, [x for labels, _ in batch for x in labels]), ""]
-            for n, (labels, held) in enumerate(batch, 1):
-                lines += [f"Question {n}: " + " | ".join(labels), f"  a value printed there: {held[0].value}"]
+            if key[0] == "store":
+                lines += [table_text(index, key[1], [label for label, _ in batch]), ""]
+            elif key[1]:
+                caption = next((c for _, held in batch for v in held if (c := getattr(v, "caption", None))), "")
+                lines += [
+                    f"Table: {key[1]}",
+                    *([f"Caption: {cut(str(caption), CAPTION_CHARS)}"] if caption else []),
+                    "",
+                ]
+            for n, (label, held) in enumerate(batch, 1):
+                with_it = " | ".join(x for x in labels_of(held[0]) if x != label)
+                lines += [f"Question {n}: {label}", f"  a value printed there: {held[0].value}"]
+                if with_it:
+                    lines.append(f"  its other labels: {with_it}")
                 said = getattr(held[0], "context", None)
-                if said and not table:
+                if said and key[0] != "store":
                     lines.append(f"  sentence: {cut(str(said), SENTENCE_CHARS)}")
-            data = ask(probe.READ_PROMPT, "\n".join(lines), probe.READ_SCHEMA)
-            for answer in (data or {}).get("answers", []):
-                if 1 <= answer["question"] <= len(batch):
-                    said = {k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")}
-                    for value in batch[answer["question"] - 1][1]:
-                        read[value.pred_id] = dict(said)
+            calls.append((key, [label for label, _ in batch], "\n".join(lines)))
+    read: dict[tuple[tuple[str, str], str], dict] = {}
+    with ThreadPoolExecutor(AT_ONCE) as pool:  # the calls do not depend on each other
+        answered = list(pool.map(lambda call: ask(probe.READ_PROMPT, call[2], probe.READ_SCHEMA), calls))
+    for (key, batch, _), data in zip(calls, answered, strict=True):
+        for answer in (data or {}).get("answers", []):
+            if 1 <= answer["question"] <= len(batch):
+                read[key, batch[answer["question"] - 1]] = {
+                    k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")
+                }
     return read
+
+
+def match_systems(read: dict, paper: str, title: str, catalogue: Any, records: dict, ask: Ask) -> None:
+    """Step two. Each distinct name gets a record or "new", MATCHED_PER_CALL names to a call, and
+    every answer that gave the name takes it as its "choice"."""
+    names = list(dict.fromkeys(a["system"].lower() for a in read.values() if a["system"]))
+    for start in range(0, len(names), MATCHED_PER_CALL):
+        some = set(names[start : start + MATCHED_PER_CALL])
+        held = [a for a in read.values() if a["system"].lower() in some]
+        probe.match_names(dict(enumerate(held)), paper, title, catalogue, records, ask)
 
 
 def resolve_paper(
     values: list[ExtractedValue], index: Index, title: str, paper: str, catalogue: Any, records: dict, ask: Ask
 ) -> dict[str, dict[str, Any]]:
-    read = read_systems(grouped(values, index), index, title, ask)
-    numbered = dict(enumerate(read.values()))
-    probe.match_names(numbered, paper, title, catalogue, records, ask)  # step two: sets "choice" on each
-    out = {}
-    for pred_id, answer in read.items():
-        choice = answer.get("choice")
-        out[pred_id] = {
-            "system": choice if choice not in (None, "new") else None,
-            "named": answer["system"],
-            "new": choice == "new",
-            "quote": answer["quote"],
-        }
+    tables = {value.pred_id: table_of(value, index) for value in values}
+    read = read_systems(grouped(values, tables), index, title, ask)
+    match_systems(read, paper, title, catalogue, records, ask)
+    out: dict[str, dict[str, Any]] = {}
+    for value in values:
+        named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))
+        answer = next((a for a in named if a and a["system"]), None)  # the first label that names a system
+        if answer:
+            choice = answer.get("choice")
+            out[value.pred_id] = {
+                "system": choice if choice not in (None, "new") else None,
+                "named": answer["system"],
+                "new": choice == "new",
+                "quote": answer["quote"],
+            }
     return out

@@ -15,11 +15,10 @@ The stage finds them through `structure.store.Index` from the value's address (`
 opens no source file. The default is `extractor`, the labels as extracted, until a logged round
 shows that the store's context links more values. It is a setting too.
 
-PIPELINE_LINK_MATCHER=resolve is the two-step linker (kb/pipeline/agent/resolve.py): a model names
-each value's system from what the source store prints around it, with no candidates shown, then the
-paper's distinct names are matched to records in one call. It decides the system; benchmark and
-dataset stay with `ranked`. PIPELINE_LINK_RESOLVE_MODEL names the model (default Haiku 5.5). Paid,
-inside the run's cap.
+PIPELINE_LINK_MATCHER=resolve adds the two-step linker (kb/pipeline/agent/resolve.py) for the values
+the ranked matcher leaves without a system: a model names each label's system from what the source
+store prints around its table, with no candidates shown, then the paper's distinct names are matched
+to records. PIPELINE_LINK_RESOLVE_MODEL names the model (default Haiku 5.5). Paid, inside the run's cap.
 
 Eval, free: the share of values given a system. For a paper in the linking benchmark
 (kb/linking/benchmark, built from the store's curated locators), the same matcher is scored on that
@@ -189,7 +188,7 @@ class LinkStage(Stage):
         self, work: Work, extraction: Extraction, inputs: dict[str, BaseModel], items: list[dict], cat: Any, paper: str,
         ctx: Context,
     ) -> dict[str, dict[str, Any]]:  # fmt: skip
-        """The two-step linker's system for each value; benchmark and dataset from the ranked matcher."""
+        """The ranked matcher's decision for each value, and the two-step linker's system where it found none."""
         structured = inputs["structure"]
         assert isinstance(structured, Structured)
         from kb.pipeline.agent import resolve  # here, not at the top: its probe imports e2e, which imports the stages
@@ -203,15 +202,15 @@ class LinkStage(Stage):
                 content = [{"type": "text", "text": text}]
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=12000)["data"]
 
-            return resolve.resolve_paper(
-                extraction.records, index, work.title or "", paper, cat, cat.store.records, ask
-            )
+            return resolve.resolve_paper(left, index, work.title or "", paper, cat, cat.store.records, ask)
 
-        named = self.paid(ctx, work_on) if items else {}
-        out = {}
-        for item in items:
-            free = ranked(item, cat)
-            out[item["id"]] = {**free, "system": (named.get(item["id"]) or {}).get("system")}
+        # The free matcher's links are kept; the model is asked only about the values it left unlinked.
+        out = {item["id"]: ranked(item, cat) for item in items}
+        left = [rec for rec in extraction.records if not (out.get(rec.pred_id) or {}).get("system")]
+        named = self.paid(ctx, work_on) if left and items else {}
+        for pred_id, found in named.items():
+            if pred_id in out and found["system"]:
+                out[pred_id] = {**out[pred_id], "system": found["system"]}
         return out
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
