@@ -232,6 +232,16 @@ def test_context_gives_the_caption_headings_and_row_labels_of_a_cell(tmp_path):
     assert (seen["columns"], seen["rows"], seen["text"]) == (["Table S1. Callers"], [], "0.5")
 
 
+def test_context_adds_the_section_a_row_stands_under(tmp_path):
+    data = b"m\ta\tb\nGroup A\t\t\nx\t1 (0.2)\t2\nGroup B\t\t\ny\t3\t4\n9\t\t\nz\t5\t6\n"
+    doc, held = one("g.tsv", data)
+    index = store.Index(store.save(doc, tmp_path, held.get))
+    assert index.context("t1", 3, 3)["rows"] == ["Group A", "x"]  # "1 (0.2)" is a number, not a label
+    assert index.context("t1", 5, 2)["rows"] == ["Group B", "y"]
+    assert index.context("t1", 7, 2)["rows"] == ["Group B", "z"]  # a lone number is no section
+    assert index.context("t1", 4, 1)["rows"] == []  # a section row is not under a section
+
+
 def test_an_empty_delimited_file_has_no_table():
     doc, _ = one("e.csv", b"\n")
     assert doc.tables == [] and doc.unread == {}

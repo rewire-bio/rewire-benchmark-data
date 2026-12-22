@@ -117,11 +117,11 @@ class Reader:
 def warm(reader: Reader, files: list[tuple[str, str, str, bytes]], workers: int = 8) -> int:
     """Ask for every page that seems to hold a table, several at a time, so the build that follows
     replays stored answers. Returns the pages asked."""
-    pages = [(data, n, lines) for _, _, _, data in files
-             for n, lines in enumerate(pdf.pages_of(data), 1) if pdf.has_table(lines)]  # fmt: skip
+    asks = [(data, n, lines) for _, _, _, data in files
+             for n, lines in enumerate(pages(data), 1) if pdf.has_table(lines)]  # fmt: skip
     with ThreadPoolExecutor(workers) as pool:
-        list(pool.map(lambda page: reader(*page), pages))
-    return len(pages)
+        list(pool.map(lambda page: reader(*page), asks))
+    return len(asks)
 
 
 def parse(answer: str) -> list[dict]:
@@ -201,8 +201,8 @@ def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader
     doc = store.build("paper", files, watched, by)
     held = {sha: data for sha, _, _, data in files}
     tall: dict[int, set] = {}
-    for data in (d for d in held.values() if d[:5] == b"%PDF-"):
-        for number, high in enumerate(pdf.heights(data), 1):
+    for data in held.values():
+        for number, high in enumerate(heights(data), 1):
             tall.setdefault(number, set()).add(high)
     with tempfile.TemporaryDirectory() as folder:
         index = store.Index(store.save(doc, Path(folder), held.get))
@@ -210,6 +210,21 @@ def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader
         index.db.close()
     counts["not placed"] = sum(int(v.split(" of ")[0]) for v in doc.unread.values() if "cells not placed" in v)
     return counts
+
+
+def heights(data: bytes) -> list[float]:
+    """Page heights of a PDF; nothing for any other file or a PDF that cannot be opened."""
+    try:
+        return pdf.heights(data) if data[:5] == b"%PDF-" else []
+    except Exception:
+        return []
+
+
+def pages(data: bytes) -> list[list[list[pdf.Word]]]:
+    try:
+        return pdf.pages_of(data) if data[:5] == b"%PDF-" else []
+    except Exception:
+        return []
 
 
 def summary(per_paper: dict[str, dict[str, int]]) -> dict[str, Any]:

@@ -169,7 +169,8 @@ class Index:
         """What a reader of the table sees around one cell: caption, headings above, labels to the left.
 
         Headings are the header cells over the column; where a file marks none (a spreadsheet), the
-        cells above that are not numbers. Labels are the same, to the left in the row.
+        cells above that are not numbers. Labels are the cells to the left in the row that are not
+        numbers, after the nearest row above that prints a single label (a section of the table).
         """
         found = self.db.execute("select label, caption, footnotes from tbl where id = ?", (table,)).fetchone()
         cells = self.cells(table)
@@ -180,13 +181,21 @@ class Index:
         names = [c for c in cells if (c["header"] if marked else not NUMBER.fullmatch(c["text"]))]
         above = [c["text"] for c in names if c["row"] < at[0]["row"] and c["col"] <= col < c["col"] + c["col_span"]]
         left = [c["text"] for c in cells if c["col"] < at[0]["col"] and c["row"] <= row < c["row"] + c["row_span"]]
+        alone: dict[int, list[dict]] = {}
+        for c in cells:
+            alone.setdefault(c["row"], []).append(c)
+        # a row that prints one label and nothing else heads the rows under it, up to the next such row
+        lone = [r[0] for n, r in sorted(alone.items()) if n < at[0]["row"] and len(r) == 1]
+        heads = [c["text"] for c in lone if not c["header"] and not NUMBER.fullmatch(c["text"])]
+        section = heads[-1:] if len(alone[at[0]["row"]]) > 1 else []
         return {
             "table": found[0], "caption": found[1], "footnotes": found[2], "columns": above,
-            "rows": [t for t in left if not NUMBER.fullmatch(t)], "text": at[0]["text"], "address": at[0]["address"],
+            "rows": [*section, *(t for t in left if not NUMBER.fullmatch(t))],
+            "text": at[0]["text"], "address": at[0]["address"],
         }  # fmt: skip
 
 
-NUMBER = re.compile(r"[-+\u2212]?[\d.,]+\s*%?")
+NUMBER = re.compile(r"[-+\u2212\u00b1(]*[\d.,]+\s*%?(\s*[(\u00b1]\s*[\d.,]+\s*%?\)?)?")
 
 
 def covers(cell: dict, row: int, col: int) -> bool:

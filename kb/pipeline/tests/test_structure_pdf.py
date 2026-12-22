@@ -180,3 +180,7 @@ def test_gold_cells_are_scored_through_the_store(tmp_path):
         "gold": 8, "answered": 4, "found": 3, "labelled": 2, "stored": 13, "papers": 1,
         "found_mean": 0.75, "labelled_mean": 0.5}  # fmt: skip
     assert table_reader.summary({"b": none})["found_mean"] is None
+    bad = [(SHA, "article-pdf", "a.pdf", PDF), ("0" * 64, "supplement", "b.pdf", b"%PDF-1.4 cut short"),
+           ("1" * 64, "supplement", "c.zip", b"PK\x03\x04")]  # fmt: skip
+    assert table_reader.run_paper(bad, gold["source-p1"], fixed, "test reader")["found"] == 3
+    assert table_reader.pages(b"%PDF-1.4 cut short") == [] and table_reader.pages(b"x") == []
