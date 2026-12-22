@@ -255,6 +255,15 @@ def test_context_carries_a_group_label_down_its_rows(tmp_path):
     assert again.at(cell.address.model_copy(update={"value": "cell=9,9"})) is None
 
 
+def test_a_table_of_per_item_rows_is_cut_and_the_cut_is_reported(monkeypatch):
+    monkeypatch.setattr(read, "MAX_TABLE_CELLS", 5)
+    doc, held = one("raw.tsv", b"id\tscore\n" + b"".join(b"%d\t0.%d\n" % (i, i) for i in range(1, 6)))
+    table = doc.tables[0]
+    assert (table.rows, len(table.cells), table.cells[-1].text) == (2, 4, "0.1")  # whole rows only
+    assert list(doc.unread.values()) == ["rows from 3 of 6 not read: the table has 12 cells, over 5"]
+    assert store.check(doc, held.get) == []
+
+
 def test_an_empty_delimited_file_has_no_table():
     doc, _ = one("e.csv", b"\n")
     assert doc.tables == [] and doc.unread == {}

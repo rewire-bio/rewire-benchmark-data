@@ -34,6 +34,7 @@ Each rule names what enforces it. A rule with no enforcement is a wish; do not a
 | 8 | The parser version is 12 hex of the sha256 of this package's code and the PDF table reader's name, so two readers or two versions of the code never share a folder. | `store.version`; `test_check_follows_table_addresses_and_the_version_names_the_reader` |
 | 9 | The pipeline writes the store for every paper, in the `structure` stage straight after `archive`, and checks every address again in that stage's eval. A paper whose only full text is a PDF fails the eval until a table reader is set. | `kb/pipeline/stages/structure.py`; `test_stage_order_and_aliases`; `test_a_pdf_only_paper_needs_a_reader` |
 | 10 | The extract stage puts the store's address on each value (`printed_at`) and counts every value without one by reason. An address is given only where the store prints the value. | `kb/pipeline/stages/extract.py`; `test_extract_addresses_each_value_and_counts_the_rest_by_reason`; `test_a_place_that_prints_something_else_is_refused` |
+| 11 | A table is stored up to 20,000 cells, in whole rows; the rows after that are listed in `unread`. A sheet of per-item rows can hold a million cells, and every later stage reads the store whole. | `read.capped`; `test_a_table_of_per_item_rows_is_cut_and_the_cut_is_reported` |
 
 These tests run in `pipeline-ci.yml` on every pull request, inside the 90% coverage gate.
 
