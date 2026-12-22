@@ -14,6 +14,7 @@ import zipfile
 from collections.abc import Iterator
 from typing import Any
 
+from kb.pipeline.structure import pdf
 from kb.pipeline.structure.model import Address, Cell, Passage, Table
 
 VERSION = "1"
@@ -38,6 +39,8 @@ def kind_of(name: str, data: bytes) -> str:
     if data[:4] == b"PK\x03\x04" and zipfile.is_zipfile(io.BytesIO(data)):
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             return "xlsx" if "xl/workbook.xml" in z.namelist() else "zip"
+    if data[:5] == b"%PDF-":
+        return "pdf"
     for suffix in DELIMITED:
         if lower.endswith(suffix):
             return suffix[1:]
@@ -236,8 +239,11 @@ def read_text(data: bytes, at: dict[str, Any], name: str, number: int) -> list[P
 # ------------------------------------------------------------------------------------------- one file
 
 
-def read_file(sha: str, name: str, data: bytes, member: str | None = None,
-              start: tuple[int, int] = (1, 1)) -> tuple[list[Table], list[Passage], dict[str, str]]:  # fmt: skip
+Read = tuple[list[Table], list[Passage], dict[str, str]]
+
+
+def read_file(sha: str, name: str, data: bytes, member: str | None = None, start: tuple[int, int] = (1, 1),
+              tables_of: pdf.Transcribe | None = None, by: str = "") -> Read:  # fmt: skip
     """The tables and passages of one file, and what could not be read with the reason."""
     at = {"file": sha, "member": member}
     shown_name = member or name or sha[:12]
@@ -251,14 +257,19 @@ def read_file(sha: str, name: str, data: bytes, member: str | None = None,
             return (*read_markup(data, kind == "html", at, start[0]), {})
         if kind == "text":
             return [], read_text(data, at, shown_name, start[1]), {}
+        if kind == "pdf" and tables_of is not None:
+            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of)
+            return [t.model_copy(update={"read_by": by}) for t in tables], [], unread
         if kind == "zip" and member is None:
-            return read_archive(sha, data, start)
+            return read_archive(sha, data, start, tables_of, by)
     except Exception as error:
         return [], [], {shown_name: f"unreadable: {type(error).__name__}"}
-    return [], [], {shown_name: "an archive inside an archive" if kind == "zip" else "no reader for this kind of file"}
+    why = {"zip": "an archive inside an archive", "pdf": "a PDF, and no table reader was given"}
+    return [], [], {shown_name: why.get(kind, "no reader for this kind of file")}
 
 
-def read_archive(sha: str, data: bytes, start: tuple[int, int]) -> tuple[list[Table], list[Passage], dict[str, str]]:
+def read_archive(sha: str, data: bytes, start: tuple[int, int], tables_of: pdf.Transcribe | None = None,
+                 by: str = "") -> tuple[list[Table], list[Passage], dict[str, str]]:  # fmt: skip
     tables: list[Table] = []
     passages: list[Passage] = []
     unread: dict[str, str] = {}
@@ -269,7 +280,8 @@ def read_archive(sha: str, data: bytes, start: tuple[int, int]) -> tuple[list[Ta
             if info.file_size > MAX_MEMBER_BYTES:
                 unread[info.filename] = "larger than the limit for a member"
                 continue
-            got = read_file(sha, "", z.read(info), info.filename, (start[0] + len(tables), start[1] + len(passages)))
+            got = read_file(sha, "", z.read(info), info.filename, (start[0] + len(tables), start[1] + len(passages)),
+                            tables_of, by)  # fmt: skip
             tables += got[0]
             passages += got[1]
             unread.update(got[2])
@@ -294,6 +306,8 @@ def opened(address: Address, data: bytes, name: str, cache: dict | None = None) 
         parsed: Any = rows_of(data, DELIMITED.get("." + kind_of(name, data), ","))
     elif address.kind == "sheet-cell":
         parsed = workbook(data)
+    elif address.kind == "pdf-rect":
+        parsed = pdf.pages_of(data)
     elif address.kind == "xpath":
         parsed = tree_of(data, kind_of(name, data) == "html")
     else:
@@ -324,6 +338,11 @@ def resolve(address: Address, data: bytes, name: str = "", cache: dict | None = 
             return shown(sheet.cell(row=int(found.group(3)), column=column_number(found.group(2))).value)
         if address.kind == "xpath":
             return text_of(at_path(parsed, address.value))
+        if address.kind == "pdf-rect":
+            words = pdf.printed_at(address.value, parsed)
+            if words is None:
+                raise Unresolved(f"not a page region: {address.value}")
+            return words
         lines = parsed[int(found.group(1)) : int(found.group(2))]
         if not lines:
             raise Unresolved(f"no such line: {address.value}")

@@ -18,6 +18,7 @@ import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
+from kb.pipeline.structure import pdf
 from kb.pipeline.structure import read as readers
 from kb.pipeline.structure.model import Address, Document, Parser, SourceFile, Table
 
@@ -29,13 +30,15 @@ class Unfaithful(Exception):
     """A document with addresses that do not lead back to their text. It may not be stored."""
 
 
-def build(work_id: str, files: list[tuple[str, str, str, bytes]]) -> Document:
-    """`files` are (sha256, role, name, bytes) of one work's archived files."""
+def build(work_id: str, files: list[tuple[str, str, str, bytes]], tables_of: pdf.Transcribe | None = None,
+          by: str = "") -> Document:  # fmt: skip
+    """`files` are (sha256, role, name, bytes) of one work's archived files. `tables_of` proposes the
+    grids of PDF tables and `by` names it (a model id, or "ruling lines"); without it PDFs are listed as unread."""
     doc = Document(work_id=work_id, parser=PARSER, files=[])
     for sha, role, name, data in sorted(files, key=lambda f: (f[1], f[0])):
         doc.files.append(SourceFile(sha256=sha, role=role, name=name))
         tables, passages, unread = readers.read_file(
-            sha, name, data, None, (len(doc.tables) + 1, len(doc.passages) + 1)
+            sha, name, data, None, (len(doc.tables) + 1, len(doc.passages) + 1), tables_of, by
         )
         doc.tables += tables
         doc.passages += passages
@@ -72,7 +75,8 @@ def check(doc: Document, read: Read) -> list[str]:
 
 SCHEMA = """
 create table file(sha256 text, role text, name text);
-create table tbl(id text primary key, label text, caption text, footnotes text, rows int, cols int, address text);
+create table tbl(id text primary key, label text, caption text, footnotes text, rows int, cols int, address text,
+                 read_by text);
 create table cell(tbl text, row int, col int, row_span int, col_span int, header int, text text, address text);
 create index cell_at on cell(tbl, row, col);
 create virtual table passage using fts5(id unindexed, section, text, address unindexed);
@@ -92,8 +96,8 @@ def save(doc: Document, folder: Path, read: Read) -> Path:
     db.executescript(SCHEMA)
     db.executemany("insert into file values(?,?,?)", [(f.sha256, f.role, f.name) for f in doc.files])
     for t in doc.tables:
-        db.execute("insert into tbl values(?,?,?,?,?,?,?)",
-                   (t.id, t.label, t.caption, t.footnotes, t.rows, t.cols, t.address.model_dump_json()))  # fmt: skip
+        row = (t.id, t.label, t.caption, t.footnotes, t.rows, t.cols, t.address.model_dump_json(), t.read_by)
+        db.execute("insert into tbl values(?,?,?,?,?,?,?,?)", row)
         db.execute("insert into caption values(?,?)", (t.id, " ".join([t.label, t.caption, t.footnotes])))
         cells = [(t.id, c.row, c.col, c.row_span, c.col_span, int(c.header), c.text, c.address.model_dump_json())
                  for c in t.cells]  # fmt: skip

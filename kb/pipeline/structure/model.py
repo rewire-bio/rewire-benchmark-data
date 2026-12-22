@@ -12,9 +12,10 @@ standard form for that kind of file:
     sheet-cell   '<sheet>'!<A1 cell>                                           spreadsheet A1 notation
     xpath        the path of the element in the XML or HTML                    W3C XPathSelector
     text-line    line=<from>,<to>, gaps between lines counted from 0           RFC 5147
+    pdf-rect     page=<n>&viewrect=<left>,<top>,<width>,<height>, in points     RFC 8118
 
 `Address.annotation()` gives the same address as a W3C Web Annotation target, which is the form to
-publish. PDF regions (page and box, RFC 8118) are not built yet; see README.md.
+publish.
 """
 
 from __future__ import annotations
@@ -25,10 +26,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 SCHEMA_VERSION = "1"
 SHA256 = r"^[0-9a-f]{64}$"
-Kind = Literal["csv-cell", "sheet-cell", "xpath", "text-line"]
+Kind = Literal["csv-cell", "sheet-cell", "xpath", "text-line", "pdf-rect"]
 CONFORMS = {
     "csv-cell": "http://tools.ietf.org/rfc/rfc7111",
     "text-line": "http://tools.ietf.org/rfc/rfc5147",
+    "pdf-rect": "http://tools.ietf.org/rfc/rfc8118",
 }
 
 
@@ -82,6 +84,7 @@ class Table(Closed):
     cols: int
     cells: list[Cell]
     address: Address
+    read_by: str = "markup"  # what proposed the grid: the file's own markup, or the reader of a PDF
 
 
 class Passage(Closed):

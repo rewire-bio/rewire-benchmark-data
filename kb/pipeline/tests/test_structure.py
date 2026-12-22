@@ -269,6 +269,6 @@ def test_rule_the_store_depends_on_no_later_stage_and_calls_no_model():
 def test_rule_every_kind_of_address_has_a_resolver_and_a_standard():
     """README rule 3: an address kind that cannot be resolved cannot be added."""
     kinds = set(model.Kind.__args__)
-    assert kinds == {"csv-cell", "sheet-cell", "xpath", "text-line"}
+    assert kinds == {"csv-cell", "sheet-cell", "xpath", "text-line", "pdf-rect"}
     readme = (HERE / "README.md").read_text()
     assert all(f"`{kind}`" in readme for kind in kinds)
