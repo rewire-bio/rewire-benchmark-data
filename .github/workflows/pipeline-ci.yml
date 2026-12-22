@@ -7,6 +7,8 @@ on:
   pull_request:
     paths:
       - "kb/pipeline/**"
+      - "kb/archive/**"
+      - "docs/spec/**"
       - "kb/extractor/**"
       - "kb/experiments/**"
       - "kb/linking/**"
@@ -22,6 +24,8 @@ on:
       - main
     paths:
       - "kb/pipeline/**"
+      - "kb/archive/**"
+      - "docs/spec/**"
       - "kb/extractor/**"
       - "kb/experiments/**"
       - "kb/linking/**"

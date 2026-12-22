@@ -4,6 +4,9 @@ Every archived source is read once into one format: its tables as cells, its pro
 an address on each that leads back to the original bytes. Later steps find and cite content through
 this store and never parse a source file themselves.
 
+The rules for every layer and stage are in the
+[archive and data specification](../../../docs/spec/archive-and-data.md); section 6 and 7 cover this package.
+
 ## Three layers
 
 | Layer | Holds | Decides | Lives at |

@@ -1,0 +1,56 @@
+{
+ "additionalProperties": true,
+ "description": "One `File` entity of a work's ro-crate-metadata.json.",
+ "properties": {
+  "@id": {
+   "title": "@Id",
+   "type": "string"
+  },
+  "@type": {
+   "const": "File",
+   "title": "@Type",
+   "type": "string"
+  },
+  "sha256": {
+   "pattern": "^[0-9a-f]{64}$",
+   "title": "Sha256",
+   "type": "string"
+  },
+  "encodingFormat": {
+   "title": "Encodingformat",
+   "type": "string"
+  },
+  "contentSize": {
+   "pattern": "^\\d+$",
+   "title": "Contentsize",
+   "type": "string"
+  },
+  "rw:role": {
+   "enum": [
+    "article-pdf",
+    "article-xml",
+    "article-html",
+    "preprint",
+    "supplement",
+    "landing-page",
+    "abstract",
+    "metadata",
+    "other",
+    "file",
+    "unidentified"
+   ],
+   "title": "Rw:Role",
+   "type": "string"
+  }
+ },
+ "required": [
+  "@id",
+  "@type",
+  "sha256",
+  "encodingFormat",
+  "contentSize",
+  "rw:role"
+ ],
+ "title": "CrateFile",
+ "type": "object"
+}

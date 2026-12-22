@@ -1,0 +1,431 @@
+# Archive and data specification
+
+Version 1.0-draft, 2026-12-22. Owner: Tim Richardson.
+
+This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
+data indexes over them, and the structured data built from them. Where another document or a comment
+disagrees with this one, this one wins and the other is corrected. The reasons behind the design are in
+[paper-archive.md](../design/paper-archive.md), [ADR 0006](../adr/0006-paper-archive.html) and the
+[addressing design](https://claude.ai/artifact/EDhA2VWfKkkNkYFgNN3A4b).
+
+## 1. How to read it
+
+MUST, MUST NOT, SHOULD and MAY have the meanings of RFC 2119 and RFC 8174, only in capitals.
+
+Every rule has an id and names what enforces it, as `file::name` of a test or a check in this
+repository. A rule that nothing enforces yet names its gap instead (G1, G2, ...), listed in
+[section 11](#11-gaps). `kb/pipeline/tests/test_spec.py` fails when a rule names neither, names
+something that does not exist, or when the gap list and the rules disagree. A gap is closed by the pull
+request that adds the check, which replaces the gap id with the check's name.
+
+A gap means today's code or data may break the rule. New work MUST NOT add to it.
+
+## 2. The layers
+
+| Layer | Holds | May decide | Where |
+| --- | --- | --- | --- |
+| 1. Primary sources | The original files, byte for byte, and what each one is | Nothing about content | `archive/` in the bucket |
+| 2. Data indexes | What is in the archive (the bucket index), and what each source prints (the source store) | Nothing about meaning | `index/` and `derived/structure/` in the bucket |
+| 3. Structured data | Which system, benchmark, metric and value a printed cell stands for | Meaning, citing layer 2 addresses | `derived/<stage>/` in the bucket, then `data/entities/` and `data/evidence/` in git |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| L1 | A layer MUST be built only from the layers above it in this table. Layer 2 MUST be rebuildable from layer 1 alone. | `kb/pipeline/tests/test_structure.py::test_rule_the_store_depends_on_no_later_stage_and_calls_no_model` |
+| L2 | A fact in layer 3 MUST cite the place in layer 1 it rests on, never a row or a file of layer 2. | Gap G2, G4 |
+| L3 | Every archived file is private. Only metadata, addresses, short quotes and records MAY be published. | Gap G12 |
+
+## 3. Identifiers
+
+### 3.1 Work id
+
+A work is one paper, repository or web page. Its id is `<scheme>:<rest>`, compared as a string.
+
+| Scheme | Form | Kind | Example |
+| --- | --- | --- | --- |
+| `doi` | Lower case. A preprint's version suffix (`v2`) and an eLife version (`.2`) are dropped | `paper` | `doi:10.1038/s41467-025-64972-0` |
+| `arxiv` | New-style id, no version. A DOI under `10.48550/arxiv.` is written this way | `paper` | `arxiv:2401.01234` |
+| `pmc` | Upper-case `PMC`. Only when the paper has no DOI or arXiv id | `paper` | `pmc:PMC1234567` |
+| `github` | `owner/name`, lower case, no `.git` | `repository` | `github:owner/name` |
+| `huggingface` | `owner/name`, lower case, with `datasets/` or `spaces/` where it applies | `repository` | `huggingface:datasets/a/b` |
+| `url` | Lower case, no `http(s)://`, no trailing `/` | `other` | `url:example.org/board` |
+| `sha256` | The hash of a file nobody has identified | `unidentified` | `sha256:<64 hex>` |
+
+A preprint and its published article are two works, joined in layer 3 by `companion_of`.
+
+### 3.2 Other identifiers
+
+| Identifier | Form |
+| --- | --- |
+| File | The sha256 of its original, uncompressed bytes, 64 lower-case hex digits |
+| Archive folder | `<kind folder>/<scheme>/<slug>`; the slug rule is in 4.1 |
+| Derived file name | The work id with each run of characters outside `A-Z a-z 0-9 . _ -` replaced by `_`; when that changed anything, `-` and the first 8 hex of the id's sha256 |
+| Stage or parser version | 12 hex: a hash of the code files and settings that shape the output |
+| Record | A lower-case slug, unique over all kinds, never reused or changed |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| N1 | A work MUST have exactly one id, in the form above. | `kb/pipeline/spec/formats.py::WORK_ID`, `kb/archive/tests/test_archive.py::test_a_work_id_has_one_spelling` |
+| N2 | A program MUST take the id from metadata and MUST NOT parse it back out of a folder or file name. | Gap G12 |
+| N3 | Two works MUST NOT share an archive folder or a derived file name. | `kb/archive/tests/test_archive.py::test_clashing_folders_are_refused`, `kb/pipeline/tests/test_runner.py::test_slugs_never_collide_and_safe_ids_keep_their_name` |
+| N4 | A file MUST be named by the hash of its bytes, and a reader MUST check the hash after fetching. | `kb/archive/tests/test_archive.py::test_bytes_that_do_not_match_their_key_are_refused`, `kb/pipeline/works.py::object_reader` |
+
+## 4. Layer 1: primary sources
+
+### 4.1 Layout
+
+`archive/` is an [OCFL 1.1](https://ocfl.io/1.1/spec/) storage root. Each work is one OCFL object.
+
+```text
+archive/
+  0=ocfl_1.1
+  README.md
+  papers/<doi|arxiv|pmc>/<slug>/
+  repositories/<github|huggingface>/<slug>/
+  pages/url/<slug>/
+  unidentified/sha256/<hex>/
+
+<object>/
+  0=ocfl_object_1.1
+  inventory.json, inventory.json.sha256
+  v1/
+    inventory.json, inventory.json.sha256
+    content/
+      ro-crate-metadata.json
+      article.pdf, article.xml, article.html, preprint.pdf, landing-page.html, abstract.xml
+      supplements/<name>, metadata/<name>, other/<name>     papers
+      files/<path>                                          repositories and pages
+  v2/content/...                                            only what v2 added or changed
+```
+
+The slug is the id after its scheme, with each run of characters outside `A-Z a-z 0-9 . _ -` replaced by
+`_`. A slug over 120 characters keeps its first 107, then `-` and the first 12 hex of the id's sha256.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A1 | The storage root and every object MUST be valid OCFL 1.1 with sha256 digests. | `kb/archive/validate.py::validate`, `.github/workflows/archive-build.yml::validate every object` |
+| A2 | Files MUST be stored exactly as fetched, uncompressed. | `kb/archive/tests/test_archive.py::test_migrate_builds_objects_index_and_versions` |
+| A3 | A stored version MUST NOT be changed or deleted. A correction, a new file or a metadata fix is a new version. | `kb/archive/tests/test_archive.py::test_versions_are_forward_deltas` |
+| A4 | A later version MUST NOT drop or rename a file an earlier one held. | `kb/archive/tests/test_archive.py::test_a_build_never_drops_what_the_archive_holds` |
+| A5 | A build that changes nothing MUST write no version. | `kb/archive/tests/test_archive.py::test_code_repositories_ride_along_without_new_versions` |
+| A6 | Only `archive-build.yml` MAY write under `archive/`. It uploads content first, version inventories next and root inventories last. | `.github/workflows/archive-build.yml::Upload, contents first and inventories last` |
+| A7 | The whole archive MUST be re-hashed at least once a month, whether or not anything was added. | `.github/workflows/archive-fixity.yml::schedule` |
+
+A takedown is the one exception to A3. It is done by hand on Tim's word and recorded in the object's `logs/`.
+
+### 4.2 File roles
+
+Each file has one role, which fixes its name in the object.
+
+| Role | Meaning | Name |
+| --- | --- | --- |
+| `article-pdf`, `article-xml`, `article-html` | The full text, having passed the byte check | `article.<ext>` |
+| `preprint` | A full text of an earlier version, kept with the paper | `preprint.<ext>` |
+| `supplement` | Supplementary file or data file of a paper | `supplements/<name>` |
+| `landing-page`, `abstract` | A page or record about the paper, not its text | `landing-page.<ext>`, `abstract.<ext>` |
+| `metadata` | A machine record about the work | `metadata/<name>` |
+| `file` | A file of a repository or page | `files/<path>` |
+| `other` | Anything else held for a paper | `other/<name>` |
+| `unidentified` | A file whose work is unknown | `object.<ext>` |
+
+A second file that would take a used name gets `-2`, `-3` before its extension.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A8 | A file MUST have a role from this list, and no two files of a work the same name. | `kb/pipeline/spec/formats.py::Role`, `kb/archive/tests/test_archive.py::test_file_names_by_role_and_unique` |
+| A9 | A file filed from the inbox as an article MUST pass the byte check: a PDF at least 3 pages and 300 words of text, XML or HTML at least 1,500 words. One that fails is filed as `landing-page` or `other`. | `kb/archive/tests/test_archive.py::test_ingest_files_uploads_and_unindexed_objects` |
+| A10 | A reader MUST decide a file's type from its bytes, then its name. The recorded media type is what the host said and is often wrong. | `kb/pipeline/structure/read.py::kind_of`, `kb/pipeline/tests/test_structure.py::test_archive_members_are_read_and_addressed_through_the_archive` |
+
+### 4.3 Metadata
+
+Each version holds `ro-crate-metadata.json`, an [RO-Crate 1.2](https://www.researchobject.org/ro-crate/specification/1.2/)
+document: the descriptor, the root entity `./` for the work, and one `File` entity per file. Schemas:
+[crate-work](schemas/crate-work.schema.json), [crate-file](schemas/crate-file.schema.json). `rw:` is
+`https://rewire.it/ns/archive#`.
+
+| Entity | Required | Written when known |
+| --- | --- | --- |
+| Work | `@id`, `@type`, `identifier`, `name`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `datePublished`, `license`, `codeRepository`, `rw:codeRepositories` |
+| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkResult` |
+
+| Flag | Meaning |
+| --- | --- |
+| `no-full-text` | A paper with no article file |
+| `landing-page-stored` | A landing page is among its files |
+| `licence-missing` | At least one file has no licence recorded |
+| `single-copy` | At least one file has one recorded copy |
+| `source-record-without-file` | A source record of the work has no stored file |
+| `origin-unknown` | Nobody knows where the file came from |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A11 | Every file MUST be described by one `File` entity, and `hasPart` MUST list exactly those. | `kb/pipeline/spec/formats.py::check_crate`, `.github/workflows/archive-build.yml::kb.pipeline.spec crates` |
+| A12 | The licence MUST be kept word for word in `rw:licenceStatement`. `license` holds a URL only when the statement names one licence plainly. | `kb/archive/tests/test_archive.py::test_licence_url` |
+| A13 | The document MUST be conformant RO-Crate 1.2: a `description`, `datePublished` and `license` on the root, and no nested entities. | Gap G8 |
+| A14 | `rw:tier` and `rw:visibility` MUST NOT be written. They are left over from the public/private split dropped on 2026-12-17. | Gap G9 |
+
+### 4.4 Intake
+
+Nothing reaches the archive except through `inbox/<yyyy-mm-dd>/<upload-id>/`: the files as downloaded,
+then `upload.json` ([schema](schemas/upload.schema.json)), written last to mark the upload complete.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `work_id` | When known | Section 3.1. Without it, the DOI in an article file is used |
+| `title`, `requested_by`, `notify_url` | No | Who asked and where to answer |
+| `files[]` | Yes, may be empty | `name`, and when known `url`, `retrieved_at`, `role_hint`, `licence`, `licence_evidence` |
+| `code_repositories[]` | No | `url` and `relation` (`own` or `mentioned`) |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A15 | An uploader MUST write `upload.json` last and to the schema. | `kb/pipeline/tests/test_spec.py::test_the_archival_agent_writes_uploads_to_the_schema`, `kb/archive_agent/agent.py::upload.json` |
+| A16 | Ingest MUST answer every upload with an `ingest-report.json`, `filed` or `refused` with the reason. One bad upload MUST NOT stop the others. | `kb/archive/tests/test_archive.py::test_a_malformed_upload_is_refused_and_the_others_are_filed` |
+| A17 | An upload MUST NOT be deleted, and one that has a report MUST NOT be read again. | `kb/archive/tests/test_archive.py::test_ingest_files_uploads_and_unindexed_objects` |
+
+## 5. Layer 2: the bucket index
+
+`index/` says what the archive holds. It is rebuilt in full by every build and never edited.
+
+| File | One line per | Schema |
+| --- | --- | --- |
+| `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `tiers`, `flags` | [index-work](schemas/index-work.schema.json) |
+| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, `tier`, `visibility` | [index-file](schemas/index-file.schema.json) |
+| `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
+| `report.json` | Counts and what the last build did | |
+
+`path` is a bucket key. A file held by two works has a line for each.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| I1 | Both files MUST follow their schemas, agree with each other, and list only paths that exist. | `kb/pipeline/spec/formats.py::check_index`, `.github/workflows/archive-build.yml::indexed files present in the bucket` |
+| I2 | A reader MUST find files through `files.jsonl`. It MUST NOT list bucket folders. | Gap G10 |
+| I3 | The flat `<sha256>.gz` store, `data/archive/objects/` and `works/` are legacy. New code MUST NOT read them. | Gap G10 |
+
+## 6. Layer 2: the source store
+
+The source store holds what each source prints, in one format whatever the file type. There is one folder
+per work and parser version:
+
+```text
+derived/structure/<parser version>/<derived file name>/
+  document.json       the contract
+  index.sqlite        the same content, for search
+```
+
+### 6.1 `document.json`
+
+Schema: [document.schema.json](../../kb/pipeline/structure/document.schema.json), generated from
+`kb/pipeline/structure/model.py`.
+
+| Object | Fields |
+| --- | --- |
+| Document | `schema_version`, `work_id`, `parser` (`name`, `version`), `files`, `tables`, `passages`, `unread` |
+| File | `sha256`, `role`, `name` |
+| Table | `id`, `label`, `caption`, `footnotes`, `rows`, `cols`, `cells`, `address`, `read_by` |
+| Cell | `row`, `col` (from 1), `row_span`, `col_span`, `header`, `text`, `address` |
+| Passage | `id`, `section`, `text`, `address` |
+
+- `text` is what the file prints, with runs of white space made one space. Numbers are not rounded,
+  converted or given a sign or unit. For a spreadsheet it is the stored cell value, which can hold more
+  digits than Excel displays.
+- An empty cell is left out. A spanning cell is written once, at its top left.
+- `read_by` is `markup` when the file itself marks the grid. For a PDF it names the reader that proposed it.
+- `id` (`t3`, `p17`) is unique in one document only and changes with the parser. It is never cited.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| S1 | Every cell and passage MUST have an address that leads back to the same text in the archived file. A document with one that does not MUST NOT be stored. | `kb/pipeline/tests/test_structure.py::test_save_refuses_an_unfaithful_document_and_writes_a_searchable_one` |
+| S2 | Every table MUST have an address that can be followed in the same way. | Gap G6 |
+| S3 | The store MUST NOT hold a system, metric, unit, direction or any other judgement, and MUST NOT have fields outside the schema. | `kb/pipeline/tests/test_structure.py::test_the_contract_has_no_room_for_judgements` |
+| S4 | A file or archive member that was not read MUST be listed in `unread` with the reason. | `kb/pipeline/tests/test_structure.py::test_unreadable_file_is_reported_not_raised` |
+| S5 | A model MAY propose a table's grid. Every stored character and its place MUST come from the file. A cell that cannot be found there is left out and counted in `unread`. | `kb/pipeline/tests/test_structure_pdf.py::test_cells_take_their_text_and_place_from_the_text_layer` |
+| S6 | Two stores made by different code, or with a different table reader, MUST have different parser versions. | Gap G7 |
+| S7 | A stage that writes the store from the archive MUST run before extraction, for every work with a full text or data files. | Gap G1 |
+| S8 | The store MUST cover every way a source prints results: tables, prose, figures and scanned pages. | Gap G5 |
+
+### 6.2 Reading a source
+
+`kb.pipeline.structure.store.Index` is the only way a later step reads a source.
+
+| Call | Gives |
+| --- | --- |
+| `find(query, k)` | Passages holding every word, best first |
+| `tables(query)` | Tables whose label, caption or footnotes hold every word |
+| `cells(table, text)` | A table's cells, or those printing `text` |
+| `context(table, row, col)` | The caption, footnotes, headings above and row labels of one cell |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| S9 | Every hit from `find`, `cells` and `context` MUST carry the address to cite. | `kb/pipeline/tests/test_structure.py::test_context_gives_the_caption_headings_and_row_labels_of_a_cell` |
+| S10 | Extraction, linking and metric steps, agents included, MUST read sources only through `Index` and MUST NOT open or parse a source file. | Gap G3 |
+
+## 7. The address
+
+An address names one place in one archived file. It points into the original, so it outlives any parser.
+
+```text
+address  = file [member] kind value exact
+file     = 64 lower-case hex                      ; sha256 of the archived file
+member   = path inside the file                   ; only when it is a zip archive
+exact    = the text printed there                 ; white space collapsed
+```
+
+| `kind` | `value` | Standard | Use |
+| --- | --- | --- | --- |
+| `csv-cell` | `cell=<row>,<column>`: from 1, the header row counted | RFC 7111 | CSV, TSV |
+| `sheet-cell` | `'<sheet name>'!<column letters><row>`: the name always in single quotes | A1 notation, ECMA-376 | xlsx |
+| `xpath` | XPath 1.0 that selects exactly one element | W3C XPathSelector | JATS XML, HTML |
+| `text-line` | `line=<from>,<to>`: positions between lines, from 0, so line 17 is `line=16,17` | RFC 5147 | Text, Markdown |
+| `pdf-rect` | `page=<n>&viewrect=<left>,<top>,<width>,<height>`: page from 1, points from the top left | RFC 8118 | PDF |
+
+An example, with a made-up file hash:
+
+```json
+{
+  "file": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "member": "documentation/SCIENTIFIC_METHODS.md",
+  "kind": "text-line",
+  "value": "line=16,17",
+  "exact": "Union required one caller, majority two callers"
+}
+```
+
+The published form is a [W3C Web Annotation](https://www.w3.org/TR/annotation-model/) target: `source` is
+`urn:sha256:<file>`, with `!/<member>` for a member; `selector` is the position above, refined by a
+`TextQuoteSelector` holding `exact`.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| D1 | An address MUST carry both the position and the printed text. When they disagree the address is broken. | `kb/pipeline/tests/test_structure.py::test_check_names_every_address_that_does_not_lead_back` |
+| D2 | A kind of address MUST NOT be added without a published standard and a resolver. | `kb/pipeline/tests/test_structure.py::test_rule_every_kind_of_address_has_a_resolver_and_a_standard` |
+| D3 | A value MUST match the form above for its kind, and one that leads nowhere MUST be refused. | `kb/pipeline/tests/test_structure.py::test_resolve_refuses`, `kb/pipeline/tests/test_spec.py::test_the_address_examples_match_the_resolver` |
+| D4 | A published address MUST be the Web Annotation form. | `kb/pipeline/tests/test_structure.py::test_address_as_a_web_annotation_target` |
+
+## 8. Layer 3: from printed cells to records
+
+### 8.1 Stage outputs
+
+Each stage writes one envelope per work at `derived/<folder>/<version>/<derived file name>.json`, beside
+`_version.json` (what made this version, written once) and `_index.jsonl` (one line per envelope,
+appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per payload.
+
+| Envelope field | Meaning |
+| --- | --- |
+| `stage`, `version`, `contract` | Who wrote it, with which code, to which payload schema (12 hex each for the last two) |
+| `work_id` | The work |
+| `inputs[]`, `input_sha256` | Each output it read (stage, version, sha256) and one hash over them |
+| `status`, `reason` | `ok`, `stub`, `skipped` or `error`, and why |
+| `cost_usd`, `created_at` | What it cost and when |
+| `payload`, `eval` | The output, and its score on this work |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| P1 | A stage MUST validate its payload when writing and its inputs when reading. | `kb/pipeline/tests/test_runner.py::test_a_changed_contract_reruns_the_stage` |
+| P2 | Changed code, settings, contract or inputs MUST give a new output. A stored output of another version MUST NOT be overwritten. | `kb/pipeline/tests/test_runner.py::test_a_new_version_writes_a_new_folder`, `kb/pipeline/tests/test_runner.py::test_a_changed_upstream_output_reruns_the_stages_after_it` |
+| P3 | A stage MUST read only the outputs it declares, the store and the record store. | `kb/pipeline/runner.py::needs` |
+| P4 | Every stage MUST have an eval. It SHOULD cost nothing to run. | `kb/pipeline/stage.py::evaluate` |
+| P5 | An error MUST be reported and MUST NOT be stored as an output. | `kb/pipeline/tests/test_runner.py::test_an_error_is_reported_not_stored` |
+
+### 8.2 What each stage must do
+
+| Stage | Reads | Writes | Must | Must not |
+| --- | --- | --- | --- | --- |
+| `archive` | Bucket index, article files | [Archived](schemas/stage-archived.schema.json) | Check that an article file is a full text | Change a file |
+| `structure` (G1) | Archived files | Source store (section 6) | Address everything it stores | Interpret |
+| `extract` | Source store | [Extraction](schemas/stage-extraction.schema.json) | Give each value as printed, with its address | Convert, round or name entities |
+| `link` | Extraction, `Index`, record store | [Links](schemas/stage-links.schema.json) | Choose a record or say new, from the value's context | Read the paper's own stored records |
+| `records` | Extraction, links, `Index` | [RecordBatch](schemas/stage-recordbatch.schema.json) | Write `needs_review` records that keep each value's address | Write to the record store |
+| `compare` | Record batch, record store | [Comparison](schemas/stage-comparison.schema.json) | Report what was reproduced, changed or lost | Change either side |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| P6 | Every extracted value MUST carry an `Address`, and its text MUST equal the address's `exact` or be printed within it. | Gap G2 |
+| P7 | Every value MUST get exactly one link decision per slot. No match is written as null, never as a guess. | `kb/pipeline/tests/test_stages.py::test_link_decides_each_value_against_the_store` |
+| P8 | The records stage MUST write only `needs_review`, with no dangling links. | `kb/pipeline/tests/test_stages.py::test_records_eval_fails_on_dangling_links_and_wrong_status` |
+
+### 8.3 The record store
+
+The fields of each record kind, the link relations and the public set are fixed by the
+[record contract](../record-contract.md), which is part of this specification.
+
+- One JSON object per line, sorted by id: `data/entities/<kind>.jsonl`, and
+  `data/evidence/<evaluations|results|claims>/<shard>.jsonl`, where the shard is the first hex digit of the
+  sha256 of the id.
+- `data/provenance/records/` holds each record's sha256, the batch that added it and every change since.
+- A result keeps `printed_value` as the source prints it and `numeric_value` as a decimal string.
+- Controlled fields hold concept keys from `data/vocab/`. The graph is the same records read through
+  `data/ontology/context.jsonld`; it adds no facts of its own except inferred links.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| R1 | A record MUST be in the right file, in id order, with bytes that match its provenance hash. | `tests/canonical-store.test.ts::fails when a record changes without a recorded change`, `tests/canonical-store.test.ts::rejects an evidence record in another shard` |
+| R2 | A field MUST be declared for its kind. An unknown value MUST be absent with a reason in `missing_metadata`, never null or invented. | `tests/attributes.test.ts::rejects undeclared keys, bare nulls and a value that also has a missing reason` |
+| R3 | A controlled field MUST hold a concept key, not free text. | `tests/vocab.test.ts::rejects free text in a controlled field` |
+| R4 | A link MUST resolve to a record of an allowed kind, and a result MUST link to exactly one evaluation. | `tests/omics-data.test.ts::requires references to resolve to the correct entity types`, `shared/omics/validation.ts::Result must link to exactly one evaluation` |
+| R5 | An evaluation MUST have one system, one assessment, one data link and all nine comparison fields. | `kb/format/tests/test_format.py::test_check_record_rules` |
+| R6 | A result added from now on MUST hold the `Address` of its value in `locator`. `source_locator` is the readable form of it. | Gap G4 |
+| R7 | Results stored before R6 SHOULD be given addresses where their locator can be resolved. Their values and ids MUST NOT change. | Gap G11 |
+| R8 | Only public records MAY enter a release, the graph, a board or a discrepancy check. | `tests/public-records.test.ts::matches kb/queries.py public_ids on the fixture store` |
+
+## 9. Folders in the bucket
+
+| Prefix | Layer | Written by | State |
+| --- | --- | --- | --- |
+| `archive/` | 1 | `archive-build.yml` | In force |
+| `inbox/` | 1, waiting | Archival agent and people | In force |
+| `index/` | 2 | `archive-build.yml` | In force |
+| `derived/structure/` | 2 | The structure stage | Specified, not built (G1) |
+| `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
+| `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
+| `extractions/2f6ceabd7d7c/`, `works/`, `<sha256>.gz` | | | Legacy. Kept until Tim agrees to delete them |
+
+A new prefix MUST be added to this table in the pull request that first writes to it.
+
+## 10. Versions and change
+
+| What | Version | Changes when |
+| --- | --- | --- |
+| This specification | `major.minor` at the top | Major: something valid before is now refused. Minor: anything added |
+| A work in the archive | OCFL `v1`, `v2`, ... | A file or its metadata changes |
+| `document.json` | `schema_version` | A stored document would no longer load |
+| Stage payload | `contract`, a hash of its schema | Its fields change |
+| Stage and parser code | `version`, a hash of the code | Any file that shapes the output changes |
+| Release | `<date>-<hash>` | Any public record changes |
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| V1 | A format MUST change on purpose: the code, its committed schema and this document in the same pull request. | `kb/pipeline/tests/test_spec.py::test_the_committed_schemas_are_the_code`, `kb/pipeline/tests/test_structure.py::test_rule_the_contract_changes_only_with_its_schema_and_version` |
+| V2 | A new parser version MUST be compared with the last one: every address that records cite is followed again, and what moved is reported. | Gap G11 |
+| V3 | Every rule here MUST name its check or its gap. | `kb/pipeline/tests/test_spec.py::test_every_rule_names_a_check_that_exists_or_a_gap` |
+
+After a contract change, run `uv run python -m kb.pipeline.spec schemas`.
+
+## 11. Gaps
+
+What the specification requires and nothing enforces yet, measured on 2026-12-22.
+
+| Gap | Today | Closed by |
+| --- | --- | --- |
+| G1 | No stage writes the source store. The code exists and is tested; nothing calls it on the bucket. | A `structure` stage between `archive` and `extract` |
+| G2 | Extract gives a file path and a cell such as `r3c2`, not an address. Values read from PDFs, figures and prose have no cell at all. | Extract reading the store and copying each cell's address |
+| G3 | Extract, the metric step and the agents parse source files themselves. | Moving them onto `Index`, with an import test like the store's own |
+| G4 | The record check accepts a result with any free-text locator. | A typed `locator` in the attribute registry, required on new results, once G2 is closed |
+| G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
+| G6 | `store.check` follows cell and passage addresses but not table addresses. A CSV table's address is a range the resolver cannot follow. | The resolver taking ranges, and `check` covering tables |
+| G7 | The parser version is the constant `1`, whichever code or PDF table reader made the store. | A version hashed from the code and the reader's name |
+| G8 | The metadata has no `description`, gives `datePublished` and `license` only when known, and nests `rw:sourceRecords`, `rw:codeRepositories` and `rw:checkResult`. | One change to `crate.py`, which gives every work one new version |
+| G9 | `rw:tier` and `rw:visibility` are still written. | The same change as G8 |
+| G10 | The build, ingest and some older tools still read the flat store and the git index. | Making the archive the only source of a build |
+| G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | A report that resolves old locators through the store, then a reviewed change |
+| G12 | Nothing checks that no archived file is published, or that no code reads an id from a path. | A release check that no published file has an archived file's hash, and a lint |
+
+## 12. Standards
+
+[OCFL 1.1](https://ocfl.io/1.1/spec/),
+[RO-Crate 1.2](https://www.researchobject.org/ro-crate/specification/1.2/),
+[W3C Web Annotation](https://www.w3.org/TR/annotation-model/),
+[RFC 7111](https://www.rfc-editor.org/rfc/rfc7111) (CSV fragments),
+[RFC 5147](https://www.rfc-editor.org/rfc/rfc5147) (text fragments),
+[RFC 8118](https://www.rfc-editor.org/rfc/rfc8118) (PDF fragments),
+[JSON Schema 2020-12](https://json-schema.org/draft/2020-12),
+[JSON-LD 1.1](https://www.w3.org/TR/json-ld11/),
+[SKOS](https://www.w3.org/TR/skos-reference/).

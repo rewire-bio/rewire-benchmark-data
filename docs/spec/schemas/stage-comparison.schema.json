@@ -1,0 +1,56 @@
+{
+ "additionalProperties": false,
+ "description": "Stage compare: the rebuilt records against the current store, for one paper.",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "pinned": {
+   "additionalProperties": {
+    "type": "integer"
+   },
+   "title": "Pinned",
+   "type": "object"
+  },
+  "comparison_ready": {
+   "anyOf": [
+    {
+     "type": "number"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Comparison Ready"
+  },
+  "results": {
+   "default": 0,
+   "title": "Results",
+   "type": "integer"
+  },
+  "lacking": {
+   "additionalProperties": {
+    "type": "integer"
+   },
+   "default": {},
+   "title": "Lacking",
+   "type": "object"
+  },
+  "repin": {
+   "additionalProperties": {
+    "type": "string"
+   },
+   "default": {},
+   "title": "Repin",
+   "type": "object"
+  }
+ },
+ "required": [
+  "work_id",
+  "pinned"
+ ],
+ "title": "Comparison",
+ "type": "object"
+}
