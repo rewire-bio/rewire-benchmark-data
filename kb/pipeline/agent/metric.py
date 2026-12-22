@@ -18,6 +18,7 @@ import hashlib
 import re
 import tempfile
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -410,12 +411,14 @@ def name_labels(
     vision: Vision | None = None,
     tweaks: frozenset[str] = frozenset(),
     votes: int = 1,
+    workers: int = 1,
 ) -> tuple[dict | None, dict]:
     """{label: concept or None} for one paper, and the run record; None when a batch gave no answer.
     A paper's labels are asked in batches of link_metric.LABELS_PER_CALL, one agent run each, as the
     fixed step does: one run over hundreds of labels answers only some of them. In a workspace,
     `votes` > 1 runs each session that many times and keeps an answer only where more than half of
-    the runs gave it (majority voting, as in self-consistency)."""
+    the runs gave it (majority voting, as in self-consistency). `workers` > 1 runs that many workspace
+    sessions at once; answers do not depend on it."""
     lm = legacy.module("link_metric")
     if space is not None:
         batches = sessions(headings)
@@ -424,24 +427,33 @@ def name_labels(
         batches = [labels[i : i + lm.LABELS_PER_CALL] for i in range(0, max(len(labels), 1), lm.LABELS_PER_CALL)]
     out: dict[str, str | None] = {}
     records: list[dict] = []
-    for batch in batches:
-        if space is None:
-            task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading, tweaks)
-            record = runner.run(task)
-            records.append(record)
-            if not record["answers"]:
-                return None, merged(records)
-            out.update(answered(record, asked, concepts))
-            continue
-        ballots: list[dict[str, str | None]] = []
-        for vote in range(votes):
-            task, asked, concepts = workspace_task(
-                title, headings, vocab, space, batch, vision, runner.context, tweaks, vote
-            )
-            record = runner.run(task)
-            records.append(record)
-            ballots.append(answered(record, asked, concepts))
-        out.update(majority(ballots))
+    if space is not None:
+
+        def ask(n: int, batch: list[str]) -> tuple[list[dict], dict[str, str | None]]:
+            done, ballots = [], []
+            for vote in range(votes):
+                task, asked, concepts = workspace_task(
+                    title, headings, vocab, space, batch, vision, runner.context, tweaks, vote
+                )
+                record = runner.run(task)
+                done.append(record)
+                ballots.append(answered(record, asked, concepts))
+                cost = 0.0 if record.get("cached") else record["cost_usd"]
+                print(f"session {n}/{len(batches)}: {len(batch)} labels, {record['stop']}, ${cost:.3f}", flush=True)
+            return done, majority(ballots)
+
+        with ThreadPoolExecutor(max_workers=max(workers, 1)) as pool:
+            for done, ballot in pool.map(ask, range(1, len(batches) + 1), batches):
+                records += done
+                out.update(ballot)
+        batches = []
+    for batch in batches:  # text and paper tools, one batch after another
+        task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading, tweaks)
+        record = runner.run(task)
+        records.append(record)
+        if not record["answers"]:
+            return None, merged(records)
+        out.update(answered(record, asked, concepts))
     if not any(r["answers"] for r in records) and (space is None or all(r["is_error"] for r in records)):
         return None, merged(records)
     return out, merged(records)
@@ -489,6 +501,7 @@ def decide(
     tweaks: frozenset[str] = frozenset(),
     votes: int = 1,
     strict: bool = False,
+    workers: int = 1,
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
     `readings` gives the papers whose agent also gets the reading tools. `on_paper(record)` is called
@@ -513,6 +526,7 @@ def decide(
                 vision,
                 tweaks,
                 votes,
+                workers,
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
             if strict:

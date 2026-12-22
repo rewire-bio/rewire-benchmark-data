@@ -19,6 +19,7 @@ from kb.pipeline.agent.workspace import Workspace
 ENV = "PIPELINE_METRIC_AGENT"
 EFFORT = "medium"
 MAX_TURNS = 30
+WORKERS = 6  # sessions of one paper asked at once
 DATA_MEDIA = {
     "text/csv": ".csv",
     "text/tab-separated-values": ".tsv",
@@ -67,7 +68,9 @@ def metrics(
         if not built:
             built.append(Workspace.build(files_of(work, read)))
         papers = {h["paper"] for h in headings}
-        out, _ = metric.decide(headings, vocab, runner, {}, titles, spaces={p: built[0] for p in papers}, strict=True)
+        out, _ = metric.decide(
+            headings, vocab, runner, {}, titles, spaces={p: built[0] for p in papers}, strict=True, workers=WORKERS
+        )
         return out
 
     return name

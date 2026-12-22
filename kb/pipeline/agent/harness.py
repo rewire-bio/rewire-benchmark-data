@@ -23,6 +23,7 @@ import asyncio
 import hashlib
 import json
 import os
+import threading
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -299,33 +300,48 @@ class Runner:
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.counts = {"cached": 0, "paid": 0, "failed": 0}
+        # Sessions may run in threads (metric.name_labels workers): each holds its worst case
+        # against the cap until it has finished.
+        self.reserved = 0.0
+        self.lock = threading.Lock()
 
     def run(self, task: Task) -> dict[str, Any]:
         key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
         path = self.cache / "llm" / f"agent-{key}.json"
         if path.exists():
             stored = json.loads(path.read_text())
-            self.counts["cached"] += 1
-            self.answers_cost += stored["cost_usd"]
+            with self.lock:
+                self.counts["cached"] += 1
+                self.answers_cost += stored["cost_usd"]
             return {**stored, "cached": True}
         # Claude Code stops a Claude run itself once it has spent max_budget_usd (the rest of the
         # cap), so a Claude task needs only some cap left; other providers need room for the worst case.
         worst = (
             0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
         )
-        if self.provider != "local" and self.spent + worst >= self.cap_usd:
-            raise BudgetExceeded(f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}")
+        with self.lock:
+            if self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
+                raise BudgetExceeded(
+                    f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
+                )
+            self.reserved += worst
+            left = self.cap_usd - self.spent - self.reserved + worst
         query = self.query or _sdk_query()
-        record = asyncio.run(
-            _drive(task, self.provider, self.model, self.effort, self.max_turns, self.cap_usd - self.spent, query)
-        )
-        self.spent += record["cost_usd"]
-        self.answers_cost += record["cost_usd"]
+        try:
+            record = asyncio.run(_drive(task, self.provider, self.model, self.effort, self.max_turns, left, query))
+        finally:
+            with self.lock:
+                self.reserved -= worst
+        with self.lock:
+            self.spent += record["cost_usd"]
+            self.answers_cost += record["cost_usd"]
+            if not record["answers"] and not (task.empty_ok and not record["is_error"]):
+                self.counts["failed"] += 1
+            else:
+                self.counts["paid"] += 1
         if not record["answers"] and not (task.empty_ok and not record["is_error"]):
             print(f"no answer ({record['stop']}): {record['said'][:300]!r}")
-            self.counts["failed"] += 1
             return {**record, "cached": False}  # not stored: a later run asks again
-        self.counts["paid"] += 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, ensure_ascii=False))
         return {**record, "cached": False}
