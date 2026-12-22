@@ -51,7 +51,22 @@ def kind_of(name: str, data: bytes) -> str:
         return "xml"
     if head.startswith(b"<!doctype html") or b"<html" in head:
         return "html"
-    return ""
+    return sniffed(data[:20000])
+
+
+def sniffed(sample: bytes) -> str:
+    """tsv, csv or text for a file with no telling name: the archive names files by their hash.
+    Delimited means at least three lines that all hold the same number of tabs, or of commas."""
+    try:
+        lines = [x for x in sample.decode("utf-8").split("\n")[:-1] if x.strip(" \r")][:20]
+    except UnicodeDecodeError:
+        return ""
+    if "\x00" in sample.decode("utf-8") or not lines:
+        return ""
+    for mark, kind in (("\t", "tsv"), (",", "csv")):
+        if len(lines) >= 3 and lines[0].count(mark) and len({x.count(mark) for x in lines}) == 1:
+            return kind
+    return "text"
 
 
 # ------------------------------------------------------------------------------------------ delimited

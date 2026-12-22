@@ -88,10 +88,15 @@ def run_paper(
     hashes: dict[str, str] = {}
     runs: list[StageRun] = []
     blocked = ""
+    lost: dict[str, str] = {}
     for i, stage in enumerate(stages[: stop + 1]):
         version = versions[stage.name]
-        if blocked:
-            runs.append(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=blocked))
+        # The spend cap and a stub stop the paper. Any other loss stops only the stages that need
+        # the lost output, so a stage nothing reads yet cannot take the paper down with it.
+        waits = blocked or next((lost[n] for n in stage.needs if n in lost), "")
+        if waits:
+            lost[stage.name] = waits
+            runs.append(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=waits))
             continue
         not_ready = stage.ready()
         if not_ready:
@@ -166,7 +171,7 @@ def run_paper(
                 runs.append(
                     StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=str(skip))
                 )
-                blocked = f"{stage.name} skipped"
+                lost[stage.name] = f"{stage.name} skipped"
                 continue
             except Stop as cap:
                 runs.append(
@@ -184,7 +189,7 @@ def run_paper(
             except Exception as exc:
                 tail = traceback.format_exception_only(exc)[-1].strip()
                 runs.append(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=tail))
-                blocked = f"{stage.name} failed"
+                lost[stage.name] = f"{stage.name} failed"
                 continue
             env = Envelope(
                 **common,
@@ -201,7 +206,7 @@ def run_paper(
                 )
             )
         if env.status != "ok":
-            blocked = f"{stage.name} {env.status}"
+            lost[stage.name] = f"{stage.name} {env.status}"
             continue
         assert output is not None
         outputs[stage.name] = output

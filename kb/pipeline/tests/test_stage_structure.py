@@ -1,0 +1,92 @@
+"""Stage structure: the paper's files into the normalised store, readers by setting, and its eval."""
+
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+
+from kb.pipeline.contracts import Work
+from kb.pipeline.stage import Skip, Stop
+from kb.pipeline.stages import structure
+from kb.pipeline.structure import store
+
+from .test_structure import JATS, TSV
+from .test_structure_pdf import GRID, PDF
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def work(*files: tuple[str, bytes], big: int = 0) -> tuple[Work, dict[str, bytes]]:
+    held = {sha(data): data for _, data in files}
+    listed = [{"sha256": sha(d), "role": role, "media_type": "x", "bytes": big or len(d)} for role, d in files]
+    return Work(work_id="doi:10.1/x", kind="paper", files=listed), held
+
+
+def test_markup_and_data_are_read_and_the_articles_pdf_is_left_to_its_markup(ctx, monkeypatch):
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
+    paper, held = work(("article-xml", JATS), ("article-pdf", PDF), ("supplement", TSV), ("other", b"gone"))
+    ctx.settings["read_object"] = lambda s: None if held.get(s) == b"gone" else held.get(s)
+    stage = structure.StructureStage()
+    out = stage.run(paper, {}, ctx)
+    assert (out.table_reader, out.cost_usd, len(out.document.tables), len(out.document.passages)) == ("", 0.0, 2, 2)
+    why = {k.split(":")[1]: v for k, v in out.document.unread.items()}
+    assert why == {"article-pdf": "the article's markup is read instead", "other": "not held"}
+    ev = stage.evaluate(paper, out, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["addresses_resolved"] == 1 and ev.metrics["cells"] == 13
+    assert ev.metrics["unread"] == 2 and len(stage.version()) == 12 and stage.cost(out) == 0.0
+    ctx.settings["read_object"] = lambda s: JATS.replace(b"0.91", b"0.19") if held.get(s) == JATS else held.get(s)
+    ev = stage.evaluate(paper, out, {}, ctx)  # the archive no longer prints what the store says
+    assert ev.status == "fail" and ev.metrics["addresses_resolved"] < 1 and "prints '0.19'" in ev.notes[-1]
+
+
+def test_a_pdf_only_paper_needs_a_reader(ctx, monkeypatch):
+    paper, held = work(("article-pdf", PDF))
+    ctx.settings["read_object"] = held.get
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
+    stage = structure.StructureStage()
+    none = stage.run(paper, {}, ctx)
+    ev = stage.evaluate(paper, none, {}, ctx)
+    assert ev.status == "fail" and ev.metrics["pdfs_without_a_reader"] == 1
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "ruling-lines")
+    assert stage.run(paper, {}, ctx).table_reader == "ruling-lines" and stage.version() != none and stage.settings()
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "openai/gpt-5.6-luna")
+
+    class Reader:
+        spent, counts = 0.25, {"over the cap": 0}
+
+        def __call__(self, data, number, lines):
+            return [GRID]
+
+    ctx.budget.cap_usd = 1.0
+    ctx.settings["table_reader"] = lambda cap: Reader()
+    out = stage.run(paper, {}, ctx)
+    assert (out.table_reader, out.cost_usd, ctx.budget.spent_usd, stage.cost(out)) == (
+        "openai/gpt-5.6-luna",
+        0.25,
+        0.25,
+        0.25,
+    )
+    ev = stage.evaluate(paper, out, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["pdf_cells_not_placed"] == 3 and ev.metrics["cells"] == 13
+    Reader.counts = {"over the cap": 2}
+    with pytest.raises(Stop, match="spend cap"):
+        stage.run(paper, {}, ctx)
+    monkeypatch.setenv("PIPELINE_TABLE_READER", "some/model")
+    with pytest.raises(ValueError, match="PIPELINE_TABLE_READER must be"):
+        stage.settings()
+
+
+def test_nothing_readable_skips_and_a_bad_address_is_refused(ctx, monkeypatch):
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
+    paper, held = work(("supplement", TSV), big=structure.MAX_BYTES + 1)
+    ctx.settings["read_object"] = held.get
+    with pytest.raises(Skip, match="could be read"):
+        structure.StructureStage().run(paper, {}, ctx)
+    paper, held = work(("supplement", TSV))
+    monkeypatch.setattr(store, "check", lambda doc, read: ["t1 r1 c1: moved"])
+    with pytest.raises(store.Unfaithful, match="1 addresses do not resolve"):
+        structure.StructureStage().run(paper, {}, ctx)
+    assert structure.StructureStage().cost(paper) == 0.0

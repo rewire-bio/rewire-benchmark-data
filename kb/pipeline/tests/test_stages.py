@@ -453,8 +453,8 @@ def test_compare_runs_the_check_and_fails_on_lost_pinned_results(ctx, monkeypatc
 
 def test_stage_order_and_aliases():
     order = stages.default()
-    assert [s.name for s in order] == ["archive", "extract", "link", "records", "compare"]
-    assert stages.resolve("intake", order) == 1 and stages.resolve("compare", order) == 4
+    assert [s.name for s in order] == ["archive", "structure", "extract", "link", "records", "compare"]
+    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 5
     with pytest.raises(ValueError, match="no stage named"):
         stages.resolve("nope", order)
     assert all(s.output is not None for s in order) and Archived

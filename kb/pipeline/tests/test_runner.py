@@ -88,6 +88,13 @@ def test_a_skip_is_stored_and_reused_and_blocks_later_stages(tmp_path, ctx):
     assert stages[0].calls == 1
 
 
+def test_a_lost_stage_blocks_only_the_stages_that_need_it(tmp_path, ctx):
+    stages = [Fake("a"), Fake("side", ("a",), "fail"), Fake("b", ("a",)), Fake("c", ("side",)), Fake("d", ("c", "b"))]
+    report = runner.run([make_work()], stages, Store(tmp_path), ctx)
+    assert [r.status for r in report.papers[0].stages] == ["ok", "error", "ok", "skipped", "skipped"]
+    assert [r.reason for r in report.papers[0].stages[3:]] == ["side failed", "side failed"]
+
+
 def test_an_error_is_reported_not_stored(tmp_path, ctx):
     stages = chain("fail", "")
     store = Store(tmp_path)

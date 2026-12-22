@@ -32,6 +32,7 @@ Each rule names what enforces it. A rule with no enforcement is a wish; do not a
 | 6 | The store is derived. It can be deleted and rebuilt from the archive, and records cite addresses, never rows of `index.sqlite`. | `Index` opens the database read-only; `python -m kb.pipeline.structure check` re-follows every address |
 | 7 | The type of a file comes from its bytes, then its name, never from the media type it was archived under. | `read.kind_of`; the archive test (a zip and a workbook both start `PK`) |
 | 8 | The parser version is 12 hex of the sha256 of this package's code and the PDF table reader's name, so two readers or two versions of the code never share a folder. | `store.version`; `test_check_follows_table_addresses_and_the_version_names_the_reader` |
+| 9 | The pipeline writes the store for every paper, in the `structure` stage straight after `archive`, and checks every address again in that stage's eval. A paper whose only full text is a PDF fails the eval until a table reader is set. | `kb/pipeline/stages/structure.py`; `test_stage_order_and_aliases`; `test_a_pdf_only_paper_needs_a_reader` |
 
 These tests run in `pipeline-ci.yml` on every pull request, inside the 90% coverage gate.
 
