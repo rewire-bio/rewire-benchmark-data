@@ -109,6 +109,11 @@ def test_the_report_counts_every_result_and_changes_none(tmp_path: Path, monkeyp
     todo = old.jobs([Work.model_validate(w) for w in works], old.results())
     reader, sent = pickle.loads(pickle.dumps((old.Reader(objects), todo)))
     assert [r["id"] for job in sent for r in reader(job) if r["address"]] == ["r1", "r2"]
+    # A slow work is named in the log.
+    monkeypatch.setattr(old, "SLOW", 0.0)
+    reader(sent[0])
+    assert "a: 0 s, 2 files, 3 results" in capsys.readouterr().err
+    monkeypatch.setattr(old, "SLOW", 30.0)
     # An address that does not lead back to its text is not proposed.
     monkeypatch.setattr(read, "resolve", lambda *a: "something else")
     assert old.main(run) == 0
