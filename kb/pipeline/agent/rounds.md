@@ -47,6 +47,37 @@ a vocabulary search, and quotes cited at the wrong locator (3 refusals on one pa
 31,660 of 32,768 tokens: the reading budget counted characters, and spreadsheet grids cost far
 more tokens per character than prose.
 
+## Paid models through OpenRouter (22 Dec)
+
+Same hard set (69 questions, 10 papers), workspace tools, Actions runs, entries in `ledger.jsonl`
+(with per-question outcomes and the run id). Right and wrong are raw counts over all 69. Six
+questions share their labels with a question of another metric, so 63 is the most any answer per
+label can get.
+
+| run | model | change | right | wrong | cost (all 10 papers) |
+| --- | --- | --- | --- | --- | --- |
+| 51006549803 | Sonnet 5.5 | none | 35 | 4 | $2.17 |
+| 51009970639 | Sonnet 5.5 | majority of 3 | 37 | 4 | $6.22 |
+| 51009973816 | Sonnet 5.5 | candidates | 35 | 6 | $2.04 |
+| 51007366715 | DeepSeek V4 Pro | none | 41 | 4 | $2.45 (upper figure) |
+| 51005508000 | DeepSeek V4.1 Flash | none | 45 | 5 | $0.41 |
+| 51010791294 | DeepSeek V4.1 Flash | none, asked again | 34 | 13 | $0.32 |
+| 51010795654 | DeepSeek V4.1 Flash | none, asked again | 42 | 6 | $0.35 |
+| 51010803802 | DeepSeek V4.1 Flash | candidates | 41 | 5 | $0.43 |
+| 51010799367 | DeepSeek V4.1 Flash | majority of 3 | 42 | 5 | $1.09 |
+
+- Every paid model is far above the local 9B (9 to 11 right). Flash is the best and the cheapest
+  (about $0.04 a paper), so trials run on Flash.
+- Flash's own noise is about 10 questions (45, 34, 42 for one setup). No Flash run wins a single
+  question that the first run lost: the misses are the same questions every time, so the next
+  changes must target them, not sampling.
+- Majority of 3 is steadier (42, near the mean of single runs) but not higher; candidates change
+  nothing measurable. Both stay switches, not defaults.
+- The misses that repeat: statistic or subset labels whose metric is printed elsewhere ("mean" in
+  RhoMax, "Missense"/"UTR" in a figure of AUROC, "%_{ess}" proportions), which the prompt tells the
+  agent to leave out. Trial `context-labels` asks for the metric the caption, axis or column group
+  gives such a label when all its values are in one metric.
+
 ## Fixes (always on)
 
 - PR 753: refuse a local model served under 16k context; local answers keyed on the context
@@ -104,7 +135,7 @@ What published work on linking table labels to a fixed vocabulary suggests, in t
 
 | idea | source | change here | kind |
 | --- | --- | --- | --- |
-| Majority voting over several runs (self-consistency) | LELA (arXiv 2601.05192): dropping self-consistency lowers entity-linking accuracy | `--votes N` (PR 768); a label's answer is kept only if more than half the runs give it | general |
+| Majority voting over several runs (self-consistency) | LELA (arXiv 2601.05192): dropping self-consistency lowers entity-linking accuracy | `--votes N` (PR 768); a label's answer is kept only if more than half the runs give it. Tried: steadier, not higher (above) | general |
 | Retrieve, then rerank a short candidate list per label | LELA (reranker ablation); RACOON (arXiv 2409.14556): knowledge-graph context gave up to +0.21 micro-F1 for column type annotation | tweak `candidates`: under each label, its 5 closest vocabulary concepts by character trigrams (the full list stays in the system prompt) | general |
 | Generate knowledge before choosing (definitions, what the column measures) | Korini and Bizer (arXiv 2503.02718): helps, but the best strategy depends on model and data | a `define` step: the agent writes what the label measures, then picks the concept | general |
 | Let the model choose among sampled answers (universal self-consistency) | Chen et al. 2023 (arXiv 2311.17311) | when the votes disagree, a final call sees all runs' answers and evidence and picks one | general |

@@ -73,7 +73,14 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates")
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels")
+CONTEXT_NOTE = """
+Some labels give only a subset, split, category or statistic (for example "Missense", "split 1",
+"mean"), and the metric of their values is printed elsewhere: in the caption, an axis title, a column
+group or the methods. For such a label, open the table or figure, and if every value under it is in
+one metric, record that metric, quoting where it is printed. If its values are in different metrics,
+leave it out.
+"""
 CANDIDATES = 5  # vocabulary concepts shown under each label with the candidates tweak
 
 
@@ -321,6 +328,8 @@ def workspace_task(
     lm = legacy.module("link_metric")
     listing, concepts = lm.render_vocabulary(vocab)
     note = WORKSPACE_NOTE.format(none=NONE_NOTE if "none-check" in tweaks else "")
+    if "context-labels" in tweaks:
+        note += CONTEXT_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings if set(h["labels"]) & set(labels)} - {""})[:5]
     prompt = "\n".join(

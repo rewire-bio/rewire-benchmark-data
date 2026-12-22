@@ -301,3 +301,8 @@ def test_candidates_list_the_closest_concepts_under_each_label() -> None:
     assert metric.candidates("Enrichment factor 1%", listing)[0].startswith("k2")
     task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"candidates"}))
     assert "1. EF1%\n   candidate: k" in task.prompt
+
+
+def test_context_labels_adds_its_note() -> None:
+    task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"context-labels"}))
+    assert metric.CONTEXT_NOTE in task.system
