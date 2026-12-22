@@ -617,3 +617,12 @@ def test_model_matcher_takes_the_majority_of_several_models(tmp_path, monkeypatc
     assert link_model.voters() == ["claude-sonnet-5-5", "claude-haiku-5-5"]
     monkeypatch.delenv("PIPELINE_LINK_VOTERS")
     assert link_model.voters() == [link_model.MODEL]
+
+
+def test_a_name_that_cuts_a_version_number_is_no_match(tmp_path):
+    store = make_store(tmp_path)
+    cat = Catalogue(store, store.reach())
+    base = {"paper": "src-x", "paper_title": "Paper X", "locator": ""}
+    assert match.ranked({**base, "id": "1", "labels": ["DNABERT-2.1", "MCC"]}, cat)["system"] is None
+    assert match.ranked({**base, "id": "2", "labels": ["DNABERT-2 large", "MCC"]}, cat)["system"] == "m-dnabert2"
+    assert match.cut_version(["v", "1", "2"], 2, 3) and not match.cut_version(["a", "2"], 0, 2)
