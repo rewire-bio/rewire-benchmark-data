@@ -202,6 +202,34 @@ def test_each_arm_shows_the_model_what_it_says(tmp_path):
             table_reader.Reader(tmp_path, 1.0, model, arm)
 
 
+def test_docling_tables_become_grids_for_the_same_placing():
+    from types import SimpleNamespace as N
+
+    def cell(text, r, c, wide=1, head=False):
+        return N(text=text, start_row_offset_idx=r, end_row_offset_idx=r + 1, start_col_offset_idx=c,
+                 end_col_offset_idx=c + wide, column_header=head)  # fmt: skip
+
+    cells = [cell("Caller", 0, 0, head=True), cell("Score", 0, 1, 2, head=True), cell("Strelka", 1, 0),
+             cell("0.91", 1, 1), cell("0.85", 1, 2), cell("off the grid", 1, 2, 5)]  # fmt: skip
+    cells[-1].text = "0.85"
+    table = N(prov=[N(page_no=2)], data=N(num_rows=2, num_cols=3, table_cells=cells))
+    other = N(prov=[], data=None)
+    grids = table_reader.grids_of([table, other], 2)
+    assert grids == [
+        {"label": "", "header_rows": 1, "rows": [["Caller", "Score", "Score"], ["Strelka", "0.91", "0.85"]]}
+    ]
+    assert table_reader.grids_of([table], 1) == []
+    calls = []
+    reader = table_reader.Docling(lambda data: calls.append(1) or [table])
+    doc = store.build("w", [(SHA, "article-pdf", "a.pdf", PDF)], reader, "docling")
+    assert len(calls) == 1 and [c.text for c in doc.tables[0].cells] == ["Caller", "Score", "Strelka", "0.91", "0.85"]
+
+    def broken(data):
+        raise RuntimeError("no model")
+
+    assert table_reader.Docling(broken)(PDF, 2, []) is None
+
+
 def gold_folder(tmp_path):
     def row(text, left, top, labels, kind="pdf_table"):
         box = [left, HIGH - top - 9, left + 18, HIGH - top]  # measured from the bottom of the page

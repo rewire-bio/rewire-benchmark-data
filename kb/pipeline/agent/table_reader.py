@@ -4,6 +4,7 @@ A reader proposes the grid of each table on a page (kb/pipeline/structure/pdf.py
 only cells it can place in the text layer. The arms:
 
     rules   pdfplumber's ruling lines and word positions; free
+    docling Docling's layout and table-structure models; free, run on this machine
     page    a model shown the page as an image, and the page's text layer
     image   the image alone
     text    the text layer alone
@@ -180,6 +181,54 @@ class Reader:
         return tables
 
 
+def grids_of(tables: list[Any], number: int) -> list[dict]:
+    """Docling's tables on one page as grids, a spanning cell repeated in every place it covers."""
+    out = []
+    for table in tables:
+        if not table.prov or table.prov[0].page_no != number:
+            continue
+        data = table.data
+        rows = [[""] * data.num_cols for _ in range(data.num_rows)]
+        heads = [True] * data.num_rows
+        for cell in data.table_cells:
+            for r in range(cell.start_row_offset_idx, min(cell.end_row_offset_idx, data.num_rows)):
+                heads[r] = heads[r] and bool(cell.column_header)
+                for c in range(cell.start_col_offset_idx, min(cell.end_col_offset_idx, data.num_cols)):
+                    rows[r][c] = cell.text
+        out.append(
+            {"label": "", "header_rows": next((n for n, h in enumerate(heads) if not h), len(heads)), "rows": rows}
+        )
+    return out
+
+
+class Docling:
+    """A `pdf.Transcribe` from Docling's layout and table-structure models (TableFormer). Free; it
+    runs on this machine and converts each PDF once. Docling is not a dependency of this repository:
+    the workflow installs it for this arm."""
+
+    def __init__(self, convert: Any = None):
+        self.convert, self.held = convert or self.converter(), {}
+
+    @staticmethod
+    def converter() -> Any:  # pragma: no cover - needs docling and its models
+        from docling.datamodel.base_models import DocumentStream, InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+
+        options = PdfPipelineOptions(do_ocr=False, do_table_structure=True)
+        made = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
+        return lambda data: made.convert(DocumentStream(name="paper.pdf", stream=io.BytesIO(data))).document.tables
+
+    def __call__(self, data: bytes, number: int, lines: list[list[pdf.Word]]) -> list[dict] | None:
+        key = hashlib.sha256(data).hexdigest()
+        if key not in self.held:
+            try:
+                self.held[key] = list(self.convert(data))
+            except Exception:
+                self.held[key] = None
+        return None if self.held[key] is None else grids_of(self.held[key], number)
+
+
 def warm(reader: Reader, files: list[tuple[str, str, str, bytes]], workers: int = 8) -> int:
     """Ask for every page that seems to hold a table, several at a time, so the build that follows
     replays stored answers. Returns the pages asked."""
@@ -350,13 +399,14 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - reads the 
         return 0
     read = works_mod.object_reader(args.objects, lambda sha: None)
     for arm in args.arms.split(","):
-        reader = pdf.ruled if arm == "rules" else Reader(args.cache, args.cap_usd, args.model, arm)
-        by = "ruling lines" if arm == "rules" else f"{args.model} ({arm})"
+        free = {"rules": (pdf.ruled, "ruling lines"), "docling": (None, "docling")}
+        reader = (free[arm][0] or Docling()) if arm in free else Reader(args.cache, args.cap_usd, args.model, arm)
+        by = free[arm][1] if arm in free else f"{args.model} ({arm})"
         per_paper = {}
         for paper, cells in sorted(gold.items()):
             held = [(f.sha256, f.role, f.sha256[:12], data) for f in files.get(paper, [])
                     if (data := read(f.sha256)) is not None and data[:4] in (b"%PDF", b"PK\x03\x04")]  # fmt: skip
-            if arm != "rules":
+            if arm not in free:
                 warm(reader, held)
             misses: list[dict] = []
             per_paper[paper] = run_paper(held, cells, reader, by, misses)
@@ -364,7 +414,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - reads the 
                 print("MISS " + json.dumps(miss, ensure_ascii=False)[:600], flush=True)
             print(f"PAPER {arm} {paper} files={len(held)} {json.dumps(per_paper[paper])}", flush=True)
         entry = {"task": "pdf-tables", "arm": arm, "reader": by, **summary(per_paper), "per_paper": per_paper}
-        if arm != "rules":
+        if arm not in free:
             entry.update(spent_usd=round(reader.spent, 4), calls=reader.counts)
         print("LEDGER " + json.dumps(entry, sort_keys=True), flush=True)
     return 0
