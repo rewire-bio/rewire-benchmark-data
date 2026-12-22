@@ -227,12 +227,13 @@ jobs:
             echo "No manifest row changed: every object the cache holds was already in the bucket."
             exit 0
           fi
-          unexpected=$(git status --porcelain | grep -vE '^( M|\?\?) (data/archive/objects/|data/omics/layers/|data/omics/audits/[0-9-]+-archive-fetch\.receipts\.jsonl$|maintenance/reports/span-resolution|docs/adr/0002-claim-extraction\.html$)' || true)
+          python3 kb/tests/test_archive_rules.py --rewrite --adopt
+          unexpected=$(git status --porcelain | grep -vE '^( M|\?\?) (data/archive/objects/|docs/spec/ratchet/published-copies\.txt$|data/omics/layers/|data/omics/audits/[0-9-]+-archive-fetch\.receipts\.jsonl$|maintenance/reports/span-resolution|docs/adr/0002-claim-extraction\.html$)' || true)
           if [ -n "$unexpected" ]; then echo "::error::An upload changed more than the manifest:"; echo "$unexpected"; exit 1; fi
           git config user.name "rewire-release-bot"
           git config user.email "rewire-release-bot@users.noreply.github.com"
           git remote set-url origin "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY"
-          git add data/archive/objects data/omics/audits data/omics/layers maintenance/reports docs/adr/0002-claim-extraction.html
+          git add data/archive/objects data/omics/audits data/omics/layers maintenance/reports docs/adr/0002-claim-extraction.html docs/spec/ratchet
           git commit -m "Record newly fetched sources and R2 as the home of the uploaded objects [skip ci]"
           # A pull request merged while this ran moves main on. Rebase onto it and push again;
           # the manifest is one line per object keyed on a hash, so a rebase conflicts only with
