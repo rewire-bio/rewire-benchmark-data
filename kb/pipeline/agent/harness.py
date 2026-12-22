@@ -50,6 +50,7 @@ SERVER = "task"
 TURN_TOKENS = (1_500, 1_500)  # worst case per turn: tool output read, tokens written
 
 
+OUT_OF_TURNS = "error_max_turns"  # the agent's stop reason when it has used max_turns
 STARTS = 3  # times an agent run is started when the agent process does not answer in time
 
 
@@ -309,6 +310,7 @@ class Runner:
         # Set by a caller whose budget is shared with other runners (the pipeline's run budget): an
         # object with take(worst) and settle(worst, cost). `settled` is what was charged to it.
         self.purse: Any = None
+        self.keep_out_of_turns = False  # the pipeline's step sets it: see `run`
         self.settled = 0.0
         self.lock = threading.Condition()
 
@@ -382,7 +384,10 @@ class Runner:
                 self.counts["paid"] += 1
         if not record["answers"] and not (task.empty_ok and not record["is_error"]):
             print(f"no answer ({record['stop']}): {record['said'][:300]!r}")
-            return {**record, "cached": False}  # not stored: a later run asks again
+            # Not stored, so a later run asks again: except a run that used every turn it has. Asked
+            # again with the same turns it pays the same for the same nothing (15 to 20 cents a time).
+            if not (self.keep_out_of_turns and str(record["stop"]).startswith(OUT_OF_TURNS)):
+                return {**record, "cached": False}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, ensure_ascii=False))
         return {**record, "cached": False}

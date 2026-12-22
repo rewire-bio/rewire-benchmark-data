@@ -160,6 +160,14 @@ def test_runner_failed_run_is_not_stored(tmp_path: Path) -> None:
     record = runner.run(Task("s", "p", [], []))
     assert record["is_error"] and runner.counts["failed"] == 1
     assert not (tmp_path / "llm").exists()
+    # the pipeline's runner keeps a run that used every turn, so the next run of the paper does not pay again
+    from kb.pipeline.agent import step
+
+    kept = step.runner("openrouter", "deepseek/deepseek-v4.1-flash", tmp_path / "kept", 1.0)
+    kept.query = scripted([], result(error=True))
+    assert kept.run(Task("s", "p", [], []))["cached"] is False and kept.counts["failed"] == 1
+    again = kept.run(Task("s", "p", [], []))
+    assert again["cached"] is True and not again["answers"] and kept.counts == {"cached": 1, "paid": 0, "failed": 1}
 
 
 def test_runner_keeps_answers_when_claude_code_exits_with_an_error(tmp_path: Path) -> None:

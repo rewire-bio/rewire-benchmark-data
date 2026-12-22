@@ -116,4 +116,6 @@ def metrics(
 
 
 def runner(provider: str, model: str, cache: Path, cap_usd: float) -> harness.Runner:
-    return harness.Runner(cache, cap_usd, provider, model, EFFORT, MAX_TURNS)
+    made = harness.Runner(cache, cap_usd, provider, model, EFFORT, MAX_TURNS)
+    made.keep_out_of_turns = True  # a paper is run many times; an empty session is paid for once
+    return made
