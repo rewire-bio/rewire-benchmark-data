@@ -48,8 +48,8 @@ LINKING = legacy.KB / "linking"
 SETS = ("dev", "test", "gold")
 MATCHERS = ("ranked", "model", "resolve")
 AGENT = Path(__file__).resolve().parent.parent / "agent"
-KNOWN = 30
-RESOLVE_TOKENS = 32_000  # most of the paper's already linked systems offered to the two-step linker as candidates
+KNOWN = 30  # most of the paper's already linked systems offered to the two-step linker as candidates
+RESOLVE_TOKENS = 32_000  # room for one reply of the two-step linker
 RESOLVE_MODEL = "claude-haiku-5-5"  # the model the context probe scored the two-step linker with
 FREE = "ranked"  # scores the benchmark key when the stage's own matcher costs money
 
