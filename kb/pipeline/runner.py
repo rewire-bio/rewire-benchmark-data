@@ -20,6 +20,8 @@ import datetime as dt
 import json
 import os
 import subprocess
+import sys
+import time
 import traceback
 from collections.abc import Callable
 from typing import Any
@@ -89,7 +91,9 @@ def run_paper(
     runs: list[StageRun] = []
     blocked = ""
     lost: dict[str, str] = {}
+    clock: list[tuple[str, float]] = []
     for i, stage in enumerate(stages[: stop + 1]):
+        clock.append((stage.name, time.monotonic()))
         version = versions[stage.name]
         # The spend cap and a stub stop the paper. Any other loss stops only the stages that need
         # the lost output, so a stage nothing reads yet cannot take the paper down with it.
@@ -215,7 +219,17 @@ def run_paper(
         assert output is not None
         outputs[stage.name] = output
         hashes[stage.name] = payload_hash(env.payload)
+    progress(work.work_id, clock, runs)
     return PaperRun(work_id=work.work_id, stages=runs)
+
+
+def progress(work_id: str, clock: list[tuple[str, float]], runs: list[StageRun]) -> None:
+    """One line per paper as it finishes, with each stage's seconds, so a slow paper shows in the
+    log while the run is still going."""
+    ends = [t for _, t in clock[1:]] + [time.monotonic()]
+    took = [f"{r.stage} {r.status}{' (stored)' if r.reused else ''} {end - at:.0f}s"
+            for (_, at), end, r in zip(clock, ends, runs, strict=True)]  # fmt: skip
+    print(f"{now()} {work_id}: " + ", ".join(took), file=sys.stderr, flush=True)
 
 
 def summary(stages: list[Stage], papers: list[PaperRun]) -> dict[str, dict[str, Any]]:
