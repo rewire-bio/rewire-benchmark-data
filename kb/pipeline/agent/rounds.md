@@ -182,6 +182,7 @@ measured end to end in the pipeline, not here.
 | quote-moves | general | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | dropped: no gain in right answers, more wrong ones | |
 | context-labels | general | a statistic or subset label ("mean", "split 2", "Missense") takes the metric its caption, axis or column group gives, when all its values are in one metric | Flash hard x3 | hard 134 / 14 of 207 (plain 121 / 24), but gold +16 wrong on a label heading nine metrics; off | Flash |
 | generic-concepts | general | a share or percentage of items with no more specific concept is "proportion", a number of items "count" | Flash gold | workspace 377 / 7 of 407 (plain 338 / 7), 39 wins 0 losses; always on | Flash |
+| near-labels | cost | only each heading's two labels nearest its value are asked (row labels of whole tables are left out), to cut the pipeline's ~$1 a paper | Flash gold x2 (51122855924, 51127492042) | 362 and 366 of 407 against 377: 0 wins, 15 and 11 losses, each from one label named differently ("mean" as AUROC in ctdnafrag; "EF" as enrichment-factor). The gold set asks only gold headings, so it cannot show the saving (15 sessions either way). Off until a baseline repeat shows whether the losses are noise | Flash |
 
 Local rounds' ledger entries, with per-question outcomes, are on Tim's Mac in
 `~/Documents/projects/personal/blog/agent-runs/ledger-r4-r7.jsonl` (not committed); paired
