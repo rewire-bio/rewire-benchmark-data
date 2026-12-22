@@ -51,8 +51,8 @@ r2://<bucket>/
 │   ├── repositories/<host>/<slug>/  github, huggingface
 │   └── pages/url/<slug>/            anything else: docs pages, leaderboards
 ├── index/                           rebuilt after every change, never edited by hand
-│   ├── works.jsonl                  one line per work: id, kind, title, year, path, head, roles, licences, tiers, flags
-│   ├── files.jsonl                  one line per file: sha256, work, name, bucket key, role, media type, size, origin, licence, tier
+│   ├── works.jsonl                  one line per work: id, kind, title, year, path, head, roles, licences, flags
+│   ├── files.jsonl                  one line per file: sha256, work, name, bucket key, role, media type, size, origin, licence
 │   ├── unindexed.jsonl              bucket objects no work describes yet
 │   └── report.json                  counts, flags, what the last build did
 ├── inbox/<yyyy-mm-dd>/<upload-id>/  uploads waiting to be filed (see Intake)
@@ -108,20 +108,20 @@ version is in `inventory.json` under `versions`.
 | Term | On | Meaning |
 | --- | --- | --- |
 | `identifier` | work | The work id |
-| `name`, `datePublished` | work | Title and year from the source records |
-| `license` | work, file | Licence URL, when the statement names one licence plainly (Creative Commons with a version, or an SPDX id); the work has one only when every file agrees |
+| `name`, `description` | work | Title from the source records, and one sentence on what is held |
+| `datePublished`, `rw:datePublishedFrom` | work | The work's year (`work`) or, when that is not known, the day its first file was fetched (`retrieval`) |
+| `license` | work, file | A link to the licence, when the statement names one licence plainly; the work has one only when every file agrees, else a sentence saying so |
 | `hasPart` | work | Every file |
 | `encodingFormat`, `contentSize`, `sha256` | file | Media type, bytes, checksum |
 | `contentUrl`, `sdDatePublished` | file | Where the file was fetched and when it was first stored |
 | `rw:kind` | work | `paper`, `repository`, `other`, `unidentified` |
 | `rw:flags` | work | `no-full-text`, `landing-page-stored`, `licence-missing`, `single-copy`, `source-record-without-file`, `origin-unknown` |
-| `rw:sourceRecords` | work | The source records (`data/entities/sources.jsonl`) the work was built from |
+| `rw:sourceRecords` | work | Links to the source records (`data/entities/sources.jsonl`) the work was built from |
 | `rw:role` | file | `article-pdf`, `article-xml`, `article-html`, `supplement`, `landing-page`, `abstract`, `metadata`, `preprint`, `other`, `file`, `unidentified` |
 | `rw:licenceStatement` | file | The licence as recorded, word for word |
-| `rw:tier`, `rw:visibility` | file | The publication tier recorded before 2026-12-17. Kept as history; it no longer decides anything and will be dropped from new metadata |
 | `rw:licenceEvidence` | file | How the licence was found, when the uploader said |
 | `rw:identifiedBy`, `rw:doiSeen` | file | How the file was tied to its work (`inbox:<upload>`, `doi-in-first-4kb`, `none`); the first DOI seen in its bytes |
-| `rw:checkResult` | file | The byte check of a file offered as the article: verdict and words |
+| `rw:checkVerdict`, `rw:checkWords` | file | The byte check of a file offered as the article: verdict and words |
 | `rw:copies`, `rw:sourceIds` | file | Where else a copy is kept; which source records the file was stored for |
 
 `rw:` is `https://rewire.it/ns/archive#`. The OCFL inventory records who made each version, when,

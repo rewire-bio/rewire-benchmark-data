@@ -11,7 +11,7 @@ from .conftest import SHA, XML, make_work
 
 def test_from_index_joins_works_and_files(tmp_path):
     (tmp_path / "works.jsonl").write_text(
-        json.dumps({"work_id": "doi:10.1/a", "kind": "paper", "title": None, "files": 2, "roles": ["article-xml"]})
+        json.dumps({"work_id": "doi:10.1/a", "kind": "paper", "title": None, "files": 2, "head": "v2", "metadata": "m"})
         + "\n"
         + json.dumps({"work_id": "github:o/r", "kind": "repository", "title": "R", "files": 0})
         + "\n"
@@ -33,6 +33,8 @@ def test_from_index_joins_works_and_files(tmp_path):
     assert [w.work_id for w in got] == ["doi:10.1/a", "github:o/r"]
     assert got[0].title == "" and got[0].files[0].path.endswith("article.xml") and got[1].files == []
     assert got[0].files[0].source_ids == ["src-x"]
+    # A new archive version that only rewrites metadata must not make every stage run again.
+    assert not {"head", "metadata"} & set(got[0].model_dump())
 
 
 def test_from_repository_builds_the_default_list_when_missing(tmp_path, monkeypatch):
