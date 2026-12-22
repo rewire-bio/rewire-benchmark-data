@@ -24,6 +24,8 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
 | r3 | the model chooses the work for vague title requests (code takes the first hit only when it carries the requested title) | vague short names, first 21 dev: code 7/21 -> 19/21 | 9 -> 0 | yes (PR 756); round stopped at case 22 |
 | r4 | read_page gives 3 text parts per page; every reply after a kept full text says to fetch supplements and submit | shard 1/2, 21 cases: 20/21; vs r3: GenePT won, BEELINE lost (search, not reading) | 0 -> 0 | yes (PR 758); median time unchanged (2.4 min) |
 | r5 | search by first author and year (OpenAlex filter), code runs it for citations before the agent; tables, figures, reviews dropped from records | search-eval vague dev: work listed in 8 records 0.917 -> 0.979; vague dev: 48/48 (r5a + r5b; code alone 26/48) | 14 (code) -> 0 | yes (PR 762) |
+| r5c | hard dev re-check with the round 5 code | stopped at case 2: PR 756's fast path sent every id request to the model | | bug found |
+| r6 | id requests are settled by code again on `--fast`; an opened page of 2,500+ words is offered as article-html | r5c: ClinPred lost by the model, code archives it | | measuring |
 | base | the fixed policy fetches a page copy that turns out to be a PDF; it always ends with a verdict | vague: DRAGEN was unfinished | | yes |
 
 ## Search eval (no model)

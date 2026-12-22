@@ -1044,3 +1044,24 @@ def test_search_eval_counts_where_the_work_is_listed(tmp_path: Path, monkeypatch
     assert got == {"cases": 2, "plain_found": 0.5, "plain_first": 0.5, "either_found": 1.0}
     monkeypatch.setattr(case_sets, "cases", lambda sets, split: cases_)
     assert archival_cli.main(["search-eval", "--tape", str(tmp_path)]) == 0
+
+
+# --- round 6: from the round 5c transcripts (22 Dec) --------------------------------------------
+
+
+def test_fast_path_settles_id_requests_in_code(tmp_path: Path, monkeypatch) -> None:
+    never = Runner(tmp_path / "c", 1.0, "anthropic", "claude-haiku-5-5", query=None)  # would fail if called
+    ws = workspace(ROUTES)
+    ws.request = f"doi:{DOI}"
+    got = archival_task.archive(ws.request, never, ws.web, workspace=ws, fast=True)
+    assert got.status == "archived" and got.calls == []
+
+
+def test_a_long_page_is_offered_as_the_full_text() -> None:
+    article = b"<html><head><title>T</title></head><body><p>" + b"word " * 3000 + b"</p></body></html>"
+    ws = workspace({"https://pub/landing": (200, article), "https://repo/a.pdf": (200, article_pdf(TITLE, DOI))})
+    ws.set_record(REC)
+    assert "keep it: fetch https://pub/landing as article-html" in ws.open_page("c1")
+    short = workspace({"https://pub/landing": (200, landing_page(TITLE, DOI, "https://pub/p.pdf"))})
+    short.set_record(REC)
+    assert "as article-html" not in short.open_page("c1")
