@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pickle
 from pathlib import Path
 
 import pytest
@@ -104,6 +105,10 @@ def test_the_report_counts_every_result_and_changes_none(tmp_path: Path, monkeyp
     }  # fmt: skip
     placed = [json.loads(x) for x in (out / "addresses.jsonl").read_text().splitlines()]
     assert {r["id"] for r in placed} == {"r1", "r2"}
+    # The reader and its jobs are sent to worker processes, so both must survive a copy.
+    todo = old.jobs([Work.model_validate(w) for w in works], old.results())
+    reader, sent = pickle.loads(pickle.dumps((old.Reader(objects), todo)))
+    assert [r["id"] for job in sent for r in reader(job) if r["address"]] == ["r1", "r2"]
     # An address that does not lead back to its text is not proposed.
     monkeypatch.setattr(read, "resolve", lambda *a: "something else")
     assert old.main(run) == 0

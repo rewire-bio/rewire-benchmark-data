@@ -181,11 +181,11 @@ class Reader:
     """Reads an object from a folder; a class so that a worker process can be handed it."""
 
     def __init__(self, folder: Path):
-        self.get = works_of.object_reader(folder, missing)
+        self.folder = folder  # only the path: a worker process is sent a copy of this object
 
     def __call__(self, job: Job) -> list[dict]:
         try:
-            return one(job, self.get)
+            return one(job, works_of.object_reader(self.folder, missing))
         except Exception as error:  # one unreadable work is counted, and does not end the report
             how = f"the work could not be read: {type(error).__name__}"
             ids = [r["id"] for items in job[2].values() for r in items]
