@@ -335,3 +335,13 @@ def test_generic_concepts_note_in_both_toolsets() -> None:
     plain, *_ = metric.paper_task("D", HEADINGS, Vocab(), "text", ["EF1%"], tweaks=frozenset({"candidates"}))
     assert metric.GENERIC_NOTE in plain.system and plain.extra["tweaks"] == ["candidates"]
     assert "tweaks" not in metric.paper_task("D", HEADINGS, Vocab(), "text", ["EF1%"])[0].extra
+
+
+def test_near_labels_asks_only_labels_nearest_the_value() -> None:
+    headings = [
+        {"id": "a", "paper": "p", "labels": ["BRCA1", "Assay", "AUROC"], "caption": "T1"},
+        {"id": "b", "paper": "p", "labels": ["BRCA2", "Assay", "AUPRC"], "caption": "T1"},
+    ]
+    assert set(metric.sessions(headings)[0]) == {"BRCA1", "BRCA2", "Assay", "AUROC", "AUPRC"}
+    assert set(metric.sessions(headings, 2)[0]) == {"Assay", "AUROC", "AUPRC"}
+    assert headings[0]["labels"][0] == "BRCA1"  # the headings themselves are not changed
