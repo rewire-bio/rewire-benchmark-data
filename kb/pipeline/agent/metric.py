@@ -482,10 +482,12 @@ def decide(
     on_paper: Any = None,
     tweaks: frozenset[str] = frozenset(),
     votes: int = 1,
+    strict: bool = False,
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
     `readings` gives the papers whose agent also gets the reading tools. `on_paper(record)` is called
-    as each paper finishes, so a long run that is stopped keeps what it did."""
+    as each paper finishes, so a long run that is stopped keeps what it did. With `strict`, the spend
+    cap stops the call instead of leaving the paper to the writer's rules."""
     lm = legacy.module("link_metric")
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for heading in headings:
@@ -507,6 +509,8 @@ def decide(
                 votes,
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
+            if strict:
+                raise
             print(f"left out at the spend cap: {paper}: {stop}")
             continue
         records.append(

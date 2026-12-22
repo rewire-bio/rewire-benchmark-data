@@ -68,6 +68,11 @@ on:
         type: choice
         options: [anthropic, openrouter]
         default: anthropic
+      metric_agent:
+        description: "Name metrics in the records stage with the metric agent, <provider>:<model> (e.g. openrouter:deepseek/deepseek-v4.1-flash); empty keeps the one-call step"
+        required: false
+        type: string
+        default: ""
   repository_dispatch:
     types: [pipeline-run]
 
@@ -101,6 +106,7 @@ env:
   FORCE: ${{ inputs.force || false }}
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
   LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
+  PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
   ROOT: ${{ github.workspace }}/.pipeline
 
 jobs:
