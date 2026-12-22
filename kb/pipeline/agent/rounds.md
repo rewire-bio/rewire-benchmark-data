@@ -230,3 +230,15 @@ What published work on linking table labels to a fixed vocabulary suggests, in t
 
 Each goes in as a switch and is judged by the paired comparison, with repeats, on the hard set
 and then the gold set.
+
+## The store toolset (22 Dec)
+
+Toolset `store` gives the agent the same tools over the paper's normalised store instead of files it
+parses itself (`store_space.py`): locators are the store's references (`t3`, `p12`), PDF tables are
+there when a table reader read them, and code repositories and page text are not. In the pipeline it
+is `PIPELINE_METRIC_TOOLSET=store` (workflow input `metric_toolset`), off by default. It becomes the
+default only if it holds the workspace's gold score (377 of 407 with Flash) in at least two runs,
+because that eval moves between runs: `agent-eval.yml`, task metric, set gold, toolset store.
+
+| Run | Toolset | Right / wrong of 407 | Cost | Kept? |
+| --- | --- | --- | --- | --- |

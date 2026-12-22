@@ -11,6 +11,7 @@ from kb.pipeline.contracts import Archived, Extraction, Links, RecordBatch, Stru
 from kb.pipeline.stage import Budget, Context, Skip, Stop
 from kb.pipeline.stages import archive, compare, extract, link, records
 from kb.pipeline.structure import store as structure_store
+from kb.pipeline.structure.model import Document
 
 from .conftest import SHA, XML, make_work
 
@@ -415,14 +416,26 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setattr(
         step,
         "metrics",
-        lambda work, read, r, vocab, titles: lambda headings: {h["id"]: ("model", vocab, titles) for h in headings},
+        lambda work, read, r, vocab, titles, doc: (
+            lambda headings: handed.append(doc) or {h["id"]: ("model", vocab, titles) for h in headings}
+        ),
     )
+    handed: list = []
     linked.settings["writer"] = lambda: writer_module(GOOD)
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
     assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
+    assert set(handed) == {None} and stage.needs == ("extract", "link")
+    # the store toolset: the stage needs the structure stage and hands its document to the agent
+    monkeypatch.setenv(step.TOOLSET, "store")
+    assert stage.needs == ("extract", "link", "structure") and stage.settings()["metric_toolset"] == "store"
+    document = Document(work_id="w", parser={"name": "p", "version": "1"}, files=[])
+    structured = Structured(document=document, table_reader="", cost_usd=0.0)
+    stage.run(make_work(), {"extract": EXTRACTION, "structure": structured}, linked)
+    assert handed[-1] == document
+    monkeypatch.delenv(step.TOOLSET)
 
-    def capped(work, read, r, vocab, titles):
+    def capped(work, read, r, vocab, titles, doc):
         def name(headings):
             raise harness.BudgetExceeded("cap")
 

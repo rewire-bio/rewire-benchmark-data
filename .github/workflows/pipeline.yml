@@ -94,6 +94,12 @@ on:
         required: false
         type: string
         default: ""
+      metric_toolset:
+        description: "What the metric agent reads: workspace (it parses the files itself) or store (the tables and passages of the structure stage)"
+        required: false
+        type: choice
+        options: [workspace, store]
+        default: workspace
   repository_dispatch:
     types: [pipeline-run]
 
@@ -132,6 +138,7 @@ env:
   LLM_PROVIDER: ${{ inputs.llm_provider || 'openrouter' }}
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
   PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
+  PIPELINE_METRIC_TOOLSET: ${{ inputs.metric_toolset || 'workspace' }}
   ROOT: ${{ github.workspace }}/.pipeline
 
 jobs:

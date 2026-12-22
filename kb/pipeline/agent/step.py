@@ -4,6 +4,10 @@ PIPELINE_METRIC_AGENT=<provider>:<model> (for example openrouter:deepseek/deepse
 the records stage name the metrics of headings its rules cannot name with the workspace agent,
 which reads the paper's own files (article, tables, spreadsheets), instead of the one-call step in
 kb/linking/link_metric.py. Unset, the stage is unchanged. Scores of each setup: rounds.md.
+
+PIPELINE_METRIC_TOOLSET=store gives the agent the paper as the structure stage read it
+(store_space.py): the tables and passages every other stage uses, with the store's references as
+locators. Unset or `workspace`, the agent parses the files itself, as before.
 """
 
 from __future__ import annotations
@@ -13,10 +17,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline.agent import harness, metric
+from kb.pipeline.agent import harness, metric, store_space
 from kb.pipeline.agent.workspace import Workspace
 
 ENV = "PIPELINE_METRIC_AGENT"
+TOOLSET = "PIPELINE_METRIC_TOOLSET"
 EFFORT = "medium"
 MAX_TURNS = 30
 WORKERS = 6  # sessions of one paper asked at once
@@ -30,7 +35,9 @@ DATA_MEDIA = {
     "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
 }
 HERE = Path(__file__).parent
-CODE = [HERE / f for f in ("step.py", "metric.py", "harness.py", "tools.py", "workspace.py", "paper.py")]
+CODE = [
+    HERE / f for f in ("step.py", "metric.py", "harness.py", "tools.py", "workspace.py", "paper.py", "store_space.py")
+]
 
 
 def chosen() -> tuple[str, str] | None:
@@ -42,6 +49,14 @@ def chosen() -> tuple[str, str] | None:
     if provider not in ("anthropic", "openrouter", "local") or not model:
         raise ValueError(f"{ENV} must be <anthropic|openrouter|local>:<model>, not {value!r}")
     return provider, model
+
+
+def toolset() -> str:
+    """`store` when the agent reads the paper through the normalised store, else `workspace`."""
+    value = os.environ.get(TOOLSET) or "workspace"
+    if value not in ("workspace", "store"):
+        raise ValueError(f"{TOOLSET} must be workspace or store, not {value!r}")
+    return value
 
 
 def files_of(work: Any, read: Callable[[str], bytes | None]) -> list[tuple[str, str, bytes]]:
@@ -61,13 +76,22 @@ def files_of(work: Any, read: Callable[[str], bytes | None]) -> list[tuple[str, 
 
 
 def metrics(
-    work: Any, read: Callable[[str], bytes | None], runner: Any, vocab: Any, titles: dict[str, str]
+    work: Any,
+    read: Callable[[str], bytes | None],
+    runner: Any,
+    vocab: Any,
+    titles: dict[str, str],
+    document: Any = None,
 ) -> Callable[[list[dict]], dict[str, dict]]:
     """The records writer's `metrics(headings)` callable, run by the agent in the work's workspace,
-    which is read only when the writer has headings to ask about."""
+    which is read only when the writer has headings to ask about. With `document` (the structure
+    stage's), the workspace is the store's tables and passages instead of the files parsed again."""
     built: list[Workspace] = []
 
     def name(headings: list[dict]) -> dict[str, dict]:
+        if not built and document is not None:
+            article = [(role, data) for role, _, data in files_of(work, read) if role in metric.ARTICLE_SUFFIX]
+            built.append(store_space.space(document, article))
         if not built:
             built.append(Workspace.build(files_of(work, read)))
         papers = {h["paper"] for h in headings}

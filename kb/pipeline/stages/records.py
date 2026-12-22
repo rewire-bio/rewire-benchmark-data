@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from kb.pipeline import legacy
 from kb.pipeline.agent import harness, step
-from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Work
+from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue
 
@@ -73,7 +73,12 @@ class RecordsStage(Stage):
     name = "records"
     folder = "records"
     output = RecordBatch
-    needs = ("extract", "link")
+
+    @property
+    def needs(self) -> tuple[str, ...]:  # type: ignore[override]
+        # the store toolset hands the agent the structure stage's document
+        store = step.chosen() and step.toolset() == "store"
+        return ("extract", "link", "structure") if store else ("extract", "link")
 
     def ready(self) -> str | None:
         return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
@@ -81,7 +86,10 @@ class RecordsStage(Stage):
     def settings(self) -> dict[str, Any]:
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
-        return {"metric_agent": ":".join(agent)} if agent else {}
+        if not agent:
+            return {}
+        store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
+        return {"metric_agent": ":".join(agent), **store}
 
     def code_files(self) -> list[Path]:
         if not legacy.exists(WRITER):
@@ -118,7 +126,9 @@ class RecordsStage(Stage):
             cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
             runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.left)
             read = ctx.settings.get("read_object", lambda sha: None)
-            metrics = step.metrics(work, read, runner, vocab, {source_id: title})
+            structured = inputs.get("structure")
+            document = structured.document if isinstance(structured, Structured) else None
+            metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document)
         try:
             out: dict[str, Any] = w.build(
                 extraction.model_dump(),
