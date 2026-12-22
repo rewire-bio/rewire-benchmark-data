@@ -583,3 +583,11 @@ def test_writer_rules_list_the_commonest_wrong_answers_first():
         'writer system x1: "BLASSO" written (none)',
     ]
     assert len(writer_rules.commonest([other] * 3 + [miss], kept=1)) == 1
+
+
+def test_out_of_credit_reads_both_providers():
+    from kb.pipeline.stage import out_of_credit
+
+    assert out_of_credit(RuntimeError("OpenRouter: {'code': 402, 'message': 'Insufficient credits'}"))
+    assert out_of_credit(RuntimeError("HTTP Error 402: Payment Required"))
+    assert not out_of_credit(RuntimeError("HTTP Error 429: Too Many Requests"))

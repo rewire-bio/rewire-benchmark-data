@@ -10,16 +10,21 @@ A cut-off answer is recorded as a failed call. A refusal is counted on its own a
 a later run asks again; with `fallback` set, a refused call is asked once more of that model, and
 the stored answer names the model that gave it.
 
-The Anthropic client is created only when a paid call is made, from the environment
-(ANTHROPIC_API_KEY in the workflow). Tests pass their own client.
+The client is created only when a paid call is made, from the environment: the Anthropic API
+(ANTHROPIC_API_KEY), or the same Claude models through OpenRouter when LLM_PROVIDER=openrouter
+(OPENROUTER_API_KEY). The model id and the cache key stay the same either way, so answers stored
+from one are read by the other. Tests pass their own client.
 """
 from __future__ import annotations
 
 import base64
 import hashlib
 import json
+import os
 import shutil
+import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 # US dollars per million tokens (input, output), Anthropic API list prices read 16 Dec 2026.
 PRICES = {
@@ -123,8 +128,11 @@ class Session:
 
     def _client(self):
         if self.client is None:
-            import anthropic
-            self.client = anthropic.Anthropic()
+            if os.environ.get("LLM_PROVIDER") == "openrouter":
+                self.client = OpenRouter(os.environ["OPENROUTER_API_KEY"])
+            else:
+                import anthropic
+                self.client = anthropic.Anthropic()
         return self.client
 
     def ask(self, model: str, system: str, content: list[dict], schema: dict, repeat: int,
@@ -193,3 +201,67 @@ class Session:
             text = next((b.text for b in message.content if b.type == "text"), None)
             data = json.loads(text) if text else None
         return {"data": data, "stop_reason": message.stop_reason, "model": message.model, "usage": usage, "cost_usd": cost}
+
+
+OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
+STOPS = {"stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"}
+
+
+def openrouter_model(model: str) -> str:
+    """OpenRouter's id of a pinned Claude model: claude-haiku-5-5 is anthropic/claude-haiku-5.5."""
+    name, major, minor = model.rsplit("-", 2)
+    return f"anthropic/{name}-{major}.{minor}"
+
+
+def openrouter_content(block: dict) -> dict:
+    """An Anthropic content block as an OpenAI-style one: text as it is, a base64 image as a data URL."""
+    if block.get("type") == "image":
+        src = block["source"]
+        return {"type": "image_url", "image_url": {"url": f"data:{src['media_type']};base64,{src['data']}"}}
+    return {"type": "text", "text": block.get("text", "")}
+
+
+class OpenRouter:
+    """Stands in for anthropic.Anthropic() with the one call a Session makes, messages.stream(),
+    sent to OpenRouter's chat completions with the schema as a strict JSON response format, and only
+    to providers that honour it. `post(body)` returns the parsed response (tests pass their own)."""
+
+    def __init__(self, key: str, post=None):
+        self.key, self.messages = key, self
+        self.post = post or self._post
+
+    def _post(self, body: dict) -> dict:  # pragma: no cover - network
+        req = urllib.request.Request(OPENROUTER, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return json.loads(r.read())
+
+    def stream(self, model: str, max_tokens: int, system: str, messages: list[dict], output_config: dict):
+        body = {
+            "model": openrouter_model(model), "max_tokens": max_tokens,
+            "messages": [{"role": "system", "content": system},
+                         *({"role": m["role"], "content": [openrouter_content(b) for b in m["content"]]} for m in messages)],
+            "response_format": {"type": "json_schema",
+                                "json_schema": {"name": "answer", "strict": True, "schema": output_config["format"]["schema"]}},
+            "reasoning": {"effort": output_config.get("effort", "high")},
+            "provider": {"require_parameters": True},
+        }
+        reply = self.post(body)
+        if "error" in reply:
+            raise RuntimeError(f"OpenRouter: {reply['error']}")
+        choice = reply["choices"][0]
+        text = choice["message"].get("content") or ""
+        usage = reply.get("usage") or {}
+        message = SimpleNamespace(
+            stop_reason=STOPS.get(choice.get("finish_reason"), choice.get("finish_reason")),
+            model=reply.get("model", body["model"]),
+            content=[SimpleNamespace(type="text", text=text)] if text else [],
+            usage=SimpleNamespace(input_tokens=usage.get("prompt_tokens", 0), output_tokens=usage.get("completion_tokens", 0)))
+
+        class Ctx:
+            def __enter__(self):
+                return SimpleNamespace(get_final_message=lambda: message)
+
+            def __exit__(self, *a):
+                return False
+        return Ctx()

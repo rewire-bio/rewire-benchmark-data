@@ -62,6 +62,12 @@ on:
         type: choice
         options: [ranked, model]
         default: ranked
+      llm_provider:
+        description: "Where paid Claude calls go: anthropic (ANTHROPIC_API_KEY) or openrouter (OPENROUTER_API_KEY); same models and cache"
+        required: false
+        type: choice
+        options: [anthropic, openrouter]
+        default: anthropic
   repository_dispatch:
     types: [pipeline-run]
 
@@ -94,6 +100,7 @@ env:
   CAP_USD: ${{ inputs.cap_usd || vars.PIPELINE_AUTO_CAP_USD || '0' }}
   FORCE: ${{ inputs.force || false }}
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
+  LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
   ROOT: ${{ github.workspace }}/.pipeline
 
 jobs:
@@ -170,6 +177,7 @@ jobs:
       - name: Run
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}  # reads public repositories of papers at a higher hourly limit
         run: |
           extra=()

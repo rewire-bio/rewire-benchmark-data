@@ -34,7 +34,8 @@ def out_of_credit(error: Exception) -> bool:
     """The API refused a call because the account's own spend limit is reached. No later paid call
     can succeed, so a stage turns this into Stop, as at the run's cap, and finished papers keep their
     outputs."""
-    return "usage limits" in str(error) or "credit balance" in str(error)
+    text = str(error)
+    return any(sign in text for sign in ("usage limits", "credit balance", "Insufficient credits", "Payment Required"))
 
 
 def sha256(data: bytes) -> str:

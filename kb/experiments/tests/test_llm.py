@@ -261,3 +261,35 @@ def test_answer_cached_under_an_earlier_file_name_is_found(tmp_path):
     now = [llm.named_text("Table: supplement-1.xlsx!S1\nbody", "Table: abc!S1\nbody", ["Table: supplement-2.xlsx!S1\nbody"])]
     session = llm.Session(tmp_path, 0.0, client=FakeClient({"kept": False}))
     assert session.ask(args[0], args[2], now, schema, 0)["data"] == {"kept": True}
+
+
+def test_openrouter_answers_like_the_anthropic_client(tmp_path, monkeypatch):
+    sent = []
+
+    def post(body):
+        sent.append(body)
+        return {"model": "anthropic/claude-haiku-5.5", "usage": {"prompt_tokens": 1000, "completion_tokens": 10},
+                "choices": [{"finish_reason": "stop", "message": {"content": json.dumps({"ok": 1})}}]}
+
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}
+    s = llm.Session(tmp_path, 1.0, llm.OpenRouter("k", post))
+    out = s.ask("claude-haiku-5-5", "sys", [*CONTENT, image], SCHEMA, 0, effort="low", max_tokens=100)
+    assert out["data"] == {"ok": 1} and out["stop_reason"] == "end_turn" and out["model"] == "anthropic/claude-haiku-5.5"
+    body = sent[0]
+    assert body["model"] == "anthropic/claude-haiku-5.5" and body["reasoning"] == {"effort": "low"}
+    assert body["messages"][0] == {"role": "system", "content": "sys"}
+    assert body["messages"][1]["content"][1]["image_url"]["url"] == "data:image/png;base64,QUJD"
+    assert body["response_format"]["json_schema"]["schema"] == SCHEMA and body["provider"] == {"require_parameters": True}
+    assert s.spent == pytest.approx(llm.cost_usd("claude-haiku-5-5", 1000, 10))
+    # the same question asked again is read from the cache, as for the Anthropic client
+    assert llm.Session(tmp_path, 0.0, llm.OpenRouter("k", post)).ask("claude-haiku-5-5", "sys", [*CONTENT, image], SCHEMA, 0,
+                                                                     effort="low", max_tokens=100)["cached"]
+    cut = llm.OpenRouter("k", lambda body: {"choices": [{"finish_reason": "length", "message": {"content": ""}}]})
+    assert llm.Session(tmp_path, 1.0, cut).ask("claude-haiku-5-5", "other", CONTENT, SCHEMA, 0)["stop_reason"] == "max_tokens"
+    with pytest.raises(RuntimeError, match="OpenRouter"):
+        llm.Session(tmp_path, 1.0, llm.OpenRouter("k", lambda body: {"error": {"code": 402}})).ask(
+            "claude-haiku-5-5", "third", CONTENT, SCHEMA, 0)
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    assert isinstance(llm.Session(tmp_path, 1.0)._client(), llm.OpenRouter)
+    assert llm.openrouter_model("claude-sonnet-5-5") == "anthropic/claude-sonnet-5.5"

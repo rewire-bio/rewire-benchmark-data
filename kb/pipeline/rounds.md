@@ -28,6 +28,7 @@ cells each step lost.
 | 14 | 21 Dec 23:50 | 50927053710 | eval: the link stage notes list the writer's commonest wrong systems and metrics per gold paper (no score change expected) | | | | | | | yes: scores as round 12 (system named 0.848, agrees 0.795, metric 0.810); notes show the misses |
 | 15 | 22 Dec 00:00 | 50928661140 | eval: the gold's older concept names count as the vocabulary's ("f1" is f1-score, "auc-roc" is auroc: 840 dev gold cells); notes show the value's labels | | | | | | | yes (eval fix): writer metric agrees 0.810 to 0.847; system scores unchanged |
 | 16 | 22 Dec 00:10 | 50929980061 | writer: a citation mark is cut from the system ("BPMF [41]"); a statistic with a unit ("median (eV)"), "all"/"overall"/"total" and a printed value ("0.045 ± 0.06") are never the system | | | | | | | yes: system named 0.848 to 0.864, agrees 0.795 to 0.822, metric 0.847; written 0.987 to 0.973 (acs.jcim and sciadv values whose only labels are a statistic or a printed value, written before under that label, so wrong either way) |
+| 17 | 22 Dec | next | paid calls of the records stage (systems judge Haiku, metric step Sonnet) go to the same Claude models through OpenRouter (Anthropic API refuses until 1 Jan): first end-to-end score of rounds 12 to 16 | | | | | | | |
 
 Free fixes found in round 10's examples, for the writer (records stage):
 - table headings taken for the system: "split 4", "mean", "median", "- hit labels", "- screen desc."
