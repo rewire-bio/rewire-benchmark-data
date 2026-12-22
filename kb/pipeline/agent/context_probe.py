@@ -298,7 +298,7 @@ def add_zip(space: Workspace, data: bytes) -> None:
                     space.add(Doc(f"data:{key}", "data", key, render_grid(rows), rows))
 
 
-def paper_files(store: Any, works: list[Any], papers: set[str]) -> dict[str, list[Any]]:
+def paper_files(store: Any, works: list[Any], papers: set[str], also: Any = None) -> dict[str, list[Any]]:
     """The archived article, data and zip files of each paper, joined by source record or by DOI."""
     keys = legacy.module("link_store").work_keys
     by_key = {k: store.paper_of.get(r["id"], r["id"]) for r in store.records.values() if r["kind"] == "source"
@@ -311,7 +311,7 @@ def paper_files(store: Any, works: list[Any], papers: set[str]) -> dict[str, lis
             # Two of the deposits are archived as octet-stream, so the bytes decide what they are (kind_of).
             loose = "zip" in f.media_type or "octet-stream" in f.media_type
             wanted = f.role.startswith("article") or f.media_type in cli.DATA_MEDIA or loose
-            if of and wanted and (f.bytes or 0) < 60_000_000:
+            if of and (wanted or (also is not None and also(f))) and (f.bytes or 0) < 60_000_000:
                 out[of][f.sha256] = f
     return {p: [fs[k] for k in sorted(fs)] for p, fs in out.items()}
 

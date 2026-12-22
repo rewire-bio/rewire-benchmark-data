@@ -1,0 +1,351 @@
+"""Readers: an archived file's bytes to tables and passages, each with its address.
+
+One reader per kind of file. A reader copies what is printed and where; it never interprets. The
+same functions resolve an address back to its text (`resolve`), so reading and checking cannot
+drift apart. PDFs are not read here yet.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+import zipfile
+from collections.abc import Iterator
+from typing import Any
+
+from kb.pipeline.structure import pdf
+from kb.pipeline.structure.model import Address, Cell, Passage, Table
+
+VERSION = "1"
+TEXT_SUFFIX = (".md", ".txt", ".rst")
+DELIMITED = {".csv": ",", ".tsv": "\t"}
+MAX_MEMBER_BYTES = 20_000_000
+TITLES = ("title", "h1", "h2", "h3")
+A1 = re.compile(r"^'(.*)'!([A-Z]+)(\d+)$")
+
+
+class Unresolved(Exception):
+    """An address that does not lead anywhere in the bytes it names."""
+
+
+def clean(text: str | None) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def kind_of(name: str, data: bytes) -> str:
+    """csv, tsv, xlsx, zip, xml, html, text or "" (not read), from the bytes first, then the name."""
+    lower = name.lower()
+    if data[:4] == b"PK\x03\x04" and zipfile.is_zipfile(io.BytesIO(data)):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return "xlsx" if "xl/workbook.xml" in z.namelist() else "zip"
+    if data[:5] == b"%PDF-":
+        return "pdf"
+    for suffix in DELIMITED:
+        if lower.endswith(suffix):
+            return suffix[1:]
+    if lower.endswith(TEXT_SUFFIX):
+        return "text"
+    head = data[:2000].lstrip().lower()
+    if head.startswith(b"<?xml") or head.startswith(b"<!doctype article") or head.startswith(b"<article"):
+        return "xml"
+    if head.startswith(b"<!doctype html") or b"<html" in head:
+        return "html"
+    return ""
+
+
+# ------------------------------------------------------------------------------------------ delimited
+
+
+def rows_of(data: bytes, delimiter: str) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(data.decode("utf-8-sig", "replace")), delimiter=delimiter))
+
+
+def read_delimited(data: bytes, delimiter: str, at: dict[str, Any], name: str, number: int) -> list[Table]:
+    rows = rows_of(data, delimiter)
+    cells = [
+        Cell(row=r, col=c, header=r == 1, text=clean(text),
+             address=Address(**at, kind="csv-cell", value=f"cell={r},{c}", exact=clean(text)))
+        for r, row in enumerate(rows, 1) for c, text in enumerate(row, 1) if clean(text)
+    ]  # fmt: skip
+    if not cells:
+        return []
+    width = max(len(r) for r in rows)
+    whole = Address(**at, kind="csv-cell", value=f"cell=1,1-{len(rows)},{width}", exact="")
+    label = name.rsplit("/", 1)[-1]
+    return [Table(id=f"t{number}", label=label, rows=len(rows), cols=width, cells=cells, address=whole)]
+
+
+# ---------------------------------------------------------------------------------------- spreadsheet
+
+
+def column_letters(n: int) -> str:
+    out = ""
+    while n:
+        n, rem = divmod(n - 1, 26)
+        out = chr(65 + rem) + out
+    return out
+
+
+def column_number(letters: str) -> int:
+    n = 0
+    for ch in letters:
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def shown(value: Any) -> str:
+    return "" if value is None else clean(str(value))
+
+
+def workbook(data: bytes) -> Any:
+    import openpyxl
+
+    return openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+
+
+def read_sheets(data: bytes, at: dict[str, Any], number: int) -> list[Table]:
+    out = []
+    for sheet in workbook(data).worksheets:
+        spans = {(m.min_row, m.min_col): (m.max_row - m.min_row + 1, m.max_col - m.min_col + 1)
+                 for m in sheet.merged_cells.ranges}  # fmt: skip
+        cells = []
+        for row in sheet.iter_rows():
+            for cell in row:
+                text = shown(cell.value)
+                if not text:
+                    continue
+                value = f"'{sheet.title}'!{column_letters(cell.column)}{cell.row}"
+                high, wide = spans.get((cell.row, cell.column), (1, 1))
+                cells.append(Cell(row=cell.row, col=cell.column, row_span=high, col_span=wide, text=text,
+                                  address=Address(**at, kind="sheet-cell", value=value, exact=text)))  # fmt: skip
+        if cells:
+            whole = Address(**at, kind="sheet-cell", value=f"'{sheet.title}'!A1", exact="")
+            out.append(Table(id=f"t{number + len(out)}", label=sheet.title, rows=sheet.max_row, cols=sheet.max_column,
+                             cells=cells, address=whole))  # fmt: skip
+    return out
+
+
+# --------------------------------------------------------------------------------------------- markup
+
+
+def tree_of(data: bytes, html: bool) -> Any:
+    from lxml import etree
+    from lxml import html as lxml_html
+
+    if html:
+        return lxml_html.fromstring(data).getroottree()
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, recover=True, huge_tree=False)
+    root = etree.fromstring(data, parser)
+    if root is None:
+        raise ValueError("no root element")
+    return root.getroottree()
+
+
+def tag(el: Any) -> str:
+    return el.tag.split("}")[-1] if isinstance(el.tag, str) else ""
+
+
+def text_of(el: Any) -> str:
+    return clean("".join(el.itertext())) if el is not None else ""
+
+
+def child(el: Any, *names: str) -> Any:
+    return next((c for c in el if tag(c) in names), None)
+
+
+def at_path(tree: Any, path: str) -> Any:
+    spaces = {k: v for k, v in (tree.getroot().nsmap or {}).items() if k}
+    try:
+        found = tree.xpath(path, namespaces=spaces)
+    except Exception as error:
+        raise Unresolved(f"not a path: {path}") from error
+    if not isinstance(found, list) or len(found) != 1 or not hasattr(found[0], "itertext"):
+        raise Unresolved(f"{path} selects {len(found) if isinstance(found, list) else 'no'} elements")
+    return found[0]
+
+
+def grid(table: Any) -> Iterator[tuple[int, int, int, int, bool, Any]]:
+    """(row, column, row span, column span, header?, element) of each cell, spans laid out."""
+    taken: set[tuple[int, int]] = set()
+    rows = [el for el in table.iter() if tag(el) == "tr"]
+    for r, tr in enumerate(rows, 1):
+        c = 1
+        in_head = any(tag(a) == "thead" for a in tr.iterancestors())
+        for el in tr:
+            if tag(el) not in ("td", "th"):
+                continue
+            while (r, c) in taken:
+                c += 1
+            high, wide = (
+                max(1, int(el.get(k) or 1)) if (el.get(k) or "1").isdigit() else 1 for k in ("rowspan", "colspan")
+            )
+            taken.update((r + i, c + j) for i in range(high) for j in range(wide))
+            yield r, c, high, wide, in_head or tag(el) == "th", el
+            c += wide
+
+
+def read_markup(data: bytes, html: bool, at: dict[str, Any], number: int) -> tuple[list[Table], list[Passage]]:
+    tree = tree_of(data, html)
+    tables: list[Table] = []
+    for wrap in tree.iter():
+        name = tag(wrap)
+        if name not in ("table-wrap", "table") or (
+            name == "table" and any(tag(a) == "table-wrap" for a in wrap.iterancestors())
+        ):
+            continue
+        cells = [
+            Cell(row=r, col=c, row_span=high, col_span=wide, header=head, text=text_of(el),
+                 address=Address(**at, kind="xpath", value=tree.getpath(el), exact=text_of(el)))
+            for r, c, high, wide, head, el in grid(wrap) if text_of(el)
+        ]  # fmt: skip
+        if not cells:
+            continue
+        caption = text_of(child(wrap, "caption"))
+        tables.append(Table(
+            id=f"t{number + len(tables)}", label=text_of(child(wrap, "label")) or wrap.get("id") or "", caption=caption,
+            footnotes=text_of(child(wrap, "table-wrap-foot", "tfoot")), rows=max(x.row + x.row_span - 1 for x in cells),
+            cols=max(x.col + x.col_span - 1 for x in cells), cells=cells,
+            address=Address(**at, kind="xpath", value=tree.getpath(wrap), exact=caption),
+        ))  # fmt: skip
+    passages = []
+    for p in tree.iter():
+        inside = {tag(a) for a in p.iterancestors()}
+        if tag(p) != "p" or not text_of(p) or inside & {"table-wrap", "table", "fig", "figure", "ref-list", "p"}:
+            continue
+        titled = (child(a, *TITLES) for a in p.iterancestors() if tag(a) in ("sec", "section", "abstract"))
+        heading = next((text_of(t) for t in titled if t is not None), "")
+        address = Address(**at, kind="xpath", value=tree.getpath(p), exact=text_of(p))
+        passages.append(Passage(id=f"p{number + len(passages)}", section=heading, text=text_of(p), address=address))
+    return tables, passages
+
+
+# ----------------------------------------------------------------------------------------------- text
+
+
+def read_text(data: bytes, at: dict[str, Any], name: str, number: int) -> list[Passage]:
+    out, heading = [], name.rsplit("/", 1)[-1]
+    for n, line in enumerate(data.decode("utf-8-sig", "replace").split("\n")):
+        text = clean(line)
+        if not text:
+            continue
+        if text.startswith("#"):
+            heading = text.lstrip("# ")
+        address = Address(**at, kind="text-line", value=f"line={n},{n + 1}", exact=text)
+        out.append(Passage(id=f"p{number + len(out)}", section=heading, text=text, address=address))
+    return out
+
+
+# ------------------------------------------------------------------------------------------- one file
+
+
+Read = tuple[list[Table], list[Passage], dict[str, str]]
+
+
+def read_file(sha: str, name: str, data: bytes, member: str | None = None, start: tuple[int, int] = (1, 1),
+              tables_of: pdf.Transcribe | None = None, by: str = "") -> Read:  # fmt: skip
+    """The tables and passages of one file, and what could not be read with the reason."""
+    at = {"file": sha, "member": member}
+    shown_name = member or name or sha[:12]
+    kind = kind_of(member or name, data)
+    try:
+        if kind in ("csv", "tsv"):
+            return read_delimited(data, DELIMITED["." + kind], at, shown_name, start[0]), [], {}
+        if kind == "xlsx":
+            return read_sheets(data, at, start[0]), [], {}
+        if kind in ("xml", "html"):
+            return (*read_markup(data, kind == "html", at, start[0]), {})
+        if kind == "text":
+            return [], read_text(data, at, shown_name, start[1]), {}
+        if kind == "pdf" and tables_of is not None:
+            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of)
+            return [t.model_copy(update={"read_by": by}) for t in tables], [], unread
+        if kind == "zip" and member is None:
+            return read_archive(sha, data, start, tables_of, by)
+    except Exception as error:
+        return [], [], {shown_name: f"unreadable: {type(error).__name__}"}
+    why = {"zip": "an archive inside an archive", "pdf": "a PDF, and no table reader was given"}
+    return [], [], {shown_name: why.get(kind, "no reader for this kind of file")}
+
+
+def read_archive(sha: str, data: bytes, start: tuple[int, int], tables_of: pdf.Transcribe | None = None,
+                 by: str = "") -> tuple[list[Table], list[Passage], dict[str, str]]:  # fmt: skip
+    tables: list[Table] = []
+    passages: list[Passage] = []
+    unread: dict[str, str] = {}
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for info in sorted(z.infolist(), key=lambda i: i.filename):
+            if info.is_dir():
+                continue
+            if info.file_size > MAX_MEMBER_BYTES:
+                unread[info.filename] = "larger than the limit for a member"
+                continue
+            got = read_file(sha, "", z.read(info), info.filename, (start[0] + len(tables), start[1] + len(passages)),
+                            tables_of, by)  # fmt: skip
+            tables += got[0]
+            passages += got[1]
+            unread.update(got[2])
+    return tables, passages, unread
+
+
+# -------------------------------------------------------------------------------------------- resolve
+
+
+def opened(address: Address, data: bytes, name: str, cache: dict | None = None) -> tuple[str, Any]:
+    """The file or member an address names, parsed once per `cache`: (name, rows, workbook, tree or lines)."""
+    key = (address.file, address.member, address.kind)
+    if cache is not None and key in cache:
+        return cache[key]
+    if address.member is not None:
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                data, name = z.read(address.member), address.member
+        except Exception as error:
+            raise Unresolved(f"no member {address.member}") from error
+    if address.kind == "csv-cell":
+        parsed: Any = rows_of(data, DELIMITED.get("." + kind_of(name, data), ","))
+    elif address.kind == "sheet-cell":
+        parsed = workbook(data)
+    elif address.kind == "pdf-rect":
+        parsed = pdf.pages_of(data)
+    elif address.kind == "xpath":
+        parsed = tree_of(data, kind_of(name, data) == "html")
+    else:
+        parsed = data.decode("utf-8-sig", "replace").split("\n")
+    if cache is not None:
+        cache[key] = (name, parsed)
+    return name, parsed
+
+
+FORMS = {
+    "csv-cell": re.compile(r"cell=(\d+),(\d+)"),
+    "sheet-cell": A1,
+    "text-line": re.compile(r"line=(\d+),(\d+)"),
+}
+
+
+def resolve(address: Address, data: bytes, name: str = "", cache: dict | None = None) -> str:
+    """The text printed at an address, read from the original bytes. Raises Unresolved."""
+    found = FORMS[address.kind].fullmatch(address.value) if address.kind in FORMS else None
+    if address.kind in FORMS and not found:
+        raise Unresolved(f"not a {address.kind} address: {address.value}")
+    _, parsed = opened(address, data, name, cache)
+    try:
+        if address.kind == "csv-cell":
+            return clean(parsed[int(found.group(1)) - 1][int(found.group(2)) - 1])
+        if address.kind == "sheet-cell":
+            sheet = parsed[found.group(1)]
+            return shown(sheet.cell(row=int(found.group(3)), column=column_number(found.group(2))).value)
+        if address.kind == "xpath":
+            return text_of(at_path(parsed, address.value))
+        if address.kind == "pdf-rect":
+            words = pdf.printed_at(address.value, parsed)
+            if words is None:
+                raise Unresolved(f"not a page region: {address.value}")
+            return words
+        lines = parsed[int(found.group(1)) : int(found.group(2))]
+        if not lines:
+            raise Unresolved(f"no such line: {address.value}")
+        return clean(" ".join(lines))
+    except (IndexError, KeyError) as error:
+        raise Unresolved(f"{address.value} is outside the file") from error

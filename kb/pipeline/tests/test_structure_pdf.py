@@ -1,0 +1,178 @@
+"""PDF tables in the store: a reader proposes the grid, the text layer places and checks every cell."""
+
+import hashlib
+import json
+
+import pytest
+
+from kb.pipeline.agent import table_reader
+from kb.pipeline.structure import pdf, read, store
+
+HIGH = 792
+PRINTED = [
+    (72, 100, "Table 1. Accuracy of callers"),
+    (72, 120, "Caller"), (250, 120, "Score"),
+    (200, 132, "F1"), (300, 132, "Recall"),
+    (72, 150, "Deep"), (200, 150, "0.91"), (300, 150, "0.91"),
+    (72, 161, "Somatic"),
+    (72, 180, "Strelka"), (200, 180, "0.91"), (300, 180, "0.85"),
+    (72, 200, "Union"), (200, 200, "0.75"), (300, 200, "0.80"),
+]  # fmt: skip
+GRID = {
+    "label": "Table 1",
+    "header_rows": 2,
+    "rows": [["Caller", "Score", "Score"], ["Caller", "F1", "Recall"], ["Deep Somatic", "0.91", "0.91"],
+             ["Strelka", "0.91", "0.85"], ["Union", "0.75", "0.80"], ["Ghost", "9.99", "1.11"]],
+}  # fmt: skip
+
+
+def make_pdf(pages: list[list[tuple[float, float, str]]]) -> bytes:
+    """A PDF that prints each (left, top, text) in Helvetica 10."""
+    kids = " ".join(f"{3 + 2 * i} 0 R" for i in range(len(pages)))
+    font = 3 + 2 * len(pages)
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>"]
+    for i, items in enumerate(pages):
+        text = "\n".join(f"BT /F1 10 Tf 1 0 0 1 {x} {HIGH - y - 8} Tm ({t}) Tj ET" for x, y, t in items)
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 {HIGH}] /Contents {4 + 2 * i} 0 R "
+                       f"/Resources << /Font << /F1 {font} 0 R >> >> >>")  # fmt: skip
+        objects.append(f"<< /Length {len(text)} >>\nstream\n{text}\nendstream")
+    objects.append("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+    out, offsets = b"%PDF-1.4\n", []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{body}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    return out + f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+
+
+PDF = make_pdf([[(72, 100, "Methods. We ran three callers on one sample.")], PRINTED])
+SHA = hashlib.sha256(PDF).hexdigest()
+
+
+def fixed(data, number, lines):
+    return [GRID, {"label": "", "header_rows": 0, "rows": [["Ghost"]]}, {"rows": None}]
+
+
+def built(reader=fixed):
+    return store.build("doi:10.1/x", [(SHA, "article-pdf", "a.pdf", PDF)], reader, "test reader")
+
+
+def test_cells_take_their_text_and_place_from_the_text_layer(tmp_path):
+    doc = built()
+    (table,) = doc.tables
+    assert (table.label, table.caption, table.read_by) == ("Table 1", "Table 1. Accuracy of callers", "test reader")
+    assert (table.rows, table.cols, len(table.cells)) == (6, 3, 13)
+    assert doc.unread == {f"{SHA[:12]}:a.pdf page 2 table 1": "3 of 16 cells not placed in the text layer",
+                          f"{SHA[:12]}:a.pdf page 2 table 2": "1 of 1 cells not placed in the text layer"}  # fmt: skip
+    by_place = {(c.row, c.col): c for c in table.cells}
+    assert (by_place[1, 1].row_span, by_place[1, 2].col_span, by_place[1, 2].header) == (2, 2, True)
+    assert by_place[3, 1].text == "Deep Somatic" and not by_place[3, 1].header  # a label wrapped over two lines
+    lefts = {at: float(pdf.RECT.fullmatch(c.address.value).group(2)) for at, c in by_place.items()}
+    tops = {at: float(pdf.RECT.fullmatch(c.address.value).group(3)) for at, c in by_place.items()}
+    assert lefts[3, 2] < lefts[3, 3] and lefts[4, 2] < lefts[3, 3]  # the three 0.91s each went to their own place
+    assert tops[3, 2] == tops[3, 3] < tops[4, 2]
+    assert store.check(doc, {SHA: PDF}.get) == []
+    index = store.Index(store.save(doc, tmp_path, {SHA: PDF}.get))
+    seen = index.context("t1", 4, 2)
+    assert (seen["columns"], seen["rows"], seen["text"]) == (["Score", "F1"], ["Strelka"], "0.91")
+    assert seen["address"].annotation()["selector"]["conformsTo"] == "http://tools.ietf.org/rfc/rfc8118"
+
+
+def test_a_pdf_without_a_reader_or_an_answer_is_listed_unread():
+    assert list(built(None).unread.values()) == ["a PDF, and no table reader was given"]
+    doc = built(lambda data, number, lines: None)
+    assert doc.tables == [] and list(doc.unread.values()) == ["the table reader gave no answer"]
+    assert built(pdf.ruled).tables == []  # nothing is ruled on this page
+    assert built(lambda data, number, lines: [{"rows": [["Ghost"]]}]).tables == []
+
+
+@pytest.mark.parametrize("value", ["page=9&viewrect=1,1,5,5", "page=2", "page=0&viewrect=1,1,5,5"])
+def test_a_region_off_the_document_does_not_resolve(value):
+    address = built().tables[0].cells[0].address.model_copy(update={"value": value})
+    with pytest.raises(read.Unresolved, match="not a page region"):
+        read.resolve(address, PDF)
+
+
+def test_pages_bands_and_pictures():
+    pages = pdf.pages_of(PDF)
+    assert [pdf.has_table(lines) for lines in pages] == [False, True]
+    assert pdf.crops(pages[0]) == [] and len(pdf.crops(pages[1])) == 1
+    top, bottom = pdf.crops(pages[1])[0]
+    assert top < 100 and bottom > 205  # the caption above and the last row
+    far = [[{"text": "1 2", "x0": 0, "x1": 9, "top": 10.0 * i, "bottom": 10.0 * i + 8}] for i in range(40)]
+    rows = [[{**w, "text": "1"}, {**w, "text": "2", "x0": 20}] if i in (0, 1, 2, 20, 21) else [{**w, "text": "a"}]
+            for i, (w,) in enumerate(far)]  # fmt: skip
+    assert len(pdf.crops(rows)) == 1  # a second run of numbers that is too short is no table
+    assert pdf.heights(PDF) == [HIGH, HIGH]
+    whole, band = pdf.png(PDF, 2, 50), pdf.png(PDF, 2, 50, (top, bottom))
+    assert whole[:4] == band[:4] == b"\x89PNG" and len(band) < len(whole)
+    assert pdf.runs("", pages[1]) == [] and len(pdf.runs("0.91", pages[1])) == 3
+
+
+# ------------------------------------------------------------------------------- scoring the readers
+
+
+def reply(tables, fence=True):
+    body = json.dumps({"tables": tables})
+    usage = {"prompt_tokens": 1000, "completion_tokens": 1000}
+    return {"choices": [{"message": {"content": f"```json\n{body}\n```" if fence else body}}], "usage": usage}
+
+
+def test_reader_asks_once_keeps_the_answer_and_stops_at_the_cap(tmp_path):
+    sent = []
+
+    def post(payload):
+        sent.append(payload)
+        return reply([GRID])
+
+    reader = table_reader.Reader(tmp_path, 1.0, "google/gemini-3.8-flash", "page", post)
+    lines = pdf.pages_of(PDF)[1]
+    assert reader(PDF, 2, lines)[0]["rows"] == GRID["rows"]
+    assert reader(PDF, 2, lines)[0]["label"] == "Table 1" and len(sent) == 1
+    assert reader.counts == {"stored": 1, "paid": 1, "over the cap": 0, "no answer": 0}
+    assert round(reader.spent, 6) == round((1000 * 0.825 + 1000 * 4.125) / 1e6, 6)
+    assert "Table 1. Accuracy of callers" in sent[0]["messages"][0]["content"][2]["text"]
+    crop = table_reader.Reader(tmp_path, 1.0, "google/gemini-3.8-flash", "crop", post)
+    assert len(crop(PDF, 2, lines)) == 1 and len(sent) == 2  # a different picture is a new question
+    poor = table_reader.Reader(tmp_path / "other", 0.0001, "google/gemini-3.8-flash", "page", post)
+    assert poor(PDF, 2, lines) is None and poor.counts["over the cap"] == 1 and len(sent) == 2
+    broken = table_reader.Reader(tmp_path / "b", 1.0, "google/gemini-3.8-flash", "page", lambda p: {"choices": []})
+    assert broken(PDF, 2, lines) is None and broken.counts["no answer"] == 1
+    assert table_reader.parse('{"tables": [{"rows": [[1, "a"]]}]}') == [
+        {"label": "", "header_rows": 0, "rows": [["1", "a"]]}
+    ]
+
+
+def gold_folder(tmp_path):
+    def row(text, left, top, labels, kind="pdf_table"):
+        box = [left, HIGH - top - 9, left + 18, HIGH - top]  # measured from the bottom of the page
+        return {"kind": kind, "printed_value": text, "locator": {"page": 2, "bbox_pt": box},
+                "row_labels": labels[:1], "column_headers": labels[1:]}  # fmt: skip
+
+    rows = [row("0.91", 200, 180, ["Strelka", "F1", "Score"]), row("0.85", 300, 180, ["Strelka", "Recall", "2020"]),
+            row("0.80", 300, 200, ["Majority", "Recall"]), row("0.75", 400, 200, ["Union", "F1"]),
+            row("0.91", 200, 150, ["x"], "figure"),
+            {"kind": "pdf_table", "printed_value": "1", "locator": None}]  # fmt: skip
+    for name, lines in (("p1", rows), ("p2", rows[4:5])):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "gold.jsonl").write_text("\n".join(map(json.dumps, lines)) + "\n\n")
+        (tmp_path / name / "metadata.json").write_text(json.dumps({"source_id": f"source-{name}"}))
+    (tmp_path / "notes.txt").write_text("not a paper")
+    return tmp_path
+
+
+def test_gold_cells_are_scored_through_the_store(tmp_path):
+    gold = table_reader.gold_cells(gold_folder(tmp_path))
+    assert list(gold) == ["source-p1"] and len(gold["source-p1"]) == 4
+    files = [(SHA, "article-pdf", "a.pdf", PDF)]
+    counts = table_reader.run_paper(files, gold["source-p1"], fixed, "test reader")
+    # 0.91 and 0.85 are found with their labels; 0.80 is found under another label; 0.75 is not at that place
+    assert counts == {"gold": 4, "answered": 4, "found": 3, "labelled": 2, "stored": 13, "not placed": 4}
+    none = table_reader.run_paper(files, gold["source-p1"], lambda d, n, lines: None, "silent")
+    assert none == {"gold": 4, "answered": 0, "found": 0, "labelled": 0, "stored": 0, "not placed": 0}
+    assert table_reader.summary({"a": counts, "b": none}) == {
+        "gold": 8, "answered": 4, "found": 3, "labelled": 2, "stored": 13, "papers": 1,
+        "found_mean": 0.75, "labelled_mean": 0.5}  # fmt: skip
+    assert table_reader.summary({"b": none})["found_mean"] is None

@@ -1,0 +1,283 @@
+{
+ "$defs": {
+  "Address": {
+   "additionalProperties": false,
+   "properties": {
+    "file": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "File",
+     "type": "string"
+    },
+    "member": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Member"
+    },
+    "kind": {
+     "enum": [
+      "csv-cell",
+      "sheet-cell",
+      "xpath",
+      "text-line",
+      "pdf-rect"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "value": {
+     "title": "Value",
+     "type": "string"
+    },
+    "exact": {
+     "title": "Exact",
+     "type": "string"
+    }
+   },
+   "required": [
+    "file",
+    "kind",
+    "value",
+    "exact"
+   ],
+   "title": "Address",
+   "type": "object"
+  },
+  "Cell": {
+   "additionalProperties": false,
+   "properties": {
+    "row": {
+     "minimum": 1,
+     "title": "Row",
+     "type": "integer"
+    },
+    "col": {
+     "minimum": 1,
+     "title": "Col",
+     "type": "integer"
+    },
+    "row_span": {
+     "default": 1,
+     "minimum": 1,
+     "title": "Row Span",
+     "type": "integer"
+    },
+    "col_span": {
+     "default": 1,
+     "minimum": 1,
+     "title": "Col Span",
+     "type": "integer"
+    },
+    "header": {
+     "default": false,
+     "title": "Header",
+     "type": "boolean"
+    },
+    "text": {
+     "title": "Text",
+     "type": "string"
+    },
+    "address": {
+     "$ref": "#/$defs/Address"
+    }
+   },
+   "required": [
+    "row",
+    "col",
+    "text",
+    "address"
+   ],
+   "title": "Cell",
+   "type": "object"
+  },
+  "Parser": {
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "version": {
+     "title": "Version",
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "version"
+   ],
+   "title": "Parser",
+   "type": "object"
+  },
+  "Passage": {
+   "additionalProperties": false,
+   "description": "A paragraph of prose, or a line of a text file, under its section heading.",
+   "properties": {
+    "id": {
+     "title": "Id",
+     "type": "string"
+    },
+    "section": {
+     "default": "",
+     "title": "Section",
+     "type": "string"
+    },
+    "text": {
+     "title": "Text",
+     "type": "string"
+    },
+    "address": {
+     "$ref": "#/$defs/Address"
+    }
+   },
+   "required": [
+    "id",
+    "text",
+    "address"
+   ],
+   "title": "Passage",
+   "type": "object"
+  },
+  "SourceFile": {
+   "additionalProperties": false,
+   "properties": {
+    "sha256": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Sha256",
+     "type": "string"
+    },
+    "role": {
+     "title": "Role",
+     "type": "string"
+    },
+    "name": {
+     "default": "",
+     "title": "Name",
+     "type": "string"
+    }
+   },
+   "required": [
+    "sha256",
+    "role"
+   ],
+   "title": "SourceFile",
+   "type": "object"
+  },
+  "Table": {
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "title": "Id",
+     "type": "string"
+    },
+    "label": {
+     "default": "",
+     "title": "Label",
+     "type": "string"
+    },
+    "caption": {
+     "default": "",
+     "title": "Caption",
+     "type": "string"
+    },
+    "footnotes": {
+     "default": "",
+     "title": "Footnotes",
+     "type": "string"
+    },
+    "rows": {
+     "title": "Rows",
+     "type": "integer"
+    },
+    "cols": {
+     "title": "Cols",
+     "type": "integer"
+    },
+    "cells": {
+     "items": {
+      "$ref": "#/$defs/Cell"
+     },
+     "title": "Cells",
+     "type": "array"
+    },
+    "address": {
+     "$ref": "#/$defs/Address"
+    },
+    "read_by": {
+     "default": "markup",
+     "title": "Read By",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "rows",
+    "cols",
+    "cells",
+    "address"
+   ],
+   "title": "Table",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "properties": {
+  "schema_version": {
+   "const": "1",
+   "default": "1",
+   "title": "Schema Version",
+   "type": "string"
+  },
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "parser": {
+   "$ref": "#/$defs/Parser"
+  },
+  "files": {
+   "items": {
+    "$ref": "#/$defs/SourceFile"
+   },
+   "title": "Files",
+   "type": "array"
+  },
+  "tables": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Table"
+   },
+   "title": "Tables",
+   "type": "array"
+  },
+  "passages": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Passage"
+   },
+   "title": "Passages",
+   "type": "array"
+  },
+  "unread": {
+   "additionalProperties": {
+    "type": "string"
+   },
+   "default": {},
+   "title": "Unread",
+   "type": "object"
+  }
+ },
+ "required": [
+  "work_id",
+  "parser",
+  "files"
+ ],
+ "title": "Document",
+ "type": "object"
+}
