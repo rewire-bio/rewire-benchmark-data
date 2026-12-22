@@ -129,7 +129,22 @@ one-call model 0.401. The dev set's biggest miss is 336 ", column " labels (no h
 all), which no metric step can name; dev is a poor target until the extractor gives those cells
 a label.
 
+Fallthrough (PR 773, general, code only): a heading whose nearest label the agent left out takes
+the next label's answer ("mean" under "test_auroc" takes auroc). The agent's questions do not
+change, so the branch replays main's stored answers for $0 and the comparison is exact.
+
+| run | set | mapping | right | wrong |
+| --- | --- | --- | --- | --- |
+| 51031877908 | gold | nearest label only (main, generic-concepts always on) | 362 | 7 |
+| 51035787837 | gold | fallthrough (replay) | 377 | 7 |
+| 51031882791 | hard | nearest label only | 43 | 6 |
+| 51035792204 | hard | fallthrough (replay) | 43 | 6 |
+
+Gold: 15 wins, 0 losses. Hard: no change. Kept. Flash on gold with workspace tools: 377 / 7 of 407.
+
 ## Fixes (always on)
+
+- 22 Dec (PR 773): fallthrough to the next named label (above), general.
 
 - 22 Dec: the generic-concepts note (a share or percentage with no more specific concept is
   "proportion", a number of items "count") is part of every metric agent's instructions (general).
