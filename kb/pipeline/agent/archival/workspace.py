@@ -172,6 +172,11 @@ class Workspace:
         if stop := self._act():
             return stop
         if self.searches >= MAX_SEARCHES:
+            if self.rec is not None:
+                return (
+                    f"Search limit ({MAX_SEARCHES}) reached, and {self.rec.get('work_id')} is chosen: searching "
+                    "again finds no new copies. Try the untried copies, then submit or give_up with closed."
+                )
             return (
                 f"Search limit ({MAX_SEARCHES}) reached. Choose from the records listed (p1 to "
                 f"p{len(self.candidates)}), or give_up with not_found."
@@ -374,6 +379,11 @@ class Workspace:
                 lines = [f"Refused: {len(left)} copies are untried. Try them (fetch a file, open_page a page):"]
                 lines += [c.line(i) for i, c in left[:10]]
                 return "\n".join(lines)
+        if verdict == "not_found" and self.rec is not None:
+            return (
+                f"Refused: {self.rec.get('work_id')} is chosen, so the paper was found. If no copy gave a full "
+                "text, give_up with closed."
+            )
         if verdict == "not_a_paper" and self.rec is not None:
             kind = (self.rec.get("type") or "").lower()
             if not (copy_sources.is_deposit(self.rec) or "other" in kind):
