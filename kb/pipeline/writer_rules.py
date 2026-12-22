@@ -13,7 +13,8 @@ label and metric of each written result with what the gold prints for the cell.
     written           of the gold result cells the extractor found, the share written
 
 The link stage reports these for dev gold papers as `writer_*`, so they are measured on every run,
-including runs where the records stage stops for want of API credit.
+including runs where the records stage stops for want of API credit, and lists the writer's
+commonest wrong answers in its notes.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ from kb.pipeline import legacy
 from kb.pipeline.contracts import Extraction, Work
 
 MEASURES = ("written", "system_named", "system_agreement", "metric_agreement")
+KEPT = 8  # wrong answers listed per paper in the stage notes
 
 
 def score(work: Work, extraction: Extraction, cat: Any) -> dict[str, float | int | None]:  # pragma: no cover
@@ -53,10 +55,33 @@ def score(work: Work, extraction: Extraction, cat: Any) -> dict[str, float | int
         vocab,
         decide=legacy.module("link_match").decisions,
     )
-    counts = ev.score_paper(gold, items, preds, built, vocab)
+    misses: list[dict] = []
+    counts = ev.score_paper(gold, items, preds, built, vocab, misses=misses)
     shares = ev.shares(counts)
     return {
         "writer_gold_results": counts["gold_results"],
         "writer_system_judged": counts["system_judged"],
         **{f"writer_{m}": shares[m] for m in MEASURES},
+        "notes": commonest(misses),
     }
+
+
+def commonest(misses: list[dict], kept: int = KEPT) -> list[str]:
+    """The writer's commonest wrong answers, one line each with how many cells it cost:
+    'writer metric x40: "Frac. hits (%)" written proportion, gold recall'."""
+    tally: dict[tuple[str, str, str, str], int] = {}
+    seen: dict[tuple[str, str, str, str], list[str]] = {}
+    for m in misses:
+        key = (m["what"], m["printed"], m["written"] or "(none)", m["gold"])
+        tally[key] = tally.get(key, 0) + 1
+        seen.setdefault(key, m.get("labels") or [])
+    top = sorted(tally.items(), key=lambda kv: (-kv[1], kv[0]))[:kept]
+    return [
+        (
+            f'writer {what} x{n}: "{printed}" written {written}'
+            + (f", gold {gold}" if what == "metric" else "")
+            + (f"; labels {' | '.join(seen[key])}"[:200] if seen[key] else "")
+        )
+        for key, n in top
+        for what, printed, written, gold in [key]
+    ]

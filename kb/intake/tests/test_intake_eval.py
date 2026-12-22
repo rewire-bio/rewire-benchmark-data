@@ -89,3 +89,19 @@ def test_repository_values_are_scored_against_the_gold(tmp_path, capsys):
     (tmp_path / "p1.jsonl").write_text("".join(json.dumps(p) + "\n" for p in preds))
     assert writer_eval.main(["--gold", str(tmp_path / "gold"), "--preds", str(tmp_path), "--repository"]) == 0
     assert json.loads(capsys.readouterr().out)["paired"] == 1
+
+
+def test_score_paper_lists_the_cells_the_writer_got_wrong():
+    items = {"a.xml#t1": {"kind": "markup_table", "status": "transcribed"}}
+    built = build("p1", PREDS, "src-x", "10.1/x")
+    misses = []
+    vocab = records.Vocab()
+    wrong = [{**c, "semantic": {**c["semantic"], "metric_concept": "recall"}} if c["cell_id"] == "c1" else c for c in GOLD]
+    writer_eval.score_paper(wrong, items, PREDS, built, vocab, misses=misses)
+    assert {(m["cell"], m["what"], m["written"]) for m in misses} == {
+        ("c1", "metric", "auroc"), ("c3", "system", "Baseline BLAST"), ("c4", "system", "Baseline BLAST")}
+    assert misses[0]["labels"] == ["Net", "AUROC"]
+    old_name = [{**c, "semantic": {**c["semantic"], "metric_concept": "auc-roc"}} if c["cell_id"] == "c1" else c for c in GOLD]
+    assert writer_eval.score_paper(old_name, items, PREDS, built, vocab)["metric_agree"] == writer_eval.score_paper(
+        GOLD, items, PREDS, built, vocab)["metric_agree"]
+    assert writer_eval.score_paper(GOLD, items, PREDS, built, vocab) == writer_eval.score_paper(GOLD, items, PREDS, built, vocab, misses=[])
