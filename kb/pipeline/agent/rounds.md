@@ -32,6 +32,11 @@ with `--record <round>`, including its per-question outcomes.
 | r2 | a01bbf34 | 32k context | - | - | - | 2 | void: papers 1-2 replayed 4k answers; paper 3 overflowed 32k and Ollama ran out of memory |
 | r3 | e9cb9b2e | 32k, 6k-char results, half-context reading budget in characters, 15 turns | 0.189 [0.014, 0.467] | 0.220 | 0.591 | 8 of 10 | baseline (no per-question outcomes kept) |
 | r4 (1st try) | d6979537 | fixes only | - | - | - | 2 | stopped: paper 3 (brca) prompt reached 32,863 tokens; the model's own reasoning and call arguments (~9k) were not in the budget |
+| r4 | 566e3d63 | fixes only (whole-session budget) | 0.389 [0.125, 0.750] | 0.201 | 0.410 | 8 | new baseline; prompt peak 22,878 |
+| r4b | 566e3d63 | r4 asked again (`--repeat 1`) | 0.255 [0.025, 0.556] | 0.139 | 0.606 | 9 | noise: vs r4 on 55 shared questions, 1 win, 3 losses (p 0.625) |
+| r5 | 566e3d63 | + page-tables | 0.270 [0.051, 0.540] | 0.136 | 0.594 | 10 | vs r4: 3 wins, 4 losses (p 1.0); not separable from noise; dropped |
+| r6 | 566e3d63 | + none-check | 0.237 [0.028, 0.511] | 0.147 | 0.616 | 8 | vs r4: 1 win, 4 losses (p 0.375); refusal loops (16 on two papers), then "none" anyway; dropped |
+| r7 | 566e3d63 | + quote-moves | 0.357 [0.111, 0.635] | 0.080 | 0.563 | 9 | vs r4: 3 wins, 4 losses (p 1.0); wrong 0.201 -> 0.080, the one effect larger than the noise; retry judged on wrong |
 
 Writer rules on the same 8 papers: found 0.000, wrong 0.125, none 0.875.
 
@@ -58,10 +63,21 @@ more tokens per character than prose.
 
 | tweak | kind | what it changes | first round | result | strong model |
 | --- | --- | --- | --- | --- | --- |
-| page-tables | general | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | | |
-| none-check | small-model | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | | |
-| quote-moves | general | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | | |
+| page-tables | general | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | dropped by the rule, but within noise (r4b) | |
+| none-check | small-model | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | dropped: costs turns in refusal loops, answers unchanged | not to retry as is |
+| quote-moves | general | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | dropped by the rule; wrong fell 0.201 -> 0.080 | retry with repeats, judged on wrong too |
 
-Planned order: r4 (fixes only, new baseline with outcomes), r4b (repeat of r4, noise), r5
-(+page-tables), r6 (+none-check), r7 (+quote-moves). Each later round keeps only the earlier tweaks
-that were kept.
+Local rounds' ledger entries, with per-question outcomes, are on Tim's Mac in
+`~/Documents/projects/personal/blog/agent-runs/ledger-r4-r7.jsonl` (not committed); paired
+comparisons of local rounds are run there. Paid runs record to `ledger.jsonl` here.
+
+Lessons from r4-r7 (22 Dec):
+
+- Run-to-run noise on 10 papers is as large as any tweak's effect: r4 and r4b (same setup) differ
+  by 4 questions of 55. One run per arm cannot tell a tweak from noise. Next: each arm 3 times,
+  pooled per question (right in how many of 3 runs), and a larger hard set.
+- Papers that hit max turns in nearly every round: ctdnafrag (garbled two-column page text),
+  yu2026 (tables only in page text, interleaved headers), ucpheno (many sessions).
+- A quote from PDF page text often fails the exact match because column headers are interleaved
+  in the extracted text. Candidate change: match the quote's words in order with gaps.
+- The model sometimes records label numbers it was never asked (87, 95 in a 25-label session).
