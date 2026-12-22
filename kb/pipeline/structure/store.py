@@ -12,6 +12,7 @@ point into the archive, never rows of this store.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import sqlite3
@@ -22,7 +23,16 @@ from kb.pipeline.structure import pdf
 from kb.pipeline.structure import read as readers
 from kb.pipeline.structure.model import Address, Document, Parser, SourceFile, Table
 
-PARSER = Parser(name="kb.pipeline.structure", version=readers.VERSION)
+
+def version(by: str = "") -> str:
+    """The parser version: 12 hex of the sha256 of this package's code and the name of the PDF table
+    reader, so two readers, or two versions of the code, never write to the same folder."""
+    digest = hashlib.sha256(by.encode())
+    for path in sorted(Path(__file__).parent.glob("*.py")):
+        digest.update(path.name.encode() + b"\0" + path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
 Read = Callable[[str], "bytes | None"]
 
 
@@ -34,7 +44,7 @@ def build(work_id: str, files: list[tuple[str, str, str, bytes]], tables_of: pdf
           by: str = "") -> Document:  # fmt: skip
     """`files` are (sha256, role, name, bytes) of one work's archived files. `tables_of` proposes the
     grids of PDF tables and `by` names it (a model id, or "ruling lines"); without it PDFs are listed as unread."""
-    doc = Document(work_id=work_id, parser=PARSER, files=[])
+    doc = Document(work_id=work_id, parser=Parser(name="kb.pipeline.structure", version=version(by)), files=[])
     for sha, role, name, data in sorted(files, key=lambda f: (f[1], f[0])):
         doc.files.append(SourceFile(sha256=sha, role=role, name=name))
         tables, passages, unread = readers.read_file(
@@ -54,7 +64,8 @@ def addresses(doc: Document) -> list[tuple[str, Address]]:
 
 
 def check(doc: Document, read: Read) -> list[str]:
-    """Each address that does not resolve to its `exact` text in the original, with why."""
+    """Each cell or passage address that does not resolve to its `exact` text in the original, and
+    each table address that names no region of its file, with why."""
     names = {f.sha256: f.name for f in doc.files}
     misses = []
     cache: dict = {}
@@ -70,6 +81,13 @@ def check(doc: Document, read: Read) -> list[str]:
             continue
         if found != address.exact:
             misses.append(f"{where}: {address.value} prints {found[:60]!r}, not {address.exact[:60]!r}")
+    for table in doc.tables:
+        data = read(table.address.file)
+        try:
+            if data is not None:  # a file that is not held is already a miss of each of the table's cells
+                readers.exists(table.address, data, names.get(table.address.file, ""), cache)
+        except readers.Unresolved as error:
+            misses.append(f"{table.id}: {error}")
     return misses
 
 

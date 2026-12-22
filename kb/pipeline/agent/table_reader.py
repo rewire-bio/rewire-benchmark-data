@@ -23,6 +23,7 @@ import base64
 import hashlib
 import json
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +109,16 @@ class Reader:
         return tables
 
 
+def warm(reader: Reader, files: list[tuple[str, str, str, bytes]], workers: int = 8) -> int:
+    """Ask for every page that seems to hold a table, several at a time, so the build that follows
+    replays stored answers. Returns the pages asked."""
+    pages = [(data, n, lines) for _, _, _, data in files
+             for n, lines in enumerate(pdf.pages_of(data), 1) if pdf.has_table(lines)]  # fmt: skip
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(lambda page: reader(*page), pages))
+    return len(pages)
+
+
 def parse(answer: str) -> list[dict]:
     """The tables of a reply, with any code fence around the JSON removed. Raises on anything else."""
     body = answer.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
@@ -138,7 +149,8 @@ def low(text: str) -> str:
     return pdf.squash(text).lower()
 
 
-def score(doc: Any, index: store.Index, gold: list[dict], answered: set[int], tall: dict[int, set]) -> dict[str, int]:
+def score(doc: Any, index: store.Index, gold: list[dict], answered: set[int], tall: dict[int, set],
+          misses: list[dict] | None = None) -> dict[str, int]:  # fmt: skip
     """Counts over one paper's gold cells: on answered pages, found, labelled; and the store's cells.
     The gold measures a box from the bottom of the page, the store from the top; `tall` is each page's height."""
     held: dict[int, list[tuple[Any, Any, tuple]]] = {}
@@ -162,11 +174,16 @@ def score(doc: Any, index: store.Index, gold: list[dict], answered: set[int], ta
         out["found"] += 1
         seen = index.context(match[0].id, match[1].row, match[1].col)
         around = low(" ".join([*seen["columns"], *seen["rows"], seen["caption"]]))
-        out["labelled"] += all(low(label) in around for label in g["labels"] if not pdf.NUMERIC.match(low(label)))
+        lost = [label for label in g["labels"] if not pdf.NUMERIC.match(low(label)) and low(label) not in around]
+        out["labelled"] += not lost
+        if lost and misses is not None:
+            misses.append({"page": g["page"], "text": g["text"], "lost": lost, "gold": g["labels"],
+                           "columns": seen["columns"], "rows": seen["rows"]})  # fmt: skip
     return out
 
 
-def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader: Any, by: str) -> dict[str, int]:
+def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader: Any, by: str,
+              misses: list[dict] | None = None) -> dict[str, int]:  # fmt: skip
     """Build one paper's store with a reader, save it (which checks every address) and score it."""
     answered: set[int] = set()
 
@@ -179,12 +196,12 @@ def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader
     doc = store.build("paper", files, watched, by)
     held = {sha: data for sha, _, _, data in files}
     tall: dict[int, set] = {}
-    for data in held.values():
+    for data in (d for d in held.values() if d[:5] == b"%PDF-"):
         for number, high in enumerate(pdf.heights(data), 1):
             tall.setdefault(number, set()).add(high)
     with tempfile.TemporaryDirectory() as folder:
         index = store.Index(store.save(doc, Path(folder), held.get))
-        counts = score(doc, index, gold, answered, tall)
+        counts = score(doc, index, gold, answered, tall, misses)
         index.db.close()
     counts["not placed"] = sum(int(v.split(" of ")[0]) for v in doc.unread.values() if "cells not placed" in v)
     return counts
@@ -212,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - reads the 
     ap.add_argument("--arms", default="rules")
     ap.add_argument("--model", default="google/gemini-3.8-flash")
     ap.add_argument("--cap-usd", type=float, default=0.0)
+    ap.add_argument("--show", type=int, default=12, help="label misses to print per paper")
     ap.add_argument("--cache", type=Path, default=legacy.KB / "linking/.cache")
     args = ap.parse_args(argv)
     links = legacy.module("link_store").Store()
@@ -232,8 +250,13 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - reads the 
         per_paper = {}
         for paper, cells in sorted(gold.items()):
             held = [(f.sha256, f.role, f.sha256[:12], data) for f in files.get(paper, [])
-                    if (data := read(f.sha256)) is not None and data[:5] == b"%PDF-"]  # fmt: skip
-            per_paper[paper] = run_paper(held, cells, reader, by)
+                    if (data := read(f.sha256)) is not None and data[:4] in (b"%PDF", b"PK\x03\x04")]  # fmt: skip
+            if arm != "rules":
+                warm(reader, held)
+            misses: list[dict] = []
+            per_paper[paper] = run_paper(held, cells, reader, by, misses)
+            for miss in misses[:: max(1, len(misses) // args.show)][: args.show] if args.show else []:
+                print("MISS " + json.dumps(miss, ensure_ascii=False)[:600], flush=True)
             print(f"PAPER {arm} {paper} files={len(held)} {json.dumps(per_paper[paper])}", flush=True)
         entry = {"task": "pdf-tables", "arm": arm, "reader": by, **summary(per_paper), "per_paper": per_paper}
         if arm != "rules":

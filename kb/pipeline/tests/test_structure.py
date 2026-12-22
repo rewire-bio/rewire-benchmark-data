@@ -131,6 +131,17 @@ def test_check_names_every_address_that_does_not_lead_back():
                                           "t1 r1 c2: not a csv-cell address: row=1"]  # fmt: skip
 
 
+def test_check_follows_table_addresses_and_the_version_names_the_reader():
+    doc, held = one("t.tsv", TSV)
+    assert doc.tables[0].address.value == "cell=1,1-3,2"
+    doc.tables[0].address.value = "cell=1,1-9,2"
+    assert store.check(doc, held.get) == ["t1: cell=1,1-9,2 is outside the file"]
+    doc, held = one("a.xml", JATS, "article-xml")
+    doc.tables[0].address.value = "/article/gone"
+    assert store.check(doc, held.get) == ["t1: /article/gone selects 0 elements"]
+    assert doc.parser.version == store.version() != store.version("some reader") and len(store.version()) == 12
+
+
 def at(kind: str, value: str, data: bytes, member: str | None = None) -> Address:
     return Address(file=sha(data), member=member, kind=kind, value=value, exact="")
 

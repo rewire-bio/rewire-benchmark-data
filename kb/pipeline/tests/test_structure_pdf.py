@@ -136,8 +136,10 @@ def test_reader_asks_once_keeps_the_answer_and_stops_at_the_cap(tmp_path):
     assert "Table 1. Accuracy of callers" in sent[0]["messages"][0]["content"][2]["text"]
     crop = table_reader.Reader(tmp_path, 1.0, "google/gemini-3.8-flash", "crop", post)
     assert len(crop(PDF, 2, lines)) == 1 and len(sent) == 2  # a different picture is a new question
+    fresh = table_reader.Reader(tmp_path / "w", 1.0, "google/gemini-3.8-flash", "page", post)
+    assert table_reader.warm(fresh, [(SHA, "article-pdf", "a.pdf", PDF)]) == 1 and fresh.counts["paid"] == 1
     poor = table_reader.Reader(tmp_path / "other", 0.0001, "google/gemini-3.8-flash", "page", post)
-    assert poor(PDF, 2, lines) is None and poor.counts["over the cap"] == 1 and len(sent) == 2
+    assert poor(PDF, 2, lines) is None and poor.counts["over the cap"] == 1 and len(sent) == 3
     broken = table_reader.Reader(tmp_path / "b", 1.0, "google/gemini-3.8-flash", "page", lambda p: {"choices": []})
     assert broken(PDF, 2, lines) is None and broken.counts["no answer"] == 1
     assert table_reader.parse('{"tables": [{"rows": [[1, "a"]]}]}') == [
@@ -167,7 +169,9 @@ def test_gold_cells_are_scored_through_the_store(tmp_path):
     gold = table_reader.gold_cells(gold_folder(tmp_path))
     assert list(gold) == ["source-p1"] and len(gold["source-p1"]) == 4
     files = [(SHA, "article-pdf", "a.pdf", PDF)]
-    counts = table_reader.run_paper(files, gold["source-p1"], fixed, "test reader")
+    misses: list[dict] = []
+    counts = table_reader.run_paper(files, gold["source-p1"], fixed, "test reader", misses)
+    assert [(m["text"], m["lost"], m["rows"]) for m in misses] == [("0.80", ["Majority"], ["Union"])]
     # 0.91 and 0.85 are found with their labels; 0.80 is found under another label; 0.75 is not at that place
     assert counts == {"gold": 4, "answered": 4, "found": 3, "labelled": 2, "stored": 13, "not placed": 4}
     none = table_reader.run_paper(files, gold["source-p1"], lambda d, n, lines: None, "silent")
