@@ -10,9 +10,11 @@
     uv run pipeline run --index index/ --objects objects/ --paper X   # papers and files from the bucket
     uv run pipeline sources --index index/ --keys --paper X  # '<sha256> <archive path>' of the files to download
     uv run pipeline schema --out schemas/                    # JSON Schema of every contract
+    uv run pipeline status                                   # what the latest run has done and is doing now
 
 Outputs go to <root>/derived/<stage>/<version>/<paper>.json and the run report to
-<root>/derived/runs/<run>.json. Paid calls are refused once the run has spent --cap-usd (default 0,
+<root>/derived/runs/<run>.json. A run writes what it is doing, as it does it, to the log and to
+<root>/derived/runs/<run>.events.jsonl (events.py). Paid calls are refused once the run has spent --cap-usd (default 0,
 which replays stored answers only).
 """
 
@@ -22,12 +24,15 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
-from kb.pipeline import e2e, legacy, runner
+from kb.pipeline import e2e, events, legacy, runner
 from kb.pipeline import works as works_mod
+from kb.pipeline.agent import step, table_reader
 from kb.pipeline.contracts import MODELS, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
 from kb.pipeline.stages import default, resolve
+from kb.pipeline.stages import structure as structure_stage
 from kb.pipeline.stages.archive import release_object
 from kb.pipeline.stages.extract import gold_papers
 from kb.pipeline.store import Store
@@ -54,6 +59,25 @@ def choose(works: list[Work], papers: list[str] | None, all_: bool, gold: bool, 
     else:
         raise SystemExit("name papers with --paper, or use --gold or --all")
     return chosen[:limit] if limit else chosen
+
+
+def observed(trail: events.Trail, settings: dict[str, Any]) -> dict[str, Any]:
+    """The makers of what a stage pays for (the model session, the agent runner, the PDF table
+    reader), as the stages make them, each watched by the trail."""
+
+    def session(cap: float) -> Any:
+        llm = legacy.module("llm")
+        cache = settings.get("cache", legacy.KB / "experiments/.cache")
+        return events.watch_session(llm.Session(cache, cap, fallback=llm.FALLBACK), trail)
+
+    def agent_runner(*args: Any) -> Any:
+        return events.watch_runner(step.runner(*args), trail)
+
+    def reader(cap: float) -> Any:
+        made = table_reader.Reader(structure_stage.CACHE, cap, structure_stage.chosen_reader())
+        return events.watch_reader(made, trail, table_reader.PRICES)
+
+    return {"session": session, "agent_runner": agent_runner, "table_reader": reader}
 
 
 def end_to_end(works: list[Work], stages: list, report: RunReport, store: Store) -> dict | None:
@@ -124,6 +148,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--limit", type=int)
         p.add_argument("--works", type=Path, default=works_mod.WORKS, help="works list built in this repository")
         p.add_argument("--index", type=Path, help="the bucket's index/ folder; used instead of --works")
+    status = sub.add_parser("status", help="what a run has done and is doing now, from its events")
+    status.add_argument("--root", type=Path, default=ROOT / ".pipeline")
+    status.add_argument("--run", help="a run id; the run that wrote last when not given")
     run = sub.choices["run"]
     run.add_argument("--from", dest="start", default=None, help="first stage to run; earlier outputs are reused")
     run.add_argument("--to", dest="stop", default=None, help="last stage to run")
@@ -131,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     run.add_argument("--force", action="store_true", help="rerun stages from --from even when current")
     run.add_argument("--workers", type=int, default=6, help="papers run at once; each is offered its share of the cap")
+    run.add_argument("--beat", type=float, default=60.0, help="seconds between heartbeat lines in the log; 0 for none")
     run.add_argument("--strict", action="store_true", help="exit 1 when any eval fails, not only on errors")
     run.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
     sub.choices["sources"].add_argument(
@@ -150,6 +178,14 @@ def main(argv: list[str] | None = None) -> int:
         for model in MODELS:
             (args.out / f"{model.__name__}.json").write_text(json.dumps(model.model_json_schema(), indent=1) + "\n")
         print(len(MODELS), "schemas")
+        return 0
+    if args.command == "status":
+        runs = args.root / "derived" / "runs"
+        path = runs / f"{args.run}{events.SUFFIX}" if args.run else events.latest(args.root)
+        if path is None or not path.is_file():
+            print(f"no run events under {runs}", file=sys.stderr)
+            return 1
+        print(events.status(events.read(path)))
         return 0
     repository = works_mod.from_repository(args.works)
     listed = works_mod.from_index(args.index, repository) if args.index else repository
@@ -172,7 +208,10 @@ def main(argv: list[str] | None = None) -> int:
         settings={"read_object": works_mod.object_reader(args.objects, release_object)},
     )
     store = Store(args.root)
-    report = runner.run(works, stages, store, ctx, start, stop, args.force, workers=args.workers)
+    run_id = runner.now().replace(":", "").replace("-", "")
+    trail = events.Trail(args.root / "derived" / "runs" / f"{run_id}{events.SUFFIX}", beat=args.beat)
+    ctx.settings.update(observed(trail, ctx.settings))
+    report = runner.run(works, stages, store, ctx, start, stop, args.force, run_id, args.workers, trail)
     print(f"{runner.now()} stages done; scoring end to end", file=sys.stderr, flush=True)
     report.e2e = end_to_end(works, stages, report, store)
     path = store.write_report(report)
