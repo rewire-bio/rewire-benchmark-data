@@ -57,10 +57,10 @@ on:
         type: boolean
         default: false
       table_reader:
-        description: "Reader of PDF tables for the structure stage: empty (PDFs not read), ruling-lines, or a model id priced in kb/pipeline/agent/table_reader.py such as openai/gpt-5.6-luna (paid inside cap_usd)"
+        description: "Reader of PDF tables for the structure stage: a model id priced in kb/pipeline/agent/table_reader.py (paid inside cap_usd, each page once), ruling-lines, or none (PDF tables not read; also when cap_usd is 0)"
         required: false
         type: string
-        default: ""
+        default: "openai/gpt-5.6-luna"
       link_matcher:
         description: "Matcher of the link stage: resolve (the ranked links, then for values left unlinked a model names the system from the source store and matches it; paid inside cap_usd, and ranked alone when cap_usd is 0), ranked (free) or model (paid)"
         required: false
@@ -128,7 +128,7 @@ env:
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'resolve' }}
   PIPELINE_LINK_CONTEXT: ${{ inputs.link_context || 'extractor' }}
   PIPELINE_LINK_RESOLVE_MODEL: ${{ inputs.link_resolve_model || 'deepseek/deepseek-v4.1-flash' }}
-  PIPELINE_TABLE_READER: ${{ inputs.table_reader }}
+  PIPELINE_TABLE_READER: ${{ inputs.table_reader || 'openai/gpt-5.6-luna' }}
   LLM_PROVIDER: ${{ inputs.llm_provider || 'openrouter' }}
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
   PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
@@ -213,11 +213,19 @@ jobs:
         run: |
           extra=()
           [ "$FORCE" = "true" ] && extra+=(--force)
-          # The two-step linker is paid. A run given no money links with the free matcher alone.
-          if [ "$PIPELINE_LINK_MATCHER" = "resolve" ] && [ "${CAP_USD%.*}" = "0" ] && [ "${CAP_USD#*.}" = "$CAP_USD" ]; then
-            echo "cap_usd is 0: linking with the ranked matcher alone"
-            export PIPELINE_LINK_MATCHER=ranked
+          # The two-step linker and the PDF table reader are paid. A run given no money links with
+          # the free matcher alone and leaves PDF tables unread.
+          if [ "${CAP_USD%.*}" = "0" ] && [ "${CAP_USD#*.}" = "$CAP_USD" ]; then
+            if [ "$PIPELINE_LINK_MATCHER" = "resolve" ]; then
+              echo "cap_usd is 0: linking with the ranked matcher alone"
+              export PIPELINE_LINK_MATCHER=ranked
+            fi
+            case "$PIPELINE_TABLE_READER" in
+              ""|none|ruling-lines) ;;
+              *) echo "cap_usd is 0: PDF tables are not read"; export PIPELINE_TABLE_READER= ;;
+            esac
           fi
+          [ "$PIPELINE_TABLE_READER" = "none" ] && export PIPELINE_TABLE_READER=
           # shellcheck disable=SC2086
           uv run pipeline run $CHOICE --objects "$ROOT/objects" --from "$FROM" --to "$TO" --cap-usd "$CAP_USD" --root "$ROOT" \
             --summary "$RUNNER_TEMP/summary.md" "${extra[@]}"
