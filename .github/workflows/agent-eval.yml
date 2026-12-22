@@ -61,6 +61,16 @@ on:
         required: false
         type: string
         default: ""
+      votes:
+        description: "Runs per session; the majority answer is kept (workspace toolset)"
+        required: false
+        type: string
+        default: "1"
+      repeat:
+        description: "0, or N to ask again instead of replaying stored answers (run-to-run noise)"
+        required: false
+        type: string
+        default: "0"
       note:
         description: "Why this run"
         required: false
@@ -71,7 +81,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-eval
+  # One run per setup at a time; different models, sets and settings run side by side.
+  group: agent-eval-${{ inputs.provider }}-${{ inputs.model }}-${{ inputs.set }}-${{ inputs.toolset }}-${{ inputs.tweaks }}-${{ inputs.votes }}-${{ inputs.repeat }}
   cancel-in-progress: false
 
 jobs:
@@ -97,6 +108,8 @@ jobs:
       TOOLSET: ${{ inputs.toolset }}
       VISION: ${{ inputs.vision }}
       TWEAKS: ${{ inputs.tweaks }}
+      VOTES: ${{ inputs.votes }}
+      REPEAT: ${{ inputs.repeat }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -107,6 +120,8 @@ jobs:
         run: |
           [[ "$TASK" =~ ^(metric)$ ]] || { echo "::error::task must be metric"; exit 1; }
           [[ "$SET" =~ ^(dev|test|gold|hard)$ ]] || { echo "::error::set must be dev, test, gold or hard"; exit 1; }
+          [[ "$REPEAT" =~ ^[0-9]$ ]] || { echo "::error::repeat must be 0 to 9"; exit 1; }
+          [[ "$VOTES" =~ ^[1-9]$ ]] || { echo "::error::votes must be 1 to 9"; exit 1; }
           [[ "$TWEAKS" =~ ^[a-z,-]*$ ]] || { echo "::error::tweaks must be a comma list of names"; exit 1; }
           [[ "$PAPERS" =~ ^[0-9]+$ ]] || { echo "::error::papers must be a whole number"; exit 1; }
           [[ "$PROVIDER" =~ ^(anthropic|openrouter)$ ]] || { echo "::error::provider must be anthropic or openrouter"; exit 1; }
@@ -143,7 +158,7 @@ jobs:
           [[ "$VISION" != none ]] && reading+=(--vision-model "${VISION%@*}" --vision-cap-usd "${VISION#*@}")
           uv run python -m kb.pipeline.agent.cli "$TASK" --set "$SET" --papers "$PAPERS" --provider "$PROVIDER" \
             --model "$MODEL" --effort "$EFFORT" --cap-usd "$CAP_USD" --objects "$RUNNER_TEMP/objects" --cache kb/linking/.cache \
-            "${reading[@]}" --tweaks "$TWEAKS" --transcripts "$RUNNER_TEMP/transcripts/transcripts.jsonl" --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+            "${reading[@]}" --tweaks "$TWEAKS" --votes "$VOTES" --repeat "$REPEAT" --transcripts "$RUNNER_TEMP/transcripts/transcripts.jsonl" --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
           {
             echo '```'
             grep -v '^LEDGER \|^PAPER ' "$RUNNER_TEMP/out.txt" | head -60
