@@ -56,8 +56,9 @@ def fingerprint(files: Iterable[Path], settings: dict[str, Any] | None = None) -
 @dataclass
 class Budget:
     """The spend allowed in one run, shared by every paid stage. When papers run at once, `shares`
-    is how many: a stage is offered its share of what is left, so the stages running together
-    cannot spend more than the cap between them."""
+    is how many. A stage asks what is `left` and is offered its share; that offer stays counted
+    against the cap until the stage charges what it spent, so the stages running together cannot
+    spend more than the cap between them, whenever each of them began."""
 
     cap_usd: float = 0.0
     spent_usd: float = 0.0
@@ -65,10 +66,28 @@ class Budget:
     held_usd: float = 0.0  # the worst case of the calls running now (`take`)
     _lock: threading.Condition = field(default_factory=threading.Condition, repr=False, compare=False)
     _mine: threading.local = field(default_factory=threading.local, repr=False, compare=False)
+    _offers: dict[int, float] = field(default_factory=dict, repr=False, compare=False)  # by thread
+
+    def _room(self, but: int | None = None) -> float:
+        """What is not spent, held by a running call or offered to a stage of another thread."""
+        offered = sum(usd for thread, usd in self._offers.items() if thread != but)
+        return max(0.0, self.cap_usd - self.spent_usd - self.held_usd - offered)
 
     @property
     def left(self) -> float:
-        return max(0.0, self.cap_usd - self.spent_usd - self.held_usd) / max(self.shares, 1)
+        """The calling stage's share of what is left. It is counted as offered until the stage charges."""
+        me = threading.get_ident()
+        with self._lock:
+            others = sum(thread != me for thread in self._offers)
+            offer = self._room(me) / max(self.shares - others, 1)
+            self._offers[me] = offer
+            return offer
+
+    def allow(self, most: float) -> float:
+        """A small allowance for a stage whose own calls cost next to nothing (the writer's one-line
+        questions), not counted as an offer: its large spend goes through `take`."""
+        with self._lock:
+            return min(most, self._room())
 
     @property
     def mine(self) -> float:
@@ -78,7 +97,15 @@ class Budget:
     def charge(self, usd: float) -> None:
         with self._lock:
             self.spent_usd = round(self.spent_usd + usd, 6)
+            self._offers.pop(threading.get_ident(), None)
+            self._lock.notify_all()
         self.own(usd)
+
+    def release(self) -> None:
+        """Drop the calling thread's offer: its stage has ended, whether or not it charged."""
+        with self._lock:
+            self._offers.pop(threading.get_ident(), None)
+            self._lock.notify_all()
 
     def own(self, usd: float) -> None:
         """Count spend already taken from the budget (`settle`) as the calling thread's."""
@@ -90,14 +117,15 @@ class Budget:
 
     def take(self, worst: float) -> float | None:
         """Hold `worst`, the most one call can cost, and return what the call may spend. It waits
-        while calls now running hold the room it needs, and returns None when it cannot fit alone."""
+        while running calls or other stages' offers hold the room it needs, and returns None when
+        it cannot fit with nothing else running."""
         with self._lock:
-            while self.spent_usd + self.held_usd + worst >= self.cap_usd:
-                if not self.held_usd:
+            while worst >= self._room():
+                if not self.held_usd and not self._offers:
                     return None
-                self._lock.wait()
+                self._lock.wait(timeout=5)
             self.held_usd += worst
-            return self.cap_usd - self.spent_usd - self.held_usd + worst
+            return self._room() + worst
 
     def settle(self, worst: float, usd: float) -> None:
         """Give back what `take` held and charge what the call cost."""

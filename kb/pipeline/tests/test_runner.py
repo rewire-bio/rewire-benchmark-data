@@ -268,3 +268,44 @@ def test_papers_run_at_once_keep_their_order_and_their_own_spend(tmp_path):
     one = Context(workdir=tmp_path / "one", budget=Budget(cap_usd=1.0))
     runner.run(works[:1], chain(""), Store(tmp_path / "one"), one, workers=4)
     assert one.budget.shares == 1 and one.budget.left == 1.0
+
+
+def test_stages_running_together_are_never_offered_more_than_the_cap_between_them():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from kb.pipeline.stage import Budget
+
+    budget = Budget(cap_usd=1.0, shares=3)
+    gate = threading.Barrier(3)
+
+    def begin() -> float:
+        gate.wait()  # three papers' stages, each on its own thread
+        return budget.left
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        offers = [f.result() for f in [pool.submit(begin) for _ in range(3)]]
+    assert offers == pytest.approx([1 / 3] * 3) and sum(budget._offers.values()) == pytest.approx(1.0)
+    # a stage beginning while those three are unspent is offered nothing (this was the fault: it was
+    # offered a third again, and a run spent 1.25 of 1.00)
+    assert budget.left == 0.0 and budget.allow(0.05) == 0.0
+    budget.release()
+    # one stage ends having spent 0.2 of its third: the next stage gets only what that leaves
+    budget._offers.pop(next(iter(budget._offers)))
+    budget.charge(0.2)
+    assert budget.left == pytest.approx(1.0 - 0.2 - 2 / 3)
+    assert budget.spent_usd + sum(budget._offers.values()) <= 1.0 + 1e-9
+    budget.release()
+    # a call that needs room other stages' offers hold waits for those stages to end
+    got: list[float | None] = []
+    waiter = threading.Thread(target=lambda: got.append(budget.take(0.3)))
+    waiter.start()
+    waiter.join(timeout=0.2)
+    assert waiter.is_alive() and not got
+    with budget._lock:
+        budget._offers.clear()
+        budget._lock.notify_all()
+    waiter.join(timeout=5)
+    assert got and got[0] == pytest.approx(0.8) and budget.held_usd == pytest.approx(0.3)
+    budget.settle(0.3, 0.1)
+    assert budget.spent_usd == pytest.approx(0.3) and budget.take(5.0) is None

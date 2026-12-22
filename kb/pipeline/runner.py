@@ -167,7 +167,10 @@ def run_paper(
         else:
             spent_before = ctx.budget.mine
             try:
-                output = stage.run(work, inputs, ctx)
+                try:
+                    output = stage.run(work, inputs, ctx)
+                finally:
+                    ctx.budget.release()  # an offer the stage did not charge is no longer held for it
                 evaluation = stage.evaluate(work, output, inputs, ctx)
             except Skip as skip:
                 env = Envelope(

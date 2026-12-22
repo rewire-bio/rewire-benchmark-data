@@ -27,6 +27,7 @@ from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue
 
 WRITER = "intake/records.py"
+WRITER_USD = 0.05  # the most the writer's own calls may cost a paper when the metric agent is on
 METRICS = "linking/link_metric.py"
 SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
 
@@ -134,7 +135,8 @@ class RecordsStage(Stage):
                 ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap, fallback=llm.FALLBACK
             ),
         )
-        session = make(ctx.budget.left)
+        # with the agent, the writer's own calls are a few one-line questions; the agent's go through `take`
+        session = make(ctx.budget.allow(WRITER_USD) if step.chosen() else ctx.budget.left)
         judge = ctx.settings.get("systems", legacy.module("systems").judge)
         name = ctx.settings.get("metrics")
         if name is None and legacy.exists(METRICS):
@@ -144,7 +146,7 @@ class RecordsStage(Stage):
         runner = None
         if agent:
             cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
-            runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.left)
+            runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.cap_usd)
             runner.purse = ctx.budget  # its calls draw on the run's budget one by one, not on a share
             read = ctx.settings.get("read_object", lambda sha: None)
             document = structured.document if isinstance(structured, Structured) and step.toolset() == "store" else None
