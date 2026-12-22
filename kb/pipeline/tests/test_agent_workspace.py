@@ -345,3 +345,39 @@ def test_near_labels_asks_only_labels_nearest_the_value() -> None:
     assert set(metric.sessions(headings)[0]) == {"BRCA1", "BRCA2", "Assay", "AUROC", "AUPRC"}
     assert set(metric.sessions(headings, 2)[0]) == {"Assay", "AUROC", "AUPRC"}
     assert headings[0]["labels"][0] == "BRCA1"  # the headings themselves are not changed
+
+
+def test_nearest_first_asks_outer_labels_only_where_the_nearer_one_names_nothing() -> None:
+    headings = [
+        {"id": "a", "paper": "p", "labels": ["BRCA1", "AUROC"], "caption": "T1"},
+        {"id": "b", "paper": "p", "labels": ["BRCA2", "AUROC"], "caption": "T1"},
+        {"id": "c", "paper": "p", "labels": ["Recall", "mean"], "caption": "T2"},
+        {"id": "d", "paper": "p", "labels": ["x" * 81, "AUROC"], "caption": "T2"},
+    ]
+    asked: list[list[list[str]]] = []
+    concepts = {"AUROC": "auroc", "Recall": "recall"}
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: concepts.get(label) for batch in batches for label in batch if label != "mean"}
+
+    named = metric.nearest_first(headings, ask_all)
+    # the gene rows are never asked; "Recall" is, because "mean" named nothing; AUROC is asked once
+    assert asked == [[["AUROC"], ["mean"]], [], [["Recall"]], []]
+    assert named == {"AUROC": "auroc", "mean": None, "Recall": "recall"}
+    assert metric.nearest(headings[2], named) == "Recall"
+
+
+def test_nearest_first_asks_the_rest_of_a_table_only_when_its_most_used_labels_name_a_metric(monkeypatch) -> None:
+    monkeypatch.setattr(metric, "SESSION_LABELS", 2)
+    genes = [{"id": f"g{i}", "paper": "p", "labels": [f"gene{i}"], "caption": "T1"} for i in range(5)]
+    metrics = [{"id": f"m{i}", "paper": "p", "labels": [f"metric{i}"], "caption": "T2"} for i in range(5)]
+    asked: list[list[list[str]]] = []
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: "auroc" if label.startswith("metric") else None for batch in batches for label in batch}
+
+    named = metric.nearest_first(genes + metrics, ask_all)
+    assert asked == [[["gene0", "gene1"], ["metric0", "metric1"]], [["metric2", "metric3"], ["metric4"]]]
+    assert named["gene4"] is None and named["metric4"] == "auroc"
