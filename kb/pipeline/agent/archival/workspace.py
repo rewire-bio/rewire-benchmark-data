@@ -34,6 +34,7 @@ PREPRINT_HOST = re.compile(
 )
 MAX_SUPPLEMENTS = 40
 MAX_SEARCHES = 3
+FULL_PAGE_WORDS = 2500  # a page this long is likely the article's full text
 MAX_READS = 3  # text parts read per page: the text is not the file, and reading a whole page costs minutes
 HAVE_FULL = "You keep a full text already: fetch supplement files if the page lists them, then submit."
 
@@ -280,7 +281,14 @@ class Workspace:
         self.page = pages.parse(r.body, r.url)
         self._learn(self.page)
         self.tried.setdefault(url, "page opened")
-        return self.page.summary(part) + self._full_hint()
+        words = len(self.page.text.split())
+        hint = (
+            f"\nThis page holds {words} words of text. If it is the article itself (a PMC or journal full-text "
+            f"page), keep it: fetch {self.page.url} as article-html."
+            if words >= FULL_PAGE_WORDS and not self.page.bot_check and not self._full()
+            else ""
+        )
+        return self.page.summary(part) + hint + self._full_hint()
 
     def read_page(self, part: int = 0, links_from: int = 0) -> str:
         if stop := self._act():
