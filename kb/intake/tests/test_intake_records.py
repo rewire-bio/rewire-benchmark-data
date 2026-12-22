@@ -448,3 +448,4 @@ def test_a_citation_mark_is_not_part_of_the_system():
     out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
                         lambda q, c: {}, records.Vocab())
     assert {r["name"] for r in out["records"] if r["kind"] == "configuration"} == {"BPMF"}
+

@@ -10,9 +10,10 @@ Calls go through kb/experiments/llm.py: pinned model id, answers cached by conte
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -127,22 +128,45 @@ def ask_patiently(session: llm.Session, system: str, content: list[dict], waits:
     raise AssertionError("unreachable")
 
 
-def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session) -> dict[str, dict]:
+def voters() -> list[str]:
+    """The models asked each question: PIPELINE_LINK_VOTERS (comma-separated model ids), else MODEL
+    alone. With more than one, the answer most of them give wins (a tie goes to the first listed)."""
+    named = [m.strip() for m in os.environ.get("PIPELINE_LINK_VOTERS", "").split(",") if m.strip()]
+    return named or [MODEL]
+
+
+def vote(answers: list[str | None]) -> str | None:
+    """The commonest answer, "new" (None) counting as one; a tie goes to the earliest voter's."""
+    counts = Counter(answers)
+    best = max(counts.values())
+    return next(a for a in answers if counts[a] == best)
+
+
+def match_paper(items: list[dict], catalogue: Catalogue, records: dict, session: llm.Session,
+                models: list[str] | None = None) -> dict[str, dict]:
     asked, of_item = questions(items, catalogue)
     picked: dict[int, str | None] = {}
     system = PROMPT.read_text()
+    models = models or voters()
     for start in range(0, len(asked), QUESTIONS_PER_CALL):
         batch = asked[start:start + QUESTIONS_PER_CALL]
         content = [{"type": "text", "text": render(items[0]["paper_title"], batch, records)}]
-        answer = ask_patiently(session, system, content)
         by_number = {q["number"]: q for q in batch}
-        for a in (answer["data"] or {}).get("answers", []):
-            q = by_number.get(a["question"])
-            choice = a["choice"].strip().lower()
-            if q and choice.startswith("c") and choice[1:].isdigit() and 1 <= int(choice[1:]) <= len(q["candidates"]):
-                picked[q["number"]] = q["candidates"][int(choice[1:]) - 1]
-            elif q:
-                picked[q["number"]] = None
+        ballots: dict[int, list[str | None]] = defaultdict(list)
+        for model in models:
+            answer = ask_patiently(session, system, content, model=model)
+            given: dict[int, str | None] = {}
+            for a in (answer["data"] or {}).get("answers", []):
+                q = by_number.get(a["question"])
+                choice = a["choice"].strip().lower()
+                if q and choice.startswith("c") and choice[1:].isdigit() and 1 <= int(choice[1:]) <= len(q["candidates"]):
+                    given[q["number"]] = q["candidates"][int(choice[1:]) - 1]
+                elif q:
+                    given[q["number"]] = None
+            for number, choice in given.items():
+                ballots[number].append(choice)
+        for number, answers in ballots.items():
+            picked[number] = vote(answers)
     out = {}
     for item in items:
         base = ranked(item, catalogue)

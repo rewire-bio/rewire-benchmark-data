@@ -523,6 +523,10 @@ def test_link_asks_the_model_matcher_when_set_and_charges_the_run(linked, monkey
     assert seen["items"][0]["caption"] == "HS: tool B" and seen["items"][0]["id"] == "a"
     assert len(stage.code_files()) == 9
     with_model = stage.version()
+    monkeypatch.setenv("PIPELINE_LINK_VOTERS", "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5")
+    assert stage.settings()["voters"] == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert stage.version() != with_model  # a vote of models is stored apart from one model's answers
+    monkeypatch.delenv("PIPELINE_LINK_VOTERS")
     monkeypatch.delenv("PIPELINE_LINK_MATCHER")
     assert stage.version() != with_model  # the two matchers' outputs are stored apart
     monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
