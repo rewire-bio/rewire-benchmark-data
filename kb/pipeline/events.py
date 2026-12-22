@@ -14,7 +14,8 @@ and the lines a person needs to the log (stderr):
 `pipeline status` reads the file back, so the state of a run can be asked for while it is going.
 
 Events hold names, counts, seconds, tokens and costs. They never hold what a tool was given or
-returned, a prompt or an answer, so the file can be kept beside the run report.
+returned, a prompt or an answer, so the file can be kept beside the run report. An error is written
+as it was raised (its message cut to 500 characters, a stage's traceback whole).
 
 The model session, the agent runner and the PDF table reader are watched from outside (`watch_*`
 replace one method on the object a stage is about to use), so no file that shapes a stage's version
@@ -51,6 +52,18 @@ def brief(error: BaseException, limit: int = 500) -> str:
     return f"{type(error).__name__}: {error}"[:limit]
 
 
+def refusal(error: BaseException, took: float) -> dict[str, Any]:
+    """The fields of a call that raised. A call refused at the spend cap (BudgetExceeded, of the model
+    session or of the agent harness) is not a failure of the call, and is not counted as one."""
+    if type(error).__name__ == "BudgetExceeded":
+        return {"seconds": took, "refused": str(error)[:500]}
+    return {"seconds": took, "error": brief(error)}
+
+
+def outcome(fields: dict[str, Any]) -> str:
+    return f"refused at the spend cap: {fields['refused']}" if "refused" in fields else f"failed: {fields['error']}"
+
+
 def span(seconds: float) -> str:
     return f"{seconds:.0f}s" if seconds < 120 else f"{seconds // 60:.0f}m{seconds % 60:02.0f}s"
 
@@ -77,6 +90,8 @@ class Scope:
             parts.append(f"{c['agent_tool']} tool calls")
         if c["failed"]:
             parts.append(f"{c['failed']} failed calls")
+        if c["refused"]:
+            parts.append(f"{c['refused']} refused at the spend cap")
         parts.append(f"${self.cost_usd:.3f}")
         parts.append(f"last event {span(at - self.last)} ago")
         return ", ".join(parts)
@@ -115,6 +130,7 @@ class Trail:
                 scope.counts[event] += 1
                 scope.counts["stored"] += bool(fields.get("cached")) and event == "model_call"
                 scope.counts["failed"] += bool(fields.get("error"))
+                scope.counts["refused"] += bool(fields.get("refused"))
                 scope.cost_usd += cost
                 scope.last = self.clock()
             if self.path is not None:
@@ -229,14 +245,14 @@ def watch_session(session: Any, trail: Trail) -> Any:
     """Report every `ask` of a model session (kb/experiments/llm.py) under the calling thread's stage."""
     scope, ask = trail.here(), session.ask
 
-    def watched(model: str, *args: Any, **kwargs: Any) -> dict:
+    def watched(*args: Any, **kwargs: Any) -> dict:
+        model = kwargs.get("model") or (args[0] if args else None)
         began = trail.clock()
         try:
-            record = ask(model, *args, **kwargs)
+            record = ask(*args, **kwargs)
         except Exception as error:
-            took = round(trail.clock() - began, 1)
-            trail.emit("model_call", scope, say=f"model call to {model} failed: {brief(error)}",
-                       model=model, seconds=took, error=brief(error))  # fmt: skip
+            fields = refusal(error, round(trail.clock() - began, 1))
+            trail.emit("model_call", scope, say=f"model call to {model} {outcome(fields)}", model=model, **fields)
             raise
         took = round(trail.clock() - began, 1)
         cached, usage = bool(record.get("cached")), record.get("usage") or {}
@@ -295,17 +311,16 @@ def watch_runner(runner: Any, trail: Trail) -> Any:
     if hasattr(runner, "query"):
         runner.query = watching(runner.query, trail)
 
-    def watched(task: Any) -> dict:
+    def watched(*args: Any, **kwargs: Any) -> dict:
         n = next(numbers)
         began = trail.clock()
         trail.emit("agent_start", scope, agent=n)
         token = SESSION.set((scope, n))
         try:
-            record = run(task)
+            record = run(*args, **kwargs)
         except Exception as error:
-            took = round(trail.clock() - began, 1)
-            trail.emit("agent_end", scope, say=f"agent session {n} failed: {brief(error)}",
-                       agent=n, seconds=took, error=brief(error))  # fmt: skip
+            fields = refusal(error, round(trail.clock() - began, 1))
+            trail.emit("agent_end", scope, say=f"agent session {n} {outcome(fields)}", agent=n, **fields)
             raise
         finally:
             SESSION.reset(token)
@@ -354,15 +369,16 @@ def watch_reader(reader: Any, trail: Trail, prices: dict[str, tuple[float, float
     only place its error is seen."""
     scope, post = trail.here(), reader.post
 
-    def watched(payload: dict) -> dict:
+    def watched(payload: dict, *args: Any, **kwargs: Any) -> dict:
         model = str(payload.get("model"))
         began = trail.clock()
         try:
-            reply = post(payload)
+            reply = post(payload, *args, **kwargs)
         except Exception as error:
-            took = round(trail.clock() - began, 1)
-            trail.emit("model_call", scope, say=f"table reader call to {model} failed: {brief(error)}",
-                       model=model, seconds=took, error=brief(error))  # fmt: skip
+            fields = refusal(error, round(trail.clock() - began, 1))
+            trail.emit(
+                "model_call", scope, say=f"table reader call to {model} {outcome(fields)}", model=model, **fields
+            )
             raise
         usage = reply.get("usage") or {}
         tokens_in, tokens_out = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
@@ -413,7 +429,7 @@ def status(rows: list[dict], at: str | None = None) -> str:
     stages: Counter = Counter()
     errors: list[dict] = []
     failed_calls: list[dict] = []
-    done, cost = 0, 0.0
+    done, cost, refused = 0, 0.0, 0
     for r in rows:
         event, work = r["event"], r.get("work")
         if event == "stage_start":
@@ -437,6 +453,7 @@ def status(rows: list[dict], at: str | None = None) -> str:
                 counts[work]["last"] = _seconds(r["at"])  # type: ignore[assignment]
             if r.get("error"):
                 failed_calls.append(r)
+            refused += bool(r.get("refused"))
     state = f"ended {end['at']}" if end else f"running, last event {rows[-1]['at']}" if rows else "no events"
     lines = [
         f"run {start.get('run_id', '?')}: started {start.get('at', '?')}, {state}",
@@ -459,6 +476,8 @@ def status(rows: list[dict], at: str | None = None) -> str:
         lines += ["", "Failed calls:"]
         tally = Counter(f"{r.get('work')} {r.get('stage')}: {r['error']}" for r in failed_calls)
         lines += [f"- {k}" + (f" ({n} times)" if n > 1 else "") for k, n in tally.items()]
+    if refused:
+        lines += ["", f"Calls refused at the spend cap: {refused}"]
     if errors:
         lines += ["", "Stage errors:"]
         for r in errors:

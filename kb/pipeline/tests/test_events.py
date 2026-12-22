@@ -101,6 +101,7 @@ def test_the_heartbeat_names_what_each_paper_in_flight_is_doing(tmp_path):
     trail.emit("model_call", scope, cached=True, cost_usd=0.0)
     trail.emit("model_call", scope, cached=False, cost_usd=0.02)
     trail.emit("model_call", scope, error="TimeoutError: slow")
+    trail.emit("model_call", scope, refused="spent $1.00")
     trail.emit("agent_start", scope, agent=1)
     trail.emit("agent_tool", scope, agent=1, tool="find")
     clock.at = 200.0
@@ -110,8 +111,8 @@ def test_the_heartbeat_names_what_each_paper_in_flight_is_doing(tmp_path):
     said = log.getvalue().splitlines()
     assert said[-2].endswith("0 of 2 papers done, 1 in a stage, $0.020 seen")
     assert said[-1] == (
-        "  doi:10.1/x records 3m20s, 3 model calls (1 stored), 1 agent sessions open, 0 done, 1 tool calls, "
-        "1 failed calls, $0.020, last event 2m50s ago"
+        "  doi:10.1/x records 3m20s, 4 model calls (1 stored), 1 agent sessions open, 0 done, 1 tool calls, "
+        "1 failed calls, 1 refused at the spend cap, $0.020, last event 2m50s ago"
     )
     trail.stage_end("doi:10.1/x", StageRun(stage="records", version="v1", status="ok", reused=False))
     trail.pulse()
@@ -154,7 +155,7 @@ def test_a_model_session_reports_each_call(tmp_path):
             "usage": {"input_tokens": 10, "output_tokens": 2}}  # fmt: skip
     answers = [paid, {**paid, "cached": True}, {**paid, "data": None, "stop_reason": "refusal"}, RuntimeError("402")]
     session = events.watch_session(Session(clock, answers), trail)
-    assert session.ask("m", "system", repeat=0) is paid
+    assert session.ask(model="m", system="system", repeat=0) is paid
     session.ask("m", "system")
     session.ask("m", "system")
     with pytest.raises(RuntimeError):
@@ -221,8 +222,9 @@ def test_an_agent_session_that_fails_is_said_with_its_reason(tmp_path, capsys):
 
     with pytest.raises(harness.BudgetExceeded):
         events.watch_runner(Plain(), trail).run(task([]))
-    assert events.read(path)[-1]["error"] == "BudgetExceeded: spent $5.00"
-    assert "agent session 1 failed: BudgetExceeded: spent $5.00" in log.getvalue()
+    refused = events.read(path)[-1]
+    assert refused["refused"] == "spent $5.00" and "error" not in refused
+    assert "agent session 1 refused at the spend cap: spent $5.00" in log.getvalue()
 
     said = {"answers": [], "is_error": True, "stop": "error: exit 1", "said": "API Error: 402 no credit"}
     Plain.run = staticmethod(lambda task: said)
@@ -271,6 +273,7 @@ def test_status_reads_a_run_back_while_it_is_going(tmp_path, ctx):
     trail.emit("model_call", scope, cached=False, cost_usd=0.125)
     trail.emit("model_call", scope, error="RuntimeError: 402")
     trail.emit("model_call", scope, error="RuntimeError: 402")
+    trail.emit("model_call", scope, refused="spent $2.00")
     trail.emit("agent_start", scope, agent=1)
     trail.emit("agent_tool", scope, agent=1, tool="find")
     rows = events.read(path)
@@ -279,9 +282,9 @@ def test_status_reads_a_run_back_while_it_is_going(tmp_path, ctx):
     assert "run r1: started " in text and "running, last event" in text
     assert "2 of 3 papers done, 1 in a stage, $0.125 seen of a $2.00 cap" in text
     assert (
-        "- doi:10.1/z records for " in text and "3 model calls, 1 agent sessions open and 0 done, 1 tool calls" in text
+        "- doi:10.1/z records for " in text and "4 model calls, 1 agent sessions open and 0 done, 1 tool calls" in text
     )
-    assert "Stages finished: a error 2" in text
+    assert "Stages finished: a error 2" in text and "Calls refused at the spend cap: 1" in text
     assert "- doi:10.1/z records: RuntimeError: 402 (2 times)" in text
     assert "doi:10.1/x a: ValueError: broken" in text and '    raise ValueError("broken")' in text
     assert "doi:10.1/y a: stopped at the spend cap: cap" in text

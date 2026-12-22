@@ -86,7 +86,9 @@ JSON line each, flushed as written:
 `uv run pipeline status [--root R] [--run ID]` reads the file back: papers done, each paper in a
 stage now, failed calls and every stage error with its traceback. It works on a run that is still
 going (`tail -f` on the file does too). Events hold names, counts, seconds, tokens and costs, never
-a prompt, an answer or what a tool was given or returned.
+a prompt, an answer or what a tool was given or returned. An error is written as it was raised: its
+message cut to 500 characters, a stage's traceback whole. A call refused at the spend cap is marked
+`refused`, not `error`.
 
 The model session, the agent runner and the PDF table reader are watched from `cli.py`, through the
 makers the stages already take from the run's settings, so watching changes no stage's version.
