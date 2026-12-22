@@ -63,6 +63,13 @@ def test_plan(repo):
     ]
 
 
+def test_plan_takes_any_file_the_archive_already_holds(repo):
+    path = "data/omics/b1/artifacts/notes.md"
+    assert path not in {line["path"] for line in evict.plan(repo)}
+    put(repo, "data/archive/objects/1.jsonl", (json.dumps({"sha256": evict.sha256(b"text stays")}) + "\n").encode())
+    assert path in {line["path"] for line in evict.plan(repo)}
+
+
 def test_stage_apply_restore(repo, tmp_path):
     lines = evict.plan(repo)
     objects = tmp_path / "objects"

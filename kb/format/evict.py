@@ -10,7 +10,7 @@ every flat object into a work. So a copy in git is a second copy that every clon
     python -m kb.format evict apply  [--root .] --plan plan.jsonl --present present.txt
     python -m kb.format evict restore [--root .] --objects <dir of <sha256>.gz> [path ...]
 
-`plan` lists the binary copies (PDF, gzip, zip, spreadsheets, Word files, notebooks) under
+`plan` lists every file under data/omics whose bytes the archive index lists, and the binary copies (PDF, gzip, zip, spreadsheets, Word files, notebooks) under
 `artifacts/` and `sources/` folders and the gzipped papers under `reviewed/`, leaving out files a
 test reads and files a source record names in `review_artifact`. Each line has the archive key and
 the digest of the bytes as committed, which review receipts (`review.json`) recorded.
@@ -108,8 +108,14 @@ def tracked(root: Path) -> list[str]:
 def plan(root: Path, paths: Iterable[str] | None = None) -> list[dict]:
     keep = kept(root)
     archived = archived_keys(root)
-    chosen = [p for p in (tracked(root) if paths is None else paths) if candidate(p) and p not in keep]
-    return [entry(root, p, archived) for p in sorted(chosen)]
+    lines = []
+    for path in sorted(tracked(root) if paths is None else paths):
+        if path in keep or not (root / path).is_file():
+            continue
+        line = entry(root, path, archived)
+        if candidate(path) or line["in_index"]:
+            lines.append(line)
+    return lines
 
 
 def apply(root: Path, lines: list[dict], present: set[str]) -> tuple[list[dict], list[dict]]:
