@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assetName, assetUrl, fetchRelease, newestPublished, packageAssets, verifyPackage, type WebsiteManifest } from "../scripts/release/files";
+import { assetName, assetUrl, fetchRelease, newestPublished, packageAssets, tarName, verifyPackage, type WebsiteManifest } from "../scripts/release/files";
 
 const id = "2026-10-15-aaaaaaaaaaaa";
 const older = "2026-10-01-bbbbbbbbbbbb";
@@ -72,21 +72,28 @@ describe("verify:package", () => {
   });
 });
 
-/** Serves assets of `withAssets` releases and raw Git files of the others; `override` replaces bytes by URL suffix. */
-function github(withAssets: string[], override: Record<string, Buffer> = {}) {
+/** The tar of an older release, holding `files` at the paths they had in Git. */
+function tarOf(releaseId: string, override: Record<string, Buffer>): Buffer {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-tar-")); roots.push(root);
+  for (const [name, text] of Object.entries(files))
+    write(root, `data/omics/releases/${releaseId}/${name}.gz`, override[`${name}.gz`] ?? gzipSync(text));
+  return execFileSync("tar", ["-cf", "-", "data"], { cwd: root });
+}
+
+/** Serves assets of `withAssets` releases and a tar for `older`, unless `tar` is false; `override` replaces bytes by file name. */
+function github(withAssets: string[], override: Record<string, Buffer> = {}, tar = true) {
   const calls: string[] = [];
   const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method || "GET"} ${url}`);
     const fixed = Object.entries(override).find(([suffix]) => url.endsWith(suffix));
     const asset = /\/releases\/download\/serving\/([^/]+)\/(.+)$/.exec(url);
     if (asset) {
+      if (asset[2] === tarName(older) && tar) return new Response(new Uint8Array(tarOf(older, override)));
       if (!withAssets.includes(asset[1]) && !asset[2].startsWith("catalogue-")) return new Response("", { status: 404 });
       if (init?.method === "HEAD") return new Response(null, { status: withAssets.includes(asset[1]) ? 200 : 404 });
       const name = Object.keys(files).find((file) => asset[2] === `public.omics.releases.${asset[1]}.${file}.gz`);
       return fixed ? new Response(new Uint8Array(fixed[1])) : name ? new Response(new Uint8Array(gzipSync(files[name]))) : new Response("", { status: 404 });
     }
-    const raw = /refs\/tags\/serving\/([^/]+)\/data\/omics\/releases\/[^/]+\/(.+)\.gz$/.exec(url);
-    if (raw && !withAssets.includes(raw[1]) && files[raw[2]]) return new Response(new Uint8Array(fixed ? fixed[1] : gzipSync(files[raw[2]])));
     return new Response("", { status: 404 });
   });
   return { fetchImpl: fetchImpl as unknown as typeof fetch, calls };
@@ -97,18 +104,18 @@ describe("release:fetch", () => {
     const { root } = packaged();
     fs.rmSync(path.join(root, "data/omics/releases", id), { recursive: true });
     const { fetchImpl, calls } = github([id]);
-    expect(await fetchRelease(id, { root, fetchImpl })).toEqual({ kept: 0, assets: 2, git: 0 });
+    expect(await fetchRelease(id, { root, fetchImpl })).toEqual({ kept: 0, assets: 2, tar: 0 });
     expect(calls.every((call) => call.includes("/releases/download/"))).toBe(true);
     expect(fs.readdirSync(path.join(root, "data/omics/releases", id)).sort()).toEqual(["catalogue.json.gz", "use-cases.json.gz"]);
     // A second run keeps verified files.
-    expect(await fetchRelease(id, { root, fetchImpl })).toEqual({ kept: 2, assets: 0, git: 0 });
+    expect(await fetchRelease(id, { root, fetchImpl })).toEqual({ kept: 2, assets: 0, tar: 0 });
   });
-  it("reads a release cut before the files left Git from Git at its tag", async () => {
+  it("reads a release cut before the files left Git from its tar", async () => {
     const { root } = packaged();
     write(root, `data/omics/releases/${older}.json`, JSON.stringify({ release_id: older, released_at: "2026-10-01T00:00:00Z", files: { "use-cases.json": sha(files["use-cases.json"]) } }));
     const { fetchImpl, calls } = github([id]);
-    expect(await fetchRelease(older, { root, fetchImpl })).toEqual({ kept: 0, assets: 0, git: 1 });
-    expect(calls.at(-1)).toBe(`GET https://raw.githubusercontent.com/rewire-bio/rewire-benchmark-data/refs/tags/serving/${older}/data/omics/releases/${older}/use-cases.json.gz`);
+    expect(await fetchRelease(older, { root, fetchImpl })).toEqual({ kept: 0, assets: 0, tar: 1 });
+    expect(calls.at(-1)).toBe(`GET ${assetUrl(older, tarName(older))}`);
   });
   it("refuses altered files from either source and an unpublished release", async () => {
     const { root } = packaged();
@@ -118,6 +125,7 @@ describe("release:fetch", () => {
     await expect(fetchRelease(older, { root, fetchImpl: github([], { "use-cases.json.gz": gzipSync("{}") }).fetchImpl })).rejects.toThrow("differs");
     write(root, `data/omics/releases/${older}.json`, JSON.stringify({ release_id: older, released_at: "2026-10-01T00:00:00Z", files: { "missing.json": sha("x") } }));
     await expect(fetchRelease(older, { root, fetchImpl: github([]).fetchImpl })).rejects.toThrow("is the release published?");
+    await expect(fetchRelease(older, { root, fetchImpl: github([], {}, false).fetchImpl })).rejects.toThrow("is the release published?");
     expect(fs.readdirSync(path.join(root, "data/omics/releases", id))).toEqual([]);
   });
   it("defaults to the manifest's release, or the newest published one before it is published", async () => {

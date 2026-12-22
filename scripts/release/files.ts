@@ -17,9 +17,9 @@
  *                                     website/manifest.json names, or if that is not
  *                                     published yet, the newest published one)
  *
- * Releases cut before the files left Git have no such assets; their files are
- * read from Git at the `serving/<id>` tag instead. Either way each file is
- * checked against the receipt.
+ * Releases cut before the files left Git (up to 2026-10-14) have one asset
+ * instead, `release-files-<id>.tar`, holding their files at the paths they had
+ * in Git. Either way each file is checked against the receipt.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -50,6 +50,9 @@ export function assetName(destination: string): string {
 export function assetUrl(releaseId: string, name: string): string {
   return `https://github.com/${repository}/releases/download/serving/${releaseId}/${name}`;
 }
+
+/** The one asset that holds the files of a release cut before the files left Git. */
+export const tarName = (releaseId: string): string => `release-files-${releaseId}.tar`;
 
 /** Expand gzip bytes and check them against a digest (and size, when known). */
 export function expand(compressed: Buffer, digest: string, label: string, bytes?: number): Buffer {
@@ -125,28 +128,38 @@ async function download(url: string, fetchImpl: Fetch): Promise<Buffer | null> {
   return Buffer.from(await response.arrayBuffer());
 }
 
+/** Reads members of a tar held in memory; null for a missing tar or member. */
+function tarMembers(tar: Buffer | null): (name: string) => Buffer | null {
+  if (!tar) return () => null;
+  const options = { input: tar, maxBuffer: MAX_EXPANDED, stdio: ["pipe", "pipe", "pipe"] as ("pipe")[] };
+  const names = new Set(execFileSync("tar", ["-tf", "-"], options).toString("utf8").split("\n"));
+  return (name) => names.has(name) ? execFileSync("tar", ["-xOf", "-", name], options) : null;
+}
+
 /**
  * Put a published release's files in data/omics/releases/<id>/, each checked
  * against the receipt: from its `serving/<id>` asset, or, for a release cut
- * before the files left Git, from Git at that tag. Files already there with
+ * before the files left Git, from that release's tar. Files already there with
  * the right bytes are kept.
  */
 export async function fetchRelease(releaseId: string, { root = ".", fetchImpl = fetch as Fetch } = {}) {
   const files = receiptFiles(root, releaseId);
   const directory = path.join(root, "data/omics/releases", releaseId);
   fs.mkdirSync(directory, { recursive: true });
-  const counts = { kept: 0, assets: 0, git: 0 };
+  const counts = { kept: 0, assets: 0, tar: 0 };
+  let members: ((name: string) => Buffer | null) | undefined;
   for (const [name, digest] of Object.entries(files).sort()) {
     const target = path.join(directory, `${name}.gz`);
     if (fs.existsSync(target)) {
       try { expand(fs.readFileSync(target), digest, target); counts.kept++; continue; } catch { fs.rmSync(target); }
     }
     let bytes = await download(assetUrl(releaseId, assetName(`public/omics/releases/${releaseId}/${name}`)), fetchImpl);
-    let from: "assets" | "git" = "assets";
+    let from: "assets" | "tar" = "assets";
     if (!bytes) {
-      from = "git";
-      bytes = await download(`https://raw.githubusercontent.com/${repository}/refs/tags/serving/${releaseId}/data/omics/releases/${releaseId}/${name}.gz`, fetchImpl);
-      if (!bytes) throw new Error(`${releaseId}/${name} is neither a release asset nor in Git at serving/${releaseId}; is the release published?`);
+      from = "tar";
+      members ??= tarMembers(await download(assetUrl(releaseId, tarName(releaseId)), fetchImpl));
+      bytes = members(`data/omics/releases/${releaseId}/${name}.gz`);
+      if (!bytes) throw new Error(`${releaseId}/${name} is neither an asset of serving/${releaseId} nor in its ${tarName(releaseId)}; is the release published?`);
     }
     expand(bytes, digest, `${releaseId}/${name} (from ${from})`);
     fs.writeFileSync(`${target}.tmp`, bytes);

@@ -9,7 +9,7 @@ async function main() {
   } else if (command === "fetch") {
     const releaseId = id || await newestPublished();
     const counts = await fetchRelease(releaseId);
-    console.log(`Release ${releaseId} files in data/omics/releases/${releaseId}/: ${counts.assets} from release assets, ${counts.git} from Git, ${counts.kept} already present.`);
+    console.log(`Release ${releaseId} files in data/omics/releases/${releaseId}/: ${counts.assets} from release assets, ${counts.tar} from its tar, ${counts.kept} already present.`);
   } else {
     throw new Error("Usage: tsx scripts/release/files-cli.ts verify | fetch [release-id]");
   }
