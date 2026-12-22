@@ -73,7 +73,30 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves")  # tool and instruction changes under trial (rounds.md)
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates")
+CANDIDATES = 5  # vocabulary concepts shown under each label with the candidates tweak
+
+
+def _grams(text: str) -> set[str]:
+    flat = " " + re.sub(r"[^a-z0-9]+", " ", text.lower()).strip() + " "
+    return {flat[i : i + 3] for i in range(len(flat) - 2)}
+
+
+def candidates(label: str, listing: str, k: int = CANDIDATES) -> list[str]:
+    """The `k` vocabulary lines whose names and printed names are closest to `label` (character
+    trigram Dice against the best of the line's names), best first: retrieve, then let the agent rerank."""
+    want = _grams(label)
+    scored = []
+    for line in listing.splitlines():
+        parts = [p.strip() for p in line.split("|")]
+        if len(parts) < 3:
+            continue
+        names = [parts[1].replace("-", " "), *[n for n in parts[2].split(";") if n.strip()]]
+        best = max((2 * len(want & g) / (len(want) + len(g)) for g in map(_grams, names) if g), default=0.0)
+        scored.append((-best, line))
+    return [line for _, line in sorted(scored)[:k]]  # tool and instruction changes under trial (rounds.md)
+
+
 WORKSPACE_NUDGE = (
     "You have not recorded any answer: only the record tool records one. Record now every label that "
     "names a metric, with its concept number, the locator you opened and the exact words there."
@@ -292,6 +315,7 @@ def workspace_task(
     vision: Vision | None = None,
     context: int | None = None,
     tweaks: frozenset[str] = frozenset(),
+    vote: int = 0,
 ) -> tuple[Task, list[str], list[str]]:
     """One session over `labels` of one paper, inside its workspace; every answer must cite a quote."""
     lm = legacy.module("link_metric")
@@ -305,7 +329,15 @@ def workspace_task(
             *(f"Caption: {c[:400]}" for c in captions),
             "",
             "Labels:",
-            *(f"{n}. {label}" for n, label in enumerate(labels, 1)),
+            *(
+                f"{n}. {label}"
+                + (
+                    "".join(f"\n   candidate: {c}" for c in candidates(label, listing))
+                    if "candidates" in tweaks
+                    else ""
+                )
+                for n, label in enumerate(labels, 1)
+            ),
         ]
     )
     answers: list[dict] = []
@@ -316,6 +348,8 @@ def workspace_task(
     extra = {"workspace": space.key(), "vision": vision.model if vision else None}
     if tweaks:
         extra["tweaks"] = sorted(tweaks)
+    if vote:  # another independent run of the same session, for majority voting
+        extra["vote"] = vote
     if budget is not None:  # a change to the budget's rules must not replay answers made under the old ones
         extra["budget"] = [budget, READING_SHARE, TOKEN_SCALE, CALL_COST, RESULT_CHARS]
     task = Task(
@@ -355,10 +389,13 @@ def name_labels(
     space: Workspace | None = None,
     vision: Vision | None = None,
     tweaks: frozenset[str] = frozenset(),
+    votes: int = 1,
 ) -> tuple[dict | None, dict]:
     """{label: concept or None} for one paper, and the run record; None when a batch gave no answer.
     A paper's labels are asked in batches of link_metric.LABELS_PER_CALL, one agent run each, as the
-    fixed step does: one run over hundreds of labels answers only some of them."""
+    fixed step does: one run over hundreds of labels answers only some of them. In a workspace,
+    `votes` > 1 runs each session that many times and keeps an answer only where more than half of
+    the runs gave it (majority voting, as in self-consistency)."""
     lm = legacy.module("link_metric")
     if space is not None:
         batches = sessions(headings)
@@ -368,21 +405,49 @@ def name_labels(
     out: dict[str, str | None] = {}
     records: list[dict] = []
     for batch in batches:
-        if space is not None:
-            task, asked, concepts = workspace_task(title, headings, vocab, space, batch, vision, runner.context, tweaks)
-        else:
+        if space is None:
             task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading)
-        record = runner.run(task)
-        records.append(record)
-        if not record["answers"] and space is None:
-            return None, merged(records)
-        for a in record["answers"]:
-            concept = read_concept(a["concept"], concepts)
-            if 1 <= a["label"] <= len(asked) and concept is not False:
-                out[asked[a["label"] - 1]] = concept
+            record = runner.run(task)
+            records.append(record)
+            if not record["answers"]:
+                return None, merged(records)
+            out.update(answered(record, asked, concepts))
+            continue
+        ballots: list[dict[str, str | None]] = []
+        for vote in range(votes):
+            task, asked, concepts = workspace_task(
+                title, headings, vocab, space, batch, vision, runner.context, tweaks, vote
+            )
+            record = runner.run(task)
+            records.append(record)
+            ballots.append(answered(record, asked, concepts))
+        out.update(majority(ballots))
     if not any(r["answers"] for r in records) and (space is None or all(r["is_error"] for r in records)):
         return None, merged(records)
     return out, merged(records)
+
+
+def answered(record: dict, asked: list[str], concepts: list[str]) -> dict[str, str | None]:
+    """{label: concept id, or None for "none"} from one run's answers; a later answer replaces an earlier one."""
+    out: dict[str, str | None] = {}
+    for a in record["answers"]:
+        concept = read_concept(a["concept"], concepts)
+        if 1 <= a["label"] <= len(asked) and concept is not False:
+            out[asked[a["label"] - 1]] = concept
+    return out
+
+
+def majority(ballots: list[dict[str, str | None]]) -> dict[str, str | None]:
+    """The answer more than half of the ballots gave for each label; a label without one is left out.
+    One ballot is returned as it is."""
+    if len(ballots) == 1:
+        return dict(ballots[0])
+    out: dict[str, str | None] = {}
+    for label in sorted({label for b in ballots for label in b}):
+        (answer, n), *_ = Counter(b[label] for b in ballots if label in b).most_common(1)
+        if n * 2 > len(ballots):
+            out[label] = answer
+    return out
 
 
 def decide(
@@ -396,6 +461,7 @@ def decide(
     vision: Vision | None = None,
     on_paper: Any = None,
     tweaks: frozenset[str] = frozenset(),
+    votes: int = 1,
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
     `readings` gives the papers whose agent also gets the reading tools. `on_paper(record)` is called
@@ -418,6 +484,7 @@ def decide(
                 (spaces or {}).get(paper),
                 vision,
                 tweaks,
+                votes,
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
             print(f"left out at the spend cap: {paper}: {stop}")

@@ -97,3 +97,18 @@ Lessons from r4-r7 (22 Dec):
 - A quote from PDF page text often fails the exact match because column headers are interleaved
   in the extracted text. Candidate change: match the quote's words in order with gaps.
 - The model sometimes records label numbers it was never asked (87, 95 in a 25-label session).
+
+## Research and candidate changes (22 Dec)
+
+What published work on linking table labels to a fixed vocabulary suggests, in the order to try:
+
+| idea | source | change here | kind |
+| --- | --- | --- | --- |
+| Majority voting over several runs (self-consistency) | LELA (arXiv 2601.05192): dropping self-consistency lowers entity-linking accuracy | `--votes N` (PR 768); a label's answer is kept only if more than half the runs give it | general |
+| Retrieve, then rerank a short candidate list per label | LELA (reranker ablation); RACOON (arXiv 2409.14556): knowledge-graph context gave up to +0.21 micro-F1 for column type annotation | tweak `candidates`: under each label, its 5 closest vocabulary concepts by character trigrams (the full list stays in the system prompt) | general |
+| Generate knowledge before choosing (definitions, what the column measures) | Korini and Bizer (arXiv 2503.02718): helps, but the best strategy depends on model and data | a `define` step: the agent writes what the label measures, then picks the concept | general |
+| Let the model choose among sampled answers (universal self-consistency) | Chen et al. 2023 (arXiv 2311.17311) | when the votes disagree, a final call sees all runs' answers and evidence and picks one | general |
+| Reflective prompt evolution from transcripts (GEPA) | Agrawal et al. 2025 (arXiv 2507.19457); dspy.GEPA | after each round, a model reads failing transcripts with the gold answer and proposes an instruction change; keep it only if the paired comparison improves | general |
+
+Each goes in as a switch and is judged by the paired comparison, with repeats, on the hard set
+and then the gold set.
