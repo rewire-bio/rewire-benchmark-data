@@ -443,3 +443,37 @@ def test_nearest_skips_labels_left_out() -> None:
     assert metric.nearest(heading, {"mean": None, "test_auroc": "auroc"}) == "test_auroc"
     assert metric.nearest(heading, {"mean": "accuracy", "test_auroc": "auroc"}) == "mean"
     assert metric.nearest(heading, {"mean": None}) is None
+
+
+def test_a_task_waits_for_running_sessions_instead_of_stopping(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    from kb.pipeline.agent.harness import worst_cost
+
+    model = "deepseek/deepseek-v4.1-flash"
+    worst = worst_cost(model, "s", "p0", 50)
+
+    async def slow(prompt: str, options: Any):
+        time.sleep(0.05)
+        async for m in scripted([], result(cost=0.001))(prompt, options):
+            yield m
+
+    # Room for one worst case at a time, not for two: the second waits for the first.
+    runner = Runner(tmp_path, worst * 1.5, "openrouter", model, max_turns=50, query=slow)
+    stopped: list[Exception] = []
+
+    def ask(n: int) -> None:
+        try:
+            runner.run(Task("s", f"p{n}", [], [], empty_ok=True))
+        except BudgetExceeded as error:  # pragma: no cover - the fault this test guards against
+            stopped.append(error)
+
+    threads = [threading.Thread(target=ask, args=(n,)) for n in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not stopped and runner.counts["paid"] == 3 and abs(runner.reserved) < 1e-9
+    with pytest.raises(BudgetExceeded):  # nothing is running, so there is nothing to wait for
+        Runner(tmp_path / "b", worst / 2, "openrouter", model, max_turns=50, query=slow).run(Task("s", "p", [], []))

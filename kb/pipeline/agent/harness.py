@@ -303,7 +303,7 @@ class Runner:
         # Sessions may run in threads (metric.name_labels workers): each holds its worst case
         # against the cap until it has finished.
         self.reserved = 0.0
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
 
     def run(self, task: Task) -> dict[str, Any]:
         key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
@@ -320,10 +320,14 @@ class Runner:
             0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
         )
         with self.lock:
-            if self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
-                raise BudgetExceeded(
-                    f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
-                )
+            # A task that fits only once the sessions running now have finished waits for them: their
+            # worst case is nearly always far more than they spend. It stops when it cannot fit alone.
+            while self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
+                if not self.reserved:
+                    raise BudgetExceeded(
+                        f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
+                    )
+                self.lock.wait()
             self.reserved += worst
             left = self.cap_usd - self.spent - self.reserved + worst
         query = self.query or _sdk_query()
@@ -332,6 +336,7 @@ class Runner:
         finally:
             with self.lock:
                 self.reserved -= worst
+                self.lock.notify_all()
         with self.lock:
             self.spent += record["cost_usd"]
             self.answers_cost += record["cost_usd"]
