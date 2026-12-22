@@ -1,0 +1,186 @@
+"""Build, check, save and search a source's normalised store.
+
+    build(work_id, files)        read each archived file once into a Document
+    check(document, read)        every address followed back to the bytes; the misses
+    save(document, folder, read) refuses a document with a miss, then writes document.json
+                                 (the contract) and index.sqlite (the same content, searchable)
+    Index(folder / "index.sqlite")  what every later step uses to find and cite content
+
+The store is derived: it can be deleted and rebuilt from the archive. Records cite addresses, which
+point into the archive, never rows of this store.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
+from kb.pipeline.structure import read as readers
+from kb.pipeline.structure.model import Address, Document, Parser, SourceFile, Table
+
+PARSER = Parser(name="kb.pipeline.structure", version=readers.VERSION)
+Read = Callable[[str], "bytes | None"]
+
+
+class Unfaithful(Exception):
+    """A document with addresses that do not lead back to their text. It may not be stored."""
+
+
+def build(work_id: str, files: list[tuple[str, str, str, bytes]]) -> Document:
+    """`files` are (sha256, role, name, bytes) of one work's archived files."""
+    doc = Document(work_id=work_id, parser=PARSER, files=[])
+    for sha, role, name, data in sorted(files, key=lambda f: (f[1], f[0])):
+        doc.files.append(SourceFile(sha256=sha, role=role, name=name))
+        tables, passages, unread = readers.read_file(
+            sha, name, data, None, (len(doc.tables) + 1, len(doc.passages) + 1)
+        )
+        doc.tables += tables
+        doc.passages += passages
+        doc.unread.update({f"{sha[:12]}:{k}": v for k, v in unread.items()})
+    return doc
+
+
+def addresses(doc: Document) -> list[tuple[str, Address]]:
+    out = [(p.id, p.address) for p in doc.passages]
+    for t in doc.tables:
+        out += [(f"{t.id} r{c.row} c{c.col}", c.address) for c in t.cells]
+    return out
+
+
+def check(doc: Document, read: Read) -> list[str]:
+    """Each address that does not resolve to its `exact` text in the original, with why."""
+    names = {f.sha256: f.name for f in doc.files}
+    misses = []
+    cache: dict = {}
+    for where, address in addresses(doc):
+        data = read(address.file)
+        if data is None:
+            misses.append(f"{where}: file {address.file[:12]} is not held")
+            continue
+        try:
+            found = readers.resolve(address, data, names.get(address.file, ""), cache)
+        except readers.Unresolved as error:
+            misses.append(f"{where}: {error}")
+            continue
+        if found != address.exact:
+            misses.append(f"{where}: {address.value} prints {found[:60]!r}, not {address.exact[:60]!r}")
+    return misses
+
+
+SCHEMA = """
+create table file(sha256 text, role text, name text);
+create table tbl(id text primary key, label text, caption text, footnotes text, rows int, cols int, address text);
+create table cell(tbl text, row int, col int, row_span int, col_span int, header int, text text, address text);
+create index cell_at on cell(tbl, row, col);
+create virtual table passage using fts5(id unindexed, section, text, address unindexed);
+create virtual table caption using fts5(tbl unindexed, text);
+"""
+
+
+def save(doc: Document, folder: Path, read: Read) -> Path:
+    misses = check(doc, read)
+    if misses:
+        raise Unfaithful(f"{len(misses)} of {len(addresses(doc))} addresses do not resolve: " + "; ".join(misses[:5]))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "document.json").write_text(doc.model_dump_json(indent=1) + "\n")
+    path = folder / "index.sqlite"
+    path.unlink(missing_ok=True)
+    db = sqlite3.connect(path)
+    db.executescript(SCHEMA)
+    db.executemany("insert into file values(?,?,?)", [(f.sha256, f.role, f.name) for f in doc.files])
+    for t in doc.tables:
+        db.execute("insert into tbl values(?,?,?,?,?,?,?)",
+                   (t.id, t.label, t.caption, t.footnotes, t.rows, t.cols, t.address.model_dump_json()))  # fmt: skip
+        db.execute("insert into caption values(?,?)", (t.id, " ".join([t.label, t.caption, t.footnotes])))
+        cells = [(t.id, c.row, c.col, c.row_span, c.col_span, int(c.header), c.text, c.address.model_dump_json())
+                 for c in t.cells]  # fmt: skip
+        db.executemany("insert into cell values(?,?,?,?,?,?,?,?)", cells)
+    db.executemany("insert into passage values(?,?,?,?)",
+                   [(p.id, p.section, p.text, p.address.model_dump_json()) for p in doc.passages])  # fmt: skip
+    db.commit()
+    db.close()
+    return path
+
+
+def phrase(query: str) -> str:
+    """The query's words as an FTS5 expression: all of them, each taken literally."""
+    words = [w.replace('"', "") for w in query.split()]
+    return " AND ".join(f'"{w}"' for w in words if w)
+
+
+class Index:
+    """Read-only search over one source's store. Every hit comes with the address to cite."""
+
+    def __init__(self, path: Path):
+        self.db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+
+    def find(self, query: str, k: int = 5) -> list[dict]:
+        """Passages holding every word of the query, best first."""
+        rows = self.db.execute(
+            "select id, section, text, address from passage where passage match ? order by rank limit ?",
+            (phrase(query), k),
+        ).fetchall()
+        return [{"id": i, "section": s, "text": t, "address": Address.model_validate_json(a)} for i, s, t, a in rows]
+
+    def tables(self, query: str = "") -> list[dict]:
+        """Every table, or those whose label, caption or footnotes hold every word of the query."""
+        sql = "select id, label, caption, footnotes, rows, cols from tbl"
+        if phrase(query):
+            sql += " where id in (select tbl from caption where caption match ?)"
+        keys = ("id", "label", "caption", "footnotes", "rows", "cols")
+        return [
+            dict(zip(keys, r, strict=True)) for r in self.db.execute(sql, (phrase(query),) if phrase(query) else ())
+        ]
+
+    def cells(self, table: str, text: str | None = None) -> list[dict]:
+        """A table's cells in reading order, or only those printing `text`."""
+        sql = "select row, col, row_span, col_span, header, text, address from cell where tbl = ?"
+        rows = self.db.execute(sql + (" and text = ?" if text is not None else "") + " order by row, col",
+                               (table, text) if text is not None else (table,)).fetchall()  # fmt: skip
+        keys = ("row", "col", "row_span", "col_span", "header", "text")
+        return [{**dict(zip(keys, r[:6], strict=True)), "address": Address.model_validate_json(r[6])} for r in rows]
+
+    def context(self, table: str, row: int, col: int) -> dict:
+        """What a reader of the table sees around one cell: caption, headings above, labels to the left.
+
+        Headings are the header cells over the column; where a file marks none (a spreadsheet), the
+        cells above that are not numbers. Labels are the same, to the left in the row.
+        """
+        found = self.db.execute("select label, caption, footnotes from tbl where id = ?", (table,)).fetchone()
+        cells = self.cells(table)
+        at = [c for c in cells if covers(c, row, col)]
+        if not found or not at:
+            raise KeyError(f"no cell at row {row}, column {col} of {table}")
+        marked = any(c["header"] for c in cells)
+        names = [c for c in cells if (c["header"] if marked else not NUMBER.fullmatch(c["text"]))]
+        above = [c["text"] for c in names if c["row"] < at[0]["row"] and c["col"] <= col < c["col"] + c["col_span"]]
+        left = [c["text"] for c in cells if c["col"] < at[0]["col"] and c["row"] <= row < c["row"] + c["row_span"]]
+        return {
+            "table": found[0], "caption": found[1], "footnotes": found[2], "columns": above,
+            "rows": [t for t in left if not NUMBER.fullmatch(t)], "text": at[0]["text"], "address": at[0]["address"],
+        }  # fmt: skip
+
+
+NUMBER = re.compile(r"[-+\u2212]?[\d.,]+\s*%?")
+
+
+def covers(cell: dict, row: int, col: int) -> bool:
+    return cell["row"] <= row < cell["row"] + cell["row_span"] and cell["col"] <= col < cell["col"] + cell["col_span"]
+
+
+def load(folder: Path) -> Document:
+    return Document.model_validate(json.loads((folder / "document.json").read_text()))
+
+
+def grid_of(table: Table) -> list[list[str]]:
+    """The table as rows of text, a spanning cell repeated in every place it covers."""
+    rows = [[""] * table.cols for _ in range(table.rows)]
+    for c in table.cells:
+        for i in range(c.row_span):
+            for j in range(c.col_span):
+                if c.row + i <= table.rows and c.col + j <= table.cols:
+                    rows[c.row + i - 1][c.col + j - 1] = c.text
+    return rows
