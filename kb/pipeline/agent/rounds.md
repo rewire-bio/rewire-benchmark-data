@@ -242,3 +242,10 @@ because that eval moves between runs: `agent-eval.yml`, task metric, set gold, t
 
 | Run | Toolset | Right / wrong of 407 | Cost | Kept? |
 | --- | --- | --- | --- | --- |
+| 51171701514 | store, one passage a doc | 357 / 22 | $0.61 + $0.06 tables | no |
+| 51171706399 | store, one passage a doc, repeat | 355 / 29 | $0.74 + $0.06 tables | no |
+
+Against the workspace (377 / 7 at best, $0.52): fewer right, more wrong, and 58 to 70 turns a paper
+against 33 to 44, because every paragraph had to be opened on its own. The misses are not about PDF
+tables: a `mean` column named AUROC, `Frac. hits (%)` named proportion, `EF` named enrichment-factor.
+Next trial: the passages of one section as one doc.
