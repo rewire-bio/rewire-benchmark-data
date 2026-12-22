@@ -74,7 +74,8 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels")
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels", "near-labels")
+NEAR_LABELS = 2  # with the near-labels tweak, only each heading's two labels nearest its value are asked
 # Always on since 22 Dec: 39 wins, 0 losses on the gold set (rounds.md).
 GENERIC_NOTE = """
 Generic concepts: a label that gives a share or percentage of items (for example "Ess. (%)",
@@ -308,12 +309,16 @@ def paper_task(
     return task, asked, concepts
 
 
-def sessions(headings: list[dict]) -> list[list[str]]:
+def sessions(headings: list[dict], depth: int | None = None) -> list[list[str]]:
     """The labels of one paper split into agent sessions: one per table caption where captions are
-    known, at most SESSION_LABELS labels each."""
+    known, at most SESSION_LABELS labels each. With `depth`, only each heading's `depth` labels
+    nearest its value are asked: row labels of a whole table (genes, variants, datasets) rarely
+    name a metric and would fill most sessions."""
     lm = legacy.module("link_metric")
     by_caption: dict[str, list[dict]] = defaultdict(list)
     for heading in headings:
+        if depth is not None:
+            heading = {**heading, "labels": heading["labels"][-depth:]}
         by_caption[heading.get("caption") or ""].append(heading)
     out: list[list[str]] = []
     seen: set[str] = set()
@@ -421,7 +426,7 @@ def name_labels(
     sessions at once; answers do not depend on it."""
     lm = legacy.module("link_metric")
     if space is not None:
-        batches = sessions(headings)
+        batches = sessions(headings, NEAR_LABELS if "near-labels" in tweaks else None)
     else:
         labels = lm.paper_labels(headings)
         batches = [labels[i : i + lm.LABELS_PER_CALL] for i in range(0, max(len(labels), 1), lm.LABELS_PER_CALL)]
