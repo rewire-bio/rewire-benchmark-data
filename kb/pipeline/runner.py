@@ -58,9 +58,9 @@ def stored(stage: Stage, version: str, work: Work, store: Store) -> tuple[Envelo
     return env, stage.output.model_validate(env.payload) if env.status == "ok" else None
 
 
-def adopted(stage: Stage, version: str, work: Work, store: Store) -> BaseModel | None:
+def adopted(stage: Stage, version: str, work: Work, store: Store, inputs: dict[str, BaseModel]) -> BaseModel | None:
     """An output written outside the pipeline (the bucket runner's extractions), when the stage accepts it."""
-    adopt: Callable[[dict[str, Any], Work], BaseModel | None] | None = getattr(stage, "adopt", None)
+    adopt: Callable[..., BaseModel | None] | None = getattr(stage, "adopt", None)
     legacy_folder = getattr(stage, "adopt_folder", None)
     if adopt is None or legacy_folder is None:
         return None
@@ -68,7 +68,7 @@ def adopted(stage: Stage, version: str, work: Work, store: Store) -> BaseModel |
     if not path.is_file():
         return None
     try:
-        return adopt(json.loads(path.read_text()), work)
+        return adopt(json.loads(path.read_text()), work, inputs)
     except (ValueError, ValidationError):
         return None
 
@@ -88,10 +88,15 @@ def run_paper(
     hashes: dict[str, str] = {}
     runs: list[StageRun] = []
     blocked = ""
+    lost: dict[str, str] = {}
     for i, stage in enumerate(stages[: stop + 1]):
         version = versions[stage.name]
-        if blocked:
-            runs.append(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=blocked))
+        # The spend cap and a stub stop the paper. Any other loss stops only the stages that need
+        # the lost output, so a stage nothing reads yet cannot take the paper down with it.
+        waits = blocked or next((lost[n] for n in stage.needs if n in lost), "")
+        if waits:
+            lost[stage.name] = waits
+            runs.append(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=waits))
             continue
         not_ready = stage.ready()
         if not_ready:
@@ -114,7 +119,11 @@ def run_paper(
         }
         inputs = {n: outputs[n] for n in stage.needs}
         env, output = stored(stage, version, work, store)
-        if env is None and (output := adopted(stage, version, work, store)) is not None:
+        # An output written outside the pipeline is taken when nothing current is stored: either
+        # nothing at all, or an output made from other inputs or under an older contract.
+        current = env is not None and env.input_sha256 == input_sha and env.contract == contract
+        if not current and (taken := adopted(stage, version, work, store, inputs)) is not None:
+            output = taken
             env = Envelope(
                 **common,
                 status="ok",
@@ -166,7 +175,7 @@ def run_paper(
                 runs.append(
                     StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=str(skip))
                 )
-                blocked = f"{stage.name} skipped"
+                lost[stage.name] = f"{stage.name} skipped"
                 continue
             except Stop as cap:
                 runs.append(
@@ -184,7 +193,7 @@ def run_paper(
             except Exception as exc:
                 tail = traceback.format_exception_only(exc)[-1].strip()
                 runs.append(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=tail))
-                blocked = f"{stage.name} failed"
+                lost[stage.name] = f"{stage.name} failed"
                 continue
             env = Envelope(
                 **common,
@@ -201,7 +210,7 @@ def run_paper(
                 )
             )
         if env.status != "ok":
-            blocked = f"{stage.name} {env.status}"
+            lost[stage.name] = f"{stage.name} {env.status}"
             continue
         assert output is not None
         outputs[stage.name] = output

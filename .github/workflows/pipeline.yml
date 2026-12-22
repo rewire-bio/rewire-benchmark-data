@@ -56,6 +56,11 @@ on:
         required: false
         type: boolean
         default: false
+      table_reader:
+        description: "Reader of PDF tables for the structure stage: empty (PDFs not read), ruling-lines, or a model id priced in kb/pipeline/agent/table_reader.py such as openai/gpt-5.6-luna (paid inside cap_usd)"
+        required: false
+        type: string
+        default: ""
       link_matcher:
         description: "Matcher of the link stage: ranked (free) or model (paid, inside cap_usd)"
         required: false
@@ -110,6 +115,7 @@ env:
   CAP_USD: ${{ inputs.cap_usd || vars.PIPELINE_AUTO_CAP_USD || '0' }}
   FORCE: ${{ inputs.force || false }}
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
+  PIPELINE_TABLE_READER: ${{ inputs.table_reader }}
   LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
   PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}

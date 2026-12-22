@@ -301,3 +301,10 @@ def test_rule_every_kind_of_address_has_a_resolver_and_a_standard():
     assert kinds == {"csv-cell", "sheet-cell", "xpath", "text-line", "pdf-rect"}
     readme = (HERE / "README.md").read_text()
     assert all(f"`{kind}`" in readme for kind in kinds)
+
+
+def test_a_file_with_no_telling_name_is_sniffed_from_its_bytes():
+    assert read.kind_of("abc123", TSV) == "tsv" and read.kind_of("abc123", b"a,b\n1,2\n3,4\n") == "csv"
+    assert read.kind_of("abc123", README) == "text" and read.kind_of("abc123", b"one, two\nthree\n") == "text"
+    assert read.kind_of("abc123", b"\xff\xfe\x00") == "" and read.kind_of("abc123", b"a\x00b\n") == ""
+    assert read.kind_of("abc123", b"\n\n") == ""

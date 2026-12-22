@@ -1,6 +1,9 @@
 """Stage extract: every printed value in the paper, read by the pinned extractor (kb/extractor/run.py).
 
-Input: the archived paper. Output: the extractor's document. Version: the extractor's own version
+Input: the archived paper and its source store. Output: the extractor's document, with the address
+of each value in the store (`printed_at`): the extractor says which file and cell, or which
+sentence, and `structure.locate` finds the same text there or refuses. A value with no address is
+counted by reason in the eval's notes, never dropped. Version: the extractor's own version
 (a fingerprint of its code, prompts, model and settings). A document the bucket runner already
 stored at `derived/extractions/<version>/` is adopted when it was read from the paper's current
 files, so the pipeline does not pay twice for the same paper.
@@ -8,7 +11,8 @@ files, so the pipeline does not pay twice for the same paper.
 Paid: model calls are made through the extractor's answer cache, inside what is left of the run's
 cap. Stored answers replay for free.
 
-Eval, free: shape checks for every paper (values with a file, with labels, by kind). For a paper in
+Eval, free: shape checks for every paper (values with a file, with labels, with an address, by
+kind). For a paper in
 the dev gold, recall, precision and F1 on its primary gold cells with the gold scorer
 (kb/gold/SCORER.md), the same measure as the extraction ledger.
 """
@@ -23,8 +27,10 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import legacy
-from kb.pipeline.contracts import EvalResult, Extraction, Work
+from kb.pipeline.contracts import EvalResult, ExtractedValue, Extraction, Structured, Work
 from kb.pipeline.stage import Context, Skip, Stage, Stop
+from kb.pipeline.structure.locate import Found, Locator
+from kb.pipeline.structure.model import Document
 
 GOLD = legacy.KB / "gold/dev"
 DEV_SOURCES = legacy.KB / "experiments/dev-sources.json"
@@ -79,6 +85,43 @@ def remap(records: list[dict[str, Any]], ours: dict[str, str], theirs: dict[str,
     return out
 
 
+def place_of(path: str, placed: list[dict[str, Any]]) -> tuple[str | None, str | None, str]:
+    """The archived file a value's path is in: its sha256, the member inside it when the file is an
+    archive (its path in the extractor's folder ends in /), and why not when there is none."""
+    for f in sorted(placed, key=lambda f: -len(f["path"])):
+        inside = f["path"].endswith("/") and path.startswith(f["path"])
+        if path == f["path"] or inside:
+            if "origin" in f:
+                return None, None, "read from a code repository, which is not archived"
+            return f["sha256"], path[len(f["path"]) :] if inside else None, ""
+    return None, None, "the value names no file of the paper"
+
+
+def located(record: ExtractedValue, locator: Locator, placed: list[dict[str, Any]]) -> Found:
+    if record.kind == "figure":
+        return None, "read from a figure, which the store does not read"
+    sha, member, why = place_of(record.file or "", placed)
+    if sha is None:
+        return None, why
+    if record.kind == "text":
+        return locator.sentence(sha, record.value, getattr(record, "context", None) or "", member=member)
+    ref, file = record.table_ref or "", record.file or ""
+    sheet = ref[len(file) + 1 :] if ref.startswith(file + "!") else None
+    return locator.cell(sha, record.value, member=member, sheet=sheet, at=record.address, labels=record.labels)
+
+
+def addressed(doc: Extraction, document: Document, placed: list[dict[str, Any]]) -> Extraction:
+    """The document with `printed_at` on every value the store prints at the place the extractor
+    gave, and the count of the others by reason in `not_addressed`."""
+    locator, records, missed = Locator(document), [], {}
+    for record in doc.records:
+        found, why = located(record, locator, placed)
+        if found is None:
+            missed[why] = missed.get(why, 0) + 1
+        records.append(record.model_copy(update={"printed_at": found}))
+    return doc.model_copy(update={"records": records, "not_addressed": dict(sorted(missed.items()))})
+
+
 def shape(doc: Extraction) -> dict[str, float | int | None]:
     n = len(doc.records)
     kinds: dict[str, int] = {}
@@ -88,6 +131,7 @@ def shape(doc: Extraction) -> dict[str, float | int | None]:
         "values": n,
         "with_file": round(sum(bool(r.file) for r in doc.records) / n, 4) if n else None,
         "with_labels": round(sum(bool(r.labels) for r in doc.records) / n, 4) if n else None,
+        "with_address": round(sum(r.printed_at is not None for r in doc.records) / n, 4) if n else None,
         **{f"values_{k}": v for k, v in sorted(kinds.items())},
     }
 
@@ -97,18 +141,24 @@ class ExtractStage(Stage):
     folder = "extract"
     adopt_folder = "extractions"  # where extract-bucket.yml stores bare extraction documents
     output = Extraction
-    needs = ("archive",)
+    needs = ("archive", "structure")
 
     def ready(self) -> str | None:
         return None if legacy.exists("extractor/run.py") else "kb/extractor/run.py is missing"
 
-    def code_files(self) -> list[Path]:
-        return [legacy.KB / "extractor/run.py"]
-
     def version(self) -> str:
         return extractor().version()
 
-    def adopt(self, raw: dict[str, Any], work: Work) -> Extraction | None:
+    def code_files(self) -> list[Path]:
+        return [legacy.KB / "extractor/run.py", Path(__file__)]
+
+    def finish(self, doc: Extraction, work: Work, inputs: dict[str, BaseModel]) -> Extraction:
+        store = inputs["structure"]
+        assert isinstance(store, Structured)
+        placed = getattr(doc, "files", None) or extractor().paper_files(work.model_dump())
+        return addressed(doc, store.document, placed)
+
+    def adopt(self, raw: dict[str, Any], work: Work, inputs: dict[str, BaseModel]) -> Extraction | None:
         """A document the bucket runner stored, when it was made from this paper's current files."""
         ex = extractor()
         if raw.get("extractor_version") != self.version():
@@ -116,7 +166,7 @@ class ExtractStage(Stage):
         files = sorted(f["sha256"] for f in ex.paper_files(work.model_dump()))
         if sorted(raw.get("sources") or []) != files or not ex.repositories_read(raw, work.model_dump()):
             return None
-        return Extraction.model_validate(raw)
+        return self.finish(Extraction.model_validate(raw), work, inputs)
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Extraction:
         ex = extractor()
@@ -138,7 +188,7 @@ class ExtractStage(Stage):
         ctx.budget.charge(session.spent)
         if doc is None:
             raise Skip("a file of the paper is not in the object cache")
-        return Extraction.model_validate(doc)
+        return self.finish(Extraction.model_validate(doc), work, inputs)
 
     def cost(self, output: BaseModel) -> float:
         assert isinstance(output, Extraction)
@@ -148,8 +198,10 @@ class ExtractStage(Stage):
         assert isinstance(output, Extraction)
         metrics = shape(output)
         paper = ctx.settings.get("gold_papers", gold_papers)().get(work.work_id.lower())
+        missed = [f"no address, {why}: {n}" for why, n in output.not_addressed.items()]
         if not paper:
-            return EvalResult(status="measured", metrics=metrics, notes=["not a dev gold paper: shape checks only"])
+            notes = ["not a dev gold paper: shape checks only", *missed]
+            return EvalResult(status="measured", metrics=metrics, notes=notes)
         ledger = legacy.module("ledger")
         gold_dir = ctx.settings.get("gold_dir", GOLD)
         gold, items = ledger.load_gold(gold_dir / paper)
@@ -180,4 +232,4 @@ class ExtractStage(Stage):
             if bar is None or scores["f1_primary"] is None
             else ("pass" if scores["f1_primary"] >= bar else "fail")
         )
-        return EvalResult(status=status, metrics=metrics, notes=[f"dev gold paper {paper}"])
+        return EvalResult(status=status, metrics=metrics, notes=[f"dev gold paper {paper}", *missed])

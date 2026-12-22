@@ -253,7 +253,7 @@ Schema: [document.schema.json](../../kb/pipeline/structure/document.schema.json)
 | S4 | A file or archive member that was not read MUST be listed in `unread` with the reason. | `kb/pipeline/tests/test_structure.py::test_unreadable_file_is_reported_not_raised` |
 | S5 | A model MAY propose a table's grid. Every stored character and its place MUST come from the file. A cell that cannot be found there is left out and counted in `unread`. | `kb/pipeline/tests/test_structure_pdf.py::test_cells_take_their_text_and_place_from_the_text_layer` |
 | S6 | Two stores made by different code, or with a different table reader, MUST have different parser versions. The version is 12 hex digits of the sha256 of the package's code and the reader's name. | `kb/pipeline/structure/store.py::version`, `kb/pipeline/tests/test_structure.py::test_check_follows_table_addresses_and_the_version_names_the_reader` |
-| S7 | A stage that writes the store from the archive MUST run before extraction, for every work with a full text or data files. | Gap G1 |
+| S7 | A stage that writes the store from the archive MUST run before extraction, for every work with a full text or data files. | `kb/pipeline/tests/test_stages.py::test_stage_order_and_aliases`, `kb/pipeline/tests/test_stage_structure.py::test_markup_and_data_are_read_and_the_articles_pdf_is_left_to_its_markup` |
 | S8 | The store MUST cover every way a source prints results: tables, prose, figures and scanned pages. | Gap G5 |
 
 ### 6.2 Reading a source
@@ -345,7 +345,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | Stage | Reads | Writes | Must | Must not |
 | --- | --- | --- | --- | --- |
 | `archive` | Bucket index, article files | [Archived](schemas/stage-archived.schema.json) | Check that an article file is a full text | Change a file |
-| `structure` (G1) | Archived files | Source store (section 6) | Address everything it stores | Interpret |
+| `structure` | Archived files | [Structured](schemas/stage-structured.schema.json): the source store (section 6) | Address everything it stores | Interpret |
 | `extract` | Source store | [Extraction](schemas/stage-extraction.schema.json) | Give each value as printed, with its address | Convert, round or name entities |
 | `link` | Extraction, `Index`, record store | [Links](schemas/stage-links.schema.json) | Choose a record or say new, from the value's context | Read the paper's own stored records |
 | `records` | Extraction, links, `Index` | [RecordBatch](schemas/stage-recordbatch.schema.json) | Write `needs_review` records that keep each value's address | Write to the record store |
@@ -388,7 +388,7 @@ The fields of each record kind, the link relations and the public set are fixed 
 | `archive/` | 1 | `archive-build.yml` | In force |
 | `inbox/` | 1, waiting | Archival agent and people | In force |
 | `index/` | 2 | `archive-build.yml` | In force |
-| `derived/structure/` | 2 | The structure stage | Specified, not built (G1) |
+| `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link does not read it yet (G3) |
 | `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
 | `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
 | `extractions/2f6ceabd7d7c/`, `works/`, `<sha256>.gz` | | | Legacy. Kept until Tim agrees to delete them |
@@ -420,8 +420,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 
 | Gap | Today | Closed by |
 | --- | --- | --- |
-| G1 | No stage writes the source store. The code exists and is tested; nothing calls it on the bucket. | A `structure` stage between `archive` and `extract` |
-| G2 | Extract gives a file path and a cell such as `r3c2`, not an address. Values read from PDFs, figures and prose have no cell at all. | Extract reading the store and copying each cell's address |
+| G2 | Extract puts an address (`printed_at`) on each value the store prints at the place the extractor names: table and sheet cells, and prose by its sentence (`kb/pipeline/tests/test_structure_locate.py`). Values from PDF tables are addressed only when the run names a PDF table reader, and values from figures and code repositories never. The extractor still parses the files itself (G3). | Extract taking PDF tables from the store, and a reader for figures (G5) |
 | G3 | Extract, the metric step and the agents parse source files themselves. | Moving them onto `Index`, with an import test like the store's own |
 | G4 | The record check accepts a result with any free-text locator. | A typed `locator` in the attribute registry, required on new results, once G2 is closed |
 | G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |

@@ -1,5 +1,54 @@
 {
  "$defs": {
+  "Address": {
+   "additionalProperties": false,
+   "properties": {
+    "file": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "File",
+     "type": "string"
+    },
+    "member": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Member"
+    },
+    "kind": {
+     "enum": [
+      "csv-cell",
+      "sheet-cell",
+      "xpath",
+      "text-line",
+      "pdf-rect"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "value": {
+     "title": "Value",
+     "type": "string"
+    },
+    "exact": {
+     "title": "Exact",
+     "type": "string"
+    }
+   },
+   "required": [
+    "file",
+    "kind",
+    "value",
+    "exact"
+   ],
+   "title": "Address",
+   "type": "object"
+  },
   "ExtractedValue": {
    "additionalProperties": true,
    "description": "One printed value. Text results also carry system, metric, dataset and unit as printed.",
@@ -51,6 +100,17 @@
      ],
      "default": null,
      "title": "Address"
+    },
+    "printed_at": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Address"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     },
     "labels": {
      "default": [],
@@ -156,6 +216,14 @@
    },
    "default": {},
    "title": "Model Calls",
+   "type": "object"
+  },
+  "not_addressed": {
+   "additionalProperties": {
+    "type": "integer"
+   },
+   "default": {},
+   "title": "Not Addressed",
    "type": "object"
   },
   "records": {
