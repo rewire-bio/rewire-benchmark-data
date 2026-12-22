@@ -172,11 +172,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     store = Store(args.root)
     report = runner.run(works, stages, store, ctx, start, stop, args.force)
+    print(f"{runner.now()} stages done; scoring end to end", file=sys.stderr, flush=True)
     report.e2e = end_to_end(works, stages, report, store)
     path = store.write_report(report)
     text = table(report)
     print(text)
-    print(f"\nreport: {path}")
+    print(f"\nreport: {path}", flush=True)
     if args.summary:
         args.summary.write_text(text + "\n")
     errors = any(r.status == "error" for p in report.papers for r in p.stages)
