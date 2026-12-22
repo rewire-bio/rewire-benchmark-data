@@ -8,13 +8,13 @@ eval that scores its output for that paper and costs nothing.
 |---|---|---|---|---|
 | `archive` | `kb/works/check_bytes.py` | the work manifest and a byte check of each article file | passes when at least one article file is a full text | archival agent thread |
 | `structure` | `kb/pipeline/structure` (PDF tables need a reader: `PIPELINE_TABLE_READER` or the workflow input `table_reader`, a model id priced in `kb/pipeline/agent/table_reader.py`, paid inside the run's cap; empty leaves PDFs unread) | the source store: every table as cells and every paragraph as a passage, each with an address into the archived file | every address followed back to the archived bytes; counts of tables, cells, passages, unread files and PDF cells not placed | linking design thread |
-| `extract` (alias `intake`) | `kb/extractor/run.py` | every printed value, with file, table, cell and labels | shape checks; on dev gold papers recall, precision and F1 with the gold scorer | intake agent thread |
+| `extract` (alias `intake`) | `kb/extractor/run.py` | every printed value, with file, table, cell and labels, and its address in the source store (`printed_at`) where the store prints it | shape checks, the share with an address and the rest counted by reason; on dev gold papers recall, precision and F1 with the gold scorer | intake agent thread |
 | `link` | `kb/linking` (`ranked` matcher; the model matcher with `PIPELINE_LINK_MATCHER=model` or the workflow input `link_matcher`, paid inside the run's cap) | the system, benchmark and dataset record each value belongs to | share linked; on papers in the linking benchmark, found, wrong, duplicate and merged | rebuild thread |
 | `records` | `kb/intake/records.py` (PR 688) | the `needs_review` record batch, entity and metric requests | contract, no dangling links, every result has an evaluation, share of values kept | intake agent thread |
 | `compare` | `kb/compare/compare.py` | pinned results reproduced, changed, missing; comparison-ready share | the downstream requirements check | rebuild thread |
 
 A stage whose code is not merged yet runs as a stub: the run goes on, the report names it, and the
-stages after it are skipped for that paper. A stage that fails or skips a paper stops only the stages that need its output: nothing reads `structure` yet, so a paper it cannot read still goes on to `extract`. Today `records` (PR 688) and `compare` (PR 687) are stubs; each becomes real when its PR merges.
+stages after it are skipped for that paper. A stage that fails or skips a paper stops only the stages that need its output: `extract` needs `structure`, so a paper whose store cannot be built is not extracted; a paper with nothing readable gets an empty store and is still extracted. Today `records` (PR 688) and `compare` (PR 687) are stubs; each becomes real when its PR merges.
 
 ## Commands
 

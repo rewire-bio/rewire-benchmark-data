@@ -58,9 +58,9 @@ def stored(stage: Stage, version: str, work: Work, store: Store) -> tuple[Envelo
     return env, stage.output.model_validate(env.payload) if env.status == "ok" else None
 
 
-def adopted(stage: Stage, version: str, work: Work, store: Store) -> BaseModel | None:
+def adopted(stage: Stage, version: str, work: Work, store: Store, inputs: dict[str, BaseModel]) -> BaseModel | None:
     """An output written outside the pipeline (the bucket runner's extractions), when the stage accepts it."""
-    adopt: Callable[[dict[str, Any], Work], BaseModel | None] | None = getattr(stage, "adopt", None)
+    adopt: Callable[..., BaseModel | None] | None = getattr(stage, "adopt", None)
     legacy_folder = getattr(stage, "adopt_folder", None)
     if adopt is None or legacy_folder is None:
         return None
@@ -68,7 +68,7 @@ def adopted(stage: Stage, version: str, work: Work, store: Store) -> BaseModel |
     if not path.is_file():
         return None
     try:
-        return adopt(json.loads(path.read_text()), work)
+        return adopt(json.loads(path.read_text()), work, inputs)
     except (ValueError, ValidationError):
         return None
 
@@ -119,7 +119,11 @@ def run_paper(
         }
         inputs = {n: outputs[n] for n in stage.needs}
         env, output = stored(stage, version, work, store)
-        if env is None and (output := adopted(stage, version, work, store)) is not None:
+        # An output written outside the pipeline is taken when nothing current is stored: either
+        # nothing at all, or an output made from other inputs or under an older contract.
+        current = env is not None and env.input_sha256 == input_sha and env.contract == contract
+        if not current and (taken := adopted(stage, version, work, store, inputs)) is not None:
+            output = taken
             env = Envelope(
                 **common,
                 status="ok",

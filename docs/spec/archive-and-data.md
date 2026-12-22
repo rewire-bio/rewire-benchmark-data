@@ -387,7 +387,7 @@ The fields of each record kind, the link relations and the public set are fixed 
 | `archive/` | 1 | `archive-build.yml` | In force |
 | `inbox/` | 1, waiting | Archival agent and people | In force |
 | `index/` | 2 | `archive-build.yml` | In force |
-| `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`; extract and link do not read it yet (G2, G3) |
+| `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link does not read it yet (G3) |
 | `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
 | `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
 | `extractions/2f6ceabd7d7c/`, `works/`, `<sha256>.gz` | | | Legacy. Kept until Tim agrees to delete them |
@@ -419,7 +419,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 
 | Gap | Today | Closed by |
 | --- | --- | --- |
-| G2 | Extract gives a file path and a cell such as `r3c2`, not an address. Values read from PDFs, figures and prose have no cell at all. | Extract reading the store and copying each cell's address |
+| G2 | Extract puts an address (`printed_at`) on each value the store prints at the place the extractor names: table and sheet cells, and prose by its sentence (`kb/pipeline/tests/test_structure_locate.py`). Values from PDF tables are addressed only when the run names a PDF table reader, and values from figures and code repositories never. The extractor still parses the files itself (G3). | Extract taking PDF tables from the store, and a reader for figures (G5) |
 | G3 | Extract, the metric step and the agents parse source files themselves. | Moving them onto `Index`, with an import test like the store's own |
 | G4 | The record check accepts a result with any free-text locator. | A typed `locator` in the attribute registry, required on new results, once G2 is closed |
 | G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |

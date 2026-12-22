@@ -12,6 +12,7 @@ import io
 import re
 import zipfile
 from collections.abc import Iterator
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from kb.pipeline.structure import pdf
@@ -109,8 +110,19 @@ def column_number(letters: str) -> int:
     return n
 
 
-def shown(value: Any) -> str:
-    return "" if value is None else clean(str(value))
+FIXED = re.compile(r"#*(,?)#*0(?:\.(0+))?(%?)")
+
+
+def shown(value: Any, number_format: str = "General") -> str:
+    """A sheet cell as the sheet prints it. A number with a fixed number of decimals (0.000, #,##0.0,
+    0.0%) is printed with them, rounded half up as a spreadsheet does; anything else as stored."""
+    fixed = FIXED.fullmatch(number_format or "")
+    if value is None or not fixed or isinstance(value, bool) or not isinstance(value, int | float):
+        return "" if value is None else clean(str(value))
+    comma, decimals, percent = fixed.groups()
+    number = Decimal(repr(value)) * (100 if percent else 1)
+    rounded = number.quantize(Decimal(1).scaleb(-len(decimals or "")), rounding=ROUND_HALF_UP)
+    return f"{rounded:{',' if comma else ''}f}{percent}"
 
 
 def workbook(data: bytes) -> Any:
@@ -127,7 +139,7 @@ def read_sheets(data: bytes, at: dict[str, Any], number: int) -> list[Table]:
         cells = []
         for row in sheet.iter_rows():
             for cell in row:
-                text = shown(cell.value)
+                text = shown(cell.value, cell.number_format)
                 if not text:
                     continue
                 value = f"'{sheet.title}'!{column_letters(cell.column)}{cell.row}"
@@ -372,7 +384,8 @@ def resolve(address: Address, data: bytes, name: str = "", cache: dict | None = 
             return clean(parsed[int(found.group(1)) - 1][int(found.group(2)) - 1])
         if address.kind == "sheet-cell":
             sheet = parsed[found.group(1)]
-            return shown(sheet.cell(row=int(found.group(3)), column=column_number(found.group(2))).value)
+            cell = sheet.cell(row=int(found.group(3)), column=column_number(found.group(2)))
+            return shown(cell.value, cell.number_format)
         if address.kind == "xpath":
             return text_of(at_path(parsed, address.value))
         if address.kind == "pdf-rect":

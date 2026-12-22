@@ -7,7 +7,7 @@ import hashlib
 import pytest
 
 from kb.pipeline.contracts import Work
-from kb.pipeline.stage import Skip, Stop
+from kb.pipeline.stage import Stop
 from kb.pipeline.stages import structure
 from kb.pipeline.structure import store
 
@@ -79,14 +79,16 @@ def test_a_pdf_only_paper_needs_a_reader(ctx, monkeypatch):
         stage.settings()
 
 
-def test_nothing_readable_skips_and_a_bad_address_is_refused(ctx, monkeypatch):
+def test_nothing_readable_is_an_empty_store_and_a_bad_address_is_refused(ctx, monkeypatch):
     monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
     paper, held = work(("supplement", TSV), big=structure.MAX_BYTES + 1)
     ctx.settings["read_object"] = held.get
-    with pytest.raises(Skip, match="could be read"):
-        structure.StructureStage().run(paper, {}, ctx)
+    stage = structure.StructureStage()
+    empty = stage.run(paper, {}, ctx)
+    assert not empty.document.files and list(empty.document.unread.values()) == ["larger than the limit"]
+    assert stage.evaluate(paper, empty, {}, ctx).status == "fail"
     paper, held = work(("supplement", TSV))
     monkeypatch.setattr(store, "check", lambda doc, read: ["t1 r1 c1: moved"])
     with pytest.raises(store.Unfaithful, match="1 addresses do not resolve"):
-        structure.StructureStage().run(paper, {}, ctx)
-    assert structure.StructureStage().cost(paper) == 0.0
+        stage.run(paper, {}, ctx)
+    assert stage.cost(paper) == 0.0

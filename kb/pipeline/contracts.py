@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from kb.pipeline.structure.model import Document
+from kb.pipeline.structure.model import Address, Document
 
 SHA256 = r"^[0-9a-f]{64}$"
 
@@ -86,7 +86,8 @@ class ExtractedValue(Open):
     value: str
     file: str | None = None
     table_ref: str | None = None
-    address: str | None = None
+    address: str | None = None  # the extractor's own cell name (C7, r3c2); not an address
+    printed_at: Address | None = None  # where the archived file prints the value (stage extract)
     labels: list[str] = []
     system: str | None = None
     metric: str | None = None
@@ -103,6 +104,7 @@ class Extraction(Open):
     sources: list[str] = []
     cost_usd: float = 0.0
     model_calls: dict[str, int] = {}
+    not_addressed: dict[str, int] = {}  # values with no `printed_at`, counted by reason
     records: list[ExtractedValue]
 
 

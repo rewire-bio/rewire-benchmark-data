@@ -5,9 +5,10 @@ import types
 import pytest
 
 from kb.pipeline import legacy, stages
-from kb.pipeline.contracts import Archived, Extraction, Links, RecordBatch
+from kb.pipeline.contracts import Archived, Extraction, Links, RecordBatch, Structured
 from kb.pipeline.stage import Budget, Context, Skip, Stop
 from kb.pipeline.stages import archive, compare, extract, link, records
+from kb.pipeline.structure import store as structure_store
 
 from .conftest import SHA, XML, make_work
 
@@ -69,6 +70,15 @@ class Session:
         return {"data": None}
 
 
+def stored(*files: tuple[str, bytes], work_id: str = "doi:10.1/x") -> dict:
+    """The structure stage's output for these files, as the extract stage is handed it."""
+    document = structure_store.build(work_id, [(sha, "article-xml", sha[:12], data) for sha, data in files])
+    return {"structure": Structured(document=document)}
+
+
+STORED = stored((SHA, XML))
+
+
 def extraction_ctx(ctx, cap=1.0):
     ctx.budget = Budget(cap_usd=cap)
     ctx.settings.update(session=Session, read_object=lambda sha: XML if sha == SHA else None, gold_papers=lambda: {})
@@ -77,38 +87,42 @@ def extraction_ctx(ctx, cap=1.0):
 
 def test_extract_runs_the_pinned_extractor_and_charges_the_budget(ctx):
     stage = extract.ExtractStage()
-    out = stage.run(make_work(), {}, extraction_ctx(ctx))
+    out = stage.run(make_work(), STORED, extraction_ctx(ctx))
     assert isinstance(out, Extraction) and out.extractor_version == stage.version() and out.sources == [SHA]
     assert sorted(r.value for r in out.records if r.pred_id.startswith("column-roles:")) == ["0.80", "0.91"]
     assert ctx.budget.spent_usd > 0 and stage.cost(out) == out.cost_usd > 0 and stage.ready() is None
-    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert extract.__file__ in map(str, stage.code_files()) and stage.needs == ("archive", "structure")
+    ev = stage.evaluate(make_work(), out, STORED, ctx)
     assert ev.status == "measured" and ev.metrics["values"] == len(out.records) and ev.metrics["with_file"] == 1.0
+    cells = [r for r in out.records if r.kind == "table"]
+    assert cells and all(r.printed_at and r.printed_at.file == SHA and r.printed_at.exact == r.value for r in cells)
+    assert ev.metrics["with_address"] == round(sum(r.printed_at is not None for r in out.records) / len(out.records), 4)
 
 
 def test_extract_stops_at_the_cap_and_skips_missing_files(ctx):
     with pytest.raises(Stop):
-        extract.ExtractStage().run(make_work(), {}, extraction_ctx(ctx, cap=0.0))
+        extract.ExtractStage().run(make_work(), STORED, extraction_ctx(ctx, cap=0.0))
     ctx.settings["read_object"] = lambda sha: None
     ctx.budget = Budget(cap_usd=1.0)
     with pytest.raises(Skip):
-        extract.ExtractStage().run(make_work(), {}, ctx)
+        extract.ExtractStage().run(make_work(), STORED, ctx)
 
 
 def test_extract_adopts_only_a_current_document_of_the_same_files():
     stage = extract.ExtractStage()
     doc = {"work_id": "doi:10.1/x", "extractor_version": stage.version(), "sources": [SHA], "records": []}
-    assert stage.adopt(doc, make_work()).work_id == "doi:10.1/x"
-    assert stage.adopt({**doc, "sources": ["0" * 64]}, make_work()) is None
-    assert stage.adopt({**doc, "extractor_version": "old"}, make_work()) is None
+    assert stage.adopt(doc, make_work(), STORED).work_id == "doi:10.1/x"
+    assert stage.adopt({**doc, "sources": ["0" * 64]}, make_work(), STORED) is None
+    assert stage.adopt({**doc, "extractor_version": "old"}, make_work(), STORED) is None
     with_repo = make_work().model_copy(
         update={"code_repositories": [{"url": "https://github.com/lab/tool", "relation": "own"}]}
     )
-    assert stage.adopt(doc, with_repo) is None
+    assert stage.adopt(doc, with_repo, STORED) is None
     read = {
         **doc,
         "repositories": [{"url": "https://github.com/lab/tool", "repository": "x", "commit": "abc", "files": 1}],
     }
-    assert stage.adopt(read, with_repo).work_id == "doi:10.1/x"
+    assert stage.adopt(read, with_repo, STORED).work_id == "doi:10.1/x"
 
 
 def test_extract_scores_a_gold_paper_with_paths_mapped_to_the_gold(ctx, monkeypatch):

@@ -137,7 +137,7 @@ def test_a_new_version_writes_a_new_folder(tmp_path, ctx):
 class Adopting(Fake):
     adopt_folder = "legacy"
 
-    def adopt(self, raw, work):
+    def adopt(self, raw, work, inputs):
         return None if raw.get("bad") else self.output(value=raw["value"])
 
     def cost(self, output):
@@ -156,6 +156,23 @@ def test_outputs_written_outside_the_pipeline_are_adopted(tmp_path, ctx):
     assert report.papers[0].stages[0].reason == "adopted from the bucket runner"
     assert store.read("a", "v1", "doi:10.1/x").cost_usd == 0.1
     assert statuses(report, 1) == [("a", "ok", False)] and stage.calls == 2
+
+
+def test_an_outside_output_replaces_a_stored_one_made_from_other_inputs(tmp_path, ctx):
+    store = Store(tmp_path)
+    stages = [Fake("a"), Adopting("b", ("a",))]
+    runner.run([make_work()], stages, store, ctx)
+    assert stages[1].calls == 1 and store.read("b", "v1", "doi:10.1/x").payload == {"value": 2}
+    p = store.legacy_path("legacy", "v1", "doi:10.1/x")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"value": 7}))
+    again = runner.run([make_work()], stages, store, ctx)  # the stored output is current: left alone
+    assert statuses(again)[1] == ("b", "ok", True) and store.read("b", "v1", "doi:10.1/x").payload == {"value": 2}
+    changed = Fake("a", version="v2")
+    changed.run = lambda work, inputs, ctx: changed.output(value=5)  # a new input for b
+    report = runner.run([make_work()], [changed, stages[1]], store, ctx)
+    assert statuses(report)[1] == ("b", "ok", True) and report.papers[0].stages[1].reason.startswith("adopted")
+    assert store.read("b", "v1", "doi:10.1/x").payload == {"value": 7} and stages[1].calls == 1
 
 
 def test_store_and_report_files(tmp_path, ctx):

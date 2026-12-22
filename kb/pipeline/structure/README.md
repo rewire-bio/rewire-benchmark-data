@@ -33,6 +33,7 @@ Each rule names what enforces it. A rule with no enforcement is a wish; do not a
 | 7 | The type of a file comes from its bytes, then its name, never from the media type it was archived under. | `read.kind_of`; the archive test (a zip and a workbook both start `PK`) |
 | 8 | The parser version is 12 hex of the sha256 of this package's code and the PDF table reader's name, so two readers or two versions of the code never share a folder. | `store.version`; `test_check_follows_table_addresses_and_the_version_names_the_reader` |
 | 9 | The pipeline writes the store for every paper, in the `structure` stage straight after `archive`, and checks every address again in that stage's eval. A paper whose only full text is a PDF fails the eval until a table reader is set. | `kb/pipeline/stages/structure.py`; `test_stage_order_and_aliases`; `test_a_pdf_only_paper_needs_a_reader` |
+| 10 | The extract stage puts the store's address on each value (`printed_at`) and counts every value without one by reason. An address is given only where the store prints the value. | `kb/pipeline/stages/extract.py`; `test_extract_addresses_each_value_and_counts_the_rest_by_reason`; `test_a_place_that_prints_something_else_is_refused` |
 
 These tests run in `pipeline-ci.yml` on every pull request, inside the 90% coverage gate.
 
@@ -82,6 +83,28 @@ column 2, `p12` a passage. `Index.address(ref)` turns a reference into the stand
 `cite` accepts a reference only when the quote given is printed there. A step keeps the address,
 so its evidence can be followed back to the archived bytes without the store.
 
+## From a value to its address
+
+A step that already read a value from a file (the extractor) does not invent an address. It says
+where it read the value and `locate.Locator` finds the store's address, or refuses with the reason:
+
+```python
+from kb.pipeline.structure.locate import Locator
+
+found, why = Locator(doc).cell(sha256, "0.91", sheet="Table S2", at="C7")        # a sheet or CSV cell
+found, why = Locator(doc).cell(sha256, "0.91", at="r3c2")                         # a markup cell, counted from 0
+found, why = Locator(doc).cell(sha256, "0.91", labels=["GLM", "AUROC"])           # no place: by text, labels break ties
+found, why = Locator(doc).sentence(sha256, "88%", "Precision reached 88% on ...")  # prose
+```
+
+At a named place the cell must print the value: the same text, the value inside it, or the same number
+with more digits. With no place the text must be equal and printed once, or the labels must choose
+one cell. Measured on the gold cells of seven dev papers held as public files (22 December): 9,407
+of 9,413 table and sheet cells found at their place, and the other six are sheet cells whose printed
+value the gold rounds differently (0.625 shown as 0.63, gold 0.62). By text and labels alone, 8,723
+of 9,413. A sheet number is stored as the sheet prints it (`read.shown`: a fixed number of decimals,
+thousands, per cent), which is what a reader of the sheet copies.
+
 ## PDF tables
 
 A PDF prints a table as loose words. `pdf.read_pdf` asks a reader for the grid of each table on a
@@ -95,8 +118,8 @@ go in `kb/pipeline/agent/ledger-tables.jsonl`; a reader becomes the default only
 
 ## Not built yet
 
-- **PDF prose and scanned PDFs.** PDF tables are read (below); a PDF's paragraphs are not yet passages,
+- **Captions and footnotes as passages.** A table's caption and footnotes are fields of the table; a
+  figure's caption is not read. 40 of 604 gold text values on the held papers are printed only there.
+- **PDF prose and scanned PDFs.** PDF tables are read (above); a PDF's paragraphs are not yet passages,
   and a PDF with no text layer gives no cells, because nothing could be checked.
 - **Old spreadsheets (.xls), Word files, JSON.** Listed as `unread`.
-- **Bucket wiring.** `build` takes bytes; a pipeline stage that reads the archive and writes
-  `derived/structure/` comes with the extract change.

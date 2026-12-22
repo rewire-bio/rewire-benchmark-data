@@ -13,6 +13,8 @@ model costs money: it is charged to the run's budget and stops the run at its ca
 setting, so each reader's outputs are stored under their own version.
 
 The article's PDF is not read when the article's markup is held, because it prints the same tables.
+A paper with no file the store can read still gets a document, empty and with each file listed as
+unread, so the stages after it run and report what they could not address.
 
 Eval, free: every address is followed back to the archived bytes once more, and the paper passes
 when all of them hold and the store has at least one table or passage.
@@ -28,7 +30,7 @@ from pydantic import BaseModel
 
 from kb.pipeline.agent import table_reader
 from kb.pipeline.contracts import EvalResult, Structured, Work
-from kb.pipeline.stage import Context, Skip, Stage, Stop
+from kb.pipeline.stage import Context, Stage, Stop
 from kb.pipeline.stages.archive import release_object
 from kb.pipeline.structure import pdf, store
 
@@ -74,8 +76,6 @@ class StructureStage(Stage):
                 unread[f"{f.sha256[:12]}:{f.role}"] = "the article's markup is read instead"
             else:
                 files.append((f.sha256, f.role, f.sha256[:12], data))
-        if not files:
-            raise Skip("none of the paper's files could be read")
         name = chosen_reader()
         reader: Any = None
         if name == RULES:
