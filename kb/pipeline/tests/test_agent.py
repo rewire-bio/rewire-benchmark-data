@@ -436,3 +436,10 @@ def test_cli_builds_its_own_runner(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         [],
     )
     assert made[0].provider == "anthropic" and made[0].model == "claude-sonnet-5-5"
+
+
+def test_nearest_skips_labels_left_out() -> None:
+    heading = {"labels": ["(0.1, 1]", "test_auroc", " mean "]}
+    assert metric.nearest(heading, {"mean": None, "test_auroc": "auroc"}) == "test_auroc"
+    assert metric.nearest(heading, {"mean": "accuracy", "test_auroc": "auroc"}) == "mean"
+    assert metric.nearest(heading, {"mean": None}) is None

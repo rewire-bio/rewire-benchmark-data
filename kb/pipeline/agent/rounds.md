@@ -129,7 +129,36 @@ one-call model 0.401. The dev set's biggest miss is 336 ", column " labels (no h
 all), which no metric step can name; dev is a poor target until the extractor gives those cells
 a label.
 
+Fallthrough (PR 773, general, code only): a heading whose nearest label the agent left out takes
+the next label's answer ("mean" under "test_auroc" takes auroc). The agent's questions do not
+change, so the branch replays main's stored answers for $0 and the comparison is exact.
+
+| run | set | mapping | right | wrong |
+| --- | --- | --- | --- | --- |
+| 51031877908 | gold | nearest label only (main, generic-concepts always on) | 362 | 7 |
+| 51035787837 | gold | fallthrough (replay) | 377 | 7 |
+| 51031882791 | hard | nearest label only | 43 | 6 |
+| 51035792204 | hard | fallthrough (replay) | 43 | 6 |
+
+Gold: 15 wins, 0 losses. Hard: no change. Kept. Flash on gold with workspace tools: 377 / 7 of 407.
+
+What the last 30 gold misses are (run 51035787837):
+
+- 13 look like answer-key faults: "INT", "TOL", "Rank-Optimised-BA" and "rank_TP53_BA" in a table
+  of median tool scores and ranks are stored as false-negative-count, and "FNR (false negative
+  rate)" is stored as f1-score.
+- 17 cannot be told apart from their labels and caption: RhoMax has two headings with the same
+  labels ("split 2", caption "Table 1") whose metrics differ (mean and median absolute error), and
+  a figure's pathway rows ("Immune System", "Learned rankers") take a different metric in each
+  panel. Only the cell's place in the table tells them apart.
+
+So answering per label has reached what the gold set can measure. The next gain needs the
+heading's cell locator (the pipeline's headings carry one; the gold questions do not), so it is
+measured end to end in the pipeline, not here.
+
 ## Fixes (always on)
+
+- 22 Dec (PR 773): fallthrough to the next named label (above), general.
 
 - 22 Dec: the generic-concepts note (a share or percentage with no more specific concept is
   "proportion", a number of items "count") is part of every metric agent's instructions (general).

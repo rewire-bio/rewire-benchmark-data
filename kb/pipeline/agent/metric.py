@@ -470,6 +470,12 @@ def majority(ballots: list[dict[str, str | None]]) -> dict[str, str | None]:
     return out
 
 
+def nearest(heading: dict, named: dict[str, str | None]) -> str | None:
+    """The heading's nearest label that the agent named a concept for. A label it left out ("mean",
+    "split 2") passes the heading on to the next one ("test_auroc")."""
+    return next((label.strip() for label in reversed(heading["labels"]) if named.get(label.strip())), None)
+
+
 def decide(
     headings: list[dict],
     vocab: Any,
@@ -536,7 +542,7 @@ def decide(
             print(f"no answer ({record['stop']}): {paper}")
             continue
         for heading in by_paper[paper]:
-            hit = next((label.strip() for label in reversed(heading["labels"]) if label.strip() in named), None)
+            hit = nearest(heading, named)
             got = {"metric": named[hit], "by": "agent"} if hit and named[hit] else lm.writer(heading, vocab)
             direction = vocab.directions.get(got["metric"]) if got["metric"] else None
             out[heading["id"]] = {**got, "direction": direction if direction in ("higher", "lower") else None}
