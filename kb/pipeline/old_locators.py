@@ -48,6 +48,7 @@ TABLE = re.compile(r"\btable\s*\.?\s*(s?\d+[a-z]?)\b", re.I)
 CONFIRMED = ("named cell", "words agree")
 NOT_READ = "none of the source's files is read by the store"
 NOWHERE = "no cell prints the value"
+IN_PDF = "the source is a PDF, whose tables this report does not read"
 SEVERAL = "several cells fit"
 VALUE_ONLY = "value only"
 ELSEWHERE = "the named cell prints something else"
@@ -149,6 +150,9 @@ def one(job: Job, get: Callable[[str], bytes | None]) -> list[dict]:
     then in the work's other files (a supplement is often filed under another record)."""
     work, files, mine = job
     held = [(f.sha256, f.role, f.sha256[:12], data) for f in files if (data := get(f.sha256)) is not None]
+    # Without a table reader the store takes only prose from a PDF, and parsing it is most of the time.
+    pdfs = {sha for sha, _, _, data in held if data.startswith(b"%PDF")}
+    held = [h for h in held if h[0] not in pdfs]
     locator = Locator(store.build(work.work_id, held))
     data_of, cache = {sha: data for sha, _, _, data in held}, {}
     rows = []
@@ -160,6 +164,8 @@ def one(job: Job, get: Callable[[str], bytes | None]) -> list[dict]:
                 found, how = place(r["value"], r["text"], [f.sha256 for f in files], locator)
             if found and read.resolve(found, data_of[found.file], found.file[:12], cache) != found.exact:
                 found, how = None, "the address does not lead back to the text"
+            if how == NOT_READ and pdfs & set(own):
+                how = IN_PDF
             address = found.model_dump(exclude_none=True) if found else None
             rows.append({"id": r["id"], "work_id": work.work_id, "how": how, "address": address})
     return rows
