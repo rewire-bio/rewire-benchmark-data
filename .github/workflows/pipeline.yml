@@ -62,10 +62,10 @@ on:
         type: string
         default: ""
       link_matcher:
-        description: "Matcher of the link stage: ranked (free) or model (paid, inside cap_usd)"
+        description: "Matcher of the link stage: ranked (free), model (paid, inside cap_usd) or resolve (two steps on the source store: name the system, then match it; paid, inside cap_usd)"
         required: false
         type: choice
-        options: [ranked, model]
+        options: [ranked, model, resolve]
         default: ranked
       link_context:
         description: "What the link stage is shown around each value: extractor (its labels as extracted) or store (plus the row and column labels and caption the source store prints there)"
