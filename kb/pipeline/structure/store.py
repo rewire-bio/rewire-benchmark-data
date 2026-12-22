@@ -97,6 +97,7 @@ create table tbl(id text primary key, label text, caption text, footnotes text, 
                  read_by text);
 create table cell(tbl text, row int, col int, row_span int, col_span int, header int, text text, address text);
 create index cell_at on cell(tbl, row, col);
+create index cell_address on cell(address);
 create virtual table passage using fts5(id unindexed, section, text, address unindexed);
 create virtual table caption using fts5(tbl unindexed, text);
 """
@@ -108,7 +109,12 @@ def save(doc: Document, folder: Path, read: Read) -> Path:
         raise Unfaithful(f"{len(misses)} of {len(addresses(doc))} addresses do not resolve: " + "; ".join(misses[:5]))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "document.json").write_text(doc.model_dump_json(indent=1) + "\n")
-    path = folder / "index.sqlite"
+    return write_index(doc, folder / "index.sqlite")
+
+
+def write_index(doc: Document, path: Path) -> Path:
+    """The search database of a document that was checked when it was stored."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
     db = sqlite3.connect(path)
     db.executescript(SCHEMA)
@@ -138,6 +144,17 @@ class Index:
 
     def __init__(self, path: Path):
         self.db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        self.read: dict[str, list[dict]] = {}
+
+    @classmethod
+    def of(cls, doc: Document, folder: Path) -> Index:
+        """The index of a stored document, for a stage that was handed the document itself."""
+        return cls(write_index(doc, folder / "index.sqlite"))
+
+    def at(self, address: Address) -> tuple[str, int, int] | None:
+        """The table, row and column of the cell with this address."""
+        sql = "select tbl, row, col from cell where address = ?"
+        return self.db.execute(sql, (address.model_dump_json(),)).fetchone()
 
     def find(self, query: str, k: int = 5) -> list[dict]:
         """Passages holding every word of the query, best first."""
@@ -196,7 +213,9 @@ class Index:
         numbers, after the nearest row above that prints a single label (a section of the table).
         """
         found = self.db.execute("select label, caption, footnotes from tbl where id = ?", (table,)).fetchone()
-        cells = self.cells(table)
+        if table not in self.read:  # the store is read-only, so a table is read once
+            self.read[table] = self.cells(table)
+        cells = self.read[table]
         at = [c for c in cells if covers(c, row, col)]
         if not found or not at:
             raise KeyError(f"no cell at row {row}, column {col} of {table}")

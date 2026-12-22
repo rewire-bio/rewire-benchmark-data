@@ -67,6 +67,12 @@ on:
         type: choice
         options: [ranked, model]
         default: ranked
+      link_context:
+        description: "What the link stage is shown around each value: extractor (its labels as extracted) or store (plus the row and column labels and caption the source store prints there)"
+        required: false
+        type: choice
+        options: [extractor, store]
+        default: extractor
       link_voters:
         description: "With link_matcher model: comma-separated Claude models that each answer; the majority wins (empty: Opus alone)"
         required: false
@@ -115,6 +121,7 @@ env:
   CAP_USD: ${{ inputs.cap_usd || vars.PIPELINE_AUTO_CAP_USD || '0' }}
   FORCE: ${{ inputs.force || false }}
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
+  PIPELINE_LINK_CONTEXT: ${{ inputs.link_context || 'extractor' }}
   PIPELINE_TABLE_READER: ${{ inputs.table_reader }}
   LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}

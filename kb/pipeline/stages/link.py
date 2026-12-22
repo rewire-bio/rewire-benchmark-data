@@ -1,12 +1,19 @@
 """Stage link: which model, benchmark and dataset record each extracted value belongs to.
 
-Input: the extraction. Output: one decision per value, made by a matcher from kb/linking (default
+Input: the extraction and the source store. Output: one decision per value, made by a matcher from kb/linking (default
 `ranked`, no model) against the store's names, with this paper's own records hidden.
 
 The environment variable PIPELINE_LINK_MATCHER=model makes the stage ask the model matcher
 (kb/linking/link_model.py) which candidate each value's labels and table caption name. That costs
 money, is charged to the run's budget and stops the run at its cap. The matcher is a setting, so the
 stage version differs between the two and their outputs are stored apart.
+
+PIPELINE_LINK_CONTEXT=store adds what the source store prints around each value: the row and column
+labels the extractor's own labels lack (a label printed once for a group of rows, the section a row
+stands under) and, where the extractor gave no caption, the table's label, caption and footnotes.
+The stage finds them through `structure.store.Index` from the value's address (`printed_at`) and
+opens no source file. The default is `extractor`, the labels as extracted, until a logged round
+shows that the store's context links more values. It is a setting too.
 
 Eval, free: the share of values given a system. For a paper in the linking benchmark
 (kb/linking/benchmark, built from the store's curated locators), the same matcher is scored on that
@@ -18,6 +25,7 @@ free; the model matcher's own score is kept by the linking-eval workflow in kb/l
 from __future__ import annotations
 
 import os
+import tempfile
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -25,8 +33,10 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import legacy, writer_rules
-from kb.pipeline.contracts import EvalResult, Extraction, LinkDecision, Links, Work
+from kb.pipeline.contracts import EvalResult, ExtractedValue, Extraction, LinkDecision, Links, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
+from kb.pipeline.structure import pdf
+from kb.pipeline.structure.store import Index
 
 LINKING = legacy.KB / "linking"
 SETS = ("dev", "test", "gold")
@@ -39,6 +49,39 @@ def chosen_matcher() -> str:
     if name not in MATCHERS:
         raise ValueError(f"PIPELINE_LINK_MATCHER must be one of {', '.join(MATCHERS)}, not {name!r}")
     return name
+
+
+CONTEXTS = ("extractor", "store")
+
+
+def chosen_context() -> str:
+    name = os.environ.get("PIPELINE_LINK_CONTEXT") or "extractor"
+    if name not in CONTEXTS:
+        raise ValueError(f"PIPELINE_LINK_CONTEXT must be one of {', '.join(CONTEXTS)}, not {name!r}")
+    return name
+
+
+def around(rec: ExtractedValue, index: Index) -> tuple[list[str], str]:
+    """What the store prints around a value: its row and column labels, and the table's caption.
+    Nothing for a value with no address, or one that is not a table cell."""
+    place = index.at(rec.printed_at) if rec.printed_at else None
+    if place is None:
+        return [], ""
+    found = index.context(*place)
+    caption = " ".join(x for x in (found["table"], found["caption"], found["footnotes"]) if x)
+    return [*found["rows"], *found["columns"]], caption
+
+
+def with_context(item: dict[str, Any], rec: ExtractedValue, index: Index) -> dict[str, Any]:
+    """The item with the store's labels that it lacks, after its own, and a caption if it has none."""
+    labels, caption = around(rec, index)
+    have = {pdf.squash(x) for x in item["labels"]}
+    more = []
+    for label in labels:
+        if pdf.squash(label) not in have:
+            have.add(pdf.squash(label))
+            more.append(label)
+    return {**item, "labels": item["labels"] + more, "caption": item["caption"] or caption, "from_store": len(more)}
 
 
 def out_of_credit(error: Exception) -> bool:
@@ -85,13 +128,15 @@ class LinkStage(Stage):
     name = "link"
     folder = "links"
     output = Links
-    needs = ("extract",)
+    needs = ("extract", "structure")
 
     def settings(self) -> dict[str, Any]:
         matcher = chosen_matcher()
+        # The default context is left out, so outputs made before the setting existed stay current.
+        context = {"context": chosen_context()} if chosen_context() != CONTEXTS[0] else {}
         if matcher == "model":
-            return {"matcher": matcher, "voters": legacy.module("link_model").voters()}
-        return {"matcher": matcher}
+            return {"matcher": matcher, "voters": legacy.module("link_model").voters(), **context}
+        return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:
         files = ["link_match.py", "link_catalogue.py", "link_store.py"]
@@ -129,19 +174,25 @@ class LinkStage(Stage):
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher_name = self.settings()["matcher"]
         paper = store_paper(work, cat)
+        context, index = chosen_context(), None
+        if context == "store":
+            structured = inputs["structure"]
+            assert isinstance(structured, Structured)
+            folder = ctx.workdir / "link-store"
+            folder.mkdir(parents=True, exist_ok=True)
+            index = Index.of(structured.document, Path(tempfile.mkdtemp(dir=folder)))
         items = []
         for rec in extraction.records:
             r = rec.model_dump()
-            items.append(
-                {
-                    "id": rec.pred_id,
-                    "labels": labels_of(r),
-                    "locator": " ".join(filter(None, [r.get("table_ref"), r.get("context")])),
-                    "caption": r.get("caption") or "",
-                    "paper": paper,
-                    "paper_title": work.title,
-                }
-            )
+            item = {
+                "id": rec.pred_id,
+                "labels": labels_of(r),
+                "locator": " ".join(filter(None, [r.get("table_ref"), r.get("context")])),
+                "caption": r.get("caption") or "",
+                "paper": paper,
+                "paper_title": work.title,
+            }
+            items.append(with_context(item, rec, index) if index else item)
         if matcher_name == "model":
             found = self.ask(items, cat, ctx) if items else {}
         else:
@@ -155,13 +206,22 @@ class LinkStage(Stage):
             )
             for item in items
         ]
-        return Links(work_id=work.work_id, paper=paper, matcher=matcher_name, decisions=decisions)
+        helped = sum(bool(item.get("from_store")) for item in items)
+        return Links(
+            work_id=work.work_id,
+            paper=paper,
+            matcher=matcher_name,
+            context=context,
+            values_with_store_labels=helped,
+            decisions=decisions,
+        )
 
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
         assert isinstance(output, Links)
         n = len(output.decisions)
         metrics: dict[str, float | int | None] = {
             "values": n,
+            "values_with_store_labels": output.values_with_store_labels,
             **{
                 f"{slot}_linked": round(sum(getattr(d, slot) is not None for d in output.decisions) / n, 4)
                 if n

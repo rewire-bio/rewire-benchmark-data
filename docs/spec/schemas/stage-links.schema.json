@@ -75,6 +75,16 @@
    "title": "Matcher",
    "type": "string"
   },
+  "context": {
+   "default": "extractor",
+   "title": "Context",
+   "type": "string"
+  },
+  "values_with_store_labels": {
+   "default": 0,
+   "title": "Values With Store Labels",
+   "type": "integer"
+  },
   "decisions": {
    "items": {
     "$ref": "#/$defs/LinkDecision"

@@ -248,6 +248,10 @@ def test_context_carries_a_group_label_down_its_rows(tmp_path):
     assert index.context("t1", 3, 3)["rows"] == ["A", "y"]
     assert index.context("t1", 4, 3)["rows"] == ["B", "z"]
     assert index.context("t1", 5, 3)["rows"] == []  # a row with no label of its own takes none
+    again = store.Index.of(doc, tmp_path / "again")  # a stage handed the stored document needs no files
+    cell = next(c for c in doc.tables[0].cells if c.text == "2")
+    assert again.at(cell.address) == ("t1", 3, 3) and again.context(*again.at(cell.address))["rows"] == ["A", "y"]
+    assert again.at(cell.address.model_copy(update={"value": "cell=9,9"})) is None
 
 
 def test_an_empty_delimited_file_has_no_table():
