@@ -218,7 +218,7 @@ class LinkStage(Stage):
             elif pred_id in out and found["named"]:
                 # no record matched: the name the paper gives the system goes to the writer, which
                 # would otherwise name a new system after the value's first label ("TF", "100M")
-                out[pred_id] = {**out[pred_id], "named": found["named"]}
+                out[pred_id] = {**out[pred_id], "named": found["named"], "quote": found.get("quote") or None}
         return out
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
@@ -256,7 +256,7 @@ class LinkStage(Stage):
             LinkDecision(
                 pred_id=item["id"],
                 labels=item["labels"],
-                **{k: found[item["id"]].get(k) for k in ("system", "benchmark", "dataset", "named")},
+                **{k: found[item["id"]].get(k) for k in ("system", "benchmark", "dataset", "named", "quote")},
             )
             for item in items
         ]

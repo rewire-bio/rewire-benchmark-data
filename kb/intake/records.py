@@ -536,6 +536,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             req["configuration"] = config_id
             # what the link stage read as the paper's name for the system ("ichorCNA" for a row "TF")
             req.setdefault("named", (match.get("system_name") or "").strip())
+            req.setdefault("quote", (match.get("system_quote") or "").strip())
             for other in pred.get("labels") or []:
                 if other and other != label and other not in req["beside"] and len(req["beside"]) < 6:
                     req["beside"].append(other)
@@ -649,15 +650,19 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             del requests[key]
     # Second pass. A label not judged a system ("TF", "100M") may stand under a system the link stage
     # read from the paper ("ichorCNA", "GenomeOcean"): those names are judged, and one that names a
-    # system becomes one record with every such label as its configuration.
+    # system becomes one record with every such label as its configuration. A label the judge refused
+    # on its own ("RhoMax", the paper's own model) is asked again with the words the reader took it from.
     under: dict[str, dict] = {}
     for key, req in requests.items():
-        if req.get("named") and req["named"].casefold() != key:
+        # the name read for a label, or the label itself when the reader gave the paper's words for it
+        if req.get("named") and (req["named"].casefold() != key or req.get("quote")):
             group = under.setdefault(req["named"].casefold(), {"name": req["named"], "kind": "model or method",
-                                                               "work_id": doc["work_id"], "where": [], "beside": [], "keys": []})
+                                                               "work_id": doc["work_id"], "where": [], "beside": [],
+                                                               "read": req.get("quote") or "", "keys": []})
             group["keys"].append(key)
             group["where"] += [w for w in req["where"] if w not in group["where"]][:3 - len(group["where"])]
-            group["beside"] += [x for x in [req["name"], *req["beside"]] if x not in group["beside"]][:6 - len(group["beside"])]
+            group["beside"] += [x for x in [req["name"], *req["beside"]]
+                                if x not in group["beside"] and x.casefold() != group["name"].casefold()][:6 - len(group["beside"])]
     asked = [{k: v for k, v in g.items() if k != "keys"} for g in under.values()]
     kinds = systems(asked, title) if systems and asked else {}
     for group in under.values():
@@ -670,7 +675,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
-            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside", "named")} for r in requests.values()),
+            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside", "named", "quote")} for r in requests.values()),
                                       key=lambda r: r["name"].casefold()),
             "metric_requests": sorted(({"printed": k, "values": n} for k, n in unknown_metrics.items()),
                                       key=lambda r: -r["values"])}

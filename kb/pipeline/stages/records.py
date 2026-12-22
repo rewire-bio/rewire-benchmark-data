@@ -59,7 +59,11 @@ def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
             return found
         decision = chosen[mention["id"]]
         # `system_name` is what the paper calls a system with no record: the writer names the new one by it
-        named = {"system_name": decision.named} if decision.named and not decision.system else {}
+        named = (
+            {"system_name": decision.named, "system_quote": decision.quote or ""}
+            if decision.named and not decision.system
+            else {}
+        )
         return {**found, "system": decision.system, **named}
 
     return matcher

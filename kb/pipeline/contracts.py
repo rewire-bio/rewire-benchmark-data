@@ -123,6 +123,7 @@ class LinkDecision(Closed):
     dataset: str | None = None
     # what the paper calls the system, where the linker read it and no record matched: a new entity's name
     named: str | None = None
+    quote: str | None = None  # the paper's words the linker gave for that name
 
 
 class Links(Closed):

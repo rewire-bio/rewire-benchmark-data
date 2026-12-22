@@ -698,11 +698,12 @@ def test_the_writer_takes_the_link_stages_system_when_the_model_chose_it():
     assert matcher({"id": "a"}, None) == {"system": None, "benchmark": "b", "dataset": None}
     assert matcher({"id": "z"}, None)["system"] == "r"
     decisions = [
-        {"pred_id": "a", "labels": [], "system": None, "named": "ichorCNA"},
+        {"pred_id": "a", "labels": [], "system": None, "named": "ichorCNA", "quote": "ichorCNA estimates TF"},
         {"pred_id": "b", "labels": [], "system": "model-b", "named": "ToolB"},
     ]
     matcher = records.matcher_from(Links(work_id="w", paper="p", matcher="resolve", decisions=decisions), ranked)
     assert matcher({"id": "a"}, None)["system_name"] == "ichorCNA" and "system_name" not in matcher({"id": "b"}, None)
+    assert matcher({"id": "a"}, None)["system_quote"] == "ichorCNA estimates TF"
 
 
 def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
@@ -837,6 +838,7 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
     ]
     # where no record matched, the name the paper gives the system is kept for the writer
     assert {d.pred_id: d.named for d in out.decisions if d.named} == {"b": "ToolA", "d": "ToolC", "f": "ToolC"}
+    assert {d.pred_id: d.quote for d in out.decisions if d.quote} == {"d": "ToolC got 0.6", "f": "ToolC got 0.6"}
     assert not any("Kept" in text for _, _, text in asked)
     # One reading call for each table and one for the values outside any, then one matching call for the paper.
     assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 4

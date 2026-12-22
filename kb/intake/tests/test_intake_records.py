@@ -366,22 +366,26 @@ def test_labels_not_judged_systems_go_under_the_system_the_link_stage_read_for_t
             pred("p5", "0.5", ["Odd", "AUROC"], address="r5c1")]
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     named = {"p1": {"system_name": "GenomeOcean"}, "p2": {"system_name": " GenomeOcean "},
-             "p4": {"system_name": "Bayesian LASSO"}, "p5": {"system_name": "Nothing"}}
-    asked = []
+             "p4": {"system_name": "Bayesian LASSO"}, "p5": {"system_name": "Nothing"},
+             "p3": {"system_name": "Other", "system_quote": "Other, our model, was trained on"}}
+    asked, read = [], {}
 
     def judge(candidates, title):
         asked.append(sorted(c["name"] for c in candidates))
-        return {"GenomeOcean": "model", "BLASSO": "method"}
+        read.update({c["name"]: c.get("read") for c in candidates if c.get("read")})
+        return {"GenomeOcean": "model", "BLASSO": "method", **({"Other": "model"} if read else {})}
 
     out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: named.get(q["id"], {}), records.Vocab(), systems=judge)
     # the labels are judged first, as they always were; only then the names read for the labels left
-    assert asked == [["100M", "4B", "BLASSO", "Odd", "Other"], ["GenomeOcean", "Nothing"]]
+    assert asked == [["100M", "4B", "BLASSO", "Odd", "Other"], ["GenomeOcean", "Nothing", "Other"]]
+    # a label the judge refused on its own is asked again with the paper's words the linker read it from
+    assert read == {"Other": "Other, our model, was trained on"}
     made = {r["name"]: r["id"] for r in out["records"] if r["kind"] in ("model", "method")}
-    assert sorted(made) == ["BLASSO", "GenomeOcean"] and out["counts"]["system_created"] == 2
+    assert sorted(made) == ["BLASSO", "GenomeOcean", "Other"] and out["counts"]["system_created"] == 3
     configs = {r["name"]: [x["target_id"] for x in r["links"]] for r in out["records"] if r["kind"] == "configuration"}
     assert configs == {"100M": [made["GenomeOcean"]], "4B": [made["GenomeOcean"]], "BLASSO": [made["BLASSO"]],
-                       "Odd": [], "Other": []}
-    assert [r["name"] for r in out["entity_requests"]] == ["Odd", "Other"]
+                       "Odd": [], "Other": [made["Other"]]}
+    assert [r["name"] for r in out["entity_requests"]] == ["Odd"]
     assert set(out["entity_requests"][0]) == {"name", "kind", "work_id", "where"}
 
 
