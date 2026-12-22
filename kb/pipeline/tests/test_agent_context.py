@@ -4,6 +4,8 @@ import io
 import zipfile
 from types import SimpleNamespace
 
+import pytest
+
 from kb.pipeline.agent import context_probe as probe
 from kb.pipeline.agent.context import Packet, grid_of, holding, number_of, packet, table_doc
 from kb.pipeline.agent.workspace import Doc, Workspace
@@ -117,11 +119,15 @@ class Session:
     def __init__(self):
         self.seen = []
 
-    def ask(self, model, system, content, schema, repeat, effort, max_tokens):
+    def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
         text = content[0]["text"]
         self.seen.append(text)
         self.answers_cost += 0.01
-        told = "c1: DRAGEN" in text
+        if prompt.startswith("You match"):
+            self.schema = schema
+            picks = [{"question": 1, "choice": "c1", "why": "same"}, {"question": 2, "choice": "New", "why": ""}]
+            return {"data": {"answers": [*picks, {"question": 9, "choice": "c1", "why": ""}]}}
+        told = "c1: DRAGEN" in text or prompt == probe.READ_PROMPT
         answers = [
             {"question": 1, "system": "DRAGEN", "change": "HS", "choice": "c1" if told else "new",
              "quote": "different DRAGEN modalities" if told else ""},
@@ -139,6 +145,11 @@ def test_run_scores_each_arm_on_the_same_questions(capsys):
     assert arms["packet"]["right_with_quote"] == 2
     assert entry["questions"] == 3 and arms["packet"]["cells"] == 4
     assert "Caption:" not in session.seen[0] and "a value printed there" not in session.seen[0]
+    # resolve: step one shows no candidates, step two gives each name one record
+    assert arms["resolve"]["right"] == 3
+    step_one, step_two = session.seen[-2:]
+    assert "Candidates" not in session.seen[-3] and "Candidates" not in step_one
+    assert "c1: DRAGEN" in step_two and "Question 2: GLM-5.1" in step_two
     assert "-++" in capsys.readouterr().out
 
 
@@ -147,6 +158,8 @@ def test_right_needs_the_record_or_a_new_name_that_agrees():
     assert not probe.right(None, new, Store())
     assert probe.right({"choice": "new", "system": "GLM-5.1 base"}, new, Store())
     assert not probe.right({"choice": "new", "system": "- hit labels"}, new, Store())
+    assert probe.right({"choice": "new", "system": "TheGLM-5.1 base"}, new, Store())
+    assert not probe.right({"choice": "dragen", "system": "GLM-5.1"}, new, Store())
     empty = probe.score([], {}, Store())
     assert empty["right_share"] is None and empty["right_per_paper"] is None
 
@@ -200,3 +213,15 @@ def test_paper_files_and_the_text_inside_a_deposit():
 def test_named_in_counts_records_by_line():
     assert probe.named_in("DRAGEN ran.\n\nDRAGEN again", "p", Catalogue()) == ["dragen"]
     assert probe.named_in("", "p", SimpleNamespace()) == []
+
+
+def test_kind_is_read_from_the_bytes():
+    assert probe.kind_of(b"%PDF") == ""
+    assert probe.kind_of(zipped({"README.md": "x"})) == "zip"
+    assert probe.kind_of(zipped({"xl/workbook.xml": "x"})) == ".xlsx"
+
+
+def test_match_names_without_a_name_asks_nothing():
+    answers = {1: {"system": "", "choice": None}}
+    probe.match_names(answers, "p", "", Catalogue(), {}, lambda *a: pytest.fail("asked"))
+    assert answers[1]["choice"] is None
