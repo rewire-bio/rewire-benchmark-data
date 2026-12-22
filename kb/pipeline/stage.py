@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -54,17 +55,29 @@ def fingerprint(files: Iterable[Path], settings: dict[str, Any] | None = None) -
 
 @dataclass
 class Budget:
-    """The spend allowed in one run, shared by every paid stage."""
+    """The spend allowed in one run, shared by every paid stage. When papers run at once, `shares`
+    is how many: a stage is offered its share of what is left, so the stages running together
+    cannot spend more than the cap between them."""
 
     cap_usd: float = 0.0
     spent_usd: float = 0.0
+    shares: int = 1
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    _mine: threading.local = field(default_factory=threading.local, repr=False, compare=False)
 
     @property
     def left(self) -> float:
-        return max(0.0, self.cap_usd - self.spent_usd)
+        return max(0.0, self.cap_usd - self.spent_usd) / max(self.shares, 1)
+
+    @property
+    def mine(self) -> float:
+        """What the calling thread has charged: one paper's spend when papers run at once."""
+        return getattr(self._mine, "usd", 0.0)
 
     def charge(self, usd: float) -> None:
-        self.spent_usd = round(self.spent_usd + usd, 6)
+        with self._lock:
+            self.spent_usd = round(self.spent_usd + usd, 6)
+        self._mine.usd = round(self.mine + usd, 6)
 
 
 @dataclass
