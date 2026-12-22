@@ -135,22 +135,28 @@ def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple
     return read
 
 
-def match_systems(read: dict, paper: str, title: str, catalogue: Any, records: dict, ask: Ask) -> None:
+def match_systems(
+    read: dict, paper: str, title: str, catalogue: Any, records: dict, ask: Ask, known: tuple[str, ...] = ()
+) -> None:
     """Step two. Each distinct name gets a record or "new", MATCHED_PER_CALL names to a call, and
     every answer that gave the name takes it as its "choice"."""
     names = list(dict.fromkeys(a["system"].lower() for a in read.values() if a["system"]))
     for start in range(0, len(names), MATCHED_PER_CALL):
         some = set(names[start : start + MATCHED_PER_CALL])
         held = [a for a in read.values() if a["system"].lower() in some]
-        probe.match_names(dict(enumerate(held)), paper, title, catalogue, records, ask)
+        probe.match_names(dict(enumerate(held)), paper, title, catalogue, records, ask, known)
 
 
 def resolve_paper(
-    values: list[ExtractedValue], index: Index, title: str, paper: str, catalogue: Any, records: dict, ask: Ask
-) -> dict[str, dict[str, Any]]:
+    values: list[ExtractedValue], index: Index, title: str, paper: str, catalogue: Any, records: dict, ask: Ask,
+    known: tuple[str, ...] = (),
+) -> dict[str, dict[str, Any]]:  # fmt: skip
+    """`known` are the records other values of the paper are already linked to. A name search finds
+    a record by its name, and a row called "Union" is not found under "Majority-vote consensus", so
+    the paper's known systems are offered for every name."""
     tables = {value.pred_id: table_of(value, index) for value in values}
     read = read_systems(grouped(values, tables), index, title, ask)
-    match_systems(read, paper, title, catalogue, records, ask)
+    match_systems(read, paper, title, catalogue, records, ask, known)
     out: dict[str, dict[str, Any]] = {}
     for value in values:
         named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))

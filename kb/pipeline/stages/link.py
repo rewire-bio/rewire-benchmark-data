@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+from collections import Counter
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,7 @@ LINKING = legacy.KB / "linking"
 SETS = ("dev", "test", "gold")
 MATCHERS = ("ranked", "model", "resolve")
 AGENT = Path(__file__).resolve().parent.parent / "agent"
+KNOWN = 30  # most of the paper's already linked systems offered to the two-step linker as candidates
 RESOLVE_MODEL = "claude-haiku-5-5"  # the model the context probe scored the two-step linker with
 FREE = "ranked"  # scores the benchmark key when the stage's own matcher costs money
 
@@ -202,11 +204,13 @@ class LinkStage(Stage):
                 content = [{"type": "text", "text": text}]
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=12000)["data"]
 
-            return resolve.resolve_paper(left, index, work.title or "", paper, cat, cat.store.records, ask)
+            return resolve.resolve_paper(left, index, work.title or "", paper, cat, cat.store.records, ask, known)
 
         # The free matcher's links are kept; the model is asked only about the values it left unlinked.
         out = {item["id"]: ranked(item, cat) for item in items}
         left = [rec for rec in extraction.records if not (out.get(rec.pred_id) or {}).get("system")]
+        linked = Counter(found["system"] for found in out.values() if found.get("system"))
+        known = tuple(system for system, _ in linked.most_common(KNOWN))
         named = self.paid(ctx, work_on) if left and items else {}
         for pred_id, found in named.items():
             if pred_id in out and found["system"]:
