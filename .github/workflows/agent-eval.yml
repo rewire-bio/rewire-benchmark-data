@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "Task (metric: which metric a heading names)"
+        description: "Task (metric: which metric a heading names; context: what the paper's context adds to linking, gold only)"
         required: true
         type: string
         default: "metric"
@@ -82,7 +82,7 @@ permissions:
 
 concurrency:
   # One run per setup at a time; different models, sets and settings run side by side.
-  group: agent-eval-${{ inputs.provider }}-${{ inputs.model }}-${{ inputs.set }}-${{ inputs.toolset }}-${{ inputs.tweaks }}-${{ inputs.votes }}-${{ inputs.repeat }}
+  group: agent-eval-${{ inputs.task }}-${{ inputs.provider }}-${{ inputs.model }}-${{ inputs.set }}-${{ inputs.toolset }}-${{ inputs.tweaks }}-${{ inputs.votes }}-${{ inputs.repeat }}
   cancel-in-progress: false
 
 jobs:
@@ -118,7 +118,7 @@ jobs:
       - run: uv sync --frozen
       - name: Check the inputs
         run: |
-          [[ "$TASK" =~ ^(metric)$ ]] || { echo "::error::task must be metric"; exit 1; }
+          [[ "$TASK" =~ ^(metric|context)$ ]] || { echo "::error::task must be metric or context"; exit 1; }
           [[ "$SET" =~ ^(dev|test|gold|hard)$ ]] || { echo "::error::set must be dev, test, gold or hard"; exit 1; }
           [[ "$REPEAT" =~ ^[0-9]$ ]] || { echo "::error::repeat must be 0 to 9"; exit 1; }
           [[ "$VOTES" =~ ^[1-9]$ ]] || { echo "::error::votes must be 1 to 9"; exit 1; }
@@ -140,8 +140,12 @@ jobs:
             aws s3 cp "s3://$R2_BUCKET/index/$f" "$RUNNER_TEMP/index/$f" --endpoint-url "$endpoint" --only-show-errors
           done
           data=(); [[ "$TOOLSET" == workspace ]] && data=(--data)
-          uv run python -m kb.pipeline.agent.cli keys --set "$SET" --papers "$PAPERS" --index "$RUNNER_TEMP/index" "${data[@]}" \
-            > "$RUNNER_TEMP/keys.txt"
+          if [ "$TASK" = context ]; then
+            uv run python -m kb.pipeline.agent.context_probe keys --index "$RUNNER_TEMP/index" > "$RUNNER_TEMP/keys.txt"
+          else
+            uv run python -m kb.pipeline.agent.cli keys --set "$SET" --papers "$PAPERS" --index "$RUNNER_TEMP/index" "${data[@]}" \
+              > "$RUNNER_TEMP/keys.txt"
+          fi
           echo "$(wc -l < "$RUNNER_TEMP/keys.txt") article files to read"
           while read -r sha key; do
             aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/objects/$sha" --endpoint-url "$endpoint" --only-show-errors
@@ -153,6 +157,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
+          if [ "$TASK" = context ]; then
+            export LLM_PROVIDER="$PROVIDER"
+            uv run python -m kb.pipeline.agent.context_probe run --index "$RUNNER_TEMP/index" --objects "$RUNNER_TEMP/objects" \
+              --model "$MODEL" --effort "$EFFORT" --cap-usd "$CAP_USD" --cache kb/linking/.cache
+            exit 0
+          fi
           reading=(--toolset "${TOOLSET%+images}")
           [[ "$TOOLSET" == *+images ]] && reading+=(--images)
           [[ "$VISION" != none ]] && reading+=(--vision-model "${VISION%@*}" --vision-cap-usd "${VISION#*@}")
