@@ -103,7 +103,14 @@ class AmpGeneratorRegressionTests(unittest.TestCase):
         archive_hashes = review["bound_artifacts_archive_sha256"]
         self.assertEqual(set(raw_hashes), expected_paths)
         self.assertEqual(set(archive_hashes), expected_paths)
+        with (ROOT / "data/omics/archived-copies.jsonl").open() as stream:
+            moved = {row["path"]: row for row in map(json.loads, stream)}
         for relative in sorted(expected_paths):
+            if relative in moved:  # the bytes are in the private archive; the manifest keeps both digests
+                self.assertFalse((ROOT / relative).exists(), relative)
+                self.assertEqual(moved[relative]["stored_sha256"], archive_hashes[relative], relative)
+                self.assertEqual(moved[relative]["sha256"], raw_hashes[relative], relative)
+                continue
             archived = (ROOT / relative).read_bytes()
             raw = gzip.decompress(archived) if relative.endswith(".gz") else archived
             self.assertEqual(digest(archived), archive_hashes[relative], relative)

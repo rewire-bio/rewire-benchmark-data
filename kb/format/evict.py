@@ -10,9 +10,10 @@ every flat object into a work. So a copy in git is a second copy that every clon
     python -m kb.format evict apply  [--root .] --plan plan.jsonl --present present.txt
     python -m kb.format evict restore [--root .] --objects <dir of <sha256>.gz> [path ...]
 
-`plan` lists the binary copies (PDF, gzip, zip, spreadsheets, Word files, notebooks) under
+`plan` lists every file under data/omics whose bytes the archive index lists, and the binary copies (PDF, gzip, zip, spreadsheets, Word files, notebooks) under
 `artifacts/` and `sources/` folders and the gzipped papers under `reviewed/`, leaving out files a
-test reads and files a source record names in `review_artifact`. Each line has the archive key and
+test reads. A source record's `review_artifact` keeps naming the path; the manifest gives its hash.
+Each line has the archive key and
 the digest of the bytes as committed, which review receipts (`review.json`) recorded.
 The workflow `.github/workflows/omics-evict.yml` uploads any planned file the bucket lacks and
 writes the keys it found to `present.txt`. `apply` then deletes only files whose key is present,
@@ -32,6 +33,8 @@ from pathlib import Path
 
 MANIFEST = Path("data/omics/archived-copies.jsonl")
 BINARY = (".pdf", ".gz", ".zip", ".xlsx", ".xlsm", ".xls", ".docx", ".ipynb", ".tar")
+# Facts we wrote down about a source, not a copy of it.
+OWN_NOTES = ".facts.json.gz"
 # Tests that read committed files by path; their files stay.
 TEST_GLOBS = ("tests/*.test.ts", "shared/**/*.test.ts", "kb/**/test_*.py")
 OMICS_PATH = re.compile(r"data/omics/[^\"'\s)]+")
@@ -43,25 +46,18 @@ def sha256(data: bytes) -> str:
 
 def candidate(path: str) -> bool:
     """A source copy by its place and type."""
-    if not path.endswith(BINARY):
+    if not path.endswith(BINARY) or path.endswith(OWN_NOTES):
         return False
     parts = path.split("/")
     return "artifacts" in parts or "sources" in parts or (len(parts) > 2 and parts[2] == "reviewed")
 
 
 def kept(root: Path) -> set[str]:
-    """Paths a test or a source record reads, which must stay in git."""
+    """Paths a test reads, which must stay in git."""
     keep: set[str] = set()
     for pattern in TEST_GLOBS:
         for test in root.glob(pattern):
             keep.update(OMICS_PATH.findall(test.read_text(encoding="utf-8", errors="ignore")))
-    sources = root / "data" / "entities" / "sources.jsonl"
-    if sources.is_file():
-        for line in sources.read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                artifact = json.loads(line).get("attributes", {}).get("review_artifact")
-                if isinstance(artifact, str):
-                    keep.add(artifact)
     return keep
 
 
@@ -108,8 +104,14 @@ def tracked(root: Path) -> list[str]:
 def plan(root: Path, paths: Iterable[str] | None = None) -> list[dict]:
     keep = kept(root)
     archived = archived_keys(root)
-    chosen = [p for p in (tracked(root) if paths is None else paths) if candidate(p) and p not in keep]
-    return [entry(root, p, archived) for p in sorted(chosen)]
+    lines = []
+    for path in sorted(tracked(root) if paths is None else paths):
+        if path in keep or not (root / path).is_file():
+            continue
+        line = entry(root, path, archived)
+        if candidate(path) or line["in_index"]:
+            lines.append(line)
+    return lines
 
 
 def apply(root: Path, lines: list[dict], present: set[str]) -> tuple[list[dict], list[dict]]:

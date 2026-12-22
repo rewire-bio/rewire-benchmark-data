@@ -391,6 +391,7 @@ The fields of each record kind, the link relations and the public set are fixed 
 | `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link does not read it yet (G3) |
 | `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
 | `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
+| `backups/git/<owner>/<repository>/<run id>/` | None | `repo-backup.yml` | Every ref of a repository as one git bundle, never overwritten |
 | `extractions/2f6ceabd7d7c/`, `works/`, `<sha256>.gz` | | | Legacy. Kept until Tim agrees to delete them |
 
 A new prefix MUST be added to this table in the pull request that first writes to it.
@@ -426,7 +427,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
 | G10 | 18 programs and workflows still read the flat store or the git index, the archive build among them. They are listed in [legacy-readers.txt](ratchet/legacy-readers.txt), which can only get shorter. | Making the archive the only source of a build, then moving each reader to `files.jsonl` |
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | A report that resolves old locators through the store, then a reviewed change |
-| G12 | This repository is public and holds 1,300 byte-for-byte copies of archived files, at least 92 of them paper texts or supplements. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Replacing each copy with its sha256 |
+| G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`; git history still has them. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and a cleaned history |
 
 ## 12. Standards
 

@@ -42,15 +42,18 @@ def test_candidate():
     assert evict.candidate("data/omics/reviewed/r/x.pdf.gz")
     assert not evict.candidate("data/omics/b/artifacts/x.md")
     assert not evict.candidate("data/omics/audits/x.gz")
+    assert not evict.candidate("data/omics/b/artifacts/x.html.gz.facts.json.gz")
     assert not evict.candidate("data/omics/x.pdf")
 
 
 def test_plan(repo):
     lines = {line["path"]: line for line in evict.plan(repo)}
+    # A source record naming a file does not keep it in git; a test reading it does.
     assert sorted(lines) == [
         "data/omics/b1/artifacts/broken.gz",
         "data/omics/b1/artifacts/paper.pdf.gz",
         "data/omics/b1/artifacts/table.xlsx",
+        "data/omics/b2/sources/named.zip",
         "data/omics/reviewed/r1/paper.pdf.gz",
     ]
     paper = lines["data/omics/b1/artifacts/paper.pdf.gz"]
@@ -63,11 +66,18 @@ def test_plan(repo):
     ]
 
 
+def test_plan_takes_any_file_the_archive_already_holds(repo):
+    path = "data/omics/b1/artifacts/notes.md"
+    assert path not in {line["path"] for line in evict.plan(repo)}
+    put(repo, "data/archive/objects/1.jsonl", (json.dumps({"sha256": evict.sha256(b"text stays")}) + "\n").encode())
+    assert path in {line["path"] for line in evict.plan(repo)}
+
+
 def test_stage_apply_restore(repo, tmp_path):
     lines = evict.plan(repo)
     objects = tmp_path / "objects"
     staged = evict.stage(repo, lines, objects)
-    assert len(staged) == 4
+    assert len(staged) == 5
     for line in lines:
         data = gzip.decompress((objects / f"{line['sha256']}.gz").read_bytes())
         assert evict.sha256(data) == line["sha256"]
@@ -76,7 +86,8 @@ def test_stage_apply_restore(repo, tmp_path):
     (repo / "data/omics/reviewed/r1/paper.pdf.gz").write_bytes(b"changed since the plan")
     present = {x["sha256"] for x in lines} - {next(x for x in lines if x["path"].endswith("broken.gz"))["sha256"]}
     moved, left = evict.apply(repo, lines, present)
-    assert [m["path"] for m in moved] == ["data/omics/b1/artifacts/paper.pdf.gz", "data/omics/b1/artifacts/table.xlsx"]
+    assert [m["path"] for m in moved] == ["data/omics/b1/artifacts/paper.pdf.gz", "data/omics/b1/artifacts/table.xlsx",
+                                          "data/omics/b2/sources/named.zip"]
     assert sorted(x["path"] for x in left) == ["data/omics/b1/artifacts/broken.gz", "data/omics/reviewed/r1/paper.pdf.gz"]
     assert not (repo / paper["path"]).exists()
     manifest = (repo / evict.MANIFEST).read_text().splitlines()
@@ -85,13 +96,13 @@ def test_stage_apply_restore(repo, tmp_path):
     # A second apply adds to the manifest and keeps what is there.
     broken = next(x for x in lines if x["path"].endswith("broken.gz"))
     moved2, _ = evict.apply(repo, [broken], {broken["sha256"]})
-    assert len(moved2) == 1 and len((repo / evict.MANIFEST).read_text().splitlines()) == 3
+    assert len(moved2) == 1 and len((repo / evict.MANIFEST).read_text().splitlines()) == 4
     assert evict.apply(repo, [], set()) == ([], [])
 
     written = evict.restore(repo, objects, [paper["path"]])
     assert written == [paper["path"]]
     assert gzip.decompress((repo / paper["path"]).read_bytes()) == b"%PDF-1.7 paper"
-    assert len(evict.restore(repo, objects)) == 3
+    assert len(evict.restore(repo, objects)) == 4
     assert (repo / "data/omics/b1/artifacts/table.xlsx").read_bytes() == b"PK workbook"
 
 
@@ -112,7 +123,7 @@ def test_restore_refuses_bad_objects(repo, tmp_path):
         evict.restore(repo, objects)
 
 
-def test_kept_without_sources(tmp_path):
+def test_nothing_is_kept_without_tests(tmp_path):
     assert evict.kept(tmp_path) == set()
 
 
@@ -121,7 +132,7 @@ def test_cli_evict(repo, tmp_path, capsys):
     root = ["--root", str(repo)]
     assert cli.main(["evict", "plan", *root]) == 2
     assert cli.main(["evict", "plan", "--out", str(plan), *root]) == 0
-    assert "4 files" in capsys.readouterr().err
+    assert "5 files" in capsys.readouterr().err
     objects = tmp_path / "objects"
     assert cli.main(["evict", "stage", *root]) == 2
     assert cli.main(["evict", "stage", "--plan", str(plan), "--objects", str(objects), *root]) == 0
@@ -130,7 +141,7 @@ def test_cli_evict(repo, tmp_path, capsys):
     assert cli.main(["evict", "apply", *root]) == 2
     assert cli.main(["evict", "apply", "--plan", str(plan), "--present", str(present), *root]) == 0
     out = capsys.readouterr()
-    assert "moved 1 files" in out.err and out.out.count("left\t") == 3
+    assert "moved 1 files" in out.err and out.out.count("left\t") == 4
     assert cli.main(["evict", "restore", *root]) == 2
     assert cli.main(["evict", "restore", "--objects", str(objects), *root]) == 0
     assert "restored 1 files" in capsys.readouterr().err

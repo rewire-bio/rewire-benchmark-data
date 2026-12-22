@@ -1,0 +1,66 @@
+name: Back up the repository to the private bucket
+
+# Writes every ref of this repository (branches, tags and pull request heads) as one git bundle to
+# backups/git/<repository>/<run id>/ in the private bucket, then downloads it, restores it into an empty
+# repository and checks that every ref and every object is there. Run it before any change to history.
+# A backup is never overwritten: the folder is named after the run.
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repo-backup
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Bundle every ref
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          git clone --quiet --mirror "https://github.com/$GITHUB_REPOSITORY" repo.git
+          git -C repo.git for-each-ref --format='%(objectname) %(refname)' | sort -k2 > refs.txt
+          git -C repo.git bundle create --quiet "$RUNNER_TEMP/repo.bundle" --all
+          sha256sum repo.bundle > repo.bundle.sha256
+          rm -rf repo.git
+          ls -l repo.bundle; wc -l refs.txt; df -h .
+      - name: Upload
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          to="s3://$R2_BUCKET/backups/git/$GITHUB_REPOSITORY/$GITHUB_RUN_ID"
+          for file in repo.bundle repo.bundle.sha256 refs.txt; do
+            aws s3 cp "$file" "$to/$file" --endpoint-url "$endpoint" --only-show-errors
+          done
+          rm repo.bundle
+      - name: Download, restore and compare
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/check" && cd "$RUNNER_TEMP/check"
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          aws s3 cp "s3://$R2_BUCKET/backups/git/$GITHUB_REPOSITORY/$GITHUB_RUN_ID/" . --recursive \
+            --endpoint-url "$endpoint" --only-show-errors
+          sha256sum -c repo.bundle.sha256
+          git init --quiet --bare restored.git
+          git -C restored.git fetch --quiet "$PWD/repo.bundle" '+refs/*:refs/*'
+          git -C restored.git for-each-ref --format='%(objectname) %(refname)' | sort -k2 | diff - refs.txt
+          git -C restored.git fsck --full --no-dangling
+          echo "Restored $(wc -l < refs.txt) refs and $(git -C restored.git count-objects -v | awk '/in-pack/{print $2}')" \
+            "objects from backups/git/$GITHUB_REPOSITORY/$GITHUB_RUN_ID/; $(cut -d' ' -f1 repo.bundle.sha256)" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
