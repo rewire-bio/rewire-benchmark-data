@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 1.0-draft, 2026-12-22. Owner: Tim Richardson.
+Version 1.0, 2026-12-22. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -427,7 +427,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
 | G10 | 18 programs and workflows still read the flat store or the git index, the archive build among them. They are listed in [legacy-readers.txt](ratchet/legacy-readers.txt), which can only get shorter. | Making the archive the only source of a build, then moving each reader to `files.jsonl` |
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | A report that resolves old locators through the store, then a reviewed change |
-| G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`; git history still has them. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and a cleaned history |
+| G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`, and the history was [rewritten without them](../../maintenance/history-2026-12-22/README.md). GitHub still keeps the old commits behind its pull request refs. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and GitHub Support removing the old pull request refs |
 
 ## 12. Standards
 
