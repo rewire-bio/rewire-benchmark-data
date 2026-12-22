@@ -66,6 +66,38 @@ jobs:
           echo "planned: $(grep -c . "$RUNNER_TEMP/plan.jsonl"); lacking in bucket: $lacking; uploaded: $uploaded;" \
             "present now: $(sort -u "$RUNNER_TEMP/present.txt" | wc -l)" | tee -a "$GITHUB_STEP_SUMMARY"
           sort -u -o "$RUNNER_TEMP/present.txt" "$RUNNER_TEMP/present.txt"
+      - name: Check that the bucket holds every copy already taken out
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          # A file the bucket lacks can still be uploaded while main has it.
+          git fetch --quiet --depth 1 origin main
+          python - <<'PY'
+          import gzip, hashlib, json, os, subprocess
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          bucket = set((temp / "bucket.txt").read_text().split()) | set((temp / "present.txt").read_text().split())
+          rows = [json.loads(line) for line in open("data/omics/archived-copies.jsonl") if line.strip()]
+          lost, late = [], {}
+          for row in rows:
+              if row["sha256"] in bucket or row["sha256"] in late:
+                  continue
+              shown = subprocess.run(["git", "show", f"FETCH_HEAD:{row['path']}"], capture_output=True)
+              data = gzip.decompress(shown.stdout) if row["gzip"] and shown.returncode == 0 else shown.stdout
+              if shown.returncode or hashlib.sha256(data).hexdigest() != row["sha256"]:
+                  lost.append(row["path"])
+              else:
+                  late[row["sha256"]] = data
+          if os.environ["DRY_RUN"] != "true":
+              url = f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com"
+              for key, data in late.items():
+                  (temp / f"{key}.gz").write_bytes(gzip.compress(data, mtime=0))
+                  subprocess.run(["aws", "s3", "cp", str(temp / f"{key}.gz"), f"s3://{os.environ['R2_BUCKET']}/{key}.gz",
+                                  "--endpoint-url", url, "--content-type", "application/gzip", "--only-show-errors"], check=True)
+          print(f"{len(rows)} copies taken out; {len(late)} lacking in the bucket but on main; {len(lost)} lost: {lost}")
+          raise SystemExit(1 if lost else 0)
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: omics-evict
