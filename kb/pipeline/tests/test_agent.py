@@ -332,6 +332,8 @@ def test_decide_with_the_agent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert metric.AGENT_NOTE in task.system
     capped = Runner(tmp_path / "other", 0.0, "openrouter", "deepseek/deepseek-v4-pro", query=query)
     assert metric.decide(HEADINGS, Vocab(), capped, texts) == ({}, [])
+    with pytest.raises(BudgetExceeded):  # the pipeline's step stops instead
+        metric.decide(HEADINGS, Vocab(), capped, texts, strict=True)
 
 
 def test_name_labels_skips_answers_for_unknown_labels(tmp_path: Path) -> None:
