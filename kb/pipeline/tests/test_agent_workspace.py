@@ -270,3 +270,24 @@ def test_unknown_tweaks_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(harness, "local_context", lambda model, base: 32768)
     with pytest.raises(SystemExit):
         cli.main(["metric", "--provider", "local", "--model", "m", "--tweaks", "magic"], Store(), Vocab(), [])
+
+
+def test_majority_keeps_an_answer_more_than_half_the_runs_gave() -> None:
+    ballots = [{"a": "x", "b": "y", "c": None}, {"a": "x", "b": "z", "c": None}, {"a": "w", "c": "q"}]
+    assert metric.majority(ballots) == {"a": "x", "c": None}
+    assert metric.majority([{"a": "x"}]) == {"a": "x"}
+
+
+def test_votes_run_each_session_again_and_keep_the_majority(tmp_path: Path) -> None:
+    script = [
+        ("open", {"locator": "table:Table 1"}),
+        ("record", {"answers": [{"label": 2, "concept": "k1", "locator": "table:Table 1", "quote": "AUROC"}]}),
+    ]
+    seen: list = []
+    runner = Runner(tmp_path, 0.0, "local", "qwen3.6:35b-a3b", query=scripted(script, result(cost=0.0), seen))
+    decided, records = metric.decide(
+        HEADINGS[:2], Vocab(), runner, {}, {"p1": "DockBench"}, spaces={"p1": space()}, votes=3
+    )
+    assert len(seen) == 3 and records[0]["batches"] == 3  # three runs, three cache entries
+    assert len(list((tmp_path / "llm").glob("agent-*.json"))) == 3
+    assert decided["h2"]["metric"] == "area-under-roc"

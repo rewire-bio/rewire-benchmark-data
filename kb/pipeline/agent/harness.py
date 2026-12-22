@@ -34,6 +34,9 @@ PRICES: dict[str, tuple[float, float]] = {
     "deepseek/deepseek-v4-pro": (0.881228, 1.5082),
     "deepseek/deepseek-v4-flash": (0.09, 0.18),
     "deepseek/deepseek-v3.2": (0.26, 0.38),
+    "deepseek/deepseek-v4.1-flash": (0.13, 0.59),
+    "anthropic/claude-sonnet-5.5": (2.00, 10.00),  # through OpenRouter (22 Dec prices)
+    "anthropic/claude-haiku-5.5": (0.10, 0.50),
     "claude-opus-5-5": (4.00, 20.00),
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),

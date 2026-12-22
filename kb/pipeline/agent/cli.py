@@ -220,7 +220,17 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
     tweaks = frozenset(t for t in (args.tweaks or "").split(",") if t)
     on_paper = writer_for(args, asked, vocab)
     decided, records = metric.decide(
-        blind, vocab, runner, paper_texts, titles, reading, spaced, space_vision, on_paper=on_paper, tweaks=tweaks
+        blind,
+        vocab,
+        runner,
+        paper_texts,
+        titles,
+        reading,
+        spaced,
+        space_vision,
+        on_paper=on_paper,
+        tweaks=tweaks,
+        votes=args.votes,
     )
     scored = [i for i in asked if i["id"] in decided]
     done = {i["paper"] for i in scored}
@@ -272,6 +282,7 @@ def run_metric(args: argparse.Namespace, store: Any, vocab: Any, runner: Runner,
         "tool_calls": dict(sum((Counter(r.get("tools") or {}) for r in records), Counter())),
         "note": args.record or "",
         "tweaks": sorted(tweaks),
+        "votes": args.votes,
         "context": runner.context,
         "repeat": runner.repeat,
         "scores": results,
@@ -362,6 +373,7 @@ def parser() -> argparse.ArgumentParser:
     m.add_argument("--no-baseline", action="store_true")
     m.add_argument("--show-errors", type=int, default=30)
     m.add_argument("--record", help="add the entry to the ledger with this note")
+    m.add_argument("--votes", type=int, default=1, help="runs per session, majority answer kept (workspace)")
     m.add_argument("--repeat", type=int, default=0, help="ask again instead of replaying (run-to-run noise)")
     m.add_argument("--tweaks", default="", help="comma list of changes under trial: " + ", ".join(metric.TWEAKS))
     m.add_argument("--ledger", type=Path, default=LEDGER)
