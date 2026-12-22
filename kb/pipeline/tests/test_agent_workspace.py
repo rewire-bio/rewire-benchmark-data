@@ -125,6 +125,20 @@ def test_sessions_in_parallel_give_the_same_answers(tmp_path: Path, capsys: pyte
     assert abs(many.reserved) < 1e-9 and many.spent == pytest.approx(one.spent) and many.counts == one.counts
     assert "session 3/3" in capsys.readouterr().out
 
+    # Asked from the value outwards, the same headings get the same metrics.
+    async def second(prompt: str, options: Any):  # "EF1%" is the second label of its session here
+        answer = {"label": 2, "concept": "k2", "locator": "table:Table 1", "quote": "EF1%"}
+        script = [("open", {"locator": "table:Table 1"})]
+        script += [("record", {"answers": [answer]})] if "EF1%" in prompt else []
+        async for m in scripted(script, result(cost=0.01))(prompt, options):
+            yield m
+
+    outwards = Runner(tmp_path / "c", 5.0, "openrouter", "deepseek/deepseek-v4.1-flash", query=second)
+    nearest, _ = metric.decide(
+        headings, Vocab(), outwards, {}, {}, spaces={"p1": space()}, tweaks=frozenset({"nearest-first"})
+    )
+    assert {k: v["metric"] for k, v in nearest.items()} == {k: v["metric"] for k, v in alone.items()}
+
 
 def test_local_provider() -> None:
     env = harness.env_for("local", "qwen3.6:35b-a3b", {"LOCAL_MODEL_URL": "http://mac:8080"})
