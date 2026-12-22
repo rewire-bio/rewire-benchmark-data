@@ -188,6 +188,14 @@ class Index:
         lone = [r[0] for n, r in sorted(alone.items()) if n < at[0]["row"] and len(r) == 1]
         heads = [c["text"] for c in lone if not c["header"] and not NUMBER.fullmatch(c["text"])]
         section = heads[-1:] if len(alone[at[0]["row"]]) > 1 else []
+        # a label printed once for a group of rows: where this row prints nothing in a column to the
+        # left, the label is the nearest one above it in that column, down to the last section row
+        floor = max((c["row"] for c in lone if not c["header"]), default=0)
+        mine = {k for c in alone[at[0]["row"]] for k in range(c["col"], c["col"] + c["col_span"])}
+        for k in sorted(set(range(1, at[0]["col"])) - mine if section or left else ()):
+            over = [c for c in cells if c["col"] == k and floor < c["row"] < at[0]["row"] and not c["header"]]
+            if over and not NUMBER.fullmatch(over[-1]["text"]):
+                left.insert(0, over[-1]["text"])
         return {
             "table": found[0], "caption": found[1], "footnotes": found[2], "columns": above,
             "rows": [*section, *(t for t in left if not NUMBER.fullmatch(t))],

@@ -80,6 +80,37 @@ def test_cells_take_their_text_and_place_from_the_text_layer(tmp_path):
     assert seen["address"].annotation()["selector"]["conformsTo"] == "http://tools.ietf.org/rfc/rfc8118"
 
 
+def test_sections_and_symbols_the_text_layer_leaves_out(tmp_path):
+    printed = [(72, 80, "Table 2. Scores"), (72, 100, "Method"), (200, 100, "EF ( )"), (300, 100, "AUC"),
+               (150, 115, "Base models"), (72, 130, "GLM"), (200, 130, "4.00"), (300, 130, "16.3"),
+               (72, 145, "Qwen"), (200, 145, "4.00"), (300, 145, "4.00")]  # fmt: skip
+    data = make_pdf([printed])
+    rows = [["Method", "EF (\u2191)", "AUC"], ["Base models"] * 3, ["GLM", "4.00", "16.3"], ["Qwen", "4.00", "4.00"]]
+    grid = {"label": "Table 2", "header_rows": 1, "rows": rows}
+    sha = hashlib.sha256(data).hexdigest()
+    doc = store.build("w", [(sha, "article-pdf", "b.pdf", data)], lambda d, n, lines: [grid], "test reader")
+    by_place = {(c.row, c.col): c for c in doc.tables[0].cells}
+    assert by_place[1, 2].text == "EF ( )"  # the arrow is drawn, not text: the stored text is the page's
+    assert (by_place[2, 1].col_span, len(by_place)) == (3, 10)  # one section cell; equal numbers stay apart
+    seen = store.Index(store.save(doc, tmp_path, {sha: data}.get)).context("t1", 4, 2)
+    assert (seen["columns"], seen["rows"], seen["text"]) == (["EF ( )"], ["Base models", "Qwen"], "4.00")
+    archive = zipped_pdf(data)
+    assert table_reader.heights(archive) == [[HIGH]] and [n for _, n, _ in table_reader.pages(archive)] == [1]
+    assert table_reader.pdfs(b"PK\x03\x04 not a zip") == [] and table_reader.heights(b"%PDF-1.4 cut") == []
+
+
+def zipped_pdf(data: bytes) -> bytes:
+    import io
+    import zipfile
+
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("d/x.pdf", data)
+        z.writestr("d/bad.pdf", b"not a pdf")
+        z.writestr("d/notes.txt", b"hello")
+    return out.getvalue()
+
+
 def test_a_pdf_without_a_reader_or_an_answer_is_listed_unread():
     assert list(built(None).unread.values()) == ["a PDF, and no table reader was given"]
     doc = built(lambda data, number, lines: None)
@@ -147,6 +178,30 @@ def test_reader_asks_once_keeps_the_answer_and_stops_at_the_cap(tmp_path):
     ]
 
 
+def test_each_arm_shows_the_model_what_it_says(tmp_path):
+    sent = []
+
+    def post(payload):
+        sent.append(payload)
+        return reply([GRID], fence=False)
+
+    lines = pdf.pages_of(PDF)[1]
+    kinds = {}
+    for arm in ("image", "text", "pdf"):
+        reader = table_reader.Reader(tmp_path, 1.0, "anthropic/claude-haiku-5.5", arm, post)
+        assert reader(PDF, 2, lines)[0]["label"] == "Table 1" and reader(PDF, 2, lines) and reader.counts["paid"] == 1
+        kinds[arm] = [part["type"] for part in sent[-1]["messages"][0]["content"]]
+    assert kinds == {"image": ["text", "image_url"], "text": ["text", "text"], "pdf": ["text", "file"]}
+    assert sent[-1]["plugins"] == [{"id": "file-parser", "pdf": {"engine": "native"}}] and "plugins" not in sent[0]
+    assert "text layer" not in sent[0]["messages"][0]["content"][0]["text"]
+    one_page = pdf.page_pdf(PDF, 2)
+    assert one_page[:5] == b"%PDF-" and len(pdf.pages_of(one_page)) == 1
+    assert pdf.line_text(pdf.pages_of(one_page)[0][0]) == "Table 1. Accuracy of callers"
+    for model, arm in (("unpriced/model", "page"), ("google/gemini-3.8-flash", "sideways")):
+        with pytest.raises(ValueError, match="no pinned price"):
+            table_reader.Reader(tmp_path, 1.0, model, arm)
+
+
 def gold_folder(tmp_path):
     def row(text, left, top, labels, kind="pdf_table"):
         box = [left, HIGH - top - 9, left + 18, HIGH - top]  # measured from the bottom of the page
@@ -184,3 +239,5 @@ def test_gold_cells_are_scored_through_the_store(tmp_path):
            ("1" * 64, "supplement", "c.zip", b"PK\x03\x04")]  # fmt: skip
     assert table_reader.run_paper(bad, gold["source-p1"], fixed, "test reader")["found"] == 3
     assert table_reader.pages(b"%PDF-1.4 cut short") == [] and table_reader.pages(b"x") == []
+    inside = [("2" * 64, "supplement", "deposit", zipped_pdf(PDF))]
+    assert table_reader.run_paper(inside, gold["source-p1"], fixed, "test reader")["found"] == 3

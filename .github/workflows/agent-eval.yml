@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "Task (metric: which metric a heading names; context: what the paper's context adds to linking, gold only; tables: PDF table readers on the gold cells, toolset = arms such as rules,page,crop)"
+        description: "Task (metric: which metric a heading names; context: what the paper's context adds to linking, gold only; tables: PDF table readers on the gold cells, toolset = arms from rules,page,image,text,pdf,crop)"
         required: true
         type: string
         default: "metric"
@@ -128,7 +128,7 @@ jobs:
           [[ "$MODEL" =~ ^[a-z0-9./:-]+$ ]] || { echo "::error::model must be a model id"; exit 1; }
           [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || { echo "::error::effort must be low, medium, high, xhigh or max"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
-          [[ "$TOOLSET" =~ ^(text|paper|paper\+images|workspace|(rules|page|crop)(,(rules|page|crop))*)$ ]] || { echo "::error::toolset must be text, paper, paper+images or workspace (or arms for task tables)"; exit 1; }
+          [[ "$TOOLSET" =~ ^(text|paper|paper\+images|workspace|(rules|page|image|text|pdf|crop)(,(rules|page|image|text|pdf|crop))*)$ ]] || { echo "::error::toolset must be text, paper, paper+images or workspace (or arms for task tables)"; exit 1; }
           [[ "$VISION" =~ ^(none|[a-z0-9./:-]+@[0-9]+(\.[0-9]+)?)$ ]] || { echo "::error::vision must be none or model@cap_usd"; exit 1; }
       - name: Add the answers stored in the bucket
         run: scripts/ops/answers-sync.sh pull kb/linking/.cache

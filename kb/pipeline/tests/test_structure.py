@@ -242,6 +242,14 @@ def test_context_adds_the_section_a_row_stands_under(tmp_path):
     assert index.context("t1", 4, 1)["rows"] == []  # a section row is not under a section
 
 
+def test_context_carries_a_group_label_down_its_rows(tmp_path):
+    doc, held = one("g.tsv", b"g\tm\tv\nA\tx\t1\n\ty\t2\nB\tz\t3\n\t\t4\n")
+    index = store.Index(store.save(doc, tmp_path, held.get))
+    assert index.context("t1", 3, 3)["rows"] == ["A", "y"]
+    assert index.context("t1", 4, 3)["rows"] == ["B", "z"]
+    assert index.context("t1", 5, 3)["rows"] == []  # a row with no label of its own takes none
+
+
 def test_an_empty_delimited_file_has_no_table():
     doc, _ = one("e.csv", b"\n")
     assert doc.tables == [] and doc.unread == {}
