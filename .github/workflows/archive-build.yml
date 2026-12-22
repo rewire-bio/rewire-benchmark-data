@@ -1,11 +1,13 @@
 name: Build the archive
 
 # Builds the bucket's archive/ (one OCFL object per work, with RO-Crate metadata; kb/archive/README.md)
-# and its index/ from the flat <sha256>.gz store and the archive index in this repository.
+# and its index/ from what the archive already holds, plus what is new: files the archive index in this
+# repository lists and the archive does not hold yet, and inbox uploads.
 #
 # A work already in archive/ gets a new version only when its files or metadata changed; nothing in
-# an existing version folder is rewritten, and nothing is ever deleted (no --delete anywhere). The
-# flat store at the bucket root is read, never changed. After an upload, the whole of archive/ is
+# an existing version folder is rewritten, and nothing is ever deleted (no --delete anywhere). Only
+# objects not filed yet are read from the flat store at the bucket root (kb/archive/needed.py), which
+# is never changed. After an upload, the whole of archive/ is
 # downloaded again and every object and digest is validated with ocfl-py.
 #
 # It also files what is waiting (kb/archive/ingest.py): inbox uploads that have no ingest-report.json
@@ -85,17 +87,22 @@ jobs:
         run: pip install ocfl-py==2.1.0 pytest pdfplumber==0.11.4 'pydantic>=2.10,<3' roc-validator==0.14.0
       - if: steps.waiting.outputs.run == 'true'
         run: python -m pytest -q kb/archive/tests -p no:cacheprovider
-      - name: Download the flat store, the inbox, and the archive's inventories and metadata
+      - name: Download the inbox, the archive's inventories and metadata, and the bytes not filed yet
         if: steps.waiting.outputs.run == 'true'
         run: |
+          set -o pipefail
           endpoint="$ENDPOINT"
+          mkdir -p "$RUNNER_TEMP/objects"
           aws s3 sync "s3://$R2_BUCKET/inbox" "$RUNNER_TEMP/inbox" --endpoint-url "$endpoint" --only-show-errors
-          aws s3 sync "s3://$R2_BUCKET/" "$RUNNER_TEMP/objects" --endpoint-url "$endpoint" --only-show-errors \
-            --exclude "*" --include "*.gz" --exclude "*/*"
           aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/existing" --endpoint-url "$endpoint" --only-show-errors \
             --exclude "*" --include "0=ocfl_1.1" --include "*/inventory.json" --include "*/ro-crate-metadata.json"
-          echo "flat store: $(find "$RUNNER_TEMP/objects" -name '*.gz' | wc -l) objects;" \
-            "archive: $(find "$RUNNER_TEMP/existing" -name inventory.json -not -path '*/v[0-9]*' | wc -l) inventories"
+          echo "archive: $(find "$RUNNER_TEMP/existing" -name inventory.json -not -path '*/v[0-9]*' | wc -l) inventories"
+          aws s3 ls "s3://$R2_BUCKET/" --endpoint-url "$endpoint" | awk '{print $4}' > "$RUNNER_TEMP/flat.txt"
+          python kb/archive/needed.py --flat "$RUNNER_TEMP/flat.txt" --existing "$RUNNER_TEMP/existing" \
+            --out "$RUNNER_TEMP/copies.tsv" | tee -a "$GITHUB_STEP_SUMMARY"
+          while IFS=$'\t' read -r key name; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/objects/$name" --endpoint-url "$endpoint" --only-show-errors < /dev/null
+          done < "$RUNNER_TEMP/copies.tsv"
       - name: Build
         if: steps.waiting.outputs.run == 'true'
         env:
