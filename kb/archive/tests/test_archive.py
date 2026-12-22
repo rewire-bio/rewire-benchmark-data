@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import crate  # noqa: E402
 import migrate  # noqa: E402
+import needed  # noqa: E402
 import validate  # noqa: E402
 import ocfl_store as ocfl  # noqa: E402
 
@@ -322,3 +323,37 @@ def test_data_files_are_supplements():
     assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.pdf", "application/pdf") == "article-pdf"
     assert paper("https://pmc-oa-opendata.s3.amazonaws.com/PMC1.1/PMC1.1.xml", "application/xml") == "article-xml"
     assert paper("https://x.org/paper.pdf", "application/pdf") == "article-pdf"
+
+
+def test_a_build_reads_only_what_the_archive_does_not_hold(tmp_path, monkeypatch, capsys):
+    pdf, new, stray, both = b"%PDF article", b"<article/>", b"stray", b"shared data"
+    role = ("article-pdf", "application/pdf", "https://x.org/x.pdf")
+    xml, data = ("article-xml", "application/xml", "https://x.org/x.xml"), ("supplement", "text/csv", "https://x.org/t.csv")
+    full = store(tmp_path, [pdf, new, stray, both])
+    first = [work("doi:10.1/x", "paper", [pdf, both], [role, data])]
+    migrate.migrate(first, full, None, tmp_path / "out", CREATED, "first")
+    existing = tmp_path / "out/archive"
+    # x gains a file; y is new and holds a file that x already holds.
+    works = [work("doi:10.1/x", "paper", [pdf, both, new], [role, data, xml]), work("doi:10.1/y", "paper", [both], [data])]
+    flat = {ocfl.sha256(b) for b in (pdf, new, stray, both)}
+    copies = dict(reversed(c) for c in needed.needed(works, migrate.load_archive(existing), flat))
+    base = "archive/papers/doi/10.1_x/"
+    assert copies == {f"{ocfl.sha256(new)}.gz": f"{ocfl.sha256(new)}.gz", f"{ocfl.sha256(stray)}.gz": f"{ocfl.sha256(stray)}.gz",
+                      ocfl.sha256(both): base + "v1/content/supplements/t.csv"}
+    # A build from those copies alone writes what a build from the whole flat store writes.
+    few = tmp_path / "few"
+    few.mkdir()
+    for name, key in copies.items():
+        shutil.copy(tmp_path / "out" / key if key.startswith("archive/") else full / key, few / name)
+    for objects, out in ((full, "a"), (few, "b")):
+        migrate.migrate(works, objects, existing, tmp_path / out, CREATED, "second")
+    written = [{p.relative_to(tmp_path / o).as_posix(): p.read_bytes() for p in (tmp_path / o).rglob("*") if p.is_file()} for o in "ab"]
+    assert written[0] == written[1] and len(written[0]) > 8
+    # The command: other keys at the bucket root are ignored.
+    (tmp_path / "flat.txt").write_text(f"{ocfl.sha256(stray)}.gz\nREADME.md\n")
+    monkeypatch.setattr(migrate.works_build, "load", lambda root: ([], {}))
+    monkeypatch.setattr(sys, "argv", ["needed", "--flat", str(tmp_path / "flat.txt"), "--existing", str(existing),
+                                      "--out", str(tmp_path / "copies.tsv")])
+    assert needed.main() == 0
+    assert json.loads(capsys.readouterr().out) == {"flat_store_objects": 1, "to_download": 1, "from": {"flat store": 1}}
+    assert (tmp_path / "copies.tsv").read_text() == f"{ocfl.sha256(stray)}.gz\t{ocfl.sha256(stray)}.gz\n"
