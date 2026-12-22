@@ -1,0 +1,187 @@
+{
+ "$defs": {
+  "CodeRepository": {
+   "additionalProperties": false,
+   "properties": {
+    "url": {
+     "title": "Url",
+     "type": "string"
+    },
+    "relation": {
+     "default": "mentioned",
+     "enum": [
+      "own",
+      "mentioned"
+     ],
+     "title": "Relation",
+     "type": "string"
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "title": "CodeRepository",
+   "type": "object"
+  },
+  "UploadFile": {
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "minLength": 1,
+     "title": "Name",
+     "type": "string"
+    },
+    "url": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Url"
+    },
+    "retrieved_at": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Retrieved At"
+    },
+    "role_hint": {
+     "anyOf": [
+      {
+       "enum": [
+        "article-pdf",
+        "article-xml",
+        "article-html",
+        "preprint",
+        "supplement",
+        "landing-page",
+        "abstract",
+        "metadata",
+        "other",
+        "file",
+        "unidentified"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Role Hint"
+    },
+    "licence": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Licence"
+    },
+    "licence_evidence": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Licence Evidence"
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "title": "UploadFile",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "inbox/<date>/<upload-id>/upload.json, written last.",
+ "properties": {
+  "work_id": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Work Id"
+  },
+  "title": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Title"
+  },
+  "requested_by": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Requested By"
+  },
+  "notify_url": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Notify Url"
+  },
+  "files": {
+   "items": {
+    "$ref": "#/$defs/UploadFile"
+   },
+   "title": "Files",
+   "type": "array"
+  },
+  "code_repositories": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/CodeRepository"
+   },
+   "title": "Code Repositories",
+   "type": "array"
+  }
+ },
+ "required": [
+  "files"
+ ],
+ "title": "Upload",
+ "type": "object"
+}

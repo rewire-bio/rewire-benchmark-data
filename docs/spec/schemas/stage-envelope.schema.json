@@ -1,0 +1,161 @@
+{
+ "$defs": {
+  "EvalResult": {
+   "additionalProperties": false,
+   "description": "A stage's eval for one paper. `pass`/`fail` when the stage has a bar, `measured` when it only reports.",
+   "properties": {
+    "status": {
+     "enum": [
+      "pass",
+      "fail",
+      "measured",
+      "not_applicable",
+      "not_ready"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "metrics": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "default": {},
+     "title": "Metrics",
+     "type": "object"
+    },
+    "notes": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Notes",
+     "type": "array"
+    }
+   },
+   "required": [
+    "status"
+   ],
+   "title": "EvalResult",
+   "type": "object"
+  },
+  "InputRef": {
+   "additionalProperties": false,
+   "description": "One output a stage read: the stage, its version and the sha256 of its payload.",
+   "properties": {
+    "stage": {
+     "title": "Stage",
+     "type": "string"
+    },
+    "version": {
+     "title": "Version",
+     "type": "string"
+    },
+    "sha256": {
+     "title": "Sha256",
+     "type": "string"
+    }
+   },
+   "required": [
+    "stage",
+    "version",
+    "sha256"
+   ],
+   "title": "InputRef",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "What a stage stores for one paper at one version.",
+ "properties": {
+  "stage": {
+   "title": "Stage",
+   "type": "string"
+  },
+  "version": {
+   "title": "Version",
+   "type": "string"
+  },
+  "contract": {
+   "default": "",
+   "title": "Contract",
+   "type": "string"
+  },
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "inputs": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/InputRef"
+   },
+   "title": "Inputs",
+   "type": "array"
+  },
+  "input_sha256": {
+   "title": "Input Sha256",
+   "type": "string"
+  },
+  "status": {
+   "enum": [
+    "ok",
+    "stub",
+    "skipped",
+    "error"
+   ],
+   "title": "Status",
+   "type": "string"
+  },
+  "reason": {
+   "default": "",
+   "title": "Reason",
+   "type": "string"
+  },
+  "cost_usd": {
+   "default": 0.0,
+   "title": "Cost Usd",
+   "type": "number"
+  },
+  "created_at": {
+   "title": "Created At",
+   "type": "string"
+  },
+  "payload": {
+   "additionalProperties": true,
+   "default": {},
+   "title": "Payload",
+   "type": "object"
+  },
+  "eval": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/EvalResult"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
+  }
+ },
+ "required": [
+  "stage",
+  "version",
+  "work_id",
+  "input_sha256",
+  "status",
+  "created_at"
+ ],
+ "title": "Envelope",
+ "type": "object"
+}

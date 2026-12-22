@@ -1,0 +1,206 @@
+{
+ "$defs": {
+  "EvalResult": {
+   "additionalProperties": false,
+   "description": "A stage's eval for one paper. `pass`/`fail` when the stage has a bar, `measured` when it only reports.",
+   "properties": {
+    "status": {
+     "enum": [
+      "pass",
+      "fail",
+      "measured",
+      "not_applicable",
+      "not_ready"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "metrics": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "default": {},
+     "title": "Metrics",
+     "type": "object"
+    },
+    "notes": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Notes",
+     "type": "array"
+    }
+   },
+   "required": [
+    "status"
+   ],
+   "title": "EvalResult",
+   "type": "object"
+  },
+  "PaperRun": {
+   "additionalProperties": false,
+   "properties": {
+    "work_id": {
+     "title": "Work Id",
+     "type": "string"
+    },
+    "stages": {
+     "items": {
+      "$ref": "#/$defs/StageRun"
+     },
+     "title": "Stages",
+     "type": "array"
+    }
+   },
+   "required": [
+    "work_id",
+    "stages"
+   ],
+   "title": "PaperRun",
+   "type": "object"
+  },
+  "StageRun": {
+   "additionalProperties": false,
+   "properties": {
+    "stage": {
+     "title": "Stage",
+     "type": "string"
+    },
+    "version": {
+     "title": "Version",
+     "type": "string"
+    },
+    "status": {
+     "enum": [
+      "ok",
+      "stub",
+      "skipped",
+      "error"
+     ],
+     "title": "Status",
+     "type": "string"
+    },
+    "reused": {
+     "title": "Reused",
+     "type": "boolean"
+    },
+    "reason": {
+     "default": "",
+     "title": "Reason",
+     "type": "string"
+    },
+    "cost_usd": {
+     "default": 0.0,
+     "title": "Cost Usd",
+     "type": "number"
+    },
+    "eval": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/EvalResult"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "stage",
+    "version",
+    "status",
+    "reused"
+   ],
+   "title": "StageRun",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "One `pipeline run`: every paper, every stage, and the evals summed over papers.",
+ "properties": {
+  "run_id": {
+   "title": "Run Id",
+   "type": "string"
+  },
+  "started_at": {
+   "title": "Started At",
+   "type": "string"
+  },
+  "versions": {
+   "additionalProperties": {
+    "type": "string"
+   },
+   "title": "Versions",
+   "type": "object"
+  },
+  "start": {
+   "title": "Start",
+   "type": "string"
+  },
+  "stop": {
+   "title": "Stop",
+   "type": "string"
+  },
+  "cap_usd": {
+   "title": "Cap Usd",
+   "type": "number"
+  },
+  "spent_usd": {
+   "title": "Spent Usd",
+   "type": "number"
+  },
+  "papers": {
+   "items": {
+    "$ref": "#/$defs/PaperRun"
+   },
+   "title": "Papers",
+   "type": "array"
+  },
+  "summary": {
+   "additionalProperties": {
+    "additionalProperties": true,
+    "type": "object"
+   },
+   "title": "Summary",
+   "type": "object"
+  },
+  "e2e": {
+   "anyOf": [
+    {
+     "additionalProperties": true,
+     "type": "object"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "E2E"
+  }
+ },
+ "required": [
+  "run_id",
+  "started_at",
+  "versions",
+  "start",
+  "stop",
+  "cap_usd",
+  "spent_usd",
+  "papers",
+  "summary"
+ ],
+ "title": "RunReport",
+ "type": "object"
+}

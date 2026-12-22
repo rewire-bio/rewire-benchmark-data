@@ -1,0 +1,132 @@
+{
+ "$defs": {
+  "FileCheck": {
+   "additionalProperties": false,
+   "properties": {
+    "sha256": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Sha256",
+     "type": "string"
+    },
+    "role": {
+     "title": "Role",
+     "type": "string"
+    },
+    "verdict": {
+     "title": "Verdict",
+     "type": "string"
+    },
+    "words": {
+     "default": 0,
+     "title": "Words",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "sha256",
+    "role",
+    "verdict"
+   ],
+   "title": "FileCheck",
+   "type": "object"
+  },
+  "Work": {
+   "additionalProperties": true,
+   "description": "One work manifest from kb/works/build.py: a paper and its stored files.",
+   "properties": {
+    "work_id": {
+     "title": "Work Id",
+     "type": "string"
+    },
+    "kind": {
+     "title": "Kind",
+     "type": "string"
+    },
+    "title": {
+     "default": "",
+     "title": "Title",
+     "type": "string"
+    },
+    "files": {
+     "items": {
+      "$ref": "#/$defs/WorkFile"
+     },
+     "title": "Files",
+     "type": "array"
+    }
+   },
+   "required": [
+    "work_id",
+    "kind",
+    "files"
+   ],
+   "title": "Work",
+   "type": "object"
+  },
+  "WorkFile": {
+   "additionalProperties": true,
+   "properties": {
+    "sha256": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Sha256",
+     "type": "string"
+    },
+    "role": {
+     "title": "Role",
+     "type": "string"
+    },
+    "media_type": {
+     "title": "Media Type",
+     "type": "string"
+    },
+    "bytes": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Bytes"
+    },
+    "source_ids": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Source Ids",
+     "type": "array"
+    }
+   },
+   "required": [
+    "sha256",
+    "role",
+    "media_type"
+   ],
+   "title": "WorkFile",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage archive: the paper's manifest and a byte check of each article file.",
+ "properties": {
+  "work": {
+   "$ref": "#/$defs/Work"
+  },
+  "checks": {
+   "items": {
+    "$ref": "#/$defs/FileCheck"
+   },
+   "title": "Checks",
+   "type": "array"
+  }
+ },
+ "required": [
+  "work",
+  "checks"
+ ],
+ "title": "Archived",
+ "type": "object"
+}

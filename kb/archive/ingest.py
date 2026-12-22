@@ -51,6 +51,8 @@ def normalise(work_id: str) -> str:
         return "arxiv:" + re.sub(r"v\d+$", "", rest)
     if scheme == "pmc":
         return "pmc:" + rest.upper()
+    if scheme in ("github", "huggingface", "url"):
+        return f"{scheme}:{rest.lower()}"  # one spelling, as works_build writes it: two would share a folder
     return f"{scheme}:{rest}"
 
 
