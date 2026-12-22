@@ -11,7 +11,7 @@ from typing import Any
 
 from common import CATALOGUE_ROOT_KINDS, REPO_ROOT, StoreSnapshot, load_archive_index
 
-PRE_PR554_COMMIT = "e8832746^"
+PRE_PR554_COMMIT = "67a28298^"
 PARENT_RELS = ("configuration_of", "variant_of", "alias_of", "family")
 DIRECT_PARENT_RELS = ("configuration_of", "variant_of")
 TABLE_NORMALISERS = ("jats-table-grid@1", "html-table-grid@1", "ooxml-sheet-tsv@1")
@@ -226,7 +226,7 @@ def build_stage4_gold(
     root: Path = REPO_ROOT,
     snapshot: StoreSnapshot | None = None,
 ) -> dict[str, Any]:
-    """Build non-circular grounding gold from git e8832746^ configurations.
+    """Build non-circular grounding gold from git 67a28298^ configurations.
 
     curation_grounding is intentionally dropped because all 120 configurations in
     kb/curation/grounding.jsonl already appear in pre554_configurations (reweighted
@@ -235,7 +235,7 @@ def build_stage4_gold(
     """
     snap = snapshot or StoreSnapshot.load(root)
 
-    # Legacy configurations before rule-based grounding from git show e8832746^:data/entities/configurations.jsonl
+    # Legacy configurations before rule-based grounding from git show 67a28298^:data/entities/configurations.jsonl
     raw_cfg = subprocess.check_output(
         ["git", "show", f"{PRE_PR554_COMMIT}:data/entities/configurations.jsonl"],
         cwd=str(root),

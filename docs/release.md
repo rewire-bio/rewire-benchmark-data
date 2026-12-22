@@ -72,7 +72,7 @@ Git keeps each release's receipt (`data/omics/releases/<id>.json`) and the curre
 
 ### If publishing fails
 
-The release workflow now handles this itself. The publish step tries again as rewire-bot when the workflow's own token is refused, and every run starts by publishing an earlier release that was committed and not published, from the files the failed run kept. The steps below are for when that also fails, for example because the kept files have expired.
+The release workflow now handles this itself. It finds the kept files by artifact name. If publishing was refused with HTTP 403 because workflow files changed on `main` while the release was being cut, and rewire-bot may not write workflows, push the tag first as a person: `git push origin <release commit>:refs/tags/serving/<id>`; the next run then publishes. The publish step tries again as rewire-bot when the workflow's own token is refused, and every run starts by publishing an earlier release that was committed and not published, from the files the failed run kept. The steps below are for when that also fails, for example because the kept files have expired.
 
 The release workflow pushes the release commit before it publishes, and the release files are not in Git, so a failed publish leaves `main` naming a release whose files exist nowhere public. The next release run then stops at `release:fetch` ("is neither a release asset nor in Git"), and the website is not asked to adopt it. Publish it by hand from the release commit:
 
