@@ -215,6 +215,7 @@ jobs:
           permission-contents: write
 
       - name: Record the bucket as the home of what was uploaded
+        id: record
         if: ${{ !inputs.dry_run }}
         env:
           # main requires the data checks to pass, and only rewire-bot may push to it without
@@ -245,6 +246,16 @@ jobs:
             git fetch origin main
             git rebase origin/main
           done
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # What was just fetched is in the flat store and in the committed index, but not in archive/
+      # until a build files it. The hourly build looks at the inbox only, so ask for one here:
+      # readers find files through index/files.jsonl (docs/spec, rule I2), which the build writes.
+      - name: File what was fetched in the archive
+        if: ${{ !inputs.dry_run && steps.record.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=archive-inbox && echo "asked for an archive build"
 
       # The real test of the job, and the reason it is after the commit rather than before: a
       # partial run should keep the rows it did move and still go red for the ones it did not.

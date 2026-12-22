@@ -15,7 +15,7 @@ name: Build the archive
 # the index does not list, and files filed from the inbox, are carried forward from the archive.
 #
 # Runs on dispatch, on repository_dispatch archive-inbox (sent by the archival agent when it has
-# uploaded), and hourly; the hourly run stops at once when no upload is waiting.
+# uploaded, and by archive-upload.yml when it has fetched sources), and hourly; the hourly run stops at once when no upload is waiting.
 # dry_run builds and validates in the runner and uploads nothing. The log holds counts only.
 
 on:
