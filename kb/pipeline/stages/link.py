@@ -39,7 +39,6 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import legacy, writer_rules
-from kb.pipeline.agent import resolve
 from kb.pipeline.contracts import EvalResult, ExtractedValue, Extraction, LinkDecision, Links, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
 from kb.pipeline.structure import pdf
@@ -48,6 +47,7 @@ from kb.pipeline.structure.store import Index
 LINKING = legacy.KB / "linking"
 SETS = ("dev", "test", "gold")
 MATCHERS = ("ranked", "model", "resolve")
+AGENT = Path(__file__).resolve().parent.parent / "agent"
 RESOLVE_MODEL = "claude-haiku-5-5"  # the model the context probe scored the two-step linker with
 FREE = "ranked"  # scores the benchmark key when the stage's own matcher costs money
 
@@ -158,7 +158,7 @@ class LinkStage(Stage):
         files = ["link_match.py", "link_catalogue.py", "link_store.py"]
         if self.settings()["matcher"] == "model":
             files += ["link_model.py", "prompts/pick_system.md"]
-        own = [Path(resolve.__file__), Path(resolve.probe.__file__)] if self.settings()["matcher"] == "resolve" else []
+        own = [AGENT / "resolve.py", AGENT / "context_probe.py"] if self.settings()["matcher"] == "resolve" else []
         # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
@@ -192,6 +192,8 @@ class LinkStage(Stage):
         """The two-step linker's system for each value; benchmark and dataset from the ranked matcher."""
         structured = inputs["structure"]
         assert isinstance(structured, Structured)
+        from kb.pipeline.agent import resolve  # here, not at the top: its probe imports e2e, which imports the stages
+
         index = store_index(structured, ctx)
         model = self.settings()["model"]
         ranked = legacy.module("link_match").MATCHERS[FREE]
