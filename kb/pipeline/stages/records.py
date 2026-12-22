@@ -20,7 +20,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import legacy
+from kb.pipeline import headings, legacy
 from kb.pipeline.agent import harness, step
 from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
@@ -33,6 +33,11 @@ SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.
 
 def writer():
     return legacy.file(WRITER, "kb_intake_records")
+
+
+def paper_files(work: Work) -> list[dict[str, Any]]:
+    """The paper's files as the extractor lays them out: path and sha256."""
+    return legacy.file("extractor/run.py", "kb_extractor_run").paper_files(work.model_dump())
 
 
 def source_of(work: Work) -> str | None:
@@ -76,9 +81,9 @@ class RecordsStage(Stage):
 
     @property
     def needs(self) -> tuple[str, ...]:  # type: ignore[override]
-        # the store toolset hands the agent the structure stage's document
-        store = step.chosen() and step.toolset() == "store"
-        return ("extract", "link", "structure") if store else ("extract", "link")
+        # the structured tables give a split table's later blocks their headings (kb/pipeline/headings.py),
+        # and the store toolset hands the agent the same document
+        return ("extract", "link", "structure")
 
     def ready(self) -> str | None:
         return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
@@ -94,7 +99,13 @@ class RecordsStage(Stage):
     def code_files(self) -> list[Path]:
         if not legacy.exists(WRITER):
             return []
-        return [Path(__file__), legacy.KB / WRITER, *SYSTEMS, *(step.CODE if step.chosen() else [])]
+        return [
+            Path(__file__),
+            Path(headings.__file__),
+            legacy.KB / WRITER,
+            *SYSTEMS,
+            *(step.CODE if step.chosen() else []),
+        ]
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
         extraction = inputs["extract"]
@@ -102,6 +113,10 @@ class RecordsStage(Stage):
         source_id = source_of(work)
         if not source_id:
             raise Skip("the main article has no source record to cite")
+        structured = inputs.get("structure")
+        if isinstance(structured, Structured):
+            placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
+            extraction = headings.headed(extraction, structured.document, placed)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
@@ -126,8 +141,7 @@ class RecordsStage(Stage):
             cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
             runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.left)
             read = ctx.settings.get("read_object", lambda sha: None)
-            structured = inputs.get("structure")
-            document = structured.document if isinstance(structured, Structured) else None
+            document = structured.document if isinstance(structured, Structured) and step.toolset() == "store" else None
             metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document)
         try:
             out: dict[str, Any] = w.build(

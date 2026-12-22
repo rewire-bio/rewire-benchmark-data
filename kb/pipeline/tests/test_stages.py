@@ -362,7 +362,7 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
         h["id"]: (matcher, vocab, titles) for h in headings
     }
     stage = records.RecordsStage()
-    assert stage.ready() is None and len(stage.code_files()) == 4
+    assert stage.ready() is None and len(stage.code_files()) == 5
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
     llm = legacy.module("llm")
@@ -401,7 +401,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     assert stage.settings() == {}
     monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
     assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
-    assert stage.version() != plain and len(stage.code_files()) == 4 + len(step.CODE)
+    assert stage.version() != plain and len(stage.code_files()) == 5 + len(step.CODE)
     session = types.SimpleNamespace(spent=0.25)
     runner = types.SimpleNamespace(spent=0.5)
     made = {}
@@ -425,7 +425,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
     assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
-    assert set(handed) == {None} and stage.needs == ("extract", "link")
+    assert set(handed) == {None} and stage.needs == ("extract", "link", "structure")
     # the store toolset: the stage needs the structure stage and hands its document to the agent
     monkeypatch.setenv(step.TOOLSET, "store")
     assert stage.needs == ("extract", "link", "structure") and stage.settings()["metric_toolset"] == "store"
@@ -874,3 +874,64 @@ def test_what_the_linker_is_shown_about_a_table_is_cut_to_size_and_names_where_s
     assert (
         "- HS: HS means high sensitivity." in text and "Caption" not in text and "The paper on this table" not in text
     )
+
+
+SPLIT = (
+    b"<article><body><sec><title>Results</title><p>Errors of the two models on each split of the test set.</p>"
+    b'<table-wrap id="tbl1"><label>Table 1</label><caption><p>Errors in eV and nm.</p></caption>'
+    b'<table><thead><tr><th></th><th colspan="2">median</th><th colspan="2">mean</th></tr>'
+    b"<tr><th>eV</th><th>ModelA</th><th>ModelB</th><th>ModelA</th><th>ModelB</th></tr></thead>"
+    b"<tbody><tr><td>split 1</td><td>0.025</td><td>0.027</td><td>0.045</td><td>0.046</td></tr></tbody></table>"
+    b"<table><thead><tr><th>nm</th><th>ModelA</th><th>ModelB</th><th>ModelA</th><th>ModelB</th></tr></thead>"
+    b"<tbody><tr><td>split 1</td><td>5.20</td><td>6.14</td><td>8.85</td><td>10.29</td></tr></tbody></table>"
+    b"</table-wrap></sec></body></article>"
+)
+
+
+def test_a_later_block_of_a_split_table_gets_the_headings_printed_above_the_first(linked):
+    from kb.pipeline import headings
+
+    sha = hashlib.sha256(SPLIT).hexdigest()
+    structured = stored((sha, SPLIT))
+    document = structured["structure"].document
+    assert len(document.tables) == 1  # the store keeps the wrapper as the one table it is printed as
+    at = {c.text: c.address for c in document.tables[0].cells}
+    placed = [{"path": "article.xml", "sha256": sha}]
+
+    def value(pred_id, text, ref, labels, **more):
+        return {"pred_id": pred_id, "kind": "table", "value": text, "file": "article.xml", "labels": labels} | {
+            "table_ref": f"article.xml#{ref}",
+            **more,
+        }
+
+    values = [
+        value("first", "0.025", "tbl1#0", ["split 1", "median", "ModelA"]),
+        # no address from extract: the cell is found by what it prints
+        value("b", "5.20", "tbl1#1", ["split 1", "ModelA"], row_labels=["split 1"], column_labels=["ModelA"]),
+        value("c", "10.29", "tbl1#1", ["ModelB"], printed_at=at["10.29"]),
+        value("has", "6.14", "tbl1#1", ["split 1", "median", "ModelB"]),
+        value("gone", "7.77", "tbl1#1", ["split 1", "ModelB"]),
+        value("zip", "8.85", "tbl1#1", ["split 1", "ModelA"]) | {"file": "other.xml"},
+    ]
+    doc = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    out = {r.pred_id: r for r in headings.headed(doc, document, placed).records}
+    assert out["b"].labels == ["split 1", "median", "ModelA"] and out["b"].column_labels == ["median", "ModelA"]
+    assert out["c"].labels == ["ModelB", "mean"]
+    assert [out[k].labels for k in ("first", "has", "gone", "zip")] == [values[i]["labels"] for i in (0, 3, 4, 5)]
+    # nothing to add, or no later block: the extraction is handed back as it was
+    assert headings.headed(doc.model_copy(update={"records": doc.records[:1]}), document, placed).records[0].labels
+    same = doc.model_copy(update={"records": [doc.records[3], doc.records[4]]})
+    assert headings.headed(same, document, placed) is same
+    # the records stage applies it before the writer sees the values
+    seen = {}
+
+    def build(extraction, *args, **kwargs):
+        seen.update({r["pred_id"]: r["labels"] for r in extraction["records"]})
+        return {"records": [], "entity_requests": [], "metric_requests": [], "counts": {}}
+
+    linked.settings["writer"] = lambda: types.SimpleNamespace(build=build, Vocab=lambda: None)
+    linked.settings["session"] = lambda cap: types.SimpleNamespace(spent=0.0)
+    linked.settings["metrics"] = lambda *a: {}
+    linked.settings["paper_files"] = lambda work: placed
+    records.RecordsStage().run(make_work(), {"extract": doc, **structured}, linked)
+    assert seen["b"] == ["split 1", "median", "ModelA"]
