@@ -453,6 +453,43 @@ def test_records_eval_fails_on_dangling_links_and_wrong_status(linked):
     assert ev.metrics["results_without_evaluation"] == 1 and ev.metrics["not_needs_review"] == 1
 
 
+def test_records_eval_fails_when_a_value_loses_its_address(linked):
+    place = {"file": "a" * 64, "member": None, "kind": "csv-cell", "value": "cell=2,3", "exact": "0.9"}
+    doc = Extraction(
+        work_id="w",
+        extractor_version="v",
+        records=[
+            {"pred_id": "p1", "kind": "table", "value": "0.9", "printed_at": place},
+            {"pred_id": "p2", "kind": "figure", "value": "0.8"},
+        ],
+    )
+
+    def score(*addresses):
+        rows = [
+            {
+                "id": f"r{n}",
+                "kind": "result",
+                "name": "r",
+                "status": "needs_review",
+                "links": [{"relation": "evaluation", "target_id": "src-x"}],
+                "attributes": {"extraction_id": f"p{n}", "locator": {"file": "t.csv", **at}},
+            }
+            for n, at in enumerate(addresses, 1)
+        ]
+        return records.RecordsStage().evaluate(
+            make_work(), RecordBatch(work_id="w", records=rows), {"extract": doc}, linked
+        )
+
+    kept = score({"address": place}, {})
+    assert kept.metrics["with_address"] == 1 and kept.metrics["wrong_address"] == 0 and kept.status == "pass"
+    for wrong in (
+        score({}, {}),
+        score({"address": {**place, "value": "cell=2,4"}}, {}),
+        score({"address": place}, {"address": place}),
+    ):
+        assert wrong.status == "fail" and wrong.notes == ["wrong_address: 1"]
+
+
 def test_records_is_a_stub_until_the_writer_is_merged(monkeypatch, linked):
     monkeypatch.setattr(legacy, "exists", lambda rel: False)
     assert "PR 688" in records.RecordsStage().ready() and records.RecordsStage().code_files() == []
