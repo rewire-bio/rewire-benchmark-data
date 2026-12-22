@@ -721,6 +721,7 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
         {"pred_id": "b", "kind": "table", "value": "0.8", "labels": ["ToolA", "F1"], "printed_at": at["0.8"]},
         {"pred_id": "c", "kind": "table", "value": "0.7", "labels": ["HS", "F1"], "printed_at": at["0.7"]},
         {"pred_id": "d", "kind": "text", "value": "0.6", "system": "ToolC", "labels": [], "context": "ToolC got 0.6"},
+        {"pred_id": "f", "kind": "table", "value": "3", "labels": ["X"], "table_ref": "Table 7", "caption": "Seven."},
         {"pred_id": "e", "kind": "text", "value": "0.5", "labels": []},
     ]
     inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **structured}
@@ -754,8 +755,9 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
                 ]
             elif "Table 1" in text:
                 answers = [
-                    {"question": 1, "system": "ToolB", "change": "high sensitivity", "quote": "HS is the high"},
-                    {"question": 2, "system": "ToolA", "change": "", "quote": ""},
+                    {"question": 1, "system": "", "change": "", "quote": ""},  # F1: a metric, no system
+                    {"question": 2, "system": "ToolB", "change": "high sensitivity", "quote": "HS is the high"},
+                    {"question": 3, "system": "ToolA", "change": "", "quote": ""},
                     {"question": 5, "system": "Nope", "change": "", "quote": ""},
                 ]
             else:
@@ -771,15 +773,23 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
         ("b", None),
         ("c", "model-b"),
         ("d", None),
+        ("f", None),
         ("e", None),
     ]
-    # One reading call for the table, one for the values outside any table, one matching call for the paper.
-    assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 3
-    table, loose, match = (text for _, _, text in asked)
+    # One reading call for each table and one for the values outside any, then one matching call for the paper.
+    assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 4
+    table, loose, named, match = (text for _, _, text in asked)
+    assert "Table: Table 7\nCaption: Seven." in named  # a table the store does not hold: the extractor's caption
     assert asked[0][1] == resolve.probe.READ_PROMPT and "Candidates" not in table and "choice" not in asked[0][1]
     assert "Caption: Accuracy of callers." in table and "caller | F1" in table
     assert "HS is the high sensitivity mode of ToolB" in table  # the sentence that mentions the table
-    assert table.count("Question") == 2  # the two HS rows are one question
+    # A label is one question however many values carry it, the label most values carry first.
+    assert [x for x in table.splitlines() if x.startswith("Question")] == [
+        "Question 1: F1",
+        "Question 2: HS",
+        "Question 3: ToolA",
+    ]
+    assert "  its other labels: F1" in table
     assert "sentence: ToolC got 0.6" in loose and "Table:" not in loose
     assert "c1: ToolB. a caller" in match and "Question 1: ToolB" in match and "the paper: HS is the high" in match
     assert stage.settings() == {"matcher": "resolve", "model": "claude-haiku-5-5"}
@@ -789,7 +799,7 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
     # Nothing the model names: no matching call. No values: no call at all.
     asked.clear()
     Session.ask = lambda self, *a, **k: asked.append(a) or {"data": None}
-    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions) and len(asked) == 2
+    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions) and len(asked) == 3
     asked.clear()
     empty = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=[]), **structured}
     assert stage.run(make_work(), empty, linked).decisions == [] and asked == []
