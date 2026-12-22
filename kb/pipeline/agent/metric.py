@@ -473,17 +473,28 @@ def name_labels(
     return out, merged(records)
 
 
-def at_depth(headings: list[dict], named: dict[str, str | None], depth: int) -> dict[str, list[str]]:
+def summary(label: str) -> bool:
+    """A label the writer reads as a summary, a split, a range or a printed value ("mean", "split 2",
+    "(0.1, 1]"), which names a metric only when nothing else in its heading does."""
+    return bool(legacy.file("intake/records.py", "kb_intake_records").NOT_A_NAME.match(label))
+
+
+def at_depth(headings: list[dict], named: dict[str, str | None], depth: int, last: bool) -> dict[str, list[str]]:
     """{caption: labels, most used first} of the labels `depth` places from the value in the headings
-    that no nearer label has named, leaving out labels already asked."""
+    that no nearer label has named, leaving out labels already asked. Summary labels are left out
+    until the `last` round, which asks every label not yet asked in the headings still unnamed."""
     counts: dict[str, Counter] = defaultdict(Counter)
     for heading in headings:
         labels = [label.strip() for label in heading["labels"]]
-        if len(labels) < depth or nearest({"labels": labels[len(labels) - depth + 1 :]}, named):
+        if last:
+            asked = [] if nearest({"labels": labels}, named) else labels
+        elif len(labels) < depth or nearest({"labels": labels[len(labels) - depth + 1 :]}, named):
             continue
-        label = labels[-depth]
-        if 1 < len(label) <= 80 and label not in named:
-            counts[heading.get("caption") or ""][label] += 1
+        else:
+            asked = [labels[-depth]] if not summary(labels[-depth]) else []
+        for label in asked:
+            if 1 < len(label) <= 80 and label not in named:
+                counts[heading.get("caption") or ""][label] += 1
     out: dict[str, list[str]] = {}
     seen: set[str] = set()
     for caption, count in sorted(counts.items()):  # a label of two tables is asked once
@@ -499,10 +510,13 @@ def nearest_first(headings: list[dict], ask_all: Any) -> dict[str, str | None]:
     named label, so a label further out is asked only for the headings no nearer label named: in a
     table of genes by metrics, the metric columns are asked and the gene rows never are. Labels in
     one place of one table are one kind of thing: its most used SESSION_LABELS are asked first, and
-    the rest only if one of those names a metric. `ask_all(batches)` gives {label: concept or None}."""
+    the rest only if one of those names a metric. A summary label ("mean" under "test_auroc") is
+    asked last, and only where no other label named the heading: asked on its own, the agent gives
+    it the paper's main metric. `ask_all(batches)` gives {label: concept or None}."""
     named: dict[str, str | None] = {}
-    for depth in range(1, max((len(h["labels"]) for h in headings), default=0) + 1):
-        tables = at_depth(headings, named, depth)
+    deepest = max((len(h["labels"]) for h in headings), default=0)
+    for depth in range(1, deepest + 2):
+        tables = at_depth(headings, named, depth, last=depth > deepest)
         first = {caption: labels[:SESSION_LABELS] for caption, labels in tables.items()}
         got = ask_all(list(first.values()))
         rest: list[list[str]] = []
