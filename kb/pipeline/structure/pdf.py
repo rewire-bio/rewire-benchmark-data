@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import re
+import unicodedata
 from collections.abc import Callable
 from statistics import median
 from typing import Any
@@ -34,7 +35,12 @@ RECT = re.compile(r"page=(\d+)&viewrect=([\d.]+),([\d.]+),([\d.]+),([\d.]+)")
 
 
 def squash(text: str) -> str:
-    return re.sub(r"\s+", "", text).replace("\u2212", "-")
+    """Text as compared between a reader's cell and the page's words: no spaces, letters and digits in
+    their plain form, and no arrows or other drawn symbols, which a text layer often leaves out."""
+    plain = unicodedata.normalize("NFKC", text).replace("\u2212", "-")
+    return "".join(
+        ch for ch in plain if not ch.isspace() and (ch.isascii() or unicodedata.category(ch) not in ("Sm", "So"))
+    )
 
 
 def pages_of(data: bytes) -> list[list[list[Word]]]:
@@ -108,6 +114,17 @@ def png(data: bytes, number: int, dpi: int = 150, band: tuple[float, float] | No
     return out.getvalue()
 
 
+def page_pdf(data: bytes, number: int) -> bytes:
+    """One page of the PDF as a PDF of its own."""
+    import pypdfium2
+
+    source, out = pypdfium2.PdfDocument(data), pypdfium2.PdfDocument.new()
+    out.import_pages(source, [number - 1])
+    held = io.BytesIO()
+    out.save(held)
+    return held.getvalue()
+
+
 def ruled(data: bytes, number: int, lines: list[list[Word]]) -> list[dict] | None:
     """The free reader: the grids pdfplumber finds from ruling lines and word positions."""
     import pdfplumber
@@ -168,7 +185,7 @@ def runs(text: str, lines: list[list[Word]]) -> list[Box]:
 def merged(rows: list[list[str]], header_rows: int, lines: list[list[Word]]) -> dict[tuple[int, int], tuple[int, int]]:
     """(row, column) of each cell to its (row span, column span). A reader repeats a spanning cell
     in every place it covers: equal neighbours in a header row are one cell, and so are equal labels
-    down a column when the page prints the label fewer times than the reader gave it."""
+    along a row or down a column when the page prints the label fewer times than the reader gave it."""
     spans: dict[tuple[int, int], tuple[int, int]] = {}
     covered: set[tuple[int, int]] = set()
     for r, row in enumerate(rows):
@@ -176,8 +193,10 @@ def merged(rows: list[list[str]], header_rows: int, lines: list[list[Word]]) -> 
             if (r, c) in covered or not squash(text):
                 continue
             wide = 1
-            while r < header_rows and c + wide < len(row) and squash(row[c + wide]) == squash(text):
+            while c + wide < len(row) and squash(row[c + wide]) == squash(text):
                 wide += 1
+            if wide > 1 and r >= header_rows and (NUMERIC.match(squash(text)) or len(runs(text, lines)) >= wide):
+                wide = 1
             high = 1
             while r + high < len(rows) and c < len(rows[r + high]) and squash(rows[r + high][c]) == squash(text):
                 high += 1
@@ -198,7 +217,10 @@ def place(
     """Where each cell is printed. A text printed once is placed there; a text printed several
     times goes to the place nearest its row's and column's middle, as the cells placed so far give them."""
     options = {at: runs(rows[at[0]][at[1]], lines) for at in spans}
-    placed = {at: found[0] for at, found in options.items() if len(found) == 1}
+    placed: dict[tuple[int, int], Box] = {}
+    for at, found in sorted(options.items()):
+        if len(found) == 1 and found[0] not in placed.values():  # words belong to one cell only
+            placed[at] = found[0]
     row_y = {r: median(middle(b)[1] for (a, _), b in placed.items() if a == r) for r in {a for a, _ in placed}}
     col_x = {c: median(middle(b)[0] for (_, a), b in placed.items() if a == c) for c in {a for _, a in placed}}
     used = set(placed.values())

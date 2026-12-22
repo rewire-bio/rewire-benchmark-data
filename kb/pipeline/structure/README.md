@@ -24,13 +24,14 @@ Each rule names what enforces it. A rule with no enforcement is a wish; do not a
 
 | # | Rule | Enforced by |
 |---|---|---|
-| 1 | Every table, cell and passage has an address into an archived original, with the text printed there. A store with one address that does not lead back to the same text is not written. | `store.save` raises `Unfaithful`; `test_save_refuses_an_unfaithful_document...` |
+| 1 | Every table, cell and passage has an address into an archived original, with the text printed there. A cell's or passage's address must lead back to the same text, and a table's address must name a region of its file (its content is checked cell by cell). A store with one address that fails is not written. | `store.save` raises `Unfaithful`; `test_save_refuses_an_unfaithful_document...` |
 | 2 | The store interprets nothing. It has no field for a system, metric or judgement and imports no later stage or model client. A PDF's table reader is handed in as a function and is named on the table (`read_by`); it proposes only the grid, and every stored character and place comes from the PDF's text layer (`pdf.read_pdf`). | `model.Closed` forbids unknown fields; `test_the_contract_has_no_room_for_judgements`; `test_rule_the_store_depends_on_no_later_stage_and_calls_no_model` |
 | 3 | An address is the file's sha256, the member inside an archive, and a selector in a published form (below). A kind of address exists only when `read.resolve` can follow it. | the `Kind` literal; `test_rule_every_kind_of_address_has_a_resolver_and_a_standard`; `test_resolve_refuses` |
 | 4 | A file or member that is not read is listed in `unread` with the reason. Nothing is dropped silently. | `read.read_file`; `test_archive_members_are_read...`; `test_unreadable_file_is_reported_not_raised` |
 | 5 | The contract changes on purpose. Change `model.py`, raise `SCHEMA_VERSION` when a stored document would no longer load, and regenerate `document.schema.json`. | `test_rule_the_contract_changes_only_with_its_schema_and_version` |
 | 6 | The store is derived. It can be deleted and rebuilt from the archive, and records cite addresses, never rows of `index.sqlite`. | `Index` opens the database read-only; `python -m kb.pipeline.structure check` re-follows every address |
 | 7 | The type of a file comes from its bytes, then its name, never from the media type it was archived under. | `read.kind_of`; the archive test (a zip and a workbook both start `PK`) |
+| 8 | The parser version is 12 hex of the sha256 of this package's code and the PDF table reader's name, so two readers or two versions of the code never share a folder. | `store.version`; `test_check_follows_table_addresses_and_the_version_names_the_reader` |
 
 These tests run in `pipeline-ci.yml` on every pull request, inside the 90% coverage gate.
 
@@ -70,6 +71,15 @@ index.context("t3", 4, 2)                  # caption, headings above, row labels
 ```
 
 `document.json` is the contract (`model.Document`); `index.sqlite` holds the same content for search.
+
+## The tools agents use
+
+`kb/pipeline/agent/store_tools.py` gives every agent step the same seven tools over `Index`:
+`tables`, `table`, `where`, `cell`, `find`, `view` (the picture of a PDF table or cell) and `cite`.
+An agent names content by a short reference: `t3` is a table, `t3!r4c2` the cell at row 4 and
+column 2, `p12` a passage. `Index.address(ref)` turns a reference into the standard address, and
+`cite` accepts a reference only when the quote given is printed there. A step keeps the address,
+so its evidence can be followed back to the archived bytes without the store.
 
 ## PDF tables
 

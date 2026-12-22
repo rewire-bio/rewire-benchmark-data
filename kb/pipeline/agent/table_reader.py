@@ -4,8 +4,12 @@ A reader proposes the grid of each table on a page (kb/pipeline/structure/pdf.py
 only cells it can place in the text layer. The arms:
 
     rules   pdfplumber's ruling lines and word positions; free
-    page    an image model shown the whole page and its text layer
-    crop    the same model shown each band of the page that holds a table, at a higher resolution
+    docling Docling's layout and table-structure models; free, run on this machine
+    page    a model shown the page as an image, and the page's text layer
+    image   the image alone
+    text    the text layer alone
+    pdf     the page as a PDF file, for models that take files
+    crop    each band of the page that holds a table as an image at a higher resolution, and the text layer
 
 A gold cell is `found` when the store holds a cell with the same text at the same place on the same
 page, and `labelled` when the cell's context from the store (`Index.context`: headings above, labels
@@ -21,17 +25,33 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import io
 import json
+import os
 import tempfile
+import threading
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline.agent.paper import VISION_PRICES, Vision
 from kb.pipeline.structure import pdf, store
 
-ARMS = ("rules", "page", "crop")
+ARMS = ("rules", "page", "image", "text", "pdf", "crop")
 MAX_TOKENS = 16_000
 IMAGE_TOKENS = 3_000
+ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+# US dollars per million tokens (input, output), OpenRouter list prices read 22 Dec 2026.
+PRICES: dict[str, tuple[float, float]] = {
+    "google/gemini-3.8-flash": (0.825, 4.125),
+    "anthropic/claude-sonnet-5.5": (2.0, 10.0),
+    "anthropic/claude-haiku-5.5": (0.1, 0.5),
+    "openai/gpt-5.6-luna": (0.2, 1.2),
+    "qwen/qwen3.8-flash": (0.15, 0.47),
+    "deepseek/deepseek-v4.1-flash": (0.13, 0.59),
+    "mistralai/mistral-5-flash": (0.084, 0.24),
+}
 PROMPT = """You are shown a page, or part of a page, of a scientific paper as an image, followed by the text layer of
 the whole page. Transcribe every table in the image. Reply with JSON only:
 
@@ -44,46 +64,93 @@ the whole page. Transcribe every table in the image. Reply with JSON only:
 - label: the table's number as printed ("Table 2", "Supplementary Table 4"), or "" when none is printed.
 - Leave out captions, footnotes and anything that is a figure, a chart or running text.
 - No table in the image: {"tables": []}."""
+SHOWN = PROMPT.split(" Transcribe")[0]
+EXACT = "; use the text layer for the exact characters"
+# What each arm puts in front of the model. `page` keeps the first run's prompt, so its stored answers replay.
+PROMPTS = {
+    "page": PROMPT,
+    "crop": PROMPT,
+    "image": PROMPT.replace(SHOWN, "You are shown a page of a scientific paper as an image.").replace(EXACT, ""),
+    "text": PROMPT.replace(SHOWN, "You are shown the text layer of a page of a scientific paper, line by line.")
+    .replace(EXACT, "").replace("in the image", "on the page"),
+    "pdf": PROMPT.replace(SHOWN, "You are shown a page of a scientific paper as a PDF file.")
+    .replace(EXACT, "").replace("in the image", "on the page"),
+}  # fmt: skip
+RENDER = threading.Lock()
+
+
+def http_post(payload: dict) -> dict:  # pragma: no cover - network
+    request = urllib.request.Request(
+        ENDPOINT,
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {os.environ.get('OPENROUTER_API_KEY', '')}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.loads(response.read())
 
 
 class Reader:
-    """A `pdf.Transcribe` that asks one image model, with stored answers and a spend cap."""
+    """A `pdf.Transcribe` that asks one model, with stored answers and a spend cap. The arm is what
+    the model is shown: the page image and its text layer (`page`), the image alone (`image`), the
+    text layer alone (`text`), the page as a PDF file (`pdf`), or cropped bands with the text layer (`crop`)."""
 
     def __init__(self, cache: Path, cap_usd: float, model: str, arm: str = "page", post: Any = None):
-        self.vision = Vision(cache, cap_usd, model, post)
-        self.cache, self.model, self.arm = cache, model, arm
+        if model not in PRICES or arm not in PROMPTS:
+            raise ValueError(f"no pinned price for {model}, or no arm {arm}")
+        self.cache, self.cap_usd, self.model, self.arm, self.post = cache, cap_usd, model, arm, post or http_post
+        self.spent = 0.0
+        self.lock = threading.Lock()
         self.counts = {"stored": 0, "paid": 0, "over the cap": 0, "no answer": 0}
 
-    @property
-    def spent(self) -> float:
-        return self.vision.spent
-
     def __call__(self, data: bytes, number: int, lines: list[list[pdf.Word]]) -> list[dict] | None:
-        bands = pdf.crops(lines) if self.arm == "crop" else []
-        images = [pdf.png(data, number, 200, band) for band in bands] or [pdf.png(data, number, 150)]
         text = "Text layer of the page, one line per printed line:\n" + "\n".join(map(pdf.line_text, lines))
+        with RENDER:  # the PDF renderer is not safe to use from two threads at once
+            if self.arm == "text":
+                shown: list[tuple[str, bytes, str]] = [("", b"", "text")]
+            elif self.arm == "pdf":
+                # the one-page file differs each time it is written, so the answer is kept by file and page
+                shown = [
+                    ("application/pdf", pdf.page_pdf(data, number), f"{hashlib.sha256(data).hexdigest()}:{number}")
+                ]
+            else:
+                bands = pdf.crops(lines) if self.arm == "crop" else []
+                images = [pdf.png(data, number, 200, band) for band in bands] or [pdf.png(data, number, 150)]
+                shown = [("image/png", image, hashlib.sha256(image).hexdigest()) for image in images]
         tables: list[dict] = []
-        for image in images:
-            answer = self.ask(image, text)
+        for media, blob, name in shown:
+            answer = self.ask(media, blob, "" if self.arm in ("image", "pdf") else text, name)
             if answer is None:
                 return None
             tables += answer
         return tables
 
-    def ask(self, image: bytes, text: str) -> list[dict] | None:
-        key = hashlib.sha256(json.dumps([self.model, hashlib.sha256(image).hexdigest(), PROMPT, text]).encode())
-        path = self.cache / "llm" / f"tables-{key.hexdigest()}.json"
+    def ask(self, media: str, blob: bytes, text: str, name: str) -> list[dict] | None:
+        prompt = PROMPTS[self.arm]
+        key = hashlib.sha256(json.dumps([self.model, name, prompt, text]).encode()).hexdigest()
+        path = self.cache / "llm" / f"tables-{key}.json"
         if path.exists():
-            self.counts["stored"] += 1
+            with self.lock:
+                self.counts["stored"] += 1
             return json.loads(path.read_text())["tables"]
-        price_in, price_out = VISION_PRICES[self.model]
+        price_in, price_out = PRICES[self.model]
         worst = ((IMAGE_TOKENS + len(text) / 2.5) * price_in + MAX_TOKENS * price_out) / 1_000_000
-        if self.vision.spent + worst > self.vision.cap_usd:
-            self.counts["over the cap"] += 1
-            return None
-        url = "data:image/png;base64," + base64.b64encode(image).decode()
-        content = [{"type": "text", "text": PROMPT}, {"type": "image_url", "image_url": {"url": url}},
-                   {"type": "text", "text": text}]  # fmt: skip
+        with self.lock:
+            if self.spent + worst > self.cap_usd:
+                self.counts["over the cap"] += 1
+                return None
+            self.spent += worst  # held until the real cost is known
+        url = f"data:{media};base64," + base64.b64encode(blob).decode()
+        part = {"type": "file", "file": {"filename": "page.pdf", "file_data": url}} if media == "application/pdf" else \
+            {"type": "image_url", "image_url": {"url": url}}  # fmt: skip
+        content = [
+            {"type": "text", "text": prompt},
+            *([part] if media else []),
+            *([{"type": "text", "text": text}] if text else []),
+        ]
         payload = {
             "model": self.model,
             "temperature": 0,
@@ -91,21 +158,84 @@ class Reader:
             "response_format": {"type": "json_object"},
             "messages": [{"role": "user", "content": content}],
         }
+        if media == "application/pdf":
+            payload["plugins"] = [{"id": "file-parser", "pdf": {"engine": "native"}}]
+        cost = 0.0
         try:
-            reply = self.vision.post(payload)
+            reply = self.post(payload)
             usage = reply.get("usage") or {}
             cost = (
                 usage.get("prompt_tokens", 0) * price_in + usage.get("completion_tokens", 0) * price_out
             ) / 1_000_000
-            self.vision.spent += cost
             tables = parse(reply["choices"][0]["message"]["content"] or "")
         except Exception:
-            self.counts["no answer"] += 1
+            with self.lock:
+                self.spent += cost - worst
+                self.counts["no answer"] += 1
             return None
-        self.counts["paid"] += 1
+        with self.lock:
+            self.spent += cost - worst
+            self.counts["paid"] += 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"model": self.model, "tables": tables, "cost_usd": cost}))
         return tables
+
+
+def grids_of(tables: list[Any], number: int) -> list[dict]:
+    """Docling's tables on one page as grids, a spanning cell repeated in every place it covers."""
+    out = []
+    for table in tables:
+        if not table.prov or table.prov[0].page_no != number:
+            continue
+        data = table.data
+        rows = [[""] * data.num_cols for _ in range(data.num_rows)]
+        heads = [True] * data.num_rows
+        for cell in data.table_cells:
+            for r in range(cell.start_row_offset_idx, min(cell.end_row_offset_idx, data.num_rows)):
+                heads[r] = heads[r] and bool(cell.column_header)
+                for c in range(cell.start_col_offset_idx, min(cell.end_col_offset_idx, data.num_cols)):
+                    rows[r][c] = cell.text
+        out.append(
+            {"label": "", "header_rows": next((n for n, h in enumerate(heads) if not h), len(heads)), "rows": rows}
+        )
+    return out
+
+
+class Docling:
+    """A `pdf.Transcribe` from Docling's layout and table-structure models (TableFormer). Free; it
+    runs on this machine and converts each PDF once. Docling is not a dependency of this repository:
+    the workflow installs it for this arm."""
+
+    def __init__(self, convert: Any = None):
+        self.convert, self.held = convert or self.converter(), {}
+
+    @staticmethod
+    def converter() -> Any:  # pragma: no cover - needs docling and its models
+        from docling.datamodel.base_models import DocumentStream, InputFormat
+        from docling.datamodel.pipeline_options import PdfPipelineOptions
+        from docling.document_converter import DocumentConverter, PdfFormatOption
+
+        options = PdfPipelineOptions(do_ocr=False, do_table_structure=True)
+        made = DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
+        return lambda data: made.convert(DocumentStream(name="paper.pdf", stream=io.BytesIO(data))).document.tables
+
+    def __call__(self, data: bytes, number: int, lines: list[list[pdf.Word]]) -> list[dict] | None:
+        key = hashlib.sha256(data).hexdigest()
+        if key not in self.held:
+            try:
+                self.held[key] = list(self.convert(data))
+            except Exception:
+                self.held[key] = None
+        return None if self.held[key] is None else grids_of(self.held[key], number)
+
+
+def warm(reader: Reader, files: list[tuple[str, str, str, bytes]], workers: int = 8) -> int:
+    """Ask for every page that seems to hold a table, several at a time, so the build that follows
+    replays stored answers. Returns the pages asked."""
+    asks = [page for _, _, _, data in files for page in pages(data) if pdf.has_table(page[2])]
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(lambda page: reader(*page), asks))
+    return len(asks)
 
 
 def parse(answer: str) -> list[dict]:
@@ -138,7 +268,8 @@ def low(text: str) -> str:
     return pdf.squash(text).lower()
 
 
-def score(doc: Any, index: store.Index, gold: list[dict], answered: set[int], tall: dict[int, set]) -> dict[str, int]:
+def score(doc: Any, index: store.Index, gold: list[dict], answered: set[int], tall: dict[int, set],
+          misses: list[dict] | None = None) -> dict[str, int]:  # fmt: skip
     """Counts over one paper's gold cells: on answered pages, found, labelled; and the store's cells.
     The gold measures a box from the bottom of the page, the store from the top; `tall` is each page's height."""
     held: dict[int, list[tuple[Any, Any, tuple]]] = {}
@@ -162,11 +293,16 @@ def score(doc: Any, index: store.Index, gold: list[dict], answered: set[int], ta
         out["found"] += 1
         seen = index.context(match[0].id, match[1].row, match[1].col)
         around = low(" ".join([*seen["columns"], *seen["rows"], seen["caption"]]))
-        out["labelled"] += all(low(label) in around for label in g["labels"] if not pdf.NUMERIC.match(low(label)))
+        lost = [label for label in g["labels"] if not pdf.NUMERIC.match(low(label)) and low(label) not in around]
+        out["labelled"] += not lost
+        if lost and misses is not None:
+            misses.append({"page": g["page"], "text": g["text"], "lost": lost, "gold": g["labels"],
+                           "columns": seen["columns"], "rows": seen["rows"]})  # fmt: skip
     return out
 
 
-def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader: Any, by: str) -> dict[str, int]:
+def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader: Any, by: str,
+              misses: list[dict] | None = None) -> dict[str, int]:  # fmt: skip
     """Build one paper's store with a reader, save it (which checks every address) and score it."""
     answered: set[int] = set()
 
@@ -180,14 +316,49 @@ def run_paper(files: list[tuple[str, str, str, bytes]], gold: list[dict], reader
     held = {sha: data for sha, _, _, data in files}
     tall: dict[int, set] = {}
     for data in held.values():
-        for number, high in enumerate(pdf.heights(data), 1):
-            tall.setdefault(number, set()).add(high)
+        for one in heights(data):
+            for number, high in enumerate(one, 1):
+                tall.setdefault(number, set()).add(high)
     with tempfile.TemporaryDirectory() as folder:
         index = store.Index(store.save(doc, Path(folder), held.get))
-        counts = score(doc, index, gold, answered, tall)
+        counts = score(doc, index, gold, answered, tall, misses)
         index.db.close()
     counts["not placed"] = sum(int(v.split(" of ")[0]) for v in doc.unread.values() if "cells not placed" in v)
     return counts
+
+
+def pdfs(data: bytes) -> list[bytes]:
+    """The PDF itself, or the PDFs inside a zip deposit."""
+    if data[:5] == b"%PDF-":
+        return [data]
+    if data[:4] != b"PK\x03\x04" or not zipfile.is_zipfile(io.BytesIO(data)):
+        return []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return [
+            d for d in (z.read(i) for i in z.infolist() if i.filename.lower().endswith(".pdf")) if d[:5] == b"%PDF-"
+        ]
+
+
+def heights(data: bytes) -> list[list[float]]:
+    """Page heights of each PDF in a file; a PDF that cannot be opened has none."""
+    out = []
+    for one in pdfs(data):
+        try:
+            out.append(pdf.heights(one))
+        except Exception:
+            continue
+    return out
+
+
+def pages(data: bytes) -> list[tuple[bytes, int, list[list[pdf.Word]]]]:
+    """(PDF, page number, lines) of every page of every PDF in a file that can be opened."""
+    out = []
+    for one in pdfs(data):
+        try:
+            out += [(one, n, lines) for n, lines in enumerate(pdf.pages_of(one), 1)]
+        except Exception:
+            continue
+    return out
 
 
 def summary(per_paper: dict[str, dict[str, int]]) -> dict[str, Any]:
@@ -212,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - reads the 
     ap.add_argument("--arms", default="rules")
     ap.add_argument("--model", default="google/gemini-3.8-flash")
     ap.add_argument("--cap-usd", type=float, default=0.0)
+    ap.add_argument("--show", type=int, default=12, help="label misses to print per paper")
     ap.add_argument("--cache", type=Path, default=legacy.KB / "linking/.cache")
     args = ap.parse_args(argv)
     links = legacy.module("link_store").Store()
@@ -227,16 +399,22 @@ def main(argv: list[str] | None = None) -> int:  # pragma: no cover - reads the 
         return 0
     read = works_mod.object_reader(args.objects, lambda sha: None)
     for arm in args.arms.split(","):
-        reader = pdf.ruled if arm == "rules" else Reader(args.cache, args.cap_usd, args.model, arm)
-        by = "ruling lines" if arm == "rules" else f"{args.model} ({arm})"
+        free = {"rules": (pdf.ruled, "ruling lines"), "docling": (None, "docling")}
+        reader = (free[arm][0] or Docling()) if arm in free else Reader(args.cache, args.cap_usd, args.model, arm)
+        by = free[arm][1] if arm in free else f"{args.model} ({arm})"
         per_paper = {}
         for paper, cells in sorted(gold.items()):
             held = [(f.sha256, f.role, f.sha256[:12], data) for f in files.get(paper, [])
-                    if (data := read(f.sha256)) is not None and data[:5] == b"%PDF-"]  # fmt: skip
-            per_paper[paper] = run_paper(held, cells, reader, by)
+                    if (data := read(f.sha256)) is not None and data[:4] in (b"%PDF", b"PK\x03\x04")]  # fmt: skip
+            if arm not in free:
+                warm(reader, held)
+            misses: list[dict] = []
+            per_paper[paper] = run_paper(held, cells, reader, by, misses)
+            for miss in misses[:: max(1, len(misses) // args.show)][: args.show] if args.show else []:
+                print("MISS " + json.dumps(miss, ensure_ascii=False)[:600], flush=True)
             print(f"PAPER {arm} {paper} files={len(held)} {json.dumps(per_paper[paper])}", flush=True)
         entry = {"task": "pdf-tables", "arm": arm, "reader": by, **summary(per_paper), "per_paper": per_paper}
-        if arm != "rules":
+        if arm not in free:
             entry.update(spent_usd=round(reader.spent, 4), calls=reader.counts)
         print("LEDGER " + json.dumps(entry, sort_keys=True), flush=True)
     return 0
