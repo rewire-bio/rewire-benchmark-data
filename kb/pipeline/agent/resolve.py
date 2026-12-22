@@ -99,39 +99,49 @@ def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple
     """Step one. (table, label) to {"system", "change", "quote"} as the model read it from the paper.
     In each table the labels most values carry are asked, up to ASKED_PER_TABLE: a label on a
     handful of values in a long table is an item of the benchmark (a gene, a sample), not a system."""
+
+    def text_of(key: tuple[str, str], batch: list[tuple[str, list[ExtractedValue]]]) -> str:
+        lines = [f"Paper: {title}", ""]
+        if key[0] == "store":
+            lines += [table_text(index, key[1], [label for label, _ in batch]), ""]
+        elif key[1]:
+            caption = next((c for _, held in batch for v in held if (c := getattr(v, "caption", None))), "")
+            lines += [
+                f"Table: {key[1]}",
+                *([f"Caption: {cut(str(caption), CAPTION_CHARS)}"] if caption else []),
+                "",
+            ]
+        for n, (label, held) in enumerate(batch, 1):
+            with_it = " | ".join(x for x in labels_of(held[0]) if x != label)
+            lines += [f"Question {n}: {label}", f"  a value printed there: {held[0].value}"]
+            if with_it:
+                lines.append(f"  its other labels: {with_it}")
+            said = getattr(held[0], "context", None)
+            if said and key[0] != "store":
+                lines.append(f"  sentence: {cut(str(said), SENTENCE_CHARS)}")
+        return "\n".join(lines)
+
     calls = []
     for key, labels in groups.items():
         asked = sorted(labels.items(), key=lambda kv: -len(kv[1]))[:ASKED_PER_TABLE]
-        for start in range(0, len(asked), PER_CALL):
-            batch = asked[start : start + PER_CALL]
-            lines = [f"Paper: {title}", ""]
-            if key[0] == "store":
-                lines += [table_text(index, key[1], [label for label, _ in batch]), ""]
-            elif key[1]:
-                caption = next((c for _, held in batch for v in held if (c := getattr(v, "caption", None))), "")
-                lines += [
-                    f"Table: {key[1]}",
-                    *([f"Caption: {cut(str(caption), CAPTION_CHARS)}"] if caption else []),
-                    "",
-                ]
-            for n, (label, held) in enumerate(batch, 1):
-                with_it = " | ".join(x for x in labels_of(held[0]) if x != label)
-                lines += [f"Question {n}: {label}", f"  a value printed there: {held[0].value}"]
-                if with_it:
-                    lines.append(f"  its other labels: {with_it}")
-                said = getattr(held[0], "context", None)
-                if said and key[0] != "store":
-                    lines.append(f"  sentence: {cut(str(said), SENTENCE_CHARS)}")
-            calls.append((key, [label for label, _ in batch], "\n".join(lines)))
+        calls += [(key, asked[start : start + PER_CALL]) for start in range(0, len(asked), PER_CALL)]
     read: dict[tuple[tuple[str, str], str], dict] = {}
-    with ThreadPoolExecutor(AT_ONCE) as pool:  # the calls do not depend on each other
-        answered = list(pool.map(lambda call: ask(probe.READ_PROMPT, call[2], probe.READ_SCHEMA), calls))
-    for (key, batch, _), data in zip(calls, answered, strict=True):
-        for answer in (data or {}).get("answers", []):
-            if 1 <= answer["question"] <= len(batch):
-                read[key, batch[answer["question"] - 1]] = {
-                    k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")
-                }
+    while calls:
+        texts = [text_of(key, batch) for key, batch in calls]  # here: the store is read from one thread
+        with ThreadPoolExecutor(AT_ONCE) as pool:  # the calls do not depend on each other
+            answered = list(pool.map(lambda text: ask(probe.READ_PROMPT, text, probe.READ_SCHEMA), texts))
+        again = []
+        for (key, batch), data in zip(calls, answered, strict=True):
+            if data is None and len(batch) > 1:
+                # a reply cut at its length limit comes back as no data, and is stored as that: the
+                # batch is asked again as two halves, down to one question
+                again += [(key, batch[: len(batch) // 2]), (key, batch[len(batch) // 2 :])]
+            for answer in (data or {}).get("answers", []):
+                if 1 <= answer["question"] <= len(batch):
+                    read[key, batch[answer["question"] - 1][0]] = {
+                        k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")
+                    }
+        calls = again
     return read
 
 
@@ -141,10 +151,16 @@ def match_systems(
     """Step two. Each distinct name gets a record or "new", MATCHED_PER_CALL names to a call, and
     every answer that gave the name takes it as its "choice"."""
     names = list(dict.fromkeys(a["system"].lower() for a in read.values() if a["system"]))
+
+    def match(some: list[str]) -> None:
+        held = [a for a in read.values() if a["system"].lower() in set(some)]
+        answered = probe.match_names(dict(enumerate(held)), paper, title, catalogue, records, ask, known)
+        if not answered and len(some) > 1:  # a reply cut at its length limit: ask for half as many names
+            match(some[: len(some) // 2])
+            match(some[len(some) // 2 :])
+
     for start in range(0, len(names), MATCHED_PER_CALL):
-        some = set(names[start : start + MATCHED_PER_CALL])
-        held = [a for a in read.values() if a["system"].lower() in some]
-        probe.match_names(dict(enumerate(held)), paper, title, catalogue, records, ask, known)
+        match(names[start : start + MATCHED_PER_CALL])
 
 
 def resolve_paper(
