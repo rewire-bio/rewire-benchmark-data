@@ -50,6 +50,18 @@
      ],
      "default": null,
      "title": "Dataset"
+    },
+    "named": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Named"
     }
    },
    "required": [

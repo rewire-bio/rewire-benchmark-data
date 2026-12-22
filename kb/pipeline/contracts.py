@@ -121,6 +121,8 @@ class LinkDecision(Closed):
     system: str | None = None
     benchmark: str | None = None
     dataset: str | None = None
+    # what the paper calls the system, where the linker read it and no record matched: a new entity's name
+    named: str | None = None
 
 
 class Links(Closed):
