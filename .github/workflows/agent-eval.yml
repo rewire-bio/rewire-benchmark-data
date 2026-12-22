@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: "Task (metric: which metric a heading names; context: what the paper's context adds to linking, gold only)"
+        description: "Task (metric: which metric a heading names; context: what the paper's context adds to linking, gold only; tables: PDF table readers on the gold cells, toolset = arms such as rules,page,crop)"
         required: true
         type: string
         default: "metric"
@@ -118,7 +118,7 @@ jobs:
       - run: uv sync --frozen
       - name: Check the inputs
         run: |
-          [[ "$TASK" =~ ^(metric|context)$ ]] || { echo "::error::task must be metric or context"; exit 1; }
+          [[ "$TASK" =~ ^(metric|context|tables)$ ]] || { echo "::error::task must be metric, context or tables"; exit 1; }
           [[ "$SET" =~ ^(dev|test|gold|hard)$ ]] || { echo "::error::set must be dev, test, gold or hard"; exit 1; }
           [[ "$REPEAT" =~ ^[0-9]$ ]] || { echo "::error::repeat must be 0 to 9"; exit 1; }
           [[ "$VOTES" =~ ^[1-9]$ ]] || { echo "::error::votes must be 1 to 9"; exit 1; }
@@ -128,7 +128,7 @@ jobs:
           [[ "$MODEL" =~ ^[a-z0-9./:-]+$ ]] || { echo "::error::model must be a model id"; exit 1; }
           [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || { echo "::error::effort must be low, medium, high, xhigh or max"; exit 1; }
           [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
-          [[ "$TOOLSET" =~ ^(text|paper|paper\+images|workspace)$ ]] || { echo "::error::toolset must be text, paper, paper+images or workspace"; exit 1; }
+          [[ "$TOOLSET" =~ ^(text|paper|paper\+images|workspace|(rules|page|crop)(,(rules|page|crop))*)$ ]] || { echo "::error::toolset must be text, paper, paper+images or workspace (or arms for task tables)"; exit 1; }
           [[ "$VISION" =~ ^(none|[a-z0-9./:-]+@[0-9]+(\.[0-9]+)?)$ ]] || { echo "::error::vision must be none or model@cap_usd"; exit 1; }
       - name: Add the answers stored in the bucket
         run: scripts/ops/answers-sync.sh pull kb/linking/.cache
@@ -142,6 +142,8 @@ jobs:
           data=(); [[ "$TOOLSET" == workspace ]] && data=(--data)
           if [ "$TASK" = context ]; then
             uv run python -m kb.pipeline.agent.context_probe keys --index "$RUNNER_TEMP/index" > "$RUNNER_TEMP/keys.txt"
+          elif [ "$TASK" = tables ]; then
+            uv run python -m kb.pipeline.agent.table_reader keys --index "$RUNNER_TEMP/index" > "$RUNNER_TEMP/keys.txt"
           else
             uv run python -m kb.pipeline.agent.cli keys --set "$SET" --papers "$PAPERS" --index "$RUNNER_TEMP/index" "${data[@]}" \
               > "$RUNNER_TEMP/keys.txt"
@@ -161,6 +163,11 @@ jobs:
             export LLM_PROVIDER="$PROVIDER"
             uv run python -m kb.pipeline.agent.context_probe run --index "$RUNNER_TEMP/index" --objects "$RUNNER_TEMP/objects" \
               --model "$MODEL" --effort "$EFFORT" --cap-usd "$CAP_USD" --cache kb/linking/.cache
+            exit 0
+          fi
+          if [ "$TASK" = tables ]; then
+            uv run python -m kb.pipeline.agent.table_reader run --index "$RUNNER_TEMP/index" --objects "$RUNNER_TEMP/objects" \
+              --arms "$TOOLSET" --model "$MODEL" --cap-usd "$CAP_USD" --cache kb/linking/.cache
             exit 0
           fi
           reading=(--toolset "${TOOLSET%+images}")

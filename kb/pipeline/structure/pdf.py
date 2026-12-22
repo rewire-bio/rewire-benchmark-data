@@ -1,0 +1,278 @@
+"""PDF tables: a reader proposes the grid, the text layer supplies and places every cell.
+
+A PDF prints a table as loose words, so something has to say which words form which cell. That
+something (`Transcribe`: an image model shown the page, or pdfplumber's ruling lines) only proposes
+rows of cell text. Each proposed cell is then found among the page's own words: the stored text is
+the words' text, the address is their rectangle (RFC 8118: `page=<n>&viewrect=<left>,<top>,<width>,
+<height>` in points from the top left), and a cell that is not found is counted and left out. So no
+character in the store comes from the reader, and rule 1 holds for PDFs as for every other file.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from collections.abc import Callable
+from statistics import median
+from typing import Any
+
+from kb.pipeline.structure.model import Address, Cell, Table
+
+Word = dict[str, Any]  # text, x0, x1, top, bottom
+Box = tuple[float, float, float, float]  # left, top, right, bottom
+# (the PDF, page number, the page's lines of words) to [{"label", "header_rows", "rows": [[text]]}], None when it fails
+Transcribe = Callable[[bytes, int, list[list[Word]]], "list[dict] | None"]
+
+LINE_SLACK = 3.0
+NUMERIC = re.compile(r"^[-+\u2212\u00b1(]*\d[\d.,]*[)%]*$")
+CAPTION = re.compile(r"^(Supplementary |Extended Data |Supp\. )?Table\s*S?\d+", re.I)
+MIN_ROWS = 3
+MAX_RUN = 30
+MAX_FOUND = 40
+NEAR = 15.0  # points a cell may sit from its row's or column's middle
+RECT = re.compile(r"page=(\d+)&viewrect=([\d.]+),([\d.]+),([\d.]+),([\d.]+)")
+
+
+def squash(text: str) -> str:
+    return re.sub(r"\s+", "", text).replace("\u2212", "-")
+
+
+def pages_of(data: bytes) -> list[list[list[Word]]]:
+    """Each page as lines of words, top to bottom and left to right."""
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        return [lines_of(page.extract_words(x_tolerance=1.5)) for page in pdf.pages]
+
+
+def heights(data: bytes) -> list[float]:
+    """Each page's height in points (a box measured from the bottom of the page is turned over with it)."""
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        return [float(page.height) for page in pdf.pages]
+
+
+def lines_of(words: list[Word]) -> list[list[Word]]:
+    lines: list[list[Word]] = []
+    for word in sorted(words, key=lambda w: (w["top"], w["x0"])):
+        if lines and abs(word["top"] - lines[-1][0]["top"]) <= LINE_SLACK:
+            lines[-1].append(word)
+        else:
+            lines.append([word])
+    return [sorted(line, key=lambda w: w["x0"]) for line in lines]
+
+
+def line_text(line: list[Word]) -> str:
+    return " ".join(w["text"] for w in line)
+
+
+def numeric_row(line: list[Word]) -> bool:
+    return sum(1 for w in line if NUMERIC.match(w["text"])) >= 2
+
+
+def has_table(lines: list[list[Word]]) -> bool:
+    """A table caption, or at least three lines holding two or more numbers."""
+    return any(CAPTION.match(line_text(line)) for line in lines) or sum(map(numeric_row, lines)) >= MIN_ROWS
+
+
+def crops(lines: list[list[Word]], lead: int = 5, tail: int = 2, gap: int = 6) -> list[tuple[float, float]]:
+    """The (top, bottom) of each band of the page that holds a table: its numeric rows, the `lead`
+    lines above them (headings, caption) and the `tail` lines below."""
+    bands: list[list[int]] = []
+    for i, line in enumerate(lines):
+        if not numeric_row(line):
+            continue
+        if bands and i - bands[-1][-1] <= gap:
+            bands[-1].append(i)
+        else:
+            bands.append([i])
+    out = []
+    for band in bands:
+        if len(band) >= MIN_ROWS:
+            first, last = lines[max(0, band[0] - lead)], lines[min(len(lines) - 1, band[-1] + tail)]
+            out.append((min(w["top"] for w in first) - 2, max(w["bottom"] for w in last) + 2))
+    return out
+
+
+def png(data: bytes, number: int, dpi: int = 150, band: tuple[float, float] | None = None) -> bytes:
+    """The page, or one band of it, as a picture."""
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        page = pdf.pages[number - 1]
+        if band:
+            page = page.crop((0, max(0, band[0]), page.width, min(page.height, band[1])))
+        out = io.BytesIO()
+        page.to_image(resolution=dpi).original.convert("RGB").save(out, format="PNG")
+    return out.getvalue()
+
+
+def ruled(data: bytes, number: int, lines: list[list[Word]]) -> list[dict] | None:
+    """The free reader: the grids pdfplumber finds from ruling lines and word positions."""
+    import pdfplumber
+
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        grids = pdf.pages[number - 1].extract_tables()
+    return [{"label": "", "header_rows": 1, "rows": [[c or "" for c in row] for row in grid]} for grid in grids]
+
+
+# ------------------------------------------------------------------------------------- placing cells
+
+
+def box_of(words: list[Word]) -> Box:
+    return (min(w["x0"] for w in words), min(w["top"] for w in words),
+            max(w["x1"] for w in words), max(w["bottom"] for w in words))  # fmt: skip
+
+
+def inside(lines: list[list[Word]], box: Box) -> list[Word]:
+    """The words whose middle lies in a box, in reading order."""
+
+    def within(w: Word) -> bool:
+        x, y = (w["x0"] + w["x1"]) / 2, (w["top"] + w["bottom"]) / 2
+        return box[0] - 0.5 <= x <= box[2] + 0.5 and box[1] - 0.5 <= y <= box[3] + 0.5
+
+    return [w for line in lines for w in line if within(w)]
+
+
+def runs(text: str, lines: list[list[Word]]) -> list[Box]:
+    """Every place the page prints `text`: words that follow each other along a line, or carry on
+    below the first word on the next line (a wrapped label)."""
+    target, found = squash(text), []
+
+    def extend(li: int, wi: int, got: list[Word], sofar: str) -> None:
+        if sofar == target:
+            found.append(box_of(got))
+            return
+        if len(got) >= MAX_RUN or len(found) >= MAX_FOUND:
+            return
+        steps = [(li, wi + 1)] if wi + 1 < len(lines[li]) else []
+        if li + 1 < len(lines):
+            left, right = got[0]["x0"] - 3, max(w["x1"] for w in got) + 3
+            below = next((k for k, w in enumerate(lines[li + 1]) if left <= w["x0"] <= right), None)
+            steps += [(li + 1, below)] if below is not None else []
+        for a, b in steps:
+            more = sofar + squash(lines[a][b]["text"])
+            if target.startswith(more):
+                extend(a, b, [*got, lines[a][b]], more)
+
+    if target:
+        for li, line in enumerate(lines):
+            for wi, word in enumerate(line):
+                first = squash(word["text"])
+                if first and target.startswith(first):
+                    extend(li, wi, [word], first)
+    return list(dict.fromkeys(found))
+
+
+def merged(rows: list[list[str]], header_rows: int, lines: list[list[Word]]) -> dict[tuple[int, int], tuple[int, int]]:
+    """(row, column) of each cell to its (row span, column span). A reader repeats a spanning cell
+    in every place it covers: equal neighbours in a header row are one cell, and so are equal labels
+    down a column when the page prints the label fewer times than the reader gave it."""
+    spans: dict[tuple[int, int], tuple[int, int]] = {}
+    covered: set[tuple[int, int]] = set()
+    for r, row in enumerate(rows):
+        for c, text in enumerate(row):
+            if (r, c) in covered or not squash(text):
+                continue
+            wide = 1
+            while r < header_rows and c + wide < len(row) and squash(row[c + wide]) == squash(text):
+                wide += 1
+            high = 1
+            while r + high < len(rows) and c < len(rows[r + high]) and squash(rows[r + high][c]) == squash(text):
+                high += 1
+            if high > 1 and (NUMERIC.match(squash(text)) or len(runs(text, lines)) >= high):
+                high = 1
+            spans[r, c] = (high, wide)
+            covered.update((r + i, c + j) for i in range(high) for j in range(wide))
+    return spans
+
+
+def middle(box: Box) -> tuple[float, float]:
+    return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+
+
+def place(
+    spans: dict[tuple[int, int], tuple[int, int]], rows: list[list[str]], lines: list[list[Word]]
+) -> dict[tuple[int, int], Box]:
+    """Where each cell is printed. A text printed once is placed there; a text printed several
+    times goes to the place nearest its row's and column's middle, as the cells placed so far give them."""
+    options = {at: runs(rows[at[0]][at[1]], lines) for at in spans}
+    placed = {at: found[0] for at, found in options.items() if len(found) == 1}
+    row_y = {r: median(middle(b)[1] for (a, _), b in placed.items() if a == r) for r in {a for a, _ in placed}}
+    col_x = {c: median(middle(b)[0] for (_, a), b in placed.items() if a == c) for c in {a for _, a in placed}}
+    used = set(placed.values())
+    for at, found in sorted(options.items()):
+        free = [b for b in found if b not in used]
+        if at in placed or not free or (at[0] not in row_y and at[1] not in col_x):
+            continue
+
+        def off(box: Box, at: tuple[int, int] = at) -> float:
+            x, y = middle(box)
+            return 3 * abs(y - row_y.get(at[0], y)) + abs(x - col_x.get(at[1], x))
+
+        best = min(free, key=off)
+        if abs(middle(best)[1] - row_y.get(at[0], middle(best)[1])) <= NEAR * spans[at][0]:
+            placed[at] = best
+            used.add(best)
+    return placed
+
+
+def rect(number: int, box: Box) -> str:
+    return f"page={number}&viewrect={box[0]:.1f},{box[1]:.1f},{box[2] - box[0]:.1f},{box[3] - box[1]:.1f}"
+
+
+def printed_at(value: str, pages: list[list[list[Word]]]) -> str | None:
+    """The words a `pdf-rect` address holds, or None when it is not such an address on a page."""
+    found = RECT.fullmatch(value)
+    if not found or not 1 <= int(found.group(1)) <= len(pages):
+        return None
+    left, top, wide, high = (float(found.group(i)) for i in range(2, 6))
+    return line_text(inside(pages[int(found.group(1)) - 1], (left, top, left + wide, top + high)))
+
+
+def read_pdf(
+    data: bytes, at: dict[str, Any], name: str, number: int, transcribe: Transcribe
+) -> tuple[list[Table], dict[str, str]]:
+    """The tables of each page that seems to hold one, and what was left out."""
+    tables: list[Table] = []
+    unread: dict[str, str] = {}
+    pages = pages_of(data)
+    for n, lines in enumerate(pages, 1):
+        if not has_table(lines):
+            continue
+        grids = transcribe(data, n, lines)
+        if grids is None:
+            unread[f"{name} page {n}"] = "the table reader gave no answer"
+            continue
+        for k, grid in enumerate(grids, 1):
+            rows = [[str(c) for c in row] for row in grid.get("rows") or []]
+            head = int(grid.get("header_rows") or 0)
+            spans = merged(rows, head, lines)
+            cells = []
+            for (r, c), box in sorted(place(spans, rows, lines).items()):
+                text = line_text(inside(lines, box))
+                address = Address(**at, kind="pdf-rect", value=rect(n, box), exact=text)
+                if squash(text) == squash(rows[r][c]) and printed_at(address.value, pages) == text:
+                    cells.append(Cell(row=r + 1, col=c + 1, row_span=spans[r, c][0], col_span=spans[r, c][1],
+                                      header=r < head, text=text, address=address))  # fmt: skip
+            if len(cells) < len(spans):
+                unread[f"{name} page {n} table {k}"] = (
+                    f"{len(spans) - len(cells)} of {len(spans)} cells not placed in the text layer"
+                )
+            if not cells:
+                continue
+            label = squash(str(grid.get("label") or "")).lower()
+            said = [(line, line_text(line)) for line in lines]
+            titles = [
+                line for line, text in said if label and squash(text).lower().startswith(label) and CAPTION.match(text)
+            ]
+            boxes = [tuple(float(x) for x in RECT.fullmatch(c.address.value).groups()[1:]) for c in cells]
+            whole = (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                     max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes))  # fmt: skip
+            tables.append(Table(
+                id=f"t{number + len(tables)}", label=CAPTION.match(line_text(titles[0])).group(0) if titles else "",
+                caption=line_text(titles[0]) if titles else "", rows=len(rows), cols=max(len(r) for r in rows),
+                cells=cells, address=Address(**at, kind="pdf-rect", value=rect(n, whole), exact=""),
+            ))  # fmt: skip
+    return tables, unread
