@@ -23,6 +23,7 @@ import base64
 import hashlib
 import json
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -47,6 +48,9 @@ the whole page. Transcribe every table in the image. Reply with JSON only:
 - No table in the image: {"tables": []}."""
 
 
+RENDER = threading.Lock()
+
+
 class Reader:
     """A `pdf.Transcribe` that asks one image model, with stored answers and a spend cap."""
 
@@ -61,7 +65,8 @@ class Reader:
 
     def __call__(self, data: bytes, number: int, lines: list[list[pdf.Word]]) -> list[dict] | None:
         bands = pdf.crops(lines) if self.arm == "crop" else []
-        images = [pdf.png(data, number, 200, band) for band in bands] or [pdf.png(data, number, 150)]
+        with RENDER:  # the PDF renderer is not safe to use from two threads at once
+            images = [pdf.png(data, number, 200, band) for band in bands] or [pdf.png(data, number, 150)]
         text = "Text layer of the page, one line per printed line:\n" + "\n".join(map(pdf.line_text, lines))
         tables: list[dict] = []
         for image in images:
