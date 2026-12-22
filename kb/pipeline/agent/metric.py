@@ -73,7 +73,8 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels", "generic-concepts")
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels")
+# Always on since 22 Dec: 39 wins, 0 losses on the gold set (rounds.md).
 GENERIC_NOTE = """
 Generic concepts: a label that gives a share or percentage of items (for example "Ess. (%)",
 "Shortfall (%)", "% of genes") and no more specific concept fits is "proportion"; a number of
@@ -279,8 +280,7 @@ def paper_task(
     note = AGENT_NOTE
     if reading is not None:
         note += READING_NOTE.format(view=VIEW_NOTE if reading.images else "")
-    if "generic-concepts" in tweaks:
-        note += GENERIC_NOTE
+    note += GENERIC_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings} - {""})[:20]
     asked = labels if labels is not None else lm.paper_labels(headings)
@@ -340,8 +340,7 @@ def workspace_task(
     note = WORKSPACE_NOTE.format(none=NONE_NOTE if "none-check" in tweaks else "")
     if "context-labels" in tweaks:
         note += CONTEXT_NOTE
-    if "generic-concepts" in tweaks:
-        note += GENERIC_NOTE
+    note += GENERIC_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings if set(h["labels"]) & set(labels)} - {""})[:5]
     prompt = "\n".join(
