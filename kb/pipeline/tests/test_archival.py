@@ -1065,3 +1065,21 @@ def test_a_long_page_is_offered_as_the_full_text() -> None:
     short = workspace({"https://pub/landing": (200, landing_page(TITLE, DOI, "https://pub/p.pdf"))})
     short.set_record(REC)
     assert "as article-html" not in short.open_page("c1")
+
+
+# --- round 7: from the round 6 transcripts (22 Dec) ---------------------------------------------
+
+
+def test_a_chosen_paper_is_found_so_its_verdict_is_closed() -> None:
+    ws = workspace({})
+    for _ in range(3):
+        ws.find_paper(TITLE)
+    assert "give_up with not_found" in ws.find_paper("again")  # nothing chosen yet
+    ws.choose_paper("p1")
+    assert "searching again finds no new copies" in ws.find_paper("again")
+    assert "so the paper was found" in ws.give_up("not_found", "no copy")
+    ws.fetch("c2", "article-pdf")
+    ws.open_page("c1")
+    assert ws.give_up("closed", "403") == "Accepted. Stop now."
+    nothing = Workspace("x", Web(), records_for=lambda q, w, **kw: [])
+    assert nothing.give_up("not_found", "no record") == "Accepted. Stop now."

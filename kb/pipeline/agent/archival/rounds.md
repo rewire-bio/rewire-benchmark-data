@@ -25,7 +25,8 @@ test split is run once, at the end. Compare two runs case by case with `diff OLD
 | r4 | read_page gives 3 text parts per page; every reply after a kept full text says to fetch supplements and submit | shard 1/2, 21 cases: 20/21; vs r3: GenePT won, BEELINE lost (search, not reading) | 0 -> 0 | yes (PR 758); median time unchanged (2.4 min) |
 | r5 | search by first author and year (OpenAlex filter), code runs it for citations before the agent; tables, figures, reviews dropped from records | search-eval vague dev: work listed in 8 records 0.917 -> 0.979; vague dev: 48/48 (r5a + r5b; code alone 26/48) | 14 (code) -> 0 | yes (PR 762) |
 | r5c | hard dev re-check with the round 5 code | stopped at case 2: PR 756's fast path sent every id request to the model | | bug found |
-| r6 | id requests are settled by code again on `--fast`; an opened page of 2,500+ words is offered as article-html | r5c: ClinPred lost by the model, code archives it | | measuring |
+| r6 | id requests are settled by code again on `--fast`; an opened page of 2,500+ words is offered as article-html | hard dev 0.94 -> 0.94: cell.2026.07.052 won, ci100050t lost on its verdict | 0 -> 0 | yes (PR 776) |
+| r7 | not_found is refused once a record is chosen (the paper was found: closed); the search-limit reply says so | r6: ci100050t chose the right record, then gave not_found | not run | kept untested (Tim 22 Dec: archival is good enough for now; test split unspent) |
 | base | the fixed policy fetches a page copy that turns out to be a PDF; it always ends with a verdict | vague: DRAGEN was unfinished | | yes |
 
 ## Search eval (no model)
