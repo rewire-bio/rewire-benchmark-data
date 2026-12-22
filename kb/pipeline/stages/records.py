@@ -51,11 +51,16 @@ def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
     for that value when the link stage ran a matcher of its own."""
     if not isinstance(links, Links) or links.matcher == "ranked":
         return ranked
-    chosen = {d.pred_id: d.system for d in links.decisions}
+    chosen = {d.pred_id: d for d in links.decisions}
 
     def matcher(mention: dict[str, Any], cat: Any) -> dict[str, Any]:
         found = ranked(mention, cat)
-        return {**found, "system": chosen[mention["id"]]} if mention["id"] in chosen else found
+        if mention["id"] not in chosen:
+            return found
+        decision = chosen[mention["id"]]
+        # `system_name` is what the paper calls a system with no record: the writer names the new one by it
+        named = {"system_name": decision.named} if decision.named and not decision.system else {}
+        return {**found, "system": decision.system, **named}
 
     return matcher
 

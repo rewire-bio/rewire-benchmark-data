@@ -360,6 +360,26 @@ def test_a_label_judged_a_system_gets_a_record_with_its_configuration_under_it()
     assert not [r for r in plain["records"] if r["kind"] == "model"] and len(plain["entity_requests"]) == 2
 
 
+def test_a_new_system_takes_the_name_the_link_stage_read_and_every_label_under_it_is_its_configuration():
+    rows = [pred("p1", "0.9", ["100M", "AUROC"], address="r1c1"), pred("p2", "0.8", ["4B", "AUROC"], address="r2c1"),
+            pred("p3", "0.7", ["Other", "AUROC"], address="r3c1")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    named = {"p1": {"system_name": "GenomeOcean"}, "p2": {"system_name": " GenomeOcean "}}
+    asked = []
+
+    def judge(candidates, title):
+        asked.extend(c["name"] for c in candidates)
+        return {"GenomeOcean": "model"}
+
+    out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: named.get(q["id"], {}), records.Vocab(), systems=judge)
+    made = [r for r in out["records"] if r["kind"] == "model"]
+    assert [r["name"] for r in made] == ["GenomeOcean"] and sorted(asked) == ["GenomeOcean", "Other"]
+    configs = {r["name"]: r["links"] for r in out["records"] if r["kind"] == "configuration"}
+    under = [{"relation": "configuration_of", "target_id": made[0]["id"]}]
+    assert configs == {"100M": under, "4B": under, "Other": []}
+    assert [r["name"] for r in out["entity_requests"]] == ["Other"] and "configurations" not in out["entity_requests"][0]
+
+
 def test_metric_link_names_a_heading_the_rules_cannot():
     rows = [{**pred("p1", "7.5", ["Net", "EP-B"], address="r1c1"), "column_labels": ["EP-B"], "row_labels": ["Net"], "system": "Net"},
             {**pred("p2", "8.5", ["Net", "Odd"], address="r1c2"), "column_labels": ["Odd"], "row_labels": ["Net"], "system": "Net"},
