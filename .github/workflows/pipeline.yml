@@ -111,11 +111,8 @@ env:
   FORCE: ${{ inputs.force || false }}
   PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'ranked' }}
   LLM_PROVIDER: ${{ inputs.llm_provider || 'anthropic' }}
-<<<<<<< HEAD
   PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
-=======
   PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
->>>>>>> origin/main
   ROOT: ${{ github.workspace }}/.pipeline
 
 jobs:
