@@ -140,6 +140,7 @@ class RecordsStage(Stage):
         if agent:
             cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
             runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.left)
+            runner.purse = ctx.budget  # its calls draw on the run's budget one by one, not on a share
             read = ctx.settings.get("read_object", lambda sha: None)
             document = structured.document if isinstance(structured, Structured) and step.toolset() == "store" else None
             metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document)
@@ -164,7 +165,9 @@ class RecordsStage(Stage):
                 raise
             raise Stop(f"the API account has no credit left: {error}") from error
         finally:
-            ctx.budget.charge(session.spent + (runner.spent if runner else 0.0))
+            settled = getattr(runner, "settled", 0.0) if runner else 0.0
+            ctx.budget.own(settled)
+            ctx.budget.charge(session.spent + (runner.spent if runner else 0.0) - settled)
         return RecordBatch(
             work_id=work.work_id,
             records=out["records"],

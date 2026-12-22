@@ -477,3 +477,37 @@ def test_a_task_waits_for_running_sessions_instead_of_stopping(tmp_path: Path) -
     assert not stopped and runner.counts["paid"] == 3 and abs(runner.reserved) < 1e-9
     with pytest.raises(BudgetExceeded):  # nothing is running, so there is nothing to wait for
         Runner(tmp_path / "b", worst / 2, "openrouter", model, max_turns=50, query=slow).run(Task("s", "p", [], []))
+
+
+def test_a_runner_given_the_run_budget_draws_on_it_call_by_call(tmp_path: Path) -> None:
+    import threading
+
+    from kb.pipeline.agent.harness import worst_cost
+    from kb.pipeline.stage import Budget
+
+    model = "deepseek/deepseek-v4.1-flash"
+    worst = worst_cost(model, "s", "p0", 50)
+    budget = Budget(cap_usd=worst * 1.5, shares=4)
+    query = scripted([], result(cost=0.001))
+    # two papers' runners, each handed a share too small for one call, share the run's budget
+    runners = [Runner(tmp_path / str(n), worst / 4, "openrouter", model, max_turns=50, query=query) for n in range(2)]
+    for runner in runners:
+        runner.purse = budget
+    threads = [
+        threading.Thread(target=runners[n % 2].run, args=(Task("s", f"p{n}", [], [], empty_ok=True),)) for n in range(4)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    paid = sum(r.settled for r in runners)
+    assert paid > 0 and budget.spent_usd == pytest.approx(paid) and budget.held_usd == pytest.approx(0.0)
+    assert [r.counts["paid"] for r in runners] == [2, 2] and budget.mine == 0.0
+    budget.own(paid)
+    assert budget.mine == pytest.approx(paid, abs=1e-6)
+    assert budget.left == pytest.approx((budget.cap_usd - budget.spent_usd) / 4)
+    spent = Budget(cap_usd=worst / 2)
+    runners[0].purse = spent
+    with pytest.raises(BudgetExceeded):  # it cannot fit alone
+        runners[0].run(Task("s", "other", [], []))
+    assert spent.held_usd == 0.0

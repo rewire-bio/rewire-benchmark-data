@@ -62,12 +62,13 @@ class Budget:
     cap_usd: float = 0.0
     spent_usd: float = 0.0
     shares: int = 1
-    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    held_usd: float = 0.0  # the worst case of the calls running now (`take`)
+    _lock: threading.Condition = field(default_factory=threading.Condition, repr=False, compare=False)
     _mine: threading.local = field(default_factory=threading.local, repr=False, compare=False)
 
     @property
     def left(self) -> float:
-        return max(0.0, self.cap_usd - self.spent_usd) / max(self.shares, 1)
+        return max(0.0, self.cap_usd - self.spent_usd - self.held_usd) / max(self.shares, 1)
 
     @property
     def mine(self) -> float:
@@ -77,7 +78,33 @@ class Budget:
     def charge(self, usd: float) -> None:
         with self._lock:
             self.spent_usd = round(self.spent_usd + usd, 6)
+        self.own(usd)
+
+    def own(self, usd: float) -> None:
+        """Count spend already taken from the budget (`settle`) as the calling thread's."""
         self._mine.usd = round(self.mine + usd, 6)
+
+    # A step that makes many paid calls at once (the metric agent) draws on the whole budget call by
+    # call instead of a share fixed when its stage began: a large paper may then use what small
+    # papers leave, and the calls of every paper together still cannot pass the cap.
+
+    def take(self, worst: float) -> float | None:
+        """Hold `worst`, the most one call can cost, and return what the call may spend. It waits
+        while calls now running hold the room it needs, and returns None when it cannot fit alone."""
+        with self._lock:
+            while self.spent_usd + self.held_usd + worst >= self.cap_usd:
+                if not self.held_usd:
+                    return None
+                self._lock.wait()
+            self.held_usd += worst
+            return self.cap_usd - self.spent_usd - self.held_usd + worst
+
+    def settle(self, worst: float, usd: float) -> None:
+        """Give back what `take` held and charge what the call cost."""
+        with self._lock:
+            self.held_usd = max(0.0, self.held_usd - worst)
+            self.spent_usd = round(self.spent_usd + usd, 6)
+            self._lock.notify_all()
 
 
 @dataclass

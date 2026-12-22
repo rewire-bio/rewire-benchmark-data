@@ -303,6 +303,10 @@ class Runner:
         # Sessions may run in threads (metric.name_labels workers): each holds its worst case
         # against the cap until it has finished.
         self.reserved = 0.0
+        # Set by a caller whose budget is shared with other runners (the pipeline's run budget): an
+        # object with take(worst) and settle(worst, cost). `settled` is what was charged to it.
+        self.purse: Any = None
+        self.settled = 0.0
         self.lock = threading.Condition()
 
     def run(self, task: Task) -> dict[str, Any]:
@@ -319,24 +323,40 @@ class Runner:
         worst = (
             0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
         )
-        with self.lock:
-            # A task that fits only once the sessions running now have finished waits for them: their
-            # worst case is nearly always far more than they spend. It stops when it cannot fit alone.
-            while self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
-                if not self.reserved:
-                    raise BudgetExceeded(
-                        f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
-                    )
-                self.lock.wait()
-            self.reserved += worst
-            left = self.cap_usd - self.spent - self.reserved + worst
+        if self.purse is not None:
+            # the run's one budget, shared with every other paper's calls
+            left = self.purse.take(worst)
+            if left is None:
+                raise BudgetExceeded(
+                    f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; the run's cap is used"
+                )
+        else:
+            with self.lock:
+                # A task that fits only once the sessions running now have finished waits for them:
+                # their worst case is nearly always far more than they spend. It stops when it cannot
+                # fit alone.
+                while self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
+                    if not self.reserved:
+                        raise BudgetExceeded(
+                            f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
+                        )
+                    self.lock.wait()
+                self.reserved += worst
+                left = self.cap_usd - self.spent - self.reserved + worst
         query = self.query or _sdk_query()
+        cost = 0.0
         try:
             record = asyncio.run(_drive(task, self.provider, self.model, self.effort, self.max_turns, left, query))
+            cost = record["cost_usd"]
         finally:
-            with self.lock:
-                self.reserved -= worst
-                self.lock.notify_all()
+            if self.purse is not None:
+                self.purse.settle(worst, cost)
+                with self.lock:
+                    self.settled += cost
+            else:
+                with self.lock:
+                    self.reserved -= worst
+                    self.lock.notify_all()
         with self.lock:
             self.spent += record["cost_usd"]
             self.answers_cost += record["cost_usd"]
