@@ -301,3 +301,16 @@ def test_candidates_list_the_closest_concepts_under_each_label() -> None:
     assert metric.candidates("Enrichment factor 1%", listing)[0].startswith("k2")
     task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"candidates"}))
     assert "1. EF1%\n   candidate: k" in task.prompt
+
+
+def test_context_labels_adds_its_note() -> None:
+    task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"context-labels"}))
+    assert metric.CONTEXT_NOTE in task.system
+
+
+def test_generic_concepts_note_in_both_toolsets() -> None:
+    task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"generic-concepts"}))
+    assert metric.GENERIC_NOTE in task.system
+    plain, *_ = metric.paper_task("D", HEADINGS, Vocab(), "text", ["EF1%"], tweaks=frozenset({"generic-concepts"}))
+    assert metric.GENERIC_NOTE in plain.system and plain.extra["tweaks"] == ["generic-concepts"]
+    assert "tweaks" not in metric.paper_task("D", HEADINGS, Vocab(), "text", ["EF1%"])[0].extra
