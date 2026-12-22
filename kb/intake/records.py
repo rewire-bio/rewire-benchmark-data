@@ -529,11 +529,15 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                             "missing_metadata": {"checkpoint_revision": {"reason": "unextracted"},
                                                  "parameters": {"reason": "unextracted"}}, **stamp}})
         if not parent:
-            req = requests.setdefault(label.casefold(), {"name": label, "kind": "model or method",
-                                                         "work_id": doc["work_id"], "where": [], "beside": []})
+            # the link stage may have read what the paper calls the system ("ichorCNA" for a row "TF"):
+            # the new system is then named by that, and every label it stands under is its configuration
+            wanted = (match.get("system_name") or "").strip() or label
+            req = requests.setdefault(wanted.casefold(), {"name": wanted, "kind": "model or method", "work_id": doc["work_id"],
+                                                          "where": [], "beside": [], "configurations": []})
             if len(req["where"]) < 3 and loc not in req["where"]:
                 req["where"].append(loc)
-            req["configuration"] = config_id
+            if config_id not in req["configurations"]:
+                req["configurations"].append(config_id)
             for other in pred.get("labels") or []:
                 if other and other != label and other not in req["beside"] and len(req["beside"]) < 6:
                     req["beside"].append(other)
@@ -633,7 +637,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         kind = kinds.get(req["name"])
         if not kind:
             continue
-        label, config = req["name"], out[req["configuration"]]
+        label, config = req["name"], out[req["configurations"][0]]
         system_id = f"intake-{work}-{kind}-{short(label.casefold())}"
         out[system_id] = {"id": system_id, "kind": kind, "name": label[:500],
                           "description": f"{label}, as named in {title or source_id}."[:1000],
@@ -642,13 +646,14 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                                          "provenance_note": "Created from a result label judged to name a system; "
                                                             "no record in the catalogue matched it.",
                                          "missing_metadata": {"version": {"reason": "unextracted"}}, **stamp}}
-        config["links"] = [{"relation": "configuration_of", "target_id": system_id}]
+        for config_id in req["configurations"]:
+            out[config_id]["links"] = [{"relation": "configuration_of", "target_id": system_id}]
         counts["system_created"] += 1
         del requests[key]
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
-            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside")} for r in requests.values()),
+            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configurations", "beside")} for r in requests.values()),
                                       key=lambda r: r["name"].casefold()),
             "metric_requests": sorted(({"printed": k, "values": n} for k, n in unknown_metrics.items()),
                                       key=lambda r: -r["values"])}

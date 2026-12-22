@@ -28,7 +28,9 @@ def test_space_holds_the_stores_tables_and_passages_under_their_references() -> 
     space = store_space.space(doc)
     kinds = {d.locator: d.kind for d in space.docs}
     assert kinds["t1"] == "table" and "data" in kinds.values() and kinds["p1"] == "section"
-    assert set(kinds) == {t.id for t in doc.tables if t.cells} | {p.id for p in doc.passages}
+    joined = [k for k in kinds if "-" in k]
+    assert joined and all(space.doc(k).kind == "section" and "\n" in space.doc(k).text for k in joined)
+    assert sum(d.text.count("\n") + 1 for d in space.docs if d.kind == "section") == len(doc.passages)
     table = space.doc("t1")
     assert table.text.startswith("Table 1. Precision by mode.") and "HS-F: filtered." in table.text
     assert table.rows[2][:2] == ["1-10", "0.91"] and space.paper is None
