@@ -1,0 +1,122 @@
+{
+ "$defs": {
+  "StoreLink": {
+   "additionalProperties": true,
+   "properties": {
+    "relation": {
+     "title": "Relation",
+     "type": "string"
+    },
+    "target_id": {
+     "title": "Target Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "relation",
+    "target_id"
+   ],
+   "title": "StoreLink",
+   "type": "object"
+  },
+  "StoreRecord": {
+   "additionalProperties": true,
+   "description": "A record under docs/record-contract.md. The pipeline writes only needs_review records.",
+   "properties": {
+    "id": {
+     "title": "Id",
+     "type": "string"
+    },
+    "kind": {
+     "title": "Kind",
+     "type": "string"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "status": {
+     "title": "Status",
+     "type": "string"
+    },
+    "source_ids": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Source Ids",
+     "type": "array"
+    },
+    "links": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/StoreLink"
+     },
+     "title": "Links",
+     "type": "array"
+    },
+    "attributes": {
+     "additionalProperties": true,
+     "default": {},
+     "title": "Attributes",
+     "type": "object"
+    }
+   },
+   "required": [
+    "id",
+    "kind",
+    "name",
+    "status"
+   ],
+   "title": "StoreRecord",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage records: the needs_review batch for one paper, and what it could not place.",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "records": {
+   "items": {
+    "$ref": "#/$defs/StoreRecord"
+   },
+   "title": "Records",
+   "type": "array"
+  },
+  "entity_requests": {
+   "default": [],
+   "items": {
+    "additionalProperties": true,
+    "type": "object"
+   },
+   "title": "Entity Requests",
+   "type": "array"
+  },
+  "metric_requests": {
+   "default": [],
+   "items": {
+    "additionalProperties": true,
+    "type": "object"
+   },
+   "title": "Metric Requests",
+   "type": "array"
+  },
+  "counts": {
+   "additionalProperties": {
+    "type": "integer"
+   },
+   "default": {},
+   "title": "Counts",
+   "type": "object"
+  }
+ },
+ "required": [
+  "work_id",
+  "records"
+ ],
+ "title": "RecordBatch",
+ "type": "object"
+}

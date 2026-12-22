@@ -1,0 +1,74 @@
+{
+ "additionalProperties": true,
+ "description": "The root entity `./` of a work's ro-crate-metadata.json.",
+ "properties": {
+  "@id": {
+   "const": "./",
+   "title": "@Id",
+   "type": "string"
+  },
+  "@type": {
+   "items": {
+    "type": "string"
+   },
+   "title": "@Type",
+   "type": "array"
+  },
+  "identifier": {
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "title": "Identifier",
+   "type": "string"
+  },
+  "name": {
+   "minLength": 1,
+   "title": "Name",
+   "type": "string"
+  },
+  "rw:kind": {
+   "enum": [
+    "paper",
+    "repository",
+    "other",
+    "unidentified"
+   ],
+   "title": "Rw:Kind",
+   "type": "string"
+  },
+  "rw:flags": {
+   "items": {
+    "enum": [
+     "no-full-text",
+     "landing-page-stored",
+     "licence-missing",
+     "single-copy",
+     "source-record-without-file",
+     "origin-unknown"
+    ],
+    "type": "string"
+   },
+   "title": "Rw:Flags",
+   "type": "array"
+  },
+  "hasPart": {
+   "items": {
+    "additionalProperties": {
+     "type": "string"
+    },
+    "type": "object"
+   },
+   "title": "Haspart",
+   "type": "array"
+  }
+ },
+ "required": [
+  "@id",
+  "@type",
+  "identifier",
+  "name",
+  "rw:kind",
+  "rw:flags",
+  "hasPart"
+ ],
+ "title": "CrateWork",
+ "type": "object"
+}

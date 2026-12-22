@@ -1,0 +1,94 @@
+{
+ "$defs": {
+  "LinkDecision": {
+   "additionalProperties": false,
+   "description": "The store record each slot of one extracted value links to; None means a new entity.",
+   "properties": {
+    "pred_id": {
+     "title": "Pred Id",
+     "type": "string"
+    },
+    "labels": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Labels",
+     "type": "array"
+    },
+    "system": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "System"
+    },
+    "benchmark": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Benchmark"
+    },
+    "dataset": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Dataset"
+    }
+   },
+   "required": [
+    "pred_id",
+    "labels"
+   ],
+   "title": "LinkDecision",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage link: one decision per extracted value.",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "paper": {
+   "title": "Paper",
+   "type": "string"
+  },
+  "matcher": {
+   "title": "Matcher",
+   "type": "string"
+  },
+  "decisions": {
+   "items": {
+    "$ref": "#/$defs/LinkDecision"
+   },
+   "title": "Decisions",
+   "type": "array"
+  }
+ },
+ "required": [
+  "work_id",
+  "paper",
+  "matcher",
+  "decisions"
+ ],
+ "title": "Links",
+ "type": "object"
+}

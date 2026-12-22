@@ -1,0 +1,109 @@
+{
+ "additionalProperties": false,
+ "description": "One line of index/files.jsonl.",
+ "properties": {
+  "sha256": {
+   "pattern": "^[0-9a-f]{64}$",
+   "title": "Sha256",
+   "type": "string"
+  },
+  "work_id": {
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "title": "Work Id",
+   "type": "string"
+  },
+  "name": {
+   "title": "Name",
+   "type": "string"
+  },
+  "path": {
+   "title": "Path",
+   "type": "string"
+  },
+  "role": {
+   "enum": [
+    "article-pdf",
+    "article-xml",
+    "article-html",
+    "preprint",
+    "supplement",
+    "landing-page",
+    "abstract",
+    "metadata",
+    "other",
+    "file",
+    "unidentified"
+   ],
+   "title": "Role",
+   "type": "string"
+  },
+  "media_type": {
+   "title": "Media Type",
+   "type": "string"
+  },
+  "bytes": {
+   "minimum": 0,
+   "title": "Bytes",
+   "type": "integer"
+  },
+  "origin": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "title": "Origin"
+  },
+  "licence": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "title": "Licence"
+  },
+  "tier": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "title": "Tier"
+  },
+  "visibility": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "title": "Visibility"
+  }
+ },
+ "required": [
+  "sha256",
+  "work_id",
+  "name",
+  "path",
+  "role",
+  "media_type",
+  "bytes",
+  "origin",
+  "licence",
+  "tier",
+  "visibility"
+ ],
+ "title": "IndexFile",
+ "type": "object"
+}

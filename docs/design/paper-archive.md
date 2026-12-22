@@ -5,6 +5,9 @@ do it, please migrate everything to the new format and index"). This page is the
 Change it in the same pull request as any code that departs from it, so the code and the record do
 not drift.
 
+The rules every program must follow are in the [archive and data specification](../spec/archive-and-data.md); this
+page gives the reasons and the history.
+
 Every paper, repository and web page the database cites is one folder in the R2 bucket. The folder
 is an [OCFL 1.1](https://ocfl.io/1.1/spec/) object, and beside the files is one
 [RO-Crate](https://www.researchobject.org/ro-crate/) metadata file. Both are open standards with
@@ -181,7 +184,7 @@ missing, under a per-paper spend cap. It writes only to `inbox/`.
   `logs/`.
 - **Validated after every build.** `archive-build.yml` downloads the whole of `archive/` and validates
   every object and digest with ocfl-py.
-- **Fixity.** A monthly re-validation of the whole archive. A mismatch is reported, not repaired.
+- **Fixity.** A monthly re-validation of the whole archive (`archive-fixity.yml`). A mismatch is reported, not repaired.
 - **Everything private.** Every archived file stays in the private bucket, whatever its licence. What is
   published is the metadata only: `index/` and each work's `ro-crate-metadata.json`, whose
   `contentUrl` links every file to the place it was fetched from. The licence is recorded as

@@ -5,7 +5,7 @@ and web page the database cites is one OCFL object here, with its files and a me
 says what each one is. Everything is plain files in folders: no software from rewire-bio is
 needed to read it.
 
-Design: `docs/design/paper-archive.md` and ADR 0006 in rewire-bio/rewire-benchmark-data. Code: `kb/archive/` in
+Rules: `docs/spec/archive-and-data.md`. Design: `docs/design/paper-archive.md` and ADR 0006 in rewire-bio/rewire-benchmark-data. Code: `kb/archive/` in
 rewire-bio/rewire-benchmark-data.
 
 ## Where a work is

@@ -73,7 +73,7 @@ jobs:
         with:
           python-version: "3.12"
       - if: steps.waiting.outputs.run == 'true'
-        run: pip install ocfl-py==2.1.0 pytest pdfplumber==0.11.4
+        run: pip install ocfl-py==2.1.0 pytest pdfplumber==0.11.4 'pydantic>=2.10,<3'
       - if: steps.waiting.outputs.run == 'true'
         run: python -m pytest -q kb/archive/tests -p no:cacheprovider
       - name: Download the flat store, the inbox, and the archive's inventories and metadata
@@ -101,6 +101,13 @@ jobs:
           echo "unindexed objects (sha256, bytes, media type, DOI seen):"
           python -c "import json,sys; [print(r['sha256'], r['bytes'], r['media_type'], r['doi_seen'] or '-') for r in map(json.loads, open(sys.argv[1]))]" "$RUNNER_TEMP/out/index/unindexed.jsonl"
           { echo '### Archive build'; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the index and the metadata against the specification (docs/spec/archive-and-data.md)
+        if: steps.waiting.outputs.run == 'true'
+        run: |
+          set -o pipefail
+          python -m kb.pipeline.spec index "$RUNNER_TEMP/out/index" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m kb.pipeline.spec crates "$RUNNER_TEMP/existing" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m kb.pipeline.spec crates "$RUNNER_TEMP/out" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Validate what was built (complete on a first build)
         if: steps.waiting.outputs.run == 'true'
         run: |

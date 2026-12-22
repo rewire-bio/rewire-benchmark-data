@@ -1,0 +1,176 @@
+{
+ "$defs": {
+  "ExtractedValue": {
+   "additionalProperties": true,
+   "description": "One printed value. Text results also carry system, metric, dataset and unit as printed.",
+   "properties": {
+    "pred_id": {
+     "title": "Pred Id",
+     "type": "string"
+    },
+    "kind": {
+     "title": "Kind",
+     "type": "string"
+    },
+    "value": {
+     "title": "Value",
+     "type": "string"
+    },
+    "file": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "File"
+    },
+    "table_ref": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Table Ref"
+    },
+    "address": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Address"
+    },
+    "labels": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Labels",
+     "type": "array"
+    },
+    "system": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "System"
+    },
+    "metric": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Metric"
+    },
+    "dataset": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Dataset"
+    },
+    "unit": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Unit"
+    }
+   },
+   "required": [
+    "pred_id",
+    "kind",
+    "value"
+   ],
+   "title": "ExtractedValue",
+   "type": "object"
+  }
+ },
+ "additionalProperties": true,
+ "description": "Stage extract: kb/extractor/run.py's document for one paper.",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "extractor_version": {
+   "title": "Extractor Version",
+   "type": "string"
+  },
+  "models": {
+   "default": [],
+   "items": {
+    "type": "string"
+   },
+   "title": "Models",
+   "type": "array"
+  },
+  "sources": {
+   "default": [],
+   "items": {
+    "type": "string"
+   },
+   "title": "Sources",
+   "type": "array"
+  },
+  "cost_usd": {
+   "default": 0.0,
+   "title": "Cost Usd",
+   "type": "number"
+  },
+  "model_calls": {
+   "additionalProperties": {
+    "type": "integer"
+   },
+   "default": {},
+   "title": "Model Calls",
+   "type": "object"
+  },
+  "records": {
+   "items": {
+    "$ref": "#/$defs/ExtractedValue"
+   },
+   "title": "Records",
+   "type": "array"
+  }
+ },
+ "required": [
+  "work_id",
+  "extractor_version",
+  "records"
+ ],
+ "title": "Extraction",
+ "type": "object"
+}
