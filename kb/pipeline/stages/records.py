@@ -9,7 +9,8 @@ which repeats what the link stage decided when that stage ran `ranked`. When the
 another matcher (the model), the writer is given that stage's system for each value instead.
 
 Eval, free: every record passes the contract model; every result links to an evaluation in the
-batch or the store; every record is needs_review; and how many extracted values became results.
+batch or the store; every record is needs_review; every result whose value has an address in the
+source store carries that address in `locator`; and how many extracted values became results.
 """
 
 from __future__ import annotations
@@ -57,6 +58,15 @@ def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
         return {**found, "system": chosen[mention["id"]]} if mention["id"] in chosen else found
 
     return matcher
+
+
+def wrong_addresses(results: list[Any], extraction: Extraction) -> int:
+    """Results that do not carry the address extract gave their value (docs/spec, rule R6)."""
+    given = {r.pred_id: r.printed_at.model_dump() if r.printed_at else None for r in extraction.records}
+    return sum(
+        (r.attributes.get("locator") or {}).get("address") != given.get(r.attributes.get("extraction_id"))
+        for r in results
+    )
 
 
 class RecordsStage(Stage):
@@ -160,11 +170,17 @@ class RecordsStage(Stage):
             "dangling_links": dangling,
             "results_without_evaluation": orphan,
             "not_needs_review": not_review,
+            "with_address": sum("address" in (r.attributes.get("locator") or {}) for r in results),
+            "wrong_address": wrong_addresses(results, extraction),
             "entity_requests": len(output.entity_requests),
             "metric_requests": len(output.metric_requests),
             "system_linked": output.counts.get("system_linked"),
         }
-        problems = [m for m in ("dangling_links", "results_without_evaluation", "not_needs_review") if metrics[m]]
+        problems = [
+            m
+            for m in ("dangling_links", "results_without_evaluation", "not_needs_review", "wrong_address")
+            if metrics[m]
+        ]
         return EvalResult(
             status="fail" if problems else "pass", metrics=metrics, notes=[f"{m}: {metrics[m]}" for m in problems]
         )
