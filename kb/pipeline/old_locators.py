@@ -228,7 +228,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     reader = Reader(args.objects)
     if args.workers > 1:  # pragma: no cover - the same calls in other processes
-        with ProcessPoolExecutor(args.workers, max_tasks_per_child=20) as pool:
+        # No max_tasks_per_child: on Python 3.12 a pool that replaces its workers stops for good
+        # after a few hundred tasks, which held the first real runs until their time limit.
+        with ProcessPoolExecutor(args.workers) as pool:
             rows = [r for part in pool.map(reader, todo) for r in part]
     else:
         rows = [r for job in todo for r in reader(job)]
