@@ -74,7 +74,8 @@ def test_markup_tables_keep_spans_headers_caption_and_paths():
     assert by_place[2, 3].text == "HS-F" and by_place[3, 3].text == "0.95" and not by_place[3, 2].header
     assert (4, 2) not in by_place and by_place[4, 3].col_span == 1  # an empty cell is not stored; a bad span is 1
     assert store.grid_of(table)[0] == ["Length", "Precision", "Precision"] and store.grid_of(table)[1][0] == "Length"
-    assert [p.section for p in doc.passages] == ["", "Methods"]
+    assert [p.section for p in doc.passages] == ["", "Methods", "Table 1.", "Table 1."]
+    assert [p.text for p in doc.passages[2:]] == ["Precision by mode.", "HS-F: filtered."]  # caption and footnote
     assert doc.passages[1].text == "We ran DRAGEN in high-sensitivity mode, hereafter DRAGEN HS."
     assert store.check(doc, held.get) == []
 

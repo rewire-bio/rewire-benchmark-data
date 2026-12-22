@@ -105,6 +105,13 @@ value the gold rounds differently (0.625 shown as 0.63, gold 0.62). By text and 
 of 9,413. A sheet number is stored as the sheet prints it (`read.shown`: a fixed number of decimals,
 thousands, per cent), which is what a reader of the sheet copies.
 
+## PDF prose, captions and footnotes
+
+A PDF's running text is read for free: `pdf.read_prose` cuts each page's lines at column gutters, joins
+the pieces into paragraphs, and keeps a paragraph as a passage only when its rectangle holds exactly
+its words. The rest is counted in `unread`. In markup, the paragraphs of a table's caption and
+footnotes and of a figure's caption are passages too, under the table's or figure's label.
+
 ## PDF tables
 
 A PDF prints a table as loose words. `pdf.read_pdf` asks a reader for the grid of each table on a
@@ -118,8 +125,6 @@ go in `kb/pipeline/agent/ledger-tables.jsonl`; a reader becomes the default only
 
 ## Not built yet
 
-- **Captions and footnotes as passages.** A table's caption and footnotes are fields of the table; a
-  figure's caption is not read. 40 of 604 gold text values on the held papers are printed only there.
-- **PDF prose and scanned PDFs.** PDF tables are read (above); a PDF's paragraphs are not yet passages,
-  and a PDF with no text layer gives no cells, because nothing could be checked.
+- **Scanned PDFs and figures.** A PDF with no text layer gives no cells or passages, because nothing
+  could be checked. Values read from a figure have no address.
 - **Old spreadsheets (.xls), Word files, JSON.** Listed as `unread`.

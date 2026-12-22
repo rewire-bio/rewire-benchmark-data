@@ -22,8 +22,13 @@ VERSION = "1"
 TEXT_SUFFIX = (".md", ".txt", ".rst")
 DELIMITED = {".csv": ",", ".tsv": "\t"}
 MAX_MEMBER_BYTES = 20_000_000
-TITLES = ("title", "h1", "h2", "h3")
+TITLES = ("title", "label", "h1", "h2", "h3")
+FLOATS = ("table-wrap", "fig", "figure")  # a passage inside one stands under its label
+SECTIONS = ("sec", "section", "abstract")
 A1 = re.compile(r"^'(.*)'!([A-Z]+)(\d+)$")
+
+
+NO_READER = "a PDF, and no table reader was given"  # its paragraphs are read, its tables are not
 
 
 class Unresolved(Exception):
@@ -238,9 +243,11 @@ def read_markup(data: bytes, html: bool, at: dict[str, Any], number: int) -> tup
     passages = []
     for p in tree.iter():
         inside = {tag(a) for a in p.iterancestors()}
-        if tag(p) != "p" or not text_of(p) or inside & {"table-wrap", "table", "fig", "figure", "ref-list", "p"}:
+        # A caption or a footnote is prose too. The cells of a table are not: they are its cells.
+        if tag(p) not in ("p", "figcaption") or not text_of(p) or inside & {"table", "ref-list", "p", "figcaption"}:
             continue
-        titled = (child(a, *TITLES) for a in p.iterancestors() if tag(a) in ("sec", "section", "abstract"))
+        floats = [a for a in p.iterancestors() if tag(a) in FLOATS]
+        titled = (child(a, *TITLES) for a in floats or p.iterancestors() if tag(a) in (*FLOATS, *SECTIONS))
         heading = next((text_of(t) for t in titled if t is not None), "")
         address = Address(**at, kind="xpath", value=tree.getpath(p), exact=text_of(p))
         passages.append(Passage(id=f"p{number + len(passages)}", section=heading, text=text_of(p), address=address))
@@ -284,14 +291,18 @@ def read_file(sha: str, name: str, data: bytes, member: str | None = None, start
             return (*read_markup(data, kind == "html", at, start[0]), {})
         if kind == "text":
             return [], read_text(data, at, shown_name, start[1]), {}
-        if kind == "pdf" and tables_of is not None:
-            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of)
-            return [t.model_copy(update={"read_by": by}) for t in tables], [], unread
+        if kind == "pdf":
+            pages = pdf.pages_of(data)
+            passages, lost = pdf.read_prose(pages, at, shown_name, start[1])
+            if tables_of is None:
+                return [], passages, {**lost, shown_name: NO_READER}
+            tables, unread = pdf.read_pdf(data, at, shown_name, start[0], tables_of, pages)
+            return [t.model_copy(update={"read_by": by}) for t in tables], passages, {**lost, **unread}
         if kind == "zip" and member is None:
             return read_archive(sha, data, start, tables_of, by)
     except Exception as error:
         return [], [], {shown_name: f"unreadable: {type(error).__name__}"}
-    why = {"zip": "an archive inside an archive", "pdf": "a PDF, and no table reader was given"}
+    why = {"zip": "an archive inside an archive"}
     return [], [], {shown_name: why.get(kind, "no reader for this kind of file")}
 
 
