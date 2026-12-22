@@ -250,7 +250,16 @@ def test_compare_pairs_two_ledger_entries(tmp_path: Path) -> None:
     after = {"note": "r4", "outcomes": {"a": ["x", "x"], "b": ["z", "z"], "c": ["z", "z"], "e": ["q", "q"]}}
     ledger.write_text("\n".join(json.dumps(e) for e in ({"note": "r3"}, before, after)) + "\n")
     got = cli.compare(ledger, "r3", "r4")
-    assert got == {"questions": 3, "before_right": 1, "after_right": 3, "wins": 2, "losses": 0, "p": 0.5}
+    assert got == {
+        "questions": 3,
+        "before_right": 1,
+        "after_right": 3,
+        "before_wrong": 2,
+        "after_wrong": 0,
+        "wins": 2,
+        "losses": 0,
+        "p": 0.5,
+    }
     assert cli.sign_test(0, 0) == 1.0 and cli.sign_test(10, 0) == round(2 / 1024, 10)
     assert cli.main(["compare", "r3", "r4", "--ledger", str(ledger)], Store(), Vocab(), []) == 0
     with pytest.raises(SystemExit):

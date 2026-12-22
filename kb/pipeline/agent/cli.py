@@ -310,7 +310,11 @@ def compare(ledger: Path, before: str, after: str) -> dict:
     right_a = {q for q in shared if a[q][0] == a[q][1]}
     right_b = {q for q in shared if b[q][0] == b[q][1]}
     wins, losses = len(right_b - right_a), len(right_a - right_b)
+    wrong_a = sum(a[q][0] is not None and a[q][0] != a[q][1] for q in shared)
+    wrong_b = sum(b[q][0] is not None and b[q][0] != b[q][1] for q in shared)
     return {
+        "before_wrong": wrong_a,
+        "after_wrong": wrong_b,
         "questions": len(shared),
         "before_right": len(right_a),
         "after_right": len(right_b),
