@@ -22,6 +22,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from concurrent.futures import ProcessPoolExecutor
@@ -36,6 +37,7 @@ from kb.pipeline.structure.model import Address, Cell, Table
 
 RESULTS = ROOT / "data/evidence/results"
 MAX_BYTES = 15_000_000  # a larger file is counted as not read
+SLOW = 30.0  # seconds after which a work is named in the log
 SHEET = re.compile(
     r"sheet\s+['\"\u2018\u201c]([^'\"\u2019\u201d]+)['\"\u2019\u201d]|([^\s;,/]+)!(?=\$?[A-Z]+\$?\d)", re.I
 )
@@ -184,12 +186,18 @@ class Reader:
         self.folder = folder  # only the path: a worker process is sent a copy of this object
 
     def __call__(self, job: Job) -> list[dict]:
+        started = time.monotonic()
         try:
             return one(job, works_of.object_reader(self.folder, missing))
         except Exception as error:  # one unreadable work is counted, and does not end the report
             how = f"the work could not be read: {type(error).__name__}"
             ids = [r["id"] for items in job[2].values() for r in items]
             return [{"id": i, "work_id": job[0].work_id, "how": how, "address": None} for i in ids]
+        finally:
+            took = time.monotonic() - started
+            if took >= SLOW:  # the log of a run that does not finish must say where the time went
+                n = sum(len(v) for v in job[2].values())
+                print(f"{job[0].work_id}: {took:.0f} s, {len(job[1])} files, {n} results", file=sys.stderr, flush=True)
 
 
 def missing(sha: str) -> None:
