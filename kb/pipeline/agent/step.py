@@ -1,0 +1,77 @@
+"""The metric agent as the records stage's metric step.
+
+PIPELINE_METRIC_AGENT=<provider>:<model> (for example openrouter:deepseek/deepseek-v4.1-flash) makes
+the records stage name the metrics of headings its rules cannot name with the workspace agent,
+which reads the paper's own files (article, tables, spreadsheets), instead of the one-call step in
+kb/linking/link_metric.py. Unset, the stage is unchanged. Scores of each setup: rounds.md.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from kb.pipeline.agent import harness, metric
+from kb.pipeline.agent.workspace import Workspace
+
+ENV = "PIPELINE_METRIC_AGENT"
+EFFORT = "medium"
+MAX_TURNS = 30
+DATA_MEDIA = {
+    "text/csv": ".csv",
+    "text/tab-separated-values": ".tsv",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+    "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
+}
+HERE = Path(__file__).parent
+CODE = [HERE / f for f in ("step.py", "metric.py", "harness.py", "tools.py", "workspace.py", "paper.py")]
+
+
+def chosen() -> tuple[str, str] | None:
+    """(provider, model) from the environment, or None when the agent is not chosen."""
+    value = os.environ.get(ENV) or ""
+    if not value:
+        return None
+    provider, _, model = value.partition(":")
+    if provider not in ("anthropic", "openrouter", "local") or not model:
+        raise ValueError(f"{ENV} must be <anthropic|openrouter|local>:<model>, not {value!r}")
+    return provider, model
+
+
+def files_of(work: Any, read: Callable[[str], bytes | None]) -> list[tuple[str, str, bytes]]:
+    """(role, name, bytes) of a work's article and data files that can be read."""
+    out = []
+    for f in work.files:
+        if f.role in metric.ARTICLE_SUFFIX:
+            name = f.sha256[:12] + metric.ARTICLE_SUFFIX[f.role]
+        elif f.media_type in DATA_MEDIA:
+            name = f.sha256[:12] + DATA_MEDIA[f.media_type]
+        else:
+            continue
+        data = read(f.sha256)
+        if data is not None:
+            out.append((f.role, name, data))
+    return out
+
+
+def metrics(
+    work: Any, read: Callable[[str], bytes | None], runner: Any, vocab: Any, titles: dict[str, str]
+) -> Callable[[list[dict]], dict[str, dict]]:
+    """The records writer's `metrics(headings)` callable, run by the agent in the work's workspace,
+    which is read only when the writer has headings to ask about."""
+    built: list[Workspace] = []
+
+    def name(headings: list[dict]) -> dict[str, dict]:
+        if not built:
+            built.append(Workspace.build(files_of(work, read)))
+        papers = {h["paper"] for h in headings}
+        out, _ = metric.decide(headings, vocab, runner, {}, titles, spaces={p: built[0] for p in papers}, strict=True)
+        return out
+
+    return name
+
+
+def runner(provider: str, model: str, cache: Path, cap_usd: float) -> harness.Runner:
+    return harness.Runner(cache, cap_usd, provider, model, EFFORT, MAX_TURNS)

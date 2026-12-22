@@ -47,7 +47,92 @@ a vocabulary search, and quotes cited at the wrong locator (3 refusals on one pa
 31,660 of 32,768 tokens: the reading budget counted characters, and spreadsheet grids cost far
 more tokens per character than prose.
 
+## Paid models through OpenRouter (22 Dec)
+
+Same hard set (69 questions, 10 papers), workspace tools, Actions runs, entries in `ledger.jsonl`
+(with per-question outcomes and the run id). Right and wrong are raw counts over all 69. Six
+questions share their labels with a question of another metric, so 63 is the most any answer per
+label can get.
+
+| run | model | change | right | wrong | cost (all 10 papers) |
+| --- | --- | --- | --- | --- | --- |
+| 51006549803 | Sonnet 5.5 | none | 35 | 4 | $2.17 |
+| 51009970639 | Sonnet 5.5 | majority of 3 | 37 | 4 | $6.22 |
+| 51009973816 | Sonnet 5.5 | candidates | 35 | 6 | $2.04 |
+| 51007366715 | DeepSeek V4 Pro | none | 41 | 4 | $2.45 (upper figure) |
+| 51005508000 | DeepSeek V4.1 Flash | none | 45 | 5 | $0.41 |
+| 51010791294 | DeepSeek V4.1 Flash | none, asked again | 34 | 13 | $0.32 |
+| 51010795654 | DeepSeek V4.1 Flash | none, asked again | 42 | 6 | $0.35 |
+| 51010803802 | DeepSeek V4.1 Flash | candidates | 41 | 5 | $0.43 |
+| 51010799367 | DeepSeek V4.1 Flash | majority of 3 | 42 | 5 | $1.09 |
+
+- Every paid model is far above the local 9B (9 to 11 right). Flash is the best and the cheapest
+  (about $0.04 a paper), so trials run on Flash.
+- Flash's own noise is about 10 questions (45, 34, 42 for one setup). No Flash run wins a single
+  question that the first run lost: the misses are the same questions every time, so the next
+  changes must target them, not sampling.
+- Majority of 3 is steadier (42, near the mean of single runs) but not higher; candidates change
+  nothing measurable. Both stay switches, not defaults.
+- The misses that repeat: statistic or subset labels whose metric is printed elsewhere ("mean" in
+  RhoMax, "Missense"/"UTR" in a figure of AUROC, "%_{ess}" proportions), which the prompt tells the
+  agent to leave out. Trial `context-labels` asks for the metric the caption, axis or column group
+  gives such a label when all its values are in one metric.
+
+## Gold set and the first trials that win (22 Dec)
+
+Gold set: 407 questions on 9 dev gold papers, Flash, one run each. Raw counts.
+
+| run | toolset | change | right | wrong | cost |
+| --- | --- | --- | --- | --- | --- |
+| 51016333240 | text | none | 327 | 12 | $0.13 |
+| 51019682837 | text | generic-concepts | 363 | 21 | $0.13 |
+| 51016329078 | workspace | none | 338 | 7 | $0.42 |
+| 51019679134 | workspace | generic-concepts | 377 | 7 | $0.29 |
+
+- generic-concepts on the workspace agent: 39 wins, 0 losses against the same setup without it
+  (sign test p < 0.001); 377 of 407 is 92.6%. On text tools: 50 wins, 14 losses, and all 14
+  losses are one paper (RhoMax "mean"/"median" answered as accuracy), so they look like one
+  session's draw, not the tweak.
+- The gold misses it fixes are share labels ("Ess. (%)", "Shortfall (%)", "%_{ess}") that the
+  agent left unanswered because no specific concept fits; the vocabulary's own answer is
+  "proportion".
+- What remains on gold (workspace): "INT"/"TOL"/"Rank-Optimised-BA" in a score table stored as
+  false-negative-count (these look like gold join errors: the labels are classes and a rank), the
+  RhoMax split and statistic labels, and pathway names in a figure.
+
+Hard set, context-labels, 3 runs pooled against Flash's 3 plain runs (each 69 questions):
+
+| setup | right of 207 | wrong of 207 |
+| --- | --- | --- |
+| plain (51005508000, 51010791294, 51010795654) | 121 | 24 |
+| context-labels (51018381568, 51018385911, 51018390300) | 134 | 14 |
+
+Per run 41, 45, 48 right (plain 45, 34, 42). Against the first plain run alone no context run
+wins beyond noise (3 wins each); against the two later plain runs it wins 4 of 6 pairings. Kept
+as a candidate: fewer wrong answers is the clearest effect.
+
+Both tweaks together (runs 51023500578, 51023504923, 51023509827 on hard; 51023513996 on gold):
+hard 47, 47, 48 right and 6, 4, 5 wrong (142 / 15 of 207, the best and steadiest hard result);
+gold 361 / 21, against generic-concepts alone 0 wins and 16 losses. All 16 are one label, "mean",
+that heads columns of nine metrics in one paper: context-labels made the agent give it the
+caption's first metric (auroc) instead of leaving it out. One answer per label cannot be right for
+all nine, so the tweak trades hard-set wins for gold-set wrong answers. context-labels stays a
+switch, off. The lasting fix is structural: ask per heading (label plus its column group or
+caption), not per label, which also lifts the 63 of 69 ceiling.
+
+Decision: generic-concepts is always on from here (Fixes). Flash with workspace tools is the
+setup to beat: gold 377 / 7 of 407.
+
+The DeepSeek V4 Pro dev-30 rerun with text tools (51016337699, 6,795 questions, $2.84 of which
+$1.57 new): 3,134 right, 77 wrong; per-paper found 0.386 against writer rules 0.208 and the
+one-call model 0.401. The dev set's biggest miss is 336 ", column " labels (no heading text at
+all), which no metric step can name; dev is a poor target until the extractor gives those cells
+a label.
+
 ## Fixes (always on)
+
+- 22 Dec: the generic-concepts note (a share or percentage with no more specific concept is
+  "proportion", a number of items "count") is part of every metric agent's instructions (general).
 
 - PR 753: refuse a local model served under 16k context; local answers keyed on the context
   (general). Per-result cut at 6,000 characters and the reading budget (small-model; no budget
@@ -66,6 +151,8 @@ more tokens per character than prose.
 | page-tables | general | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | dropped by the rule, but within noise (r4b) | |
 | none-check | small-model | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | dropped: costs turns in refusal loops, answers unchanged | not to retry as is |
 | quote-moves | general | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | dropped: no gain in right answers, more wrong ones | |
+| context-labels | general | a statistic or subset label ("mean", "split 2", "Missense") takes the metric its caption, axis or column group gives, when all its values are in one metric | Flash hard x3 | hard 134 / 14 of 207 (plain 121 / 24), but gold +16 wrong on a label heading nine metrics; off | Flash |
+| generic-concepts | general | a share or percentage of items with no more specific concept is "proportion", a number of items "count" | Flash gold | workspace 377 / 7 of 407 (plain 338 / 7), 39 wins 0 losses; always on | Flash |
 
 Local rounds' ledger entries, with per-question outcomes, are on Tim's Mac in
 `~/Documents/projects/personal/blog/agent-runs/ledger-r4-r7.jsonl` (not committed); paired
@@ -104,7 +191,7 @@ What published work on linking table labels to a fixed vocabulary suggests, in t
 
 | idea | source | change here | kind |
 | --- | --- | --- | --- |
-| Majority voting over several runs (self-consistency) | LELA (arXiv 2601.05192): dropping self-consistency lowers entity-linking accuracy | `--votes N` (PR 768); a label's answer is kept only if more than half the runs give it | general |
+| Majority voting over several runs (self-consistency) | LELA (arXiv 2601.05192): dropping self-consistency lowers entity-linking accuracy | `--votes N` (PR 768); a label's answer is kept only if more than half the runs give it. Tried: steadier, not higher (above) | general |
 | Retrieve, then rerank a short candidate list per label | LELA (reranker ablation); RACOON (arXiv 2409.14556): knowledge-graph context gave up to +0.21 micro-F1 for column type annotation | tweak `candidates`: under each label, its 5 closest vocabulary concepts by character trigrams (the full list stays in the system prompt) | general |
 | Generate knowledge before choosing (definitions, what the column measures) | Korini and Bizer (arXiv 2503.02718): helps, but the best strategy depends on model and data | a `define` step: the agent writes what the label measures, then picks the concept | general |
 | Let the model choose among sampled answers (universal self-consistency) | Chen et al. 2023 (arXiv 2311.17311) | when the votes disagree, a final call sees all runs' answers and evidence and picks one | general |

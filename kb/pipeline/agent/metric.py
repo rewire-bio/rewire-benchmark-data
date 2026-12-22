@@ -73,7 +73,20 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates")
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels")
+# Always on since 22 Dec: 39 wins, 0 losses on the gold set (rounds.md).
+GENERIC_NOTE = """
+Generic concepts: a label that gives a share or percentage of items (for example "Ess. (%)",
+"Shortfall (%)", "% of genes") and no more specific concept fits is "proportion"; a number of
+items is "count". Answer those concepts rather than "none" or leaving the label out.
+"""
+CONTEXT_NOTE = """
+Some labels give only a subset, split, category or statistic (for example "Missense", "split 1",
+"mean"), and the metric of their values is printed elsewhere: in the caption, an axis title, a column
+group or the methods. For such a label, open the table or figure, and if every value under it is in
+one metric, record that metric, quoting where it is printed. If its values are in different metrics,
+leave it out.
+"""
 CANDIDATES = 5  # vocabulary concepts shown under each label with the candidates tweak
 
 
@@ -258,6 +271,7 @@ def paper_task(
     text: str,
     labels: list[str] | None = None,
     reading: Reading | None = None,
+    tweaks: frozenset[str] = frozenset(),
 ) -> tuple[Task, list[str], list[str]]:
     """The task for one paper, or for `labels`, one batch of its labels. With `reading`, the agent
     can also list figures and tables, read sections and ask an image model about PDF pages."""
@@ -266,6 +280,7 @@ def paper_task(
     note = AGENT_NOTE
     if reading is not None:
         note += READING_NOTE.format(view=VIEW_NOTE if reading.images else "")
+    note += GENERIC_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings} - {""})[:20]
     asked = labels if labels is not None else lm.paper_labels(headings)
@@ -280,7 +295,9 @@ def paper_task(
         ]
     )
     answers: list[dict] = []
-    extra = {"text_sha": hashlib.sha256(text.encode()).hexdigest() if text else ""}
+    extra: dict[str, Any] = {"text_sha": hashlib.sha256(text.encode()).hexdigest() if text else ""}
+    if tweaks:
+        extra["tweaks"] = sorted(tweaks)
     side: list[float] = []
     given = tools(text, listing, concepts, asked, answers)
     if reading is not None:
@@ -321,6 +338,9 @@ def workspace_task(
     lm = legacy.module("link_metric")
     listing, concepts = lm.render_vocabulary(vocab)
     note = WORKSPACE_NOTE.format(none=NONE_NOTE if "none-check" in tweaks else "")
+    if "context-labels" in tweaks:
+        note += CONTEXT_NOTE
+    note += GENERIC_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings if set(h["labels"]) & set(labels)} - {""})[:5]
     prompt = "\n".join(
@@ -406,7 +426,7 @@ def name_labels(
     records: list[dict] = []
     for batch in batches:
         if space is None:
-            task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading)
+            task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading, tweaks)
             record = runner.run(task)
             records.append(record)
             if not record["answers"]:
@@ -462,10 +482,12 @@ def decide(
     on_paper: Any = None,
     tweaks: frozenset[str] = frozenset(),
     votes: int = 1,
+    strict: bool = False,
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
     `readings` gives the papers whose agent also gets the reading tools. `on_paper(record)` is called
-    as each paper finishes, so a long run that is stopped keeps what it did."""
+    as each paper finishes, so a long run that is stopped keeps what it did. With `strict`, the spend
+    cap stops the call instead of leaving the paper to the writer's rules."""
     lm = legacy.module("link_metric")
     by_paper: dict[str, list[dict]] = defaultdict(list)
     for heading in headings:
@@ -487,6 +509,8 @@ def decide(
                 votes,
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
+            if strict:
+                raise
             print(f"left out at the spend cap: {paper}: {stop}")
             continue
         records.append(

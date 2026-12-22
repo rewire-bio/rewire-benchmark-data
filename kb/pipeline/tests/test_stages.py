@@ -331,6 +331,48 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     assert ev.status == "pass" and ev.metrics["kept_share"] == 0.5 and ev.metrics["entity_requests"] == 1
 
 
+def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
+    from kb.pipeline.agent import harness, step
+
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+    stage = records.RecordsStage()
+    plain = stage.version()
+    assert stage.settings() == {}
+    monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
+    assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
+    assert stage.version() != plain and len(stage.code_files()) == 4 + len(step.CODE)
+    session = types.SimpleNamespace(spent=0.25)
+    runner = types.SimpleNamespace(spent=0.5)
+    made = {}
+
+    def make_runner(provider, model, cache, cap):
+        made.update(provider=provider, model=model, cap=cap)
+        return runner
+
+    linked.settings.update(session=lambda cap: session, agent_runner=make_runner, read_object=lambda sha: None)
+    linked.settings["systems"] = lambda candidates, title, asked: {c["name"]: "model" for c in candidates}
+    linked.settings["metrics"] = lambda *a: pytest.fail("the one-call step is not asked")
+    monkeypatch.setattr(
+        step,
+        "metrics",
+        lambda work, read, r, vocab, titles: lambda headings: {h["id"]: ("model", vocab, titles) for h in headings},
+    )
+    linked.settings["writer"] = lambda: writer_module(GOOD)
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
+    assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
+
+    def capped(work, read, r, vocab, titles):
+        def name(headings):
+            raise harness.BudgetExceeded("cap")
+
+        return name
+
+    monkeypatch.setattr(step, "metrics", capped)
+    with pytest.raises(Stop):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
+
+
 def test_records_eval_fails_on_dangling_links_and_wrong_status(linked):
     bad = RecordBatch(
         work_id="w",

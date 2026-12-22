@@ -33,7 +33,8 @@ cells each step lost.
 | 19 | 22 Dec | 51012008900 | link: majority vote of Opus, Sonnet and Haiku | | | | | | | cancelled before it started: Opus alone costs too much for a full pass |
 | 20 | 22 Dec 08:44 | 51013145635 | link: the model matcher with Haiku alone (1/40 of Opus price) | 871 | 0.964 | 0.935 | 0.669 | 0.483 | 0.456 | no: linked rises 0.634 to 0.669 but e2e falls 0.472 to 0.456 ($1.17, 65 min) |
 | 21 | 22 Dec 09:53 | 51026553904 | link and writer, free (found by the design thread): the writer's matcher hides the paper's own records by the store's paper key, not the source id (acs.jcim RhoMax and 7 more papers); a name that cuts a version number is no match ("Claude Sonnet 4" in "Claude Sonnet-4.6") | 871 | 0.964 | 0.935 | 0.630 | 0.454 | 0.421 | no: the paper key gains acs.jcim (linked 20 to 60, but its metric is still 0) and loses zenodo.22998005 (linked 198 to 151: its methods are the deposit's own records, which the key then hides while the e2e truth counts them existing). Version cut alone kept: 2609.11877 linked +4, ready +2 |
-| 21b | 22 Dec | next | round 21 without the paper key: only "a name that cuts a version is no match" | | | | | | | |
+| 21b | 22 Dec 10:07 | 51029350241 | round 21 without the paper key: only "a name that cuts a version is no match" | 871 | 0.964 | 0.935 | 0.638 | 0.506 | 0.474 | yes: e2e 0.472 to 0.474 |
+| 22 | 22 Dec | next | records: the metric agent (DeepSeek V4.1 Flash with the paper's files, PR 772) names the headings the writer's rules cannot, in place of the one-call step | | | | | | | |
 
 Free fixes found in round 10's examples, for the writer (records stage):
 - table headings taken for the system: "split 4", "mean", "median", "- hit labels", "- screen desc."
