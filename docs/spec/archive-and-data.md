@@ -388,7 +388,7 @@ The fields of each record kind, the link relations and the public set are fixed 
 | `archive/` | 1 | `archive-build.yml` | In force |
 | `inbox/` | 1, waiting | Archival agent and people | In force |
 | `index/` | 2 | `archive-build.yml` | In force |
-| `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link does not read it yet (G3) |
+| `derived/structure/` | 2 | The structure stage | Built by `kb/pipeline/stages/structure.py`. Extract takes each value's address from it (G2); link reads it behind a setting, the metric step and the agents not yet (G3) |
 | `derived/archive-checks/`, `extract/`, `links/`, `records/`, `compare/`, `runs/` | 3 | `pipeline.yml` | In force |
 | `derived/extractions/` | 3 | `extract-bucket.yml` | Read by the extract stage until that workflow is retired |
 | `backups/git/<owner>/<repository>/<run id>/` | None | `repo-backup.yml` | Every ref of a repository as one git bundle, never overwritten |
@@ -422,7 +422,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | Gap | Today | Closed by |
 | --- | --- | --- |
 | G2 | Extract puts an address (`printed_at`) on each value the store prints at the place the extractor names: table and sheet cells, and prose by its sentence (`kb/pipeline/tests/test_structure_locate.py`). Values from PDF tables are addressed only when the run names a PDF table reader, and values from figures and code repositories never. The extractor still parses the files itself (G3). | Extract taking PDF tables from the store, and a reader for figures (G5) |
-| G3 | Extract, the metric step and the agents parse source files themselves. | Moving them onto `Index`, with an import test like the store's own |
+| G3 | Extract, the metric step and the agents parse source files themselves. The link stage reads a value's surroundings through `Index` from its address (`kb/pipeline/tests/test_stages.py::test_link_adds_the_labels_and_caption_the_store_prints_around_a_value`), behind a setting that is off until a logged round shows it links more. | Moving them onto `Index`, with an import test like the store's own |
 | G4 | The record check accepts a result with any free-text locator. | A typed `locator` in the attribute registry, required on new results, once G2 is closed |
 | G5 | The store does not read PDF prose, scanned PDFs, figures, `.xls`, Word or JSON. PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
 | G10 | 18 programs and workflows still read the flat store or the git index, the archive build among them. They are listed in [legacy-readers.txt](ratchet/legacy-readers.txt), which can only get shorter. | Making the archive the only source of a build, then moving each reader to `files.jsonl` |

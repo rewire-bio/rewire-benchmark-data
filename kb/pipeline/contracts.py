@@ -129,6 +129,8 @@ class Links(Closed):
     work_id: str
     paper: str  # the store's paper id, whose own records the matcher may not see
     matcher: str
+    context: str = "extractor"  # or "store": labels and captions added from the source store
+    values_with_store_labels: int = 0
     decisions: list[LinkDecision]
 
 

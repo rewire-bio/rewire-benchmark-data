@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import types
 
 import pytest
@@ -228,6 +229,50 @@ def test_link_decides_each_value_against_the_store(linked):
     ev = stage.evaluate(make_work(), out, {}, linked)
     assert ev.metrics["system_linked"] == 0.5 and ev.metrics["dataset_linked"] == 1.0 and ev.status == "measured"
     assert len(stage.version()) == 12
+
+
+GROUPED = b"caller\tset\tF1\nA\tone\t0.9\n\ttwo\t0.8\n"
+
+
+def test_link_adds_the_labels_and_caption_the_store_prints_around_a_value(linked, monkeypatch):
+    sha = hashlib.sha256(GROUPED).hexdigest()
+    structured = stored((sha, GROUPED))
+    at = {c.text: c.address for c in structured["structure"].document.tables[0].cells}
+    values = [
+        {"pred_id": "a", "kind": "table", "value": "0.8", "labels": ["two", "F1"], "printed_at": at["0.8"]},
+        {"pred_id": "b", "kind": "table", "value": "0.9", "labels": ["A", "one", "F1"], "printed_at": at["0.9"]},
+        {"pred_id": "c", "kind": "table", "value": "0.7", "labels": ["x"], "caption": "Table 9"},
+        {
+            "pred_id": "d",
+            "kind": "text",
+            "value": "0.8",
+            "labels": [],
+            "printed_at": {**at["0.8"].model_dump(), "value": "cell=9,9"},
+        },
+    ]
+    inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **structured}
+    stage = link.LinkStage()
+    plain, before = stage.run(make_work(), inputs, linked), stage.version()
+    assert (
+        plain.context == "extractor"
+        and plain.decisions[0].labels == ["two", "F1"]
+        and plain.decisions[0].system is None
+    )
+    monkeypatch.setenv("PIPELINE_LINK_CONTEXT", "store")
+    out = stage.run(make_work(), inputs, linked)
+    assert [d.labels for d in out.decisions] == [["two", "F1", "A"], ["A", "one", "F1"], ["x"], []]
+    assert (out.context, out.values_with_store_labels, stage.version() != before) == ("store", 1, True)
+    seen = []
+    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", lambda item, cat: seen.append(item) or {})
+    stage.run(make_work(), inputs, linked)
+    assert [i["caption"] for i in seen] == [sha[:12], sha[:12], "Table 9", ""]
+    assert stage.evaluate(make_work(), out, {}, linked).metrics["values_with_store_labels"] == 1
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    monkeypatch.setattr(legacy.module("link_model"), "voters", lambda: ["m"])
+    assert stage.settings() == {"matcher": "model", "voters": ["m"], "context": "store"}
+    monkeypatch.setenv("PIPELINE_LINK_CONTEXT", "paper")
+    with pytest.raises(ValueError, match="PIPELINE_LINK_CONTEXT must be"):
+        stage.settings()
 
 
 def test_link_scores_the_matcher_on_the_papers_benchmark_items(linked):
