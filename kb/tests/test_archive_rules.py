@@ -25,7 +25,7 @@ RATCHET = ROOT / "docs/spec/ratchet"
 CODE = re.compile(r"\.(py|ts|mjs|yml|sh)$")
 TESTS = re.compile(r"(^|/)tests/|\.test\.ts$")
 # The git index of files, the command that reads the flat store by it, and a key of the flat store.
-LEGACY = re.compile(r"data/archive/objects|\barchive (-- )?pull\b|\$R2_BUCKET/\$\{?\w+\}?\.gz|--include \"\*\.gz\"")
+LEGACY = re.compile(r"data/archive/objects|\barchive (-- )?pull\b|\$R2_BUCKET/\$\{?\w+\}?\.gz|--include \"\*\.gz\"|\$R2_BUCKET/?\" ")
 # Turning a folder name back into an id: the slug's _ replaced by the id's / or :.
 FROM_PATH = re.compile(r"""\.replace(All)?\(\s*(["'])_\2\s*,\s*(["'])[/:]\3""")
 
@@ -94,7 +94,7 @@ class ArchiveRules(unittest.TestCase):
         self.assertEqual(set(re.findall(r"\b[0-9a-f]{64}\b", manifest)) & archived(), set())
 
     def test_the_patterns_find_what_they_name(self):
-        for text in ('open("data/archive/objects/0.jsonl")', "npm run archive -- pull", 'cp "s3://$R2_BUCKET/${key}.gz" .'):
+        for text in ('open("data/archive/objects/0.jsonl")', "npm run archive -- pull", 'aws s3 ls "s3://$R2_BUCKET/" --endpoint-url x', 'cp "s3://$R2_BUCKET/${key}.gz" .'):
             self.assertTrue(LEGACY.search(text), text)
         self.assertFalse(LEGACY.search('cp "s3://$R2_BUCKET/index/files.jsonl" .'))
         self.assertTrue(FROM_PATH.search('slug.replace("_", "/", 1)'))
