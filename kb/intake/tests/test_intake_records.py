@@ -418,6 +418,11 @@ def test_a_number_or_range_is_never_the_system_and_the_metric_heading_may_hold_i
                                                      "mean and standard deviation", "mean ± SD"))
     assert not any(records.NOT_A_NAME.match(x) for x in ("SplitNet", "Mean Teacher", "RunDiffusion 2", "BLASSO"))
     assert records.system_label({"labels": ["split 4", "mean", "BLASSO"]}) == "BLASSO"
+    assert all(records.NOT_A_NAME.match(x) for x in ("median (eV)", "mean and standard deviation (nm)", "all", "Overall",
+                                                     "0.045 ± 0.06", "12.5% +/- 1.2%"))
+    assert not any(records.NOT_A_NAME.match(x) for x in ("AllenNLP", "Total-Seg", "RhoMax (ours)"))
+    assert [records.CITATION.sub("", x) for x in ("BPMF [41]", "MAML (w/ BPMF embs.) [12, 41]", "Net [3-5]", "[41]", "A[x]")] == [
+        "BPMF", "MAML (w/ BPMF embs.)", "Net", "", "A[x]"]
     assert records.system_label({"row_labels": ["[0, 0.03]", "TF", "test_acc"], "column_labels": ["mean"]}, vocab) == "TF"
 
 
@@ -435,3 +440,11 @@ def test_a_link_whose_label_came_from_table_position_is_kept_under_the_written_l
     assert [(c["name"], [link["target_id"] for link in c["links"]]) for c in config] == [("v2", ["model-x"])]
     assert out["counts"]["link_through_other_label"] == 0
     assert build("record")["counts"]["link_through_other_label"] == 1
+
+
+def test_a_citation_mark_is_not_part_of_the_system():
+    rows = [{**pred("p1", "21.0", ["BPMF [41]", "AUC"], address="r1c1"), "column_labels": ["AUC"]},
+            {**pred("p2", "9.0", ["[41]", "AUC"], address="r2c1", system=None), "column_labels": ["AUC"]}]
+    out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
+                        lambda q, c: {}, records.Vocab())
+    assert {r["name"] for r in out["records"] if r["kind"] == "configuration"} == {"BPMF"}

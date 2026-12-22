@@ -171,7 +171,9 @@ class LinkStage(Stage):
         if isinstance(extraction, Extraction):
             rules = ctx.settings.get("writer_rules", writer_rules.score)
             try:
-                metrics.update(rules(work, extraction, ctx.settings.get("catalogue", catalogue)()))
+                found = dict(rules(work, extraction, ctx.settings.get("catalogue", catalogue)()))
+                notes.extend(found.pop("notes", []))
+                metrics.update(found)
             except Exception as error:  # a fault in the side score must not cost the stage its output
                 notes.append(f"writer rules not scored: {type(error).__name__}: {error}"[:300])
         items = ctx.settings.get("benchmark_items", benchmark_items)().get(output.paper, [])

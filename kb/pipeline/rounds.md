@@ -24,6 +24,10 @@ cells each step lost.
 | 10 | 21 Dec 21:58 | 50908694974 | scoring: a system the writer made for a "new" cell must carry all words of one of the store's names for it (round 9 counted "- hit labels" as GLM-5.1) | 609 | 0.931 | 0.890 | 0.608 | 0.447 | 0.447 | stricter scoring; too strict for short forms ("BLASSO") |
 | 11 | 21 Dec 22:36 | 50916041980 | scoring: a short written name inside the store's name also counts; the store truth is not joined to a gold cell whose metric concept is another (s41598: one value printed as VarDict's F1 and its precision) | 550 | 0.944 | 0.902 | 0.607 | 0.440 | 0.438 | yes (eval fix: 59 cells the store truth joined to the wrong metric drop out). Writer rules, free: system named 0.824, system agrees 0.770, metric agrees 0.810 |
 | 12 | 21 Dec 22:37 | 50916190741 | writer: a split of the data ("split 4", "fold 2") or a summary statistic ("mean", "median", "mean and standard deviation") is never the system (acs.jcim.4c00467) | 218 | | | | | (not comparable: 13 papers, 5 stop at records for paid judge calls) | yes: writer system named 0.824 to 0.848, system agrees 0.770 to 0.795, metric agrees 0.810 unchanged |
+| 13 | 21 Dec 23:25 | 50924678471 | writer: an ablation row ("- hit labels", "w/o MSA") is written as the system named above it in the same table, "GLM-5.1 without hit labels" (arxiv:2609.11877) | 218 | | | | | (not comparable: arxiv:2609.11877 stops at records) | no, for now: system named 0.848 to 0.851 but system agrees 0.795 to 0.791 (gold names ablation rows differently from the store). Code kept in commit da3a54f; recheck end to end when credit returns |
+| 14 | 21 Dec 23:50 | 50927053710 | eval: the link stage notes list the writer's commonest wrong systems and metrics per gold paper (no score change expected) | | | | | | | yes: scores as round 12 (system named 0.848, agrees 0.795, metric 0.810); notes show the misses |
+| 15 | 22 Dec 00:00 | 50928661140 | eval: the gold's older concept names count as the vocabulary's ("f1" is f1-score, "auc-roc" is auroc: 840 dev gold cells); notes show the value's labels | | | | | | | yes (eval fix): writer metric agrees 0.810 to 0.847; system scores unchanged |
+| 16 | 22 Dec 00:10 | 50929980061 | writer: a citation mark is cut from the system ("BPMF [41]"); a statistic with a unit ("median (eV)"), "all"/"overall"/"total" and a printed value ("0.045 ± 0.06") are never the system | | | | | | | yes: system named 0.848 to 0.864, agrees 0.795 to 0.822, metric 0.847; written 0.987 to 0.973 (acs.jcim and sciadv values whose only labels are a statistic or a printed value, written before under that label, so wrong either way) |
 
 Free fixes found in round 10's examples, for the writer (records stage):
 - table headings taken for the system: "split 4", "mean", "median", "- hit labels", "- screen desc."
@@ -35,6 +39,14 @@ be scored end to end once API credit is back (23 Dec).
 
 Stage evals in round 9: extract F1 0.814 (PDF tables 0.60, text 0.67); link found 0.67, wrong 0.05;
 records kept 0.90; compare comparison_ready 0.62, pinned kept 0.27.
+
+Writer misses in round 14's notes (commonest per paper), the next fixes to try:
+- arxiv:2605.25388: the metric of its heatmaps ("Macro-F1", "Recall", "Precision": 4,000 cells) is in no
+  label the extractor keeps (labels "CNN | ALL | Taxon-G"): an extractor fix (panel titles), not the writer's;
+  NTv3 checkpoints written as the figure group "DNA Foundation Models (Phage-specific Coverage)";
+- citation marks kept in the system: "BPMF [41]", "MAML (w/ BPMF embs.) [12, 41]";
+- statistics with a unit and printed values taken for the system: "median (eV)", "0.045 ± 0.06";
+- strata joined to the system: "CADD_phred - BRCA1"; "all", "Healthy", "snv" taken for the system.
 
 Losses in round 9 (run 50902870314, same outputs, with examples):
 - metric 78 on arxiv:2609.11877 (recall written as proportion, proportion as source-defined-measure),
