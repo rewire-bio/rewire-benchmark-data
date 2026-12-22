@@ -78,6 +78,46 @@ label can get.
   agent to leave out. Trial `context-labels` asks for the metric the caption, axis or column group
   gives such a label when all its values are in one metric.
 
+## Gold set and the first trials that win (22 Dec)
+
+Gold set: 407 questions on 9 dev gold papers, Flash, one run each. Raw counts.
+
+| run | toolset | change | right | wrong | cost |
+| --- | --- | --- | --- | --- | --- |
+| 51016333240 | text | none | 327 | 12 | $0.13 |
+| 51019682837 | text | generic-concepts | 363 | 21 | $0.13 |
+| 51016329078 | workspace | none | 338 | 7 | $0.42 |
+| 51019679134 | workspace | generic-concepts | 377 | 7 | $0.29 |
+
+- generic-concepts on the workspace agent: 39 wins, 0 losses against the same setup without it
+  (sign test p < 0.001); 377 of 407 is 92.6%. On text tools: 50 wins, 14 losses, and all 14
+  losses are one paper (RhoMax "mean"/"median" answered as accuracy), so they look like one
+  session's draw, not the tweak.
+- The gold misses it fixes are share labels ("Ess. (%)", "Shortfall (%)", "%_{ess}") that the
+  agent left unanswered because no specific concept fits; the vocabulary's own answer is
+  "proportion".
+- What remains on gold (workspace): "INT"/"TOL"/"Rank-Optimised-BA" in a score table stored as
+  false-negative-count (these look like gold join errors: the labels are classes and a rank), the
+  RhoMax split and statistic labels, and pathway names in a figure.
+
+Hard set, context-labels, 3 runs pooled against Flash's 3 plain runs (each 69 questions):
+
+| setup | right of 207 | wrong of 207 |
+| --- | --- | --- |
+| plain (51005508000, 51010791294, 51010795654) | 121 | 24 |
+| context-labels (51018381568, 51018385911, 51018390300) | 134 | 14 |
+
+Per run 41, 45, 48 right (plain 45, 34, 42). Against the first plain run alone no context run
+wins beyond noise (3 wins each); against the two later plain runs it wins 4 of 6 pairings. Kept
+as a candidate: fewer wrong answers is the clearest effect. Next: both tweaks together, 3 hard
+runs and a gold run.
+
+The DeepSeek V4 Pro dev-30 rerun with text tools (51016337699, 6,795 questions, $2.84 of which
+$1.57 new): 3,134 right, 77 wrong; per-paper found 0.386 against writer rules 0.208 and the
+one-call model 0.401. The dev set's biggest miss is 336 ", column " labels (no heading text at
+all), which no metric step can name; dev is a poor target until the extractor gives those cells
+a label.
+
 ## Fixes (always on)
 
 - PR 753: refuse a local model served under 16k context; local answers keyed on the context
@@ -97,6 +137,8 @@ label can get.
 | page-tables | general | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | dropped by the rule, but within noise (r4b) | |
 | none-check | small-model | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | dropped: costs turns in refusal loops, answers unchanged | not to retry as is |
 | quote-moves | general | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | dropped: no gain in right answers, more wrong ones | |
+| context-labels | general | a statistic or subset label ("mean", "split 2", "Missense") takes the metric its caption, axis or column group gives, when all its values are in one metric | Flash hard x3 | 134 right / 14 wrong of 207, plain 121 / 24; candidate | Flash |
+| generic-concepts | general | a share or percentage of items with no more specific concept is "proportion", a number of items "count" | Flash gold | workspace 377 / 7 of 407 (plain 338 / 7), 39 wins 0 losses; keep | Flash |
 
 Local rounds' ledger entries, with per-question outcomes, are on Tim's Mac in
 `~/Documents/projects/personal/blog/agent-runs/ledger-r4-r7.jsonl` (not committed); paired
