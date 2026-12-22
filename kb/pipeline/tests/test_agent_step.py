@@ -45,8 +45,8 @@ def test_metrics_builds_the_workspace_once_and_asks_strictly(monkeypatch: pytest
     built, seen = [], {}
     monkeypatch.setattr(step.Workspace, "build", classmethod(lambda cls, files: built.append(files) or "space"))
 
-    def decide(headings, vocab, runner, texts, titles, spaces=None, strict=False):
-        seen.update(vocab=vocab, runner=runner, titles=titles, spaces=spaces, strict=strict)
+    def decide(headings, vocab, runner, texts, titles, spaces=None, strict=False, workers=1):
+        seen.update(vocab=vocab, runner=runner, titles=titles, spaces=spaces, strict=strict, workers=workers)
         return {h["id"]: {"metric": "auroc", "by": "agent", "direction": "higher"} for h in headings}, []
 
     monkeypatch.setattr(metric, "decide", decide)
@@ -61,6 +61,7 @@ def test_metrics_builds_the_workspace_once_and_asks_strictly(monkeypatch: pytest
         "titles": {"src": "Title"},
         "spaces": {"src": "space"},
         "strict": True,
+        "workers": step.WORKERS,
     }
 
 

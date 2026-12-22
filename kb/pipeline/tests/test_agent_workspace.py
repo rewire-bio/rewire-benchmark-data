@@ -105,6 +105,27 @@ def test_a_session_with_no_answer_does_not_end_the_paper(tmp_path: Path) -> None
     assert metric.decide(headings, Vocab(), broken, {}, {}, spaces={"p1": space()})[0] == {}
 
 
+def test_sessions_in_parallel_give_the_same_answers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    headings = [*HEADINGS, {"id": "h4", "paper": "p1", "labels": ["Depth"], "caption": "Other table"}]
+
+    async def query(prompt: str, options: Any):
+        script = [("open", {"locator": "table:Table 1"})]
+        if "EF1%" in prompt:
+            script.append(
+                ("record", {"answers": [{"label": 3, "concept": "k2", "locator": "table:Table 1", "quote": "EF1%"}]})
+            )
+        async for m in scripted(script, result(cost=0.01))(prompt, options):
+            yield m
+
+    one = Runner(tmp_path / "a", 5.0, "openrouter", "deepseek/deepseek-v4.1-flash", query=query)
+    many = Runner(tmp_path / "b", 5.0, "openrouter", "deepseek/deepseek-v4.1-flash", query=query)
+    alone, _ = metric.decide(headings, Vocab(), one, {}, {}, spaces={"p1": space()})
+    together, records = metric.decide(headings, Vocab(), many, {}, {}, spaces={"p1": space()}, workers=4)
+    assert together == alone and len(records) == 1 and records[0]["batches"] >= 2
+    assert abs(many.reserved) < 1e-9 and many.spent == pytest.approx(one.spent) and many.counts == one.counts
+    assert "session 3/3" in capsys.readouterr().out
+
+
 def test_local_provider() -> None:
     env = harness.env_for("local", "qwen3.6:35b-a3b", {"LOCAL_MODEL_URL": "http://mac:8080"})
     assert env["ANTHROPIC_BASE_URL"] == "http://mac:8080" and env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "qwen3.6:35b-a3b"
