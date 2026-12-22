@@ -73,7 +73,12 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels")
+TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels", "generic-concepts")
+GENERIC_NOTE = """
+Generic concepts: a label that gives a share or percentage of items (for example "Ess. (%)",
+"Shortfall (%)", "% of genes") and no more specific concept fits is "proportion"; a number of
+items is "count". Answer those concepts rather than "none" or leaving the label out.
+"""
 CONTEXT_NOTE = """
 Some labels give only a subset, split, category or statistic (for example "Missense", "split 1",
 "mean"), and the metric of their values is printed elsewhere: in the caption, an axis title, a column
@@ -265,6 +270,7 @@ def paper_task(
     text: str,
     labels: list[str] | None = None,
     reading: Reading | None = None,
+    tweaks: frozenset[str] = frozenset(),
 ) -> tuple[Task, list[str], list[str]]:
     """The task for one paper, or for `labels`, one batch of its labels. With `reading`, the agent
     can also list figures and tables, read sections and ask an image model about PDF pages."""
@@ -273,6 +279,8 @@ def paper_task(
     note = AGENT_NOTE
     if reading is not None:
         note += READING_NOTE.format(view=VIEW_NOTE if reading.images else "")
+    if "generic-concepts" in tweaks:
+        note += GENERIC_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings} - {""})[:20]
     asked = labels if labels is not None else lm.paper_labels(headings)
@@ -287,7 +295,9 @@ def paper_task(
         ]
     )
     answers: list[dict] = []
-    extra = {"text_sha": hashlib.sha256(text.encode()).hexdigest() if text else ""}
+    extra: dict[str, Any] = {"text_sha": hashlib.sha256(text.encode()).hexdigest() if text else ""}
+    if tweaks:
+        extra["tweaks"] = sorted(tweaks)
     side: list[float] = []
     given = tools(text, listing, concepts, asked, answers)
     if reading is not None:
@@ -330,6 +340,8 @@ def workspace_task(
     note = WORKSPACE_NOTE.format(none=NONE_NOTE if "none-check" in tweaks else "")
     if "context-labels" in tweaks:
         note += CONTEXT_NOTE
+    if "generic-concepts" in tweaks:
+        note += GENERIC_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     captions = sorted({h.get("caption") or "" for h in headings if set(h["labels"]) & set(labels)} - {""})[:5]
     prompt = "\n".join(
@@ -415,7 +427,7 @@ def name_labels(
     records: list[dict] = []
     for batch in batches:
         if space is None:
-            task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading)
+            task, asked, concepts = paper_task(title, headings, vocab, text, batch, reading, tweaks)
             record = runner.run(task)
             records.append(record)
             if not record["answers"]:
