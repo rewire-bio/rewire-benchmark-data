@@ -511,3 +511,34 @@ def test_a_runner_given_the_run_budget_draws_on_it_call_by_call(tmp_path: Path) 
     with pytest.raises(BudgetExceeded):  # it cannot fit alone
         runners[0].run(Task("s", "other", [], []))
     assert spent.held_usd == 0.0
+
+
+def test_an_agent_that_does_not_start_in_time_is_started_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tries: list[int] = []
+
+    def flaky(fails: int, message: str):
+        async def query(prompt: str, options: Any):
+            tries.append(1)
+            if len(tries) <= fails:
+                raise Exception(message)
+            async for m in scripted([], result(cost=0.0))(prompt, options):
+                yield m
+
+        return query
+
+    model = "deepseek/deepseek-v4.1-flash"
+    slow = Runner(tmp_path / "a", 5.0, "openrouter", model, query=flaky(2, "Control request timeout: initialize"))
+    assert slow.run(Task("s", "p", [], [], empty_ok=True))["cached"] is False and len(tries) == 3
+    assert "starting it again" in capsys.readouterr().out and abs(slow.reserved) < 1e-9
+    tries.clear()
+    never = Runner(tmp_path / "b", 5.0, "openrouter", model, query=flaky(9, "Control request timeout: initialize"))
+    with pytest.raises(Exception, match="timeout"):
+        never.run(Task("s", "p", [], []))
+    assert len(tries) == 3 and abs(never.reserved) < 1e-9
+    tries.clear()
+    broken = Runner(tmp_path / "c", 5.0, "openrouter", model, query=flaky(9, "boom"))
+    with pytest.raises(Exception, match="boom"):  # any other fault is not asked again
+        broken.run(Task("s", "p", [], []))
+    assert len(tries) == 1

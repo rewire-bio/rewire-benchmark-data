@@ -50,6 +50,9 @@ SERVER = "task"
 TURN_TOKENS = (1_500, 1_500)  # worst case per turn: tool output read, tokens written
 
 
+STARTS = 3  # times an agent run is started when the agent process does not answer in time
+
+
 class BudgetExceeded(RuntimeError):
     pass
 
@@ -309,6 +312,19 @@ class Runner:
         self.settled = 0.0
         self.lock = threading.Condition()
 
+    def driven(self, task: Task, left: float, query: Any) -> dict[str, Any]:
+        """One agent run. The agent is a process started for the task: on a busy machine it may not
+        answer in time ("Control request timeout: initialize"), and nothing was asked or paid yet,
+        so the task is started again, STARTS times in all."""
+        for attempt in range(1, STARTS + 1):
+            try:
+                return asyncio.run(_drive(task, self.provider, self.model, self.effort, self.max_turns, left, query))
+            except Exception as error:
+                if attempt == STARTS or "timeout" not in str(error).lower():
+                    raise
+                print(f"agent did not start ({error}); starting it again")
+        raise AssertionError("unreachable")  # pragma: no cover
+
     def run(self, task: Task) -> dict[str, Any]:
         key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
         path = self.cache / "llm" / f"agent-{key}.json"
@@ -346,7 +362,7 @@ class Runner:
         query = self.query or _sdk_query()
         cost = 0.0
         try:
-            record = asyncio.run(_drive(task, self.provider, self.model, self.effort, self.max_turns, left, query))
+            record = self.driven(task, left, query)
             cost = record["cost_usd"]
         finally:
             if self.purse is not None:
