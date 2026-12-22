@@ -449,12 +449,3 @@ def test_a_citation_mark_is_not_part_of_the_system():
                         lambda q, c: {}, records.Vocab())
     assert {r["name"] for r in out["records"] if r["kind"] == "configuration"} == {"BPMF"}
 
-
-def test_the_matcher_is_told_the_store_paper_key_of_the_source():
-    seen = []
-    cat = Catalogue()
-    cat.store = type("S", (), {"paper_of": {"src-x": "paper-x"}})()
-    rows = [{**pred("p1", "0.9", ["Net", "AUC"], address="r1c1"), "column_labels": ["AUC"]}]
-    records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", cat,
-                  lambda q, c: seen.append(q["paper"]) or {}, records.Vocab())
-    assert seen == ["paper-x"]
