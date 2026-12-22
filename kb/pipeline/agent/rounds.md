@@ -242,3 +242,23 @@ because that eval moves between runs: `agent-eval.yml`, task metric, set gold, t
 
 | Run | Toolset | Right / wrong of 407 | Cost | Kept? |
 | --- | --- | --- | --- | --- |
+| 51171701514 | store, one passage a doc | 357 / 22 | $0.61 + $0.06 tables | no |
+| 51171706399 | store, one passage a doc, repeat | 355 / 29 | $0.74 + $0.06 tables | no |
+
+Against the workspace (377 / 7 at best, $0.52): fewer right, more wrong, and 58 to 70 turns a paper
+against 33 to 44, because every paragraph had to be opened on its own. The misses are not about PDF
+tables: a `mean` column named AUROC, `Frac. hits (%)` named proportion, `EF` named enrichment-factor.
+Next trial: the passages of one section as one doc.
+
+| Run | Toolset | Right / wrong of 407 | Cost | Kept? |
+| --- | --- | --- | --- | --- |
+| 51176611690 | store, a section's passages as one doc | 357 / 27 | $0.63 | sections kept, store still off |
+| 51176617744 | store, a section's passages as one doc, repeat | 365 / 19 | $0.62 | sections kept, store still off |
+
+Sections as docs cost no more and one run needed 46 turns a paper instead of 58 to 70. The store is
+still under the workspace's best run. Two labels make up most of the gap in every store run:
+`Frac. hits (%)` / `FH (%)` named proportion (stored recall, 10 to 12 questions) and `EF` named
+enrichment-factor (stored hit-enrichment-factor, 10). The workspace eval reads the paper's code
+repositories, where those are defined, and the store has none; the pipeline's workspace has none
+either, so the fair comparison for the pipeline is the workspace run with `--offline`. Next: that
+run, then the repositories as a source in the store.
