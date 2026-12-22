@@ -861,8 +861,35 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
     assert stage.settings()["model"] == "claude-sonnet-5-5"
     # Nothing the model names: no matching call. No values: no call at all.
     asked.clear()
-    Session.ask = lambda self, *a, **k: asked.append(a) or {"data": None}
+    Session.ask = lambda self, *a, **k: asked.append(a) or {"data": {"answers": []}}
     assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions[:-1]) and len(asked) == 3
+    # A reply cut at its length limit has no data: the batch is asked again in halves, down to one question.
+    asked.clear()
+    Session.ask = lambda self, *a, **k: asked.append(a) or {"data": None}
+    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions[:-1])
+    assert [a[2][0]["text"].count("Question ") for a in asked] == [3, 1, 1, 1, 2, 1, 1]
+    # The same for the matching call: two names that got no answer together are asked one by one.
+    asked.clear()
+
+    def cut(self, model, prompt, content, schema, repeat, effort, max_tokens):
+        text = content[0]["text"]
+        asked.append(text)
+        if prompt != resolve.probe.MATCH_PROMPT:
+            names = {"HS": "ToolB", "ToolA": "ToolA"}
+            labels = [x.split(": ")[1] for x in text.splitlines() if x.startswith("Question")]
+            read = [
+                {"question": k, "system": names.get(label, ""), "change": "", "quote": ""}
+                for k, label in enumerate(labels, 1)
+            ]
+            return {"data": {"answers": read}}
+        if text.count("Question ") > 1:
+            return {"data": None}
+        return {"data": {"answers": [{"question": 1, "choice": "c1", "why": "same"}]}}
+
+    Session.ask = cut
+    out = stage.run(make_work(), inputs, linked)
+    matching = [t.count("Question ") for t in asked if "Candidates" in t]
+    assert matching == [2, 1, 1] and {d.pred_id: d.system for d in out.decisions}["a"] == "model-b"
     asked.clear()
     empty = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=[]), **structured}
     assert stage.run(make_work(), empty, linked).decisions == [] and asked == []
