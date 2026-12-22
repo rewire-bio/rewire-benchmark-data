@@ -293,3 +293,4 @@ def test_openrouter_answers_like_the_anthropic_client(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
     assert isinstance(llm.Session(tmp_path, 1.0)._client(), llm.OpenRouter)
     assert llm.openrouter_model("claude-sonnet-5-5") == "anthropic/claude-sonnet-5.5"
+    assert llm.openrouter_model("deepseek/deepseek-v4.1-flash") == "deepseek/deepseek-v4.1-flash"

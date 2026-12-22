@@ -134,7 +134,10 @@ class Locator:
         wanted, printed = squash(sentence), squash(value)
         if not wanted or printed not in wanted:
             return None, "the value is not in the sentence"
-        has = [p for text, p in self.passages.get((sha, member), []) if wanted in text]
+        held = self.passages.get((sha, member), [])
+        has = [p for text, p in held if wanted in text]
+        if not has:  # a text layer cuts a word at a line end, and a reader joins it again
+            has = [p for text, p in held if wanted.replace("-", "") in text.replace("-", "")]
         if len(has) == 1:
             return has[0].address, ""
         return None, SEVERAL_PASSAGES if has else NO_SENTENCE

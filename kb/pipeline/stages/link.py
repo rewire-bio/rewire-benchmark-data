@@ -15,6 +15,12 @@ The stage finds them through `structure.store.Index` from the value's address (`
 opens no source file. The default is `extractor`, the labels as extracted, until a logged round
 shows that the store's context links more values. It is a setting too.
 
+PIPELINE_LINK_MATCHER=resolve is the two-step linker (kb/pipeline/agent/resolve.py): a model names
+each value's system from what the source store prints around it, with no candidates shown, then the
+paper's distinct names are matched to records in one call. It decides the system; benchmark and
+dataset stay with `ranked`. PIPELINE_LINK_RESOLVE_MODEL names the model (default Haiku 5.5). Paid,
+inside the run's cap.
+
 Eval, free: the share of values given a system. For a paper in the linking benchmark
 (kb/linking/benchmark, built from the store's curated locators), the same matcher is scored on that
 paper's items: found, wrong, duplicate and merged for each slot (kb/linking/README.md). With the
@@ -40,7 +46,9 @@ from kb.pipeline.structure.store import Index
 
 LINKING = legacy.KB / "linking"
 SETS = ("dev", "test", "gold")
-MATCHERS = ("ranked", "model")
+MATCHERS = ("ranked", "model", "resolve")
+AGENT = Path(__file__).resolve().parent.parent / "agent"
+RESOLVE_MODEL = "claude-haiku-5-5"  # the model the context probe scored the two-step linker with
 FREE = "ranked"  # scores the benchmark key when the stage's own matcher costs money
 
 
@@ -82,6 +90,12 @@ def with_context(item: dict[str, Any], rec: ExtractedValue, index: Index) -> dic
             have.add(pdf.squash(label))
             more.append(label)
     return {**item, "labels": item["labels"] + more, "caption": item["caption"] or caption, "from_store": len(more)}
+
+
+def store_index(structured: Structured, ctx: Context) -> Index:
+    folder = ctx.workdir / "link-store"
+    folder.mkdir(parents=True, exist_ok=True)
+    return Index.of(structured.document, Path(tempfile.mkdtemp(dir=folder)))
 
 
 def out_of_credit(error: Exception) -> bool:
@@ -136,19 +150,22 @@ class LinkStage(Stage):
         context = {"context": chosen_context()} if chosen_context() != CONTEXTS[0] else {}
         if matcher == "model":
             return {"matcher": matcher, "voters": legacy.module("link_model").voters(), **context}
+        if matcher == "resolve":
+            return {"matcher": matcher, "model": os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL}
         return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:
         files = ["link_match.py", "link_catalogue.py", "link_store.py"]
         if self.settings()["matcher"] == "model":
             files += ["link_model.py", "prompts/pick_system.md"]
+        own = [AGENT / "resolve.py", AGENT / "context_probe.py"] if self.settings()["matcher"] == "resolve" else []
         # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
-        return [Path(__file__), *(LINKING / f for f in files), *rules]
+        return [Path(__file__), *own, *(LINKING / f for f in files), *rules]
 
-    def ask(self, items: list[dict[str, Any]], cat: Any, ctx: Context) -> dict[str, dict[str, Any]]:
-        """The model matcher's choice for every value of one paper, charged to the run's budget."""
+    def paid(self, ctx: Context, work: Any) -> Any:
+        """Run `work(session)` on a model session, charged to the run's budget, stopping at the cap."""
         llm = legacy.module("llm")
         make = ctx.settings.get(
             "session",
@@ -158,7 +175,7 @@ class LinkStage(Stage):
         )
         session = make(ctx.budget.left)
         try:
-            return legacy.module("link_model").match_paper(items, cat, cat.store.records, session)
+            return work(session)
         except llm.BudgetExceeded as stop:
             raise Stop(str(stop)) from stop
         except Exception as error:
@@ -167,6 +184,35 @@ class LinkStage(Stage):
             raise Stop(f"the API account has no credit left: {error}") from error
         finally:
             ctx.budget.charge(session.spent)
+
+    def resolved(
+        self, work: Work, extraction: Extraction, inputs: dict[str, BaseModel], items: list[dict], cat: Any, paper: str,
+        ctx: Context,
+    ) -> dict[str, dict[str, Any]]:  # fmt: skip
+        """The two-step linker's system for each value; benchmark and dataset from the ranked matcher."""
+        structured = inputs["structure"]
+        assert isinstance(structured, Structured)
+        from kb.pipeline.agent import resolve  # here, not at the top: its probe imports e2e, which imports the stages
+
+        index = store_index(structured, ctx)
+        model = self.settings()["model"]
+        ranked = legacy.module("link_match").MATCHERS[FREE]
+
+        def work_on(session: Any) -> dict[str, dict]:
+            def ask(prompt: str, text: str, schema: dict) -> dict | None:
+                content = [{"type": "text", "text": text}]
+                return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=12000)["data"]
+
+            return resolve.resolve_paper(
+                extraction.records, index, work.title or "", paper, cat, cat.store.records, ask
+            )
+
+        named = self.paid(ctx, work_on) if items else {}
+        out = {}
+        for item in items:
+            free = ranked(item, cat)
+            out[item["id"]] = {**free, "system": (named.get(item["id"]) or {}).get("system")}
+        return out
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
         extraction = inputs["extract"]
@@ -178,9 +224,7 @@ class LinkStage(Stage):
         if context == "store":
             structured = inputs["structure"]
             assert isinstance(structured, Structured)
-            folder = ctx.workdir / "link-store"
-            folder.mkdir(parents=True, exist_ok=True)
-            index = Index.of(structured.document, Path(tempfile.mkdtemp(dir=folder)))
+            index = store_index(structured, ctx)
         items = []
         for rec in extraction.records:
             r = rec.model_dump()
@@ -194,7 +238,10 @@ class LinkStage(Stage):
             }
             items.append(with_context(item, rec, index) if index else item)
         if matcher_name == "model":
-            found = self.ask(items, cat, ctx) if items else {}
+            match = legacy.module("link_model").match_paper
+            found = self.paid(ctx, lambda session: match(items, cat, cat.store.records, session)) if items else {}
+        elif matcher_name == "resolve":
+            found = self.resolved(work, extraction, inputs, items, cat, paper, ctx)
         else:
             matcher = legacy.module("link_match").MATCHERS[matcher_name]
             found = {item["id"]: matcher(item, cat) for item in items}
@@ -244,7 +291,7 @@ class LinkStage(Stage):
             return EvalResult(status="measured", metrics=metrics, notes=[*notes, "paper not in the linking benchmark"])
         score = legacy.module("link_score")
         cat = ctx.settings.get("catalogue", catalogue)()
-        preds = score.predict(FREE if output.matcher == "model" else output.matcher, items, cat)
+        preds = score.predict(FREE if output.matcher != FREE else output.matcher, items, cat)
         per = score.per_paper(items, preds)
         for slot, papers in per.items():
             for measure, value in papers.get(output.paper, {}).items():

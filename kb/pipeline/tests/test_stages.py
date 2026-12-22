@@ -6,6 +6,7 @@ import types
 import pytest
 
 from kb.pipeline import legacy, stages
+from kb.pipeline.agent import resolve
 from kb.pipeline.contracts import Archived, Extraction, Links, RecordBatch, Structured
 from kb.pipeline.stage import Budget, Context, Skip, Stop
 from kb.pipeline.stages import archive, compare, extract, link, records
@@ -733,3 +734,115 @@ def test_out_of_credit_reads_both_providers():
     assert out_of_credit(RuntimeError("OpenRouter: {'code': 402, 'message': 'Insufficient credits'}"))
     assert out_of_credit(RuntimeError("HTTP Error 402: Payment Required"))
     assert not out_of_credit(RuntimeError("HTTP Error 429: Too Many Requests"))
+
+
+# ----------------------------------------------------------------------------- link, two-step linker
+
+NAMED = (
+    b"<article><body><sec><title>Results</title><p>Table 1 compares the callers; HS is the high sensitivity mode of "
+    b"ToolB and was run with default settings.</p>"
+    b'<table-wrap id="t1"><label>Table 1</label><caption><p>Accuracy of callers.</p></caption>'
+    b"<table><thead><tr><th>caller</th><th>F1</th></tr></thead>"
+    b"<tbody><tr><td>HS</td><td>0.9</td></tr><tr><td>ToolA</td><td>0.8</td></tr><tr><td>HS</td><td>0.7</td></tr>"
+    b"</tbody></table></table-wrap></sec></body></article>"
+)
+
+
+def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_names(linked, monkeypatch):
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    sha = hashlib.sha256(NAMED).hexdigest()
+    structured = stored((sha, NAMED))
+    at = {c.text: c.address for c in structured["structure"].document.tables[0].cells}
+    values = [
+        {"pred_id": "a", "kind": "table", "value": "0.9", "labels": ["HS", "F1"], "printed_at": at["0.9"]},
+        {"pred_id": "b", "kind": "table", "value": "0.8", "labels": ["ToolA", "F1"], "printed_at": at["0.8"]},
+        {"pred_id": "c", "kind": "table", "value": "0.7", "labels": ["HS", "F1"], "printed_at": at["0.7"]},
+        {"pred_id": "d", "kind": "text", "value": "0.6", "system": "ToolC", "labels": [], "context": "ToolC got 0.6"},
+        {"pred_id": "e", "kind": "text", "value": "0.5", "labels": []},
+    ]
+    inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **structured}
+    found = {"toolb": [("model-b", "", "")], "toola": [], "toolc": [("model-b", "", "")]}
+    monkeypatch.setattr(
+        legacy.module("link_model"),
+        "offered",
+        lambda items, cat: {i["id"]: found[i["labels"][0].lower()] for i in items},
+    )
+
+    def catalogue():
+        cat = Cat()
+        cat.store.records["model-b"] = {"name": "ToolB", "description": "a caller"}
+        return cat
+
+    linked.settings["catalogue"] = catalogue
+    asked = []
+
+    class Session:
+        spent = 0.25
+
+        def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
+            text = content[0]["text"]
+            asked.append((model, prompt, text))
+            if prompt == resolve.probe.MATCH_PROMPT:
+                answers = [
+                    {"question": 1, "choice": "c1", "why": "same"},
+                    {"question": 2, "choice": "new", "why": "absent"},
+                    {"question": 3, "choice": "c7", "why": "no such candidate"},
+                    {"question": 9, "choice": "c1", "why": "no such question"},
+                ]
+            elif "Table 1" in text:
+                answers = [
+                    {"question": 1, "system": "ToolB", "change": "high sensitivity", "quote": "HS is the high"},
+                    {"question": 2, "system": "ToolA", "change": "", "quote": ""},
+                    {"question": 5, "system": "Nope", "change": "", "quote": ""},
+                ]
+            else:
+                answers = [{"question": 1, "system": "ToolC", "change": "", "quote": "ToolC got 0.6"}]
+            return {"data": {"answers": answers}}
+
+    linked.settings["session"] = lambda cap: Session()
+    stage = link.LinkStage()
+    out = stage.run(make_work(), inputs, linked)
+    assert out.matcher == "resolve" and linked.budget.spent_usd == 0.25
+    assert [(d.pred_id, d.system) for d in out.decisions] == [
+        ("a", "model-b"),
+        ("b", None),
+        ("c", "model-b"),
+        ("d", None),
+        ("e", None),
+    ]
+    # One reading call for the table, one for the values outside any table, one matching call for the paper.
+    assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 3
+    table, loose, match = (text for _, _, text in asked)
+    assert asked[0][1] == resolve.probe.READ_PROMPT and "Candidates" not in table and "choice" not in asked[0][1]
+    assert "Caption: Accuracy of callers." in table and "caller | F1" in table
+    assert "HS is the high sensitivity mode of ToolB" in table  # the sentence that mentions the table
+    assert table.count("Question") == 2  # the two HS rows are one question
+    assert "sentence: ToolC got 0.6" in loose and "Table:" not in loose
+    assert "c1: ToolB. a caller" in match and "Question 1: ToolB" in match and "the paper: HS is the high" in match
+    assert stage.settings() == {"matcher": "resolve", "model": "claude-haiku-5-5"}
+    assert {f.name for f in stage.code_files()} >= {"resolve.py", "context_probe.py"}
+    monkeypatch.setenv("PIPELINE_LINK_RESOLVE_MODEL", "claude-sonnet-5-5")
+    assert stage.settings()["model"] == "claude-sonnet-5-5"
+    # Nothing the model names: no matching call. No values: no call at all.
+    asked.clear()
+    Session.ask = lambda self, *a, **k: asked.append(a) or {"data": None}
+    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions) and len(asked) == 2
+    asked.clear()
+    empty = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=[]), **structured}
+    assert stage.run(make_work(), empty, linked).decisions == [] and asked == []
+
+
+def test_what_the_linker_is_shown_about_a_table_is_cut_to_size_and_names_where_short_labels_are_used(tmp_path):
+    sha = hashlib.sha256(NAMED).hexdigest()
+    index = structure_store.Index.of(stored((sha, NAMED))["structure"].document, tmp_path)
+    table = index.tables()[0]["id"]
+    text = resolve.table_text(index, table, ["HS", "a label of more than three words", "default settings", ""])
+    assert "The paper on this table:" in text and "Where the paper uses a label:" not in text  # shown once
+    assert resolve.cut("abcdefgh", 6) == "abc..." and resolve.cut("abc", 6) == "abc"
+    other = b"<article><body><sec><p>HS means high sensitivity.</p><table-wrap><table><tr><td>HS</td><td>1</td></tr>" \
+            b"</table></table-wrap></sec></body></article>"  # fmt: skip
+    index = structure_store.Index.of(stored((hashlib.sha256(other).hexdigest(), other))["structure"].document, tmp_path)
+    text = resolve.table_text(index, index.tables()[0]["id"], ["HS"])
+    assert (
+        "- HS: HS means high sensitivity." in text and "Caption" not in text and "The paper on this table" not in text
+    )
