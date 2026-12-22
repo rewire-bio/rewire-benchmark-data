@@ -1,0 +1,172 @@
+"""The specification (docs/spec/archive-and-data.md) held to the code, and the code to it."""
+
+import gzip
+import hashlib
+import json
+import re
+import subprocess
+import sys
+
+import pytest
+
+from kb.pipeline.spec import __main__ as cli
+from kb.pipeline.spec import formats
+from kb.pipeline.stage import ROOT
+from kb.pipeline.structure import model, read
+
+SPEC = (ROOT / "docs/spec/archive-and-data.md").read_text()
+RULE = re.compile(r"^\| ([A-Z]\d+) \| (.+) \| ([^|]+) \|$", re.M)
+GAP = re.compile(r"\bG\d+\b")
+
+
+def rules():
+    return [m.groups() for m in RULE.finditer(SPEC) if not m.group(1).startswith("G")]
+
+
+# --------------------------------------------------------------------------------- the document itself
+
+
+def test_every_rule_names_a_check_that_exists_or_a_gap():
+    found = rules()
+    assert len(found) >= 50
+    assert len({r[0] for r in found}) == len(found), "a rule id is used twice"
+    for rule, text, by in found:
+        assert re.search(r"\b(MUST|SHOULD|MAY)\b|private", text), f"{rule} says nothing in RFC 2119 words"
+        checks = re.findall(r"`([^`]+)`", by)
+        assert checks or by.startswith("Gap G"), f"{rule} names no check and no gap"
+        for check in checks:
+            path, _, name = check.partition("::")
+            assert name and (ROOT / path).is_file(), f"{rule}: no file {path}"
+            assert name in (ROOT / path).read_text(), f"{rule}: {path} has no {name!r}"
+
+
+def test_the_gap_list_and_the_rules_agree():
+    named = {g for _, _, by in rules() if by.startswith("Gap") for g in GAP.findall(by)}
+    listed = re.findall(r"^\| (G\d+) \|", SPEC, re.M)
+    assert len(listed) == len(set(listed))
+    assert set(listed) == named, "a gap with no rule, or a rule whose gap is not listed"
+
+
+def test_links_in_the_document_lead_to_files():
+    for target in re.findall(r"\]\((?!http|#)([^)#]+)", SPEC):
+        assert (ROOT / "docs/spec" / target).resolve().is_file(), target
+
+
+def test_the_committed_schemas_are_the_code():
+    committed = {p.name: p.read_text() for p in cli.SCHEMAS.glob("*.json")}
+    assert committed == cli.schemas(), "run `uv run python -m kb.pipeline.spec schemas` and update the specification"
+
+
+def test_the_address_examples_match_the_resolver():
+    listed = set(re.findall(r"^\| `([a-z-]+)` \| .+ \| .+ \| .+ \|$", SPEC.split("## 7.")[1].split("## 8.")[0], re.M))
+    assert listed - {"kind"} == set(model.Kind.__args__)
+    example = json.loads(SPEC.split("```json")[1].split("```")[0])
+    address = model.Address.model_validate(example)
+    text = "\n" * 16 + "Union required one  caller, majority two callers\n"
+    lines = read.resolve(address.model_copy(update={"member": None}), text.encode(), "methods.md")
+    assert lines == address.exact
+
+
+# ------------------------------------------------------------------------- what kb/archive really writes
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    """The bucket's index and archive, made by the real commands from two sources and one upload."""
+    root = tmp_path_factory.mktemp("bucket")
+    objects, inbox = root / "objects", root / "inbox/2026-12-22/u1"
+    for folder in (root / "data/entities", root / "data/archive/objects", objects, inbox):
+        folder.mkdir(parents=True)
+    sources, rows = [], []
+    for n, (url, doi, media, data) in enumerate([
+        ("https://x.org/a.pdf", "10.1234/A.b", "application/pdf", b"%PDF-1.7 article"),
+        ("https://github.com/Owner/Name", None, "text/x-python", b"print(1)"),
+    ]):  # fmt: skip
+        sha = hashlib.sha256(data).hexdigest()
+        (objects / f"{sha}.gz").write_bytes(gzip.compress(data))
+        sources.append({"id": f"s{n}", "name": f"Source {n}", "attributes": {"url": url, "doi": doi, "year": 2026}})
+        rows.append({"sha256": sha, "media_type": media, "bytes": len(data), "origin": url, "source_ids": [f"s{n}"],
+                     "observed_licence": "CC BY 4.0", "archive_tier": "t0-public", "visibility": "public",
+                     "first_seen_at": "2026-12-01T00:00:00Z", "store": "r2", "mirrors": []})  # fmt: skip
+    (objects / f"{hashlib.sha256(b'loose').hexdigest()}.gz").write_bytes(gzip.compress(b"loose"))
+    (root / "data/entities/sources.jsonl").write_text("".join(json.dumps(s) + "\n" for s in sources))
+    (root / "data/archive/objects/0.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (inbox / "table.csv").write_text("a,b\n1,2\n")
+    (inbox / "upload.json").write_text(json.dumps({
+        "work_id": "doi:10.1234/A.B", "title": "A", "files": [{"name": "table.csv", "role_hint": "supplement"}],
+        "code_repositories": [{"url": "https://github.com/owner/name", "relation": "own"}],
+    }))  # fmt: skip
+    for script, args in (
+        ("ingest", ["--inbox", root / "inbox", "--extras", root / "extras.jsonl", "--reports", root / "reports"]),
+        ("migrate", ["--extras", root / "extras.jsonl", "--out", root / "out"]),
+    ):
+        command = [sys.executable, ROOT / f"kb/archive/{script}.py", "--root", root, "--objects", objects, *args]
+        done = subprocess.run(list(map(str, command)), capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+    return root
+
+
+def test_the_index_and_metadata_a_build_writes_follow_the_specification(built, capsys):
+    assert cli.main(["index", str(built / "out/index")]) == 0
+    assert cli.main(["crates", str(built / "out/archive")]) == 0
+    assert cli.main(["upload", str(built / "inbox/2026-12-22/u1/upload.json")]) == 0
+    assert "3 works and 4 files checked: all follow" in capsys.readouterr().out
+    ids = {w["work_id"] for w in cli.lines(built / "out/index/works.jsonl")}
+    assert {"doi:10.1234/a.b", "github:owner/name"} < ids
+
+
+def test_the_archival_agent_writes_uploads_to_the_schema(tmp_path):
+    from kb.archive_agent import agent
+
+    files = [{"raw": b"%PDF-1.7", "role": "article-pdf", "url": "https://x.org/a.pdf", "licence": "CC BY 4.0"}]
+    repos = [{"url": "https://github.com/a/b", "relation": "own", "evidence": "abstract"}]
+    folder = agent.write_upload(tmp_path, "2026-12-22", "u1", {"work_id": "doi:10.1/x"}, "A paper", files, [], "tim",
+                                None, "crossref", repos)  # fmt: skip
+    assert cli.main(["upload", str(folder / "upload.json")]) == 0
+
+
+# --------------------------------------------------------------------------------------- what is refused
+
+
+def broken(built, change):
+    works, files = (cli.lines(built / f"out/index/{n}.jsonl") for n in ("works", "files"))
+    change(works, files)
+    return "\n".join(formats.check_index(works, files))
+
+
+@pytest.mark.parametrize(("change", "why"), [
+    (lambda w, f: w[0].update(work_id="doi:10.1234/UPPER"), "works.jsonl line 1: work_id"),
+    (lambda w, f: f[0].update(role="main-text"), "files.jsonl line 1: role"),
+    (lambda w, f: f[0].update(extra=1), "extra: Extra inputs"),
+    (lambda w, f: w.append(dict(w[0])), "listed twice"),
+    (lambda w, f: f.append(dict(f[0])), "share a file path"),
+    (lambda w, f: w[0].update(kind="other"), "kind other, but doi is paper"),
+    (lambda w, f: w[0].update(path="archive/papers/arxiv/x"), "filed at"),
+    (lambda w, f: f[0].update(path="archive/papers/doi/else/v1/content/a"), "outside its work's folder"),
+    (lambda w, f: f.pop(0), "says 2 files, lists 1"),
+    (lambda w, f: w.pop(0), "is not in works.jsonl"),
+])  # fmt: skip
+def test_a_broken_index_is_named(built, change, why):
+    assert why in broken(built, change)
+
+
+def test_broken_metadata_is_named(built, tmp_path, capsys):
+    path = next((built / "out/archive/papers").rglob("ro-crate-metadata.json"))
+    doc = json.loads(path.read_text())
+    root = next(e for e in doc["@graph"] if e["@id"] == "./")
+    root["hasPart"].pop()
+    assert formats.check_crate(doc, "w") == ["w: hasPart does not list the File entities"]
+    next(e for e in doc["@graph"] if e.get("@type") == "File")["rw:role"] = "main-text"
+    assert "rw:role" in formats.check_crate(doc, "w")[0]
+    assert formats.check_crate({"@graph": []}, "w") == ["w: 0 root entities"]
+    (tmp_path / "ro-crate-metadata.json").write_text("{}")
+    assert cli.main(["crates", str(tmp_path)]) == 1
+    assert "1 faults" in capsys.readouterr().out
+
+
+def test_command_line_writes_schemas_and_explains_itself(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "SCHEMAS", tmp_path / "schemas")
+    assert cli.main(["schemas"]) == 0
+    assert len(list((tmp_path / "schemas").iterdir())) == len(cli.schemas())
+    assert cli.main([]) == 2
+    assert "rewrite its schemas" in capsys.readouterr().out

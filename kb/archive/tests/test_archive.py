@@ -216,6 +216,31 @@ def test_ingest_files_uploads_and_unindexed_objects(tmp_path, monkeypatch):
     assert ingest.normalise("doi:10.1101/2024.01.02.123456v2") == "doi:10.1101/2024.01.02.123456"
 
 
+def test_a_malformed_upload_is_refused_and_the_others_are_filed(tmp_path, monkeypatch):
+    import ingest
+    monkeypatch.setattr(ingest, "check", lambda data, media: ("ok", 5000))
+    objects = store(tmp_path, [])
+    texts = {"a": "not json", "b": "[]", "c": json.dumps({"work_id": "doi:10.1/c", "files": [{"url": "https://x.org"}]}),
+             "d": json.dumps({"work_id": "doi:10.1/d", "files": [{"name": "p.pdf", "role_hint": "article-pdf"}]})}
+    for name, text in texts.items():
+        up = tmp_path / "inbox/2026-12-22" / name
+        up.mkdir(parents=True)
+        (up / "p.pdf").write_bytes(b"%PDF " + name.encode())
+        (up / "upload.json").write_text(text)
+    extras = ingest.run([], tmp_path / "inbox", objects, None, tmp_path / "reports", CREATED)
+    assert [w["work_id"] for w in extras] == ["doi:10.1/d"]
+    reports = {p.parent.name: json.loads(p.read_text()) for p in (tmp_path / "reports").rglob("ingest-report.json")}
+    assert {k: r["status"] for k, r in reports.items()} == {"a": "refused", "b": "refused", "c": "refused", "d": "filed"}
+    assert "does not follow the format" in reports["a"]["reason"]
+
+
+def test_a_work_id_has_one_spelling():
+    import ingest
+    assert ingest.normalise("GitHub:Owner/Name") == "github:owner/name"
+    assert ingest.normalise("huggingface:datasets/A/b") == "huggingface:datasets/a/b"
+    assert ingest.normalise("pmc:pmc123") == "pmc:PMC123"
+
+
 def test_code_repositories_ride_along_without_new_versions(tmp_path):
     import ingest
     pdf = b"%PDF article"

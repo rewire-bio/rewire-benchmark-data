@@ -179,7 +179,12 @@ def run(works: list[dict], inbox: Path | None, objects: Path, existing: Path | N
             rel = "inbox/" + folder.relative_to(inbox).as_posix()
             if (folder / "ingest-report.json").exists():
                 continue
-            work, report = ingest_upload(folder, rel, objects, now)
+            try:
+                work, report = ingest_upload(folder, rel, objects, now)
+            except (AttributeError, KeyError, TypeError, ValueError) as error:
+                # One bad upload is refused with its reason; it must not stop the others.
+                work, report = None, {"upload": rel, "ingested_at": now, "files": [], "refused_files": [], "status": "refused",
+                                      "reason": f"upload.json does not follow the format: {type(error).__name__}: {error}"}
             target = reports / folder.relative_to(inbox) / "ingest-report.json"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")

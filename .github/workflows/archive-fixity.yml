@@ -1,0 +1,47 @@
+name: Check the archive's bytes
+
+# Once a month, downloads the whole of the bucket's archive/ and checks every object and every file's
+# sha256 with ocfl-py, then the index and the metadata against docs/spec/archive-and-data.md. A build
+# does the same, but only when it runs. Reads only: a mismatch fails the run and is never repaired here.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "11 4 2 * *"
+
+permissions:
+  contents: read
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ocfl-py==2.1.0 'pydantic>=2.10,<3'
+      - name: Download the archive and its index
+        env:
+          ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/archive" --endpoint-url "$ENDPOINT" --only-show-errors
+          aws s3 sync "s3://$R2_BUCKET/index" "$RUNNER_TEMP/index" --endpoint-url "$ENDPOINT" --only-show-errors
+      - name: Every object and digest
+        run: |
+          set -o pipefail
+          python kb/archive/validate.py "$RUNNER_TEMP/archive" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The index and the metadata
+        if: always()
+        run: |
+          set -o pipefail
+          python -m kb.pipeline.spec index "$RUNNER_TEMP/index" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m kb.pipeline.spec crates "$RUNNER_TEMP/archive" | tee -a "$GITHUB_STEP_SUMMARY"

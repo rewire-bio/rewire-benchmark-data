@@ -104,6 +104,7 @@ jobs:
       - name: Check the index and the metadata against the specification (docs/spec/archive-and-data.md)
         if: steps.waiting.outputs.run == 'true'
         run: |
+          set -o pipefail
           python -m kb.pipeline.spec index "$RUNNER_TEMP/out/index" | tee -a "$GITHUB_STEP_SUMMARY"
           python -m kb.pipeline.spec crates "$RUNNER_TEMP/existing" | tee -a "$GITHUB_STEP_SUMMARY"
           python -m kb.pipeline.spec crates "$RUNNER_TEMP/out" | tee -a "$GITHUB_STEP_SUMMARY"
