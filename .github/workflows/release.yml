@@ -91,9 +91,9 @@ jobs:
           named=$(node -p "require('./website/manifest.json').release_id")
           if gh release view "serving/$named" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "serving/$named is published."; exit 0; fi
           commit=$(git log --no-merges --format=%H --grep="^Cut release $named" -1 origin/main)
-          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --status failure --limit 20 --json databaseId --jq '.[].databaseId' | while read -r id; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" --jq '.artifacts[] | select(.name == "unpublished-release" and .expired == false) | .id' | grep -q .; then echo "$id"; break; fi
-          done)
+          # By artifact name, not by looking through recent runs: every push to main adds a failed run.
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=unpublished-release&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | last | .workflow_run.id // empty')
           if [ -z "$commit" ] || [ -z "$run" ]; then echo "::error::$named is not published and its files or commit could not be found; see docs/release.md."; exit 1; fi
           echo "Publishing $named from commit $commit with the files of run $run"
           git worktree add --detach "$RUNNER_TEMP/unpublished" "$commit"
