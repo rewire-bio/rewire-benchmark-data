@@ -436,8 +436,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     spread = spreads(doc["records"])
     attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
     coded = codes(doc["records"])
-    matches = {p["pred_id"]: matcher(mention(p, source_id, title, vocab, coded), catalogue) for p in doc["records"]}
-    decided = decide([mention(p, source_id, title, vocab, coded) for p in doc["records"]], matches, catalogue) if decide else {}
+    paper = source_id
+    matches = {p["pred_id"]: matcher(mention(p, paper, title, vocab, coded), catalogue) for p in doc["records"]}
+    decided = decide([mention(p, paper, title, vocab, coded) for p in doc["records"]], matches, catalogue) if decide else {}
     named: dict[str, dict] = {}
     if metrics:
         unnamed = {}

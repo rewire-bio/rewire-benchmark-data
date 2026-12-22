@@ -42,6 +42,13 @@ def best(hits: dict[str, int]) -> str | None:
     return max(sorted(hits), key=lambda e: hits[e]) if hits else None
 
 
+def cut_version(words: list[str], start: int, end: int) -> bool:
+    """The words start..end break a version number: "claude sonnet 4" out of "claude sonnet 4 6"
+    (Sonnet-4.6) names another release, so it is no match."""
+    return (end < len(words) and words[end - 1].isdigit() and words[end].isdigit()) or (
+        start > 0 and words[start].isdigit() and words[start - 1].isdigit())
+
+
 def spans(words: list[str], longest: int):
     for size in range(min(longest, len(words)), 0, -1):
         for start in range(len(words) - size + 1):
@@ -86,7 +93,7 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
         for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
             for start in range(len(words) - size + 1):
                 name = " ".join(words[start:start + size])
-                if len(name) < 3 or name in STOP or name.isdigit():
+                if len(name) < 3 or name in STOP or name.isdigit() or cut_version(words, start, start + size):
                     continue
                 hits = catalogue.lookup(slot, name, item["paper"]) or catalogue.lookup_squashed(slot, name, item["paper"])
                 place = base if base <= 0 else (3 if size == len(words) else 2 if start == 0 else 1)
