@@ -20,6 +20,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import legacy
+from kb.pipeline.agent import harness, step
 from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Work
 from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue
@@ -67,8 +68,15 @@ class RecordsStage(Stage):
     def ready(self) -> str | None:
         return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
 
+    def settings(self) -> dict[str, Any]:
+        # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
+        agent = step.chosen()
+        return {"metric_agent": ":".join(agent)} if agent else {}
+
     def code_files(self) -> list[Path]:
-        return [Path(__file__), legacy.KB / WRITER, *SYSTEMS] if legacy.exists(WRITER) else []
+        if not legacy.exists(WRITER):
+            return []
+        return [Path(__file__), legacy.KB / WRITER, *SYSTEMS, *(step.CODE if step.chosen() else [])]
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
         extraction = inputs["extract"]
@@ -93,6 +101,14 @@ class RecordsStage(Stage):
         name = ctx.settings.get("metrics")
         if name is None and legacy.exists(METRICS):
             name = legacy.module("link_metric").decide
+        metrics = (lambda headings: name(headings, "model", vocab, session, {source_id: title})) if name else None
+        agent = step.chosen()
+        runner = None
+        if agent:
+            cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
+            runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.left)
+            read = ctx.settings.get("read_object", lambda sha: None)
+            metrics = step.metrics(work, read, runner, vocab, {source_id: title})
         try:
             out: dict[str, Any] = w.build(
                 extraction.model_dump(),
@@ -105,18 +121,16 @@ class RecordsStage(Stage):
                 decide=legacy.module("link_match").decisions,
                 reuse=ctx.settings.get("reuse_evaluations"),
                 systems=lambda candidates, paper: judge(candidates, paper, session),
-                metrics=(lambda headings: name(headings, "model", vocab, session, {source_id: title}))
-                if name
-                else None,
+                metrics=metrics,
             )
-        except llm.BudgetExceeded as stop:
+        except (llm.BudgetExceeded, harness.BudgetExceeded) as stop:
             raise Stop(str(stop)) from stop
         except Exception as error:
             if not out_of_credit(error):
                 raise
             raise Stop(f"the API account has no credit left: {error}") from error
         finally:
-            ctx.budget.charge(session.spent)
+            ctx.budget.charge(session.spent + (runner.spent if runner else 0.0))
         return RecordBatch(
             work_id=work.work_id,
             records=out["records"],

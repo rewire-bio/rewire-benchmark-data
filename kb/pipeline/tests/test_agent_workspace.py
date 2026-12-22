@@ -309,8 +309,8 @@ def test_context_labels_adds_its_note() -> None:
 
 
 def test_generic_concepts_note_in_both_toolsets() -> None:
-    task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"generic-concepts"}))
+    task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"])
     assert metric.GENERIC_NOTE in task.system
-    plain, *_ = metric.paper_task("D", HEADINGS, Vocab(), "text", ["EF1%"], tweaks=frozenset({"generic-concepts"}))
-    assert metric.GENERIC_NOTE in plain.system and plain.extra["tweaks"] == ["generic-concepts"]
+    plain, *_ = metric.paper_task("D", HEADINGS, Vocab(), "text", ["EF1%"], tweaks=frozenset({"candidates"}))
+    assert metric.GENERIC_NOTE in plain.system and plain.extra["tweaks"] == ["candidates"]
     assert "tweaks" not in metric.paper_task("D", HEADINGS, Vocab(), "text", ["EF1%"])[0].extra

@@ -109,8 +109,19 @@ Hard set, context-labels, 3 runs pooled against Flash's 3 plain runs (each 69 qu
 
 Per run 41, 45, 48 right (plain 45, 34, 42). Against the first plain run alone no context run
 wins beyond noise (3 wins each); against the two later plain runs it wins 4 of 6 pairings. Kept
-as a candidate: fewer wrong answers is the clearest effect. Next: both tweaks together, 3 hard
-runs and a gold run.
+as a candidate: fewer wrong answers is the clearest effect.
+
+Both tweaks together (runs 51023500578, 51023504923, 51023509827 on hard; 51023513996 on gold):
+hard 47, 47, 48 right and 6, 4, 5 wrong (142 / 15 of 207, the best and steadiest hard result);
+gold 361 / 21, against generic-concepts alone 0 wins and 16 losses. All 16 are one label, "mean",
+that heads columns of nine metrics in one paper: context-labels made the agent give it the
+caption's first metric (auroc) instead of leaving it out. One answer per label cannot be right for
+all nine, so the tweak trades hard-set wins for gold-set wrong answers. context-labels stays a
+switch, off. The lasting fix is structural: ask per heading (label plus its column group or
+caption), not per label, which also lifts the 63 of 69 ceiling.
+
+Decision: generic-concepts is always on from here (Fixes). Flash with workspace tools is the
+setup to beat: gold 377 / 7 of 407.
 
 The DeepSeek V4 Pro dev-30 rerun with text tools (51016337699, 6,795 questions, $2.84 of which
 $1.57 new): 3,134 right, 77 wrong; per-paper found 0.386 against writer rules 0.208 and the
@@ -119,6 +130,9 @@ all), which no metric step can name; dev is a poor target until the extractor gi
 a label.
 
 ## Fixes (always on)
+
+- 22 Dec: the generic-concepts note (a share or percentage with no more specific concept is
+  "proportion", a number of items "count") is part of every metric agent's instructions (general).
 
 - PR 753: refuse a local model served under 16k context; local answers keyed on the context
   (general). Per-result cut at 6,000 characters and the reading budget (small-model; no budget
@@ -137,8 +151,8 @@ a label.
 | page-tables | general | `find kind=table` and `open table:...` in a paper with no table grids say the tables are in page text and name the best pages | r5 | dropped by the rule, but within noise (r4b) | |
 | none-check | small-model | `record` refuses "none" until `find_concepts` has been called; the instructions say to search a label by what it means | r6 | dropped: costs turns in refusal loops, answers unchanged | not to retry as is |
 | quote-moves | general | a quote not at its locator is recorded at the opened locator that prints it, or the reply names where it is | r7 | dropped: no gain in right answers, more wrong ones | |
-| context-labels | general | a statistic or subset label ("mean", "split 2", "Missense") takes the metric its caption, axis or column group gives, when all its values are in one metric | Flash hard x3 | 134 right / 14 wrong of 207, plain 121 / 24; candidate | Flash |
-| generic-concepts | general | a share or percentage of items with no more specific concept is "proportion", a number of items "count" | Flash gold | workspace 377 / 7 of 407 (plain 338 / 7), 39 wins 0 losses; keep | Flash |
+| context-labels | general | a statistic or subset label ("mean", "split 2", "Missense") takes the metric its caption, axis or column group gives, when all its values are in one metric | Flash hard x3 | hard 134 / 14 of 207 (plain 121 / 24), but gold +16 wrong on a label heading nine metrics; off | Flash |
+| generic-concepts | general | a share or percentage of items with no more specific concept is "proportion", a number of items "count" | Flash gold | workspace 377 / 7 of 407 (plain 338 / 7), 39 wins 0 losses; always on | Flash |
 
 Local rounds' ledger entries, with per-question outcomes, are on Tim's Mac in
 `~/Documents/projects/personal/blog/agent-runs/ledger-r4-r7.jsonl` (not committed); paired

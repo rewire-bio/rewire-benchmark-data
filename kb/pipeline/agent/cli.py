@@ -25,6 +25,7 @@ from kb.pipeline import works as works_mod
 from kb.pipeline.agent import harness, metric
 from kb.pipeline.agent.harness import PROVIDERS, Runner
 from kb.pipeline.agent.paper import VISION_PRICES, Paper, Vision
+from kb.pipeline.agent.step import DATA_MEDIA
 from kb.pipeline.agent.workspace import Workspace
 
 HERE = Path(__file__).resolve().parent
@@ -65,14 +66,6 @@ def questions(store: Any, vocab: Any, which: str, papers: int) -> list[dict]:
         kept = set(sorted({i["paper"] for i in out})[:papers])
         out = [i for i in out if i["paper"] in kept]
     return out
-
-
-DATA_MEDIA = {
-    "text/csv": ".csv",
-    "text/tab-separated-values": ".tsv",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
-    "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
-}
 
 
 def github_get() -> Any:  # pragma: no cover - network
