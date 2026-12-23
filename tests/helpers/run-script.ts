@@ -49,6 +49,9 @@ export async function runScript(
   } catch (caught) {
     late(caught);
   } finally {
+    // A script may set the exit code and return instead of exiting.
+    if (code === null && process.exitCode) code = Number(process.exitCode);
+    process.exitCode = undefined;
     process.off("unhandledRejection", late);
     for (const listener of others) process.on("unhandledRejection", listener);
     process.chdir(before.cwd);
