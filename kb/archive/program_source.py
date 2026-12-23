@@ -17,10 +17,14 @@ NAME = re.compile(r"\.(" + "|".join(EXTENSIONS) + r")$", re.I)
 HOSTS = ("github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "codeberg.org")
 
 
-def copied_from_a_code_host(url: str | None) -> bool:
-    """Whether a file fetched from this address is program source on a code host."""
+def on_a_code_host(url: str | None) -> bool:
+    """Whether this address is on a code host."""
     if not url or "://" not in url:
         return False
-    at = urlparse(url)
-    host = (at.hostname or "").lower()
-    return any(host == h or host.endswith("." + h) for h in HOSTS) and bool(NAME.search(at.path))
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in HOSTS)
+
+
+def copied_from_a_code_host(url: str | None) -> bool:
+    """Whether a file fetched from this address is program source on a code host."""
+    return on_a_code_host(url) and bool(NAME.search(urlparse(url or "").path))

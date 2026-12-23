@@ -1,0 +1,20 @@
+{
+  "kb/*": 70,
+  "kb/archive": 91,
+  "kb/archive_agent": 91,
+  "kb/audits": 84,
+  "kb/benchmark": 100,
+  "kb/compare": 98,
+  "kb/experiments": 87,
+  "kb/extractor": 100,
+  "kb/format": 94,
+  "kb/gold": 73,
+  "kb/intake": 97,
+  "kb/linking": 97,
+  "kb/pipeline": 98,
+  "kb/tools": 91,
+  "kb/works": 87,
+  "scripts/*": 100,
+  "scripts/omics": 47,
+  "scripts/runs": 83
+}

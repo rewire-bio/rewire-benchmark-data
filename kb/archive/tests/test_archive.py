@@ -1,16 +1,24 @@
+import bz2
 import gzip
 import importlib.util
+import io
 import json
+import lzma
+import re
 import shutil
 import sys
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import crate  # noqa: E402
+import describe  # noqa: E402
 import migrate  # noqa: E402
 import needed  # noqa: E402
+import unpack  # noqa: E402
 import validate  # noqa: E402
 import ocfl_store as ocfl  # noqa: E402
 
@@ -401,3 +409,278 @@ def test_code_is_linked_and_not_copied_from_a_code_host(tmp_path):
     rows = {r["work_id"]: r for r in map(json.loads, (tmp_path / "b/index/works.jsonl").read_text().splitlines())}
     assert rows["doi:10.1/x"]["code_repositories"] == [{"url": "https://github.com/a/b", "relation": "own"}]
     assert "code_repositories" not in rows["github:a/b"]
+
+
+# ------------------------------------------------------------------------------------------- packed files
+
+
+def zipped(members):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+def tarred(members):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT) as t:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+def test_a_packed_file_is_told_from_its_bytes():
+    assert unpack.packed_kind(zipped({"a.csv": b"1"})) == "zip"
+    assert unpack.packed_kind(zipped({"[Content_Types].xml": b"<x/>", "xl/workbook.xml": b"<x/>"})) == ""
+    assert unpack.packed_kind(tarred({"a": b"1"})) == "tar"
+    assert unpack.packed_kind(gzip.compress(b"x")) == "gzip"
+    assert unpack.packed_kind(bz2.compress(b"x")) == "bzip2" and unpack.packed_kind(lzma.compress(b"x")) == "xz"
+    assert unpack.packed_kind(b"Rar!\x1a\x07\x00") == "rar" and unpack.packed_kind(b"%PDF-1.7") == ""
+    assert unpack.suspect({"media_type": "application/octet-stream"}, "supplements/data")
+    assert unpack.suspect({"media_type": "text/plain"}, "supplements/calls.vcf.gz")
+    assert not unpack.suspect({"media_type": "application/pdf"}, "article.pdf")
+
+
+def test_members_are_read_through_every_layer():
+    inner = zipped({"deep/t.tsv": b"a\tb\n"})
+    data = zipped({"Table S1.csv": b"a,b\n", "more.zip": inner, "__MACOSX/._x": b"junk", "empty.txt": b"", "d/": b""})
+    assert unpack.members(data, "supplements/s.zip", "https://x.org/s.zip") == [
+        ("Table S1.csv", b"a,b\n"), ("more.zip!/deep/t.tsv", b"a\tb\n")]
+    ball = gzip.compress(tarred({"p/a.npy": b"1", "p/b.npy": b"2", ".DS_Store": b"junk", "none": b""}))
+    assert unpack.members(ball, "supplements/Predictions.tar.gz", None) == [("p/a.npy", b"1"), ("p/b.npy", b"2")]
+    assert unpack.members(gzip.compress(b"##vcf"), "supplements/calls.vcf.gz", None) == [("calls.vcf", b"##vcf")]
+    assert unpack.members(bz2.compress(b"x"), "other/object", None) == [("object", b"x")]
+    assert unpack.inner_name("a/b.tgz") == "b.tar" and unpack.inner_name("x.gz") == "x" and unpack.inner_name(".gz") == "content"
+
+
+@pytest.mark.parametrize("data,origin,why", [
+    (zipped({"r-main/run.py": b"1"}), "https://codeload.github.com/o/r/zip/abc", "a snapshot fetched from a code host (rule A20)"),
+    (zipped({"r-main/.gitignore": b"x", "r-main/run.py": b"1"}), None, "a repository snapshot of unknown origin (rule A20)"),
+    (b"Rar!\x1a\x07\x00rest", "https://x.org/s.rar", "no reader for rar"),
+    (b"\x1f\x8bnot gzip at all", "https://x.org/s.gz", "unreadable: BadGzipFile"),
+])
+def test_what_is_left_packed_says_why(data, origin, why):
+    with pytest.raises(unpack.Left, match=re.escape(why)):
+        unpack.members(data, "supplements/s", origin)
+
+
+def test_the_limits_leave_a_file_packed(monkeypatch):
+    data = zipped({"a": b"12", "b": b"34", "c": b"56"})
+    monkeypatch.setattr(unpack, "MAX_MEMBERS", 2)
+    with pytest.raises(unpack.Left, match="over 2 members"):
+        unpack.members(data, "s.zip", None)
+    monkeypatch.setattr(unpack, "MAX_MEMBERS", 5000)
+    monkeypatch.setattr(unpack, "MAX_TOTAL_BYTES", 5)
+    with pytest.raises(unpack.Left, match="over 5 bytes unpacked"):
+        unpack.members(data, "s.zip", None)
+    monkeypatch.setattr(unpack, "MAX_MEMBER_BYTES", 1)
+    with pytest.raises(unpack.Left, match="a member is over 1 bytes"):
+        unpack.members(data, "s.zip", None)
+    with pytest.raises(unpack.Left, match="a member is over 1 bytes"):
+        unpack.members(gzip.compress(b"long"), "s.gz", None)
+    monkeypatch.setattr(unpack, "MAX_MEMBER_BYTES", 10**6)
+    monkeypatch.setattr(unpack, "MAX_TOTAL_BYTES", 10**6)
+    monkeypatch.setattr(unpack, "MAX_DEPTH", 2)
+    nested = zipped({"1.zip": zipped({"2.zip": zipped({"x": b"1"})})})
+    with pytest.raises(unpack.Left, match="nested deeper than 2"):
+        unpack.members(nested, "s.zip", None)
+    # a packed member is not counted against the limits, only what is filed
+    monkeypatch.setattr(unpack, "MAX_DEPTH", 5)
+    monkeypatch.setattr(unpack, "MAX_MEMBERS", 1)
+    assert unpack.members(nested, "s.zip", None) == [("1.zip!/2.zip!/x", b"1")]
+
+
+def test_packed_files_are_unpacked_into_their_work_and_kept(tmp_path, monkeypatch, capsys):
+    sheet = zipped({"[Content_Types].xml": b"<x/>", "xl/workbook.xml": b"<x/>"})
+    csv, tsv, pdf = b"a,b\n1,2\n", b"a\tb\n", b"%PDF article"
+    bundle = zipped({"Table S1.csv": csv, "data/Table S2.xlsx": sheet, "more.zip": zipped({"t.tsv": tsv}), "copy.pdf": pdf})
+    snapshot = zipped({"r/run.py": b"print(1)"})
+    objects = store(tmp_path, [pdf, bundle, sheet, snapshot])
+    works = [work("doi:10.1000/x", "paper", [pdf, bundle, sheet], [
+        ("article-pdf", "application/pdf", "https://x.org/x.pdf"),
+        ("supplement", "application/zip", "https://x.org/suppl/supplementaryFiles"),
+        ("supplement", "application/zip", "https://x.org/suppl/Table%20S2.xlsx")]),
+        work("github:o/r", "repository", [snapshot], [("file", "application/zip", "https://codeload.github.com/o/r/zip/abc")])]
+    assert migrate.migrate(works, objects, None, tmp_path / "out", CREATED, "first")["packed_files"] == 0
+    existing = tmp_path / "out/archive"
+    archived = migrate.load_archive(existing)
+
+    # only files that could be packed and have not been looked at are fetched
+    fetch = unpack.suspects(archived)
+    assert sorted(sha for _, sha in fetch) == sorted(ocfl.sha256(b) for b in (bundle, sheet, snapshot))
+    assert all(key.startswith("archive/") and "/v1/content/" in key for key, _ in fetch)
+    assert set(fetch) <= set(needed.needed(works, archived, set()))
+
+    extras, report = tmp_path / "extras.jsonl", tmp_path / "unpack.json"
+    extras.write_text("")
+    monkeypatch.setattr(sys, "argv", ["unpack.py", "--objects", str(objects), "--existing", str(existing),
+                                      "--extras", str(extras), "--report", str(report)])
+    assert unpack.main() == 0
+    assert json.loads(capsys.readouterr().out) == {"left_packed": 1, "members_filed": 2, "packed_files": 2,
+                                                   "unpacked": 1, "works_changed": 2}
+    said = {x["work_id"]: x for x in json.loads(report.read_text())}
+    assert said["doi:10.1000/x"]["members"] == 4 and said["doi:10.1000/x"]["filed"] == 2  # the PDF and the sheet are held
+    assert said["github:o/r"]["not_unpacked"] == "a snapshot fetched from a code host (rule A20)"
+
+    out2 = tmp_path / "out2"
+    more = [json.loads(x) for x in extras.read_text().splitlines()]
+    rep = migrate.migrate(works, objects, existing, out2, CREATED, "unpacked", more)
+    assert rep["outcome"] == {"new-version": 2}
+    assert rep["packed_files"] == 2 and rep["members_filed"] == 2
+    assert [x["not_unpacked"] for x in rep["left_packed"]] == ["a snapshot fetched from a code host (rule A20)"]
+    rows = {r["name"]: r for r in map(json.loads, (out2 / "index/files.jsonl").read_text().splitlines())}
+    zip_sha = ocfl.sha256(bundle)
+    # the packed file stays where it was, and each member is a file of the work that says where it came from
+    assert rows["supplements/supplementaryFiles.zip"]["packed_kind"] == "zip"
+    assert rows["supplements/supplementaryFiles.zip"]["path"].endswith("/v1/content/supplements/supplementaryFiles.zip")
+    assert rows["supplements/supplementaryFiles/Table_S1.csv"]["unpacked_from"] == {
+        "sha256": zip_sha, "member": "Table S1.csv"}
+    assert rows["supplements/supplementaryFiles/more.zip/t.tsv"]["unpacked_from"] == {
+        "sha256": zip_sha, "member": "more.zip!/t.tsv"}
+    member = rows["supplements/supplementaryFiles/Table_S1.csv"]
+    assert (member["role"], member["media_type"], member["origin"], member["licence"]) == ("supplement", "text/csv", None, "CC BY 4.0")
+    assert "packed_kind" not in rows["supplements/Table_S2.xlsx"] and "unpacked_from" not in rows["supplements/Table_S2.xlsx"]
+    assert not [n for n in rows if n.endswith(("copy.pdf", "run.py"))]
+    shutil.copytree(out2 / "archive", existing, dirs_exist_ok=True)
+    paper = existing / "papers/doi/10.1000_x"
+    assert ocfl.check_object(paper) == [] and (paper / "v2/content/supplements/supplementaryFiles/Table_S1.csv").read_bytes() == csv
+    doc = json.loads((paper / "v2/content/ro-crate-metadata.json").read_text())
+    by_id = {e["@id"]: e for e in doc["@graph"]}
+    assert by_id["supplements/supplementaryFiles/Table_S1.csv"]["rw:unpackedFrom"] == {"@id": "supplements/supplementaryFiles.zip"}
+    assert by_id["supplements/supplementaryFiles/Table_S1.csv"]["rw:member"] == "Table S1.csv"
+    assert by_id["supplements/Table_S2.xlsx"]["rw:packedKind"] == "none"
+    if importlib.util.find_spec("pydantic"):  # the formats of the specification, where its checker is installed
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        from kb.pipeline.spec import formats
+
+        index = [list(map(json.loads, (out2 / f"index/{n}.jsonl").read_text().splitlines())) for n in ("works", "files")]
+        assert formats.check_crate(doc, "paper") == [] and formats.check_index(*index) == []
+
+    # looked at once: nothing is fetched or filed again, and a build that changes nothing writes no version
+    archived = migrate.load_archive(existing)
+    assert unpack.suspects(archived) == []
+    assert unpack.run(archived, objects) == ([], [])
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "again")
+    assert rep["outcome"] == {"unchanged": 2} and rep["members_filed"] == 2
+
+
+def test_members_go_in_a_folder_no_other_file_uses():
+    taken = {"s", "s/readme.txt", "b.tar.gz"}
+    assert unpack.folder_for("supplements/s.zip", taken) == "s-2"
+    assert unpack.folder_for("supplements/b.tar.gz", taken) == "b"
+    assert unpack.folder_for("object", taken) == "object-unpacked"
+    f1 = {"sha256": "a" * 64, "role": "unidentified", "media_type": "application/zip", "bytes": 1}
+    data = zipped({"../../etc/passwd": b"x"})
+    got, _ = unpack.unpack_work({"work_id": "sha256:" + "a" * 64, "kind": "unidentified", "files": [f1]},
+                                {"a" * 64: "object.zip"}, lambda sha: data, lambda sha, d: None)
+    assert got["files"][1]["name_hint"] == "object/etc/passwd" and got["files"][1]["role"] == "other"
+    assert crate.file_names(got["files"], {"a" * 64: "object.zip"})[got["files"][1]["sha256"]] == "other/object/etc/passwd.txt"
+    # a file that is not there to be read is left for another build
+    assert unpack.unpack_work({"work_id": "w", "kind": "paper", "files": [f1]}, {"a" * 64: "object.zip"},
+                              lambda sha: None, lambda sha, d: None) == (None, [])
+
+
+# ------------------------------------------------------------------------------ what a paper states itself
+
+JATS = b"""<?xml version="1.0"?><article><front><article-meta>
+<article-id pub-id-type="doi">10.1000/x</article-id>
+<title-group><article-title>Deep <italic>learning</italic> of
+ enhancers &amp; promoters</article-title></title-group>
+<pub-date pub-type="collection"><year>2025</year></pub-date>
+<pub-date pub-type="epub"><day>3</day><month>12</month><year>2024</year></pub-date>
+</article-meta></front><body><p>See <article-title>A cited paper of 1999</article-title>
+<pub-date><year>1999</year></pub-date></p></body></article>"""
+PAGE = b"""<html><head><meta name="citation_title" content="A page&#39;s paper">
+<meta content='2023/05/17' name='citation_publication_date'><meta name="citation_online_date" content="2022-11-02">
+<meta property="og:title" content="not this"><meta name="citation_date" content="soon"></head><body></body></html>"""
+
+
+def test_a_title_and_year_are_read_from_the_article_and_the_identifier():
+    assert describe.from_markup(JATS, 2026) == ("Deep learning of enhancers & promoters", 2024, {"doi:10.1000/x"})
+    assert describe.from_markup(PAGE, 2026) == ("A page's paper", 2022, set())
+    assert describe.from_markup(b"<html><body>Just a moment...</body></html>", 2026) == (None, None, set())
+    named = b'<meta name="citation_doi" content="https://doi.org/10.1000/ABC"><meta name="citation_arxiv_id" content="2502.09571v2">'
+    named += b'<article-id pub-id-type="pmc">9556750</article-id><article-id pub-id-type="pmcid">PMC9556750</article-id>'
+    assert describe.from_markup(named, 2026)[2] == {"doi:10.1000/abc", "arxiv:2502.09571", "pmc:PMC9556750"}
+    # markup is the work's own unless it names another work of the same kind; filed as `other` it must name the work
+    assert describe.is_this_work("doi:10.1000/x", "article-xml", {"doi:10.1000/x", "pmc:PMC1"})
+    assert describe.is_this_work("pmc:PMC1", "article-xml", {"doi:10.1000/x"}) and describe.is_this_work("doi:10.1000/x", "article-html", set())
+    assert not describe.is_this_work("doi:10.1000/x", "article-xml", {"doi:10.1000/y"})
+    assert not describe.is_this_work("doi:10.1000/x", "other", set()) and describe.is_this_work("doi:10.1000/x", "other", {"doi:10.1000/x"})
+    assert describe.from_markup(JATS.replace(b"2024", b"2031"), 2026)[1] == 2025  # a year not yet reached is no date
+    assert describe.from_identifier("arxiv:2502.09571", 2026) == 2025
+    assert describe.from_identifier("arxiv:9912.12345", 2026) is None and describe.from_identifier("arxiv:2613.00001", 2026) is None
+    assert describe.from_identifier("doi:10.1101/2024.12.01.625444", 2026) == 2024
+    assert describe.from_identifier("doi:10.64898/2026.12.06.771668", 2026) == 2026
+    assert describe.from_identifier("doi:10.1038/s41586-024-07487-w", 2026) is None
+
+
+def test_papers_are_described_once_from_what_they_state(tmp_path, monkeypatch, capsys):
+    pdf, other, landing = b"%PDF article", b"%PDF second", b"<html>Just a moment</html>"
+    related = JATS.replace(b"10.1000/x", b"10.1000/related").replace(b"Deep", b"A related paper on deep")
+    objects = store(tmp_path, [JATS, pdf, other, landing, PAGE, related])
+    roles = {"xml": ("article-xml", "application/xml", "https://x.org/x.xml"), "pdf": ("article-pdf", "application/pdf", "https://x.org/x.pdf"),
+             "page": ("article-html", "text/html", "https://x.org/x")}
+    works = [work("doi:10.1000/x", "paper", [JATS, pdf], [roles["xml"], roles["pdf"]]),
+             work("arxiv:2502.09571", "paper", [other], [roles["pdf"]]),
+             work("doi:10.1000/blocked", "paper", [landing, related], [roles["page"], ("other", "application/xml", "https://x.org/r.xml")]),
+             work("github:o/r", "repository", [PAGE], [("file", "text/html", "https://github.com/o/r")])]
+    works[0]["title"], works[0]["year"] = "PMC1.xml", None
+    works[1]["title"], works[1]["year"] = "arXiv 2502.09571v2 full text, text layer", None
+    works[2]["year"] = None
+    assert migrate.migrate(works, objects, None, tmp_path / "out", CREATED, "first")["described_from"] == {"source record": 3}
+    existing = tmp_path / "out/archive"
+    archived = migrate.load_archive(existing)
+    # only the markup of papers not yet described is fetched
+    fetch = describe.wanted(archived)
+    assert sorted(sha for _, sha in fetch) == sorted(ocfl.sha256(b) for b in (JATS, landing, related))
+    assert set(fetch) <= set(needed.needed(works, archived, set()))
+    # a paper whose markup is not there to be read waits for another build
+    assert describe.describe_work(archived["doi:10.1000/x"]["work"], lambda sha: None, 2026) == (None, None)
+
+    extras, report = tmp_path / "extras.jsonl", tmp_path / "describe.json"
+    extras.write_text("")
+    monkeypatch.setattr(sys, "argv", ["describe.py", "--objects", str(objects), "--existing", str(existing),
+                                      "--extras", str(extras), "--report", str(report), "--latest", "2026"])
+    assert describe.main() == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "title  doi:10.1000/x: 'PMC1.xml' -> 'Deep learning of enhancers & promoters'"
+    # the XML of another paper, filed as `other`, gives this one no title: it is named in the report
+    assert said[1] == f"other  doi:10.1000/blocked: other {ocfl.sha256(related)[:12]} names ['doi:10.1000/related']"
+    assert json.loads(said[-1]) == {"from": {"article": 1, "identifier": 1, "none": 1}, "markup_of_another_work": 1,
+                                    "papers_described": 3, "titles_changed": 1, "years_added": 2}
+    more = [json.loads(x) for x in extras.read_text().splitlines()]
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out2", CREATED, "described", more)
+    assert rep["outcome"] == {"new-version": 3, "unchanged": 1}
+    assert rep["described_from"] == {"article": 1, "identifier": 1, "none": 1}
+    rows = {r["work_id"]: r for r in map(json.loads, (tmp_path / "out2/index/works.jsonl").read_text().splitlines())}
+    # the paper's own title and year outrank the source record's; a year from the id leaves the title alone
+    assert (rows["doi:10.1000/x"]["title"], rows["doi:10.1000/x"]["year"]) == ("Deep learning of enhancers & promoters", 2024)
+    assert (rows["arxiv:2502.09571"]["title"], rows["arxiv:2502.09571"]["year"]) == ("arXiv 2502.09571v2 full text, text layer", 2025)
+    assert (rows["doi:10.1000/blocked"]["title"], rows["doi:10.1000/blocked"]["year"]) == ("title doi:10.1000/blocked", None)
+    shutil.copytree(tmp_path / "out2/archive", existing, dirs_exist_ok=True)
+    doc = json.loads((existing / "papers/doi/10.1000_x/v2/content/ro-crate-metadata.json").read_text())
+    root = doc["@graph"][1]
+    assert (root["name"], root["datePublished"], root["rw:datePublishedFrom"], root["rw:describedFrom"]) == (
+        "Deep learning of enhancers & promoters", "2024", "work", "article")
+
+    # described once: nothing is fetched again, and the next build keeps what the paper states and writes nothing
+    archived = migrate.load_archive(existing)
+    assert describe.wanted(archived) == [] and describe.run(archived, objects, 2026) == ([], [])
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "again")
+    assert rep["outcome"] == {"unchanged": 4}
+    rows = {r["work_id"]: r for r in map(json.loads, (tmp_path / "out3/index/works.jsonl").read_text().splitlines())}
+    assert rows["doi:10.1000/x"]["title"] == "Deep learning of enhancers & promoters"
+
+
+def test_flags_that_follow_from_the_files_are_set_again():
+    article = {"role": "article-pdf", "licence": "CC BY 4.0", "copies": ["r2", "mirror"]}
+    stale = {"kind": "paper", "flags": ["no-full-text", "origin-unknown"], "files": [article]}
+    assert migrate.flagged(stale)["flags"] == ["origin-unknown"]
+    bare = {"kind": "paper", "flags": [], "files": [{"role": "landing-page", "copies": ["r2"]}]}
+    assert migrate.flagged(bare)["flags"] == ["landing-page-stored", "licence-missing", "no-full-text", "single-copy"]
+    same = {"kind": "repository", "flags": ["single-copy", "licence-missing"], "files": [{"role": "file", "copies": ["r2"]}]}
+    assert migrate.flagged(same) is same  # nothing to change, so the order written before stays and no version is added

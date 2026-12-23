@@ -60,6 +60,26 @@ def test_from_a_stage_uses_stored_earlier_outputs_even_if_stale(tmp_path, ctx):
     assert stages[0].calls == 1
 
 
+def test_from_a_stage_uses_the_newest_earlier_version_of_a_stage_before_it(tmp_path, ctx):
+    store = Store(tmp_path)
+    runner.run([make_work()], chain("", ""), store, ctx, stop=0)  # stage a stored at v1
+    newer = [Fake("a", version="v2"), Fake("b", ("a",))]
+    report = runner.run([make_work()], newer, store, ctx, start=1)
+    assert statuses(report) == [("a", "ok", True), ("b", "ok", False)] and newer[0].calls == 0
+    assert store.read("a", "v2", "doi:10.1/x") is None  # nothing is written under the new version
+    # without a start stage the changed stage runs, as before
+    assert statuses(runner.run([make_work()], newer, store, ctx))[0] == ("a", "ok", False)
+    # an older output the stage can no longer read, or a file cut short, is not used
+    path = store.path("a", "v1", "doi:10.1/x")
+    old = json.loads(path.read_text())
+    path.write_text(json.dumps({**old, "payload": {"value": "not a number"}, "created_at": "9999-01-01T00:00:00Z"}))
+    last = [Fake("a", version="v3"), Fake("b", ("a",))]
+    store.path("a", "v0", "doi:10.1/x").parent.mkdir(parents=True)
+    store.path("a", "v0", "doi:10.1/x").write_text("{cut")
+    assert runner.earlier(last[0], make_work(), store) is None
+    assert store.newest("nothing", "doi:10.1/x") is None
+
+
 def test_from_a_stage_with_nothing_stored_runs_the_earlier_stage(tmp_path, ctx):
     stages = chain("", "")
     report = runner.run([make_work()], stages, Store(tmp_path), ctx, start=1)

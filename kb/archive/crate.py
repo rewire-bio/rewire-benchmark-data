@@ -172,7 +172,11 @@ def crate(work: dict, names: dict[str, str]) -> dict:
              "rw:licenceStatement": f.get("licence"),
              "rw:licenceEvidence": f.get("licence_evidence"), "rw:identifiedBy": f.get("identified_by"),
              "rw:doiSeen": f.get("doi_seen"), "rw:checkVerdict": check.get("verdict"),
-             "rw:checkWords": check.get("words")}
+             "rw:checkWords": check.get("words"), "rw:packedKind": f.get("packed_kind"),
+             "rw:notUnpacked": f.get("not_unpacked")}
+        if f.get("unpacked_from"):
+            e["rw:unpackedFrom"] = {"@id": names[f["unpacked_from"]["sha256"]]}
+            e["rw:member"] = f["unpacked_from"]["member"]
         url = licence_url(f.get("licence"))
         if url:
             e["license"] = {"@id": url}
@@ -189,6 +193,8 @@ def crate(work: dict, names: dict[str, str]) -> dict:
             "name": work.get("title") or work["work_id"], "description": describe(work), "rw:kind": work["kind"],
             "hasPart": [{"@id": names[f["sha256"]]} for f in files], "rw:flags": work.get("flags") or [],
             "rw:sourceRecords": records}
+    if work.get("described_from"):
+        root["rw:describedFrom"] = work["described_from"]
     date, dated = published(work)
     if date:
         root["datePublished"], root["rw:datePublishedFrom"] = date, dated
@@ -221,6 +227,8 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
         if e.get("@type") != "File":
             continue
         names[e["sha256"]] = e["@id"]
+        packed = {"sha256": entity[e["rw:unpackedFrom"]["@id"]]["sha256"], "member": e["rw:member"]} \
+            if "rw:unpackedFrom" in e else None
         check = {k: e[t] for k, t in (("verdict", "rw:checkVerdict"), ("words", "rw:checkWords")) if t in e}
         files.append({k: v for k, v in {
             "sha256": e["sha256"], "role": e.get("rw:role", "other"), "media_type": e.get("encodingFormat", ""),
@@ -228,7 +236,9 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
             "first_seen_at": e.get("sdDatePublished"), "licence": e.get("rw:licenceStatement"),
             "licence_evidence": e.get("rw:licenceEvidence"), "copies": e.get("rw:copies", []),
             "source_ids": e.get("rw:sourceIds", []), "identified_by": e.get("rw:identifiedBy"),
-            "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult") or check or None}.items() if v is not None})
+            "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult") or check or None,
+            "packed_kind": e.get("rw:packedKind"), "not_unpacked": e.get("rw:notUnpacked"),
+            "unpacked_from": packed}.items() if v is not None})
     records = []
     for r in root.get("rw:sourceRecords", []):
         if set(r) == {"@id"}:
@@ -238,6 +248,8 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
             "title": root.get("name") if root.get("name") != root["identifier"] else None,
             "year": root.get("datePublished") if root.get("rw:datePublishedFrom", "work") == "work" else None,
             "flags": root.get("rw:flags", []), "versions": records, "files": files}
+    if root.get("rw:describedFrom"):
+        work["described_from"] = root["rw:describedFrom"]
     if root.get("rw:codeRepositories"):
         work["code_repositories"] = [
             {"url": entity[r["@id"]]["url"], "relation": entity[r["@id"]]["rw:relation"]} if "@id" in r else r

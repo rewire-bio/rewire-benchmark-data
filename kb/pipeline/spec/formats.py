@@ -98,6 +98,16 @@ class IndexWork(Closed):
     code_repositories: list[CodeRepository] = []
 
 
+PackedKind = Literal["zip", "gzip", "tar", "bzip2", "xz", "7z", "rar", "zstd"]
+
+
+class UnpackedFrom(Closed):
+    """The packed file of the same work a file was taken out of, and its path inside it."""
+
+    sha256: str = Field(pattern=SHA256)
+    member: str = Field(min_length=1)
+
+
 class IndexFile(Closed):
     """One line of index/files.jsonl."""
 
@@ -110,6 +120,10 @@ class IndexFile(Closed):
     bytes: int = Field(ge=0)
     origin: str | None
     licence: str | None
+    # section 4.6: a packed file says what it is, a member says where it came from
+    packed_kind: PackedKind | None = None
+    not_unpacked: str | None = None
+    unpacked_from: UnpackedFrom | None = None
 
 
 # ------------------------------------------------------------------------------------------ metadata
@@ -137,6 +151,7 @@ class CrateWork(Named):
     license: Link | str
     sourceRecords: list[Link] = Field(alias="rw:sourceRecords")
     hasPart: list[Link]
+    describedFrom: Literal["article", "identifier", "none"] | None = Field(default=None, alias="rw:describedFrom")
 
 
 class CrateFile(Named):
@@ -148,6 +163,10 @@ class CrateFile(Named):
     encodingFormat: str
     contentSize: str = Field(pattern=r"^\d+$")
     role: Role = Field(alias="rw:role")
+    packedKind: PackedKind | Literal["none"] | None = Field(default=None, alias="rw:packedKind")
+    notUnpacked: str | None = Field(default=None, alias="rw:notUnpacked")
+    unpackedFrom: Link | None = Field(default=None, alias="rw:unpackedFrom")
+    member: str | None = Field(default=None, alias="rw:member")
 
 
 # -------------------------------------------------------------------------------------------- checks

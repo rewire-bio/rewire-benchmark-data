@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 2.0, 2026-12-23. Owner: Tim Richardson.
+Version 2.2, 2026-12-23. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -144,8 +144,8 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 
 | Entity | Required | Written when known |
 | --- | --- | --- |
-| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories` |
-| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords` |
+| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories`, `rw:describedFrom` (section 4.7) |
+| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6) |
 | Source record, code repository, licence | `@id`, `@type`, `name` | What the record or licence says about itself; `rw:relation` on a repository |
 
 RO-Crate requires a `datePublished` and a `license` on the root, and we often know neither. The
@@ -227,6 +227,62 @@ Rule A3 keeps them; no more are added.
 | A21 | A stage that reads code at a link MUST record the repository and the commit it read in its output, and MUST NOT store the code in the bucket or in git. | `kb/extractor/tests/test_run.py::test_result_files_of_the_papers_own_repository_are_extracted_with_their_origin` |
 | A22 | A reader MUST take a work's code links from the index or the metadata. It MUST NOT search the work's files for them. | Gap G13 |
 
+### 4.6 Packed files
+
+A supplement often arrives as a zip, a gzip or a tar. It is stored as fetched (A2), and what it holds
+is then filed beside it, so that the index names every file a reader can open and no reader has to
+unpack anything (Tim, 23 December 2026). `kb/archive/unpack.py` does this in every build.
+
+A packed file is a zip, gzip, tar, bzip2, xz, 7z, rar or zstd file, told from its bytes. A spreadsheet,
+a Word file or another document in a zip container is not packed. Each file inside a packed file, at
+any depth, is a member. Its path is the path inside the packed file; a member of a packed member has
+the path `<packed member>!/<path inside it>`; a compressed tar counts as one packed file.
+
+| Where | Holds |
+| --- | --- |
+| `rw:packedKind` on a File, `packed_kind` in `files.jsonl` | The kind of packed file. The metadata also says `none` for a file that was looked at and is not packed, so it is fetched once |
+| `rw:unpackedFrom` and `rw:member` on a File, `unpacked_from` (`sha256`, `member`) in `files.jsonl` | For a member: the packed file of the same work it came out of, and its path there |
+| `rw:notUnpacked` on a File, `not_unpacked` in `files.jsonl` | For a packed file whose members are not filed: why |
+
+A member is filed under its packed file's role (`other` when that role fixes a name), in a folder named
+after the packed file: `supplements/supplementaryFiles.zip` gives `supplements/supplementaryFiles/<path>`.
+It takes the packed file's licence, source ids and retrieval date, and has no `origin` of its own.
+Empty members and operating system litter (`__MACOSX/`, `.DS_Store`, `Thumbs.db`) are not filed.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A23 | Every member of a packed file MUST be filed as a file of the same work, with `unpacked_from` naming the packed file and the member's path. A member whose bytes the work already holds is not filed twice. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_members_are_read_through_every_layer` |
+| A24 | A packed file MUST be left packed, with the reason in `not_unpacked` and in `left_packed` of `index/report.json`, when it holds over 5,000 members, a member over 200 MiB, over 2 GiB in all, packed files nested deeper than 5, when it cannot be read, or when it is a repository snapshot from a code host (A20). | `kb/archive/tests/test_archive.py::test_the_limits_leave_a_file_packed`, `kb/archive/tests/test_archive.py::test_what_is_left_packed_says_why` |
+| A25 | The packed file MUST stay in the work under its name (A3, A4), and whether a file is packed MUST be decided from its bytes. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_a_packed_file_is_told_from_its_bytes` |
+| A26 | A place has one address. A member the source store reads inside its zip is cited as the zip's sha256 and the member path (section 7), and the store MUST NOT read its unpacked copy as well. A member the store cannot read in place (out of a gzip or a tar, inside a packed member, or over the store's member limit) is cited by its own sha256. | `kb/pipeline/tests/test_stage_structure.py::test_a_member_of_a_zip_has_one_address_the_zip_and_its_path` |
+
+A reader that lists a work's files sees a packed file and its members. It reads the members, and cites
+each as A26 says; it does not open the packed file as well.
+
+### 4.7 Title, year and flags
+
+A work's title and year first come from the source record that led to it. That record often describes
+the stored file ("arXiv 2502.09571v2 full text, text layer") and often gives no year. A paper states
+both itself, so `kb/archive/describe.py` reads them in every build for each paper it has not read yet:
+
+| Read from | Title | Year |
+| --- | --- | --- |
+| JATS XML, before the body | `article-title` | The earliest `pub-date` |
+| HTML, before the body | `citation_title`, `dc.title` | The earliest of `citation_publication_date`, `citation_online_date`, `citation_date`, `dc.date` |
+| The work id | | An arXiv id from 2007 (`arxiv:2502.09571` is 2025) and a bioRxiv or medRxiv DOI that carries its date |
+
+Markup is the paper's own unless it gives itself the id of another work of the same kind (a DOI for a
+`doi:` work, and so on). Markup filed with role `other` must also name the work's id. Markup that is
+another work's is not used, and the build's summary lists it.
+
+`rw:describedFrom` on the work says where they were read: `article`, `identifier` (the year only), or
+`none` when the paper was read and states neither. A work without it has the source record's title and year.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A27 | A title or year a paper's own article states MUST replace the source record's, a year from the work id MUST fill a missing year only, and `rw:describedFrom` MUST say which was used. A later build MUST keep them. Markup that names another work MUST NOT be used. | `kb/archive/tests/test_archive.py::test_papers_are_described_once_from_what_they_state`, `kb/archive/tests/test_archive.py::test_a_title_and_year_are_read_from_the_article_and_the_identifier` |
+| A28 | A paper has a full text when it holds a file of role `article-pdf`, `article-xml` or `article-html`; a `preprint` or `other` file does not count. The flags `no-full-text`, `landing-page-stored`, `licence-missing` and `single-copy` MUST be set from the work's files in every build, so that none outlives its cause. | `kb/archive/tests/test_archive.py::test_flags_that_follow_from_the_files_are_set_again` |
+
 ## 5. Layer 2: the bucket index
 
 `index/` says what the archive holds. It is rebuilt in full by every build and never edited.
@@ -234,7 +290,7 @@ Rule A3 keeps them; no more are added.
 | File | One line per | Schema |
 | --- | --- | --- |
 | `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags`, and `code_repositories` (links only, as in the work metadata) when the work has any | [index-work](schemas/index-work.schema.json) |
-| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence` | [index-file](schemas/index-file.schema.json) |
+| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, and for a packed file or a member `packed_kind`, `not_unpacked`, `unpacked_from` (section 4.6) | [index-file](schemas/index-file.schema.json) |
 | `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
 | `report.json` | Counts and what the last build did | |
 
@@ -457,7 +513,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G3 | Extract, the metric step and the agents parse source files themselves. The link stage reads a value's surroundings through `Index` from its address (`kb/pipeline/tests/test_stages.py::test_link_adds_the_labels_and_caption_the_store_prints_around_a_value`), behind a setting that is off until a logged round shows it links more. | Moving them onto `Index`, with an import test like the store's own |
 | G4 | The pipeline writes the address of every value that has one, and its records stage fails if one is lost. A value with no address (G2) is still written without one, and the record check accepts a result added any other way with a free-text locator. | `locator.address` typed in the attribute registry and required on new results, once G2 is closed |
 | G5 | The store does not read scanned PDFs, figures, `.xls`, Word or JSON. PDF prose is read (`kb/pipeline/tests/test_structure_pdf.py::test_a_pdfs_paragraphs_are_passages_with_the_rectangle_that_holds_them`). PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
-| G10 | 18 programs and workflows still read the flat store or the git index. The archive build is one of them, but it now reads only objects not filed yet; everything else it takes from the archive (`kb/archive/needed.py`). They are listed in [legacy-readers.txt](ratchet/legacy-readers.txt), which can only get shorter. | Filing fetched sources through the inbox instead of the flat store, then moving each reader to `files.jsonl` |
+| G10 | 13 programs and workflows still read the flat store or the git index. The archive build is one of them, but it now reads only objects not filed yet; everything else it takes from the archive (`kb/archive/needed.py`). They are listed in [legacy-readers.txt](ratchet/legacy-readers.txt), which can only get shorter. | Filing fetched sources through the inbox instead of the flat store, then moving each reader to `files.jsonl` |
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | The report of `kb/pipeline/old_locators.py` (run by `old-locators.yml`), which proposes an address only where the old locator's own words confirm it, then a reviewed change |
 | G13 | The archival agent records repositories for the works it files, and the older works list has none on its 1,543 works. The pipeline's agents find repositories by searching the paper's text (`kb/pipeline/agent/workspace.py`), and `document.json` in the source store does not carry the links. | The agents and the metric step taking the links from the work's line of the index and a `code_repositories` field on `document.json` with the next parser version. `index/report.json` counts the works with links (`works_with_code_repositories`) |
 | G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`, and the history was [rewritten without them](../../maintenance/history-2026-12-22/README.md). GitHub still keeps the old commits behind its pull request refs. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and GitHub Support removing the old pull request refs |

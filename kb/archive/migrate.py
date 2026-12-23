@@ -91,6 +91,7 @@ def commit(root: Path) -> str:
         return "unknown"
 
 
+LEARNED = ("packed_kind", "not_unpacked", "unpacked_from")
 VERSION_DIR = re.compile(r"^v\d+$")
 
 
@@ -141,11 +142,17 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
                 merged[w["work_id"]] = {**w, "files": list(w["files"])}
                 continue
             target = merged[w["work_id"]]
-            have = {f["sha256"] for f in target["files"]}
+            have = {f["sha256"]: f for f in target["files"]}
+            for f in w["files"]:  # what was learned by opening a file is kept whichever list names it first
+                if f["sha256"] in have:
+                    have[f["sha256"]].update({k: f[k] for k in LEARNED if k in f and k not in have[f["sha256"]]})
             target["files"] += [f for f in w["files"] if f["sha256"] not in have]
             target["flags"] = sorted(set(target.get("flags") or []) | set(w.get("flags") or []))
-            for key in ("title", "year"):
-                target[key] = target.get(key) or w.get(key)
+            described = w.get("described_from") and not target.get("described_from")
+            for key in ("title", "year"):  # what the paper states itself outranks what a source record says
+                target[key] = (w.get(key) or target.get(key)) if described else (target.get(key) or w.get(key))
+            if described:
+                target["described_from"] = w["described_from"]
             if w.get("code_repositories"):
                 target["code_repositories"] = merge_repos(target.get("code_repositories") or [], w["code_repositories"])
     for w in later:
@@ -153,6 +160,22 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
             target = merged[w["work_id"]]
             target["code_repositories"] = merge_repos(target.get("code_repositories") or [], w["code_repositories"])
     return [merged[k] for k in sorted(merged)]
+
+
+FULL_TEXT = ("article-pdf", "article-xml", "article-html")
+FROM_FILES = {  # the flags that follow from a work's files, set again in every build so none goes stale
+    "no-full-text": lambda w: w["kind"] == "paper" and not any(f["role"] in FULL_TEXT for f in w["files"]),
+    "landing-page-stored": lambda w: any(f["role"] == "landing-page" for f in w["files"]),
+    "licence-missing": lambda w: any(not f.get("licence") for f in w["files"]),
+    "single-copy": lambda w: any(len(f.get("copies") or []) < 2 for f in w["files"]),
+}
+
+
+def flagged(work: dict) -> dict:
+    """The work with the flags its files call for, and the flags that say something else kept."""
+    kept = [f for f in work.get("flags") or [] if f not in FROM_FILES]
+    flags = sorted(kept + [f for f, holds in FROM_FILES.items() if holds(work)])
+    return work if set(flags) == set(work.get("flags") or []) else {**work, "flags": flags}
 
 
 def without_new_code(works: list[dict], archived: dict[str, dict]) -> tuple[list[dict], list[dict]]:
@@ -173,6 +196,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             extras: list[dict] = ()) -> dict:
     archived = load_archive(existing)
     all_works, refused_code = without_new_code(merge(works, list(extras), archived), archived)
+    all_works = [flagged(w) for w in all_works]
     paths = {w["work_id"]: archived[w["work_id"]]["path"] if w["work_id"] in archived
              else crate.object_path(w["work_id"], w["kind"]) for w in all_works}
     clash = [p for p, n in collections.Counter(p.lower() for p in paths.values()).items() if n > 1]
@@ -230,6 +254,8 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
                 "path": f"{base}/{inventory['manifest'][f['sha256']][0]}", "role": f["role"],
                 "media_type": f["media_type"], "bytes": f["bytes"], "origin": f.get("origin"),
                 "licence": f.get("licence"),
+                **{k: f[k] for k in ("unpacked_from", "not_unpacked") if f.get(k)},
+                **({"packed_kind": f["packed_kind"]} if f.get("packed_kind") not in (None, "none") else {}),
             })
     work_rows.sort(key=lambda r: r["work_id"])
     file_rows.sort(key=lambda r: (r["work_id"], r["name"]))
@@ -244,6 +270,13 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "flags": dict(sorted(collections.Counter(f for r in work_rows for f in r["flags"]).items())),
         "missing_bytes": missing,
         "program_source_refused": refused_code,
+        "packed_files": sum(1 for r in file_rows if r.get("packed_kind")),
+        "members_filed": sum(1 for r in file_rows if r.get("unpacked_from")),
+        "left_packed": [{k: r[k] for k in ("work_id", "sha256", "name", "packed_kind", "not_unpacked")}
+                        for r in file_rows if r.get("not_unpacked")],
+        "flags_before": dict(sorted(collections.Counter(f for a in archived.values() for f in a["work"]["flags"]).items())),
+        "described_from": dict(sorted(collections.Counter(w.get("described_from") or "source record" for w in all_works
+                                                           if w["kind"] == "paper").items())),
         "works_with_code_repositories": sum(1 for r in work_rows if r.get("code_repositories")),
         "unindexed": unindexed(objects, {f["sha256"] for w in all_works for f in w["files"]}),
     }

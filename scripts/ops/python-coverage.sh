@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Runs every Python test suite under one coverage measurement, writes coverage.json and checks each
+# folder against its floor (kb/coverage-floors.json, kb/tools/coverage_floors.py).
+#   scripts/ops/python-coverage.sh            check
+#   scripts/ops/python-coverage.sh --rewrite  raise the floors to what was measured
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+export COVERAGE_RCFILE=kb/coverage.ini
+run=(uv run --quiet --with ocfl-py==2.1.0 coverage run)
+rm -f .coverage .coverage.* coverage.json
+# The store database the kb tests read, built and checked as in data.yml.
+"${run[@]}" kb/migrate.py --check
+"${run[@]}" kb/curate.py
+"${run[@]}" kb/board.py
+"${run[@]}" -m pytest -q -p no:cacheprovider kb/pipeline/tests
+"${run[@]}" -m pytest -q -p no:cacheprovider kb/gold/tests kb/experiments/tests kb/works/tests \
+  kb/extractor/tests kb/linking/tests kb/compare/tests kb/intake/tests kb/format/tests
+"${run[@]}" -m pytest -q -p no:cacheprovider kb/archive/tests
+"${run[@]}" -m unittest discover -s kb/tests
+"${run[@]}" -m unittest discover -s scripts/tests
+"${run[@]}" -m unittest discover -s scripts/omics/tests -p "test_*.py"
+"${run[@]}" -m unittest discover -s scripts/runs/tests -p "test_*.py"
+uv run --quiet coverage combine -q
+uv run --quiet coverage json -q
+python3 kb/tools/coverage_floors.py coverage.json "$@"

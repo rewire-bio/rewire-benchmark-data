@@ -309,6 +309,12 @@ class LinkStage(Stage):
         known = tuple(system for system, _ in linked.most_common(KNOWN))
         named = self.paid(ctx, work_on) if left and items else {}
         for pred_id, found in named.items():
+            if found.get("other_row"):
+                # the only names the model read for its labels are another row's: a link made on
+                # thin grounds does not stand on that (a CNN's rows matched to "DELFI")
+                if pred_id in unsure:
+                    out[pred_id] = {**out[pred_id], "system": None}
+                continue
             if (
                 pred_id in unsure
                 and not found["system"]
