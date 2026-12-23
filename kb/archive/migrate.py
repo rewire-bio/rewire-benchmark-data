@@ -133,7 +133,7 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
     for w in works:
         merged[w["work_id"]] = {**w, "files": list(w["files"])}
     later: list[dict] = []
-    for source in (extras, [a["work"] for a in archived.values()]):
+    for fresh, source in ((True, extras), (False, [a["work"] for a in archived.values()])):
         for w in source:
             if not w["files"] and w.get("code_repositories"):
                 later.append(w)  # repositories only: attached once every work holding files is in
@@ -143,9 +143,11 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
                 continue
             target = merged[w["work_id"]]
             have = {f["sha256"]: f for f in target["files"]}
-            for f in w["files"]:  # what was learned by opening a file is kept whichever list names it first
+            # What was learned by opening a file is kept whichever list names it first, and what this
+            # build learned (extras) replaces what an earlier one did.
+            for f in w["files"]:
                 if f["sha256"] in have:
-                    have[f["sha256"]].update({k: f[k] for k in LEARNED if k in f and k not in have[f["sha256"]]})
+                    have[f["sha256"]].update({k: f[k] for k in LEARNED if k in f and (fresh or k not in have[f["sha256"]])})
             target["files"] += [f for f in w["files"] if f["sha256"] not in have]
             target["flags"] = sorted(set(target.get("flags") or []) | set(w.get("flags") or []))
             described = w.get("described_from") and not target.get("described_from")
@@ -159,7 +161,20 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
         if w["work_id"] in merged:
             target = merged[w["work_id"]]
             target["code_repositories"] = merge_repos(target.get("code_repositories") or [], w["code_repositories"])
+    # A withdrawn file (section 4.8) is no file of its work, whichever list still names it.
+    gone: dict[str, dict[str, dict]] = {}
+    for w in [*works, *extras, *(a["work"] for a in archived.values())]:
+        for entry in w.get("withdrawn") or []:
+            gone.setdefault(w["work_id"], {}).setdefault(entry["sha256"], entry)
+    for work_id, entries in gone.items():
+        target = merged[work_id]  # a work that records a withdrawal is one the archive holds
+        target["files"] = [f for f in target["files"] if f["sha256"] not in entries]
+        target["withdrawn"] = [entries[sha] for sha in sorted(entries)]
     return [merged[k] for k in sorted(merged)]
+
+
+def withdrawn_shas(works: list[dict]) -> set[str]:
+    return {entry["sha256"] for w in works for entry in w.get("withdrawn") or []}
 
 
 FULL_TEXT = ("article-pdf", "article-xml", "article-html")
@@ -209,16 +224,16 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     index.mkdir(parents=True, exist_ok=True)
     outcome = collections.Counter()
     missing: dict[str, list[str]] = {}
-    work_rows, file_rows = [], []
+    work_rows, file_rows, gone_rows = [], [], []
     for w in all_works:
         held = archived.get(w["work_id"])
         previous = held["inventory"] if held else None
-        names = crate.file_names(w["files"], held["names"] if held else None)
+        # a withdrawn file's name stays taken, so no later file is mistaken for it
+        was = {entry["sha256"]: entry["name"] for entry in w.get("withdrawn") or []}
+        names = crate.file_names(w["files"], {**was, **(held["names"] if held else {})})
         state, absent = {}, []
         for f in w["files"]:
-            data = read_object(objects, f["sha256"])
-            if data is None and previous and f["sha256"] in previous["manifest"]:
-                data = f["sha256"]
+            data = f["sha256"] if previous and f["sha256"] in previous["manifest"] else read_object(objects, f["sha256"])
             if data is None:
                 absent.append(f["sha256"])
             else:
@@ -248,6 +263,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             "flags": w.get("flags") or [],
             **({"code_repositories": w["code_repositories"]} if w.get("code_repositories") else {}),
         })
+        gone_rows += [{"work_id": w["work_id"], **entry} for entry in w.get("withdrawn") or []]
         for f in w["files"]:
             file_rows.append({
                 "sha256": f["sha256"], "work_id": w["work_id"], "name": names[f["sha256"]],
@@ -261,6 +277,8 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     file_rows.sort(key=lambda r: (r["work_id"], r["name"]))
     (index / "works.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in work_rows))
     (index / "files.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in file_rows))
+    gone_rows.sort(key=lambda r: (r["work_id"], r["name"]))
+    (index / "withdrawn.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in gone_rows))
     report = {
         "built_at": created, "message": message, "first_run": first,
         "works": len(all_works), "indexed_works": len(work_rows), "outcome": dict(sorted(outcome.items())),
@@ -274,11 +292,12 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "members_filed": sum(1 for r in file_rows if r.get("unpacked_from")),
         "left_packed": [{k: r[k] for k in ("work_id", "sha256", "name", "packed_kind", "not_unpacked")}
                         for r in file_rows if r.get("not_unpacked")],
+        "withdrawn": dict(sorted(collections.Counter(r["reason"] for r in gone_rows).items())),
         "flags_before": dict(sorted(collections.Counter(f for a in archived.values() for f in a["work"]["flags"]).items())),
         "described_from": dict(sorted(collections.Counter(w.get("described_from") or "source record" for w in all_works
                                                            if w["kind"] == "paper").items())),
         "works_with_code_repositories": sum(1 for r in work_rows if r.get("code_repositories")),
-        "unindexed": unindexed(objects, {f["sha256"] for w in all_works for f in w["files"]}),
+        "unindexed": unindexed(objects, {f["sha256"] for w in all_works for f in w["files"]} | withdrawn_shas(all_works)),
     }
     report["unindexed_by_type"] = dict(sorted(collections.Counter(r["media_type"] for r in report["unindexed"]).items()))
     (index / "unindexed.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in report["unindexed"]))

@@ -55,6 +55,10 @@ def test_paper_files_reads_one_form_of_the_article_and_every_supplement():
     again = run.paper_files(work([f("landing-page", "text/html", "l"), f("article-xml"), member,
                                   f("supplement", "application/zip", "z"), f("article-pdf", "application/pdf", "p")]))
     assert again == files
+    # once the zip is withdrawn (section 4.8) its members are the supplements that are read
+    alone = run.paper_files(work([f("article-xml"), member]))
+    assert [(x["path"], x["role"]) for x in alone] == [("article-xml-0.xml", "main article"), ("supplement-1.csv", "supplement")]
+    assert run.earlier_paths(work([f("article-xml"), member]))[member["sha256"]] == "supplement-1.csv"
 
 
 def test_article_forms_prefers_markup_unless_it_is_too_small_to_be_the_article():

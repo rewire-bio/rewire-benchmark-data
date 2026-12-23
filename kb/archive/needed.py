@@ -27,17 +27,20 @@ sys.path.insert(0, str(HERE))
 import describe  # noqa: E402
 import migrate  # noqa: E402
 import unpack  # noqa: E402
+import withdraw  # noqa: E402
 
 FLAT = re.compile(r"^([0-9a-f]{64})\.gz$")
 
 
-def needed(works: list[dict], archived: dict[str, dict], flat: set[str]) -> list[tuple[str, str]]:
+def needed(works: list[dict], archived: dict[str, dict], flat: set[str],
+           withdrawing: bool = False) -> list[tuple[str, str]]:
     """(bucket key, file name) of every object the build has to read."""
     holds = {wid: set(a["inventory"]["manifest"]) for wid, a in archived.items()}
     where = {sha: f"archive/{a['path']}/{paths[0]}"
              for a in archived.values() for sha, paths in a["inventory"]["manifest"].items()}
     merged = migrate.merge(works, [], archived)
-    listed = {f["sha256"] for w in merged for f in w["files"]}
+    # a withdrawn file still waits in the flat store until Tim agrees to delete that copy; it is not filed again
+    listed = {f["sha256"] for w in merged for f in w["files"]} | migrate.withdrawn_shas(merged)
     wanted = {f["sha256"] for w in merged for f in w["files"] if f["sha256"] not in holds.get(w["work_id"], ())}
     out = []
     for sha in sorted(wanted | (flat - listed)):
@@ -47,7 +50,9 @@ def needed(works: list[dict], archived: dict[str, dict], flat: set[str]) -> list
             out.append((f"{sha}.gz", f"{sha}.gz"))
     # files that could be packed and have not been looked at (kb/archive/unpack.py)
     # and the article markup of papers whose title and year have not been read from it (kb/archive/describe.py)
-    out += [pair for pair in [*unpack.suspects(archived), *describe.wanted(archived)] if pair not in out]
+    # and, when a withdrawal is planned, the packed files it opens again (kb/archive/withdraw.py)
+    more = [*unpack.suspects(archived), *describe.wanted(archived), *(withdraw.wanted(archived) if withdrawing else [])]
+    out += [pair for pair in dict.fromkeys(more) if pair not in out]
     return out
 
 
@@ -57,10 +62,11 @@ def main() -> int:
     ap.add_argument("--flat", type=Path, required=True)
     ap.add_argument("--existing", type=Path)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--withdrawing", action="store_true", help="also fetch the packed files a withdrawal plan opens")
     args = ap.parse_args()
     flat = {m.group(1) for line in args.flat.read_text().splitlines() if (m := FLAT.match(line.strip()))}
     works = migrate.works_build.build(*migrate.works_build.load(args.root))
-    copies = needed(works, migrate.load_archive(args.existing), flat)
+    copies = needed(works, migrate.load_archive(args.existing), flat, args.withdrawing)
     args.out.write_text("".join(f"{key}\t{name}\n" for key, name in copies))
     print(json.dumps({"flat_store_objects": len(flat), "to_download": len(copies), "from": dict(
         collections.Counter("flat store" if n.endswith(".gz") else "archive" for _, n in copies))}, sort_keys=True))

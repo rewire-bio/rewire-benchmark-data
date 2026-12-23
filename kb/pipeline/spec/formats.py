@@ -8,7 +8,7 @@ written by kb/archive, which runs with the standard library only, and read by ev
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -126,6 +126,31 @@ class IndexFile(Closed):
     unpacked_from: UnpackedFrom | None = None
 
 
+WithdrawnBecause = Literal["unpacked", "code-host-source", "code-host-snapshot"]
+
+
+class IndexWithdrawn(Closed):
+    """One line of index/withdrawn.jsonl: a file a work held and no longer holds (section 4.8)."""
+
+    sha256: str = Field(pattern=SHA256)
+    work_id: str = Field(pattern=WORK_ID)
+    name: str = Field(min_length=1)
+    bytes: int = Field(ge=0)
+    reason: WithdrawnBecause
+    withdrawn_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    media_type: str | None = None
+    role: Role | None = None
+    origin: str | None = None
+    first_seen_at: str | None = None
+    source_ids: list[str] = []
+    licence: str | None = None
+    packed_kind: PackedKind | None = None
+    commit: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    # for a packed file: the sha256 of each member by its path, which is where an address naming
+    # the packed file and that path now leads
+    members: dict[str, Annotated[str, Field(pattern=SHA256)]] = {}
+
+
 # ------------------------------------------------------------------------------------------ metadata
 
 
@@ -152,6 +177,7 @@ class CrateWork(Named):
     sourceRecords: list[Link] = Field(alias="rw:sourceRecords")
     hasPart: list[Link]
     describedFrom: Literal["article", "identifier", "none"] | None = Field(default=None, alias="rw:describedFrom")
+    withdrawn: list[Link] = Field(default=[], alias="rw:withdrawn")
 
 
 class CrateFile(Named):
@@ -181,9 +207,11 @@ def faults(model: type[BaseModel], value: Any, where: str) -> list[str]:
     return []
 
 
-def check_index(works: list[dict], files: list[dict]) -> list[str]:
-    """The two index files against their schemas and against each other."""
+def check_index(works: list[dict], files: list[dict], withdrawn: list[dict] = ()) -> list[str]:  # type: ignore[assignment]
+    """The index files against their schemas and against each other."""
     out = []
+    for n, row in enumerate(withdrawn, 1):
+        out += faults(IndexWithdrawn, row, f"withdrawn.jsonl line {n}")
     for n, row in enumerate(works, 1):
         out += faults(IndexWork, row, f"works.jsonl line {n}")
     for n, row in enumerate(files, 1):
@@ -210,6 +238,14 @@ def check_index(works: list[dict], files: list[dict]) -> list[str]:
             out.append(f"{f['path']}: its work {f['work_id']} is not in works.jsonl")
         elif not re.match(re.escape(work["path"]) + r"/v[1-9]\d*/content/.+", f["path"]):
             out.append(f"{f['path']}: outside its work's folder {work['path']}")
+    holds = {(f["work_id"], f["sha256"]) for f in files}
+    for g in withdrawn:
+        if g["work_id"] not in held:
+            out.append(f"withdrawn.jsonl: the work {g['work_id']} is not in works.jsonl")
+        if (g["work_id"], g["sha256"]) in holds:
+            out.append(f"withdrawn.jsonl: {g['work_id']} still holds {g['name']}")
+        out += [f"withdrawn.jsonl: {g['name']} of {g['work_id']}: member {path} is not a file of the work"
+                for path, sha in g.get("members", {}).items() if (g["work_id"], sha) not in holds]  # fmt: skip
     out += [f"{w['work_id']}: says {w['files']} files, lists {count.get(w['work_id'], 0)}"
             for w in works if w["files"] != count.get(w["work_id"], 0)]  # fmt: skip
     return out

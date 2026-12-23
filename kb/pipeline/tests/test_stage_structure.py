@@ -132,3 +132,47 @@ def test_a_member_of_a_zip_has_one_address_the_zip_and_its_path(ctx, monkeypatch
     large = files[1] | {"bytes": structure.readers.MAX_MEMBER_BYTES + 1}
     for one in (nested, large):
         assert structure.read_in_place(Work(work_id="doi:10.1/x", kind="paper", files=[files[0], one])) == set()
+
+
+def test_an_address_into_a_withdrawn_zip_leads_to_the_member_file(ctx, monkeypatch, tmp_path):
+    """Rule A31: once a zip is withdrawn its members are read as files, and an address written
+    while the zip was held still resolves, through the member map of index/withdrawn.jsonl."""
+    import io
+    import json
+    import zipfile
+
+    from kb.pipeline import works
+    from kb.pipeline.structure import read
+
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        z.writestr("Table S1.tsv", TSV)
+    bundle = packed.getvalue()
+    zipped = {"sha256": sha(bundle), "role": "supplement", "media_type": "application/zip", "bytes": len(bundle),
+              "packed_kind": "zip"}  # fmt: skip
+    member = {"sha256": sha(TSV), "role": "supplement", "media_type": "text/tab-separated-values", "bytes": len(TSV),
+              "unpacked_from": {"sha256": sha(bundle), "member": "Table S1.tsv"}}  # fmt: skip
+    ctx.settings["read_object"] = {sha(bundle): bundle, sha(TSV): TSV}.get
+    before = structure.StructureStage().run(Work(work_id="doi:10.1/x", kind="paper", files=[zipped, member]), {}, ctx)
+    old = before.document.tables[0].cells[0].address
+    assert (old.file, old.member) == (sha(bundle), "Table S1.tsv")
+
+    # withdrawn: the work lists the member only, and the store reads it as the file it is
+    ctx.settings["read_object"] = {sha(TSV): TSV}.get
+    after = structure.StructureStage().run(Work(work_id="doi:10.1/x", kind="paper", files=[member]), {}, ctx)
+    new = after.document.tables[0].cells[0].address
+    assert (new.file, new.member) == (sha(TSV), None)
+    (tmp_path / "withdrawn.jsonl").write_text(
+        json.dumps({"sha256": sha(bundle), "work_id": "doi:10.1/x", "members": {"Table S1.tsv": sha(TSV)}})
+        + "\n"
+        + json.dumps({"sha256": "c" * 64, "work_id": "github:o/r"})
+        + "\n"
+    )
+    moved = works.moved(tmp_path)
+    assert moved == {sha(bundle): {"Table S1.tsv": sha(TSV)}} and works.moved(tmp_path / "none") == {}
+    followed = read.current(old, moved)
+    assert followed == new and read.resolve(followed, TSV) == old.exact
+    # an address that names no withdrawn file, or a member the map does not hold, is left as it is
+    assert read.current(new, moved) == new
+    assert read.current(old.model_copy(update={"member": "other.tsv"}), moved).file == sha(bundle)

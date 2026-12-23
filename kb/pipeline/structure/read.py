@@ -349,6 +349,14 @@ def read_archive(sha: str, data: bytes, start: tuple[int, int], tables_of: pdf.T
 # -------------------------------------------------------------------------------------------- resolve
 
 
+def current(address: Address, moved: dict[str, dict[str, str]]) -> Address:
+    """The address as it reads today. `moved` is, for each packed file the archive withdrew, the
+    sha256 of each member by its path (`index/withdrawn.jsonl`). An address that names such a file
+    and a member leads to the member's own file; any other address is returned as it is."""
+    file = moved.get(address.file, {}).get(address.member or "")
+    return address.model_copy(update={"file": file, "member": None}) if file else address
+
+
 def member_of(address: Address, data: bytes) -> bytes:
     """The bytes an address points into: the file, or its member when the file is an archive."""
     if address.member is None:

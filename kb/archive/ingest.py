@@ -200,7 +200,8 @@ def run(works: list[dict], inbox: Path | None, objects: Path, existing: Path | N
     archived = migrate.load_archive(existing)
     known = {w["work_id"] for w in works} | set(archived) | {w["work_id"] for w in extras}
     indexed = ({f["sha256"] for w in works for f in w["files"]} | {f["sha256"] for w in extras for f in w["files"]}
-               | {f["sha256"] for a in archived.values() for f in a["work"]["files"]})
+               | {f["sha256"] for a in archived.values() for f in a["work"]["files"]}
+               | migrate.withdrawn_shas([a["work"] for a in archived.values()]))
     return extras + file_unindexed(objects, indexed, known, now)
 
 

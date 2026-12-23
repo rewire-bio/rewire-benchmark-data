@@ -57,6 +57,17 @@ def from_index(index: Path, known: list[Work] | None = None) -> list[Work]:
     return out
 
 
+def moved(index: Path) -> dict[str, dict[str, str]]:
+    """For each packed file the archive withdrew: the sha256 of each member by its path. An address
+    that names the packed file is followed with it (`kb.pipeline.structure.read.current`)."""
+    path = index / "withdrawn.jsonl"
+    rows = read_jsonl(path) if path.is_file() else []
+    out: dict[str, dict[str, str]] = {}
+    for row in rows:
+        out.setdefault(row["sha256"], {}).update(row.get("members") or {})
+    return {sha: members for sha, members in out.items() if members}
+
+
 def from_repository(path: Path = WORKS) -> list[Work]:
     """Works from data/archive/works.jsonl, built first when it is the default and missing."""
     if not path.is_file():

@@ -125,6 +125,14 @@
    ],
    "default": null,
    "title": "Rw:Describedfrom"
+  },
+  "rw:withdrawn": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Link"
+   },
+   "title": "Rw:Withdrawn",
+   "type": "array"
   }
  },
  "required": [

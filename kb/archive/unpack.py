@@ -116,19 +116,29 @@ def inner_name(name: str) -> str:
     return re.sub(r"\.(gz|bz2|xz)$", "", base, flags=re.I) or "content"
 
 
-def one_level(kind: str, data: bytes, name: str, budget: Budget) -> Iterator[tuple[str, bytes]]:
-    """(member path, bytes) of each file directly inside a packed file."""
+def passed_over(path: str, size: int, skipped: list[tuple[str, str]] | None) -> bool:
+    """Whether a member is not filed: operating system litter, or empty. `skipped` is told which."""
+    why = "operating system litter" if JUNK.search(path) else "" if size else "empty"
+    if why and skipped is not None:
+        skipped.append((path, why))
+    return bool(why)
+
+
+def one_level(kind: str, data: bytes, name: str, budget: Budget,
+              skipped: list[tuple[str, str]] | None = None) -> Iterator[tuple[str, bytes]]:
+    """(member path, bytes) of each file directly inside a packed file. What is passed over is
+    added to `skipped` as (path, why)."""
     if kind == "zip":
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             for info in sorted(z.infolist(), key=lambda i: i.filename):
-                if info.is_dir() or JUNK.search(info.filename) or not info.file_size:
+                if info.is_dir() or passed_over(info.filename, info.file_size, skipped):
                     continue
                 budget.take(info.file_size)
                 yield info.filename, z.read(info)
     elif kind == "tar":
         with tarfile.open(fileobj=io.BytesIO(data)) as t:
             for info in sorted((i for i in t if i.isfile()), key=lambda i: i.name):
-                if JUNK.search(info.name) or not info.size:
+                if passed_over(info.name, info.size, skipped):
                     continue
                 budget.take(info.size)
                 yield info.name, t.extractfile(info).read()  # type: ignore[union-attr]
@@ -142,12 +152,14 @@ def one_level(kind: str, data: bytes, name: str, budget: Budget) -> Iterator[tup
         yield inner_name(name), inside
 
 
-def leaves(data: bytes, name: str, budget: Budget, depth: int = 1) -> Iterator[tuple[str, bytes]]:
+def leaves(data: bytes, name: str, budget: Budget, depth: int = 1,
+           skipped: list[tuple[str, str]] | None = None) -> Iterator[tuple[str, bytes]]:
     """(member path, bytes) of every file inside a packed file, packed members opened too. A file
     inside a packed member has the path `<member>!/<path inside it>`. A compressed tar counts as one
     packed file, so its files have plain paths."""
     kind = packed_kind(data)
-    for member, inside in one_level(kind, data, name, budget):
+    inner_skipped: list[tuple[str, str]] | None = None if skipped is None else []
+    for member, inside in one_level(kind, data, name, budget, skipped):
         inner = packed_kind(inside)
         if not inner:
             yield member, inside
@@ -157,16 +169,23 @@ def leaves(data: bytes, name: str, budget: Budget, depth: int = 1) -> Iterator[t
         budget.members -= 1  # the packed member itself is not filed
         budget.bytes -= len(inside)
         flat = kind in ("gzip", "bzip2", "xz") and inner == "tar"
-        for path, found in leaves(inside, member, budget, depth + 1):
+        for path, found in leaves(inside, member, budget, depth + 1, inner_skipped):
             yield (path if flat else f"{member}!/{path}"), found
+        if skipped is not None and inner_skipped:
+            skipped += [(p if flat else f"{member}!/{p}", why) for p, why in inner_skipped]
+            inner_skipped.clear()
 
 
-def members(data: bytes, name: str, origin: str | None) -> list[tuple[str, bytes]]:
+SNAPSHOT = "a snapshot fetched from a code host (rule A20)"
+
+
+def members(data: bytes, name: str, origin: str | None,
+            skipped: list[tuple[str, str]] | None = None) -> list[tuple[str, bytes]]:
     """Every file inside a packed file, or `Left` with the reason it stays packed."""
-    if program_source.on_a_code_host(origin):
-        raise Left("a snapshot fetched from a code host (rule A20)")
+    if program_source.snapshot_of_a_repository(origin):
+        raise Left(SNAPSHOT)
     try:
-        found = list(leaves(data, name, Budget()))
+        found = list(leaves(data, name, Budget(), 1, skipped))
     except Left:
         raise
     except Exception as error:
@@ -195,6 +214,13 @@ def folder_for(name: str, taken: set[str]) -> str:
     return folder
 
 
+def looked_at(file: dict) -> bool:
+    """Whether a file's bytes have been looked at and the answer stands. A file left packed as a
+    snapshot before release downloads were told apart from snapshots is looked at again."""
+    again = file.get("not_unpacked") == SNAPSHOT and not program_source.snapshot_of_a_repository(file.get("origin"))
+    return bool(file.get("packed_kind")) and not again
+
+
 def unpack_work(work: dict, names: dict[str, str], read: Callable[[str], bytes | None],
                 write: Callable[[str, bytes], None]) -> tuple[dict | None, list[dict]]:
     """Look at the files of one archived work that could be packed and have not been looked at.
@@ -205,13 +231,13 @@ def unpack_work(work: dict, names: dict[str, str], read: Callable[[str], bytes |
     files, added, lines, looked = [], [], [], False
     for f in sorted(work["files"], key=lambda f: names[f["sha256"]]):
         name = names[f["sha256"]]
-        data = None if f.get("packed_kind") or not suspect(f, name) else read(f["sha256"])
+        data = None if looked_at(f) or not suspect(f, name) else read(f["sha256"])
         if data is None:
             files.append(f)
             continue
         looked = True
         kind = packed_kind(data)
-        f = {**f, "packed_kind": kind or NOT_PACKED}
+        f = {**f, "packed_kind": kind or NOT_PACKED, "not_unpacked": None}  # None: an earlier reason no longer holds
         files.append(f)
         if not kind:
             continue
@@ -263,7 +289,7 @@ def suspects(archived: dict[str, dict]) -> list[tuple[str, str]]:
     out = {}
     for a in archived.values():
         for f in a["work"]["files"]:
-            if not f.get("packed_kind") and suspect(f, a["names"][f["sha256"]]):
+            if not looked_at(f) and suspect(f, a["names"][f["sha256"]]):
                 out[f["sha256"]] = f"archive/{a['path']}/{a['inventory']['manifest'][f['sha256']][0]}"
     return sorted((key, sha) for sha, key in out.items())
 

@@ -99,9 +99,9 @@ def paper_files(work: dict) -> list[dict]:
     forms = article_forms(work["files"])
     # Figures exist only as page images, so beside markup the PDF is kept for the figure step alone.
     figures = [f for f in work["files"] if f["role"] == "article-pdf" and f not in forms]
-    # A file the archive took out of a packed file (unpacked_from) is left out: the packed file is
+    # A file the archive took out of a packed file the work still holds is left out: the packed file is
     # read here and opened, so the same files are read, under the same names, as before they were filed.
-    chosen = forms + figures + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES and not f.get("unpacked_from")]
+    chosen = forms + figures + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES and not read_packed(work, f)]
     before = earlier_paths(work)
     for i, f in enumerate(sorted(chosen, key=lambda f: (f["role"], f["sha256"]))):
         role = "main article" if f in forms else pipeline.pages.FIGURES_ONLY if f in figures else "supplement"
@@ -112,11 +112,18 @@ def paper_files(work: dict) -> list[dict]:
     return out
 
 
+def read_packed(work: dict, file: dict) -> bool:
+    """Whether a file is read inside its packed file: it was taken out of one the work still holds.
+    Once the packed file is withdrawn (specification, section 4.8) its members are read as files."""
+    packed = (file.get("unpacked_from") or {}).get("sha256")
+    return bool(packed) and any(f["sha256"] == packed for f in work["files"])
+
+
 def earlier_paths(work: dict) -> dict[str, str]:
     """sha256 to the path a file had when every article form was read and types came from the
     media type alone. Answers cached under those names are found through it."""
     out = {}
-    read = sorted((f for f in work["files"] if f["role"] in READ_ROLES and not f.get("unpacked_from")),
+    read = sorted((f for f in work["files"] if f["role"] in READ_ROLES and not read_packed(work, f)),
                   key=lambda f: (f["role"], f["sha256"]))
     for i, f in enumerate(read):
         ext = EXTENSIONS.get(f["media_type"].split(";")[0].strip().lower())
