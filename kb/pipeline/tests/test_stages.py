@@ -1182,6 +1182,9 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     assert systems(set(), {"a": out["other"], "b": out["other"]})["a"] == "model-a"  # a sure link is left alone
     assert systems({"a"}, {})["a"] == "model-a"  # and a doubted one the model was not asked about stands
 
+    # each run removed the index folder it made for the paper
+    assert not list((linked.workdir / "link-store").iterdir())
+
     # the model read the record's name with more words. With no answer from step two the record stands;
     # when step two looked and answered "new", it is a system of its own ("Fast-BWA" beside "BWA")
     class Named(Cat):
