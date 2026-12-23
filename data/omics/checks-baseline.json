@@ -1,0 +1,114 @@
+{
+  "note": "Counts of every deterministic check in scripts/omics/checks/, pinned after cleanup (#380). Advisory counts (C1, C2.opposite, C3) do not fail the test in selective/report mode (issues #272, #380); npm run checks -- report writes one row per finding to maintenance/reports/checks-<date>.tsv. Set CHECKS_RATCHET=blocking to gate on every rule.",
+  "notes": [
+    "Re-pinned for issue #380 after retiring high-noise rules, widening parseCell, merging 187 duplicate source groups, backfilling 147 omitted metric directions, removing the default direction from cohens-d, and fixing 61 CACHE 3 compound-count directions.",
+    "C1 keeps only unit-scope-note (advisory); minority-unit is retired.",
+    "C2 drops asserted-where-none. C2.unknown-where-declared and C2.metric-not-a-concept stand at 0 and block in default selective mode; C2.opposite captures legitimate domain reversals and remains advisory.",
+    "C3 drops numeric-is-the-second-number, adds null-numeric-value (386), honours declared numeric_representation and printed_value_basis, checks bracketed second numbers before rounding, and runs against widened parseCell.",
+    "C4 and C5 are retired.",
+    "C9 ignores superseded/excluded sources and supersedes-linked components, stands at 0 after merging all 187 duplicate groups, and blocks in default selective mode.",
+    "C13 stands at 0 and blocks in default selective mode."
+  ],
+  "commit": "",
+  "run_date": "2026-12-03",
+  "store": {
+    "records": 97615,
+    "results": 53318,
+    "sources": 3484,
+    "metric_concepts": 275,
+    "unit_concepts": 27
+  },
+  "total_findings": 1246,
+  "checks": {
+    "C1": {
+      "title": "unit for metric",
+      "findings": 298,
+      "rules": {
+        "unit-scope-note": 298
+      },
+      "context": {
+        "results_with_unit_and_metric": 53318,
+        "unit_concepts_with_scope_note": 3,
+        "scope_note_findings": 298
+      }
+    },
+    "C2": {
+      "title": "direction against the metric default",
+      "findings": 60,
+      "rules": {
+        "opposite": 60,
+        "unknown-where-declared": 0,
+        "metric-not-a-concept": 0
+      },
+      "context": {
+        "metric_concepts": 275,
+        "metric_concepts_declaring_a_direction": 249
+      }
+    },
+    "C3": {
+      "title": "printed value against numeric value",
+      "findings": 687,
+      "rules": {
+        "differs": 0,
+        "printed-is-rounded": 0,
+        "rescaled-by-100": 0,
+        "unparseable-printed": 301,
+        "numeric-not-a-number": 0,
+        "null-numeric-value": 386
+      },
+      "context": {
+        "results_with_both_values": 52932,
+        "results_skipped": 386
+      }
+    },
+    "C9": {
+      "title": "duplicate artifact",
+      "findings": 0,
+      "rules": {
+        "same-artifact-and-url": 0
+      },
+      "context": {
+        "sources": 3484,
+        "sources_with_an_artifact_hash": 3451,
+        "artifact_hashes_held_by_more_than_one_source": 306
+      }
+    },
+    "C13": {
+      "title": "normalise or refuse",
+      "findings": 0,
+      "rules": {
+        "would-be-rewritten": 0
+      },
+      "context": {
+        "records": 97615,
+        "kinds": 17
+      }
+    },
+    "C14": {
+      "title": "Confidence interval, top-k monotonicity and domain bounds",
+      "findings": 200,
+      "rules": {
+        "point-outside-ci": 7,
+        "topk-monotonicity": 0,
+        "domain-bounds": 193
+      },
+      "context": {}
+    },
+    "C15": {
+      "title": "Undeclared cross-study table compilation",
+      "findings": 1,
+      "rules": {
+        "undeclared-study-copy": 1
+      },
+      "context": {}
+    },
+    "C16": {
+      "title": "Unmarked oracle, null or leaked control configuration",
+      "findings": 0,
+      "rules": {
+        "unmarked-control-config": 0
+      },
+      "context": {}
+    }
+  }
+}

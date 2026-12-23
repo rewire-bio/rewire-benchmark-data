@@ -1,0 +1,347 @@
+"""Run one agent task in the Claude Agent SDK, with a spend cap and an answer cache.
+
+A task is a system prompt, a user prompt and in-process tools. The agent's only way to answer is a
+tool of the task (for example `submit`), so the same code works for any model that can call tools.
+The SDK's built-in tools (files, shell, web) are switched off.
+
+Providers:
+
+- `anthropic`: Claude through the Anthropic API (ANTHROPIC_API_KEY). Cost is the SDK's own figure.
+- `openrouter`: any model OpenRouter serves (OPENROUTER_API_KEY), through its Anthropic-format
+  endpoint, for example DeepSeek. Cost is counted from the token usage at the prices in PRICES,
+  with cached input counted at the full input price, so it is an upper figure.
+
+Every finished task is stored under `<cache>/llm/agent-<key>.json`, keyed by the sha256 of what
+shapes the answer (provider, model, effort, turn limit, system, prompt, `extra`). A stored task is
+replayed for nothing, so a rerun of an unchanged eval costs nothing. A task is refused when the
+run's spend plus its worst case would pass the cap.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import threading
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+# US dollars per million tokens (input, output). OpenRouter list prices read 19 Dec 2026
+# (openrouter.ai/api/v1/models); Anthropic list prices as in kb/experiments/llm.py.
+PRICES: dict[str, tuple[float, float]] = {
+    "deepseek/deepseek-v4-pro": (0.881228, 1.5082),
+    "deepseek/deepseek-v4-flash": (0.09, 0.18),
+    "deepseek/deepseek-v3.2": (0.26, 0.38),
+    "deepseek/deepseek-v4.1-flash": (0.13, 0.59),
+    "anthropic/claude-sonnet-5.5": (2.00, 10.00),  # through OpenRouter (22 Dec prices)
+    "anthropic/claude-haiku-5.5": (0.10, 0.50),
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
+PROVIDERS = ("anthropic", "openrouter", "local")
+OPENROUTER = "https://openrouter.ai/api"
+# A model served on this machine with the Anthropic Messages API (Ollama, llama.cpp server). Free.
+LOCAL = "http://localhost:11434"
+SERVER = "task"
+TURN_TOKENS = (1_500, 1_500)  # worst case per turn: tool output read, tokens written
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+MIN_CONTEXT = 16_384  # tokens: the system prompt, tool list and one opened table need about this much
+
+
+def local_context(model: str, base: str = LOCAL, http: Callable[[str, dict | None], dict] | None = None) -> int | None:
+    """The context length an Ollama server is serving `model` with, after loading it; None if unknown.
+    Ollama's default (4,096 tokens on some installs) silently cuts an agent's prompt."""
+    http = http or _http_json
+    try:
+        http(f"{base}/api/generate", {"model": model, "prompt": "", "keep_alive": "15m"})
+        loaded = http(f"{base}/api/ps", None)
+    except Exception:
+        return None
+    for m in loaded.get("models") or []:
+        if m.get("name") == model or m.get("model") == model:
+            return m.get("context_length")
+    return None
+
+
+def _http_json(url: str, body: dict | None) -> dict:  # pragma: no cover - network
+    import urllib.request
+
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=300) as response:
+        return json.loads(response.read() or b"{}")
+
+
+@dataclass
+class Task:
+    """One agent run. `tools` are SdkMcpTool objects; `answers` is filled by the task's own tools."""
+
+    system: str
+    prompt: str
+    tools: list[Any]
+    answers: list[Any] = field(default_factory=list)
+    extra: dict[str, Any] = field(default_factory=dict)  # also shapes the answer, e.g. a hash of the paper text
+    nudge: str = ""  # said once in the same session when the agent stops without answering (not keyed)
+    side_cost: list[float] = field(default_factory=list)  # paid by the task's tools, e.g. an image model
+    transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
+    empty_ok: bool = False  # a run that ends normally without answers has answered (stored, not asked again)
+    answer_tool: str = ""  # the only tool offered in the nudge pass, so the agent answers instead of reading on
+
+
+def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
+    """Environment for the SDK's Claude Code process."""
+    environ = os.environ if environ is None else environ
+    base = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"}
+    if provider == "anthropic":
+        return {**base, "ANTHROPIC_API_KEY": environ.get("ANTHROPIC_API_KEY", "")}
+    if provider == "openrouter":
+        return {
+            **base,
+            "ANTHROPIC_BASE_URL": OPENROUTER,
+            "ANTHROPIC_AUTH_TOKEN": environ.get("OPENROUTER_API_KEY", ""),
+            "ANTHROPIC_API_KEY": "",
+            # Side calls (titles, summaries) would otherwise ask a Claude model by name.
+            "ANTHROPIC_SMALL_FAST_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+        }
+    if provider == "local":
+        return {
+            **base,
+            "ANTHROPIC_BASE_URL": environ.get("LOCAL_MODEL_URL", LOCAL),
+            "ANTHROPIC_AUTH_TOKEN": "local",
+            "ANTHROPIC_API_KEY": "",
+            "ANTHROPIC_SMALL_FAST_MODEL": model,
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": model,
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
+        }
+    raise ValueError(f"unknown provider {provider}")
+
+
+def usage_cost(model: str, usage: dict[str, Any]) -> float:
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))  # a local model is free
+    read = sum(
+        int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    )
+    return (read * price_in + int(usage.get("output_tokens") or 0) * price_out) / 1_000_000
+
+
+def worst_cost(model: str, system: str, prompt: str, max_turns: int) -> float:
+    """Every turn re-reads the prompt and all tool output so far, and writes TURN_TOKENS[1]."""
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))  # a local model is free
+    base = (len(system) + len(prompt)) / 2.5
+    read = sum(base + turn * TURN_TOKENS[0] for turn in range(max_turns))
+    return (read * price_in + max_turns * TURN_TOKENS[1] * price_out) / 1_000_000
+
+
+def task_key(
+    provider: str, model: str, effort: str, max_turns: int, task: Task, context: int | None = None, repeat: int = 0
+) -> str:
+    """A local server's context length changes the answers (a short one truncates the input), so it is
+    part of a local answer's key; paid providers keep their old keys."""
+    body = {
+        "harness": "claude-agent-sdk",
+        "provider": provider,
+        "model": model,
+        "effort": effort,
+        "max_turns": max_turns,
+        "system": task.system,
+        "prompt": task.prompt,
+        "tools": sorted(t.name for t in task.tools),
+        "extra": task.extra,
+    }
+    if context is not None:
+        body["context"] = context
+    if repeat:
+        body["repeat"] = repeat  # a second run of the same setup, to measure run-to-run noise
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+QueryFn = Callable[..., AsyncIterator[Any]]
+
+
+def server_for(tools: list[Any]) -> Any:
+    """The in-process MCP server that serves a task's tools to the agent."""
+    from claude_agent_sdk import create_sdk_mcp_server
+
+    return create_sdk_mcp_server(name=SERVER, tools=tools)
+
+
+def _sdk_query() -> QueryFn:  # pragma: no cover - the real SDK, which starts Claude Code
+    from claude_agent_sdk import query
+
+    return query
+
+
+async def _pass(query: QueryFn, prompt: str, options: Any, calls: list[dict[str, Any]]) -> tuple[Any, str | None]:
+    """One query: its result message (or None) and the error Claude Code exited with, if any.
+    Claude Code exits with an error after an error result (for example the turn limit)."""
+    from claude_agent_sdk import AssistantMessage, ClaudeSDKError, ResultMessage, ToolUseBlock
+
+    result: Any = None
+    try:
+        async for message in query(prompt=prompt, options=options):
+            if isinstance(message, AssistantMessage):
+                for block in message.content:
+                    if isinstance(block, ToolUseBlock):
+                        calls.append({"tool": block.name.rsplit("__", 1)[-1], "input": block.input})
+            elif isinstance(message, ResultMessage):
+                result = message
+    except ClaudeSDKError as error:
+        return result, str(error)[:300]
+    return result, None
+
+
+async def _drive(
+    task: Task, provider: str, model: str, effort: str, max_turns: int, budget: float, query: QueryFn
+) -> dict[str, Any]:
+    """Run the task; if the agent stops without answering, ask it once more (`task.nudge`) in the
+    same session. Usage and cost are summed over both passes."""
+    import dataclasses
+
+    from claude_agent_sdk import ClaudeAgentOptions
+
+    server = server_for(task.tools)
+    options = ClaudeAgentOptions(
+        system_prompt=task.system,
+        tools=[],
+        mcp_servers={SERVER: server},
+        allowed_tools=[f"mcp__{SERVER}__{t.name}" for t in task.tools],
+        strict_mcp_config=True,
+        setting_sources=[],
+        permission_mode="bypassPermissions",
+        max_turns=max_turns,
+        model=model,
+        effort=effort if provider == "anthropic" else None,
+        max_budget_usd=budget if provider == "anthropic" else None,
+        env=env_for(provider, model),
+    )
+    calls: list[dict[str, Any]] = []
+    usage: dict[str, float] = {}
+    cost, turns, passes = 0.0, 0, 0
+    stop, said, is_error = "", "", False
+    prompt: str | None = task.prompt
+    while prompt is not None:
+        passes += 1
+        result, error = await _pass(query, prompt, options, calls)
+        prompt = None
+        if result is None:
+            if error is None:
+                raise RuntimeError("the agent ended without a result")
+            # No usage was reported: the worst case is counted as spent.
+            cost += worst_cost(model, task.system, task.prompt, max_turns)
+            turns += len(calls)
+            stop, is_error = f"error: {error}", True
+            break
+        got = {k: v for k, v in (result.usage or {}).items() if isinstance(v, int | float)}
+        for k, v in got.items():
+            usage[k] = usage.get(k, 0) + v
+        cost += (result.total_cost_usd or 0.0) if provider == "anthropic" else usage_cost(model, got)
+        turns += result.num_turns or 0
+        stop, is_error, said = result.subtype, result.is_error, (result.result or "")[:500]
+        if not got.get("output_tokens"):
+            stop, is_error = f"{stop}: no tokens written", True
+        elif not task.answers and task.nudge and passes == 1 and result.session_id:
+            prompt = task.nudge
+            only = [f"mcp__{SERVER}__{task.answer_tool}"] if task.answer_tool else options.allowed_tools
+            options = dataclasses.replace(
+                options, resume=result.session_id, max_turns=min(max_turns, 6), allowed_tools=only
+            )
+    return {
+        "answers": task.answers,
+        "calls": calls,
+        "turns": turns,
+        "passes": passes,
+        "stop": stop,
+        "is_error": is_error,
+        "said": said,
+        "usage": usage,
+        "cost_usd": round(cost + sum(task.side_cost), 6),
+        "transcript": task.transcript.events if task.transcript is not None else [],
+        "side_cost_usd": round(sum(task.side_cost), 6),
+        "provider": provider,
+        "model": model,
+    }
+
+
+class Runner:
+    """Cache and spend for one eval run of agent tasks."""
+
+    def __init__(
+        self,
+        cache: Path,
+        cap_usd: float,
+        provider: str,
+        model: str,
+        effort: str = "medium",
+        max_turns: int = 30,
+        query: QueryFn | None = None,
+        context: int | None = None,
+        repeat: int = 0,
+    ):
+        if provider not in PROVIDERS:
+            raise ValueError(f"unknown provider {provider}")
+        if model not in PRICES and provider != "local":
+            raise ValueError(f"model {model} has no pinned price; add it to PRICES")
+        self.cache, self.cap_usd, self.provider, self.model = cache, cap_usd, provider, model
+        self.effort, self.max_turns, self.query, self.context = effort, max_turns, query, context
+        self.repeat = repeat
+        self.spent = 0.0  # paid in this run
+        self.answers_cost = 0.0  # what every answer used cost when it was first paid for
+        self.counts = {"cached": 0, "paid": 0, "failed": 0}
+        # Sessions may run in threads (metric.name_labels workers): each holds its worst case
+        # against the cap until it has finished.
+        self.reserved = 0.0
+        self.lock = threading.Lock()
+
+    def run(self, task: Task) -> dict[str, Any]:
+        key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
+        path = self.cache / "llm" / f"agent-{key}.json"
+        if path.exists():
+            stored = json.loads(path.read_text())
+            with self.lock:
+                self.counts["cached"] += 1
+                self.answers_cost += stored["cost_usd"]
+            return {**stored, "cached": True}
+        # Claude Code stops a Claude run itself once it has spent max_budget_usd (the rest of the
+        # cap), so a Claude task needs only some cap left; other providers need room for the worst case.
+        worst = (
+            0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
+        )
+        with self.lock:
+            if self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
+                raise BudgetExceeded(
+                    f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
+                )
+            self.reserved += worst
+            left = self.cap_usd - self.spent - self.reserved + worst
+        query = self.query or _sdk_query()
+        try:
+            record = asyncio.run(_drive(task, self.provider, self.model, self.effort, self.max_turns, left, query))
+        finally:
+            with self.lock:
+                self.reserved -= worst
+        with self.lock:
+            self.spent += record["cost_usd"]
+            self.answers_cost += record["cost_usd"]
+            if not record["answers"] and not (task.empty_ok and not record["is_error"]):
+                self.counts["failed"] += 1
+            else:
+                self.counts["paid"] += 1
+        if not record["answers"] and not (task.empty_ok and not record["is_error"]):
+            print(f"no answer ({record['stop']}): {record['said'][:300]!r}")
+            return {**record, "cached": False}  # not stored: a later run asks again
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, ensure_ascii=False))
+        return {**record, "cached": False}

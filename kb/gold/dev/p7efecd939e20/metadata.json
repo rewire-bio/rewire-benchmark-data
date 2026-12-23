@@ -1,0 +1,32 @@
+{
+  "paper_id": "p7efecd939e20",
+  "source_id": "part2-viral-immune-mimicry-2025",
+  "doi": "10.3390/v17091199",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "jats_xml",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 207,
+    "majority": 160,
+    "settled": 0,
+    "disputes": 47,
+    "ruled": 42,
+    "kept_ruled": 41,
+    "dropped": 1,
+    "unresolved": 5,
+    "final": 206
+  }
+}

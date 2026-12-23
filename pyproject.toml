@@ -1,0 +1,60 @@
+[project]
+name = "rewire-kb"
+version = "0.1.0"
+description = "The paper-to-database pipeline of the Rewire benchmark data: archive, extract, link, records, compare."
+readme = "kb/pipeline/README.md"
+requires-python = ">=3.12"
+dependencies = [
+    # kb/pipeline
+    "pydantic>=2.10,<3",
+    # The stage code it wraps (kb/gold, kb/experiments, kb/extractor, kb/linking, kb/works)
+    "anthropic==2.21.0",
+    "claude-agent-sdk==0.2.200",
+    "lxml==5.3.0",
+    "numpy==2.1.3",
+    "openpyxl==3.1.5",
+    "pdfplumber==0.11.4",
+    "scipy==1.14.1",
+    "xlrd==2.0.1",
+]
+
+[project.scripts]
+pipeline = "kb.pipeline.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest==8.3.3",
+    "pytest-cov>=6.0",
+    "ruff>=0.8",
+    "roc-validator==0.14.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["kb/pipeline"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+# Only the packaged code is linted. Older kb/ code joins as it moves into the package.
+include = ["kb/pipeline/**/*.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pytest.ini_options]
+testpaths = ["kb/pipeline/tests"]
+addopts = "-p no:cacheprovider"
+
+[tool.coverage.run]
+source = ["kb/pipeline"]
+branch = true
+omit = ["kb/pipeline/tests/*", "kb/pipeline/__main__.py", "kb/pipeline/agent/archival/__main__.py"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true

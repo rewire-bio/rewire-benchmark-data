@@ -1,0 +1,15 @@
+LICENSE
+data/omics/amp-coverage-20261007/feng/fulltext.xml.gz
+data/omics/bacformer-20261115/artifacts/bacformer-readme-61dca95.md
+data/omics/bioemu2-20261115/artifacts/repo_README.md.gz
+data/omics/feng-dna-fm-20261013/artifacts/MOESM3_ESM.xlsm.gz
+data/omics/gfm-guides-20261014-esm1b/artifacts/brandes2023-supplementary-table-2.xlsx.gz
+data/omics/gfm-guides-20261014-kedzierska2025/artifacts/kedzierska2025-additional-file-1.xlsx.gz
+data/omics/lit-rna-other-20261011-khoo2026/artifacts/2610.02249v1.pdf.gz
+data/omics/poisk-20261115/artifacts/biorxiv-v1-source.xml.gz
+data/omics/poisk-20261115/artifacts/poisk-explorer.html.gz
+data/omics/use-case-coverage-cnv-20261011-hwang2026/artifacts/PMC12841491.xml.gz
+maintenance/pilots/2026-10-01/sources/songlab-cal-gpn-6f28c81bcbfe7d65cb6d8ece9ce88f87ca583791-README.md
+maintenance/pilots/2026-10-01/sources/songlab-cal-gpn-dc5fd287599f2955a79d010bca0e0f7f8178c67e-current-README.md
+maintenance/pilots/2026-10-01/sources/songlab-cal-tape-6d345c2b2bbf52cd32cf179325c222afd92aec7e-README.md
+maintenance/pilots/2026-10-01/sources/songlab-cal-tape-6d345c2b2bbf52cd32cf179325c222afd92aec7e-current-README.md

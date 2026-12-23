@@ -1,0 +1,126 @@
+"""Arm: PDF tables transcribed by a model from the page image, checked against the text layer.
+
+A page is sent when it has a table caption or enough numeric rows (`pages.has_table`). The model
+sees the page image and the page's text layer, and returns each table as full column headers and
+rows. A cell is kept only when its value is in the page's text layer, so the model decides the
+structure and the labels but cannot supply a number the page does not hold (a page with no text
+layer skips that check). Pages that are not sent, and pages whose call fails, are read by the
+geometry rules of `pdf_rules`, so this arm is a complete PDF table reader.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from arms import pages, pdf_rules
+
+NAME = "pdf-table-pages"
+MODELS = ["claude-opus-5-5"]
+PROMPT = "prompts/pdf_table_pages.md"
+PARTS = (pages, pdf_rules)
+HERE = Path(__file__).resolve().parents[1]
+DEFAULTS = {**pdf_rules.DEFAULTS, "dpi": 150, "min_rows": 3, "text_layer": True, "ground": True,
+            "numeric_only": True, "other_pages": "failed", "min_text_words": 20}
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"tables": {"type": "array", "items": {
+        "type": "object",
+        "properties": {
+            "caption": {"type": "string"},
+            "columns": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"group": {"type": "string"}, "header": {"type": "string"}},
+                "required": ["group", "header"], "additionalProperties": False}},
+            "rows": {"type": "array", "items": {
+                "type": "object",
+                "properties": {"group": {"type": "string"}, "label": {"type": "string"},
+                               "cells": {"type": "array", "items": {"type": "string"}}},
+                "required": ["group", "label", "cells"], "additionalProperties": False}},
+        },
+        "required": ["caption", "columns", "rows"], "additionalProperties": False}}},
+    "required": ["tables"],
+    "additionalProperties": False,
+}
+
+
+def parts(group: str, own: str) -> list[str]:
+    """A row's or column's labels, outermost first."""
+    return [x.strip() for x in (group, own) if x.strip()]
+
+
+LABEL_CHARS = 40
+
+
+def is_number(value: str) -> bool:
+    # "613,371 ± 22,439" is one number: the pattern is written for values without spaces
+    return bool(pdf_rules.NUMERIC.match("".join(value.split())))
+
+
+def label_columns(table: dict) -> set[int]:
+    """Columns that hold a second row label (a "Precision" column of BF16, FP8): most of their
+    filled cells are short text, not numbers."""
+    out = set()
+    for i in range(len(table["columns"])):
+        filled = [row["cells"][i].strip() for row in table["rows"] if i < len(row["cells"]) and row["cells"][i].strip()]
+        text = [v for v in filled if not is_number(v) and len(v) <= LABEL_CHARS]
+        if len(filled) >= 2 and 2 * len(text) > len(filled):
+            out.add(i)
+    return out
+
+
+def table_cells(tables: list[dict], cfg: dict) -> list[dict]:
+    """A value's row labels are the row's group and label, then the row's cells in label columns
+    to the left of the value. `system` is the row's own label."""
+    cells = []
+    for t in tables:
+        labels = label_columns(t) if cfg["numeric_only"] else set()
+        for row in t["rows"]:
+            for i, (column, value) in enumerate(zip(t["columns"], row["cells"])):
+                value = value.strip()
+                if not value or (cfg["numeric_only"] and not is_number(value)):
+                    continue
+                own = parts(row["group"], row["label"])
+                more = [row["cells"][j].strip() for j in sorted(labels) if j < i and row["cells"][j].strip()
+                        and not is_number(row["cells"][j])]
+                cells.append({"value": value, "row": [*own, *more], "system": (own or [None])[-1],
+                              "columns": parts(column["group"], column["header"]), "caption": t["caption"]})
+    return cells
+
+
+def grounded(cells: list[dict], words: list[dict], cfg: dict) -> list[dict]:
+    if not cfg["ground"] or len(words) < cfg["min_text_words"]:
+        return cells
+    layer = pages.squash("".join(w["text"] for w in words))
+    return [c for c in cells if pages.squash(c["value"]) in layer]
+
+
+def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:
+    cfg = {**DEFAULTS, **config}
+    model = (config.get("models") or MODELS)[0]
+    system = (HERE / PROMPT).read_text()
+    preds = []
+    for path, rel, number, _, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"],
+                                                              pages.figures_only(folder)):
+        cells, sent = None, pages.has_table(lines, cfg["min_rows"])
+        if sent:
+            content = [pages.page_image(path, number, page, cfg["dpi"])]
+            if cfg["text_layer"]:
+                content.append({"type": "text", "text": "Text layer of this page, one line per printed line:\n"
+                                + "\n".join(l["text"] for l in lines)})
+            answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"),
+                                 max_tokens=32000)
+            if answer["data"] is not None:
+                cells = grounded(table_cells(answer["data"]["tables"], cfg), words, cfg)
+        if cells is None:
+            rules = cfg["other_pages"] == "rules" or (cfg["other_pages"] == "failed" and sent)
+            cells = [{**c, "row": parts("", c["row"]), "columns": parts("", c["columns"])}
+                     for c in (pdf_rules.page_cells(words, cfg) if rules else [])]
+        for cell in cells:
+            preds.append({
+                "pred_id": f"m{len(preds):07d}", "kind": "table", "file": rel, "table_ref": None, "address": None,
+                "value": cell["value"], "labels": [*cell["row"], *cell["columns"]],
+                "row_labels": cell["row"], "column_labels": cell["columns"],
+                "context": cell.get("caption") or None, "figure_id": None, "panel": None,
+                "metric": None, "system": cell.get("system") or (cell["row"] or [None])[-1], "unit": None, "metric_concept": None,
+            })
+    return preds

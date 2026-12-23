@@ -1,0 +1,168 @@
+name: Discovery scan
+# Finds new AI-for-biology models, methods, benchmarks and datasets and files a data issue here
+# (labelled entity-request and tier-N) and an article issue in rewire.it for each (#254). The
+# prompt is agents/discovery.md; setup and cost are in docs/agents.md.
+#
+# Safe without secrets: with no ANTHROPIC_API_KEY the scheduled run writes a notice and passes.
+# Without the REWIRE_BOT app the article request goes into the data issue instead.
+on:
+  schedule:
+    # 08:00 UTC: 08:00 in London in winter, 09:00 in summer.
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run: fixtures, no model or GitHub calls. report-only: real scan, prints the issues. live: files them."
+        type: choice
+        options: [dry-run, report-only, live]
+        default: dry-run
+      max_pairs:
+        description: Most issue pairs to file in this run
+        default: "4"
+  pull_request:
+    paths:
+      - agents/**
+      - scripts/agents/**
+      - tests/agents-*/**
+      - tests/agents-*
+      - .github/workflows/discovery.yml
+permissions:
+  contents: read
+  issues: write
+# Scheduled and manual runs queue one at a time; pull request dry runs have their own group so
+# they never replace a waiting live run.
+concurrency:
+  group: discovery-${{ github.event_name == 'pull_request' && github.ref || 'scan' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Scheduled runs are live; pull requests are dry runs.
+      MODE: ${{ github.event_name == 'schedule' && 'live' || github.event_name == 'pull_request' && 'dry-run' || inputs.mode }}
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            agents
+            scripts/agents
+            tests/agents-discovery-fixtures
+            data/entities
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # A token for rewire.it article issues, only when the REWIRE_BOT app is configured. Secrets
+      # cannot appear in `if:`, so the org variable gates it; a missing key fails this step only.
+      # It can read and file issues in rewire.it and nothing else.
+      - name: Token for rewire.it
+        id: app
+        if: env.MODE != 'dry-run' && vars.REWIRE_BOT_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: rewire.it
+          permission-issues: write
+      # Data issues are filed as the rewire-bot app, so the entity-request label they carry starts
+      # the intake agent (intake.yml). Labels added with GITHUB_TOKEN start no workflow. If the
+      # app token cannot be made, the issues are filed with GITHUB_TOKEN and intake must be
+      # started by hand.
+      # With no owner or repositories the token covers this repository only, and it can read and
+      # file issues and labels, nothing else.
+      - name: Token for this repository
+        id: data_app
+        if: env.MODE == 'live' && vars.REWIRE_BOT_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          permission-issues: write
+      # Candidates the judge rejected, so they are not judged again every day. Actions caches
+      # cannot be overwritten, so each run saves under its own key and restores the newest.
+      # Losing the cache only costs judging those candidates again.
+      - name: Restore the rejected candidates
+        if: env.MODE != 'dry-run' && env.HAS_KEY == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: discovery-state
+          key: discovery-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: discovery-state-
+      - name: Install the Anthropic SDK
+        if: env.MODE != 'dry-run' && env.HAS_KEY == 'true'
+        run: npm ci --prefix scripts/agents --no-audit --no-fund
+      - name: Run the scan
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ steps.data_app.outputs.token || github.token }}
+          ARTICLE_TOKEN: ${{ steps.app.outputs.token }}
+          DISCOVERY_SCAN_MODEL: ${{ vars.DISCOVERY_SCAN_MODEL }}
+          MAX_PAIRS: ${{ inputs.max_pairs || '4' }}
+        run: |
+          case "$MODE" in
+            dry-run) args="--dry-run --out discovery-out" ;;
+            report-only) args="--report-only --out discovery-out --state discovery-state/rejected.json" ;;
+            live) args="--out discovery-out --state discovery-state/rejected.json" ;;
+            *) echo "::error::Unknown mode $MODE"; exit 1 ;;
+          esac
+          node scripts/agents/discovery.mjs $args --max-pairs "$MAX_PAIRS"
+      - name: Keep the papers behind what was filed
+        if: env.MODE == 'live' && hashFiles('discovery-out/plan.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: discovery-plan
+          path: discovery-out/plan.json
+      - name: Keep the rejected candidates
+        if: always() && env.MODE != 'dry-run' && hashFiles('discovery-state/rejected.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: discovery-state
+          key: discovery-state-${{ github.run_id }}-${{ github.run_attempt }}
+      # Every mode uploads its working: the planned issues, the token usage and, under scan/, each
+      # lane's queries, notes, candidate list before any filter and dropped candidates with reasons
+      # (docs/agents.md, "What each run records"). The script writes model output and public web
+      # content (URLs, titles, and what the scan's code printed), never the request or the environment.
+      - name: Keep the planned issues, the token usage and the lane files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: discovery-${{ github.run_id }}
+          path: discovery-out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  archive:
+    # The papers behind each filed candidate (plan.json "papers", from its paper and preprint
+    # sources) go to the archival agent. It puts them in the bucket, and the archive build then
+    # sends them through the pipeline (kb/pipeline). A job of its own, so only it can dispatch.
+    needs: scan
+    if: always() && needs.scan.result == 'success' && (github.event_name == 'schedule' || inputs.mode == 'live')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # repository_dispatch to the archival agent
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: discovery-plan
+      - name: Ask the archival agent for the papers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f plan.json ] || { echo "nothing was filed"; exit 0; }
+          python3 - > archive.json <<'PY'
+          import json
+          papers = list(dict.fromkeys(p for e in json.load(open("plan.json")) for p in e.get("papers") or []))
+          print(json.dumps({"event_type": "archive-paper", "client_payload": {"papers": papers, "requested_by": "discovery"}}))
+          PY
+          n=$(python3 -c "import json; print(len(json.load(open('archive.json'))['client_payload']['papers']))")
+          [ "$n" -gt 0 ] || { echo "no papers to archive"; exit 0; }
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" --input archive.json
+          echo "asked the archival agent for $n papers" >> "$GITHUB_STEP_SUMMARY"

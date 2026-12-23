@@ -1,0 +1,43 @@
+name: Archive check bytes
+
+# Reads every stored article file from the bucket and checks it is an article and not a landing
+# page, an abstract or a cookie wall (kb/works/check_bytes.py). Started by hand. No model is
+# called. The files stay in the runner: the log holds counts and, for a file that fails, its work
+# id, hash, word count and origin URL.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: pip install -r kb/experiments/requirements.txt
+      - name: Pull the article files from the bucket
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          python kb/works/build.py > /dev/null
+          git checkout -- data/archive/works-report.json
+          mapfile -t keys < <(python kb/works/check_bytes.py --list-keys)
+          echo "${#keys[@]} article files"
+          args=(); for k in "${keys[@]}"; do args+=(--key "$k"); done
+          npx tsx scripts/archive/cli.ts pull --from r2 "${args[@]}" --quiet
+      - name: Check
+        run: python kb/works/check_bytes.py

@@ -1,0 +1,336 @@
+{
+  "schema_version": "1.1",
+  "release_id": "2026-12-22-4f761426eb80",
+  "released_at": "2026-12-22T16:29:27.000Z",
+  "counts": {
+    "model": 402,
+    "method": 624,
+    "configuration": 5683,
+    "pipeline": 133,
+    "service": 6,
+    "benchmark": 136,
+    "task": 567,
+    "protocol": 1668,
+    "evaluator": 9,
+    "dataset": 835,
+    "dataset_subset": 659,
+    "baseline": 82,
+    "evaluation": 25252,
+    "result": 52873,
+    "source": 3494,
+    "claim": 4624,
+    "use_case": 39
+  },
+  "coverage": {
+    "entity_schema_version": "1.1",
+    "entity_migration": {
+      "baseline_release": "2026-09-17-5054ddf2a281",
+      "note": "Separate models, methods, configurations, pipelines, hosted services, benchmarks, tasks, protocols and evaluators. IDs, printed scores and archived releases remain unchanged."
+    },
+    "acquisition_review": {
+      "date": "2026-09-19",
+      "scope": "Nine benchmark result collections; PEtab timing data remains quarantined. Source cells checked independently; not experimental reproduction."
+    },
+    "run_instructions": {
+      "review": "Official source instructions; not executed by rewire",
+      "guides": 300,
+      "documentation_audits": 39
+    },
+    "run_recipe_coverage": {
+      "recipes": 32,
+      "evaluations_with_verified_recipe_links": 17,
+      "top_level_benchmarks": 136,
+      "official_documentation_or_gap": 36,
+      "note": "Source-reviewed instructions and exact applicability links; execution receipts do not establish reproduction of published scores. Production contributions remain disabled."
+    },
+    "research_generator_sha256": "14d01fcbe7cce144376eeb0be5dc527a5a4ec615ba1c039134eebad74ed56beb",
+    "discrepancy_generator_sha256": "b66e5e32d74f9ce5721662f65087e15ca559bdd57db1ef1a75c0c4fa6dbe34b6",
+    "evidence_table_generator_sha256": "53e835a4b212bd058c7eef3215a72e4ddfd8f90d47a813f495b28d11c03b39e9",
+    "profile_coverage": {
+      "total": 1043,
+      "fact_status_counts": {
+        "source_checked": 7448,
+        "unreported": 1098,
+        "unextracted": 116,
+        "unavailable": 28,
+        "inapplicable": 298,
+        "unclassified": 0
+      },
+      "note": "Source review applies to individual cited claims. Missing fields and inaccessible evidence remain explicit; profile coverage is not independent experimental verification.",
+      "reviewed": 394,
+      "limited": 649
+    },
+    "benchmark_paper_review": {
+      "date": "2026-12-22",
+      "top_level_benchmarks": 136,
+      "benchmark_pages_with_results": 57,
+      "benchmark_pages_with_figures": 38,
+      "published_comparison_figures": 749,
+      "source_checked_result_rows": 52730,
+      "scope": "Counts derived from this release through the production relationship and chart gates. Figures are source-specific, and metric rows are not independent experiments. Source review is not reproduction."
+    },
+    "research_lanes": 9,
+    "search_entries": 660,
+    "legacy_papers": 100,
+    "legacy_result_rows": 149,
+    "source_inputs": [
+      {
+        "file": "data/entities/baselines.jsonl",
+        "sha256": "1d1d43423e1e1375f42e89761228fbab61718cce12221a4789d47cc4ec21536d"
+      },
+      {
+        "file": "data/entities/benchmarks.jsonl",
+        "sha256": "f45bb204abf0e71bd6a585c53ce7abc5290e0c76f78acbebcacc3d9273cec6f3"
+      },
+      {
+        "file": "data/entities/configurations.jsonl",
+        "sha256": "6b4e0f1dd83df5bf172aaa368075b5fcc15d90db1afc72596136a9d78dad5d75"
+      },
+      {
+        "file": "data/entities/dataset-subsets.jsonl",
+        "sha256": "6deb8d998b93f5a11e715f3a4ec1502eda6649e02a87f50eb8c5da91d4b383e6"
+      },
+      {
+        "file": "data/entities/datasets.jsonl",
+        "sha256": "e5acde15a4f82bae6c349692f50c4f95837b12ad5a21d573acd82c42382a317f"
+      },
+      {
+        "file": "data/entities/evaluators.jsonl",
+        "sha256": "14b6db28e85f3096813bc50d92887ed55638987429df4602053b620d9c0f7372"
+      },
+      {
+        "file": "data/entities/methods.jsonl",
+        "sha256": "d4af783cb833aaec80a02351ab8d41b08ae614555e97036c05b8ec0f4886903b"
+      },
+      {
+        "file": "data/entities/models.jsonl",
+        "sha256": "b28c456f066ccf2cbf9a5204e57c19ee6641558bd34484ae71c52e69317924df"
+      },
+      {
+        "file": "data/entities/pipelines.jsonl",
+        "sha256": "cc21395c339d4bae83e84f2715b936dd194255bcd3f53277b72504f025ea2070"
+      },
+      {
+        "file": "data/entities/protocols.jsonl",
+        "sha256": "4b4a0eb2209309af6bfe7a055d3498d84f9e0a1e8fe0f13120c54f15bae31137"
+      },
+      {
+        "file": "data/entities/services.jsonl",
+        "sha256": "3de4ff2e14ef5bfffa9bdaacbac1ceb4de01e2f49f168145d48efee33559a1eb"
+      },
+      {
+        "file": "data/entities/sources.jsonl",
+        "sha256": "63f8d383bf08c433bd8fad654c4651971e8692071eba0c1d258596a277bd1380"
+      },
+      {
+        "file": "data/entities/tasks.jsonl",
+        "sha256": "63c139f2966a1aafc1177dd838bc4a478271b44446528ac63d9fb9a109ca68f0"
+      },
+      {
+        "file": "data/entities/use-cases.jsonl",
+        "sha256": "f93b1d6d555d1b0c750e544287faadb466deba05161b5d9517b41ba9f1e1b275"
+      },
+      {
+        "file": "data/evidence/claims.jsonl",
+        "sha256": "bbc00d4eb979de3376c27dc9820c1b1e9f2bdf9c4b04e80745504a0123da2004"
+      },
+      {
+        "file": "data/evidence/evaluations.jsonl",
+        "sha256": "2846836efb78616626f620fd490a06753d1f389c82aaf0194a7b667fba72136f"
+      },
+      {
+        "file": "data/evidence/results.jsonl",
+        "sha256": "d53e6d1b97e522c2febed6b996e80638f22d9095407f2f2ade01559d4fb0fa89"
+      },
+      {
+        "file": "data/provenance/records.jsonl",
+        "sha256": "7c2d0e5b76cc56fad41f005763d38f434f65209dfec0bd6d0fa2d5c00e0c29b0"
+      },
+      {
+        "file": "data/omics/use-cases/sources/mfass-matched-study-intake.md",
+        "sha256": "0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d"
+      },
+      {
+        "file": "data/omics/use-cases/sources/amfr-pilot-readme.md",
+        "sha256": "a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43"
+      },
+      {
+        "file": "data/omics/use-cases/sources/clinical-priorities-2026-09-28.md",
+        "sha256": "57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7"
+      },
+      {
+        "file": "data/omics/use-cases/sources/research-priorities-2026-09-28.md",
+        "sha256": "1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0"
+      },
+      {
+        "file": "data/omics/use-cases/review.json",
+        "sha256": "c97804a941ad497d96d18f24ef944286021cd8603678a1088c45544c834c908e"
+      },
+      {
+        "file": "data/research/manifests.json",
+        "sha256": "bb5b7f5c8c26d1e1318706243135db8f6e9e5afbda48bf87941535f06c4b8662"
+      },
+      {
+        "file": "data/research/investigations.json",
+        "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+      },
+      {
+        "file": "data/omics/search-ledger.jsonl",
+        "sha256": "61eab7c10ac1fbab0764fe1d1780075291eac6e9f19099f66f7339999c3224e7"
+      }
+    ],
+    "use_cases": {
+      "schema_version": "1.0",
+      "input_sha256": "f7807621e8a1f40b7d694c62ceeea6c2d5d3a42a474dbfffc0645ce6f793f094",
+      "use_cases": 39,
+      "mappings": 764
+    },
+    "use_case_sources": [
+      {
+        "file": "use-case-source-0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d.md",
+        "sha256": "0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d"
+      },
+      {
+        "file": "use-case-source-1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0.md",
+        "sha256": "1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0"
+      },
+      {
+        "file": "use-case-source-57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7.md",
+        "sha256": "57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7"
+      },
+      {
+        "file": "use-case-source-a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43.md",
+        "sha256": "a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43"
+      }
+    ],
+    "research_schema_version": "1.0",
+    "total_records": 97634,
+    "public_records": 97086,
+    "counts": {
+      "model": 402,
+      "method": 624,
+      "configuration": 5683,
+      "pipeline": 133,
+      "service": 6,
+      "benchmark": 136,
+      "task": 567,
+      "protocol": 1668,
+      "evaluator": 9,
+      "dataset": 835,
+      "dataset_subset": 659,
+      "baseline": 82,
+      "evaluation": 25252,
+      "result": 52873,
+      "source": 3494,
+      "claim": 4624,
+      "use_case": 39
+    },
+    "quarantined_results": 439,
+    "scope_excluded_records": 85,
+    "source_checked_results": 52730,
+    "rewire_result_rows": 138,
+    "scope": "Specialist omics and molecular models; no clinical assistants or standalone medical imaging.",
+    "limitation": "A dated discovery and source-transcription review, not an exhaustive census or independent reproduction of external experiments."
+  },
+  "archive_sha256": "a0fc06b148c87d7817cf807d795cd5960b304b6f081a8b29132936524e2578e6",
+  "catalogue_sha256": "e24ff133c1e91556f457c5497ab582a4c841be981248a5a025a57fa70e712324",
+  "files": {
+    "catalogue.json": "e24ff133c1e91556f457c5497ab582a4c841be981248a5a025a57fa70e712324",
+    "records.jsonl": "be49530c8d18c3f8293408d21df8c3af6fe92504ba57498eea91caaa497e61a2",
+    "research-manifests.json": "094d85b5db39effb3f36e9bff9f7eb54ef8d71926f3e393d4db35cce1f7d52e8",
+    "research-readiness.json": "6bfc852b15407d4460b5c17e14b0c8f7e427b4d2d8ab682f9b649296c6e6fdcf",
+    "research-investigations.json": "7a126287825a323c03179052398bbed10d768c4848fac99fb889dd83de5d847b",
+    "use-cases.json": "c671a239f43bd8d9f97cd02a322e8afb5beb2070c445b37b5329240272e31693",
+    "use-case-source-0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d.md": "0af394e74888c01dbe2970d2e28b9bbacb4a83d355881feaaa3a704396a2074d",
+    "use-case-source-a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43.md": "a3208aa4537e8d28c56f68f4559299f31241c50b8d8b2b3776cba5f1718caa43",
+    "use-case-source-57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7.md": "57ebf436d7d92d349700d7f3cb533b80b88e4e15d0d3129e824bfa3b06ecdab7",
+    "use-case-source-1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0.md": "1f7c3d2d1e0ba852e4ae725bec2e77e55e0aa81496551242e3fbe9fee7662ae0"
+  },
+  "changelog": [
+    "Extractor: results from the paper's own repository, and PDF table labels with their group apart (#708)",
+    "Download the data files the extractor reads, and score linking where the store cannot check it (#707)",
+    "Compare: match rebuilt pinned results by content; record matcher round 3 (#706)",
+    "Score linking end to end on the cells the store can check, and keep moved pinned results (#710)",
+    "Writer: reuse existing evaluation ids, origin for the paper's own data files, direction from a printed arrow (#709)",
+    "Linking: sort the links the record writer dropped by what the written label names (#711)",
+    "Linking: a plain word from the middle of a system's name does not name it (#712)",
+    "Writer keeps the link when the extractor's system label is a split or an aggregate (#713)",
+    "Stop only the paper that reaches the spend cap, and let the rest run from stored outputs (#714)",
+    "Linking: a caption taken as a label does not decide the link; the gold-cell join trusts the name first (#715)",
+    "Count a new system as linked when its parent is also new (#717)",
+    "Writer creates a record for a paper's own new systems, judged by a model (#716)",
+    "Spreadsheet tables: sheet title kept as caption, a later name column labels its row (#718)",
+    "PDF article text is read with a tight word tolerance (#719)",
+    "Writer takes the metric step's decisions for headings its rules cannot name (#722)",
+    "Sheet title kept as the value's context, so the scorer still sees values outside a sample (#723)",
+    "Linking: the gold-cell join also says what the store measures at each cell (#720)",
+    "Figure page cut off at the length limit is asked again as grids (#724)",
+    "Headings sent to the metric step carry defining text (#725)",
+    "Scorer keys supplementary figures consistently and apart from main figures (#726)",
+    "Add a metric step to the e2e score, and score only cells the store gives a direction for (#721)",
+    "Record the metric step's full dev pass and its test pass (#727)",
+    "PDF table values keep a second label column in their row labels (#729)",
+    "Fix three faults in the metric step and one in the end-to-end truth; add a run trace (#728)",
+    "A number or range is never the system; XML tables get their caption (#731)",
+    "Add a Claude Agent SDK harness and run the metric step as an agent beside the fixed prompt (#732)",
+    "Count close metrics as right in the e2e metric step (#730)",
+    "Keep the agent's answers when it reaches its turn limit, and allow 30 turns (#733)",
+    "Queue agent-started pipeline runs apart from runs started by hand (#735)",
+    "archive-build: do not send repos-only uploads through the pipeline (#736)",
+    "Ask the metric agent once more to submit when it stops without answering (#734)",
+    "Pass a data deposit through the archive stage so its tables are read (#739)",
+    "Archival agent: Research Square preprints, whose Crossref DOI and first page carry a version suffix (#737)",
+    "Records stage cites any file's source; an interval or path is never the system (#738)",
+    "Compare finds a pinned result under a system of the same name (#740)",
+    "Ask the metric agent a paper's labels in batches of 100 (#741)",
+    "Link stage stops the run when the API account is out of credit (#743)",
+    "Stop the records stage when the API account is out of credit (#744)",
+    "Give the metric agent figures, sections and an image model (#745)",
+    "Give the agent a paper workspace with cited answers (#746)",
+    "Rebuild the archival agent as an Agent SDK agent with checked tools (#747)",
+    "Let a small model open a pasted find line, and score a session that records nothing (#748)",
+    "Let code settle plain cases before the archival agent, and trim what it reads (#749)",
+    "Stop the archival agent repeating, guessing URLs and swapping works (#750)",
+    "Keep each finished paper of a long agent run (#751)",
+    "Repair junk ids, know Hugging Face and lost Zenodo deposits, and end the archival agent at its verdict (#752)",
+    "Keep local agent runs inside the model's context (#753)",
+    "Run metric agent tuning rounds as switchable trials with a paired comparison (#755)",
+    "Add vague archival cases and a ledger of rounds; let the agent choose vague works (#756)",
+    "Budget a local session's whole context, not only its tool output (#757)",
+    "Limit page reading and point the archival agent to submit once it keeps a full text (#758)",
+    "Keep examples of the cells each e2e step loses, and a log of e2e rounds (#759)",
+    "Score a made system as linked only when it carries the store's name, and show the labels of lost cells (#760)",
+    "Fix two e2e scoring faults and score the writer's own rules on every run (#761)",
+    "Search the archival agent's citations by first author and year, and drop parts of works (#762)",
+    "Never take a split of the data or a summary statistic for the system (#763)",
+    "Score the writer's wrong answers and fix citation marks and summary labels taken for systems (#764)",
+    "Record archival round 5a: 24 of 24 vague dev cases, no wrong files (#765)",
+    "Record archival round 5b: all 48 vague dev cases right, no wrong files (#766)",
+    "Let the agent eval workflow run the hard set with trial changes (#767)",
+    "Send paid Claude calls through OpenRouter when the Anthropic API has no credit (#769)",
+    "Add majority voting to the metric agent and OpenRouter Claude prices (#768)",
+    "Log paid model runs and the gold set, add context-labels and generic-concepts trials (#770)",
+    "Measure what a paper's context adds to linking (#771)",
+    "Let the records stage name metrics with the metric agent (#772)",
+    "Add a majority vote to the model matcher and stop matching names that cut a version (#774)",
+    "Add the normalised source store (#775)",
+    "Pass a heading to its next label when the agent leaves the nearest one out (#773)",
+    "Settle id requests in code again on the archival fast path, and offer long pages as full text (#776)",
+    "Refuse not_found once the archival agent has chosen the paper (#777)",
+    "Add the archive and data specification, with a check for every rule (#778)",
+    "Write archive metadata that conforms to RO-Crate 1.2 (#780)",
+    "Check table addresses, version the parser, log PDF reader scores (#779)",
+    "Run a paper's metric agent sessions in parallel in the pipeline (#781)",
+    "Hold the archive rules on every pull request (#783)",
+    "Add the structure stage and put the store's address on every extracted value (#782)",
+    "Take archived file copies out of the repository, add a backup (#784)",
+    "Record the history rewrite and make the archive spec version 1.0 (#785)",
+    "Let the link stage read each value's context from the source store (#786)",
+    "Publish a stuck release on its existing tag without naming a target (#787)"
+  ],
+  "compatibility": {
+    "papers": "/benchmark-literature/papers.json",
+    "results": "/benchmark-literature/results.csv",
+    "note": "Historical compatibility files retain the original collection, including out-of-scope and unreviewed records. Use this release for current scoped data."
+  }
+}

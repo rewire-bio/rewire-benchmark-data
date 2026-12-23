@@ -1,0 +1,196 @@
+name: Agent eval
+
+# Scores a model step run as an agent in the Claude Agent SDK (kb/pipeline/agent) against the
+# fixed-prompt step on the same questions, and prints the ledger entry. Started by hand only.
+# Spends from ANTHROPIC_API_KEY (provider anthropic) or OPENROUTER_API_KEY (provider openrouter,
+# for example DeepSeek), up to cap_usd and no further; an image model (vision input, OpenRouter)
+# has its own cap on top. Agent answers are kept with the other model
+# answers in the bucket (derived/answers/llm/), so a rerun of the same questions costs nothing.
+# The entry is added to kb/pipeline/agent/ledger.jsonl by pull request, not by this workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: "Task (metric: which metric a heading names; context: what the paper's context adds to linking, gold only; tables: PDF table readers on the gold cells, toolset = arms from rules,page,image,text,pdf,crop)"
+        required: true
+        type: string
+        default: "metric"
+      set:
+        description: "dev, test, gold or hard (gold questions the writer rules miss)"
+        required: true
+        type: string
+        default: "gold"
+      papers:
+        description: "Score only the first N papers of the set (0 for all)"
+        required: true
+        type: string
+        default: "0"
+      provider:
+        description: "anthropic or openrouter"
+        required: true
+        type: string
+        default: "openrouter"
+      model:
+        description: "Model id (deepseek/deepseek-v4-pro, claude-sonnet-5-5, ...)"
+        required: true
+        type: string
+        default: "deepseek/deepseek-v4-pro"
+      effort:
+        description: "Effort for Claude models (low, medium, high, xhigh, max)"
+        required: true
+        type: string
+        default: "medium"
+      cap_usd:
+        description: "Hard stop for paid agent runs in this run, in US dollars"
+        required: true
+        type: string
+        default: "0"
+      toolset:
+        description: "text (search only), paper (figures, sections), paper+images, workspace (cited answers; tables, data, code), store (the workspace tools over the normalised store, PDF tables read by Luna inside cap_usd)"
+        required: true
+        type: string
+        default: "text"
+      vision:
+        description: "Image model for ask_image as model@cap_usd (google/gemini-3.8-flash@0.5), or none"
+        required: true
+        type: string
+        default: "none"
+      tweaks:
+        description: "Comma list of trial changes (kb/pipeline/agent/rounds.md), or empty"
+        required: false
+        type: string
+        default: ""
+      votes:
+        description: "Runs per session; the majority answer is kept (workspace toolset)"
+        required: false
+        type: string
+        default: "1"
+      repeat:
+        description: "0, or N to ask again instead of replaying stored answers (run-to-run noise)"
+        required: false
+        type: string
+        default: "0"
+      note:
+        description: "Why this run"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  # One run per setup at a time; different models, sets and settings run side by side.
+  group: agent-eval-${{ inputs.task }}-${{ inputs.provider }}-${{ inputs.model }}-${{ inputs.set }}-${{ inputs.toolset }}-${{ inputs.tweaks }}-${{ inputs.votes }}-${{ inputs.repeat }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      TASK: ${{ inputs.task }}
+      SET: ${{ inputs.set }}
+      PAPERS: ${{ inputs.papers }}
+      PROVIDER: ${{ inputs.provider }}
+      MODEL: ${{ inputs.model }}
+      CAP_USD: ${{ inputs.cap_usd }}
+      EFFORT: ${{ inputs.effort }}
+      NOTE: ${{ inputs.note }}
+      TOOLSET: ${{ inputs.toolset }}
+      VISION: ${{ inputs.vision }}
+      TWEAKS: ${{ inputs.tweaks }}
+      VOTES: ${{ inputs.votes }}
+      REPEAT: ${{ inputs.repeat }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Check the inputs
+        run: |
+          [[ "$TASK" =~ ^(metric|context|tables)$ ]] || { echo "::error::task must be metric, context or tables"; exit 1; }
+          [[ "$SET" =~ ^(dev|test|gold|hard)$ ]] || { echo "::error::set must be dev, test, gold or hard"; exit 1; }
+          [[ "$REPEAT" =~ ^[0-9]$ ]] || { echo "::error::repeat must be 0 to 9"; exit 1; }
+          [[ "$VOTES" =~ ^[1-9]$ ]] || { echo "::error::votes must be 1 to 9"; exit 1; }
+          [[ "$TWEAKS" =~ ^[a-z,-]*$ ]] || { echo "::error::tweaks must be a comma list of names"; exit 1; }
+          [[ "$PAPERS" =~ ^[0-9]+$ ]] || { echo "::error::papers must be a whole number"; exit 1; }
+          [[ "$PROVIDER" =~ ^(anthropic|openrouter)$ ]] || { echo "::error::provider must be anthropic or openrouter"; exit 1; }
+          [[ "$MODEL" =~ ^[a-z0-9./:-]+$ ]] || { echo "::error::model must be a model id"; exit 1; }
+          [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || { echo "::error::effort must be low, medium, high, xhigh or max"; exit 1; }
+          [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+          [[ "$TOOLSET" =~ ^(text|paper|paper\+images|workspace|store|(rules|docling|page|image|text|pdf|crop)(,(rules|docling|page|image|text|pdf|crop))*)$ ]] || { echo "::error::toolset must be text, paper, paper+images, workspace or store (or arms for task tables)"; exit 1; }
+          [[ "$VISION" =~ ^(none|[a-z0-9./:-]+@[0-9]+(\.[0-9]+)?)$ ]] || { echo "::error::vision must be none or model@cap_usd"; exit 1; }
+      - name: Add the answers stored in the bucket
+        run: scripts/ops/answers-sync.sh pull kb/linking/.cache
+      - name: Pull the bucket index and the papers' article files
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          mkdir -p "$RUNNER_TEMP/index" "$RUNNER_TEMP/objects"
+          for f in works.jsonl files.jsonl; do
+            aws s3 cp "s3://$R2_BUCKET/index/$f" "$RUNNER_TEMP/index/$f" --endpoint-url "$endpoint" --only-show-errors
+          done
+          data=(); [[ "$TOOLSET" == workspace || "$TOOLSET" == store ]] && data=(--data)
+          if [ "$TASK" = context ]; then
+            uv run python -m kb.pipeline.agent.context_probe keys --index "$RUNNER_TEMP/index" > "$RUNNER_TEMP/keys.txt"
+          elif [ "$TASK" = tables ]; then
+            uv run python -m kb.pipeline.agent.table_reader keys --index "$RUNNER_TEMP/index" > "$RUNNER_TEMP/keys.txt"
+          else
+            uv run python -m kb.pipeline.agent.cli keys --set "$SET" --papers "$PAPERS" --index "$RUNNER_TEMP/index" "${data[@]}" \
+              > "$RUNNER_TEMP/keys.txt"
+          fi
+          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") article files to read"
+          while read -r sha key; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/objects/$sha" --endpoint-url "$endpoint" --only-show-errors
+          done < "$RUNNER_TEMP/keys.txt"
+      - name: Score the agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          if [ "$TASK" = context ]; then
+            export LLM_PROVIDER="$PROVIDER"
+            uv run python -m kb.pipeline.agent.context_probe run --index "$RUNNER_TEMP/index" --objects "$RUNNER_TEMP/objects" \
+              --model "$MODEL" --effort "$EFFORT" --cap-usd "$CAP_USD" --cache kb/linking/.cache
+            exit 0
+          fi
+          if [ "$TASK" = tables ]; then
+            # Docling is installed only for its arm: it is large and no other step needs it.
+            [[ ",$TOOLSET," == *,docling,* ]] && uv pip install --quiet docling
+            uv run --no-sync python -m kb.pipeline.agent.table_reader run --index "$RUNNER_TEMP/index" --objects "$RUNNER_TEMP/objects" \
+              --arms "$TOOLSET" --model "$MODEL" --cap-usd "$CAP_USD" --cache kb/linking/.cache
+            exit 0
+          fi
+          reading=(--toolset "${TOOLSET%+images}")
+          [[ "$TOOLSET" == *+images ]] && reading+=(--images)
+          [[ "$TOOLSET" == store ]] && reading+=(--table-reader openai/gpt-5.6-luna)
+          [[ "$VISION" != none ]] && reading+=(--vision-model "${VISION%@*}" --vision-cap-usd "${VISION#*@}")
+          uv run python -m kb.pipeline.agent.cli "$TASK" --set "$SET" --papers "$PAPERS" --provider "$PROVIDER" \
+            --model "$MODEL" --effort "$EFFORT" --cap-usd "$CAP_USD" --objects "$RUNNER_TEMP/objects" --cache kb/linking/.cache \
+            "${reading[@]}" --tweaks "$TWEAKS" --votes "$VOTES" --repeat "$REPEAT" --transcripts "$RUNNER_TEMP/transcripts/transcripts.jsonl" --record "${NOTE:-workflow run}" | tee "$RUNNER_TEMP/out.txt"
+          {
+            echo '```'
+            grep -v '^LEDGER \|^PAPER ' "$RUNNER_TEMP/out.txt" | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the transcripts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-transcripts-${{ github.run_id }}
+          path: ${{ runner.temp }}/transcripts/
+          if-no-files-found: ignore
+      - name: Store new answers in the bucket
+        if: always()
+        run: scripts/ops/answers-sync.sh push kb/linking/.cache

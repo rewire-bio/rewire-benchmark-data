@@ -1,0 +1,5 @@
+parse_bucket	locators	resolved	resolved_pct
+full	40786	15717	38.5
+partial	3212	1569	48.8
+residue	8910	389	4.4
+unanchored	410	32	7.8

@@ -1,0 +1,205 @@
+"""Stage records: extracted values written as needs_review store records (kb/intake/records.py).
+
+Input: the extraction and the links. Output: the record batch, the systems it could not place
+(entity requests) and the metric names outside the vocabulary. The writer is owned by the intake
+thread; until it is merged this stage runs as a stub.
+
+The writer asks a matcher for each value's system, benchmark and dataset. It is given `ranked`,
+which repeats what the link stage decided when that stage ran `ranked`. When the link stage ran
+another matcher (the model), the writer is given that stage's system for each value instead.
+
+Eval, free: every record passes the contract model; every result links to an evaluation in the
+batch or the store; every record is needs_review; every result whose value has an address in the
+source store carries that address in `locator`; and how many extracted values became results.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from pydantic import BaseModel
+
+from kb.pipeline import legacy
+from kb.pipeline.agent import harness, step
+from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Structured, Work
+from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
+from kb.pipeline.stages.link import catalogue
+
+WRITER = "intake/records.py"
+METRICS = "linking/link_metric.py"
+SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
+
+
+def writer():
+    return legacy.file(WRITER, "kb_intake_records")
+
+
+def source_of(work: Work) -> str | None:
+    """The source record that cites the paper: the main article's, else that of any other file of
+    the work. An article fetched after its landing page was stored carries no source id of its own."""
+    for role in ("article-xml", "article-pdf", "article-html"):
+        for f in work.files:
+            if f.role == role and f.source_ids:
+                return sorted(f.source_ids)[0]
+    others = sorted(s for f in work.files for s in f.source_ids or [])
+    return others[0] if others else None
+
+
+def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
+    """The matcher the writer calls for each value: `ranked`, with the system the link stage chose
+    for that value when the link stage ran a matcher of its own."""
+    if not isinstance(links, Links) or links.matcher == "ranked":
+        return ranked
+    chosen = {d.pred_id: d for d in links.decisions}
+
+    def matcher(mention: dict[str, Any], cat: Any) -> dict[str, Any]:
+        found = ranked(mention, cat)
+        if mention["id"] not in chosen:
+            return found
+        decision = chosen[mention["id"]]
+        # `system_name` is what the paper calls a system with no record: the writer names the new one by it
+        named = (
+            {"system_name": decision.named, "system_quote": decision.quote or ""}
+            if decision.named and not decision.system
+            else {}
+        )
+        return {**found, "system": decision.system, **named}
+
+    return matcher
+
+
+def wrong_addresses(results: list[Any], extraction: Extraction) -> int:
+    """Results that do not carry the address extract gave their value (docs/spec, rule R6)."""
+    given = {r.pred_id: r.printed_at.model_dump() if r.printed_at else None for r in extraction.records}
+    return sum(
+        (r.attributes.get("locator") or {}).get("address") != given.get(r.attributes.get("extraction_id"))
+        for r in results
+    )
+
+
+class RecordsStage(Stage):
+    name = "records"
+    folder = "records"
+    output = RecordBatch
+
+    @property
+    def needs(self) -> tuple[str, ...]:  # type: ignore[override]
+        # the store toolset hands the agent the structure stage's document
+        store = step.chosen() and step.toolset() == "store"
+        return ("extract", "link", "structure") if store else ("extract", "link")
+
+    def ready(self) -> str | None:
+        return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
+
+    def settings(self) -> dict[str, Any]:
+        # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
+        agent = step.chosen()
+        if not agent:
+            return {}
+        store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
+        return {"metric_agent": ":".join(agent), **store}
+
+    def code_files(self) -> list[Path]:
+        if not legacy.exists(WRITER):
+            return []
+        return [Path(__file__), legacy.KB / WRITER, *SYSTEMS, *(step.CODE if step.chosen() else [])]
+
+    def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
+        extraction = inputs["extract"]
+        assert isinstance(extraction, Extraction)
+        source_id = source_of(work)
+        if not source_id:
+            raise Skip("the main article has no source record to cite")
+        w = ctx.settings.get("writer", writer)()
+        cat = ctx.settings.get("catalogue", catalogue)()
+        matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
+        title = (cat.store.records.get(source_id) or {}).get("name", "")
+        vocab = ctx.settings.get("vocab") or w.Vocab()
+        llm = legacy.module("llm")
+        make = ctx.settings.get(
+            "session",
+            lambda cap: llm.Session(
+                ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap, fallback=llm.FALLBACK
+            ),
+        )
+        session = make(ctx.budget.left)
+        judge = ctx.settings.get("systems", legacy.module("systems").judge)
+        name = ctx.settings.get("metrics")
+        if name is None and legacy.exists(METRICS):
+            name = legacy.module("link_metric").decide
+        metrics = (lambda headings: name(headings, "model", vocab, session, {source_id: title})) if name else None
+        agent = step.chosen()
+        runner = None
+        if agent:
+            cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
+            runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.left)
+            read = ctx.settings.get("read_object", lambda sha: None)
+            structured = inputs.get("structure")
+            document = structured.document if isinstance(structured, Structured) else None
+            metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document)
+        try:
+            out: dict[str, Any] = w.build(
+                extraction.model_dump(),
+                source_id,
+                title,
+                cat,
+                matcher,
+                vocab,
+                None,
+                decide=legacy.module("link_match").decisions,
+                reuse=ctx.settings.get("reuse_evaluations"),
+                systems=lambda candidates, paper: judge(candidates, paper, session),
+                metrics=metrics,
+            )
+        except (llm.BudgetExceeded, harness.BudgetExceeded) as stop:
+            raise Stop(str(stop)) from stop
+        except Exception as error:
+            if not out_of_credit(error):
+                raise
+            raise Stop(f"the API account has no credit left: {error}") from error
+        finally:
+            ctx.budget.charge(session.spent + (runner.spent if runner else 0.0))
+        return RecordBatch(
+            work_id=work.work_id,
+            records=out["records"],
+            entity_requests=out["entity_requests"],
+            metric_requests=out["metric_requests"],
+            counts=out["counts"],
+        )
+
+    def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
+        assert isinstance(output, RecordBatch)
+        extraction = inputs["extract"]
+        assert isinstance(extraction, Extraction)
+        ids = {r.id for r in output.records}
+        cat = ctx.settings.get("catalogue", catalogue)()
+        known = cat.store.records
+        results = [r for r in output.records if r.kind == "result"]
+        dangling = sum(
+            1 for r in output.records for link in r.links if link.target_id not in ids and link.target_id not in known
+        )
+        orphan = sum(1 for r in results if not any(link.relation == "evaluation" for link in r.links))
+        not_review = sum(r.status != "needs_review" for r in output.records)
+        n_values = len(extraction.records)
+        metrics: dict[str, float | int | None] = {
+            "records": len(output.records),
+            "results": len(results),
+            "kept_share": round(len(results) / n_values, 4) if n_values else None,
+            "dangling_links": dangling,
+            "results_without_evaluation": orphan,
+            "not_needs_review": not_review,
+            "with_address": sum("address" in (r.attributes.get("locator") or {}) for r in results),
+            "wrong_address": wrong_addresses(results, extraction),
+            "entity_requests": len(output.entity_requests),
+            "metric_requests": len(output.metric_requests),
+            "system_linked": output.counts.get("system_linked"),
+        }
+        problems = [
+            m
+            for m in ("dangling_links", "results_without_evaluation", "not_needs_review", "wrong_address")
+            if metrics[m]
+        ]
+        return EvalResult(
+            status="fail" if problems else "pass", metrics=metrics, notes=[f"{m}: {metrics[m]}" for m in problems]
+        )

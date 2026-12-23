@@ -1,0 +1,278 @@
+name: Pipeline run
+
+# Runs papers through the pipeline (kb/pipeline: archive, extract, link, records, compare) and
+# scores each stage. Outputs live in the bucket beside the papers:
+#
+#   derived/<stage>/<version>/<paper>.json     one envelope per paper and stage version
+#   derived/runs/<run>.json                    the run report, with every stage's eval
+#
+# Earlier outputs are pulled from the bucket first, so a run redoes only what changed, and
+# `from` starts at a later stage from the stored outputs of the earlier ones. The extract stage
+# also adopts what the bucket runner stored under derived/extractions/<version>/.
+# Model calls spend from ANTHROPIC_API_KEY up to cap_usd and no further; cap 0 replays stored
+# answers only. The log and the report hold counts and scores, never paper text.
+#
+# While it runs, the log says each stage a paper starts and ends, a failed stage's traceback when
+# it fails, and every minute what each paper in flight is doing. The same events, with every model
+# call, agent session and tool call, are in derived/runs/<run>.events.jsonl (kb/pipeline/events.py).
+#
+# Started by hand, or by repository_dispatch type pipeline-run with client_payload
+# {"papers": [work ids], "from", "to", "cap_usd"}: the archive build sends one for the papers it has
+# just filed. A dispatched run spends at most the repository variable PIPELINE_AUTO_CAP_USD
+# (default 0, so new papers wait for stored answers or a run started by hand with a cap).
+
+on:
+  workflow_dispatch:
+    inputs:
+      papers:
+        description: "Work ids, separated by spaces (leave empty to use gold or all)"
+        required: false
+        type: string
+        default: ""
+      set:
+        description: "When no papers are named: the dev gold papers, or every paper with a full text"
+        required: true
+        type: choice
+        options: [gold, all]
+        default: gold
+      limit:
+        description: "Most papers in this run when none are named (0 for no limit)"
+        required: true
+        type: string
+        default: "1"
+      from:
+        description: "First stage to run (archive, extract or intake, link, records, compare)"
+        required: true
+        type: string
+        default: "archive"
+      to:
+        description: "Last stage to run"
+        required: true
+        type: string
+        default: "compare"
+      cap_usd:
+        description: "Hard stop for paid model calls in this run, in US dollars"
+        required: true
+        type: string
+        default: "0"
+      force:
+        description: "Rerun stages from 'from' even when their outputs are current"
+        required: false
+        type: boolean
+        default: false
+      table_reader:
+        description: "Reader of PDF tables for the structure stage: a model id priced in kb/pipeline/agent/table_reader.py (paid inside cap_usd, each page once), ruling-lines, or none (PDF tables not read; also when cap_usd is 0)"
+        required: false
+        type: string
+        default: "openai/gpt-5.6-luna"
+      link_matcher:
+        description: "Matcher of the link stage: resolve (the ranked links, then for values left unlinked a model names the system from the source store and matches it; paid inside cap_usd, and ranked alone when cap_usd is 0), ranked (free) or model (paid)"
+        required: false
+        type: choice
+        options: [resolve, ranked, model]
+        default: resolve
+      link_resolve_model:
+        description: "With link_matcher resolve: the model that names and matches (deepseek/deepseek-v4.1-flash needs llm_provider openrouter; empty: Haiku 5.5)"
+        required: false
+        type: string
+        default: "deepseek/deepseek-v4.1-flash"
+      link_context:
+        description: "What the link stage is shown around each value: extractor (its labels as extracted) or store (plus the row and column labels and caption the source store prints there)"
+        required: false
+        type: choice
+        options: [extractor, store]
+        default: extractor
+      link_voters:
+        description: "With link_matcher model: comma-separated Claude models that each answer; the majority wins (empty: Opus alone)"
+        required: false
+        type: string
+        default: ""
+      llm_provider:
+        description: "Where paid Claude calls go: anthropic (ANTHROPIC_API_KEY) or openrouter (OPENROUTER_API_KEY); same models and cache"
+        required: false
+        type: choice
+        options: [openrouter, anthropic]
+        default: openrouter
+      metric_agent:
+        description: "Name metrics in the records stage with the metric agent, <provider>:<model> (e.g. openrouter:deepseek/deepseek-v4.1-flash); empty keeps the one-call step"
+        required: false
+        type: string
+        default: ""
+      metric_toolset:
+        description: "What the metric agent reads: workspace (it parses the files itself) or store (the tables and passages of the structure stage)"
+        required: false
+        type: choice
+        options: [workspace, store]
+        default: workspace
+  repository_dispatch:
+    types: [pipeline-run]
+
+permissions:
+  contents: read
+
+# Runs the agents start (repository_dispatch) queue apart from runs started by hand, so a large
+# agent run never holds back or replaces an evaluation run. Both write per-paper files under
+# derived/<stage>/<version>/, so two runs at once only rewrite the same content.
+concurrency:
+  group: pipeline-run-${{ github.event_name == 'repository_dispatch' && 'agents' || 'manual' }}
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  PAPERS: ${{ inputs.papers || join(github.event.client_payload.papers, ' ') }}
+  SET: ${{ inputs.set || 'gold' }}
+  LIMIT: ${{ inputs.limit || '0' }}
+  FROM: ${{ inputs.from || github.event.client_payload.from || 'archive' }}
+  TO: ${{ inputs.to || github.event.client_payload.to || 'compare' }}
+  # A dispatched run never spends more than the repository's automatic cap.
+  CAP_USD: ${{ inputs.cap_usd || vars.PIPELINE_AUTO_CAP_USD || '0' }}
+  FORCE: ${{ inputs.force || false }}
+  PIPELINE_LINK_MATCHER: ${{ inputs.link_matcher || 'resolve' }}
+  PIPELINE_LINK_CONTEXT: ${{ inputs.link_context || 'extractor' }}
+  PIPELINE_LINK_RESOLVE_MODEL: ${{ inputs.link_resolve_model || 'deepseek/deepseek-v4.1-flash' }}
+  PIPELINE_TABLE_READER: ${{ inputs.table_reader || 'openai/gpt-5.6-luna' }}
+  LLM_PROVIDER: ${{ inputs.llm_provider || 'openrouter' }}
+  PIPELINE_LINK_VOTERS: ${{ inputs.link_voters || '' }}
+  PIPELINE_METRIC_AGENT: ${{ inputs.metric_agent || '' }}
+  PIPELINE_METRIC_TOOLSET: ${{ inputs.metric_toolset || 'workspace' }}
+  ROOT: ${{ github.workspace }}/.pipeline
+  PYTHONUNBUFFERED: "1"  # every line reaches the log as it is printed
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Check the inputs
+        run: |
+          [[ "$LIMIT" =~ ^[0-9]{1,4}$ ]] || { echo "::error::limit must be 0 to 9999"; exit 1; }
+          [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+          for s in "$FROM" "$TO"; do
+            [[ "$s" =~ ^(archive|file|structure|extract|intake|link|records|write|build|compare)$ ]] || { echo "::error::unknown stage $s"; exit 1; }
+          done
+          [ "$GITHUB_EVENT_NAME" = repository_dispatch ] && [ -z "$PAPERS" ] && { echo "no papers named; nothing to do"; exit 1; }
+          for p in $PAPERS; do
+            [[ "$p" =~ ^[A-Za-z]+:[A-Za-z0-9._/:-]+$ ]] || { echo "::error::not a work id: $p"; exit 1; }
+          done
+          args=()
+          # Named papers all run; the limit only trims a whole set.
+          if [ -n "$PAPERS" ]; then
+            for p in $PAPERS; do args+=(--paper "$p"); done
+          else
+            args+=("--$SET")
+            [ "$LIMIT" != "0" ] && args+=(--limit "$LIMIT")
+          fi
+          echo "CHOICE=${args[*]}" >> "$GITHUB_ENV"
+          echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+      - name: Restore stored model answers
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/experiments/.cache
+          key: bucket-answers-${{ github.run_id }}
+          restore-keys: bucket-answers-
+      - name: Add the extraction experiment's stored answers
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/experiments/.cache
+          key: extraction-answers-${{ github.run_id }}
+          restore-keys: extraction-answers-
+      - name: Add the answers stored in the bucket
+        run: scripts/ops/answers-sync.sh pull
+      - name: Pull the bucket index, the papers' files and the stored stage outputs
+        run: |
+          # The bucket's index lists every archived work and file, papers from the archival agent included.
+          mkdir -p "$ROOT/index" "$ROOT/objects"
+          for f in works.jsonl files.jsonl; do
+            aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+          echo "CHOICE=$CHOICE --index $ROOT/index" >> "$GITHUB_ENV"
+          # shellcheck disable=SC2086
+          uv run pipeline sources $CHOICE --index "$ROOT/index" --keys > "$RUNNER_TEMP/keys.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
+          while read -r sha key; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
+          done < "$RUNNER_TEMP/keys.txt"
+          uv run pipeline stages | tee "$RUNNER_TEMP/stages.txt"
+          while read -r stage version _; do
+            [ "$version" = "stub" ] && continue
+            folder=$(uv run python -c "from kb.pipeline.stages import default; print({s.name: s.folder for s in default()}['$stage'])")
+            aws s3 sync "s3://$R2_BUCKET/derived/$folder/$version/" "$ROOT/derived/$folder/$version/" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+            if [ "$stage" = extract ]; then
+              aws s3 sync "s3://$R2_BUCKET/derived/extractions/$version/" "$ROOT/derived/extractions/$version/" \
+                --endpoint-url "$ENDPOINT" --only-show-errors
+            fi
+          done < "$RUNNER_TEMP/stages.txt"
+          find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored outputs pulled:"
+      - name: Run
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}  # reads public repositories of papers at a higher hourly limit
+        run: |
+          extra=()
+          [ "$FORCE" = "true" ] && extra+=(--force)
+          # The two-step linker and the PDF table reader are paid. A run given no money links with
+          # the free matcher alone and leaves PDF tables unread.
+          if [ "${CAP_USD%.*}" = "0" ] && [ "${CAP_USD#*.}" = "$CAP_USD" ]; then
+            if [ "$PIPELINE_LINK_MATCHER" = "resolve" ]; then
+              echo "cap_usd is 0: linking with the ranked matcher alone"
+              export PIPELINE_LINK_MATCHER=ranked
+            fi
+            case "$PIPELINE_TABLE_READER" in
+              ""|none|ruling-lines) ;;
+              *) echo "cap_usd is 0: PDF tables are not read"; export PIPELINE_TABLE_READER= ;;
+            esac
+          fi
+          [ "$PIPELINE_TABLE_READER" = "none" ] && export PIPELINE_TABLE_READER=
+          # shellcheck disable=SC2086
+          uv run pipeline run $CHOICE --objects "$ROOT/objects" --from "$FROM" --to "$TO" --cap-usd "$CAP_USD" --root "$ROOT" \
+            --summary "$RUNNER_TEMP/summary.md" "${extra[@]}"
+      - name: Report
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          # What the run did, from its events: also there when the run was stopped or timed out.
+          if uv run pipeline status --root "$ROOT" > "$RUNNER_TEMP/status.txt" 2>/dev/null; then
+            { echo; echo '```'; cat "$RUNNER_TEMP/status.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Store the outputs in the bucket
+        if: always()
+        run: |
+          [ -d "$ROOT/derived" ] || exit 0
+          for folder in "$ROOT"/derived/*/; do
+            name=$(basename "$folder")
+            [ "$name" = extractions ] && continue  # the bucket runner's own folder
+            aws s3 sync "$folder" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+          echo "stored under derived/ in the bucket"
+      - name: Keep the run report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-report-${{ github.run_id }}
+          path: .pipeline/derived/runs/
+          if-no-files-found: ignore
+      - name: Store new answers in the bucket
+        if: always()
+        run: scripts/ops/answers-sync.sh push
+      - name: Keep the paid answers for later runs
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: kb/experiments/.cache
+          key: bucket-answers-${{ github.run_id }}

@@ -1,0 +1,72 @@
+# End-to-end rounds on the dev gold papers
+
+Each row is one `pipeline run --gold` in the `pipeline.yml` workflow (set gold, limit 0). The
+end-to-end score (e2e) is the share of scored cells that are extracted, recorded, linked to the
+right system, given the right metric and comparison-ready (`kb/pipeline/e2e.py`). The steps are
+cumulative: each column is the share still right after that step.
+
+Rules for a round: change one thing, replay, and keep the change only if its step and e2e rise.
+Write the row whether the change is kept or not, so an idea that failed is not tried again. The
+run report (artifact of the run) holds the per-paper counts and, since round 9, examples of the
+cells each step lost.
+
+| # | Date (UTC) | Run | Change tried | Cells | Extr. | Rec. | Linked | Metric | Ready (e2e) | Kept? |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 19 Dec 00:13 | 50412422737 | first full replay | 11,393 | | | | | 0.0007 | scoring artefact, fixed by PR 707 |
+| 2 | 19 Dec 01:36 | 50425647342 | extractor bda1bcefd344 | | 0.88 | 0.84 | 0.61 | | 0.02 | yes |
+| 3 | 19 Dec 03:26 | 50437327468 | compare by content, origin and direction (PRs 706, 709, 710) | 1,457 | 0.92 | 0.89 | 0.54 | | 0.06 | yes |
+| 4 | 19 Dec 04:43 | 50444522701 | records makes a paper's new systems (PR 716); new-system rule (PR 717) | 1,548 | 0.91 | 0.87 | 0.52 | | 0.13 | yes |
+| 5 | 19 Dec 05:19 | 50447967413 | extractor 382a205934ff | | | | 0.64 | | 0.20 | yes |
+| 6 | 19 Dec 07:44 | 50461094020 | metric step in e2e, directed cells only (PR 721); extractor e2a2f0778024 | 922 | 0.91 | 0.88 | 0.59 | 0.25 | 0.25 | yes (stricter scoring) |
+| 7 | 19 Dec 12:01 | 50484533508 | metric step reads concept names, close metrics count (PRs 728, 730); extractor 3724c8b86e9f | 625 | 0.93 | 0.89 | 0.76 | 0.50 | 0.46 | yes |
+| 8 | 19 Dec 13:52 | 50495204154 | link stage with the model matcher (PR 740) | | | | | | | no result: API credit spent |
+| 9 | 21 Dec 21:15 | 50900325441 | baseline on main 441432b (data deposits read, PRs 738-744); 15 papers, 3 stop at records (need a paid call) | 609 | 0.931 | 0.890 | 0.749 | 0.491 | 0.473 | baseline |
+| 10 | 21 Dec 21:58 | 50908694974 | scoring: a system the writer made for a "new" cell must carry all words of one of the store's names for it (round 9 counted "- hit labels" as GLM-5.1) | 609 | 0.931 | 0.890 | 0.608 | 0.447 | 0.447 | stricter scoring; too strict for short forms ("BLASSO") |
+| 11 | 21 Dec 22:36 | 50916041980 | scoring: a short written name inside the store's name also counts; the store truth is not joined to a gold cell whose metric concept is another (s41598: one value printed as VarDict's F1 and its precision) | 550 | 0.944 | 0.902 | 0.607 | 0.440 | 0.438 | yes (eval fix: 59 cells the store truth joined to the wrong metric drop out). Writer rules, free: system named 0.824, system agrees 0.770, metric agrees 0.810 |
+| 12 | 21 Dec 22:37 | 50916190741 | writer: a split of the data ("split 4", "fold 2") or a summary statistic ("mean", "median", "mean and standard deviation") is never the system (acs.jcim.4c00467) | 218 | | | | | (not comparable: 13 papers, 5 stop at records for paid judge calls) | yes: writer system named 0.824 to 0.848, system agrees 0.770 to 0.795, metric agrees 0.810 unchanged |
+| 13 | 21 Dec 23:25 | 50924678471 | writer: an ablation row ("- hit labels", "w/o MSA") is written as the system named above it in the same table, "GLM-5.1 without hit labels" (arxiv:2609.11877) | 218 | | | | | (not comparable: arxiv:2609.11877 stops at records) | no, for now: system named 0.848 to 0.851 but system agrees 0.795 to 0.791 (gold names ablation rows differently from the store). Code kept in commit da3a54f; recheck end to end when credit returns |
+| 14 | 21 Dec 23:50 | 50927053710 | eval: the link stage notes list the writer's commonest wrong systems and metrics per gold paper (no score change expected) | | | | | | | yes: scores as round 12 (system named 0.848, agrees 0.795, metric 0.810); notes show the misses |
+| 15 | 22 Dec 00:00 | 50928661140 | eval: the gold's older concept names count as the vocabulary's ("f1" is f1-score, "auc-roc" is auroc: 840 dev gold cells); notes show the value's labels | | | | | | | yes (eval fix): writer metric agrees 0.810 to 0.847; system scores unchanged |
+| 16 | 22 Dec 00:10 | 50929980061 | writer: a citation mark is cut from the system ("BPMF [41]"); a statistic with a unit ("median (eV)"), "all"/"overall"/"total" and a printed value ("0.045 ± 0.06") are never the system | | | | | | | yes: system named 0.848 to 0.864, agrees 0.795 to 0.822, metric 0.847; written 0.987 to 0.973 (acs.jcim and sciadv values whose only labels are a statistic or a printed value, written before under that label, so wrong either way) |
+| 17 | 22 Dec 08:05 | 51005931183 | paid calls of the records stage (systems judge Haiku, metric step Sonnet) go to the same Claude models through OpenRouter (Anthropic API refuses until 1 Jan): first end-to-end score of rounds 12 to 16 | 871 | 0.964 | 0.935 | 0.634 | 0.504 | 0.472 | new baseline: all 18 papers through records for the first time since round 7 ($0.37 on OpenRouter); not comparable with rounds 9 to 11 (550 to 609 cells) |
+| 18 | 22 Dec 08:16 | 51007913837 | link stage with the model matcher (Opus picks among candidates, PR 740; round 8 never finished), through OpenRouter | 871 | | | | | | partly: $7.86 cap reached after 4 papers (Opus costs $0.04 to $1.82 a paper; the answers of the 14 cut off are cached). On the 4 it finished: linked +92 cells (2609.11877 166 to 186, acs.jcim 20 to 60, bioadv 0 to 12), ready +22. Opus matcher kept as the target to beat on cost |
+| 19 | 22 Dec | 51012008900 | link: majority vote of Opus, Sonnet and Haiku | | | | | | | cancelled before it started: Opus alone costs too much for a full pass |
+| 20 | 22 Dec 08:44 | 51013145635 | link: the model matcher with Haiku alone (1/40 of Opus price) | 871 | 0.964 | 0.935 | 0.669 | 0.483 | 0.456 | no: linked rises 0.634 to 0.669 but e2e falls 0.472 to 0.456 ($1.17, 65 min) |
+| 21 | 22 Dec 09:53 | 51026553904 | link and writer, free (found by the design thread): the writer's matcher hides the paper's own records by the store's paper key, not the source id (acs.jcim RhoMax and 7 more papers); a name that cuts a version number is no match ("Claude Sonnet 4" in "Claude Sonnet-4.6") | 871 | 0.964 | 0.935 | 0.630 | 0.454 | 0.421 | no: the paper key gains acs.jcim (linked 20 to 60, but its metric is still 0) and loses zenodo.22998005 (linked 198 to 151: its methods are the deposit's own records, which the key then hides while the e2e truth counts them existing). Version cut alone kept: 2609.11877 linked +4, ready +2 |
+| 21b | 22 Dec 10:07 | 51029350241 | round 21 without the paper key: only "a name that cuts a version is no match" | 871 | 0.964 | 0.935 | 0.638 | 0.506 | 0.474 | yes: e2e 0.472 to 0.474 |
+| 22 | 22 Dec 11:29 | 51045272794 | records: the metric agent (DeepSeek V4.1 Flash with the paper's files, PR 772) names the headings the writer's rules cannot, in place of the one-call step | 332 | | | | | | no result: the $3 cap was spent after 3 papers (the agent runs about 20 sessions a paper, one after another; PR 781 runs 6 at once). Answers paid for are cached |
+| 23 | 22 Dec | 51062599563 | writer: an ablation row ("- hit labels") is written as the system above it without that part, so five models' rows no longer merge into one system (round 13 rule, now scored end to end) | | | | | | | cancelled at Tim's request while the harness is improved |
+| 24 | 22 Dec 17:28 | 51122455623 | no change to linking: first replay with the structure stage and addresses on extracted values (PR 782, 786, 789), ranked matcher | 871 | 0.964 | 0.935 | 0.638 | 0.506 | 0.474 | baseline: same as 21b. extract with_address 0.62 (papers held only as PDF about 0.05); free; about 27 min |
+| 25 | 22 Dec 18:38 | 51137823716 | link: the two-step linker alone (link_matcher=resolve, DeepSeek V4.1 Flash, one question per label per table), with the union and strict intersection description fix (PR 793) | 871 | 0.964 | 0.935 | 0.673 | 0.503 | 0.475 | no: the $0.50 cap was spent on 4 of 18 papers (link took 1,297 s and 853 s on two). acs.jcim linked 20 to 60 of 60 (metric still 0); s41436 26 down to 16 of 29; arxiv:2605.25388 linked none of 6,190 values. Next: keep the ranked links, ask only about the rest, six calls at once |
+| 26 | 22 Dec 19:31 | 51149208341 | link: the ranked links are kept and the two-step linker (DeepSeek V4.1 Flash, link_matcher=resolve) is asked only about values left unlinked; reading calls six at once (PR 795) | 871 | 0.964 | 0.935 | 0.703 | 0.525 | 0.493 | yes: linked 556 to 612 of 814, no paper lost a link; acs.jcim 20 to 60 (metric still 0), bioadv.vbaf071 0 to 12 and ready, 2026.08.09.743676 0 to 4. $0.79, link 34 to 236 s a paper, 30 min. Left: zenodo.22998005 107 (Union, StrictIntersection: the name search never offers the majority-vote record), 2609.11877 47, 08.09 25, sciadv 16 |
+| 26b | 22 Dec 20:10 | 51149447667 | structure and extract only: the PDF table reader on (table_reader=openai/gpt-5.6-luna) | | | | | | | yes: extract with_address 0.62 to 0.71; the structure eval passes on all 18 papers (14 before); 2609.11877 0.05 to 0.54, 2026.03.02.709004 0.04 to 0.35, 2026.08.09.743676 0.21 to 0.58, zenodo.22998005 0.63 to 0.99. $0.23. Structure took 846 s on sciadv.ady9432 and 302 s on 2026.03.02.709004 |
+
+Free fixes found in round 10's examples, for the writer (records stage):
+- table headings taken for the system: "split 4", "mean", "median", "- hit labels", "- screen desc."
+  (ablation rows of the paper's own model);
+- bare sizes as systems ("100M", "4B" for GenomeOcean) and run modes ("HS", "HS-F" for DRAGEN):
+  need the caption or paper to name the system.
+Writer changes alter the questions the systems judge (a paid Haiku call) is asked, so they can only
+be scored end to end once API credit is back (23 Dec).
+
+Stage evals in round 9: extract F1 0.814 (PDF tables 0.60, text 0.67); link found 0.67, wrong 0.05;
+records kept 0.90; compare comparison_ready 0.62, pinned kept 0.27.
+
+Writer misses in round 14's notes (commonest per paper), the next fixes to try:
+- arxiv:2605.25388: the metric of its heatmaps ("Macro-F1", "Recall", "Precision": 4,000 cells) is in no
+  label the extractor keeps (labels "CNN | ALL | Taxon-G"): an extractor fix (panel titles), not the writer's;
+  NTv3 checkpoints written as the figure group "DNA Foundation Models (Phage-specific Coverage)";
+- citation marks kept in the system: "BPMF [41]", "MAML (w/ BPMF embs.) [12, 41]";
+- statistics with a unit and printed values taken for the system: "median (eV)", "0.045 ± 0.06";
+- strata joined to the system: "CADD_phred - BRCA1"; "all", "Healthy", "snv" taken for the system.
+
+Losses in round 9 (run 50902870314, same outputs, with examples):
+- metric 78 on arxiv:2609.11877 (recall written as proportion, proportion as source-defined-measure),
+  43 on acs.jcim.4c00467 (MAE and median AE written as source-defined-measure), 14 on s41436 (counts
+  as source-defined-measure), 16 on s41598 (precision, recall and F1 swapped).
+- linked 29 on 2026.08.09.743676 (configs "100M" etc. for GenomeOcean), 20 on acs.jcim, 21 on
+  2609.11877, 12 on bioadv.vbaf071 ("HS", "HS-F" for DRAGEN).
+- ready 11 on 2609.11877: system lacking for configs named after table headings ("- hit labels").
+
+Stage evals in round 7: extract F1 0.81 (PDF tables 0.50, text 0.67); link found 0.67, wrong 0.05;
+records kept 0.89; compare comparison_ready 0.60, pinned kept 0.15.

@@ -1,0 +1,124 @@
+name: Linking items from extractions
+
+# Builds linking benchmark v2 from the extractions in the bucket (kb/linking/link_items.py): each
+# paper's extractor records joined to the stored results of the same paper by printed value.
+# Reads derived/extractions/ and derived/extract/, writes derived/linking-items/<name>/, and
+# scores a matcher on the items. Free unless matcher is "model", which spends from
+# ANTHROPIC_API_KEY up to cap_usd. Started by hand only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Folder name under derived/linking-items/ (letters, digits, dot, dash)"
+        required: true
+        type: string
+        default: "v2"
+      matcher:
+        description: "Matcher to score on the items (ranked, whole-label, model, ...)"
+        required: true
+        type: string
+        default: "ranked"
+      set:
+        description: "dev or test (split by paper id, as in v1), or gold for every item"
+        required: true
+        type: string
+        default: "dev"
+      cap_usd:
+        description: "Hard stop for paid model calls in this run, in US dollars"
+        required: true
+        type: string
+        default: "0"
+      note:
+        description: "Why this run"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linking-eval
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/experiments/requirements.txt
+      - name: Restore paid answers from earlier runs
+        uses: actions/cache/restore@v4
+        with:
+          path: kb/linking/.cache
+          key: linking-answers-${{ github.run_id }}
+          restore-keys: linking-answers-
+      - name: Add the answers stored in the bucket
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: scripts/ops/answers-sync.sh pull kb/linking/.cache
+      - name: Fetch the extractions
+        run: |
+          set -o pipefail
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          for prefix in derived/extractions derived/extract; do
+            aws s3 cp "s3://$R2_BUCKET/$prefix" "$RUNNER_TEMP/in/$prefix" --recursive --exclude "*" --include "*.json" \
+              --endpoint-url "$endpoint" --only-show-errors || echo "nothing under $prefix"
+          done
+          find "$RUNNER_TEMP/in" -name '*.json' | sed 's|/[^/]*$||' | sort | uniq -c | sed "s|$RUNNER_TEMP/in/||"
+      - name: Build the items and score the matcher
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          NAME: ${{ inputs.name }}
+          MATCHER: ${{ inputs.matcher }}
+          SET: ${{ inputs.set }}
+          CAP_USD: ${{ inputs.cap_usd }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          set -o pipefail
+          [[ "$NAME" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::name must be letters, digits, dot or dash"; exit 1; }
+          [[ "$MATCHER" =~ ^[a-z-]+$ ]] || { echo "::error::matcher must be a matcher name"; exit 1; }
+          [[ "$SET" =~ ^(dev|test|gold)$ ]] || { echo "::error::set must be dev, test or gold"; exit 1; }
+          [[ "$CAP_USD" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::cap_usd must be a number"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/items"
+          python kb/linking/link_items.py --extractions "$RUNNER_TEMP/in" --out "$RUNNER_TEMP/items/$NAME.jsonl.gz" | tee "$RUNNER_TEMP/out.txt"
+          python kb/linking/link_score.py --matcher "$MATCHER" --items "$RUNNER_TEMP/items/$NAME.jsonl.gz" --set "$SET" \
+            --cap-usd "$CAP_USD" --show-errors 40 --record "${NOTE:-workflow run}" | tee -a "$RUNNER_TEMP/out.txt"
+          aws s3 cp "$RUNNER_TEMP/items/$NAME.jsonl.gz" "s3://$R2_BUCKET/derived/linking-items/$NAME/items.jsonl.gz" \
+            --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" --only-show-errors
+          {
+            echo '```'
+            grep -v '^LEDGER ' "$RUNNER_TEMP/out.txt" | head -60
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Store new answers in the bucket
+        if: always()
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: scripts/ops/answers-sync.sh push kb/linking/.cache
+      - name: Keep paid answers, also when the run stopped at the cap
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: kb/linking/.cache
+          key: linking-answers-${{ github.run_id }}

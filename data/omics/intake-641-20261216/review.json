@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-16T03:39:16Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #641: intake-641-20261216-method-kipert. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "27afdb8fb1f27afa40f2eef729d69266accb35e7a2488e0ab51e005b45cc4c01",
+    "kg.json": "228afff71a3bbf276ece0cdf108388625fdf6010e314ed00f4f33886792a0a4d"
+  },
+  "source_artifacts": {
+    "intake-641-20261216-source-kipert-predicts-responses-to-single-and-double-gene-perturba": "7a037ab7476ed4dfa6664b69f6496dc0bdc656851b92e9a7316a2a0b12d63a7f",
+    "intake-641-20261216-source-github-qlyu1-kipert-kipert-predicts-gene-expression-response": "0508eb971995b23ddfe5db4d93ce2f89a36103a85c45c966992f331f673285c1"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/49711435812"
+}

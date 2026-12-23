@@ -1,0 +1,913 @@
+from __future__ import annotations
+
+import hashlib
+import types
+
+import pytest
+
+from kb.pipeline import legacy, stages
+from kb.pipeline.agent import resolve
+from kb.pipeline.contracts import Archived, Extraction, Links, RecordBatch, Structured
+from kb.pipeline.stage import Budget, Context, Skip, Stop
+from kb.pipeline.stages import archive, compare, extract, link, records
+from kb.pipeline.structure import store as structure_store
+from kb.pipeline.structure.model import Document
+
+from .conftest import SHA, XML, make_work
+
+# ------------------------------------------------------------------------------------------- archive
+
+
+def test_archive_checks_each_article_file(ctx):
+    ctx.settings["read_object"] = lambda sha: XML
+    stage = archive.ArchiveStage()
+    out = stage.run(make_work(), {}, ctx)
+    assert [(c.role, c.verdict) for c in out.checks] == [("article-xml", "thin")]
+    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert ev.status == "fail" and ev.metrics["full_text"] == 0 and "is thin" in ev.notes[0]
+    assert len(stage.version()) == 12
+
+
+def test_archive_passes_a_full_text_and_counts_missing_objects(ctx):
+    body = b"<article><body>" + b"word " * 1600 + b"</body></article>"
+    ctx.settings["read_object"] = lambda sha: body if sha == SHA else None
+    out = archive.ArchiveStage().run(make_work(roles=("article-xml", "article-html")), {}, ctx)
+    assert [c.verdict for c in out.checks] == ["ok", "ok"]
+    out.checks[1].verdict = "not-available"
+    ev = archive.ArchiveStage().evaluate(make_work(), out, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["not_available"] == 1
+
+
+def test_archive_passes_a_data_deposit_with_no_article(ctx):
+    work = make_work(roles=("other",))
+    out = archive.ArchiveStage().run(work, {}, ctx)
+    assert out.checks == []
+    ev = archive.ArchiveStage().evaluate(work, out, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["data_deposit"] == 1 and "data deposit" in ev.notes[0]
+
+
+@pytest.mark.parametrize("work", [make_work(roles=("code",)), make_work(kind="repository")])
+def test_archive_skips_works_without_full_text_or_data(ctx, work):
+    with pytest.raises(Skip):
+        archive.ArchiveStage().run(work, {}, ctx)
+
+
+# ------------------------------------------------------------------------------------------- extract
+
+
+class Session:
+    answers_cost = 0.0
+
+    def __init__(self, cap):
+        self.cap, self.spent = cap, 0.0
+        self.calls = {"cached": 0, "paid": 0, "failed": 0}
+
+    def ask(self, model, system, content, schema, repeat, effort="high", max_tokens=0):
+        if self.cap < 0.01:
+            raise legacy.module("llm").BudgetExceeded("cap")
+        self.calls["paid"] += 1
+        self.answers_cost += 0.01
+        self.spent += 0.01
+        if "columns" in schema["properties"]:
+            return {"data": {"columns": [{"column": "1", "role": "result", "metric": "AUROC", "unit": ""}]}}
+        return {"data": None}
+
+
+def stored(*files: tuple[str, bytes], work_id: str = "doi:10.1/x") -> dict:
+    """The structure stage's output for these files, as the extract stage is handed it."""
+    document = structure_store.build(work_id, [(sha, "article-xml", sha[:12], data) for sha, data in files])
+    return {"structure": Structured(document=document)}
+
+
+STORED = stored((SHA, XML))
+
+
+def extraction_ctx(ctx, cap=1.0):
+    ctx.budget = Budget(cap_usd=cap)
+    ctx.settings.update(session=Session, read_object=lambda sha: XML if sha == SHA else None, gold_papers=lambda: {})
+    return ctx
+
+
+def test_extract_runs_the_pinned_extractor_and_charges_the_budget(ctx):
+    stage = extract.ExtractStage()
+    out = stage.run(make_work(), STORED, extraction_ctx(ctx))
+    assert isinstance(out, Extraction) and out.extractor_version == stage.version() and out.sources == [SHA]
+    assert sorted(r.value for r in out.records if r.pred_id.startswith("column-roles:")) == ["0.80", "0.91"]
+    assert ctx.budget.spent_usd > 0 and stage.cost(out) == out.cost_usd > 0 and stage.ready() is None
+    assert extract.__file__ in map(str, stage.code_files()) and stage.needs == ("archive", "structure")
+    ev = stage.evaluate(make_work(), out, STORED, ctx)
+    assert ev.status == "measured" and ev.metrics["values"] == len(out.records) and ev.metrics["with_file"] == 1.0
+    cells = [r for r in out.records if r.kind == "table"]
+    assert cells and all(r.printed_at and r.printed_at.file == SHA and r.printed_at.exact == r.value for r in cells)
+    assert ev.metrics["with_address"] == round(sum(r.printed_at is not None for r in out.records) / len(out.records), 4)
+
+
+def test_extract_stops_at_the_cap_and_skips_missing_files(ctx):
+    with pytest.raises(Stop):
+        extract.ExtractStage().run(make_work(), STORED, extraction_ctx(ctx, cap=0.0))
+    ctx.settings["read_object"] = lambda sha: None
+    ctx.budget = Budget(cap_usd=1.0)
+    with pytest.raises(Skip):
+        extract.ExtractStage().run(make_work(), STORED, ctx)
+
+
+def test_extract_adopts_only_a_current_document_of_the_same_files():
+    stage = extract.ExtractStage()
+    doc = {"work_id": "doi:10.1/x", "extractor_version": stage.version(), "sources": [SHA], "records": []}
+    assert stage.adopt(doc, make_work(), STORED).work_id == "doi:10.1/x"
+    assert stage.adopt({**doc, "sources": ["0" * 64]}, make_work(), STORED) is None
+    assert stage.adopt({**doc, "extractor_version": "old"}, make_work(), STORED) is None
+    with_repo = make_work().model_copy(
+        update={"code_repositories": [{"url": "https://github.com/lab/tool", "relation": "own"}]}
+    )
+    assert stage.adopt(doc, with_repo, STORED) is None
+    read = {
+        **doc,
+        "repositories": [{"url": "https://github.com/lab/tool", "repository": "x", "commit": "abc", "files": 1}],
+    }
+    assert stage.adopt(read, with_repo, STORED).work_id == "doi:10.1/x"
+
+
+def test_extract_scores_a_gold_paper_with_paths_mapped_to_the_gold(ctx, monkeypatch):
+    seen = {}
+    ledger = legacy.module("ledger")
+    monkeypatch.setattr(ledger, "load_gold", lambda d: (["cell"], {"items": 1}))
+
+    def scores(gold, items, preds, tau):
+        seen["preds"] = preds
+        return {
+            "f1_primary": 0.5,
+            "recall_primary": 0.4,
+            "precision_primary": 0.6,
+            "matched_primary": 3,
+            "recall_by_kind": {"markup_table": {"hit": 1, "units": 2}, "text": {"hit": 0, "units": 0}},
+        }
+
+    monkeypatch.setattr(ledger, "paper_scores", scores)
+    ctx.settings.update(
+        gold_papers=lambda: {"doi:10.1/x": "p1"}, gold_paths=lambda p: {SHA: "fullText.xml"}, gold_dir=ctx.workdir
+    )
+    out = Extraction(
+        work_id="doi:10.1/x",
+        extractor_version="v",
+        records=[
+            {"pred_id": "a", "kind": "table", "value": "1", "file": "article-xml-0.xml", "labels": ["A"]},
+            {"pred_id": "b", "kind": "figure", "value": "2", "file": "article-pdf-9.pdf", "labels": ["A"]},
+        ],
+        files=[{"sha256": SHA, "path": "article-xml-0.xml"}, {"sha256": "p" * 64, "path": "article-pdf-9.pdf"}],
+    )
+    ev = extract.ExtractStage().evaluate(make_work(), out, {}, ctx)
+    assert [p["file"] for p in seen["preds"]] == ["fullText.xml"] and ev.metrics["values_outside_gold_files"] == 1
+    assert ev.status == "measured" and ev.metrics["gold_f1"] == 0.5 and ev.metrics["gold_recall_markup_table"] == 0.5
+    assert ev.metrics["gold_recall_text"] is None
+    ctx.settings["extract_f1_bar"] = 0.6
+    assert extract.ExtractStage().evaluate(make_work(), out, {}, ctx).status == "fail"
+    ctx.settings["extract_f1_bar"] = 0.4
+    assert extract.ExtractStage().evaluate(make_work(), out, {}, ctx).status == "pass"
+    assert extract.ExtractStage().evaluate(make_work("github:o/r"), out, {}, ctx).status == "measured"
+
+
+def test_remap_handles_unpacked_zips_and_unknown_files():
+    recs = [{"file": "supplement-1/a/b.xlsx"}, {"file": "article-xml-0.xml"}, {"file": "other.pdf"}, {"file": None}]
+    out = extract.remap(recs, {"z": "supplement-1/", "x": "article-xml-0.xml", "q": "q"}, {"z": "S1/", "x": "f.xml"})
+    assert [r["file"] for r in out] == ["S1/a/b.xlsx", "f.xml", "other.pdf", None]
+    tables = [
+        {"file": "supplement-1/a/b.xlsx", "table_ref": "supplement-1/a/b.xlsx!Sheet1"},
+        {"file": "x.pdf", "table_ref": "Table 2"},
+    ]
+    out = extract.remap(tables, {"z": "supplement-1/"}, {"z": "S1/"})
+    assert [r["table_ref"] for r in out] == ["S1/a/b.xlsx!Sheet1", "Table 2"]
+    assert extract.shape(Extraction(work_id="w", extractor_version="v", records=[]))["with_file"] is None
+
+
+def test_gold_lookups_read_the_committed_gold():
+    papers = extract.gold_papers()
+    assert papers["doi:10.1126/sciadv.ady9432"] == "p2889740d0133"
+    assert papers["arxiv:2609.11877"] == "p367f74d28aae"
+    assert extract.gold_paths("p2889740d0133")
+    assert extract.gold_paths("nope") == {}
+
+
+# ---------------------------------------------------------------------------------------------- link
+
+
+class Cat:
+    def __init__(self):
+        self.store = types.SimpleNamespace(paper_of={"src-x": "paper-x"}, records={"src-x": {"name": "Title"}})
+
+
+def fake_ranked(item, catalogue):
+    label = (item["labels"] or [""])[0]
+    return {"system": "model-a" if label == "A" else None, "benchmark": None, "dataset": "ds" if label else None}
+
+
+@pytest.fixture
+def linked(ctx, monkeypatch):
+    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", fake_ranked)
+    ctx.settings["catalogue"] = Cat
+    ctx.settings["writer_rules"] = lambda work, extraction, cat: {}
+    return ctx
+
+
+EXTRACTION = Extraction(
+    work_id="doi:10.1/x",
+    extractor_version="v",
+    records=[
+        {"pred_id": "a", "kind": "table", "value": "0.9", "labels": ["A", "AUROC"], "table_ref": "T1"},
+        {"pred_id": "b", "kind": "text", "value": "0.8", "system": "B", "labels": [], "context": "B got 0.8"},
+    ],
+)
+
+
+def test_link_decides_each_value_against_the_store(linked):
+    stage = link.LinkStage()
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert out.paper == "paper-x" and out.matcher == "ranked"
+    assert [(d.pred_id, d.labels, d.system) for d in out.decisions] == [
+        ("a", ["A", "AUROC"], "model-a"),
+        ("b", ["B"], None),
+    ]
+    linked.settings["benchmark_items"] = lambda: {}
+    ev = stage.evaluate(make_work(), out, {}, linked)
+    assert ev.metrics["system_linked"] == 0.5 and ev.metrics["dataset_linked"] == 1.0 and ev.status == "measured"
+    assert len(stage.version()) == 12
+
+
+GROUPED = b"caller\tset\tF1\nA\tone\t0.9\n\ttwo\t0.8\n"
+
+
+def test_link_adds_the_labels_and_caption_the_store_prints_around_a_value(linked, monkeypatch):
+    sha = hashlib.sha256(GROUPED).hexdigest()
+    structured = stored((sha, GROUPED))
+    at = {c.text: c.address for c in structured["structure"].document.tables[0].cells}
+    values = [
+        {"pred_id": "a", "kind": "table", "value": "0.8", "labels": ["two", "F1"], "printed_at": at["0.8"]},
+        {"pred_id": "b", "kind": "table", "value": "0.9", "labels": ["A", "one", "F1"], "printed_at": at["0.9"]},
+        {"pred_id": "c", "kind": "table", "value": "0.7", "labels": ["x"], "caption": "Table 9"},
+        {
+            "pred_id": "d",
+            "kind": "text",
+            "value": "0.8",
+            "labels": [],
+            "printed_at": {**at["0.8"].model_dump(), "value": "cell=9,9"},
+        },
+    ]
+    inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **structured}
+    stage = link.LinkStage()
+    plain, before = stage.run(make_work(), inputs, linked), stage.version()
+    assert (
+        plain.context == "extractor"
+        and plain.decisions[0].labels == ["two", "F1"]
+        and plain.decisions[0].system is None
+    )
+    monkeypatch.setenv("PIPELINE_LINK_CONTEXT", "store")
+    out = stage.run(make_work(), inputs, linked)
+    assert [d.labels for d in out.decisions] == [["two", "F1", "A"], ["A", "one", "F1"], ["x"], []]
+    assert (out.context, out.values_with_store_labels, stage.version() != before) == ("store", 1, True)
+    seen = []
+    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", lambda item, cat: seen.append(item) or {})
+    stage.run(make_work(), inputs, linked)
+    assert [i["caption"] for i in seen] == [sha[:12], sha[:12], "Table 9", ""]
+    assert stage.evaluate(make_work(), out, {}, linked).metrics["values_with_store_labels"] == 1
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    monkeypatch.setattr(legacy.module("link_model"), "voters", lambda: ["m"])
+    assert stage.settings() == {"matcher": "model", "voters": ["m"], "context": "store"}
+    monkeypatch.setenv("PIPELINE_LINK_CONTEXT", "paper")
+    with pytest.raises(ValueError, match="PIPELINE_LINK_CONTEXT must be"):
+        stage.settings()
+
+
+def test_link_scores_the_matcher_on_the_papers_benchmark_items(linked):
+    items = [
+        {
+            "id": "L1",
+            "paper": "paper-x",
+            "set": "dev",
+            "labels": ["A"],
+            "locator": "",
+            "paper_title": "",
+            "truth": {"system": "model-a", "benchmark": None, "dataset": None},
+            "status": {"system": "existing", "benchmark": "none", "dataset": "none"},
+        }
+    ]
+    linked.settings["benchmark_items"] = lambda: {"paper-x": items}
+    out = link.LinkStage().run(make_work(), {"extract": EXTRACTION}, linked)
+    ev = link.LinkStage().evaluate(make_work(), out, {}, linked)
+    assert ev.metrics["key_system_found"] == 1.0 and ev.metrics["key_items"] == 1 and "dev" in ev.notes[0]
+
+
+def test_link_helpers():
+    assert link.store_paper(make_work(roles=("supplement",)), Cat()) == "doi:10.1/x"
+    assert link.labels_of({"system": "S", "labels": ["", "x"]}) == ["S", "x"]
+    assert (
+        link.LinkStage()
+        .evaluate(
+            make_work(),
+            Links(work_id="w", paper="p", matcher="m", decisions=[]),
+            {},
+            Context(workdir=None, settings={"benchmark_items": lambda: {}}),
+        )
+        .metrics["system_linked"]
+        is None
+    )
+
+
+# ------------------------------------------------------------------------------------------- records
+
+
+def writer_module(records_out):
+    def build(
+        doc, source_id, title, cat, matcher, vocab, captions, decide=None, reuse=None, systems=None, metrics=None
+    ):
+        assert source_id == "src-x" and title == "Title" and vocab == "V"
+        assert metrics is None or metrics([{"id": "h"}]) == {"h": ("model", "V", {"src-x": "Title"})}
+        assert systems([{"name": "B"}], title) == {"B": "model"}
+        return {
+            "records": records_out,
+            "entity_requests": [{"name": "B"}],
+            "metric_requests": [],
+            "counts": {"system_linked": 1},
+        }
+
+    return types.SimpleNamespace(build=build, Vocab=lambda: "V")
+
+
+GOOD = [
+    {
+        "id": "ev1",
+        "kind": "evaluation",
+        "name": "e",
+        "status": "needs_review",
+        "links": [{"relation": "system", "target_id": "src-x"}],
+    },
+    {
+        "id": "r1",
+        "kind": "result",
+        "name": "r",
+        "status": "needs_review",
+        "links": [{"relation": "evaluation", "target_id": "ev1"}],
+    },
+]
+
+
+def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+    linked.settings["writer"] = lambda: writer_module(GOOD)
+    session = types.SimpleNamespace(spent=0.25)
+    linked.settings["session"] = lambda cap: session
+    linked.settings["systems"] = lambda candidates, title, asked: {
+        c["name"]: "model" for c in candidates if asked is session
+    }
+    linked.settings["metrics"] = lambda headings, matcher, vocab, asked, titles: {
+        h["id"]: (matcher, vocab, titles) for h in headings
+    }
+    stage = records.RecordsStage()
+    assert stage.ready() is None and len(stage.code_files()) == 4
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
+    llm = legacy.module("llm")
+
+    def over(candidates, title, asked):
+        raise llm.BudgetExceeded("the cap is spent")
+
+    linked.settings["systems"] = over
+    with pytest.raises(Stop):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
+
+    # The account's own spend limit stops the run too; any other error is the paper's.
+    def refused(candidates, title, asked):
+        raise RuntimeError("400 You have reached your specified API usage limits.")
+
+    linked.settings["systems"] = refused
+    with pytest.raises(Stop, match="no credit left"):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
+
+    def broken(candidates, title, asked):
+        raise RuntimeError("something else")
+
+    linked.settings["systems"] = broken
+    with pytest.raises(RuntimeError, match="something else"):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
+    assert ev.status == "pass" and ev.metrics["kept_share"] == 0.5 and ev.metrics["entity_requests"] == 1
+
+
+def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
+    from kb.pipeline.agent import harness, step
+
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+    stage = records.RecordsStage()
+    plain = stage.version()
+    assert stage.settings() == {}
+    monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
+    assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
+    assert stage.version() != plain and len(stage.code_files()) == 4 + len(step.CODE)
+    session = types.SimpleNamespace(spent=0.25)
+    runner = types.SimpleNamespace(spent=0.5)
+    made = {}
+
+    def make_runner(provider, model, cache, cap):
+        made.update(provider=provider, model=model, cap=cap)
+        return runner
+
+    linked.settings.update(session=lambda cap: session, agent_runner=make_runner, read_object=lambda sha: None)
+    linked.settings["systems"] = lambda candidates, title, asked: {c["name"]: "model" for c in candidates}
+    linked.settings["metrics"] = lambda *a: pytest.fail("the one-call step is not asked")
+    monkeypatch.setattr(
+        step,
+        "metrics",
+        lambda work, read, r, vocab, titles, doc: (
+            lambda headings: handed.append(doc) or {h["id"]: ("model", vocab, titles) for h in headings}
+        ),
+    )
+    handed: list = []
+    linked.settings["writer"] = lambda: writer_module(GOOD)
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
+    assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
+    assert set(handed) == {None} and stage.needs == ("extract", "link")
+    # the store toolset: the stage needs the structure stage and hands its document to the agent
+    monkeypatch.setenv(step.TOOLSET, "store")
+    assert stage.needs == ("extract", "link", "structure") and stage.settings()["metric_toolset"] == "store"
+    document = Document(work_id="w", parser={"name": "p", "version": "1"}, files=[])
+    structured = Structured(document=document, table_reader="", cost_usd=0.0)
+    stage.run(make_work(), {"extract": EXTRACTION, "structure": structured}, linked)
+    assert handed[-1] == document
+    monkeypatch.delenv(step.TOOLSET)
+
+    def capped(work, read, r, vocab, titles, doc):
+        def name(headings):
+            raise harness.BudgetExceeded("cap")
+
+        return name
+
+    monkeypatch.setattr(step, "metrics", capped)
+    with pytest.raises(Stop):
+        stage.run(make_work(), {"extract": EXTRACTION}, linked)
+
+
+def test_records_eval_fails_on_dangling_links_and_wrong_status(linked):
+    bad = RecordBatch(
+        work_id="w",
+        records=[
+            {
+                "id": "r1",
+                "kind": "result",
+                "name": "r",
+                "status": "published",
+                "links": [{"relation": "evaluation", "target_id": "gone"}],
+            },
+            {"id": "r2", "kind": "result", "name": "r", "status": "needs_review"},
+        ],
+    )
+    ev = records.RecordsStage().evaluate(
+        make_work(), bad, {"extract": Extraction(work_id="w", extractor_version="v", records=[])}, linked
+    )
+    assert ev.status == "fail" and ev.metrics["dangling_links"] == 1 and ev.metrics["kept_share"] is None
+    assert ev.metrics["results_without_evaluation"] == 1 and ev.metrics["not_needs_review"] == 1
+
+
+def test_records_eval_fails_when_a_value_loses_its_address(linked):
+    place = {"file": "a" * 64, "member": None, "kind": "csv-cell", "value": "cell=2,3", "exact": "0.9"}
+    doc = Extraction(
+        work_id="w",
+        extractor_version="v",
+        records=[
+            {"pred_id": "p1", "kind": "table", "value": "0.9", "printed_at": place},
+            {"pred_id": "p2", "kind": "figure", "value": "0.8"},
+        ],
+    )
+
+    def score(*addresses):
+        rows = [
+            {
+                "id": f"r{n}",
+                "kind": "result",
+                "name": "r",
+                "status": "needs_review",
+                "links": [{"relation": "evaluation", "target_id": "src-x"}],
+                "attributes": {"extraction_id": f"p{n}", "locator": {"file": "t.csv", **at}},
+            }
+            for n, at in enumerate(addresses, 1)
+        ]
+        return records.RecordsStage().evaluate(
+            make_work(), RecordBatch(work_id="w", records=rows), {"extract": doc}, linked
+        )
+
+    kept = score({"address": place}, {})
+    assert kept.metrics["with_address"] == 1 and kept.metrics["wrong_address"] == 0 and kept.status == "pass"
+    for wrong in (
+        score({}, {}),
+        score({"address": {**place, "value": "cell=2,4"}}, {}),
+        score({"address": place}, {"address": place}),
+    ):
+        assert wrong.status == "fail" and wrong.notes == ["wrong_address: 1"]
+
+
+def test_records_is_a_stub_until_the_writer_is_merged(monkeypatch, linked):
+    monkeypatch.setattr(legacy, "exists", lambda rel: False)
+    assert "PR 688" in records.RecordsStage().ready() and records.RecordsStage().code_files() == []
+    unsourced = make_work()
+    unsourced.files[0].source_ids = []
+    with pytest.raises(Skip):
+        records.RecordsStage().run(unsourced, {"extract": EXTRACTION}, linked)
+    assert records.source_of(make_work()) == "src-x"
+    late = make_work(roles=("article-pdf", "landing-page"))
+    late.files[0].source_ids = []
+    late.files[1].source_ids = ["src-b", "src-a"]
+    assert records.source_of(late) == "src-a"
+
+
+# ------------------------------------------------------------------------------------------- compare
+
+
+def test_compare_is_a_stub_until_the_check_is_merged(monkeypatch):
+    monkeypatch.setattr(legacy, "exists", lambda rel: False)
+    assert "PR 687" in compare.CompareStage().ready() and compare.CompareStage().code_files() == []
+
+
+def test_compare_runs_the_check_and_fails_on_lost_pinned_results(ctx, monkeypatch):
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+    seen = {}
+
+    def compare_paper(work_id, records, old=None, pins=None):
+        seen.update(work_id=work_id, ids=[r["id"] for r in records], old=old, pins=pins)
+        return {
+            "work_id": work_id,
+            "pinned": {"reproduced": 3, "changed": 1, "missing": 0},
+            "comparison_ready": 0.5,
+            "results": 2,
+            "lacking": {"origin": 1, "unit": 0},
+        }
+
+    ctx.settings.update(
+        current=lambda: ("OLD", {"e1"}), check=lambda: types.SimpleNamespace(compare_paper=compare_paper)
+    )
+    stage = compare.CompareStage()
+    assert stage.ready() is None and len(stage.code_files()) == 2
+    batch = RecordBatch(work_id="doi:10.1/x", records=GOOD)
+    out = stage.run(make_work(), {"records": batch}, ctx)
+    assert seen == {"work_id": "doi:10.1/x", "ids": ["ev1", "r1"], "old": "OLD", "pins": {"e1"}}
+    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert (
+        ev.status == "fail" and ev.metrics["pinned_reproduced_share"] == 0.75 and ev.metrics["comparison_ready"] == 0.5
+    )
+    assert ev.notes == ["1 pinned results changed or missing", "1 results lack origin"]
+    none = out.model_copy(update={"pinned": {"reproduced": 0, "changed": 0, "missing": 0}})
+    ev = stage.evaluate(make_work(), none, {}, ctx)
+    assert ev.status == "pass" and ev.metrics["pinned_reproduced_share"] is None
+
+
+# ---------------------------------------------------------------------------------------------- order
+
+
+def test_stage_order_and_aliases():
+    order = stages.default()
+    assert [s.name for s in order] == ["archive", "structure", "extract", "link", "records", "compare"]
+    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 5
+    with pytest.raises(ValueError, match="no stage named"):
+        stages.resolve("nope", order)
+    assert all(s.output is not None for s in order) and Archived
+
+
+def test_legacy_loader(tmp_path, monkeypatch):
+    assert legacy.file("extractor/run.py", "kb_extractor_run") is legacy.file("extractor/run.py", "kb_extractor_run")
+    with pytest.raises(ModuleNotFoundError):
+        legacy.file("nope/none.py", "kb_none")
+    assert legacy.exists("extractor/run.py") and not legacy.exists("nope.py")
+    monkeypatch.setattr(legacy, "KB", tmp_path)
+    (tmp_path / "broken.py").write_text("def broken(:\n")
+    with pytest.raises(SyntaxError):
+        legacy.file("broken.py", "kb_broken")
+    assert "kb_broken" not in __import__("sys").modules
+
+
+def test_compare_counts_moved_pinned_results_as_kept_and_carries_the_repin(ctx, monkeypatch):
+    monkeypatch.setattr(legacy, "exists", lambda rel: True)
+
+    def compare_paper(work_id, records, old=None, pins=None):
+        return {
+            "work_id": work_id,
+            "pinned": {"reproduced": 1, "moved": 2, "changed": 0, "missing": 1},
+            "comparison_ready": 1.0,
+            "results": 2,
+            "lacking": {},
+            "repin": {"e-old": "e-new"},
+        }
+
+    ctx.settings.update(
+        current=lambda: ("OLD", set()), check=lambda: types.SimpleNamespace(compare_paper=compare_paper)
+    )
+    stage = compare.CompareStage()
+    out = stage.run(make_work(), {"records": RecordBatch(work_id="doi:10.1/x", records=GOOD)}, ctx)
+    assert out.repin == {"e-old": "e-new"}
+    ev = stage.evaluate(make_work(), out, {}, ctx)
+    assert ev.status == "fail" and ev.notes == ["1 pinned results changed or missing"]
+    assert ev.metrics["pinned_kept_share"] == 0.75 and ev.metrics["pinned_moved"] == 2
+    assert ev.metrics["repinned_evaluations"] == 1
+
+
+# ------------------------------------------------------------------------------- link, model matcher
+
+
+def test_link_asks_the_model_matcher_when_set_and_charges_the_run(linked, monkeypatch):
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    session = types.SimpleNamespace(spent=0.5)
+    linked.settings["session"] = lambda cap: session
+    seen = {}
+
+    def match_paper(items, cat, records, asked):
+        seen["items"] = items
+        assert asked is session and records is cat.store.records
+        return {i["id"]: {"system": "model-b", "benchmark": None, "dataset": None} for i in items}
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", match_paper)
+    stage = link.LinkStage()
+    extraction = Extraction(
+        work_id="doi:10.1/x",
+        extractor_version="v",
+        records=[{"pred_id": "a", "kind": "table", "value": "1", "labels": ["HS"], "caption": "HS: tool B"}],
+    )
+    out = stage.run(make_work(), {"extract": extraction}, linked)
+    assert out.matcher == "model" and out.decisions[0].system == "model-b" and linked.budget.spent_usd == 0.5
+    assert seen["items"][0]["caption"] == "HS: tool B" and seen["items"][0]["id"] == "a"
+    assert len(stage.code_files()) == 9
+    with_model = stage.version()
+    monkeypatch.setenv("PIPELINE_LINK_VOTERS", "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5")
+    assert stage.settings()["voters"] == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+    assert stage.version() != with_model  # a vote of models is stored apart from one model's answers
+    monkeypatch.delenv("PIPELINE_LINK_VOTERS")
+    monkeypatch.delenv("PIPELINE_LINK_MATCHER")
+    assert stage.version() != with_model  # the two matchers' outputs are stored apart
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    # The key is scored with the free matcher.
+    items = [
+        {
+            "id": "L1",
+            "paper": "paper-x",
+            "set": "dev",
+            "labels": ["A"],
+            "locator": "",
+            "paper_title": "",
+            "truth": {"system": "model-a", "benchmark": None, "dataset": None},
+            "status": {"system": "existing", "benchmark": "none", "dataset": "none"},
+        }
+    ]
+    linked.settings["benchmark_items"] = lambda: {"paper-x": items}
+    assert stage.evaluate(make_work(), out, {}, linked).metrics["key_system_found"] == 1.0
+    # No values, no question; the cap stops the run and what was spent is still charged.
+    empty = Extraction(work_id="doi:10.1/x", extractor_version="v", records=[])
+    assert stage.run(make_work(), {"extract": empty}, linked).decisions == []
+    llm = legacy.module("llm")
+
+    def over(items, cat, records, asked):
+        raise llm.BudgetExceeded("the cap is spent")
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", over)
+    with pytest.raises(Stop):
+        stage.run(make_work(), {"extract": extraction}, linked)
+    assert linked.budget.spent_usd == 1.0
+
+    # The account's own spend limit stops the run too; any other error is the paper's.
+    def refused(items, cat, records, asked):
+        raise RuntimeError("400 You have reached your specified API usage limits.")
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", refused)
+    with pytest.raises(Stop, match="no credit left"):
+        stage.run(make_work(), {"extract": extraction}, linked)
+
+    def broken(items, cat, records, asked):
+        raise RuntimeError("something else")
+
+    monkeypatch.setattr(legacy.module("link_model"), "match_paper", broken)
+    with pytest.raises(RuntimeError, match="something else"):
+        stage.run(make_work(), {"extract": extraction}, linked)
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "guess")
+    with pytest.raises(ValueError):
+        stage.settings()
+
+
+def test_the_writer_takes_the_link_stages_system_when_the_model_chose_it():
+    def ranked(mention, cat):
+        return {"system": "r", "benchmark": "b", "dataset": None}
+
+    assert records.matcher_from(None, ranked) is ranked
+    assert records.matcher_from(Links(work_id="w", paper="p", matcher="ranked", decisions=[]), ranked) is ranked
+    links = Links(work_id="w", paper="p", matcher="model", decisions=[{"pred_id": "a", "labels": [], "system": None}])
+    matcher = records.matcher_from(links, ranked)
+    assert matcher({"id": "a"}, None) == {"system": None, "benchmark": "b", "dataset": None}
+    assert matcher({"id": "z"}, None)["system"] == "r"
+    decisions = [
+        {"pred_id": "a", "labels": [], "system": None, "named": "ichorCNA", "quote": "ichorCNA estimates TF"},
+        {"pred_id": "b", "labels": [], "system": "model-b", "named": "ToolB"},
+    ]
+    matcher = records.matcher_from(Links(work_id="w", paper="p", matcher="resolve", decisions=decisions), ranked)
+    assert matcher({"id": "a"}, None)["system_name"] == "ichorCNA" and "system_name" not in matcher({"id": "b"}, None)
+    assert matcher({"id": "a"}, None)["system_quote"] == "ichorCNA estimates TF"
+
+
+def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
+    seen = {}
+
+    def rules(work, extraction, cat):
+        seen["args"] = (work.work_id, extraction.extractor_version, cat)
+        return {"writer_system_named": 0.5, "notes": ['writer system x3: "BLASSO" written split 4']}
+
+    linked.settings["writer_rules"] = rules
+    linked.settings["benchmark_items"] = lambda: {}
+    stage = link.LinkStage()
+    out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
+    assert ev.metrics["writer_system_named"] == 0.5 and seen["args"][:2] == ("doi:10.1/x", "v")
+    assert ev.notes[0] == 'writer system x3: "BLASSO" written split 4' and "notes" not in ev.metrics
+    assert "writer_system_named" not in stage.evaluate(make_work(), out, {}, linked).metrics
+
+    def broken(work, extraction, cat):
+        raise KeyError("gold.jsonl")
+
+    linked.settings["writer_rules"] = broken
+    ev = stage.evaluate(make_work(), out, {"extract": EXTRACTION}, linked)
+    assert ev.notes[0].startswith("writer rules not scored: KeyError")
+
+
+def test_writer_rules_list_the_commonest_wrong_answers_first():
+    from kb.pipeline import writer_rules
+
+    miss = {
+        "what": "metric",
+        "printed": "Frac. hits (%)",
+        "written": "proportion",
+        "gold": "recall",
+        "labels": ["GLM-5.1", "Frac. hits (%)"],
+    }
+    other = {"what": "system", "printed": "BLASSO", "written": "", "gold": "BLASSO"}
+    assert writer_rules.commonest([miss, other, miss], kept=5) == [
+        'writer metric x2: "Frac. hits (%)" written proportion, gold recall; labels GLM-5.1 | Frac. hits (%)',
+        'writer system x1: "BLASSO" written (none)',
+    ]
+    assert len(writer_rules.commonest([other] * 3 + [miss], kept=1)) == 1
+
+
+def test_out_of_credit_reads_both_providers():
+    from kb.pipeline.stage import out_of_credit
+
+    assert out_of_credit(RuntimeError("OpenRouter: {'code': 402, 'message': 'Insufficient credits'}"))
+    assert out_of_credit(RuntimeError("HTTP Error 402: Payment Required"))
+    assert not out_of_credit(RuntimeError("HTTP Error 429: Too Many Requests"))
+
+
+# ----------------------------------------------------------------------------- link, two-step linker
+
+NAMED = (
+    b"<article><body><sec><title>Results</title><p>Table 1 compares the callers; HS is the high sensitivity mode of "
+    b"ToolB and was run with default settings.</p>"
+    b'<table-wrap id="t1"><label>Table 1</label><caption><p>Accuracy of callers.</p></caption>'
+    b"<table><thead><tr><th>caller</th><th>F1</th></tr></thead>"
+    b"<tbody><tr><td>HS</td><td>0.9</td></tr><tr><td>ToolA</td><td>0.8</td></tr><tr><td>HS</td><td>0.7</td></tr>"
+    b"</tbody></table></table-wrap></sec></body></article>"
+)
+
+
+def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_names(linked, monkeypatch):
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    sha = hashlib.sha256(NAMED).hexdigest()
+    structured = stored((sha, NAMED))
+    at = {c.text: c.address for c in structured["structure"].document.tables[0].cells}
+    values = [
+        {"pred_id": "a", "kind": "table", "value": "0.9", "labels": ["HS", "F1"], "printed_at": at["0.9"]},
+        {"pred_id": "b", "kind": "table", "value": "0.8", "labels": ["ToolA", "F1"], "printed_at": at["0.8"]},
+        {"pred_id": "c", "kind": "table", "value": "0.7", "labels": ["HS", "F1"], "printed_at": at["0.7"]},
+        {"pred_id": "d", "kind": "text", "value": "0.6", "system": "ToolC", "labels": [], "context": "ToolC got 0.6"},
+        {"pred_id": "f", "kind": "table", "value": "3", "labels": ["X"], "table_ref": "Table 7", "caption": "Seven."},
+        {"pred_id": "e", "kind": "text", "value": "0.5", "labels": []},
+        {"pred_id": "g", "kind": "table", "value": "0.4", "labels": ["A", "Kept"], "table_ref": "Table 8"},
+    ]
+    inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **structured}
+    found = {"toolb": [("model-b", "", "")], "toola": [], "toolc": [("model-b", "", "")]}
+    monkeypatch.setattr(
+        legacy.module("link_model"),
+        "offered",
+        lambda items, cat: {i["id"]: found[i["labels"][0].lower()] for i in items},
+    )
+
+    def catalogue():
+        cat = Cat()
+        cat.store.records["model-b"] = {"name": "ToolB", "description": "a caller"}
+        cat.store.records["model-a"] = {"name": "Model A"}
+        return cat
+
+    linked.settings["catalogue"] = catalogue
+    asked = []
+
+    class Session:
+        spent = 0.25
+
+        def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
+            text = content[0]["text"]
+            asked.append((model, prompt, text))
+            if prompt == resolve.probe.MATCH_PROMPT:
+                answers = [
+                    {"question": 1, "choice": "c1", "why": "same"},
+                    {"question": 2, "choice": "new", "why": "absent"},
+                    {"question": 3, "choice": "c7", "why": "no such candidate"},
+                    {"question": 9, "choice": "c1", "why": "no such question"},
+                ]
+            elif "Table 1" in text:
+                answers = [
+                    {"question": 1, "system": "", "change": "", "quote": ""},  # F1: a metric, no system
+                    {"question": 2, "system": "ToolB", "change": "high sensitivity", "quote": "HS is the high"},
+                    {"question": 3, "system": "ToolA", "change": "", "quote": ""},
+                    {"question": 5, "system": "Nope", "change": "", "quote": ""},
+                ]
+            else:
+                answers = [{"question": 1, "system": "ToolC", "change": "", "quote": "ToolC got 0.6"}]
+            return {"data": {"answers": answers}}
+
+    linked.settings["session"] = lambda cap: Session()
+    stage = link.LinkStage()
+    out = stage.run(make_work(), inputs, linked)
+    assert out.matcher == "resolve" and linked.budget.spent_usd == 0.25
+    assert [(d.pred_id, d.system) for d in out.decisions] == [
+        ("a", "model-b"),
+        ("b", None),
+        ("c", "model-b"),
+        ("d", None),
+        ("f", None),
+        ("e", None),
+        ("g", "model-a"),  # the free matcher links it, so the model is not asked about it
+    ]
+    # where no record matched, the name the paper gives the system is kept for the writer
+    assert {d.pred_id: d.named for d in out.decisions if d.named} == {"b": "ToolA", "d": "ToolC", "f": "ToolC"}
+    assert {d.pred_id: d.quote for d in out.decisions if d.quote} == {"d": "ToolC got 0.6", "f": "ToolC got 0.6"}
+    assert not any("Kept" in text for _, _, text in asked)
+    # One reading call for each table and one for the values outside any, then one matching call for the paper.
+    assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 4
+    table, loose, named, match = (text for _, _, text in asked)
+    assert "Table: Table 7\nCaption: Seven." in named  # a table the store does not hold: the extractor's caption
+    assert asked[0][1] == resolve.probe.READ_PROMPT and "Candidates" not in table and "choice" not in asked[0][1]
+    assert "Caption: Accuracy of callers." in table and "caller | F1" in table
+    assert "HS is the high sensitivity mode of ToolB" in table  # the sentence that mentions the table
+    # A label is one question however many values carry it, the label most values carry first.
+    assert [x for x in table.splitlines() if x.startswith("Question")] == [
+        "Question 1: F1",
+        "Question 2: HS",
+        "Question 3: ToolA",
+    ]
+    assert "  its other labels: F1" in table
+    assert "sentence: ToolC got 0.6" in loose and "Table:" not in loose
+    assert "c2: Model A." in match  # the system the paper's other values are linked to is offered too
+    assert "c1: ToolB. a caller" in match and "Question 1: ToolB" in match and "the paper: HS is the high" in match
+    assert stage.settings() == {"matcher": "resolve", "model": "claude-haiku-5-5"}
+    assert {f.name for f in stage.code_files()} >= {"resolve.py", "context_probe.py"}
+    monkeypatch.setenv("PIPELINE_LINK_RESOLVE_MODEL", "claude-sonnet-5-5")
+    assert stage.settings()["model"] == "claude-sonnet-5-5"
+    # Nothing the model names: no matching call. No values: no call at all.
+    asked.clear()
+    Session.ask = lambda self, *a, **k: asked.append(a) or {"data": {"answers": []}}
+    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions[:-1]) and len(asked) == 3
+    # A reply cut at its length limit has no data: the batch is asked again in halves, down to one question.
+    asked.clear()
+    Session.ask = lambda self, *a, **k: asked.append(a) or {"data": None}
+    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions[:-1])
+    assert [a[2][0]["text"].count("Question ") for a in asked] == [3, 1, 1, 1, 2, 1, 1]
+    # The same for the matching call: two names that got no answer together are asked one by one.
+    asked.clear()
+
+    def cut(self, model, prompt, content, schema, repeat, effort, max_tokens):
+        text = content[0]["text"]
+        asked.append(text)
+        if prompt != resolve.probe.MATCH_PROMPT:
+            names = {"HS": "ToolB", "ToolA": "ToolA"}
+            labels = [x.split(": ")[1] for x in text.splitlines() if x.startswith("Question")]
+            read = [
+                {"question": k, "system": names.get(label, ""), "change": "", "quote": ""}
+                for k, label in enumerate(labels, 1)
+            ]
+            return {"data": {"answers": read}}
+        if text.count("Question ") > 1:
+            return {"data": None}
+        return {"data": {"answers": [{"question": 1, "choice": "c1", "why": "same"}]}}
+
+    Session.ask = cut
+    out = stage.run(make_work(), inputs, linked)
+    matching = [t.count("Question ") for t in asked if "Candidates" in t]
+    assert matching == [2, 1, 1] and {d.pred_id: d.system for d in out.decisions}["a"] == "model-b"
+    asked.clear()
+    empty = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=[]), **structured}
+    assert stage.run(make_work(), empty, linked).decisions == [] and asked == []
+
+
+def test_what_the_linker_is_shown_about_a_table_is_cut_to_size_and_names_where_short_labels_are_used(tmp_path):
+    sha = hashlib.sha256(NAMED).hexdigest()
+    index = structure_store.Index.of(stored((sha, NAMED))["structure"].document, tmp_path)
+    table = index.tables()[0]["id"]
+    text = resolve.table_text(index, table, ["HS", "a label of more than three words", "default settings", ""])
+    assert "The paper on this table:" in text and "Where the paper uses a label:" not in text  # shown once
+    assert resolve.cut("abcdefgh", 6) == "abc..." and resolve.cut("abc", 6) == "abc"
+    other = b"<article><body><sec><p>HS means high sensitivity.</p><table-wrap><table><tr><td>HS</td><td>1</td></tr>" \
+            b"</table></table-wrap></sec></body></article>"  # fmt: skip
+    index = structure_store.Index.of(stored((hashlib.sha256(other).hexdigest(), other))["structure"].document, tmp_path)
+    text = resolve.table_text(index, index.tables()[0]["id"], ["HS"])
+    assert (
+        "- HS: HS means high sensitivity." in text and "Caption" not in text and "The paper on this table" not in text
+    )

@@ -1,0 +1,55 @@
+name: Extraction gold
+
+on:
+  pull_request:
+    paths:
+      - "kb/gold/**"
+      - "kb/experiments/**"
+      - "kb/works/**"
+      - "kb/extractor/**"
+      - "kb/linking/**"
+      - "kb/compare/**"
+      - "kb/intake/**"
+      - "kb/archive/**"
+      - ".github/workflows/gold.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "kb/gold/**"
+      - "kb/experiments/**"
+      - "kb/works/**"
+      - "kb/extractor/**"
+      - "kb/linking/**"
+      - "kb/compare/**"
+      - "kb/intake/**"
+      - "kb/archive/**"
+      - ".github/workflows/gold.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/gold/requirements.txt
+      - name: Synthetic tests for the equivalence table, pre-pass and scorer
+        run: python -m pytest -q kb/gold/tests -p no:cacheprovider
+      - name: Tests for the experiment ledger and the no-model arms
+        run: python -m pytest -q kb/experiments/tests kb/works/tests kb/extractor/tests kb/linking/tests kb/compare/tests kb/intake/tests -p no:cacheprovider
+      - name: Tests for the archive writer, metadata and index, validated with ocfl-py
+        run: pip install ocfl-py==2.1.0 && python -m pytest -q kb/archive/tests -p no:cacheprovider
+      - name: Protocol shares no rule text with the extraction skill
+        run: python kb/gold/protocol/overlap_check.py
+      - name: Threshold reproduces from the synthetic set
+        run: |
+          python kb/gold/calibrate.py --write
+          git diff --exit-code kb/gold/scorer-threshold.json

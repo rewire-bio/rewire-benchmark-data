@@ -1,0 +1,303 @@
+# Fetch every source that is not yet held, put every archived object in the bucket, and record
+# the bucket as its home. Runs every night and whenever a merge adds sources.
+#
+# Why this runs here rather than on a laptop. R2 is the one home of every object (ADR 0004,
+# determination 5), but the credential is a repository secret and nothing else holds it, so the
+# upload cannot be run anywhere else. The manifest rows do not move until an upload has actually
+# put the bytes somewhere: nothing claims the bucket holds an object on the strength of a plan.
+#
+# Why it hydrates first. `upload` sends what the object cache holds, and the cache is gitignored
+# by design, so a runner starts with none of it. The bytes it needs are on the release tags
+# `publish` wrote, which are public and need no credential. Without that step the job would find
+# an empty cache, send nothing, and report success, which is the failure mode worth naming.
+#
+# What it cannot reach. An object in neither the bucket nor a release has one copy, in the cache
+# of whichever machine fetched it. `pull --from release` reports those as `no remote copy`,
+# separately from the rows it skips because the bucket already holds them. If that number is not
+# zero, this job cannot finish the archive and the gate below says so: the fix is a local
+# `archive publish` or `archive upload` from the machine that holds them.
+#
+# What decides success. Not the step exit codes, which only say that commands ran. The gate is
+# the manifest itself: every row that is not a takedown must end the run saying `store: r2`.
+name: Archive upload
+
+on:
+  # Every new source is fetched and stored the night it lands, and at once when a merge adds
+  # sources. Nothing depends on a laptop having fetched it first.
+  schedule:
+    - cron: "17 2 * * *"
+  push:
+    branches: [main]
+    paths: [data/entities/sources.jsonl]
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: >-
+          Objects to hydrate at most, for a small trial run. Not a way to take the archive up in
+          stages: the runner's cache does not survive between runs, so each run starts again at
+          the same first N objects rather than carrying on from the last.
+        required: false
+        type: string
+      collect_pdfs:
+        description: >-
+          Also fetch the PDF of this many papers held only as PMC XML, from the PMC Open Access bucket, and store each under
+          the paper's existing source record (kb/works/collect_pdfs.py). Empty fetches none.
+        required: false
+        type: string
+      dry_run:
+        description: Select and report, transfer nothing, write nothing.
+        required: false
+        type: boolean
+        default: false
+
+# One upload at a time. Uploads queue rather than cancel, because a cancelled run leaves the
+# bucket holding bytes whose manifest row was never marked. That is recoverable, since an upload
+# marks a row whose object it finds already there, but a second run racing the first is not.
+concurrency:
+  group: archive-upload
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Runs queue, so by the time one starts an earlier run may have pushed its manifest
+          # commit. Start from the tip of main, not from the commit that triggered this run: a
+          # run that starts on a stale tree fetches the same sources again and cannot rebase
+          # its commit.
+          ref: main
+          # Without this, checkout leaves the default GITHUB_TOKEN in the local git config as
+          # an http.extraheader, and that beats credentials in a remote URL. The push below
+          # then goes out as github-actions[bot], which main's protection refuses: the first
+          # real run uploaded all 871 objects and then lost the manifest commit to a 403.
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      # No credential here: the release assets are public. The app token is minted later, after
+      # the transfers, because an installation token lives 60 minutes and this job may take 90.
+      - name: Fill the cache from the release assets
+        env:
+          LIMIT: ${{ inputs.limit }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          df -h / | tail -1
+          # A boolean input arrives as the string "false", which is not empty, so ${DRY_RUN:+...}
+          # would pass the flag either way.
+          dry=""
+          [ "$DRY_RUN" = "true" ] && dry="--dry-run"
+          # `-s` matters: npm writes its run banner to stdout, so without it the redirect
+          # captures two lines of banner ahead of the JSON and the parse below dies on them.
+          # A non-zero exit here is not fatal, and the `|| true` is deliberate: pull exits 1 if
+          # any single object failed, and one dead release asset should not stop the other 870
+          # from reaching the bucket. The summary is still written, the failures are reported
+          # below, and the gate at the end of the job is what decides.
+          npm run -s archive -- pull --from release --json ${LIMIT:+--limit "$LIMIT"} $dry > "$RUNNER_TEMP/pull.json" || true
+          node -e '
+            const summary = require(`${process.env.RUNNER_TEMP}/pull.json`);
+            console.log(`held ${summary.already_held}, downloaded ${summary.downloaded}, already in R2 ${summary.already_in_the_bucket}, no remote copy ${summary.no_remote_copy}, failed ${summary.failed.length}`);
+            for (const failure of summary.failed.slice(0, 10)) console.log(`  ${failure.key} ${failure.status ?? "no status"} ${failure.message}`);
+            // Not fatal. A release asset that has gone leaves its row still naming the tag, and
+            // one such row should not stop the other 870 from reaching the bucket. The gate at
+            // the end is what decides, and it reads the manifest rather than this step.
+            if (summary.failed.length) console.log(`::warning::${summary.failed.length} objects could not be hydrated from a release.`);
+            if (summary.no_remote_copy) console.log(`::warning::${summary.no_remote_copy} objects are in neither the bucket nor a release, so this job cannot reach them.`);
+          '
+
+      # A source this run cannot fetch (gone, refused, behind a login) is recorded as failed with
+      # its reason and does not stop the others. `archive status` and the summary count them.
+      # Without this the runner holds only the public objects, and the fetch below downloads every
+      # restricted source again from its publisher on every run: 47 minutes on 27 November 2026.
+      - name: Fill the rest of the cache from the bucket
+        if: ${{ !inputs.dry_run }}
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          npm run -s archive -- pull --from r2 --json > "$RUNNER_TEMP/pull-r2.json" || true
+          node -e 'const s = require(`${process.env.RUNNER_TEMP}/pull-r2.json`); console.log(`held ${s.already_held}, downloaded ${s.downloaded}, failed ${(s.failed || []).length}`)' || true
+
+      - name: Fetch every source that is not yet held
+        if: ${{ !inputs.dry_run }}
+        run: |
+          npm run -s archive -- fetch --concurrency 4 --delay-ms 2500 | tail -40
+          npm run -s archive -- status | tee "$RUNNER_TEMP/status.txt"
+
+      # Asked for by hand only. A paper held as both XML and PDF tests a PDF reader with no labelling,
+      # so this adds the PDF beside the XML the archive already holds. The upload step below sends
+      # the new objects to the bucket like any other.
+      - name: Collect the PDF of papers held only as XML
+        if: ${{ !inputs.dry_run && inputs.collect_pdfs }}
+        env:
+          COLLECT: ${{ inputs.collect_pdfs }}
+        run: |
+          [[ "$COLLECT" =~ ^[0-9]+$ ]] || { echo "::error::collect_pdfs must be a whole number"; exit 1; }
+          python3 kb/works/build.py > /dev/null
+          # build.py also rewrites the committed report. The push below takes manifest rows only.
+          git checkout -- data/archive/works-report.json
+          python3 kb/works/collect_pdfs.py --out "$RUNNER_TEMP/pdfs" --limit "$COLLECT"
+
+      - name: Upload to the bucket and mark the manifest
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          for name in R2_ACCOUNT_ID R2_BUCKET R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            if [ -z "${!name}" ]; then echo "::error::$name is not set for this repository."; exit 1; fi
+          done
+          npm run -s archive -- upload ${{ inputs.dry_run && '--dry-run' || '' }} > "$RUNNER_TEMP/upload.json"
+          node -e '
+            const summary = require(`${process.env.RUNNER_TEMP}/upload.json`);
+            console.log(summary.dry_run
+              ? `dry run: considered ${summary.considered}, would upload ${summary.would_upload}, removed ${summary.removed}; the bucket was not contacted`
+              : `considered ${summary.considered}, uploaded ${summary.uploaded}, already there ${summary.skipped}, removed ${summary.removed}, marked ${summary.marked}, failed ${summary.failed.length}`);
+            for (const failure of summary.failed.slice(0, 10)) console.log(`  ${failure.key} ${failure.status}`);
+            if (summary.failed.length) { console.log("::error::The bucket refused some objects."); process.exit(1); }
+          '
+
+      # Minted here rather than at the top, because an installation token is valid for 60
+      # minutes and the hydrate and upload above can take most of this job's 90.
+      # Two generated files follow the manifest and tests hold them to it: the layer registry
+      # (data/omics/layers) and the span resolution figures (maintenance/reports). Both need every
+      # object's bytes, which the cache holds by now (bucket, then fetch). Rows the registry already
+      # holds are kept as committed; rows are added for new objects. A result that changes or
+      # loses an existing row is refused instead of committed.
+      - name: Rebuild the layer registry and the span figures
+        if: ${{ !inputs.dry_run }}
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "$(git status --porcelain data/archive/objects)" ]; then echo "The manifest did not change."; exit 0; fi
+          sudo apt-get install -y -q poppler-utils >/dev/null
+          pdftotext -v 2>&1 | head -1
+          cp data/omics/layers/registry.jsonl "$RUNNER_TEMP/registry.before.jsonl"
+          cp data/omics/layers/unsupported.jsonl "$RUNNER_TEMP/unsupported.before.jsonl"
+          npm run -s layers -- build | tail -8
+          # The runner's pdftotext is not the version the committed rows were made with, and that
+          # version is not packaged for it. Keep the committed rows and add rows for new objects only.
+          python3 scripts/omics/layers/merge-registry.py "$RUNNER_TEMP/registry.before.jsonl" "$RUNNER_TEMP/unsupported.before.jsonl"
+          python3 scripts/omics/layers/compare-registry.py "$RUNNER_TEMP/registry.before.jsonl"
+          npm run -s spans -- measure | tail -6
+          npm run -s spans -- retag
+          # With no cache the registry test skips re-deriving sampled rows, which would compare
+          # rows made by another pdftotext version with this runner's.
+          mkdir -p "$RUNNER_TEMP/no-cache"
+          ARCHIVE_CACHE="$RUNNER_TEMP/no-cache" npx vitest run tests/omics-report-drift.test.ts tests/omics-layer-registry.test.ts --pool=forks --poolOptions.forks.singleFork
+
+      - name: Token for the rewire-bot app
+        id: app
+        if: ${{ !inputs.dry_run }}
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          # Deliberately no owner or repositories: the token then scopes to whichever repository
+          # is running the job. Naming the repository here looks harmless and is not, because the
+          # app being installed org-wide does not widen a scope the workflow has narrowed. The
+          # name would have to change with the repository, and if it did not this step would mint
+          # nothing and the upload would finish its transfers and fail to record them.
+          permission-contents: write
+
+      - name: Record the bucket as the home of what was uploaded
+        id: record
+        if: ${{ !inputs.dry_run }}
+        env:
+          # main requires the data checks to pass, and only rewire-bot may push to it without
+          # them. The release commit is pushed the same way.
+          TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          # The manifest, the fetch receipts and the two generated files that follow the manifest
+          # move. A diff anywhere else means something unexpected ran.
+          if [ -z "$(git status --porcelain data/archive/objects data/omics/audits data/omics/layers maintenance/reports)" ]; then
+            echo "No manifest row changed: every object the cache holds was already in the bucket."
+            exit 0
+          fi
+          python3 kb/tests/test_archive_rules.py --rewrite --adopt
+          unexpected=$(git status --porcelain | grep -vE '^( M|\?\?) (data/archive/objects/|docs/spec/ratchet/published-copies\.txt$|data/omics/layers/|data/omics/audits/[0-9-]+-archive-fetch\.receipts\.jsonl$|maintenance/reports/span-resolution|docs/adr/0002-claim-extraction\.html$)' || true)
+          if [ -n "$unexpected" ]; then echo "::error::An upload changed more than the manifest:"; echo "$unexpected"; exit 1; fi
+          git config user.name "rewire-release-bot"
+          git config user.email "rewire-release-bot@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY"
+          git add data/archive/objects data/omics/audits data/omics/layers maintenance/reports docs/adr/0002-claim-extraction.html docs/spec/ratchet
+          git commit -m "Record newly fetched sources and R2 as the home of the uploaded objects [skip ci]"
+          # A pull request merged while this ran moves main on. Rebase onto it and push again;
+          # the manifest is one line per object keyed on a hash, so a rebase conflicts only with
+          # another run of this job, which the concurrency group has already excluded.
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:main; then break; fi
+            if [ "$attempt" = 5 ]; then echo "::error::Could not push the manifest after $attempt attempts."; exit 1; fi
+            sleep $((attempt * 5))
+            git fetch origin main
+            git rebase origin/main
+          done
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      # What was just fetched is in the flat store and in the committed index, but not in archive/
+      # until a build files it. The hourly build looks at the inbox only, so ask for one here:
+      # readers find files through index/files.jsonl (docs/spec, rule I2), which the build writes.
+      - name: File what was fetched in the archive
+        if: ${{ !inputs.dry_run && steps.record.outputs.changed == 'true' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/dispatches" -f event_type=archive-inbox && echo "asked for an archive build"
+
+      # The real test of the job, and the reason it is after the commit rather than before: a
+      # partial run should keep the rows it did move and still go red for the ones it did not.
+      - name: Every object that is not a takedown is homed in the bucket
+        if: ${{ !inputs.dry_run }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const dir = "data/archive/objects";
+            const rows = fs.readdirSync(dir).filter((name) => name.endsWith(".jsonl"))
+              .flatMap((name) => fs.readFileSync(`${dir}/${name}`, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)));
+            const owed = rows.filter((row) => row.archive_tier !== "t5-no-store" && row.store !== "r2");
+            console.log(`${rows.length} rows, ${rows.length - owed.length} homed in the bucket, ${owed.length} not`);
+            for (const row of owed.slice(0, 10)) console.log(`  ${row.sha256} store=${row.store} tier=${row.archive_tier}`);
+            if (owed.length) {
+              console.log(`::error::${owed.length} objects are still outside the bucket. If they are "no remote copy" above, run archive upload from the machine that holds them.`);
+              process.exit(1);
+            }
+          '
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Archive upload"
+            echo
+            if [ -f "$RUNNER_TEMP/pull.json" ]; then
+              echo "### Hydrated from the release assets"
+              echo '```json'
+              cat "$RUNNER_TEMP/pull.json"
+              echo '```'
+            fi
+            if [ -f "$RUNNER_TEMP/status.txt" ]; then
+              echo "### Sources held after the fetch"
+              echo '```'
+              cat "$RUNNER_TEMP/status.txt"
+              echo '```'
+            fi
+            if [ -f "$RUNNER_TEMP/upload.json" ]; then
+              echo "### Uploaded"
+              echo '```json'
+              cat "$RUNNER_TEMP/upload.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

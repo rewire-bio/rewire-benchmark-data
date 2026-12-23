@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0",
+  "released_at": "2026-12-22T18:34:06.000Z",
+  "source_revision": "2d7774ca822cbb1f9e019c2088f3f6ac642a539e",
+  "changelog": [
+    "Build the archive from the archive, and read only unfiled objects from the flat store (#788)",
+    "File fetched sources in the archive as soon as they are recorded (#790)",
+    "Read PDF prose into the source store and add the two-step linker behind a switch (#789)",
+    "Say that union and strict intersection are settings of the majority-vote method (#793)"
+  ]
+}

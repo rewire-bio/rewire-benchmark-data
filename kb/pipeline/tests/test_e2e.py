@@ -1,0 +1,266 @@
+from __future__ import annotations
+
+import json
+
+from kb.pipeline import e2e, legacy
+from kb.pipeline.contracts import Extraction, RecordBatch
+
+from .conftest import make_work
+
+
+class FakeStore:
+    def __init__(self):
+        self.records = {
+            "m-bert": {"id": "m-bert"},
+            "m-wrong": {"id": "m-wrong"},
+            "m-own": {"id": "m-own", "name": "Own-Net", "attributes": {"reported_name": "ON 2"}},
+        }
+        self.results = [
+            {"id": "s1", "attributes": {"printed_value": "0.91", "source_locator": "table 1 BERT AUC"}, "_t": "m-bert"},
+            {"id": "s2", "attributes": {"printed_value": "0.80", "source_locator": "table 1 CNN AUC"}, "_t": "m-cnn"},
+            {"id": "s3", "attributes": {"printed_value": "0.70", "source_locator": "nothing shared"}, "_t": "m-x"},
+            {"id": "s4", "attributes": {"printed_value": "0.91"}, "_t": "other", "paper": "elsewhere"},
+        ]
+        self.paper_of = {"src-gold": "paper-x"}
+
+    def paper(self, r):
+        return r.get("paper", "paper-x")
+
+    def truth(self, r):
+        return {"system": r["_t"]}
+
+    def link(self, rec, relation):
+        for link in rec.get("links") or []:
+            if link["relation"] == relation:
+                return self.records.get(link["target_id"])
+        return None
+
+    def system(self, rec):
+        return rec["id"] if rec else None
+
+
+def cell(cid, value, rows, cols, cat="result"):
+    return {
+        "cell_id": cid,
+        "item": "t1",
+        "kind": "markup_table",
+        "address": cid,
+        "printed_value": value,
+        "row_labels": rows,
+        "column_headers": cols,
+        "category": cat,
+        "semantic": {},
+    }
+
+
+GOLD = [
+    cell("a", "0.91", ["BERT"], ["AUC"]),
+    cell("b", "0.80", ["CNN"], ["AUC"]),
+    cell("c", "0.70", ["X"], ["F1"]),
+    cell("d", "12", ["n"], ["count"], cat="sample-size"),
+]
+
+
+def pred(pid, value, labels):
+    return {"pred_id": pid, "kind": "table", "table_ref": "t1", "value": value, "labels": labels, "file": "f.xml"}
+
+
+EXTRACTION = Extraction(
+    work_id="doi:10.1/x",
+    extractor_version="v",
+    records=[pred("p1", "0.91", ["BERT", "AUC"]), pred("p2", "0.80", ["CNN", "AUC"])],
+)
+BATCH = RecordBatch(
+    work_id="doi:10.1/x",
+    records=[
+        {
+            "id": "ev1",
+            "kind": "evaluation",
+            "name": "e",
+            "status": "needs_review",
+            "links": [{"relation": "system", "target_id": "m-bert"}],
+        },
+        {
+            "id": "ev2",
+            "kind": "evaluation",
+            "name": "e",
+            "status": "needs_review",
+            "links": [{"relation": "system", "target_id": "m-wrong"}],
+        },
+        {
+            "id": "r1",
+            "kind": "result",
+            "name": "r",
+            "status": "needs_review",
+            "attributes": {"extraction_id": "p1", "metric": "auc"},
+            "links": [{"relation": "evaluation", "target_id": "ev1"}],
+        },
+        {
+            "id": "r2",
+            "kind": "result",
+            "name": "r",
+            "status": "needs_review",
+            "attributes": {"extraction_id": "p2"},
+            "links": [{"relation": "evaluation", "target_id": "ev2"}],
+        },
+    ],
+)
+
+
+def items():
+    item = legacy.module("score").Item
+    return {"t1": item("t1", "markup_table", "transcribed", None, 1.0)}
+
+
+def ready(view, results):
+    return {"ready": 1}
+
+
+AUC = {"metric": "auc", "direction": "higher"}
+TRUTHS = {
+    "a": {"system": "m-bert", "status": "existing", **AUC},
+    "b": {"system": "m-cnn", "status": "existing", **AUC},
+}
+
+
+def trace(batch=BATCH, extraction=EXTRACTION, truths=TRUTHS, ok=ready):
+    return e2e.trace_paper(make_work(), extraction, batch, GOLD, items(), FakeStore(), ok, {}, truths)
+
+
+def test_a_cell_counts_only_when_every_stage_got_it_right():
+    counts = trace()
+    losses = counts.pop("losses")
+    assert losses["linked"]["n"] == 1 and losses["linked"]["examples"][0]["got_system"] == "m-wrong"
+    assert counts == {
+        "cells": 2,
+        "extracted": 2,
+        "recorded": 2,
+        "linked": 1,
+        "metric": 1,
+        "ready": 1,
+        "undirected": 0,
+        "all_cells": 3,
+        "all_extracted": 2,
+        "all_recorded": 2,
+    }
+    not_ready = trace(ok=lambda v, r: {"ready": 0, "lacking": {"unit": 1, "origin": 0}})
+    assert not_ready["ready"] == 0 and not_ready["linked"] == 1
+    assert not_ready["losses"]["ready"]["examples"][0]["lacking"] == ["unit"]
+    unrecorded = trace(batch=RecordBatch(work_id="w", records=BATCH.records[:2]))
+    assert unrecorded["extracted"] == 2 and unrecorded["recorded"] == 0 and unrecorded["all_recorded"] == 0
+
+
+def test_cells_the_store_has_no_system_for_are_counted_apart():
+    extraction = Extraction(
+        work_id="doi:10.1/x", extractor_version="v", records=[*EXTRACTION.records, pred("p3", "0.70", ["X", "F1"])]
+    )
+    r3 = {
+        "id": "r3",
+        "kind": "result",
+        "name": "r",
+        "status": "needs_review",
+        "attributes": {"extraction_id": "p3"},
+        "links": [{"relation": "evaluation", "target_id": "ev1"}],
+    }
+    counts = trace(batch=RecordBatch(work_id="w", records=[*BATCH.records, r3]), extraction=extraction)
+    assert counts["all_extracted"] == counts["all_recorded"] == 3
+    assert counts["cells"] == counts["recorded"] == 2 and counts["linked"] == 1
+
+
+def new_system(cid, parent=None, name="Own Net + retinal"):
+    links = [{"relation": "configuration_of", "target_id": parent}] if parent else []
+    return {"id": cid, "kind": "configuration", "name": name, "status": "needs_review", "links": links}
+
+
+def test_a_system_only_this_paper_supports_is_right_when_the_writer_made_a_new_one():
+    truths = {"a": {"system": "m-own", "status": "new", **AUC}}
+
+    def batch(system, extra):
+        ev = {
+            "id": "ev1",
+            "kind": "evaluation",
+            "name": "e",
+            "status": "needs_review",
+            "links": [{"relation": "system", "target_id": system}],
+        }
+        return RecordBatch(work_id="w", records=[ev, *extra, BATCH.records[2]])
+
+    assert trace(batch("c-new", [new_system("c-new")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", "m-bert")]), truths=truths)["linked"] == 0
+    made_parent = [new_system("c-new", "m-made"), new_system("m-made")]
+    assert trace(batch("c-new", made_parent), truths=truths)["linked"] == 1
+    assert trace(batch("m-bert", []), truths=truths)["linked"] == 0
+    # A made system must carry one of the store's names for it, or its made parent must.
+    assert trace(batch("c-new", [new_system("c-new", name="- hit labels")]), truths=truths)["linked"] == 0
+    assert trace(batch("c-new", [new_system("c-new", name="ON 2 (fine-tuned)")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", name="Own")]), truths=truths)["linked"] == 1
+    assert trace(batch("c-new", [new_system("c-new", name="2")]), truths=truths)["linked"] == 0
+    named_parent = [new_system("c-new", "m-made", name="split 4"), new_system("m-made", name="Own Net")]
+    assert trace(batch("c-new", named_parent), truths=truths)["linked"] == 1
+    unnamed = {"a": {**truths["a"], "system": "m-unknown"}}
+    assert trace(batch("c-new", [new_system("c-new", name="anything")]), truths=unnamed)["linked"] == 1
+    no_system = RecordBatch(work_id="w", records=[{**BATCH.records[0].model_dump(), "links": []}, BATCH.records[2]])
+    assert trace(no_system, truths=truths)["recorded"] == 1 and trace(no_system, truths=truths)["linked"] == 0
+
+
+def test_summarise_gives_shares_overall_and_per_paper():
+    p = {"cells": 4, "extracted": 4, "recorded": 2, "linked": 2, "metric": 2, "ready": 1, "undirected": 0}
+    out = e2e.summarise(
+        {
+            "p": {**p, "all_cells": 10, "all_extracted": 8, "all_recorded": 5},
+            "q": dict.fromkeys(e2e.COUNTS, 0),
+        }
+    )
+    assert out["e2e"] == out["ready_share"] == 0.25 and out["recorded_per_paper"] == 0.5 and out["papers"] == 2
+    assert out["all_extracted_share"] == 0.8 and out["all_recorded_share"] == 0.5 and out["not_in_store"] == 6
+    assert e2e.summarise({"q": dict.fromkeys(e2e.COUNTS, 0)})["e2e"] is None
+
+
+def test_score_runs_over_the_gold_papers_that_reached_records(tmp_path, monkeypatch):
+    paper = tmp_path / "p1"
+    paper.mkdir()
+    (paper / "metadata.json").write_text(json.dumps({"paper_id": "p1", "doi": "10.1/X", "source_id": "src-gold"}))
+    ledger = legacy.module("ledger")
+    monkeypatch.setattr(ledger, "load_gold", lambda d: (GOLD, items()))
+    monkeypatch.setattr(e2e, "gold_paths", lambda p: {})
+    e2e.gold_papers.cache_clear()
+    outputs = {"extract": EXTRACTION, "records": BATCH}
+    asked = []
+
+    def truths(store, rows, paper):
+        asked.append(paper)
+        return TRUTHS
+
+    got = e2e.score(
+        [make_work(), make_work("doi:10.1/other"), make_work("github:o/r")],
+        lambda stage, work: outputs[stage] if work.work_id == "doi:10.1/x" else None,
+        ready=ready,
+        store=FakeStore(),
+        gold_dir=tmp_path,
+        truths=truths,
+    )
+    e2e.gold_papers.cache_clear()
+    assert got["papers"] == 1 and got["e2e"] == 0.5 and got["per_paper"]["doi:10.1/x"]["all_cells"] == 3
+    assert asked == ["paper-x"]
+    assert e2e.score([make_work()], lambda s, w: None, ready=ready, store=FakeStore(), gold_dir=tmp_path) is None
+
+
+def test_a_cell_needs_the_stores_metric_and_only_directed_cells_are_scored():
+    wrong_metric = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1"}}
+    assert trace(truths=wrong_metric)["linked"] == 1 and trace(truths=wrong_metric)["metric"] == 0
+    close = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1", "metric_close": ["auc"]}}
+    assert trace(truths=close)["metric"] == 1
+    undirected = {**TRUTHS, "a": {**TRUTHS["a"], "direction": None}}
+    counts = trace(truths=undirected)
+    assert counts["cells"] == 1 and counts["undirected"] == 1 and counts["all_cells"] == 3
+    assert e2e.summarise({"p": counts})["not_in_store"] == 1
+
+
+def test_losses_count_every_cell_and_keep_a_few_examples(monkeypatch):
+    monkeypatch.setattr(e2e, "LOSSES_KEPT", 2)
+    losses = {}
+    for i in range(3):
+        e2e.lose(losses, "metric", {"cell": i})
+    assert losses == {"metric": {"n": 3, "examples": [{"cell": 0}, {"cell": 1}]}}
+    wrong_metric = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1"}}
+    assert trace(truths=wrong_metric)["losses"]["metric"]["examples"][0]["truth_metric"] == "f1"

@@ -1,0 +1,58 @@
+name: Old locators
+
+# Counts how many stored results can be given an exact address from the prose locator they carry
+# (docs/spec/archive-and-data.md, gap G11; kb/pipeline/old_locators.py). It reads the archive through
+# the bucket's index, calls no model, and writes nothing to the bucket or the store: the counts go to
+# the run summary, and the proposed addresses to an artifact for review. Started by hand.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: old-locators
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Download the index and the files of works with results
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          mkdir -p "$RUNNER_TEMP/index" "$RUNNER_TEMP/objects"
+          for f in works.jsonl files.jsonl; do
+            aws s3 cp "s3://$R2_BUCKET/index/$f" "$RUNNER_TEMP/index/$f" --endpoint-url "$endpoint" --only-show-errors
+          done
+          uv run python -m kb.pipeline.old_locators plan --index "$RUNNER_TEMP/index" --keys "$RUNNER_TEMP/keys.tsv"
+          export endpoint
+          # shellcheck disable=SC2016
+          tr '\t' '\n' < "$RUNNER_TEMP/keys.tsv" | xargs -d '\n' -n 2 -P 8 sh -c \
+            'aws s3 cp "s3://$R2_BUCKET/$2" "$RUNNER_TEMP/objects/$1" --endpoint-url "$endpoint" --only-show-errors' _
+          echo "$(find "$RUNNER_TEMP/objects" -type f | wc -l) of $(wc -l < "$RUNNER_TEMP/keys.tsv") files downloaded"
+      - name: Report
+        run: |
+          uv run python -m kb.pipeline.old_locators run --index "$RUNNER_TEMP/index" --objects "$RUNNER_TEMP/objects" \
+            --out "$RUNNER_TEMP/out" --workers 4
+          { echo '```json'; cat "$RUNNER_TEMP/out/report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: old-locators
+          path: ${{ runner.temp }}/out/
+          retention-days: 30

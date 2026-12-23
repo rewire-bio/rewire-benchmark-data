@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ADR 0006: The paper archive as OCFL objects with RO-Crate metadata</title>
+<style>
+html, body { margin: 0; }
+:root { --bg: #f4f6f9; --surface: #ffffff; --fg: #1a2230; --muted: #5a6574; --line: #d3d9e2; --accent: #1d5ea8;
+  --body: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; --display: Georgia, "Times New Roman", serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+@media (prefers-color-scheme: dark) { :root { --bg: #10151c; --surface: #17202a; --fg: #e4e9ef; --muted: #9ba6b4;
+  --line: #2d3846; --accent: #74abee; color-scheme: dark; } }
+body { background: var(--bg); color: var(--fg); font: 16px/1.55 var(--body); }
+main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+h1, h2 { font-family: var(--display); font-weight: 600; } h1 { font-size: 30px; } h2 { font-size: 22px; margin-top: 36px; }
+.meta { color: var(--muted); } code, pre { font-family: var(--mono); font-size: 14px; }
+pre { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; background: var(--surface); }
+th, td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<p class="meta">ADR 0006 · Accepted 2026-12-17 by Tim · Design: <a href="../design/paper-archive.md">The paper archive</a></p>
+<h1>The paper archive as OCFL objects with RO-Crate metadata</h1>
+
+<h2>Context</h2>
+<p>ADR 0004 put source bytes in a content-addressed store: <code>&lt;sha256&gt;.gz</code> objects at the root of an R2
+bucket, described by rows in <code>data/archive/objects/*.jsonl</code> and <code>data/entities/sources.jsonl</code> in git.
+The bytes are safe, but the bucket cannot be read on its own: files sit flat by hash, and what each one is lives
+elsewhere. On 16 December the store held 3,061 objects (1.86 GB) for 1,541 works: 719 papers, 645 repositories and
+177 other pages. 1,178 objects had no licence recorded, 2,190 had one copy only, 59 papers held a landing page, and
+nothing recorded which file belonged to which version of a paper.</p>
+<p>Tim asked for one bucket, organised in folders, with a metadata format and an archival format, using existing
+standards where they exist, as the single source the database is derived from.</p>
+
+<h2>Options weighed</h2>
+<table>
+<tr><th>Option</th><th>For</th><th>Against</th></tr>
+<tr><td>Keep the flat store, add a manifest per work (<code>works/&lt;slug&gt;/manifest.json</code>)</td><td>Already built (kb/works)</td><td>Our own format; no versions; the bucket is still not readable without this repository</td></tr>
+<tr><td>Plain folders per paper, files at the top, our own JSON</td><td>Simplest to browse</td><td>No standard versioning or validation; corrections overwrite</td></tr>
+<tr><td>BagIt bags per paper</td><td>Standard (RFC 8493), checksum manifests</td><td>Built for transfer; no versions</td></tr>
+<tr><td><strong>OCFL objects per work, RO-Crate metadata inside</strong></td><td>Two open standards with validators; versions never overwrite; every file listed by digest; schema.org terms for metadata</td><td>One level of nesting (<code>v1/content/</code>); files stored uncompressed</td></tr>
+</table>
+
+<h2>Decision</h2>
+<p>Every work is one OCFL 1.1 object under <code>archive/</code> in the bucket, at a folder derived from its work id
+(<code>papers/doi/10.1038_s41467-025-64972-0</code>), with sha256 digests and files named by role
+(<code>article.pdf</code>, <code>supplements/&lt;name&gt;</code>). Each version holds a
+<code>ro-crate-metadata.json</code> (RO-Crate 1.2, schema.org plus a small <code>rw:</code> vocabulary for role, tier,
+visibility, flags and source records). An <code>index/</code> beside it is rebuilt after every change. New files
+arrive in <code>inbox/</code> and are filed by one ingest job; nothing writes into <code>archive/</code> by hand.</p>
+<p>Defaults taken on the design's open questions, 2026-12-17: keep OCFL's nesting; papers, repositories and pages
+all go in; the flat store and the git index stay until Tim agrees to retire them, and nothing is deleted; no second
+copy with another provider until Tim provides an account.</p>
+
+<h2>How it is verified</h2>
+<p><code>kb/archive/tests</code> (in the Extraction gold workflow, with ocfl-py installed). Each run of
+<code>archive-build.yml</code> downloads the whole of <code>archive/</code> after upload and validates every object
+and digest with ocfl-py 2.1.0. The first full build (run 50102110474, dry run): 1,541 works, 3,192 file entries,
+3,061 distinct files, 1,541 of 1,541 objects valid.</p>
+
+<h2>Consequences</h2>
+<ul>
+<li>Readers (the extractor, the database build) find files through <code>index/files.jsonl</code>, not through
+<code>data/archive/objects</code> or <code>works/</code>.</li>
+<li>A licence fix, a new supplement or a fetched PDF is a new version of the work, so the history of each gap
+closing is kept.</li>
+<li>The bucket now holds each file twice (flat and in the archive) until the flat store is retired.</li>
+<li>OCFL dedups within an object only: an object shared by two works (87 today) is stored once per work.</li>
+<li>ocfl-py warns that sha256 is used where OCFL prefers sha512 (W004). Accepted: sha256 is the key the store
+has always used.</li>
+</ul>
+</main>
+</body>
+</html>

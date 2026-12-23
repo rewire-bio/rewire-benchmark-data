@@ -1,0 +1,535 @@
+name: Intake agent
+# Turns an issue labelled entity-request into a pull request that adds its entity records (#255),
+# and an entity-update issue from the monthly sweep into one that changes a record through the KG
+# server's draft_change and records -- change --changes (rdf-kg-mcp #10).
+# The prompt is agents/intake.md; setup and cost are in docs/agents.md. It never merges.
+#
+# Live runs push the branch and open the pull request as the rewire-bot GitHub App, so the pull
+# request's author is the bot and its CI runs. Without ANTHROPIC_API_KEY a run writes a notice
+# and passes.
+#
+# The run starts rdf-kg-mcp on the latest knowledge graph release (kg/<id>) over stdio, to find
+# possible duplicates and link targets and to write the batch through its draft overlay. If the
+# bundle or the server is not available, the run goes on with name checks only (docs/agents.md).
+#
+# The revise job answers a review: when the reviewer agent (the rewire-reviewer app) requests
+# changes on a pull request the intake opened, the intake revises the batch once, changing only
+# the fields the review did not pass, and pushes the batch built again on main to the same branch;
+# the reviewer then reviews again. One revision per pull request. A second request for changes, or
+# anything the revision cannot settle, labels the pull request needs-tim and leaves it. A review
+# starts a report-only revision, which writes nothing, until the repository variable
+# INTAKE_REVISE_MODE is set to live.
+#
+# The refresh job keeps intake pull requests mergeable. Every batch adds lines to the same store
+# files, so when one merges the others conflict with main, their CI does not run and the reviewer
+# never looks again. After a push to main that touches data/, the job rebuilds each open intake
+# pull request that conflicts: its batch folder, added again with records add on main, pushed as
+# one commit with a lease. No model call, and not a revision. Report-only, which pushes nothing,
+# until the repository variable INTAKE_REFRESH_MODE is set to live. A store step that fails is
+# commented the first time and labelled needs-tim the second; a push GitHub refuses over a
+# workflow file is commented once, and later automatic runs leave that pull request.
+#
+# Live intake runs queue: one at a time, in one concurrency group. GitHub keeps one waiting run
+# per group and cancels the one it replaces, so each run also works every labelled issue that has
+# no pull request and no final answer yet (intake.mjs --drain). A run works 6 issues at most, a
+# run that ends on a rate limit stops, and the run of a label added again can be the one that is
+# cancelled. So intake-queue.yml asks every two hours whether a labelled issue still waits, and
+# if one does it starts this workflow in live mode with no issue number, which works the queue.
+on:
+  issues:
+    types: [labeled]
+  push:
+    branches: [main]
+    paths:
+      - data/**
+  pull_request_review:
+    types: [submitted]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number (ignored in dry-run, which reads tests/agents-intake-fixtures)
+        default: ""
+      mode:
+        description: "dry-run: fixtures, no model or GitHub calls. report-only: real run, prints the pull request it would open. live: opens it."
+        type: choice
+        options: [dry-run, report-only, live]
+        default: dry-run
+      kg_release:
+        description: KG release tag to load, such as kg/2026-11-19-0528a0ffe3cb (default the newest)
+        default: ""
+      store_ref:
+        description: "Report-only replay: run against the store (data/) at this commit, and skip the existing pull request check"
+        default: ""
+      revise_pr:
+        description: "Instead of an issue: revise this intake pull request after the reviewer agent requested changes (one revision per pull request). Uses mode; dry-run reads tests/agents-intake-revise-fixtures"
+        default: ""
+      refresh_pr:
+        description: "Instead of an issue: rebuild this intake pull request on main if it conflicts (no model call, not a revision). Uses mode; dry-run reads tests/agents-intake-refresh-fixtures"
+        default: ""
+  pull_request:
+    paths:
+      - agents/intake.md
+      - scripts/agents/**
+      - tests/agents-intake*/**
+      - tests/agents-intake*
+      - .github/workflows/intake.yml
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+# Live intake runs share the group intake-queue, so one runs at a time and the model API sees one
+# intake. A label the intake does not act on gets a group of its own: in the queue it would take
+# the one waiting place from a run that has work. One revision per pull request at a time, one
+# automatic refresh at a time, and pull request dry runs have their own group. Only a dry run is
+# cancelled by a newer one; a waiting run is replaced by a newer one of its group, which is why a
+# queued run works every waiting issue and a refresh looks at every open pull request.
+concurrency:
+  group: intake-${{ github.event_name == 'push' && 'refresh' || inputs.refresh_pr && format('refresh-{0}', inputs.refresh_pr) || github.event_name == 'pull_request_review' && format('revise-{0}', github.event.pull_request.number) || inputs.revise_pr && format('revise-{0}', inputs.revise_pr) || github.event_name == 'pull_request' && github.ref || github.event_name == 'issues' && ((github.event.label.name == 'entity-request' || github.event.label.name == 'entity-update') && 'queue' || format('label-{0}', github.run_id)) || inputs.mode == 'live' && 'queue' || inputs.issue || 'none' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+  # The knowledge graph server, pinned. draft_change (entity-update issues) needs v0.4.0.
+  RDF_KG_MCP: git+https://github.com/rewire-bio/rdf-kg-mcp@v0.4.0
+jobs:
+  papers:
+    # The papers an entity request cites go to the archival agent, which archives each one; the
+    # archive build then sends it through the pipeline (kb/pipeline), which extracts its results
+    # and writes them as needs_review records. The entity records stay this workflow's job.
+    if: github.event_name == 'issues' && github.event.label.name == 'entity-request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write   # repository_dispatch to the archival agent
+    steps:
+      - name: Ask the archival agent for the papers the issue cites
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - > payload.json <<'PY'
+          import json, os, re
+          body = os.environ.get("BODY") or ""
+          ids = []
+          for m in re.finditer(r"\b(10\.\d{4,9}/[^\s?#)\]>\"']+)", body):
+              doi = re.sub(r"(\.full)?(\.pdf)?$", "", m.group(1).rstrip("./,;")).lower()
+              doi = re.sub(r"v\d+$", "", doi) if doi.startswith("10.1101/") else doi
+              ids.append(f"doi:{doi}")
+          for m in re.finditer(r"arxiv\.org/(?:abs|pdf|html)/(\d{4}\.\d{4,5})", body, re.I):
+              ids.append(f"arxiv:{m.group(1)}")
+          papers = list(dict.fromkeys(ids))[:10]
+          print(json.dumps({"event_type": "archive-paper", "client_payload": {"papers": papers, "requested_by": "intake"}}))
+          PY
+          n=$(python3 -c "import json; print(len(json.load(open('payload.json'))['client_payload']['papers']))")
+          [ "$n" -gt 0 ] || { echo "the issue cites no DOI or arXiv paper"; exit 0; }
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" --input payload.json
+          echo "asked the archival agent for $n papers" >> "$GITHUB_STEP_SUMMARY"
+
+  intake:
+    # The entity-request label starts a run from an issue, and so does entity-update, which the
+    # monthly entity sweep (sweep.yml) puts on the issues it files.
+    # A review, or a manual run that names a pull request to revise, is the revise job's; a push
+    # to main, or a manual run that names a pull request to refresh, is the refresh job's.
+    if: github.event_name != 'pull_request_review' && !inputs.revise_pr && github.event_name != 'push' && !inputs.refresh_pr && (github.event_name != 'issues' || github.event.label.name == 'entity-request' || github.event.label.name == 'entity-update')
+    runs-on: ubuntu-latest
+    # A live run works up to 6 issues and starts none after 25 minutes; one issue gets 20 (LIMITS).
+    # With the setup that stays under this limit and under the hour the app token lives.
+    timeout-minutes: 60
+    env:
+      MODE: ${{ github.event_name == 'issues' && 'live' || github.event_name == 'pull_request' && 'dry-run' || inputs.mode }}
+      ISSUE: ${{ github.event.issue.number || inputs.issue }}
+      # When the label was added. A waiting run starts after the run before it has worked the
+      # queue; if that run answered this issue after this time, this run does not work it again.
+      SINCE: ${{ github.event_name == 'issues' && github.event.issue.updated_at || '' }}
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      # The bot token pushes the branch and opens the pull request, so its CI runs. Live only.
+      # It covers this repository only (no owner or repositories given): contents to push the
+      # branch, pull requests to open one, issues to read the request and comment on it.
+      - name: Token for the rewire-bot app
+        id: app
+        if: env.MODE == 'live' && env.HAS_KEY == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app.outputs.token || github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      # records -- add validates the batch against the SHACL shapes with uv.
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci --no-audit --no-fund
+      # The Anthropic SDK and the MCP client. The dry run needs the MCP client too.
+      - name: Install the agent dependencies
+        if: env.MODE == 'dry-run' || env.HAS_KEY == 'true'
+        run: npm ci --prefix scripts/agents --no-audit --no-fund
+      # A report-only replay runs an issue against the store as it was at an earlier commit.
+      - name: Store at the replay commit
+        if: env.MODE == 'report-only' && inputs.store_ref != ''
+        env:
+          REF: ${{ inputs.store_ref }}
+        run: |
+          git fetch --depth 1 origin "$REF"
+          git checkout FETCH_HEAD -- data
+          echo "REPLAY=--replay" >> "$GITHUB_ENV"
+      # The knowledge graph: the server, a bundle and the draft block for this checkout. The dry
+      # run loads the small fixture bundle; the others the newest kg/<id> release. Any failure here
+      # leaves KG_BUNDLE unset and the intake runs without the graph.
+      - name: Knowledge graph server and bundle
+        if: env.MODE == 'dry-run' || env.HAS_KEY == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KG_RELEASE: ${{ inputs.kg_release }}
+        run: |
+          uv tool install --quiet "$RDF_KG_MCP"
+          npm run -s kg -- draft-block "$RUNNER_TEMP/draft-block.json"
+          if [ "$MODE" = dry-run ]; then
+            bundle=tests/agents-intake-kg-fixtures/bundle
+          else
+            tag="${KG_RELEASE:-$(gh release list --limit 100 --json tagName,createdAt --jq '[.[] | select(.tagName | startswith("kg/"))] | sort_by(.createdAt) | last | .tagName')}"
+            mkdir -p "$RUNNER_TEMP/kg"
+            gh release download "$tag" --pattern 'kg-*.tar.gz' --dir "$RUNNER_TEMP/kg"
+            bundle=$(ls "$RUNNER_TEMP"/kg/kg-*.tar.gz)
+            echo "Bundle $tag: $(du -h "$bundle" | cut -f1)"
+          fi
+          {
+            echo "KG_BUNDLE=$bundle"
+            echo "KG_DRAFT_CONFIG=$RUNNER_TEMP/draft-block.json"
+            echo "KG_MCP_COMMAND=rdf-kg-mcp"
+            echo "RDF_KG_MCP_CACHE=$RUNNER_TEMP/kg-cache"
+          } >> "$GITHUB_ENV"
+      - name: Commit as the bot
+        if: steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+      - name: Run the intake
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          case "$MODE" in
+            dry-run) args="--dry-run" ;;
+            report-only) args="--report-only --issue $ISSUE ${REPLAY:-}" ;;
+            # The issue first, then every labelled issue still waiting for a run, one process each.
+            # With no issue number, a manual live run works the waiting issues only.
+            live) args="--drain${ISSUE:+ --issue $ISSUE}${SINCE:+ --since $SINCE}" ;;
+            *) echo "::error::Unknown mode $MODE"; exit 1 ;;
+          esac
+          if [ "$MODE" = report-only ] && ! [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
+            echo "::error::An issue number is required in $MODE mode"; exit 1
+          fi
+          if [ "$MODE" = live ] && [ -n "$ISSUE" ] && ! [[ "$ISSUE" =~ ^[0-9]+$ ]]; then
+            echo "::error::The issue must be a number"; exit 1
+          fi
+          node scripts/agents/intake.mjs $args --out intake-out
+          # The dry run again on the knowledge-graph fixture: the real server on the fixture bundle.
+          if [ "$MODE" = dry-run ] && [ -n "${KG_BUNDLE:-}" ]; then
+            git checkout -- data && git clean -fdq data
+            node scripts/agents/intake.mjs --dry-run --fixtures tests/agents-intake-kg-fixtures --out intake-out/kg
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync("intake-out/kg/result.json", "utf8"));
+              if (!r.kg?.used) { console.error("::error::The knowledge-graph dry run did not use the server: " + (r.kg?.error ?? "no kg block")); process.exit(1); }
+              const links = r.links.map((l) => l.relation + " " + l.to).sort().join(", ");
+              if (!links.includes("family catalog-model-evo-2") || !r.dropped.some((d) => d.duplicate === "cell-type-20261009-model-uce")) {
+                console.error("::error::The knowledge-graph dry run did not rule the UCE duplicate or link the fixture checkpoint: " + links); process.exit(1);
+              }'
+          fi
+          # The revision after a review, on the fixture of pull request #338: the review asked to
+          # drop one area. No model call, no graph and no store; it writes the revised batch folder.
+          if [ "$MODE" = dry-run ]; then
+            env -u KG_BUNDLE node scripts/agents/intake.mjs --revise --dry-run --root "$RUNNER_TEMP/revise" --out intake-out/revise
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync("intake-out/revise/result.json", "utf8"));
+              const dropped = (r.fields ?? []).flatMap((f) => f.dropped ?? []).join(", ");
+              if (r.outcome !== "ready: revision not pushed in this mode" || dropped !== "proteins-complexes") {
+                console.error("::error::The revision dry run did not drop the one unsupported area: " + r.outcome + "; dropped " + dropped); process.exit(1);
+              }'
+          fi
+          # The refresh of a conflicting pull request, on the fixture of pull request #352: its
+          # store diff is tied to its batch. No git, no store and no model call.
+          if [ "$MODE" = dry-run ]; then
+            node scripts/agents/intake.mjs --refresh --dry-run --out intake-out/refresh
+            node -e '
+              const r = JSON.parse(require("fs").readFileSync("intake-out/refresh/result.json", "utf8"));
+              if (r.outcome !== "ready: refresh not pushed in this mode" || r.pulls?.[0]?.lines !== 4) {
+                console.error("::error::The refresh dry run did not tie the four store lines of the fixture to its batch: " + r.outcome); process.exit(1);
+              }'
+          fi
+      # A report-only run that changed an existing record is reviewed in place by the reviewer agent
+      # (--worktree: the store diff is git diff HEAD), so the field-level review and the store diff
+      # check can be seen before any pull request exists. Report-only; it posts nothing.
+      - name: Review the change in the working tree
+        if: env.MODE == 'report-only' && env.HAS_KEY == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          [ -f intake-out/result.json ] || exit 0
+          node -e 'process.exit(JSON.parse(require("fs").readFileSync("intake-out/result.json", "utf8")).change ? 0 : 1)' || exit 0
+          node scripts/agents/reviewer.mjs --worktree --out intake-out/review
+      # Load time and peak memory of the knowledge graph server on this run, against the limits
+      # in rdf-kg-mcp #8 (ready in under 60 s, under 4 GB).
+      - name: Knowledge graph load
+        if: always()
+        run: |
+          [ -f intake-out/result.json ] || exit 0
+          node -e '
+            const kg = JSON.parse(require("fs").readFileSync("intake-out/result.json", "utf8")).kg;
+            if (!kg) { console.log("The run did not reach the knowledge graph."); process.exit(0); }
+            if (!kg.used) { console.log("::warning::The knowledge graph was not used: " + kg.error); process.exit(0); }
+            const line = `Knowledge graph ${kg.release}: ${kg.statements} statements, ready in ${kg.ready_seconds} s, peak memory ${kg.peak_memory_mb ?? "?"} MB, calls ${JSON.stringify(kg.calls ?? {})}`;
+            console.log(line);
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, `\n${line}\n`);
+            if (kg.ready_seconds > 60 || (kg.peak_memory_mb ?? 0) > 4096) console.log("::warning::The knowledge graph server is over its limits (60 s, 4 GB): " + line);'
+      - name: Keep the result and token usage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intake-${{ github.run_id }}
+          path: intake-out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  revise:
+    # A review by the reviewer agent that requests changes on a pull request the intake opened from
+    # an intake branch of this repository, or a manual run that names the pull request. Any other
+    # review starts no job and makes no token. The script checks the same again from the API, and
+    # that the review is the latest one and is of the head commit.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.revise_pr != '') ||
+      (github.event_name == 'pull_request_review'
+      && github.event.review.state == 'changes_requested'
+      && github.event.review.user.login == 'rewire-reviewer[bot]'
+      && github.event.pull_request.user.login == 'rewire-bot[bot]'
+      && startsWith(github.event.pull_request.head.ref, 'intake/issue-')
+      && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    # The store checks run twice: on the first batch added to main, then on the revised one.
+    timeout-minutes: 45
+    env:
+      # A review starts a report-only revision unless the repository variable INTAKE_REVISE_MODE
+      # says live. Unset, nothing is pushed, labelled or commented, so no pull request is revised,
+      # approved and merged without a person having turned that on.
+      MODE: ${{ github.event_name == 'pull_request_review' && (vars.INTAKE_REVISE_MODE || 'report-only') || inputs.mode }}
+      PR: ${{ github.event.pull_request.number || inputs.revise_pr }}
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+    steps:
+      - name: Check the pull request number
+        run: |
+          if ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::A pull request number is required"; exit 1; fi
+          case "$MODE" in dry-run|report-only|live) ;; *) echo "::error::Unknown mode $MODE"; exit 1 ;; esac
+      # A manual run names any pull request, and the job's condition has not looked at it. So the
+      # author, the branch and the head repository are read from the API here, before the app token
+      # exists and before anything of the pull request is checked out. The dry run reads fixtures.
+      - name: Check the pull request is the intake's
+        if: env.MODE != 'dry-run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          author=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.user.login')
+          branch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.ref')
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.repo.full_name // ""')
+          if [ "$author" != 'rewire-bot[bot]' ] || ! [[ "$branch" =~ ^intake/issue-[0-9]+$ ]] || [ "$head" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::Pull request $PR is not an intake pull request of this repository (author $author, branch $branch, head repository ${head:-none})"; exit 1
+          fi
+      # Live only. This repository only: contents to push the rebuilt branch, pull requests to write
+      # the revision marker in the description, issues to label the pull request and comment on it.
+      - name: Token for the rewire-bot app
+        id: app
+        if: env.MODE == 'live' && env.HAS_KEY == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      # The default branch, never the pull request: the agent, the records CLI and the store all
+      # come from it. The script takes one thing from the pull request, its batch folder, which
+      # holds data only, and adds the batch again on this checkout. So the revised branch is built
+      # on main as it is now, and merges. It is pushed with a lease on the head commit the review
+      # was read against.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ steps.app.outputs.token || github.token }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+      - name: Install the store tools
+        if: env.MODE != 'dry-run'
+        run: npm ci --no-audit --no-fund
+      - name: Install the agent dependencies
+        run: npm ci --prefix scripts/agents --no-audit --no-fund
+      # The same server and newest bundle as the first run. Any failure here leaves KG_BUNDLE unset;
+      # the revision then writes the batch itself and records that the draft overlay did not
+      # finish, so the reviewer agent does not approve the pull request.
+      - name: Knowledge graph server and bundle
+        if: env.MODE != 'dry-run' && env.HAS_KEY == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv tool install --quiet "$RDF_KG_MCP"
+          npm run -s kg -- draft-block "$RUNNER_TEMP/draft-block.json"
+          tag=$(gh release list --limit 100 --json tagName,createdAt --jq '[.[] | select(.tagName | startswith("kg/"))] | sort_by(.createdAt) | last | .tagName')
+          mkdir -p "$RUNNER_TEMP/kg"
+          gh release download "$tag" --pattern 'kg-*.tar.gz' --dir "$RUNNER_TEMP/kg"
+          bundle=$(ls "$RUNNER_TEMP"/kg/kg-*.tar.gz)
+          echo "Bundle $tag: $(du -h "$bundle" | cut -f1)"
+          {
+            echo "KG_BUNDLE=$bundle"
+            echo "KG_DRAFT_CONFIG=$RUNNER_TEMP/draft-block.json"
+            echo "KG_MCP_COMMAND=rdf-kg-mcp"
+            echo "RDF_KG_MCP_CACHE=$RUNNER_TEMP/kg-cache"
+          } >> "$GITHUB_ENV"
+      - name: Commit as the bot
+        if: steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+      - name: Revise the batch
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          # The branch that was checked out: a pull request against another one is left alone.
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          case "$MODE" in
+            dry-run) args="--dry-run --root $RUNNER_TEMP/revise" ;;
+            report-only) args="--report-only --pr $PR" ;;
+            live) args="--pr $PR" ;;
+          esac
+          node scripts/agents/intake.mjs --revise $args --out "$RUNNER_TEMP/intake-out"
+      - name: Keep the result and token usage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intake-revise-${{ github.run_id }}
+          path: ${{ runner.temp }}/intake-out
+          if-no-files-found: ignore
+          retention-days: 30
+
+  refresh:
+    # A push to main that touches data/, or a manual run that names a pull request. The script
+    # checks each pull request again from the API: open, by the bot, an intake branch of this
+    # repository, not labelled needs-tim, and conflicting with main.
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.refresh_pr != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # A push starts a report-only refresh unless the repository variable INTAKE_REFRESH_MODE
+      # says live. Unset, nothing is pushed, labelled or commented.
+      MODE: ${{ github.event_name == 'push' && (vars.INTAKE_REFRESH_MODE || 'report-only') || inputs.mode }}
+      PR: ${{ inputs.refresh_pr }}
+    steps:
+      - name: Check the inputs
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] && ! [[ "$PR" =~ ^[0-9]+$ ]]; then echo "::error::A pull request number is required"; exit 1; fi
+          case "$MODE" in dry-run|report-only|live) ;; *) echo "::error::Unknown mode $MODE"; exit 1 ;; esac
+      # A manual run names any pull request, so its author, branch and head repository are read
+      # from the API here, before the app token exists.
+      - name: Check the pull request is the intake's
+        if: env.PR != '' && env.MODE != 'dry-run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          author=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.user.login')
+          branch=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.ref')
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.head.repo.full_name // ""')
+          if [ "$author" != 'rewire-bot[bot]' ] || ! [[ "$branch" =~ ^intake/issue-[0-9]+$ ]] || [ "$head" != "$GITHUB_REPOSITORY" ]; then
+            echo "::error::Pull request $PR is not an intake pull request of this repository (author $author, branch $branch, head repository ${head:-none})"; exit 1
+          fi
+      # Most pushes to main find no open intake pull request; then nothing is installed or run,
+      # and no app token is made. The filter is the script's: the bot's, an intake/issue-<n> branch,
+      # of this repository.
+      - name: Open intake pull requests
+        id: open
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$MODE" = dry-run ] || [ -n "$PR" ]; then echo "any=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # On its own line, so a failed call fails the step instead of counting none.
+          pulls=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '.[] | select(.user.login == "rewire-bot[bot]" and (.head.ref | test("^intake/issue-[0-9]+$")) and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number')
+          echo "Open intake pull requests: ${pulls:-none}"
+          echo "any=$([ -n "$pulls" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      # Live only. This repository only: contents to push the rebuilt branch, pull requests and
+      # issues to label a pull request and comment on it.
+      - name: Token for the rewire-bot app
+        id: app
+        if: env.MODE == 'live' && steps.open.outputs.any == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REWIRE_BOT_APP_ID }}
+          private-key: ${{ secrets.REWIRE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      # The default branch: the agent, the records CLI and the store. The script takes each pull
+      # request's batch folder, which holds data only, and nothing else of it.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          token: ${{ steps.app.outputs.token || github.token }}
+      - uses: actions/setup-node@v4
+        if: steps.open.outputs.any == 'true'
+        with:
+          node-version: 24
+          cache: npm
+      - uses: astral-sh/setup-uv@v6
+        if: steps.open.outputs.any == 'true'
+      - name: Install the store tools
+        if: steps.open.outputs.any == 'true' && env.MODE != 'dry-run'
+        run: npm ci --no-audit --no-fund
+      - name: Install the agent dependencies
+        if: steps.open.outputs.any == 'true'
+        run: npm ci --prefix scripts/agents --no-audit --no-fund
+      - name: Commit as the bot
+        if: steps.app.outputs.token != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+      # No ANTHROPIC_API_KEY here: a refresh makes no model call.
+      - name: Refresh the pull requests
+        if: steps.open.outputs.any == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          # The branch that was checked out: a pull request against another one is left alone.
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          case "$MODE" in
+            dry-run) args="--dry-run" ;;
+            report-only) args="--report-only${PR:+ --pr $PR}" ;;
+            live) args="${PR:+--pr $PR}" ;;
+          esac
+          node scripts/agents/intake.mjs --refresh $args --out "$RUNNER_TEMP/intake-out"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: intake-refresh-${{ github.run_id }}
+          path: ${{ runner.temp }}/intake-out
+          if-no-files-found: ignore
+          retention-days: 30

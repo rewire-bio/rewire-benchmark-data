@@ -1,0 +1,74 @@
+"""The metric agent as the records stage's metric step."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from kb.pipeline.agent import harness, metric, step
+from kb.pipeline.contracts import Work
+
+SHA = "a" * 64
+SHEET = "b" * 64
+OTHER = "c" * 64
+
+
+def work() -> Work:
+    files = [
+        {"sha256": SHA, "role": "article-pdf", "media_type": "application/pdf"},
+        {"sha256": SHEET, "role": "supplement", "media_type": "text/csv"},
+        {"sha256": OTHER, "role": "supplement", "media_type": "image/png"},
+        {"sha256": "d" * 64, "role": "article-xml", "media_type": "application/xml"},
+    ]
+    return Work(work_id="doi:10.1/x", kind="paper", files=files)
+
+
+def test_chosen_reads_provider_and_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(step.ENV, raising=False)
+    assert step.chosen() is None
+    monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
+    assert step.chosen() == ("openrouter", "deepseek/deepseek-v4.1-flash")
+    for bad in ("deepseek", "cloud:m", "openrouter:"):
+        monkeypatch.setenv(step.ENV, bad)
+        with pytest.raises(ValueError, match=step.ENV):
+            step.chosen()
+
+
+def test_files_of_keeps_readable_article_and_data_files() -> None:
+    stored = {SHA: b"%PDF", SHEET: b"a,b\n1,2\n", OTHER: b"png"}
+    files = step.files_of(work(), stored.get)
+    assert files == [("article-pdf", SHA[:12] + ".pdf", b"%PDF"), ("supplement", SHEET[:12] + ".csv", b"a,b\n1,2\n")]
+
+
+def test_metrics_builds_the_workspace_once_and_asks_strictly(monkeypatch: pytest.MonkeyPatch) -> None:
+    built, seen = [], {}
+    monkeypatch.setattr(step.Workspace, "build", classmethod(lambda cls, files: built.append(files) or "space"))
+
+    def decide(headings, vocab, runner, texts, titles, spaces=None, tweaks=frozenset(), strict=False, workers=1):
+        seen.update(
+            vocab=vocab, runner=runner, titles=titles, spaces=spaces, tweaks=tweaks, strict=strict, workers=workers
+        )
+        return {h["id"]: {"metric": "auroc", "by": "agent", "direction": "higher"} for h in headings}, []
+
+    monkeypatch.setattr(metric, "decide", decide)
+    name = step.metrics(work(), {SHEET: b"x,y\n"}.get, "runner", "V", {"src": "Title"})
+    assert built == []  # nothing is read until the writer asks
+    assert name([{"id": "h1", "paper": "src"}])["h1"]["metric"] == "auroc"
+    name([{"id": "h2", "paper": "src"}])
+    assert len(built) == 1 and built[0] == [("supplement", SHEET[:12] + ".csv", b"x,y\n")]
+    assert seen == {
+        "vocab": "V",
+        "runner": "runner",
+        "titles": {"src": "Title"},
+        "spaces": {"src": "space"},
+        "tweaks": frozenset({"nearest-first"}),
+        "strict": True,
+        "workers": step.WORKERS,
+    }
+
+
+def test_runner_uses_the_step_settings(tmp_path: Path) -> None:
+    r = step.runner("openrouter", "deepseek/deepseek-v4.1-flash", tmp_path, 1.5)
+    assert isinstance(r, harness.Runner) and r.cap_usd == 1.5 and r.effort == step.EFFORT
+    assert r.max_turns == step.MAX_TURNS and all(p.is_file() for p in step.CODE)

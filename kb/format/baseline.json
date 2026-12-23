@@ -1,0 +1,12 @@
+{
+ "comparison.missing": 0,
+ "comparison.unknown": 0,
+ "comparison.protocol": 0,
+ "evaluation.links": 0,
+ "result.links": 0,
+ "result.core": 0,
+ "result.numeric": 0,
+ "missing.both": 0,
+ "metric.source_defined": 0,
+ "description.boilerplate": 0
+}

@@ -1,0 +1,32 @@
+{
+  "paper_id": "p4b63b1169c2c",
+  "source_id": "uc20260930-source-rhomax-2024",
+  "doi": "10.1021/acs.jcim.4c00467",
+  "licence": "https://creativecommons.org/licenses/by/4.0/",
+  "set": "dev_selection",
+  "cohort": "v2",
+  "stratum": "jats_xml",
+  "protocol_version": "1.2",
+  "status": "provisional",
+  "annotators": [
+    "astra",
+    "carbon",
+    "neon",
+    "opus"
+  ],
+  "adjudicators": [
+    "sonnet",
+    "hydrogen"
+  ],
+  "counts": {
+    "clusters": 127,
+    "majority": 119,
+    "settled": 0,
+    "disputes": 8,
+    "ruled": 8,
+    "kept_ruled": 8,
+    "dropped": 0,
+    "unresolved": 0,
+    "final": 127
+  }
+}

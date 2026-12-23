@@ -1,0 +1,120 @@
+"""Arm: results stated in running text, read by a model and checked against the text.
+
+One call per article. The model returns each result with the sentence that states it. An entry is
+kept only if its sentence is in the article (whitespace ignored) and its value is in the sentence;
+the rest are dropped and counted, so the arm cannot emit a number the article does not print.
+
+The article is the JATS or HTML file when there is one, otherwise the PDF text layer.
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from pathlib import Path
+
+NAME = "text-results"
+MODELS = ["claude-opus-5-5"]
+PROMPT = "prompts/text_results.md"
+HERE = Path(__file__).resolve().parents[1]
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"results": {"type": "array", "items": {
+        "type": "object",
+        "properties": {k: {"type": "string"} for k in ("value", "sentence", "system", "metric", "dataset", "unit")},
+        "required": ["value", "sentence", "system", "metric", "dataset", "unit"],
+        "additionalProperties": False}}},
+    "required": ["results"],
+    "additionalProperties": False,
+}
+
+X_TOLERANCE = 1.5
+
+
+def squash(text: str) -> str:
+    s = unicodedata.normalize("NFKC", text or "").replace("−", "-").replace("­", "")
+    return re.sub(r"\s+", "", s)
+
+
+def article_files(folder: Path) -> list[Path]:
+    """Main article files, markup before PDF; a PDF is used only when there is no markup article."""
+    manifest = json.loads((folder / "manifest.json").read_text())
+    main = [folder / f["path"] for f in manifest["files"] if f.get("role") == "main article"]
+    markup = [p for p in main if p.suffix.lower() in (".xml", ".html", ".htm")]
+    return markup or [p for p in main if p.suffix.lower() == ".pdf"]
+
+
+def article_text(path: Path) -> str:
+    if path.suffix.lower() == ".pdf":
+        import pdfplumber
+        with pdfplumber.open(path) as pdf:
+            # The default tolerance joins the words of tightly set PDFs into one run of letters.
+            return "\n\n".join(p.extract_text(x_tolerance=X_TOLERANCE) or "" for p in pdf.pages)
+    from lxml import etree, html
+    raw = path.read_bytes()
+    tree = html.fromstring(raw) if path.suffix.lower() in (".html", ".htm") else etree.fromstring(raw)
+    for el in tree.iter():
+        if isinstance(el.tag, str) and el.tag.split("}")[-1] in ("script", "style", "ref-list", "table-wrap", "table"):
+            el.clear(keep_tail=True)
+    blocks = []
+    for el in tree.iter():
+        if isinstance(el.tag, str) and el.tag.split("}")[-1] in ("p", "title", "article-title", "h1", "h2", "h3", "li"):
+            text = re.sub(r"\s+", " ", "".join(el.itertext())).strip()
+            if text:
+                blocks.append(text)
+    return "\n\n".join(blocks)
+
+
+def words(text: str) -> list[str]:
+    s = unicodedata.normalize("NFKC", text or "").replace("−", "-").replace("­", "").lower()
+    return re.findall(r"[a-z0-9]+", s)
+
+
+def pairs(tokens: list[str]) -> set[tuple[str, str]]:
+    return set(zip(tokens, tokens[1:]))
+
+
+def grounded(results: list[dict], text: str, min_pairs: float | None = None) -> tuple[list[dict], int]:
+    """Kept: the value is in the sentence and the sentence is in the article. With `min_pairs`, a
+    sentence not found whole still counts when that share of its consecutive word pairs is in the
+    article and the value is too: a two-column PDF's text layer interleaves the columns line by
+    line, so a sentence the model rebuilt across a line break is never found whole."""
+    doc, kept, dropped = squash(text), [], 0
+    doc_pairs = pairs(words(text)) if min_pairs is not None else set()
+    for r in results:
+        sentence, value = squash(r["sentence"]), squash(r["value"])
+        ok = bool(value) and value in sentence and sentence in doc
+        if not ok and min_pairs is not None and value and value in sentence and value in doc:
+            sp = pairs(words(r["sentence"]))
+            ok = bool(sp) and len(sp & doc_pairs) / len(sp) >= min_pairs
+        if ok:
+            kept.append(r)
+        else:
+            dropped += 1
+    return kept, dropped
+
+
+def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int) -> list[dict]:
+    model = (config.get("models") or MODELS)[0]
+    system = (HERE / PROMPT).read_text()
+    preds = []
+    for path in article_files(folder):
+        text = article_text(path)
+        if not text.strip():
+            continue
+        answer = session.ask(model, system, [{"type": "text", "text": text}], SCHEMA, repeat,
+                             effort=config.get("effort", "high"))
+        results = (answer["data"] or {}).get("results", [])
+        kept, _ = grounded(results, text, config.get("min_pairs", 0.8))
+        rel = path.relative_to(folder).as_posix()
+        for r in kept:
+            preds.append({
+                "pred_id": f"t{len(preds):06d}", "kind": "text", "file": rel, "table_ref": None, "address": None,
+                "value": r["value"], "labels": [x for x in (r["system"], r["metric"], r["dataset"]) if x],
+                "row_labels": [], "column_labels": [], "dataset": r["dataset"] or None,
+                "context": r["sentence"], "figure_id": None, "panel": None,
+                "metric": r["metric"] or None, "system": r["system"] or None, "unit": r["unit"] or None,
+                "metric_concept": None,
+            })
+    return preds

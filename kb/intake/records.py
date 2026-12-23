@@ -1,0 +1,718 @@
+#!/usr/bin/env python3
+"""Records from an extraction: step 3 of the ingestion pipeline (docs/ingestion.md).
+
+One extraction document (kb/extractor/run.py) in, one batch of `needs_review` records out, plus the
+entities the paper names that the store does not hold yet. No model is called.
+
+For each extracted value:
+
+- The value must parse as one number (a spread in brackets or after a plus-minus sign is allowed).
+- The metric is resolved against the metric vocabulary from the value's labels, nearest first
+  (kb/extract.py, as kb/promote.py does), then from the caption of its table when the caption
+  names exactly one metric. A value whose metric does not resolve is not written; its printed
+  metric name is counted in `metric_requests`.
+- The system, benchmark and dataset are found with a matcher from kb/linking (`ranked` by default),
+  with the paper's own records hidden, so a link is always to a record another paper supports.
+- Every result gets an evaluation with exactly one system, assessment and data link
+  (docs/record-contract.md). The system is a configuration named as the paper prints it,
+  `configuration_of` the matched model or method when there is one. The assessment is a protocol
+  for the table, figure or passage, `part_of` the matched benchmark when there is one. The data is
+  the matched dataset, or a dataset subset for the protocol when there is none.
+- A system with no match becomes an entity request: the name and where the paper uses it, for the
+  entity intake agent (agents/intake.md) to research and add.
+
+Every record carries `attributes.promoted_by`: this writer and the extractor version. Readers that
+keep machine-written records out of gold data key on that attribute. A result also carries
+`extraction_id`, the id of the extracted value it was written from.
+
+    python kb/intake/records.py --extraction <doc.json> --source-id <id> --out <dir>
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+KB = HERE.parent
+ROOT = KB.parent
+for p in (KB, KB / "linking", KB / "experiments"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from arms.captions import Captions  # noqa: E402,F401
+
+WRITER = "kb/intake/records.py"
+# Comparison fields the extraction does not carry yet. Null blocks automatic comparison.
+UNREAD_COMPARISON = ("dataset_version", "split", "population", "inputs", "adaptation", "metric_implementation",
+                     "aggregation", "budget")
+_NUM = r"[-+\u2212]?(?:\d{1,3}(?:[,\u2009\u202f ]\d{3})+|\d+)(?:\.\d+)?(?:[eE][-+\u2212]?\d+|\s*[x\u00d7]\s*10\^?[-+\u2212]?\d+)?|[-+\u2212]?\.\d+"
+# A whole printed value: one number, an optional percent sign, then optionally a spread in
+# brackets or after a plus-minus sign, and trailing footnote marks. Ranges, ratios, comparators
+# and anything else do not parse.
+_SPREAD = rf"(?:{_NUM})\s*%?(?:\s*(?:-|\u2013|\u2014|,|;|to)\s*(?:{_NUM})\s*%?)?"
+NUMBER = re.compile(rf"^({_NUM})\s*(%)?(?:\s*(?:\(\s*{_SPREAD}\s*\)|\[\s*{_SPREAD}\s*\]|\u00b1\s*(?:{_NUM})\s*%?))?\s*[*\u2020\u2021\u00a7#]*$")
+
+
+def short(*parts: str) -> str:
+    return hashlib.sha256("\u0000".join(parts).encode()).hexdigest()[:12]
+
+
+def numeric(printed: str) -> tuple[str | None, bool]:
+    """The decimal string of a printed value, and whether it is printed as a percentage."""
+    m = NUMBER.match(printed.strip())
+    if not m:
+        return None, False
+    text = re.sub(r"[,\u2009\u202f ]", "", m.group(1)).replace("\u2212", "-")
+    text = re.sub(r"[x\u00d7]10\^?", "e", text)
+    try:
+        return str(Decimal(text)), bool(m.group(2))
+    except InvalidOperation:
+        return None, False
+
+
+def rounds_to(full: Decimal, printed: str, percent: bool = False) -> bool:
+    """A stored number is the printed one once rounded to the decimals the paper prints; a printed
+    percentage may be stored as a fraction. Whole numbers are never matched this way: too many
+    different values round to the same one."""
+    shown = Decimal(printed)
+    places = max(-shown.as_tuple().exponent, 0)
+    if places == 0 and full != shown:
+        return False
+    return any(round(x, places) == shown for x in ((full, full * 100) if percent else (full,)))
+
+
+# A row label that names a split or an aggregate, not a system: "split 1", "fold 3", "mean".
+NOT_A_SYSTEM = re.compile(r"(?:(?:split|fold|seed|run|rep|replicate|trial)[ _#-]*\d+|mean|median|average|avg|std|sd|overall|total|all)$", re.I)
+
+SOURCE_DEFINED = "source-defined-measure"  # data/vocab/metric.ttl
+
+# A header that is a tally: "Missing Count", "n called", "No. of variants".
+COUNT = re.compile(r"\bcount\b|^\s*(n|no\.?|number)[ _]+(of\s+)?\w", re.I)
+
+
+class Vocab:
+    def __init__(self):
+        import extract as kb_extract
+        self.kb_extract = kb_extract
+        self.metrics = kb_extract.load_scheme_labels("metric", ROOT)
+        self.directions = kb_extract.load_metric_directions(ROOT)
+        ttl = (ROOT / "data/vocab/metric.ttl").read_text("utf-8")
+        self.valid = set(re.findall(r"^:([a-z0-9-]+)\s+a\s+skos:Concept", ttl, re.MULTILINE))
+
+    def heading(self, text: str) -> str | None:
+        """The one valid metric concept a heading names, or None."""
+        if not text.strip():
+            return None
+        key, count, _ = self.kb_extract.resolve_metric_heading(self.metrics, text)
+        return key if key and count <= 1 and key in self.valid else None
+
+    def caption_metrics(self, caption: str) -> dict[str, str]:
+        """Metric label to concept for every metric a caption names. A label inside a longer label
+        that also matched ("correlation" in "Pearson correlation") is left out."""
+        low = caption.casefold()
+        spans = []
+        for label in self.metrics:
+            if len(label) > 2 and label in low:
+                key = self.heading(label)  # the one concept the label settles on, as for a column heading
+                if key:
+                    spans += [(m.start(), m.end(), label, key)
+                              for m in re.finditer(r"(?<![\w-])" + re.escape(label) + r"(?![\w-])", low)]
+        return {s[2]: s[3] for s in spans
+                if not any(o[0] <= s[0] and s[1] <= o[1] and (o[1] - o[0]) > (s[1] - s[0]) for o in spans)}
+
+    def in_caption(self, caption: str) -> str | None:
+        """The metric a caption names, when it names exactly one."""
+        found = set(self.caption_metrics(caption).values())
+        return found.pop() if len(found) == 1 else None
+
+    def by_caption(self, heading: str, caption: str) -> str | None:
+        """The one metric of a caption that a column heading abbreviates: "CDS-Short Edit" under a
+        caption naming edit distance, or "Succ." under one naming success rate."""
+        words = re.findall(r"[^\W_]+\.?", heading.casefold())
+        found = set()
+        for label, key in self.caption_metrics(caption).items():
+            parts = re.findall(r"[^\W_]+", label)
+            for w in words:
+                stem = w.rstrip(".")
+                if len(stem) >= 3 and any(part == stem or (w.endswith(".") and part.startswith(stem)) for part in parts):
+                    found.add(key)
+        return found.pop() if len(found) == 1 else None
+
+    def named(self, text: str) -> tuple[str | None, bool]:
+        """(concept, settled) for one label. Settled means the label names a metric."""
+        text = re.sub(r"\(?[\u2191\u2193]\)?", " ", text).strip()  # direction arrows in headings
+        tries = [text]
+        inner = re.fullmatch(r"\s*(.+?)\s*\(([^()]+)\)\s*", text)
+        if inner:
+            tries += [inner.group(1), inner.group(2)]  # "Matthews correlation coefficient (MCC)"
+        for t in tries:
+            key, count, _ = self.kb_extract.resolve_metric_heading(self.metrics, t)
+            if key and count <= 1 and key in self.valid:
+                return key, True
+        if COUNT.search(text):
+            return "count", True
+        return None, False
+
+    def metric(self, pred: dict, caption: str = "") -> tuple[str | None, str, str]:
+        """The metric concept of a value, where it was read (its own labels, nearest first, then the
+        caption of its table) and the label that named it."""
+        for text in [pred.get("metric") or ""] + list(reversed(pred.get("labels") or [])):
+            if text.strip():
+                key, settled = self.named(text)
+                if settled:
+                    return (key, "label", text) if key else (None, "", "")
+        if not caption:
+            return None, "", ""
+        key = self.in_caption(caption)
+        if key:
+            return key, "caption", ""
+        for text in reversed(pred.get("column_labels") or pred.get("labels") or []):
+            key = self.by_caption(text, caption)
+            if key:
+                return key, "caption", text
+        return None, "", ""
+
+
+def locate(pred: dict) -> dict:
+    """Where a value is, as fields: file, then table, figure or passage, with the row and column
+    labels that select the cell. Empty fields are left out."""
+    table = pred.get("table_ref") or (pred.get("context") if pred["kind"] == "table" else None)
+    fields = {
+        "file": pred["file"], "table": table, "figure": pred.get("figure_id"), "panel": pred.get("panel"),
+        "cell": pred.get("address"),
+        "row_labels": [x for x in pred.get("row_labels") or [] if x],
+        "column_labels": [x for x in pred.get("column_labels") or [] if x],
+        "sentence": pred.get("context") if pred["kind"] == "text" else None,
+    }
+    if not fields["row_labels"] and not fields["column_labels"]:
+        fields["labels"] = [x for x in pred.get("labels") or [] if x]  # extractions before the labels were split
+    return {k: v for k, v in fields.items() if v}
+
+
+def where(pred: dict) -> str:
+    """The locator as one line, rendered from `locate`."""
+    loc = locate(pred)
+    parts = [f"file {loc['file']}"]
+    if "table" in loc:
+        parts.append(f"table {loc['table']}")
+    if "figure" in loc:
+        parts.append(f"figure {loc['figure']}" + (f" panel {loc['panel']}" if "panel" in loc else ""))
+    if "cell" in loc:
+        parts.append(f"cell {loc['cell']}")
+    if "row_labels" in loc:
+        parts.append("row " + " / ".join(loc["row_labels"])[:200])
+    if "column_labels" in loc:
+        parts.append("column " + " / ".join(loc["column_labels"])[:200])
+    if "labels" in loc:
+        parts.append("labels " + " / ".join(loc["labels"])[:200])
+    if "sentence" in loc:
+        parts.append(f'sentence "{loc["sentence"][:200]}"')
+    return "; ".join(parts)
+
+
+COPIED = re.compile(r"\b(taken|copied|adopted|cited|quoted|reproduced|borrowed) from\b|\bas reported (in|by)\b"
+                    r"|\breported (in|by) (the )?(original|respective|their|prior|previous)\b"
+                    r"|\bfrom the (original|respective) (paper|papers|publication|publications|work|works)\b", re.I)
+
+
+OWN_DATA = (".xlsx", ".xls", ".csv", ".tsv")
+
+
+def origin_of(pred: dict, caption: str) -> str:
+    """Who produced a number. A caption or label that says values come from other work makes it a
+    compilation. Otherwise it is the authors' own when it has a caption, is in the text or a figure,
+    or is in a data file of the paper (a supplementary spreadsheet, a file of its repository). A
+    table of the article with no caption read is unreported: its caption is where copying is said."""
+    text = " ".join([caption, *(pred.get("labels") or []), pred.get("context") or ""])
+    if COPIED.search(text):
+        return "paper_compilation"
+    own = caption or pred["kind"] in ("text", "figure") or (pred.get("file") or "").lower().endswith(OWN_DATA)
+    return "author_reported" if own else "unreported"
+
+
+def heading_of(pred: dict, caption: str, paper: str) -> dict:
+    """The labels that say what a value measures, its system left out, nearest the value last."""
+    system = (pred.get("system") or "").strip()
+    labels = [x for x in [*(pred.get("row_labels") or []), *(pred.get("column_labels") or [])] or pred.get("labels") or []
+              if x and x.strip() != system]
+    if pred.get("metric") and pred["metric"] not in labels:
+        labels.append(pred["metric"])
+    return {"id": short(json.dumps([labels, caption], ensure_ascii=False)), "paper": paper, "labels": labels, "caption": caption}
+
+
+CONTEXT_CHARS, CONTEXT_SENTENCES = 300, 3
+
+
+def defining_text(heading: dict, sentences: list[str]) -> list[str]:
+    """Sentences of the paper that hold the label nearest the value as a whole word, one that
+    defines it as a short form ("enrichment factor (EF)") first. Each is cut to CONTEXT_CHARS."""
+    label = (heading["labels"] or [""])[-1].strip()
+    word = re.compile(rf"(?<!\w){re.escape(label)}(?!\w)", 0 if len(label) <= 4 else re.I) if label else None
+    held = [s for s in sentences if word and word.search(s)]
+    held.sort(key=lambda s: f"({label})" not in s)
+    return [t[:CONTEXT_CHARS] for t in held[:CONTEXT_SENTENCES]]
+
+
+def printed_direction(name: str) -> str | None:
+    """The direction a paper prints beside a metric's name as an arrow: "KS ↓", "Match ↑"."""
+    up, down = any(c in name for c in "↑⬆"), any(c in name for c in "↓⬇")
+    return None if up == down else ("higher" if up else "lower")
+
+
+def group_of(pred: dict) -> str:
+    """What one protocol covers: a table, a figure, or the paper's running text in one file."""
+    if pred["kind"] == "text":
+        return f"{pred['file']}#text"
+    return f"{pred['file']}#{pred.get('table_ref') or pred.get('figure_id') or pred.get('context') or pred['kind']}"
+
+
+# "001" is a code, not a quantity.
+NOT_A_NAME = re.compile(
+    r"(?!0\d)[<>≤≥~≈]?\s*\d[\d.,]*\s*(?:(?:[-–—]|to)\s*[<>≤≥]?\s*\d[\d.,]*)?\s*[%+]?$"  # 0.5–1, >10, 95%
+    r"|[(\[]\s*-?[\d.]+\s*,\s*-?[\d.]+\s*[)\]]$"  # an interval: (0.1, 1]
+    r"|(?:/|[A-Za-z]:\\)\S*$|\S+/\S+\.\w{2,5}$"  # a file path
+    r"|(?i:(?:split|fold|repeat|seed|run|iteration|replicate|trial)\s*#?\s*\d+)$"  # a split of the data: split 4
+    r"|(?i:mean|median|average|avg|mean and (?:standard deviation|sd|std)|mean\s*(?:±|\+/-)\s*(?:sd|std|se)"
+    r"|all|overall|total)(?:\s*\([^()]*\))?$"  # a summary: "median (eV)", "all"
+    r"|-?\d[\d.,]*\s*%?\s*(?:±|\+/-)\s*\d[\d.,]*\s*%?$")  # a printed value: 0.045 ± 0.06
+
+# A citation mark after a name: "BPMF [41]", "MAML (w/ BPMF embs.) [12, 41]".
+CITATION = re.compile(r"\s*\[\d+(?:\s*[,–-]\s*\d+)*\]\s*$")
+
+
+def beside_metric(text: str, vocab: "Vocab") -> str:
+    """What a heading says beyond the metric it names: "HS" in "Precision HS (%)". Empty when the
+    heading names no metric, or nothing else."""
+    words = re.sub(r"\([^)]*\)", " ", text).split()
+    for i in range(1, len(words)):
+        for metric, rest in ((words[:i], words[i:]), (words[i:], words[:i])):
+            rest = " ".join(rest)
+            if vocab.heading(" ".join(metric)) and not vocab.heading(rest) and not NOT_A_NAME.match(rest):
+                return rest
+    return ""
+
+
+def codes(preds: list[dict]) -> frozenset[str]:
+    """Digit strings that are codes in this paper: those as long as a label written with a leading
+    zero ("100" beside "001" names a combination, not a quantity)."""
+    digits = {x.strip() for p in preds for x in p.get("row_labels") or p.get("labels") or [] if x.strip().isdigit()}
+    lengths = {len(x) for x in digits if x.startswith("0") and len(x) > 1}
+    return frozenset(x for x in digits if len(x) in lengths)
+
+
+def system_label(pred: dict, vocab: "Vocab | None" = None, coded: frozenset[str] = frozenset()) -> str:
+    """The system a value belongs to: the extractor's system, else the first label, skipping labels
+    that name a metric (tables with metrics in rows) and labels that are a number or a range ("0.5–1",
+    ">10": a stratum, never a system). In a table whose rows give no name, the system may sit in
+    the metric heading ("Precision HS (%)"), and is read from there before other column labels."""
+    def name(text: str) -> bool:
+        return bool(text) and not (vocab and vocab.heading(text)) and (text in coded or not NOT_A_NAME.match(text))
+
+    rows, columns = pred.get("row_labels"), pred.get("column_labels")
+    first = [pred.get("system") or "", *(rows if rows is not None and columns is not None else pred.get("labels") or [])]
+    for text in first:
+        if name(text.strip()):
+            return text.strip()
+    if rows is None or columns is None:
+        return ""
+    for text in reversed(columns) if vocab else []:
+        rest = beside_metric(text, vocab)
+        if rest:
+            return rest
+    return next((text.strip() for text in columns if name(text.strip())), "")
+
+
+SPREAD = [  # the last column label of a spread column, and what it holds
+    (re.compile(r"^\W*(sd|s\.d\.|std|stdev|std\.? ?dev\w*|standard deviation)\W*$", re.I), "standard_deviation", "value"),
+    (re.compile(r"^\W*(se|s\.e\.|sem|stderr|std\.? ?err\w*|standard error)\W*$", re.I), "standard_error", "value"),
+    (re.compile(r"^(.*[ _.-])?((95 ?% ?)?ci[ _.-]*(95[ _.-]*)?(lower|low|lo|lb)|(lower|low) (95 ?% ?)?(ci|bound|limit))\W*$", re.I),
+     "confidence_interval", "lower"),
+    (re.compile(r"^(.*[ _.-])?((95 ?% ?)?ci[ _.-]*(95[ _.-]*)?(upper|up|high|hi|ub)|(upper|high) (95 ?% ?)?(ci|bound|limit))\W*$", re.I),
+     "confidence_interval", "upper"),
+]
+
+
+def spread_of(pred: dict) -> tuple[str, str] | None:
+    """(uncertainty type, field) when the value sits in a spread column of a table, such as SD or CI lower."""
+    if not pred.get("address"):
+        return None
+    last = (pred.get("column_labels") or pred.get("labels") or [""])[-1]
+    return next(((kind, field) for rx, kind, field in SPREAD if rx.match(last or "")), None)
+
+
+def cell_of(address: str) -> tuple[int, int] | None:
+    """(row, column) of a markup address (r3c2) or a spreadsheet one (D2)."""
+    m = re.fullmatch(r"r(\d+)c(\d+)", address)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = re.fullmatch(r"([A-Z]+)(\d+)", address)
+    if not m:
+        return None
+    col = 0
+    for ch in m.group(1):
+        col = col * 26 + ord(ch) - 64
+    return int(m.group(2)), col
+
+
+def spreads(records: list[dict]) -> dict[str, dict]:
+    """pred_id of a table value to the uncertainty printed in the spread columns to its right, up to
+    the next value column of the same row."""
+    rows: dict[tuple, list] = {}
+    for pred in records:
+        at = cell_of(pred["address"]) if pred.get("address") else None
+        if at:
+            rows.setdefault((pred.get("table_ref") or pred.get("context"), at[0]), []).append((at[1], pred))
+    found: dict[str, dict] = {}
+    for cells in rows.values():
+        owner = None
+        for _, pred in sorted(cells, key=lambda c: c[0]):
+            spread = spread_of(pred)
+            if not spread:
+                owner = pred
+                continue
+            number = numeric(pred["value"].strip())[0]
+            if owner is not None and number is not None:
+                entry = found.setdefault(owner["pred_id"], {})
+                entry.setdefault(spread[0], {})[spread[1]] = number
+                entry[spread[0]].setdefault("columns", []).append((pred.get("column_labels") or pred.get("labels") or [""])[-1])
+                entry[spread[0]].setdefault("values", []).append(pred["pred_id"])
+    out = {}
+    for pred_id, kinds in found.items():
+        for kind in ("confidence_interval", "standard_deviation", "standard_error"):
+            got = kinds.get(kind)
+            if got and (("lower" in got and "upper" in got) if kind == "confidence_interval" else "value" in got):
+                out[pred_id] = {"type": kind, **{k: v for k, v in got.items() if k not in ("columns", "values")},
+                                "source_column": "; ".join(got["columns"])[:200], "_values": got["values"]}
+                break
+    return out
+
+
+def mention(pred: dict, source_id: str, title: str, vocab: "Vocab | None" = None, coded: frozenset[str] = frozenset()) -> dict:
+    """A value as the link stage reads it. What a metric heading says beside its metric ("HS" in
+    "Precision HS (%)") is a label of its own, so the link stage can name it as the system."""
+    labels = [x for x in pred.get("labels") or [] if x]
+    if vocab and pred.get("column_labels") and pred.get("row_labels") is not None:
+        rest = system_label(pred, vocab, coded)
+        if rest and rest not in labels:  # read from beside a metric: the rows gave no name
+            labels.append(rest)
+    return {"id": pred["pred_id"], "labels": labels, "locator": where(pred), "paper": source_id, "paper_title": title}
+
+
+def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None, systems=None,
+          metrics=None) -> dict:
+    """`metrics(headings)` names the metric of headings the writer's own rules cannot name, as
+    {heading id: {"metric", "direction", "by"}} (link_metric.decide, once per paper). A heading is
+    {"id", "paper", "labels", "caption", "context"}, context being the sentences of the paper's text
+    results that hold the label; where it names no concept the measure stays source-defined.
+    `systems(candidates, title)` says which labels with no record in the catalogue name a system, as
+    {label: kind} (systems.judge). Each gets a record of that kind with its configuration under it;
+    without it such labels stay configurations with no parent, listed as entity requests.
+    `reuse` maps an evaluation id this writer would make to the id of the same evaluation already in
+    the store (the inverse of compare's `repin`). Results then link to the existing evaluation and no
+    new evaluation record is written.
+    `captions(pred)` gives the caption of a value's table for extractions that do not carry one.
+    `decide(items, predictions, catalogue)` is the link stage's choice of which label names the
+    system (link_match.decisions); without it, or where it names none, the first label that is not
+    a metric is used."""
+    work = short(source_id)
+    version = doc["extractor_version"]
+    stamp = {"promoted_by": f"{WRITER} from kb/extractor/run.py {version}"}
+    out: dict[str, dict] = {}
+    requests: dict[str, dict] = {}
+    unknown_metrics: dict[str, int] = {}
+    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+    seen: set[tuple] = set()
+
+    def put(rec: dict) -> str:
+        out.setdefault(rec["id"], rec)
+        return rec["id"]
+
+    spread = spreads(doc["records"])
+    attached: dict[str, str] = {}  # pred_id of a spread value to the result that carries it
+    coded = codes(doc["records"])
+    paper = source_id
+    matches = {p["pred_id"]: matcher(mention(p, paper, title, vocab, coded), catalogue) for p in doc["records"]}
+    decided = decide([mention(p, paper, title, vocab, coded) for p in doc["records"]], matches, catalogue) if decide else {}
+    named: dict[str, dict] = {}
+    if metrics:
+        unnamed = {}
+        for pred in doc["records"]:
+            caption = pred.get("caption") or (captions(pred) if captions else "")
+            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and not vocab.metric(pred, caption)[0]:
+                heading = heading_of(pred, caption, source_id)
+                unnamed.setdefault(heading["id"], heading)
+        sentences = list(dict.fromkeys(p["context"] for p in doc["records"] if p["kind"] == "text" and p.get("context")))
+        for heading in unnamed.values():
+            heading["context"] = defining_text(heading, sentences)
+        named = metrics(list(unnamed.values())) if unnamed else {}
+    # The paper's own repository is read first: a value the paper prints again is written once,
+    # from the repository file.
+    origins = {f["path"]: f["origin"] for f in doc.get("files") or [] if f.get("origin")}
+    in_repository: dict[tuple, list[Decimal]] = {}
+    reused: set[str] = set()
+    dropped: list[dict] = []
+    for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
+        counts["values"] += 1
+        if spread_of(pred):
+            counts["spread"] += 1  # an uncertainty of a neighbouring value, attached to it when that is written
+            continue
+        printed = pred["value"].strip()
+        number, percent = numeric(printed)
+        if number is None:
+            counts["not_numeric"] += 1
+            continue
+        caption = pred.get("caption") or (captions(pred) if captions else "")
+        metric, read_from, metric_label = vocab.metric(pred, caption)
+        printed_metric = ""
+        direction = None
+        if not metric:
+            link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
+            if link.get("metric") in vocab.valid and link["metric"] != SOURCE_DEFINED:
+                metric, read_from = link["metric"], "link"
+                metric_label = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or metric).strip()
+                direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
+                counts["metric_from_link"] += 1
+        if not metric:
+            # A measure the vocabulary does not hold is kept under one concept with its printed name,
+            # and listed as a request for a concept of its own.
+            printed_metric = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or "").strip()
+            if not printed_metric or numeric(printed_metric)[0] is not None:
+                counts["no_metric"] += 1
+                continue
+            unknown_metrics[printed_metric] = unknown_metrics.get(printed_metric, 0) + 1
+            metric, metric_label = SOURCE_DEFINED, printed_metric
+            counts["source_defined"] += 1
+        counts["metric_from_caption"] += read_from == "caption"
+        chosen = decided.get(pred["pred_id"]) or {}
+        label = chosen.get("system_label") or ""
+        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()):
+            label = ""  # the extractor read which label is the system; the link stage decides only where it did not
+        if label and label != metric_label and not vocab.heading(label):
+            counts["system_label_from_link"] += 1
+        else:
+            label = system_label(pred, vocab, coded)
+        label = CITATION.sub("", label)
+        if not label:
+            counts["no_system_label"] += 1
+            continue
+        same = (re.sub(r"[\W_]+", "", label.casefold()), metric, re.sub(r"[\W_]+", "", printed_metric.casefold()))
+        if pred.get("file") in origins:
+            in_repository.setdefault(same, []).append(Decimal(number))
+        elif any(rounds_to(n, number, percent) for n in in_repository.get(same, [])):
+            counts["also_in_repository"] += 1
+            continue
+        loc = where(pred)
+        match = matches[pred["pred_id"]]
+        group = group_of(pred)
+
+        parent = match.get("system")
+        # A label the link stage took by table position is no evidence of how the record was found
+        # (a system named in the table's caption): the link is kept under the label written.
+        if chosen.get("system_label") and chosen["system_label"] != label and chosen.get("by") != "position":
+            parent_was, parent = parent, None  # the record was found through another label of the value, not the one written as the system
+            counts["link_through_other_label"] += 1
+            dropped.append({"extraction_id": pred["pred_id"], "written_label": label, "link_label": chosen["system_label"],
+                            "system": parent_was, "by": chosen.get("by")})
+        config_id = f"intake-{work}-config-{short(label.casefold())}"
+        put({"id": config_id, "kind": "configuration", "name": label[:500],
+             "description": f"{label}; settings beyond the label are not extracted.",
+             "status": "needs_review", "facets": {}, "source_ids": [source_id],
+             "links": [{"relation": "configuration_of", "target_id": parent}] if parent else [],
+             "attributes": {"configuration_type": "reported_configuration", "reported_name": label,
+                            "source_locator": loc, "provenance_note": f"System label read from {loc}.",
+                            "missing_metadata": {"checkpoint_revision": {"reason": "unextracted"},
+                                                 "parameters": {"reason": "unextracted"}}, **stamp}})
+        if not parent:
+            req = requests.setdefault(label.casefold(), {"name": label, "kind": "model or method",
+                                                         "work_id": doc["work_id"], "where": [], "beside": []})
+            if len(req["where"]) < 3 and loc not in req["where"]:
+                req["where"].append(loc)
+            req["configuration"] = config_id
+            # what the link stage read as the paper's name for the system ("ichorCNA" for a row "TF")
+            req.setdefault("named", (match.get("system_name") or "").strip())
+            req.setdefault("quote", (match.get("system_quote") or "").strip())
+            for other in pred.get("labels") or []:
+                if other and other != label and other not in req["beside"] and len(req["beside"]) < 6:
+                    req["beside"].append(other)
+
+        benchmark = match.get("benchmark")
+        proto_id = f"intake-{work}-protocol-{short(group)}"
+        name = (pred.get("context") if pred["kind"] != "text" else None) or group.split("#", 1)[1]
+        put({"id": proto_id, "kind": "protocol", "name": f"{name}"[:500],
+             "description": f"Evaluation reported in {group.replace('#', ', ')}."[:180],
+             "status": "needs_review", "facets": {}, "source_ids": [source_id],
+             "links": [{"relation": "part_of", "target_id": benchmark}] if benchmark else [],
+             "attributes": {"protocol": name[:500], "source_locator": loc,
+                            "task_link_exemption": "Written from one extraction; not matched to a shared task.",
+                            **stamp}})
+
+        dataset = match.get("dataset")
+        linked_dataset = bool(dataset)
+        if not dataset:
+            dataset = put({"id": f"intake-{work}-subset-{short(group)}", "kind": "dataset_subset",
+                           "name": f"Data of {name}"[:500],
+                           "description": f"Source-defined evaluation data for {name[:300].rstrip('.')}.",
+                           "status": "needs_review", "facets": {}, "source_ids": [source_id],
+                           "links": [{"relation": "used_in", "target_id": proto_id}],
+                           "attributes": {"source_locator": loc, **stamp,
+                                          "missing_metadata": {"split_manifest": {"reason": "unextracted"}}}})
+
+        eval_id = f"intake-{work}-eval-{short(config_id, proto_id, dataset)}"
+        if eval_id in (reuse or {}):
+            eval_id = reuse[eval_id]
+            reused.add(eval_id)
+        else:
+            put({"id": eval_id, "kind": "evaluation", "name": f"{label}: {name}"[:500],
+                 "description": f"Evaluation of {label} under {name[:250].rstrip('.')}.",
+                 "status": "needs_review", "facets": {}, "source_ids": [source_id],
+                 "links": [{"relation": "assessment", "target_id": proto_id},
+                           {"relation": "data", "target_id": dataset},
+                           {"relation": "system", "target_id": config_id}],
+                 "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)},
+                                "origin": origin_of(pred, caption),
+                                "protocol": name[:500], "source_locator": loc, **stamp,
+                                "missing_metadata": {"budget": {"reason": "unreported"},
+                                                     "checkpoint_revision": {"reason": "unextracted"},
+                                                     "split_manifest": {"reason": "unextracted"}}}})
+
+        # A label that is only the metric's name adds nothing; "AUROC (test)" stays, as it tells two results apart.
+        bare = metric_label if printed_metric or metric_label.strip().casefold() in vocab.metrics else None
+        qualifier = [x for x in pred.get("labels") or [] if x and x not in (label, bare)]
+        if printed_metric:
+            qualifier.insert(0, f"metric as printed: {printed_metric}")
+        key = (eval_id, metric, "; ".join(qualifier)[:300])
+        if key in seen and pred.get("address"):
+            # Another cell of the table has the same labels (a label column the parser did not
+            # read as one). They are different results, so the cell tells them apart.
+            qualifier.insert(1 if printed_metric else 0, f"cell {pred['address']}")  # the printed metric name stays first
+            key = (eval_id, metric, "; ".join(qualifier)[:300])
+            counts["same_labels"] += 1
+        if key in seen:
+            # Two values the store could not tell apart: same evaluation, metric and qualifier.
+            counts["duplicate"] += 1
+            continue
+        seen.add(key)
+        place = locate(pred)
+        res_id = f"intake-{work}-result-{short(json.dumps(place, sort_keys=True, ensure_ascii=False), label.casefold(), metric)}"
+        if pred.get("file") in origins:
+            place["origin"] = origins[pred["file"]]  # the file at the pinned commit; not part of the id
+        if pred.get("printed_at"):
+            place["address"] = pred["printed_at"]  # the exact place in the archived file; not part of the id either
+        if res_id in out:
+            counts["duplicate"] += 1
+            continue
+        put({"id": res_id, "kind": "result", "name": f"{label}: {metric} on {name}"[:500],
+             "description": f"Extracted value {printed} for {metric}.",
+             "status": "needs_review", "facets": {}, "source_ids": [source_id],
+             "links": [{"relation": "evaluation", "target_id": eval_id}],
+             "attributes": {"printed_value": printed, "numeric_value": number, "metric": metric,
+                            **({"metric_qualifier": "; ".join(qualifier)[:300]} if qualifier else {}),
+                            "metric_direction": (printed_direction(printed_metric) if metric == SOURCE_DEFINED else direction)
+                            or vocab.directions.get(metric, "unknown"),
+                            "unit": "percent" if percent else "unit-unreported",
+                            "source_locator": loc, "locator": place, "extraction_id": pred["pred_id"], **stamp,
+                            **({"uncertainty": {k: v for k, v in spread[pred["pred_id"]].items() if k != "_values"}}
+                               if pred["pred_id"] in spread else {}),
+                            "missing_metadata": {**({} if pred["pred_id"] in spread else {"uncertainty": {"reason": "unextracted"}}),
+                                                 "eligible_count": {"reason": "unextracted"},
+                                                 "scored_count": {"reason": "unextracted"}}}})
+        counts["written"] += 1
+        counts["with_uncertainty"] += pred["pred_id"] in spread
+        for value in spread.get(pred["pred_id"], {}).get("_values", []):
+            attached[value] = res_id
+        counts["system_linked"] += bool(parent)
+        counts["benchmark_linked"] += bool(benchmark)
+        counts["dataset_linked"] += linked_dataset
+
+    counts["evaluation_reused"] = len(reused)
+    def create(name: str, kind: str, configs: list[str], note: str) -> None:
+        system_id = f"intake-{work}-{kind}-{short(name.casefold())}"
+        out[system_id] = {"id": system_id, "kind": kind, "name": name[:500],
+                          "description": f"{name}, as named in {title or source_id}."[:1000],
+                          "status": "needs_review", "facets": {}, "source_ids": [source_id], "links": [],
+                          "attributes": {"reported_name": name, "source_locator": out[configs[0]]["attributes"]["source_locator"],
+                                         "provenance_note": note, "missing_metadata": {"version": {"reason": "unextracted"}}, **stamp}}
+        for config_id in configs:
+            out[config_id]["links"] = [{"relation": "configuration_of", "target_id": system_id}]
+        counts["system_created"] += 1
+
+    kinds = systems(list(requests.values()), title) if systems and requests else {}
+    for key, req in list(requests.items()):
+        if kinds.get(req["name"]):
+            create(req["name"], kinds[req["name"]], [req["configuration"]],
+                   "Created from a result label judged to name a system; no record in the catalogue matched it.")
+            del requests[key]
+    # Second pass. A label not judged a system ("TF", "100M") may stand under a system the link stage
+    # read from the paper ("ichorCNA", "GenomeOcean"): those names are judged, and one that names a
+    # system becomes one record with every such label as its configuration. A label the judge refused
+    # on its own ("RhoMax", the paper's own model) is asked again with the words the reader took it from.
+    under: dict[str, dict] = {}
+    for key, req in requests.items():
+        # the name read for a label, or the label itself when the reader gave the paper's words for it
+        if req.get("named") and (req["named"].casefold() != key or req.get("quote")):
+            group = under.setdefault(req["named"].casefold(), {"name": req["named"], "kind": "model or method",
+                                                               "work_id": doc["work_id"], "where": [], "beside": [],
+                                                               "read": req.get("quote") or "", "keys": []})
+            group["keys"].append(key)
+            group["where"] += [w for w in req["where"] if w not in group["where"]][:3 - len(group["where"])]
+            group["beside"] += [x for x in [req["name"], *req["beside"]]
+                                if x not in group["beside"] and x.casefold() != group["name"].casefold()][:6 - len(group["beside"])]
+    asked = [{k: v for k, v in g.items() if k != "keys"} for g in under.values()]
+    kinds = systems(asked, title) if systems and asked else {}
+    for group in under.values():
+        if kinds.get(group["name"]):
+            create(group["name"], kinds[group["name"]], [requests[k]["configuration"] for k in group["keys"]],
+                   "Created from the name the paper gives the system of these labels, judged to name a system; "
+                   "no record in the catalogue matched it.")
+            for k in group["keys"]:
+                del requests[k]
+    return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
+            "records": sorted(out.values(), key=lambda r: r["id"]),
+            "uncertainty_of": attached,
+            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside", "named", "quote")} for r in requests.values()),
+                                      key=lambda r: r["name"].casefold()),
+            "metric_requests": sorted(({"printed": k, "values": n} for k, n in unknown_metrics.items()),
+                                      key=lambda r: -r["values"])}
+
+
+def catalogue_and_matcher(name: str = "ranked"):
+    import link_match
+    import link_store
+    from link_catalogue import Catalogue
+    store = link_store.Store()
+    catalogue = Catalogue(store, store.reach())
+    catalogue.store = store
+    catalogue.decide = link_match.decisions
+    return catalogue, link_match.MATCHERS[name]
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--extraction", type=Path, required=True)
+    ap.add_argument("--source-id", required=True, help="the paper's source record, whose own records are hidden from the matcher")
+    ap.add_argument("--title", default="")
+    ap.add_argument("--matcher", default="ranked")
+    ap.add_argument("--folder", type=Path, help="the paper's source folder, for table captions")
+    ap.add_argument("--out", type=Path, required=True)
+    args = ap.parse_args(argv)
+    catalogue, matcher = catalogue_and_matcher(args.matcher)
+    result = build(json.loads(args.extraction.read_text()), args.source_id, args.title, catalogue, matcher, Vocab(),
+                   Captions(args.folder) if args.folder else None, decide=getattr(catalogue, "decide", None))
+    args.out.mkdir(parents=True, exist_ok=True)
+    with (args.out / "batch.jsonl").open("w") as fh:
+        for rec in result["records"]:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    (args.out / "entity-requests.json").write_text(json.dumps(result["entity_requests"], indent=1, ensure_ascii=False) + "\n")
+    (args.out / "receipt.json").write_text(json.dumps({k: result[k] for k in ("work_id", "extractor_version", "counts", "metric_requests")}, indent=1) + "\n")
+    print(json.dumps(result["counts"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

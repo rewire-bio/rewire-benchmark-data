@@ -1,0 +1,149 @@
+# kb/pipeline: one paper in, database records out, every stage scored
+
+The pipeline runs a paper from the archive to `needs_review` records in five stages. Each stage has
+the same four parts: its input, its output (a pydantic model in `contracts.py`), a version, and an
+eval that scores its output for that paper and costs nothing.
+
+| Stage | Wraps | Output | Eval | Owner |
+|---|---|---|---|---|
+| `archive` | `kb/works/check_bytes.py` | the work manifest and a byte check of each article file | passes when at least one article file is a full text | archival agent thread |
+| `structure` | `kb/pipeline/structure` (PDF tables need a reader: `PIPELINE_TABLE_READER` or the workflow input `table_reader`, which defaults to `openai/gpt-5.6-luna` when the run is given money, a model id priced in `kb/pipeline/agent/table_reader.py`, paid inside the run's cap; empty leaves PDFs unread) | the source store: every table as cells and every paragraph as a passage, each with an address into the archived file | every address followed back to the archived bytes; counts of tables, cells, passages, unread files and PDF cells not placed | linking design thread |
+| `extract` (alias `intake`) | `kb/extractor/run.py` | every printed value, with file, table, cell and labels, and its address in the source store (`printed_at`) where the store prints it | shape checks, the share with an address and the rest counted by reason; on dev gold papers recall, precision and F1 with the gold scorer | intake agent thread |
+| `link` | `kb/linking` (`ranked` matcher; the model matcher with `PIPELINE_LINK_MATCHER=model` or the workflow input `link_matcher`, paid inside the run's cap; `PIPELINE_LINK_MATCHER=resolve`, the workflow's default when the run is given money, keeps the ranked links and for the values left unlinked runs the two-step linker of `kb/pipeline/agent/resolve.py`, which names each label's system from what the source store prints around its table and then matches the paper's distinct names to records, paid inside the cap; `PIPELINE_LINK_CONTEXT=store` or the input `link_context` adds the labels and caption the source store prints around each value) | the system, benchmark and dataset record each value belongs to | share linked; on papers in the linking benchmark, found, wrong, duplicate and merged | rebuild thread |
+| `records` | `kb/intake/records.py` (PR 688) | the `needs_review` record batch, entity and metric requests | contract, no dangling links, every result has an evaluation, share of values kept | intake agent thread |
+| `compare` | `kb/compare/compare.py` | pinned results reproduced, changed, missing; comparison-ready share | the downstream requirements check | rebuild thread |
+
+A stage whose code is not merged yet runs as a stub: the run goes on, the report names it, and the
+stages after it are skipped for that paper. A stage that fails or skips a paper stops only the stages that need its output: `extract` needs `structure`, so a paper whose store cannot be built is not extracted; a paper with nothing readable gets an empty store and is still extracted. Today `records` (PR 688) and `compare` (PR 687) are stubs; each becomes real when its PR merges.
+
+## Commands
+
+```sh
+uv sync                                                  # Python 3.12, locked dependencies
+uv run pipeline stages                                   # each stage, its version, ready or why not
+uv run pipeline run --paper doi:10.1126/sciadv.ady9432   # one paper through every stage
+uv run pipeline run --gold                               # the dev gold papers
+uv run pipeline run --all --limit 25 --cap-usd 5         # papers with a full text, paid calls capped
+uv run pipeline run --all --from link                    # start at link, reuse stored archive and extract outputs
+uv run pipeline run --paper X --to extract               # stop after extract
+uv run pipeline sources --gold                           # source ids whose files a run needs
+uv run pipeline schema --out schemas/                    # JSON Schema of every contract
+uv run pipeline status                                   # what the latest run has done and is doing now
+```
+
+The paper files come from the object cache (`data/archive/cache`), filled from R2 by
+`npx tsx scripts/archive/cli.ts pull --from r2`. Model answers come from `kb/experiments/.cache`.
+On GitHub both are filled by the `Pipeline run` workflow (`.github/workflows/pipeline.yml`), which is
+the runner: start it by hand with the papers, the stages and a cap.
+
+## How a run decides what to do
+
+Outputs are stored at `<root>/derived/<stage folder>/<version>/` (`.pipeline/` locally, the bucket
+on GitHub). A version folder holds `_version.json` (the stage, its code files with their sha256,
+settings, output contract, git commit; written once), `_index.jsonl` (one line per envelope written,
+appended to, never rewritten) and one envelope per paper: the output, its eval, its cost, the
+`contract` (12 hex of the sha256 of the output model's JSON Schema) and the `inputs` it was made
+from (stage, version and sha256 of each). File names are the work id made safe, plus 8 hex of the
+id's sha256 whenever that changed it, so two ids never share a file. For each paper and stage:
+
+- **Current outputs are reused.** A stored output made at the current version and contract from the
+  same inputs is not made again. A change to a stage's code gives it a new version; a changed upstream output
+  changes the input hash; either way the stage and everything after it runs again.
+- **`--from <stage>` starts later.** Earlier stages are not run: their stored outputs at the current
+  version are used as they are. An earlier stage with no stored output runs first, so a new paper
+  can start from any stage. `--force` reruns from `--from` even when outputs are current.
+- **The extract stage adopts the bucket runner's work.** A document stored by `extract-bucket.yml`
+  at `derived/extractions/<version>/` is used when its version and source files match the paper.
+- **One spend cap per run.** Paid stages spend from `--cap-usd` (default 0, which only replays
+  stored answers). A paper whose next call would pass the cap stops there; the other papers
+  still run, so stored outputs are scored for free.
+- **Every run writes a report** to `derived/runs/<run>.json`: each paper and stage, its status, cost
+  and eval, and per stage the eval averaged over papers. `--summary` writes the table as Markdown.
+  The exit code is 1 when a stage errors, and with `--strict` also when an eval fails.
+
+## Watching a run
+
+A run says what it is doing while it does it (`events.py`). The log (stderr) gets one line when a
+paper starts a stage and one when it ends it, with the status, seconds, cost and reason. A stage
+that raises writes its full traceback then, not at the end of the run, and on GitHub also an error
+annotation on the run's page. Every `--beat` seconds (default 60) a heartbeat lists each paper in a
+stage: how long it has been there, its model calls, open agent sessions, tool calls, spend seen so
+far and how long ago its last event was, which is how a hung call shows.
+
+The same events, and the ones too many for the log, go to `derived/runs/<run>.events.jsonl`, one
+JSON line each, flushed as written:
+
+| Event | What it records |
+|---|---|
+| `run_start`, `run_end` | papers, stages, versions, cap, commit; spend at the end |
+| `stage_start`, `stage_end` | paper, stage, status, stored or run, seconds, cost, eval, reason |
+| `stage_error` | the error and full traceback of a stage that raised |
+| `model_call` | model, stored or paid, seconds, tokens, cost, stop reason, or the error |
+| `agent_start`, `agent_end` | one agent session: stop reason, turns, tool counts, cost, or the error |
+| `agent_tool` | each tool an agent calls, as it calls it |
+| `heartbeat`, `paper_end` | progress |
+
+`uv run pipeline status [--root R] [--run ID]` reads the file back: papers done, each paper in a
+stage now, failed calls and every stage error with its traceback. It works on a run that is still
+going (`tail -f` on the file does too). Events hold names, counts, seconds, tokens and costs, never
+a prompt, an answer or what a tool was given or returned. An error is written as it was raised: its
+message cut to 500 characters, a stage's traceback whole. A call refused at the spend cap is marked
+`refused`, not `error`.
+
+The model session, the agent runner and the PDF table reader are watched from `cli.py`, through the
+makers the stages already take from the run's settings, so watching changes no stage's version.
+
+## Adding or changing a stage
+
+A stage is a subclass of `Stage` (`stage.py`) in `stages/`, listed in `stages/__init__.py`. It
+declares `name`, `folder`, `output` (its contract) and `needs` (the stages it reads), and implements
+`code_files` (what its version hashes), `run` and `evaluate`. `run` raises `Skip` when a paper has
+nothing for it and `Stop` at the spend cap. Wrapped code that predates packaging is loaded through
+`legacy.py`, the one place that touches `sys.path`.
+
+Checks (`.github/workflows/pipeline-ci.yml`): `uv lock --check`, `ruff check`, `ruff format --check`,
+and `pytest --cov` with branch coverage held at 90% or more.
+
+## What it replaces
+
+Two older generations of the same pipeline are still in the repo: the rules pipeline
+(`kb/ingest.py`, `paper_pipeline.py`, `promote.py`, `ground.py`) with its benchmark (`kb/benchmark/`),
+and the entity intake agent in `scripts/agents/`. They are removed in one change once this pipeline
+runs the gold papers end to end with every stage real and its evals at least as good.
+
+## Model steps as agents (trial)
+
+`kb/pipeline/agent/` runs a model step as an agent in the Claude Agent SDK, beside the fixed-prompt
+step it may replace, and scores both on the same questions. The agent gets in-process tools (the SDK's
+own file, shell and web tools are off) and answers only through a `submit` tool, so any model that
+calls tools can run it: Claude through the Anthropic API, or DeepSeek and others through OpenRouter's
+Anthropic-format endpoint. The first task is the metric step (`kb/linking/link_metric.py`), with tools
+to search the paper's full text for how it defines a short form.
+
+    uv run python -m kb.pipeline.agent.cli metric --set gold --provider openrouter \
+        --model deepseek/deepseek-v4-pro --cap-usd 1 --objects <downloaded article files>
+
+With `--toolset paper` the agent can also read the paper beyond a text search (`agent/paper.py`):
+`list_figures_tables` (every caption with its PDF page), `read_section` (a section by its heading) and
+`ask_image`, which sends one PDF page as an image to a multimodal model through OpenRouter
+(`--vision-model`, default `google/gemini-3.8-flash`; `--vision-cap-usd` is its own spend cap, 0 means
+no image model). `--images` adds `view_page`, which shows the page to the agent model itself; use it
+only with an agent model that reads images. Image answers are cached like the agent's
+(`llm/vision-<key>.json`), and what they cost is counted in the agent run's cost.
+
+`--toolset workspace` is the redesign (review: https://claude.ai/artifact/KmAPefmk7mBqqT4bauWs28).
+Each paper gets a workspace (`agent/workspace.py`): sections, captions, tables as grids with their
+footnotes, PDF pages, its CSV, TSV and Excel files, and the text and table files of every GitHub
+repository it links, each under a locator such as `table:Table 2` or `code:owner/repo/eval.py`. The
+agent's tools (`agent/tools.py`) are `contents`, `find` (BM25), `open`, `rows`, `find_concepts`,
+`look` (image model) and `record`. `record` keeps an answer only when its quote is printed at its
+locator and the run opened that locator, so an answer can always be checked. Labels are asked one
+table caption at a time. `--transcripts` writes every tool call and its output per paper.
+
+`--provider local --model <name>` runs the agent on a model served on the same machine through the
+Anthropic Messages API (Ollama or llama.cpp at `http://localhost:11434`, or `LOCAL_MODEL_URL`), at
+no cost and with no cap.
+
+The `Agent eval` workflow (`.github/workflows/agent-eval.yml`) downloads the article files and runs
+it (inputs `toolset` and `vision`, for example `google/gemini-3.8-flash@0.5`). Scores go to
+`kb/pipeline/agent/ledger.jsonl`.

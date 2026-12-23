@@ -1,0 +1,209 @@
+# The archival agent: give it paper titles or ids, and it finds each paper, downloads its files and
+# puts them in the bucket's inbox, then says so. kb/archive_agent/README.md describes it.
+#
+# Three ways to ask:
+#   - Run this workflow by hand with one title, DOI, arXiv id or PMC id per line.
+#   - repository_dispatch, type archive-paper, client_payload {"papers": [...], "notify_url": ..., "requested_by": ...}.
+#   - Label an issue archive-paper: each line of its body is a request; the run comments back.
+#
+# It writes only under inbox/ in the bucket, never archive/, index/ or the root. Each upload's
+# upload.json goes last, because its presence marks the upload complete for the ingest job.
+name: Archival agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      papers:
+        description: One title, DOI, arXiv id or PMC id per line.
+        required: false
+        type: string
+      notify_url:
+        description: URL to POST the results to when the run ends (optional).
+        required: false
+        type: string
+      cap_usd:
+        description: Model spend cap for the whole run, in USD.
+        required: false
+        type: string
+        default: "1"
+      benchmark:
+        description: >-
+          Instead of papers, benchmark the agent on this many papers the archive already holds: it gets
+          each title only, and what it finds is compared with the archive. Nothing is uploaded.
+        required: false
+        type: string
+      refetch:
+        description: Fetch even works the archive already holds with a full text (to replace thin files).
+        required: false
+        type: boolean
+        default: false
+      no_browser:
+        description: Open sources only; no model-driven browser.
+        required: false
+        type: boolean
+        default: false
+  repository_dispatch:
+    types: [archive-paper]
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write   # repository_dispatch to the ingest job
+  issues: write     # the comment back on a request issue
+
+concurrency:
+  group: archive-agent
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  archive:
+    if: github.event_name != 'issues' || github.event.label.name == 'archive-paper'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r kb/archive_agent/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+
+      # Every value from the event goes through the environment, never into the script text.
+      - name: Collect the requests
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_PAPERS: ${{ inputs.papers }}
+          IN_NOTIFY: ${{ inputs.notify_url }}
+          IN_CAP: ${{ inputs.cap_usd }}
+          IN_REFETCH: ${{ inputs.refetch }}
+          DISPATCH: ${{ toJSON(github.event.client_payload) }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          ev = os.environ["EVENT"]
+          papers, notify, by, cap = [], "", os.environ["ACTOR"], os.environ.get("IN_CAP") or "1"
+          refetch = os.environ.get("IN_REFETCH") == "true"
+          if ev == "workflow_dispatch":
+              papers = os.environ["IN_PAPERS"].splitlines()
+              notify = os.environ.get("IN_NOTIFY") or ""
+          elif ev == "repository_dispatch":
+              p = json.loads(os.environ.get("DISPATCH") or "{}") or {}
+              papers = [str(x) for x in p.get("papers") or []]
+              notify = str(p.get("notify_url") or "")
+              by = str(p.get("requested_by") or "repository_dispatch")
+              cap = str(p.get("cap_usd") or "1")
+              refetch = p.get("refetch") is True
+          else:
+              papers = [re.sub(r"^\s*[-*\d.)]+\s+", "", l) for l in (os.environ.get("ISSUE_BODY") or "").splitlines()]
+              by = f"issue #{os.environ['ISSUE_NUMBER']}"
+          papers = [p.strip() for p in papers if p.strip() and not p.strip().startswith("#")][:500]
+          if not re.fullmatch(r"\d+(\.\d+)?", cap) or float(cap) > 50:
+              raise SystemExit(f"cap_usd must be a number up to 50, got {cap!r}")
+          if notify and not notify.startswith("https://"):
+              raise SystemExit("notify_url must be https")
+          open(os.environ["RUNNER_TEMP"] + "/papers.txt", "w").write("\n".join(papers) + "\n")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"NOTIFY_URL={notify}\nREQUESTED_BY={by}\nCAP_USD={cap}\nREFETCH={'true' if refetch else ''}\n")
+          print(f"{len(papers)} requests from {ev}, cap {cap} USD")
+          PY
+
+      - name: List the works already archived
+        run: python kb/works/build.py > /dev/null
+
+      - name: Benchmark on archived papers
+        if: ${{ inputs.benchmark }}
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
+          DEEPDYVE_API_KEY: ${{ secrets.DEEPDYVE_API_KEY }}
+          ARCHIVE_AGENT_MODEL: ${{ vars.ARCHIVE_AGENT_MODEL }}
+          SAMPLE: ${{ inputs.benchmark }}
+          NO_BROWSER: ${{ inputs.no_browser }}
+        run: |
+          [[ "$SAMPLE" =~ ^[1-9][0-9]{0,2}$ ]] || { echo "::error::benchmark must be 1 to 999"; exit 1; }
+          browser=""
+          [ "$NO_BROWSER" = "true" ] && browser="--no-browser"
+          python kb/archive_agent/bench.py --works data/archive/works.jsonl --sample "$SAMPLE" \
+            --out "$RUNNER_TEMP/bench" --cap-usd "$CAP_USD" $browser
+          cat "$RUNNER_TEMP/bench/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Find and download the papers
+        if: ${{ !inputs.benchmark }}
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          UNPAYWALL_EMAIL: ${{ secrets.UNPAYWALL_EMAIL }}
+          DEEPDYVE_API_KEY: ${{ secrets.DEEPDYVE_API_KEY }}
+          ARCHIVE_AGENT_MODEL: ${{ vars.ARCHIVE_AGENT_MODEL }}
+          NO_BROWSER: ${{ inputs.no_browser }}
+        run: |
+          [ -n "$OPENROUTER_API_KEY" ] || echo "::warning::OPENROUTER_API_KEY is not set: no tie-breaks and no browser tier."
+          browser=""
+          [ "$NO_BROWSER" = "true" ] && browser="--no-browser"
+          # Refetch asks for papers the archive holds with a thin "full text", so nothing is skipped.
+          works="--works data/archive/works.jsonl"
+          [ "$REFETCH" = "true" ] && works=""
+          python kb/archive_agent/agent.py fetch --papers "$RUNNER_TEMP/papers.txt" --out "$RUNNER_TEMP/out" \
+            $works --cap-usd "$CAP_USD" --requested-by "$REQUESTED_BY" \
+            ${NOTIFY_URL:+--notify-url "$NOTIFY_URL"} $browser
+          cat "$RUNNER_TEMP/out/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Files first, upload.json of each upload last: the ingest job takes an upload only once
+      # its upload.json is there.
+      - name: Put the uploads in the bucket's inbox
+        run: |
+          [ -d "$RUNNER_TEMP/out/inbox" ] || { echo "Nothing to upload."; exit 0; }
+          for name in R2_ACCOUNT_ID R2_BUCKET AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do
+            [ -n "${!name}" ] || { echo "::error::$name is not set for this repository."; exit 1; }
+          done
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          cd "$RUNNER_TEMP/out"
+          aws s3 cp inbox "s3://$R2_BUCKET/inbox" --recursive --exclude "*/upload.json" \
+            --endpoint-url "$endpoint" --only-show-errors
+          find inbox -name upload.json | sort | while read -r f; do
+            aws s3 cp "$f" "s3://$R2_BUCKET/$f" --endpoint-url "$endpoint" --only-show-errors
+          done
+          echo "uploaded $(find inbox -name upload.json | wc -l) papers to inbox/"
+
+      - name: Say it is done
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARCHIVE_NOTIFY_TOKEN: ${{ secrets.ARCHIVE_NOTIFY_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -f "$RUNNER_TEMP/out/results.jsonl" ] || exit 0
+          python kb/archive_agent/agent.py notify --results "$RUNNER_TEMP/out/results.jsonl" \
+            --run-url "$RUN_URL" ${NOTIFY_URL:+--notify-url "$NOTIFY_URL"}
+
+      - name: Comment on the request issue
+        if: always() && github.event_name == 'issues'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          [ -f "$RUNNER_TEMP/out/summary.md" ] || exit 0
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/out/summary.md"
+
+      # Results and step logs only. The downloaded files stay in the bucket: some are not open.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-agent-results
+          path: |
+            ${{ runner.temp }}/out/results.jsonl
+            ${{ runner.temp }}/out/summary.md
+            ${{ runner.temp }}/out/not-found/
+            ${{ runner.temp }}/bench/
+          if-no-files-found: ignore

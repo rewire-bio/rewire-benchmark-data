@@ -1,0 +1,202 @@
+name: Build the archive
+
+# Builds the bucket's archive/ (one OCFL object per work, with RO-Crate metadata; kb/archive/README.md)
+# and its index/ from what the archive already holds, plus what is new: files the archive index in this
+# repository lists and the archive does not hold yet, and inbox uploads.
+#
+# A work already in archive/ gets a new version only when its files or metadata changed; nothing in
+# an existing version folder is rewritten, and nothing is ever deleted (no --delete anywhere). Only
+# objects not filed yet are read from the flat store at the bucket root (kb/archive/needed.py), which
+# is never changed. After an upload, the whole of archive/ is
+# downloaded again and every object and digest is validated with ocfl-py.
+#
+# It also files what is waiting (kb/archive/ingest.py): inbox uploads that have no ingest-report.json
+# yet, and flat-store objects that no work describes. A file once archived is never dropped: works
+# the index does not list, and files filed from the inbox, are carried forward from the archive.
+#
+# Runs on dispatch, on repository_dispatch archive-inbox (sent by the archival agent when it has
+# uploaded, and by archive-upload.yml when it has fetched sources), and hourly; the hourly run stops at once when no upload is waiting.
+# dry_run builds and validates in the runner and uploads nothing. The log holds counts only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and validate only; upload nothing"
+        required: true
+        type: boolean
+        default: true
+      allow_missing:
+        description: "Go on when some works' bytes are not in the bucket (they are listed in index/report.json)"
+        required: true
+        type: boolean
+        default: false
+      conform:
+        description: "How many of the new metadata files to check with the RO-Crate validator (about 1 second each)"
+        required: true
+        type: number
+        default: 60
+      message:
+        description: "Why, for the history of each work that gets a new version (default: the commit it was built from)"
+        required: false
+        type: string
+  repository_dispatch:
+    types: [archive-inbox]
+  schedule:
+    - cron: "41 * * * *"
+
+permissions:
+  contents: write   # repository_dispatch to the pipeline run
+
+concurrency:
+  group: archive-build
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Is anything waiting?
+        id: waiting
+        run: |
+          endpoint="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          echo "ENDPOINT=$endpoint" >> "$GITHUB_ENV"
+          if [ "$GITHUB_EVENT_NAME" != schedule ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          keys=$(aws s3 ls "s3://$R2_BUCKET/inbox/" --recursive --endpoint-url "$endpoint" | awk '{print $4}' || true)
+          pending=$(comm -23 <(echo "$keys" | grep '/upload.json$' | sed 's#/upload.json$##' | sort) \
+                             <(echo "$keys" | grep '/ingest-report.json$' | sed 's#/ingest-report.json$##' | sort) | wc -l)
+          echo "uploads waiting: $pending"
+          [ "$pending" -gt 0 ] && echo "run=true" >> "$GITHUB_OUTPUT" || echo "run=false" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.waiting.outputs.run == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.waiting.outputs.run == 'true'
+        with:
+          python-version: "3.12"
+      - if: steps.waiting.outputs.run == 'true'
+        run: pip install ocfl-py==2.1.0 pytest pdfplumber==0.11.4 'pydantic>=2.10,<3' roc-validator==0.14.0
+      - if: steps.waiting.outputs.run == 'true'
+        run: python -m pytest -q kb/archive/tests -p no:cacheprovider
+      - name: Download the inbox, the archive's inventories and metadata, and the bytes not filed yet
+        if: steps.waiting.outputs.run == 'true'
+        run: |
+          set -o pipefail
+          endpoint="$ENDPOINT"
+          mkdir -p "$RUNNER_TEMP/objects"
+          aws s3 sync "s3://$R2_BUCKET/inbox" "$RUNNER_TEMP/inbox" --endpoint-url "$endpoint" --only-show-errors
+          aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/existing" --endpoint-url "$endpoint" --only-show-errors \
+            --exclude "*" --include "0=ocfl_1.1" --include "*/inventory.json" --include "*/ro-crate-metadata.json"
+          echo "archive: $(find "$RUNNER_TEMP/existing" -name inventory.json -not -path '*/v[0-9]*' | wc -l) inventories"
+          aws s3 ls "s3://$R2_BUCKET/" --endpoint-url "$endpoint" | awk '{print $4}' > "$RUNNER_TEMP/flat.txt"
+          python kb/archive/needed.py --flat "$RUNNER_TEMP/flat.txt" --existing "$RUNNER_TEMP/existing" \
+            --out "$RUNNER_TEMP/copies.tsv" | tee -a "$GITHUB_STEP_SUMMARY"
+          while IFS=$'\t' read -r key name; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/objects/$name" --endpoint-url "$endpoint" --only-show-errors < /dev/null
+          done < "$RUNNER_TEMP/copies.tsv"
+      - name: Build
+        if: steps.waiting.outputs.run == 'true'
+        env:
+          MESSAGE: ${{ inputs.message }}
+          ALLOW_MISSING: ${{ inputs.allow_missing && '--allow-missing' || '' }}
+        run: |
+          python kb/archive/ingest.py --inbox "$RUNNER_TEMP/inbox" --objects "$RUNNER_TEMP/objects" \
+            --existing "$RUNNER_TEMP/existing" --extras "$RUNNER_TEMP/extras.jsonl" --reports "$RUNNER_TEMP/reports" \
+            | tee "$RUNNER_TEMP/ingest.json"
+          python kb/archive/migrate.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
+            --extras "$RUNNER_TEMP/extras.jsonl" --out "$RUNNER_TEMP/out" \
+            ${MESSAGE:+--message "$MESSAGE"} $ALLOW_MISSING | tee "$RUNNER_TEMP/summary.json"
+          # Unindexed objects: key, size, media type and DOI only, never content, so they can be identified.
+          echo "unindexed objects (sha256, bytes, media type, DOI seen):"
+          python -c "import json,sys; [print(r['sha256'], r['bytes'], r['media_type'], r['doi_seen'] or '-') for r in map(json.loads, open(sys.argv[1]))]" "$RUNNER_TEMP/out/index/unindexed.jsonl"
+          { echo '### Archive build'; echo '```json'; cat "$RUNNER_TEMP/summary.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Check the index and the metadata against the specification (docs/spec/archive-and-data.md)
+        if: steps.waiting.outputs.run == 'true'
+        env:
+          CONFORM: ${{ inputs.conform || 60 }}
+        run: |
+          set -o pipefail
+          python -m kb.pipeline.spec index "$RUNNER_TEMP/out/index" | tee -a "$GITHUB_STEP_SUMMARY"
+          mkdir -p "$RUNNER_TEMP/out/archive"
+          python -m kb.pipeline.spec crates "$RUNNER_TEMP/existing" "$RUNNER_TEMP/out/archive" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m kb.pipeline.spec conform "$RUNNER_TEMP/out/archive" "$CONFORM" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Validate what was built (complete on a first build)
+        if: steps.waiting.outputs.run == 'true'
+        run: |
+          if [ -f "$RUNNER_TEMP/out/archive/0=ocfl_1.1" ]; then
+            python kb/archive/validate.py "$RUNNER_TEMP/out/archive"
+          else
+            echo "Adding to an existing archive: validated after upload."
+          fi
+      - name: Upload, contents first and inventories last
+        if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run }}
+        run: |
+          out="$RUNNER_TEMP/out"
+          # Three stages, so an interrupted upload never leaves an inventory that lists a missing file:
+          # content files and declarations, then version inventories, then the objects' root inventories.
+          python - "$out" <<'PY'
+          import json, pathlib, sys
+          out = pathlib.Path(sys.argv[1])
+          roots = {json.loads(x)["path"].removeprefix("archive/") for x in open(out / "index/works.jsonl")}
+          for path in sorted((out / "archive").rglob("*")) if (out / "archive").is_dir() else []:
+              if not path.is_file():
+                  continue
+              rel = path.relative_to(out / "archive")
+              stage = "1"
+              if path.name.startswith("inventory.json"):
+                  stage = "3" if rel.parent.as_posix() in roots else "2"
+              target = out / f"stage{stage}" / rel
+              target.parent.mkdir(parents=True, exist_ok=True)
+              path.rename(target)
+          PY
+          for stage in 1 2 3; do
+            [ -d "$out/stage$stage" ] || continue
+            aws s3 cp "$out/stage$stage" "s3://$R2_BUCKET/archive" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
+            echo "stage $stage: $(find "$out/stage$stage" -type f | wc -l) files"
+          done
+          aws s3 cp "$out/index" "s3://$R2_BUCKET/index" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
+          # Last: the inbox reports, which mark each upload as done.
+          if [ -d "$RUNNER_TEMP/reports" ]; then
+            aws s3 cp "$RUNNER_TEMP/reports" "s3://$R2_BUCKET/inbox" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
+            echo "inbox reports: $(find "$RUNNER_TEMP/reports" -name ingest-report.json | wc -l)"
+          fi
+      - name: Send the papers just filed through the pipeline
+        if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -d "$RUNNER_TEMP/reports" ] || exit 0
+          python - "$RUNNER_TEMP/reports" > "$RUNNER_TEMP/filed.json" <<'PY'
+          import json, pathlib, sys
+          ids = sorted({r["work_id"] for p in pathlib.Path(sys.argv[1]).rglob("ingest-report.json")
+                        for r in [json.loads(p.read_text())]
+                        # An upload that only adds code repositories changes no file the pipeline reads.
+                        if r.get("status") == "filed" and r.get("work_id") and r.get("files")})
+          print(json.dumps({"event_type": "pipeline-run", "client_payload": {"papers": ids}}))
+          PY
+          n=$(python -c "import json,sys; print(len(json.load(open(sys.argv[1]))['client_payload']['papers']))" "$RUNNER_TEMP/filed.json")
+          [ "$n" -gt 0 ] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/dispatches" --input "$RUNNER_TEMP/filed.json"
+          echo "asked the pipeline to run $n filed papers" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Download the whole archive again and validate every object
+        if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run }}
+        run: |
+          aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/verify" --endpoint-url "$ENDPOINT" --only-show-errors
+          python kb/archive/validate.py "$RUNNER_TEMP/verify" | tee -a "$GITHUB_STEP_SUMMARY"
+          python - "$RUNNER_TEMP/verify" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          rows = [json.loads(x) for x in open(sys.argv[2])]
+          missing = [r["path"] for r in rows if not (root / r["path"].removeprefix("archive/")).is_file()]
+          print(f"{len(rows) - len(missing)} of {len(rows)} indexed files present in the bucket")
+          sys.exit(1 if missing else 0)
+          PY

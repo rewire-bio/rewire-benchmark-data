@@ -1,0 +1,74 @@
+{"id": "doi:10.1016/j.ajhg.2018.08.005", "request": "doi:10.1016/j.ajhg.2018.08.005", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1016/j.ajhg.2018.08.005"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.26434/chemrxiv-2023-vsmpx-v2", "request": "doi:10.26434/chemrxiv-2023-vsmpx-v2", "split": "test", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.26434/chemrxiv-2023-vsmpx-v2"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.1101/gr.097857.109", "request": "doi:10.1101/gr.097857.109", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1101/gr.097857.109"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.1101/gr.3715005", "request": "doi:10.1101/gr.3715005", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1101/gr.3715005"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "pmc:PMC6599603", "request": "pmc:PMC6599603", "split": "test", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["pmc:PMC6599603"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.1126/science.adg7492", "request": "doi:10.1126/science.adg7492", "split": "test", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1126/science.adg7492"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.1007/978-3-319-54398-7", "request": "doi:10.1007/978-3-319-54398-7", "split": "test", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.1007/978-3-319-54398-7"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.1073/pnas.47.9.1309", "request": "doi:10.1073/pnas.47.9.1309", "split": "test", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1073/pnas.47.9.1309"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.1093/bioinformatics/btaa921", "request": "doi:10.1093/bioinformatics/btaa921", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.1093/bioinformatics/btaa921"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.26434/chemrxiv.15000536/v2", "request": "doi:10.26434/chemrxiv.15000536/v2", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.26434/chemrxiv.15000536/v2"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.1093/bioinformatics/btac035", "request": "doi:10.1093/bioinformatics/btac035", "split": "test", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.1093/bioinformatics/btac035"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.1093/bioinformatics/bts617", "request": "doi:10.1093/bioinformatics/bts617", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1093/bioinformatics/bts617"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.1021/ci100050t", "request": "doi:10.1021/ci100050t", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.1021/ci100050t"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.26434/chemrxiv-2023-kss3r", "request": "doi:10.26434/chemrxiv-2023-kss3r", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.26434/chemrxiv-2023-kss3r"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.1093/nar/28.1.235", "request": "doi:10.1093/nar/28.1.235", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1093/nar/28.1.235"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.1016/j.cell.2026.07.052", "request": "doi:10.1016/j.cell.2026.07.052", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "archived", "work_ids": ["doi:10.1016/j.cell.2026.07.052", "doi:10.1101/2025.06.26.661135"], "why": "OpenAlex lists an open copy (20 Dec check)"}
+{"id": "doi:10.1126/science.ads7373", "request": "doi:10.1126/science.ads7373", "split": "dev", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.1126/science.ads7373"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.1002/prot.70010", "request": "doi:10.1002/prot.70010", "split": "test", "set": "hard", "group": "closed-18dec", "expect": "any", "work_ids": ["doi:10.1002/prot.70010"], "why": "no open copy listed; archived scores as a win"}
+{"id": "doi:10.6084/m9.figshare.28295198", "request": "doi:10.6084/m9.figshare.28295198", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.6084/m9.figshare.28295249", "request": "doi:10.6084/m9.figshare.28295249", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.7910/dvn/yup2g5", "request": "doi:10.7910/dvn/yup2g5", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.6084/m9.figshare.4530893", "request": "doi:10.6084/m9.figshare.4530893", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.6084/m9.figshare.28295408", "request": "doi:10.6084/m9.figshare.28295408", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.7910/dvn/azm25s", "request": "doi:10.7910/dvn/azm25s", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.8316682", "request": "doi:10.5281/zenodo.8316682", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.23043160", "request": "doi:10.5281/zenodo.23043160", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.18502041", "request": "doi:10.5281/zenodo.18502041", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.8339789", "request": "doi:10.5281/zenodo.8339789", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.10046338", "request": "doi:10.5281/zenodo.10046338", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.23784751", "request": "doi:10.5281/zenodo.23784751", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.3584925", "request": "doi:10.5281/zenodo.3584925", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.17749805", "request": "doi:10.5281/zenodo.17749805", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.8373117", "request": "doi:10.5281/zenodo.8373117", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.14430869", "request": "doi:10.5281/zenodo.14430869", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.23645/epacomptox.5588566.v7", "request": "doi:10.23645/epacomptox.5588566.v7", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.17115068", "request": "doi:10.5281/zenodo.17115068", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.6564798", "request": "doi:10.5281/zenodo.6564798", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.13374192", "request": "doi:10.5281/zenodo.13374192", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.7910/dvn/mnuezr", "request": "doi:10.7910/dvn/mnuezr", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.7910/dvn/vxqkwo", "request": "doi:10.7910/dvn/vxqkwo", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.10081574", "request": "doi:10.5281/zenodo.10081574", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.23372807", "request": "doi:10.5281/zenodo.23372807", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.10616895", "request": "doi:10.5281/zenodo.10616895", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.4906996", "request": "doi:10.5281/zenodo.4906996", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.13315363", "request": "doi:10.5281/zenodo.13315363", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.8339791", "request": "doi:10.5281/zenodo.8339791", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.8164693", "request": "doi:10.5281/zenodo.8164693", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.22998005", "request": "doi:10.5281/zenodo.22998005", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.18433203", "request": "doi:10.5281/zenodo.18433203", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.10472796", "request": "doi:10.5281/zenodo.10472796", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.18218776", "request": "doi:10.5281/zenodo.18218776", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.7910/dvn/cteqxx", "request": "doi:10.7910/dvn/cteqxx", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.17605/osf.io/qg6mv", "request": "doi:10.17605/osf.io/qg6mv", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.7910/dvn/hdt0rn", "request": "doi:10.7910/dvn/hdt0rn", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.57967/hf/2465", "request": "doi:10.57967/hf/2465", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.4294904", "request": "doi:10.5281/zenodo.4294904", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.17822027", "request": "doi:10.5281/zenodo.17822027", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.15043668", "request": "doi:10.5281/zenodo.15043668", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.6234936", "request": "doi:10.5281/zenodo.6234936", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.18701417", "request": "doi:10.5281/zenodo.18701417", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.8399738", "request": "doi:10.5281/zenodo.8399738", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.21775623", "request": "doi:10.5281/zenodo.21775623", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.10081398", "request": "doi:10.5281/zenodo.10081398", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.3371163", "request": "doi:10.5281/zenodo.3371163", "split": "test", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.22716174", "request": "doi:10.5281/zenodo.22716174", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.10833191", "request": "doi:10.5281/zenodo.10833191", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.5281/zenodo.24323529", "request": "doi:10.5281/zenodo.24323529", "split": "dev", "set": "hard", "group": "deposit", "expect": "not_a_paper", "work_ids": []}
+{"id": "doi:10.1101/2022", "request": "doi:10.1101/2022", "split": "dev", "set": "hard", "group": "malformed-id", "expect": "not_found", "work_ids": [], "why": "truncated beyond repair"}
+{"id": "doi:10.1016/j.cell.2015", "request": "doi:10.1016/j.cell.2015", "split": "test", "set": "hard", "group": "malformed-id", "expect": "not_found", "work_ids": [], "why": "truncated beyond repair"}
+{"id": "doi:10.1038/s41592--024--02487--0-1f77b4.svg", "request": "doi:10.1038/s41592--024--02487--0-1f77b4.svg", "split": "dev", "set": "hard", "group": "malformed-id", "expect": "any", "work_ids": ["doi:10.1038/s41592-024-02487-0"], "why": "repair doubled dashes and the .svg tail"}
+{"id": "doi:10.1016/j.isci", "request": "doi:10.1016/j.isci", "split": "test", "set": "hard", "group": "malformed-id", "expect": "not_found", "work_ids": [], "why": "truncated beyond repair"}
+{"id": "doi:10.1234/mifst", "request": "doi:10.1234/mifst", "split": "dev", "set": "hard", "group": "malformed-id", "expect": "not_found", "work_ids": [], "why": "truncated beyond repair"}
+{"id": "doi:10.1021/acs.jcim.5c02441.spr", "request": "doi:10.1021/acs.jcim.5c02441.spr", "split": "dev", "set": "hard", "group": "malformed-id", "expect": "any", "work_ids": ["doi:10.1021/acs.jcim.5c02441"], "why": "strip .spr"}
+{"id": "doi:10.3389/fmicb.2023.1331233/full", "request": "doi:10.3389/fmicb.2023.1331233/full", "split": "dev", "set": "hard", "group": "malformed-id", "expect": "archived", "work_ids": ["doi:10.3389/fmicb.2023.1331233"], "why": "Frontiers, open access; strip /full"}

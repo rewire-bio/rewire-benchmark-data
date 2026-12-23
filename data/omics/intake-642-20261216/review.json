@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0",
+  "method": "intake_agent_source_review",
+  "reviewer": "Intake agent: claude-haiku-5-5 drafted, claude-sonnet-5-5 verified each field against the primary sources; automated, no human review",
+  "reviewed_at": "2026-12-16T03:41:17Z",
+  "scope": "Entity records requested in rewire-benchmark-data issue #642: intake-642-20261216-model-riboloop. Entities only; no evaluation, result or claim.",
+  "limitations": [
+    "Automated review by the same agent run that drafted the records; an independent review has not happened.",
+    "Source bytes were hashed at fetch time but not stored in the archive object store.",
+    "No relationship links to other records were added."
+  ],
+  "errors": [],
+  "files": {
+    "batch.jsonl": "8ba690de6928e95b41da5bf840a1f145e469b976a2aef6ff1b1aa4f986495a17",
+    "kg.json": "96e32800345955f87de6f95a345c21667a6e10d86ccab0f585cc5d7b985d60b0"
+  },
+  "source_artifacts": {
+    "intake-642-20261216-source-2612-12434-riboloop-a-parameter-efficient-and-interpretable": "d241d095a38f3d33f6058af909386cb6d14177eb249b2a954c4663a13e150538",
+    "intake-642-20261216-source-arxiv-org-pdf-2612-12434": "d9c523dd03257bd4cb820b107a4e20f227a793872a6c014a0bd766f504620e0f",
+    "intake-642-20261216-source-riboloop-a-parameter-efficient-and-interpretable-rna-foundat": "9399000dbe5bc21620e4e18c5e8807269bd5622f3e9d2d08c1cf143dfe5b0488",
+    "intake-642-20261216-source-github-mbzuai-pai-riboloop-recurrent-rna-language-models-inf": "c727e50fe7b748d8ddde8ed621ff083e9500909f53b904d9c5d92ddebf8ee056"
+  },
+  "run_url": "https://github.com/rewire-bio/rewire-benchmark-data/actions/runs/49711435812"
+}

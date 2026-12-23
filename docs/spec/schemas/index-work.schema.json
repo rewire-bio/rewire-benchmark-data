@@ -1,0 +1,122 @@
+{
+ "additionalProperties": false,
+ "description": "One line of index/works.jsonl.",
+ "properties": {
+  "work_id": {
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "title": "Work Id",
+   "type": "string"
+  },
+  "kind": {
+   "enum": [
+    "paper",
+    "repository",
+    "other",
+    "unidentified"
+   ],
+   "title": "Kind",
+   "type": "string"
+  },
+  "title": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "title": "Title"
+  },
+  "year": {
+   "anyOf": [
+    {
+     "type": "integer"
+    },
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "title": "Year"
+  },
+  "path": {
+   "pattern": "^archive/(papers|repositories|pages|unidentified)/[^/]+/[^/]+$",
+   "title": "Path",
+   "type": "string"
+  },
+  "head": {
+   "pattern": "^v[1-9]\\d*$",
+   "title": "Head",
+   "type": "string"
+  },
+  "metadata": {
+   "title": "Metadata",
+   "type": "string"
+  },
+  "files": {
+   "minimum": 0,
+   "title": "Files",
+   "type": "integer"
+  },
+  "roles": {
+   "items": {
+    "enum": [
+     "article-pdf",
+     "article-xml",
+     "article-html",
+     "preprint",
+     "supplement",
+     "landing-page",
+     "abstract",
+     "metadata",
+     "other",
+     "file",
+     "unidentified"
+    ],
+    "type": "string"
+   },
+   "title": "Roles",
+   "type": "array"
+  },
+  "licences": {
+   "items": {
+    "type": "string"
+   },
+   "title": "Licences",
+   "type": "array"
+  },
+  "flags": {
+   "items": {
+    "enum": [
+     "no-full-text",
+     "landing-page-stored",
+     "licence-missing",
+     "single-copy",
+     "source-record-without-file",
+     "origin-unknown"
+    ],
+    "type": "string"
+   },
+   "title": "Flags",
+   "type": "array"
+  }
+ },
+ "required": [
+  "work_id",
+  "kind",
+  "title",
+  "year",
+  "path",
+  "head",
+  "metadata",
+  "files",
+  "roles",
+  "licences",
+  "flags"
+ ],
+ "title": "IndexWork",
+ "type": "object"
+}
