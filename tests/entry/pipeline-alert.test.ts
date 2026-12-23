@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 const env = { GITHUB_REPOSITORY: "rewire-bio/data", GH_TOKEN: "t0ken" };
-const failing = (sources: Record<string, object>) => ({ number: 7, body: renderBody({ failing: sources }) });
+const failing = (sources: Record<string, { url: string; summary: string; since: string }>) => ({ number: 7, body: renderBody({ failing: sources }) });
 const writes = () => sent.filter((entry) => entry.method !== "GET");
 const run = (over: Record<string, unknown> = {}) => ({
   id: 55, run_attempt: 2, path: ".github/workflows/release.yml", event: "push", head_branch: "main", conclusion: "failure",
