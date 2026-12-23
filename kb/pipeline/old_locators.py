@@ -171,6 +171,16 @@ def one(job: Job, get: Callable[[str], bytes | None]) -> list[dict]:
     return rows
 
 
+def once(rows: list[dict]) -> list[dict]:
+    """One row per result: a source record filed under two works is read twice, and the row that
+    found an address is the one kept."""
+    best: dict[str, dict] = {}
+    for r in rows:
+        if r["id"] not in best or (r["address"] and not best[r["id"]]["address"]):
+            best[r["id"]] = r
+    return list(best.values())
+
+
 def report(rows: list[dict], total: int) -> dict:
     how = Counter(r["how"] for r in rows)
     confirmed = sum(how[k] for k in CONFIRMED)
@@ -234,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
             rows = [r for part in pool.map(reader, todo) for r in part]
     else:
         rows = [r for job in todo for r in reader(job)]
+    rows = once(rows)
     out = report(rows, sum(len(v) for v in by_source.values()))
     args.out.mkdir(parents=True, exist_ok=True)
     placed = [r for r in rows if r["address"]]

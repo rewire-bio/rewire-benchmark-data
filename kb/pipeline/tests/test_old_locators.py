@@ -127,3 +127,10 @@ def test_the_report_counts_every_result_and_changes_none(tmp_path: Path, monkeyp
     assert json.loads((out / "report.json").read_text())["outcome"]["the work could not be read: ValueError"] == 3
     assert old.report([], 0)["confirmed_share"] is None
     capsys.readouterr()
+
+
+def test_a_result_read_under_two_works_is_counted_once() -> None:
+    found = {"id": "r1", "work_id": "b", "how": "named cell", "address": {"file": "x", "kind": "csv-cell"}}
+    rows = [{"id": "r1", "work_id": "a", "how": old.NOWHERE, "address": None}, found, {**found, "work_id": "c"}]
+    assert old.once(rows) == [found]
+    assert old.report(old.once(rows), 2)["outcome"]["the source has no file in the archive"] == 1
