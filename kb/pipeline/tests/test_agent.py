@@ -222,6 +222,14 @@ def test_runner_asks_once_more_when_the_agent_stops_without_answering(tmp_path: 
     first[:] = [("read", {"x": "page"})]
     Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=query).run(task)
     assert [(turns, n) for *_, turns, n in seen] == [(30, 2), (6, 1)]
+    # A task whose answer must cite a place it opened keeps that tool in the second pass.
+    seen.clear()
+    answers.clear()
+    task = Task(
+        "s4", "p", [submit_tool(answers), other], answers, nudge="Now.", answer_tool="submit", nudge_tools=["read"]
+    )
+    Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=query).run(task)
+    assert [(turns, n) for *_, turns, n in seen] == [(30, 2), (6, 2)]
     # An agent that read nothing keeps its tools: with only the answer tool it would have nothing to answer from.
     seen.clear()
     first[:] = []

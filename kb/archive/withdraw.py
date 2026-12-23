@@ -33,6 +33,11 @@ anything when a file to delete is not on the approved list or is not content of 
 finishes a purge that stopped part of the way: for each file a complete log says was removed and that
 an inventory still lists or whose bytes are still there, it writes the same outputs. With nothing
 left over it does nothing, so both steps can be run again safely.
+
+    python kb/archive/withdraw.py proof --root <copy synced after the deletes> --purged <purge.json> --index <index>
+
+shows, from the bucket as it is afterwards, that each changed object has its log and lost the bytes,
+and that an address into each removed packed file leads to the member's file with the right sha256.
 """
 from __future__ import annotations
 
@@ -334,6 +339,51 @@ def run(root: Path, out: Path, date: str, approved: set[tuple[str, str]], resume
     return report
 
 
+def proof(root: Path, purged: list[dict], index: Path) -> tuple[list[str], list[str]]:
+    """What a copy of the archive shows after a withdrawal: lines to print, and what is wrong.
+
+    For each object the purge changed: its files under `logs/withdrawal-*/`, which must hold the old
+    root inventory and a `withdrawn.json` naming each removed file, whose bytes must be gone. For
+    each removed packed file: every address `<its sha256> + <member path>` is followed through
+    `index/withdrawn.jsonl` (as `kb.pipeline.structure.read.current` does) to the member's file in
+    `index/files.jsonl`, and the bytes there must hash to the sha256 the member map gives."""
+    said, wrong = [], []
+    rows = [json.loads(x) for x in (index / "withdrawn.jsonl").read_text().splitlines()]
+    moved = {(r["work_id"], r["sha256"]): r.get("members") or {} for r in rows}
+    where = {(f["work_id"], f["sha256"]): f["path"] for f in map(json.loads, (index / "files.jsonl").read_text().splitlines())}
+    by_object: dict[str, list[dict]] = {}
+    for line in purged:
+        by_object.setdefault(line["object"], []).append(line)
+    for rel, lines in sorted(by_object.items()):
+        obj = root / rel
+        logs = sorted(p for p in obj.glob("logs/withdrawal-*/*") if p.is_file())
+        logged = {x["sha256"] for p in logs if p.name == "withdrawn.json" for x in json.loads(p.read_text())}
+        said.append(f"{rel}: {len(logs)} files under logs/")
+        if not any(p.name == "root.inventory.json" for p in logs):
+            wrong.append(f"{rel}: no old root inventory under logs/")
+        work_id = json.loads((obj / "inventory.json").read_text())["id"]
+        for line in lines:
+            if line["sha256"] not in logged:
+                wrong.append(f"{rel}: no withdrawn.json names {line['name']}")
+            wrong += [f"{rel}: {content} is still there" for content in line["content"] if (obj / content).exists()]
+            if (work_id, line["sha256"]) not in moved:
+                wrong.append(f"{rel}: {line['name']} is not in index/withdrawn.jsonl")
+                continue
+            members, followed = moved[work_id, line["sha256"]], 0
+            for path, sha in sorted(members.items()):
+                target = where.get((work_id, sha))
+                file = root / target.removeprefix("archive/") if target else None
+                if file is None or not file.is_file() or ocfl.sha256(file.read_bytes()) != sha:
+                    wrong.append(f"{rel}: {line['sha256'][:12]} + {path} does not lead to a file with sha256 {sha[:12]}")
+                else:
+                    followed += 1
+            if members:
+                first = sorted(members)[0]
+                said.append(f"{rel}: {followed} of {len(members)} addresses into {line['name']} lead to the member's file, "
+                            f"for one {line['sha256'][:12]} + {first} -> {where.get((work_id, members[first]), '?')}")
+    return said, wrong
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="step", required=True)
@@ -350,7 +400,17 @@ def main() -> int:
         q.add_argument("--out", type=Path, required=True)
         q.add_argument("--approved", type=Path, required=True)
         q.add_argument("--date", required=True)
+    r = sub.add_parser("proof")
+    r.add_argument("--root", type=Path, required=True)
+    r.add_argument("--purged", type=Path, required=True, help="purge.json of the purge just carried out")
+    r.add_argument("--index", type=Path, required=True)
     args = ap.parse_args()
+    if args.step == "proof":
+        said, wrong = proof(args.root, json.loads(args.purged.read_text())["removed"], args.index)
+        print("\n".join([*said[:40], *(f"WRONG: {x}" for x in wrong)]))
+        print(json.dumps({"objects_checked": sum(": " in x and x.endswith("under logs/") for x in said),
+                          "packed_files_followed": sum("addresses into" in x for x in said), "wrong": len(wrong)}, sort_keys=True))
+        return 1 if wrong else 0
     if args.step != "plan":
         report = run(args.root, args.out, args.date, read_approved(args.approved), args.step == "resume")
         for line in report["held_back"]:
