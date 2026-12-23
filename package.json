@@ -13,6 +13,7 @@
     "export:benchmark-literature": "node scripts/export-benchmark-literature.mjs",
     "test": "vitest run",
     "test:fast": "TEST_SCOPE=fast vitest run",
+    "test:coverage": "vitest run --coverage --poolOptions.forks.maxForks=2",
     "typecheck": "tsc --noEmit",
     "test:python": "python3 -m unittest discover -s scripts/omics/tests -p \"test_*.py\" && python3 -m unittest discover -s scripts/runs/tests -p \"test_*.py\"",
     "verify:package": "tsx scripts/release/files-cli.ts verify",
@@ -59,6 +60,7 @@
   "devDependencies": {
     "@types/n3": "1.16.4",
     "@types/node": "24.3.0",
+    "@vitest/coverage-v8": "1.6.1",
     "fast-xml-parser": "^5.11.1",
     "jsonld": "8.3.3",
     "n3": "1.17.4",

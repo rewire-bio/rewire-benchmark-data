@@ -12,9 +12,30 @@ const fullOnly = [
 
 // Workers default to the available cores; most test files load the full record store, so
 // parallel files matter more than anything inside a test.
+// Scripts that ran once and are kept because records cite them as the way their values were read:
+// one adapter per benchmark, which nothing imports, and the store migrations. They are not run
+// again, so they are left out of the coverage measure (npm run test:coverage). Everything else in
+// scripts/, shared/ and lib/ is measured, tested or not.
+const ranOnce = [
+  ...["atom3d", "bend", "dart-eval", "flip", "geneb", "genomic-benchmarks", "gue", "hest", "mrnabench", "nabench"],
+  ...["open-problems", "perturbench", "pfmbench", "proteingym", "tdc"],
+].map((name) => `scripts/omics/extract/${name}.ts`);
+const migrations = ["scripts/omics/migrate-*.ts", "scripts/omics/fix-amp-mapping-hashes.ts"];
+
 export default defineConfig({
   test: {
     environment: "node",
     exclude: ["node_modules/**", "workbench/**", ...(process.env.TEST_SCOPE === "fast" ? fullOnly : [])],
+    // Each test file in its own process, not a worker thread: tests of command entry files change
+    // the working folder, which a thread may not do.
+    pool: "forks",
+    coverage: {
+      provider: "v8",
+      all: true,
+      include: ["scripts/**", "shared/**", "lib/**"],
+      exclude: ["**/*.test.ts", "**/tests/**", "**/*.d.ts", "**/*.d.mts", ...ranOnce, ...migrations],
+      reporter: ["text-summary", "json-summary", "json"],
+      reportOnFailure: true,
+    },
   },
 });

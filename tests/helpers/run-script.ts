@@ -1,0 +1,73 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { vi } from "vitest";
+
+export type ScriptRun = { out: string; err: string; code: number | null; error: unknown };
+
+/** Runs a script that does its work when imported (a command's entry file), inside this process so
+ * its lines are measured: in folder `cwd`, with the given arguments and environment, with
+ * console output collected and `process.exit` turned into the returned code. */
+export async function runScript(
+  file: string,
+  options: { cwd?: string; args?: string[]; env?: Record<string, string | undefined> } = {},
+): Promise<ScriptRun> {
+  const absolute = path.resolve(file);
+  const before = { cwd: process.cwd(), argv: process.argv, env: { ...process.env } };
+  const out: string[] = [];
+  const err: string[] = [];
+  const say = (into: string[]) => (...parts: unknown[]) => void into.push(parts.map(String).join(" "));
+  const spies = [
+    vi.spyOn(console, "log").mockImplementation(say(out)),
+    vi.spyOn(console, "error").mockImplementation(say(err)),
+    vi.spyOn(console, "warn").mockImplementation(say(err)),
+    vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Exit(code ?? 0);
+    }) as never),
+  ];
+  let code: number | null = null;
+  let error: unknown = null;
+  // A script that ends with main().catch(...process.exit(1)) rejects after the import settles.
+  const late = (reason: unknown) => {
+    if (reason instanceof Exit) code = reason.code;
+    else error = reason;
+  };
+  process.on("unhandledRejection", late);
+  try {
+    if (options.cwd) process.chdir(options.cwd);
+    process.argv = [before.argv[0], absolute, ...(options.args ?? [])];
+    for (const [name, value] of Object.entries(options.env ?? {})) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    vi.resetModules();
+    await import(/* @vite-ignore */ absolute);
+    for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+  } catch (caught) {
+    late(caught);
+  } finally {
+    process.off("unhandledRejection", late);
+    process.chdir(before.cwd);
+    process.argv = before.argv;
+    for (const name of Object.keys(process.env)) if (!(name in before.env)) delete process.env[name];
+    Object.assign(process.env, before.env);
+    for (const spy of spies) spy.mockRestore();
+  }
+  return { out: out.join("\n"), err: err.join("\n"), code, error };
+}
+
+class Exit extends Error {
+  constructor(readonly code: number) {
+    super(`exit ${code}`);
+  }
+}
+
+/** A temporary folder holding the given files (path to text), removed by the caller or the OS. */
+export function folderWith(files: Record<string, string>): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "script-"));
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text);
+  }
+  return root;
+}
