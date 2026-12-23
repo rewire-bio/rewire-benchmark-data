@@ -208,7 +208,11 @@ class LinkStage(Stage):
 
             model = os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL
             # The matching agent's part is left out when it is off, so outputs made without it stay current.
-            return {"matcher": matcher, "model": model, **match_agent.setting(), **self.model_route()}
+            from kb.pipeline.agent import workflow
+
+            return {
+                "matcher": matcher, "model": model, **match_agent.setting(), **workflow.setting(), **self.model_route()
+            }  # fmt: skip
         return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:
@@ -218,6 +222,8 @@ class LinkStage(Stage):
         own = [AGENT / "resolve.py", AGENT / "context_probe.py"] if self.settings()["matcher"] == "resolve" else []
         if "match_agent" in self.settings():
             own += [AGENT / "match_agent.py", AGENT / "harness.py"]
+        if "workflow" in self.settings():
+            own += [AGENT / "workflow.py", AGENT / "match_agent.py", AGENT / "harness.py", AGENT / "store_tools.py"]
         # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
@@ -254,6 +260,7 @@ class LinkStage(Stage):
         from kb.pipeline.agent import (
             match_agent,
             resolve,
+            workflow,
         )  # here, not at the top: the probe imports e2e, which imports the stages
 
         index = store_index(structured, ctx)
@@ -266,9 +273,19 @@ class LinkStage(Stage):
                 # 12,000 cut DeepSeek's replies short on long tables; a cut reply is paid for and gives nothing
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=RESOLVE_TOKENS)["data"]
 
+            if flow:
+                # the read and link steps as phases of one agent's work on the paper (workflow.py)
+                return workflow.resolve_paper(
+                    left, index, work.title or "", paper, cat, cat.store.records, ask, known,
+                    on=flow, cache=Path(ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")),
+                    graph=ctx.settings.get("graph", match_agent.graph_for)(flow[3]),
+                    query=ctx.settings.get("workflow_query"),
+                )  # fmt: skip
             return resolve.resolve_paper(
                 left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names
             )
+
+        flow = workflow.chosen()
 
         # With the matching agent on, step two can look in the knowledge graph (match_agent.py); the
         # agent draws on the run's one budget, as the metric agent does.
