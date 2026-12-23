@@ -17,7 +17,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-if __package__ in (None, ""):  # pragma: no cover - only when run as a script
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     __package__ = "kb.archive_agent"
 
