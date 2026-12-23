@@ -198,3 +198,71 @@ class CompareServingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompareServingEdgeTests(unittest.TestCase):
+    """Differences the release pair never shows: changed tables, odd keys, payloads that are not JSON."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def _db(self, name: str, script: str) -> Path:
+        path = self.dir / name
+        db = sqlite3.connect(path)
+        db.executescript(script)
+        db.commit()
+        db.close()
+        return path
+
+    def test_tables_that_were_added_dropped_or_reshaped_are_named_and_not_compared(self) -> None:
+        old = self._db("old.sqlite", """
+            CREATE TABLE gone (id TEXT PRIMARY KEY);
+            CREATE TABLE reshaped (id TEXT PRIMARY KEY, a TEXT);
+            CREATE TABLE redeclared (id TEXT PRIMARY KEY, a TEXT);
+            CREATE TABLE keyless (a, b);
+            INSERT INTO keyless VALUES (NULL, 'n'), (1, 'i'), ('t', 's'), (x'00', 'b'), (2.5, 'only old');
+        """)
+        new = self._db("new.sqlite", """
+            CREATE TABLE added (id TEXT PRIMARY KEY);
+            CREATE TABLE reshaped (id TEXT PRIMARY KEY, a TEXT, b TEXT);
+            CREATE TABLE redeclared (id TEXT PRIMARY KEY, a TEXT CHECK (a <> ''));
+            CREATE TABLE keyless (a, b);
+            INSERT INTO keyless VALUES (NULL, 'n'), (1, 'i'), ('t', 's'), (x'00', 'b'), (x'01', 'only new');
+        """)
+        problems, reports = compare_serving.compare_files(old, new)
+        self.assertEqual([p.split(":")[0] + ":" + p.split(":")[1].split("(")[0].rstrip() for p in problems], [
+            "table gone: missing in new", "table added: missing in old", "table redeclared: DDL differs", "table reshaped: columns differ"])
+        by_name = {r.name: r for r in reports}
+        self.assertEqual(sorted(by_name), ["keyless", "redeclared"])
+        keyless = by_name["keyless"]
+        self.assertEqual((keyless.equal, keyless.differing, keyless.missing_new, keyless.missing_old), (3, 1, 1, 1))
+        self.assertEqual([e.split(":")[0] for e in keyless.examples], ["missing in new", "diff key=(b'\\x00', 'b')", "missing in old"])
+        self.assertIn("invalid old gzip", keyless.examples[1])
+
+    def test_rows_only_at_the_end_of_one_side_are_counted(self) -> None:
+        old = self._db("old.sqlite", "CREATE TABLE t (id TEXT PRIMARY KEY); INSERT INTO t VALUES ('a'), ('z');")
+        new = self._db("new.sqlite", "CREATE TABLE t (id TEXT PRIMARY KEY); INSERT INTO t VALUES ('a');")
+        self.assertEqual(compare_serving.compare_files(old, new)[1][0].examples, ["missing in new: key='z'"])
+        self.assertEqual(compare_serving.compare_files(new, old)[1][0].examples, ["missing in old: key='z'"])
+
+    def test_the_first_json_difference_is_described(self) -> None:
+        diff = compare_serving._compare_json_texts
+        self.assertEqual(diff('{"a": 1, "b": 2}', '{"a": 1, "c": 2}'), "$: keys differ (only old=['b'], only new=['c'])")
+        self.assertEqual(diff('{"a": [1, 2]}', '{"a": [1]}'), "$.a: list length 2 != 1")
+        self.assertEqual(diff('{"a": [1, {"b": "x"}]}', '{"a": [1, {"b": "y"}]}'), "$.a[1].b: 'x' != 'y'")
+        self.assertEqual(diff('{"a": 1}', '{"a": "1"}'), "$.a: type RawNum (1) != str ('1')")
+        self.assertIsNone(diff('{"a": 1}', '{"a":1}'))
+        long = diff(json.dumps("x" * 200), json.dumps("y" * 200))
+        self.assertTrue(long.startswith("$: 'xxx") and "...' != 'yyy" not in long and "... != 'yyy" in long)
+
+    def test_payloads_that_cannot_be_read_are_reported(self) -> None:
+        cell = compare_serving._compare_cell
+        good = gzip.compress(b"{}")
+        self.assertIn("invalid new gzip", cell("records", "gz", ("r",), good, b"not gzip"))
+        self.assertIn("non-UTF-8 payload", cell("records", "gz", ("r",), gzip.compress(b"\xff\xfe"), gzip.compress(b"\xff\xfd")))
+        self.assertIsNone(cell("records", "gz", ("r",), gzip.compress(b"{}", 1), gzip.compress(b"{}", 9, mtime=5)))
+        self.assertIsNone(cell("meta", "value", ("release_json",), '{"a": 1}', '{"a": 1}'))
+        self.assertEqual(cell("meta", "value", ("counts_json",), 1, 2), "column value: 1 != 2")
+        self.assertIsNone(compare_serving._compare_json_texts("{}", "{}"))
