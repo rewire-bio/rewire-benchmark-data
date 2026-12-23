@@ -150,10 +150,6 @@ def gz_json(val: Any) -> bytes:
     return gzip.compress(js_dumps(val).encode("utf-8"), compresslevel=9, mtime=0)
 
 
-def gz_raw(text: str) -> bytes:
-    return gzip.compress(text.encode("utf-8"), compresslevel=9, mtime=0)
-
-
 def _utf16_key(s: str) -> bytes:
     return s.encode("utf-16-be")
 
@@ -321,27 +317,6 @@ def concern_targets(records: list[dict[str, Any]]) -> set[str]:
                 for tid in _concern_scope(e) or ():
                     ids.add(tid)
     return ids
-
-
-def evidence_path(
-    result: dict[str, Any] | None,
-    evaluation: dict[str, Any] | None,
-    assessments: list[dict[str, Any] | None],
-) -> list[str]:
-    out: list[str] = []
-    if result:
-        out.append(result["id"])
-    if evaluation:
-        out.append(evaluation["id"])
-        for l in evaluation["links"]:
-            if l["relation"] in ("system", "assessment", "data"):
-                out.append(l["target_id"])
-    for a in assessments:
-        if a:
-            for l in a["links"]:
-                if l["relation"] == "part_of":
-                    out.append(l["target_id"])
-    return out
 
 
 def _profile_sources(value: Any) -> list[str]:
