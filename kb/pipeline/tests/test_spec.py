@@ -114,6 +114,8 @@ def test_the_index_and_metadata_a_build_writes_follow_the_specification(built, c
     assert "3 works and 4 files checked: all follow" in capsys.readouterr().out
     ids = {w["work_id"] for w in cli.lines(built / "out/index/works.jsonl")}
     assert {"doi:10.1234/a.b", "github:owner/name"} < ids
+    linked = {w["work_id"]: w.get("code_repositories") for w in cli.lines(built / "out/index/works.jsonl")}
+    assert linked["doi:10.1234/a.b"] == [{"url": "https://github.com/owner/name", "relation": "own"}]
 
 
 def test_the_archival_agent_writes_uploads_to_the_schema(tmp_path):
