@@ -21,6 +21,8 @@ const ranOnce = [
   ...["open-problems", "perturbench", "pfmbench", "proteingym", "tdc"],
 ].map((name) => `scripts/omics/extract/${name}.ts`);
 const migrations = ["scripts/omics/migrate-*.ts", "scripts/omics/fix-amp-mapping-hashes.ts"];
+// The two halves of the paired measurement behind maintenance/reports/extract-vs-store-2026-11-19.md.
+const measuredOnce = ["scripts/omics/extract/measure-store-spans.ts", "scripts/omics/extract/measure-vs-store.ts"];
 
 export default defineConfig({
   test: {
@@ -33,7 +35,7 @@ export default defineConfig({
       provider: "v8",
       all: true,
       include: ["scripts/**", "shared/**", "lib/**"],
-      exclude: ["**/*.test.ts", "**/tests/**", "**/*.d.ts", "**/*.d.mts", ...ranOnce, ...migrations],
+      exclude: ["**/*.test.ts", "**/tests/**", "**/*.d.ts", "**/*.d.mts", ...ranOnce, ...migrations, ...measuredOnce],
       reporter: ["text-summary", "json-summary", "json"],
       reportOnFailure: true,
     },

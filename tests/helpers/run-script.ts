@@ -32,6 +32,9 @@ export async function runScript(
     if (reason instanceof Exit) code = reason.code;
     else error = reason;
   };
+  // The runner's own listeners would report that rejection as an error of the test.
+  const others = process.listeners("unhandledRejection");
+  process.removeAllListeners("unhandledRejection");
   process.on("unhandledRejection", late);
   try {
     if (options.cwd) process.chdir(options.cwd);
@@ -47,6 +50,7 @@ export async function runScript(
     late(caught);
   } finally {
     process.off("unhandledRejection", late);
+    for (const listener of others) process.on("unhandledRejection", listener);
     process.chdir(before.cwd);
     process.argv = before.argv;
     for (const name of Object.keys(process.env)) if (!(name in before.env)) delete process.env[name];
