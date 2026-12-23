@@ -331,3 +331,27 @@ def test_a_local_answer_that_is_cut_or_not_json_is_not_kept(tmp_path, monkeypatc
     body = llm.local_body("m", "sys", [{"type": "text", "text": "a"}, {"type": "image", "source": {"media_type": "image/png", "data": "QQ=="}}], SCHEMA, 9)
     assert body["messages"][1] == {"role": "user", "content": "a", "images": ["QQ=="]} and body["format"] == SCHEMA
     assert body["options"]["num_predict"] == 9 and body["think"] is False and llm.local_model() == llm.LOCAL_DEFAULT
+
+
+def test_a_new_question_goes_to_claude_through_the_machines_sign_in(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "subscription")
+    monkeypatch.setenv("SUBSCRIPTION_MODEL", "claude-sonnet-5-5")
+    s = llm.Session(tmp_path, 0.0)
+    asked = []
+    replies = ['```json\n{"x": 3}\n```', "not json", None]
+
+    def claude(name, system, content, schema, max_tokens):
+        asked.append(llm.subscription_prompt(content, schema))
+        return llm.subscription_record(name, replies.pop(0))
+
+    s.subscription = claude
+    got = s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "q"}], SCHEMA, 0)
+    assert got["data"] == {"x": 3} and got["model"] == "subscription:claude-sonnet-5-5" and got["cost_usd"] == 0.0
+    assert asked[0].startswith("q\n\nAnswer with one JSON object") and s.spent == 0.0
+    assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "q"}], SCHEMA, 0)["cached"] and len(asked) == 1
+    assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "b"}], SCHEMA, 0)["stop_reason"] == "malformed"
+    assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "c"}], SCHEMA, 0)["stop_reason"] == "empty"
+    assert llm.subscription_record("m", "x", "error_max_turns")["data"] is None
+    assert llm.subscription_prompt([{"type": "image", "source": {}}], SCHEMA) is None
+    monkeypatch.delenv("LLM_PROVIDER")
+    assert llm.subscription_model() is None

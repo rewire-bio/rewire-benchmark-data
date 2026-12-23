@@ -237,7 +237,11 @@ class Workspace:
     notes: list[str] = field(default_factory=list)  # what could not be read, e.g. a repository GitHub refused
 
     @classmethod
-    def build(cls, files: list[tuple[str, str, bytes]], get: Get | None = None) -> Workspace:
+    def build(
+        cls, files: list[tuple[str, str, bytes]], get: Get | None = None, repositories: tuple[str, ...] = ()
+    ) -> Workspace:
+        """`repositories` are GitHub addresses recorded for the work (its metadata); they are read
+        before the ones the paper's text links, and need `get` like them."""
         article = [(role, data) for role, _, data in files if role.startswith("article-")]
         paper = Paper.from_files(article) if article else None
         space = cls(paper=paper)
@@ -260,6 +264,8 @@ class Workspace:
                     space.add(Doc(f"data:{key}", "data", key, render_grid(rows), rows))
         text = " ".join(d.text for d in space.docs if d.kind in ("section", "page"))
         space.links = links(text)
+        recorded = links(" ".join(repositories))["github"]
+        space.links["github"] = list(dict.fromkeys([*recorded, *space.links["github"]]))
         for url in space.links["github"] if get else []:
             try:
                 repo = Repo.open(url, get)

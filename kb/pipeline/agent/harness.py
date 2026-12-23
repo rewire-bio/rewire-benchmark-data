@@ -7,6 +7,9 @@ The SDK's built-in tools (files, shell, web) are switched off.
 Providers:
 
 - `anthropic`: Claude through the Anthropic API (ANTHROPIC_API_KEY). Cost is the SDK's own figure.
+- `subscription`: Claude through the Claude Code sign-in of this machine (`claude` logged in to a
+  Claude plan, or CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`). It draws on the plan's usage
+  limits and is charged nothing here. For runs on a person's own machine.
 - `openrouter`: any model OpenRouter serves (OPENROUTER_API_KEY), through its Anthropic-format
   endpoint, for example DeepSeek. Cost is counted from the token usage at the prices in PRICES,
   with cached input counted at the full input price, so it is an upper figure.
@@ -43,7 +46,8 @@ PRICES: dict[str, tuple[float, float]] = {
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
 }
-PROVIDERS = ("anthropic", "openrouter", "local")
+PROVIDERS = ("anthropic", "openrouter", "local", "subscription")
+FREE = ("local", "subscription")  # no charge by the call: no cap applies and nothing is drawn from a budget
 OPENROUTER = "https://openrouter.ai/api"
 # A model served on this machine with the Anthropic Messages API (Ollama, llama.cpp server). Free.
 LOCAL = "http://localhost:11434"
@@ -123,6 +127,9 @@ def env_for(provider: str, model: str, environ: dict[str, str] | None = None) ->
     base = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"}
     if provider == "anthropic":
         return {**base, "ANTHROPIC_API_KEY": environ.get("ANTHROPIC_API_KEY", "")}
+    if provider == "subscription":
+        # no key and no token of another service: Claude Code then uses its own sign-in
+        return {**base, "ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": ""}
     if provider == "openrouter":
         return {
             **base,
@@ -147,6 +154,26 @@ def env_for(provider: str, model: str, environ: dict[str, str] | None = None) ->
             "ANTHROPIC_DEFAULT_OPUS_MODEL": model,
         }
     raise ValueError(f"unknown provider {provider}")
+
+
+def starved(record: dict[str, Any], task: Task) -> bool:
+    """A stored session that could not have answered: it looked nothing up, and its second pass was
+    offered only the answer tool (as it was before an agent that read nothing kept its tools)."""
+    calls = record.get("calls") or []
+    # `transcript` holds the tools that ran: a refused call is in `calls` and not there. A record
+    # from before the transcript was kept has no such key, and its first call decides.
+    read = (
+        any(e.get("tool") != task.answer_tool for e in record["transcript"] or [])
+        if "transcript" in record
+        else any(c.get("tool") != task.answer_tool for c in calls[:1])
+    )
+    return (
+        bool(task.answer_tool)
+        and not record.get("answers")
+        and record.get("passes") == 2
+        and not record.get("kept_tools")
+        and not read
+    )
 
 
 def usage_cost(model: str, usage: dict[str, Any]) -> float:
@@ -243,13 +270,14 @@ async def _drive(
         permission_mode="bypassPermissions",
         max_turns=max_turns,
         model=model,
-        effort=effort if provider == "anthropic" else None,
+        effort=effort if provider in ("anthropic", "subscription") else None,
         max_budget_usd=budget if provider == "anthropic" else None,
         env=env_for(provider, model),
     )
     calls: list[dict[str, Any]] = []
     usage: dict[str, float] = {}
     cost, turns, passes = 0.0, 0, 0
+    kept_tools = False  # whether a second pass was offered every tool
     stop, said, is_error = "", "", False
     prompt: str | None = task.prompt
     while prompt is not None:
@@ -260,29 +288,39 @@ async def _drive(
             if error is None:
                 raise RuntimeError("the agent ended without a result")
             # No usage was reported: the worst case is counted as spent.
-            cost += worst_cost(model, task.system, task.prompt, max_turns)
+            cost += 0.0 if provider in FREE else worst_cost(model, task.system, task.prompt, max_turns)
             turns += len(calls)
             stop, is_error = f"error: {error}", True
             break
         got = {k: v for k, v in (result.usage or {}).items() if isinstance(v, int | float)}
         for k, v in got.items():
             usage[k] = usage.get(k, 0) + v
-        cost += (result.total_cost_usd or 0.0) if provider == "anthropic" else usage_cost(model, got)
+        if provider not in FREE:
+            cost += (result.total_cost_usd or 0.0) if provider == "anthropic" else usage_cost(model, got)
         turns += result.num_turns or 0
         stop, is_error, said = result.subtype, result.is_error, (result.result or "")[:500]
         if not got.get("output_tokens"):
             stop, is_error = f"{stop}: no tokens written", True
         elif not task.answers and task.nudge and passes == 1 and result.session_id:
             prompt = task.nudge
-            only = [f"mcp__{SERVER}__{task.answer_tool}"] if task.answer_tool else options.allowed_tools
+            # An agent that read and did not answer is offered only the answer tool, so it answers
+            # instead of reading on. One that looked nothing up (an empty answer as its first call)
+            # has nothing to answer from: it keeps its tools and its turns.
+            read = any(c["tool"] != task.answer_tool for c in calls)
+            kept_tools = not read
+            only = [f"mcp__{SERVER}__{task.answer_tool}"] if task.answer_tool and read else options.allowed_tools
             options = dataclasses.replace(
-                options, resume=result.session_id, max_turns=min(max_turns, 6), allowed_tools=only
+                options,
+                resume=result.session_id,
+                max_turns=min(max_turns, 6) if read else max_turns,
+                allowed_tools=only,
             )
     return {
         "answers": task.answers,
         "calls": calls,
         "turns": turns,
         "passes": passes,
+        "kept_tools": kept_tools,
         "stop": stop,
         "is_error": is_error,
         "said": said,
@@ -312,7 +350,7 @@ class Runner:
     ):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider}")
-        if model not in PRICES and provider != "local":
+        if model not in PRICES and provider not in FREE:
             raise ValueError(f"model {model} has no pinned price; add it to PRICES")
         self.cache, self.cap_usd, self.provider, self.model = cache, cap_usd, provider, model
         self.effort, self.max_turns, self.query, self.context = effort, max_turns, query, context
@@ -354,8 +392,10 @@ class Runner:
             if (self.cache / "llm" / f"agent-{other}.json").exists():
                 path = self.cache / "llm" / f"agent-{other}.json"
                 break
-        if path.exists():
-            stored = json.loads(path.read_text())
+        stored = json.loads(path.read_text()) if path.exists() else None
+        if stored and starved(stored, task) and self.provider in FREE:
+            stored = None  # asked again where that costs nothing: the second pass now keeps the tools
+        if stored:
             with self.lock:
                 self.counts["cached"] += 1
                 self.answers_cost += stored["cost_usd"]
@@ -363,7 +403,9 @@ class Runner:
         # Claude Code stops a Claude run itself once it has spent max_budget_usd (the rest of the
         # cap), so a Claude task needs only some cap left; other providers need room for the worst case.
         worst = (
-            0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
+            0.0
+            if self.provider == "anthropic" or self.provider in FREE
+            else worst_cost(self.model, task.system, task.prompt, self.max_turns)
         )
         if self.purse is not None:
             # the run's one budget, shared with every other paper's calls
@@ -377,7 +419,7 @@ class Runner:
                 # A task that fits only once the sessions running now have finished waits for them:
                 # their worst case is nearly always far more than they spend. It stops when it cannot
                 # fit alone.
-                while self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
+                while self.provider not in FREE and self.spent + self.reserved + worst >= self.cap_usd:
                     if not self.reserved:
                         raise BudgetExceeded(
                             f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"

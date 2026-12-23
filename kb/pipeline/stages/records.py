@@ -102,9 +102,11 @@ class RecordsStage(Stage):
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
         if not agent:
-            return {}
+            return self.model_route()
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
-        return {"metric_agent": ":".join(agent), **store}
+        # The paper's code is read live from GitHub by the links the work's metadata and text give.
+        code = {"metric_repositories": "github"} if step.repositories() else {}
+        return {"metric_agent": ":".join(agent), **store, **code, **self.model_route()}
 
     def code_files(self) -> list[Path]:
         if not legacy.exists(WRITER):
@@ -156,7 +158,8 @@ class RecordsStage(Stage):
             runner.purse = ctx.budget  # its calls draw on the run's budget one by one, not on a share
             read = ctx.settings.get("read_object", lambda sha: None)
             document = structured.document if isinstance(structured, Structured) and step.toolset() == "store" else None
-            metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document)
+            get = ctx.settings.get("github_get", step.github()) if step.repositories() else None
+            metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document, get)
         try:
             out: dict[str, Any] = w.build(
                 extraction.model_dump(),

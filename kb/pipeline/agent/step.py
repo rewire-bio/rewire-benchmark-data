@@ -12,16 +12,20 @@ locators. Unset or `workspace`, the agent parses the files itself, as before.
 
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from kb.pipeline import legacy
 from kb.pipeline.agent import harness, metric, store_space
 from kb.pipeline.agent.workspace import Workspace
 
 ENV = "PIPELINE_METRIC_AGENT"
 STORED = "PIPELINE_AGENT_STORED"
+REPOS = "PIPELINE_METRIC_REPOS"
 TOOLSET = "PIPELINE_METRIC_TOOLSET"
 EFFORT = "medium"
 MAX_TURNS = 30
@@ -38,6 +42,8 @@ DATA_MEDIA = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
     "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
 }
+PACKED_SUFFIXES = frozenset(DATA_MEDIA.values())
+PACKED_FILES, PACKED_BYTES = 20, 50_000_000  # the most data files taken from one zip, and the largest
 HERE = Path(__file__).parent
 CODE = [
     HERE / f for f in ("step.py", "metric.py", "harness.py", "tools.py", "workspace.py", "paper.py", "store_space.py")
@@ -50,8 +56,8 @@ def chosen() -> tuple[str, str] | None:
     if not value:
         return None
     provider, _, model = value.partition(":")
-    if provider not in ("anthropic", "openrouter", "local") or not model:
-        raise ValueError(f"{ENV} must be <anthropic|openrouter|local>:<model>, not {value!r}")
+    if provider not in harness.PROVIDERS or not model:
+        raise ValueError(f"{ENV} must be <{'|'.join(harness.PROVIDERS)}>:<model>, not {value!r}")
     return provider, model
 
 
@@ -72,11 +78,50 @@ def files_of(work: Any, read: Callable[[str], bytes | None]) -> list[tuple[str, 
         elif f.media_type in DATA_MEDIA:
             name = f.sha256[:12] + DATA_MEDIA[f.media_type]
         else:
+            data = read(f.sha256)
+            out.extend((f.role, f"{f.sha256[:12]}-{name}", inner) for name, inner in packed(data or b""))
             continue
         data = read(f.sha256)
         if data is not None:
             out.append((f.role, name, data))
     return out
+
+
+def packed(data: bytes) -> list[tuple[str, bytes]]:
+    """(name, bytes) of the data files inside a zip archive: a publisher often serves a paper's
+    workbooks as one zip ("data_files_s1_and_s2.zip"), and the tables the values were read from
+    are in there. A workbook served under a media type that does not say so is given whole."""
+    if data[:4] != b"PK\x03\x04" or not zipfile.is_zipfile(io.BytesIO(data)):
+        return []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        if any(i.filename == "xl/workbook.xml" for i in infos):
+            return [("workbook.xlsx", data)]
+        wanted = [
+            i
+            for i in sorted(infos, key=lambda i: i.filename)
+            if Path(i.filename).suffix.lower() in PACKED_SUFFIXES
+            and not Path(i.filename).name.startswith((".", "~"))
+            and "__MACOSX" not in i.filename
+            and i.file_size <= PACKED_BYTES
+        ]
+        return [(Path(i.filename).name, z.read(i)) for i in wanted[:PACKED_FILES]]
+
+
+def repositories(environ: dict[str, str] | None = None) -> bool:
+    """Whether the agent reads the paper's GitHub repositories: yes, unless PIPELINE_METRIC_REPOS is
+    0, off or false. A metric a table abbreviates ("Frac. hits", "EF") is often defined only in the code."""
+    return ((os.environ if environ is None else environ).get(REPOS) or "1").strip().lower() not in ("0", "off", "false")
+
+
+def recorded(work: Any) -> tuple[str, ...]:
+    """The repository addresses the work's metadata records, the paper's own first."""
+    listed = [r for r in getattr(work, "code_repositories", None) or [] if isinstance(r, dict) and r.get("url")]
+    return tuple(r["url"] for r in sorted(listed, key=lambda r: r.get("relation") != "own"))
+
+
+def github() -> Any:  # pragma: no cover - network
+    return legacy.file("extractor/repo.py", "extractor_repo").github_get
 
 
 def metrics(
@@ -86,6 +131,7 @@ def metrics(
     vocab: Any,
     titles: dict[str, str],
     document: Any = None,
+    get: Any = None,
 ) -> Callable[[list[dict]], dict[str, dict]]:
     """The records writer's `metrics(headings)` callable, run by the agent in the work's workspace,
     which is read only when the writer has headings to ask about. With `document` (the structure
@@ -97,7 +143,7 @@ def metrics(
             article = [(role, data) for role, _, data in files_of(work, read) if role in metric.ARTICLE_SUFFIX]
             built.append(store_space.space(document, article))
         if not built:
-            built.append(Workspace.build(files_of(work, read)))
+            built.append(Workspace.build(files_of(work, read), get, recorded(work)))
         papers = {h["paper"] for h in headings}
         out, _ = metric.decide(
             headings,

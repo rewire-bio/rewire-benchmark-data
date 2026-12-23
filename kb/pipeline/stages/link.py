@@ -202,13 +202,13 @@ class LinkStage(Stage):
         # The default context is left out, so outputs made before the setting existed stay current.
         context = {"context": chosen_context()} if chosen_context() != CONTEXTS[0] else {}
         if matcher == "model":
-            return {"matcher": matcher, "voters": legacy.module("link_model").voters(), **context}
+            return {"matcher": matcher, "voters": legacy.module("link_model").voters(), **context, **self.model_route()}
         if matcher == "resolve":
             from kb.pipeline.agent import match_agent  # here, not at the top, as in `resolved`
 
             model = os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL
             # The matching agent's part is left out when it is off, so outputs made without it stay current.
-            return {"matcher": matcher, "model": model, **match_agent.setting()}
+            return {"matcher": matcher, "model": model, **match_agent.setting(), **self.model_route()}
         return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:

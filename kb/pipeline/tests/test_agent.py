@@ -201,24 +201,34 @@ def test_runner_asks_once_more_when_the_agent_stops_without_answering(tmp_path: 
 
     async def query(prompt: str, options: Any):
         seen.append((prompt, options.resume, options.max_turns, len(options.allowed_tools)))
-        calls = [("submit", {"x": "d"})] if options.resume else []
+        calls = [("submit", {"x": "d"})] if options.resume else first
         async for message in scripted(calls, result())(prompt, options):
             yield message
 
     answers: list = []
+    first: list = []
     runner = Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=query)
     record = runner.run(Task("s", "p", [submit_tool(answers)], answers, nudge="Call submit now."))
     assert record["answers"] == ["d"] and record["passes"] == 2 and record["turns"] == 6
     assert record["usage"]["output_tokens"] == 200
-    assert seen == [("p", None, 30, 1), ("Call submit now.", "s", 6, 1)]
+    # it looked nothing up in the first pass, so the second keeps every turn
+    assert seen == [("p", None, 30, 1), ("Call submit now.", "s", 30, 1)]
     # With an answer tool, the second pass offers only that tool, so the agent answers instead of reading on.
     seen.clear()
     answers = []
     other = submit_tool([])
     other.name = "read"
     task = Task("s2", "p", [submit_tool(answers), other], answers, nudge="Now.", answer_tool="submit")
+    first[:] = [("read", {"x": "page"})]
     Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=query).run(task)
-    assert [n for *_, n in seen] == [2, 1]
+    assert [(turns, n) for *_, turns, n in seen] == [(30, 2), (6, 1)]
+    # An agent that read nothing keeps its tools: with only the answer tool it would have nothing to answer from.
+    seen.clear()
+    first[:] = []
+    answers.clear()
+    task = Task("s3", "p", [submit_tool(answers), other], answers, nudge="Now.", answer_tool="submit")
+    Runner(tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=query).run(task)
+    assert [(turns, n) for *_, turns, n in seen] == [(30, 2), (30, 2)]
 
 
 def test_runner_flags_a_run_with_no_tokens(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -588,3 +598,43 @@ def test_a_run_uses_an_answer_another_agent_stored_before_it_asks_its_own(tmp_pa
     kept = local.run(Task("sys", "prompt", [submit_tool([])], []))
     assert kept["answers"] == ["paid"] and kept["cached"] and len(asked) == 1  # the paid answer, not asked again
     assert local.run(Task("sys", "new", [submit_tool([])], []))["answers"] == ["local"]  # its own answer comes first
+
+
+def test_a_subscription_run_uses_the_machines_sign_in_and_is_charged_nothing(tmp_path: Path) -> None:
+    env = harness.env_for("subscription", "claude-sonnet-5-6", {"ANTHROPIC_API_KEY": "blocked"})
+    assert env["ANTHROPIC_API_KEY"] == "" and env["ANTHROPIC_AUTH_TOKEN"] == "" and "ANTHROPIC_BASE_URL" not in env
+    seen: list = []
+    answers: list = []
+    paid = scripted([("submit", {"x": 1})], result(cost=0.4), seen)
+    runner = Runner(tmp_path, 0.0, "subscription", "claude-sonnet-5-5", effort="low", query=paid)  # no cap needed
+    record = runner.run(Task("sys", "prompt", [submit_tool(answers)], answers))
+    assert record["cost_usd"] == 0.0 and runner.spent == 0.0 and answers == [1]
+    assert seen[0].effort == "low" and seen[0].max_budget_usd is None
+    Runner(tmp_path, 0.0, "subscription", "a-model-with-no-price")  # any model the plan serves
+
+
+def test_a_stored_session_that_could_not_read_is_asked_again_where_that_is_free(tmp_path: Path) -> None:
+    task = Task("s", "p", [submit_tool([])], [], nudge="Now.", answer_tool="submit")
+    old = {"answers": [], "passes": 2, "calls": [{"tool": "submit"}, {"tool": "find"}]}
+    assert harness.starved(old, task) and harness.starved({**old, "calls": []}, task)
+    assert not harness.starved({**old, "kept_tools": True}, task)  # it had its tools and still gave nothing
+    assert not harness.starved({**old, "calls": [{"tool": "find"}]}, task)  # it read first
+    refused = {**old, "calls": [{"tool": "find"}, {"tool": "submit"}], "transcript": [{"tool": "submit"}]}
+    assert harness.starved(refused, task)  # its lookup was called and never ran
+    assert harness.starved({**refused, "calls": [{"tool": "find"}], "transcript": []}, task)  # nothing ran at all
+    assert not harness.starved({**refused, "transcript": [{"tool": "find"}, {"tool": "submit"}]}, task)
+    assert not harness.starved({**old, "answers": [1]}, task) and not harness.starved({**old, "passes": 1}, task)
+    assert not harness.starved(old, Task("s", "p", [], []))
+    for provider, model, asked in (
+        ("subscription", "claude-sonnet-5-5", 1),
+        ("openrouter", "deepseek/deepseek-v4-pro", 0),
+    ):
+        answers: list = []
+        seen: list = []
+        mine = Task("s", "p", [submit_tool(answers)], answers, nudge="Now.", answer_tool="submit")
+        runner = Runner(tmp_path, 1.0, provider, model, query=scripted([("submit", {"x": "a"})], result(), seen))
+        key = harness.task_key(provider, model, runner.effort, runner.max_turns, mine, None, 0)
+        (tmp_path / "llm").mkdir(exist_ok=True)
+        (tmp_path / "llm" / f"agent-{key}.json").write_text(json.dumps({**old, "cost_usd": 0.0}))
+        record = runner.run(mine)
+        assert len(seen) == asked and record["answers"] == (["a"] if asked else [])
