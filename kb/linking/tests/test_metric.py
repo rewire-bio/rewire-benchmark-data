@@ -87,6 +87,9 @@ def test_the_model_names_labels_once_per_paper_and_the_rules_fill_in():
     assert concepts == ["auroc", "mcc", "mean-absolute-error"] and "k3 | mean-absolute-error | mae | lower" in listing
     labels = metric.paper_labels(headings[:3])
     assert labels[0] == "NewNet" and "x" * 90 not in labels
+    # one character: kept as a letter in the place nearest the value ("r"), dropped anywhere else
+    marks = [{"labels": ["A", "tool", "r"]}, {"labels": ["tool", "1"]}]
+    assert metric.paper_labels(marks) == ["tool", "r"]
     answer = {"answers": [{"label": labels.index("median") + 1, "concept": "k3"}, {"label": labels.index("odd score") + 1, "concept": "none"},
                           {"label": 99, "concept": "k1"}]}
     session = Session([answer, None])

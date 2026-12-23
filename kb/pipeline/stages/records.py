@@ -117,7 +117,8 @@ class RecordsStage(Stage):
             Path(arrows.__file__),
             legacy.KB / WRITER,
             *SYSTEMS,
-            *(step.CODE if step.chosen() else []),
+            # the metric step's labels and vocabulary listing: a change there changes what is asked
+            *([*step.CODE, legacy.KB / "linking/link_metric.py"] if step.chosen() else []),
         ]
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
