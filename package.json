@@ -13,7 +13,7 @@
     "export:benchmark-literature": "node scripts/export-benchmark-literature.mjs",
     "test": "vitest run",
     "test:fast": "TEST_SCOPE=fast vitest run",
-    "test:coverage": "vitest run --coverage --poolOptions.forks.maxForks=2",
+    "test:coverage": "vitest run --coverage --poolOptions.forks.minForks=1 --poolOptions.forks.maxForks=2",
     "typecheck": "tsc --noEmit",
     "test:python": "python3 -m unittest discover -s scripts/omics/tests -p \"test_*.py\" && python3 -m unittest discover -s scripts/runs/tests -p \"test_*.py\"",
     "verify:package": "tsx scripts/release/files-cli.ts verify",
