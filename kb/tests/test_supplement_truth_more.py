@@ -155,6 +155,25 @@ class TestHarvest(unittest.TestCase):
         self.assertEqual(row["sources"]["europepmc-bundle"], "ok")
         self.assertEqual(st.recheck_bundles([row | {"sources": {"europepmc-bundle": "x"}}], FakeWeb({}).get), 0)
 
+    def test_a_blocked_copy_gives_way_to_one_that_downloads(self):
+        row = self.harvest({f"{OA}/PMC1.2/media-1.xlsx": (403, "text/html", b"denied")})
+        s1 = next(s for s in row["supplements"] if s["name"] == "media-1.xlsx")
+        self.assertEqual((s1["fetch"], sorted(s1["via"])), ("ok", ["pmc-oa", "publisher"]))
+        self.assertEqual(st.jats_supplements(b""), [])
+
+    def test_a_preprint_reports_its_supplement_page(self):
+        doi = "10.1101/2024.01.02.000001"
+        page = (200, "text/html", b'<a href="/content/biorxiv/early/2024/01/02/1.1/DC1/embed/media-1.xlsx">S1</a>')
+        web = FakeWeb({f"https://doi.org/{doi}": (200, "text/html", b"<html></html>"),
+                       f"https://www.biorxiv.org/content/{doi}.supplementary-material": page})
+        row = st.harvest_one({"work_id": f"doi:{doi}", "split": "dev", "title": "t", "files": []}, {}, None,
+                             web.get, web.get_json)
+        self.assertEqual(row["sources"]["preprint-supplement-page"], "ok")
+
+    def test_a_row_without_a_pmc_id_is_not_rechecked(self):
+        row = {"ids": {"pmcid": None}, "sources": {}, "supplements": [], "archive_supplements": [], "missing": []}
+        self.assertEqual(st.recheck_bundles([row], FakeWeb({}).get), 0)
+
     def test_fill_report_and_main(self):
         row = self.harvest()
         row["supplements"].append({"name": "gone.csv", "urls": ["https://a/gone.csv"], "sha256": "nope", "archived": None})

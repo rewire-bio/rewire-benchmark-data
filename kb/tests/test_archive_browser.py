@@ -47,6 +47,31 @@ class LoopActions(unittest.TestCase):
         self.assertEqual(steps[5]["error"], "unknown action or link")
         self.assertEqual((log[-1]["action"], log[-1]["why"]), ("stop", "3 steps in a row changed nothing"))
 
+    def test_supplement_links_are_taken_once_on_every_page_the_loop_opens(self):
+        start = "https://www.biorxiv.org/content/10.1101/2024.01.02.000001v1"
+        s1, s2 = "https://www.biorxiv.org/content/x/DC1/embed/media-1.xlsx", "https://pub/more/media-2.xlsx"
+        first = [
+            {"text": "mail", "href": "mailto:a@b.org"},
+            {"text": "S1", "href": s1},
+            {"text": "S1 again", "href": s1},
+            {"text": "Related article", "href": "https://pub/more"},
+        ]
+        pages = {
+            start: {"url": start, "status": 200, "links": first},
+            start + ".supplementary-material": {"url": start, "status": 200, "links": [{"text": "S1", "href": s1}]},
+            "https://pub/more": {"url": "https://pub/more", "status": 200, "links": [{"text": "S2", "href": s2}]},
+        }
+        sheet = b"PK\x03\x04" + b"z" * 2000
+        fb = FakeBrowser(pages, {s1: sheet, s2: sheet + b"2"})
+        rec = {"work_id": "doi:10.1101/2024.01.02.000001", "aliases": ["doi:10.1101/2023.12.31.999999"]}
+        model = FakeLLM([{"action": "follow", "link": 3}, {"action": "done"}])
+        links = browser.ranked_links(first)
+        model.replies[0]["link"] = next(i for i, ln in enumerate(links) if ln["href"] == "https://pub/more")
+        files, log = browser.run(rec, start, set(), model, fb, sleep=lambda s: None)
+        self.assertEqual([f["url"] for f in files], [s1, s2])
+        self.assertNotIn("https://doi.org/10.1101/2023.12.31.999999", fb.opened)  # a supplement was already kept
+        self.assertEqual([e["url"] for e in log if e["action"] == "harvest"], [s1, s2])
+
     def test_the_loop_stops_when_the_model_cannot_be_reached(self):
         class Down(FakeLLM):
             def ask_json(self, system, user):
