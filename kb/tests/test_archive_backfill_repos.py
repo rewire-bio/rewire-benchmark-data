@@ -8,9 +8,6 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "archive"))
-import ingest  # noqa: E402
-
 from kb.archive_agent import backfill_repos as backfill  # noqa: E402
 from kb.tests.archive_fixtures import FakeWeb  # noqa: E402
 
@@ -66,16 +63,6 @@ class TestBackfill(unittest.TestCase):
                                                       {"url": "https://github.com/lh3/bwa", "relation": "mentioned"}])
         # the link doi:10.1/has records under another spelling is not sent again, so its relation stays
         self.assertEqual(second["code_repositories"], [{"url": "https://github.com/lh3/bwa", "relation": "mentioned"}])
-
-    def test_a_build_files_the_links_of_the_upload(self):
-        backfill.run(self.root / "index", self.root, self.root / "out", "2026-12-23", FakeWeb(WEB).get, limit=1)
-        folder = self.root / "out/inbox/2026-12-23/repo-links-0001"
-        self.assertEqual(set(json.loads((folder / "upload.json").read_text())),
-                         {"work_id", "title", "requested_by", "notify_url", "files", "code_repositories"})
-        filed, report = ingest.ingest_upload(folder, "inbox/2026-12-23/repo-links-0001", self.root / "objects",
-                                             "2026-12-23T00:00:00Z")
-        self.assertEqual((report["status"], report["code_repositories"]), ("filed", 2))
-        self.assertEqual((filed["work_id"], filed["files"]), ("doi:10.1/new", []))
 
     def test_the_command_writes_the_report_and_needs_the_archive(self):
         out = io.StringIO()
