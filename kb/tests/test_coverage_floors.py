@@ -16,9 +16,9 @@ import coverage_floors as cf
 
 REPORT = {
     "files": {
-        "kb/board.py": {"summary": {"num_statements": 10, "covered_lines": 5}},
+        "kb/board.py": {"summary": {"num_statements": 10, "covered_lines": 5}, "missing_lines": [3, 4, 7, 8, 9]},
         "kb/serving.py": {"summary": {"num_statements": 10, "covered_lines": 10}},
-        "kb/linking/a.py": {"summary": {"num_statements": 3, "covered_lines": 2}},
+        "kb/linking/a.py": {"summary": {"num_statements": 3, "covered_lines": 2}, "missing_lines": [12]},
         "kb/linking/sub/b.py": {"summary": {"num_statements": 1, "covered_lines": 1}},
         "kb/empty/__init__.py": {"summary": {"num_statements": 0, "covered_lines": 0}},
         "setup.py": {"summary": {"num_statements": 2, "covered_lines": 2}},
@@ -54,7 +54,19 @@ class Check(unittest.TestCase):
         self.assertEqual(got, {"kb/*": 90, "kb/empty": 100, "kb/linking": 75, "setup.py": 100})
 
 
+    def test_the_missed_lines_are_listed_for_the_named_folders_only(self) -> None:
+        self.assertEqual(cf.missed(REPORT, {"kb/*"}), ["  kb/board.py: lines 3, 4, 7, 8, 9"])
+        self.assertEqual(cf.missed(REPORT, set()), [])
+
+
 class Command(unittest.TestCase):
+    def test_a_failed_check_says_which_lines_no_test_ran(self) -> None:
+        code, _, err, _ = self.run_main({"kb/*": 76, "kb/empty": 100, "kb/linking": 75, "setup.py": 100})
+        self.assertEqual(code, 1)
+        self.assertIn("kb/*: 75% is below its floor of 76%", err)
+        self.assertIn("  kb/board.py: lines 3, 4, 7, 8, 9", err)
+        self.assertNotIn("kb/linking/a.py", err)
+
     def run_main(self, floors: dict | None, *flags: str) -> tuple[int, str, str, Path]:
         folder = Path(tempfile.mkdtemp())
         (folder / "coverage.json").write_text(json.dumps(REPORT))
