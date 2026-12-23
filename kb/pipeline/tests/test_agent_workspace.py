@@ -232,6 +232,24 @@ def test_hard_cases_are_the_rules_misses_once_each(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(cli, "HARD", out)
     assert cli.main(["hard-cases", "--out", str(out)], Store(), Vocab(), []) == 0
     assert [q["id"] for q in cli.questions(Store(), Vocab(), "hard", 0)] == ["a"]
+    fake.items = lambda store, valid, papers: [{**g, "split": "dev" if g["id"] != "c" else "test"} for g in gold]
+    fake.dev_gold_papers = lambda store: {"p"}
+    assert [q["id"] for q in cli.questions(Store(), Vocab(), "gold", 1)] == ["a", "b", "c"]
+    assert [q["id"] for q in cli.questions(Store(), Vocab(), "dev", 0)] == ["a", "b"]
+
+
+def test_a_workspace_keeps_one_document_per_locator_and_finds_quotes() -> None:
+    space = ws.Workspace()
+    space.add(ws.Doc("section:1", "section", "Results", "Top-1  accuracy was\n0.91 on the test set."))
+    empty = space.key()
+    space.add(ws.Doc("section:1", "section", "Results", "another text under the same locator"))
+    space.add(ws.Doc("section:2", "section", "Blank", "   "))
+    assert [d.locator for d in space.docs] == ["section:1"] and space.key() == empty
+    space.add(ws.Doc("table:1", "table", "Table 1", "accuracy was 0.91"))
+    assert space.key() != empty
+    space.opened.add("table:1")
+    assert space.where("ACCURACY was 0.91") == ["table:1", "section:1"]
+    assert space.where("  ") == [] and space.where("not printed") == []
 
 
 def test_a_local_model_with_a_short_context_is_refused(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
