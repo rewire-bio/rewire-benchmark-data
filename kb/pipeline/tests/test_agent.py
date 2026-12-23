@@ -588,3 +588,16 @@ def test_a_run_uses_an_answer_another_agent_stored_before_it_asks_its_own(tmp_pa
     kept = local.run(Task("sys", "prompt", [submit_tool([])], []))
     assert kept["answers"] == ["paid"] and kept["cached"] and len(asked) == 1  # the paid answer, not asked again
     assert local.run(Task("sys", "new", [submit_tool([])], []))["answers"] == ["local"]  # its own answer comes first
+
+
+def test_a_subscription_run_uses_the_machines_sign_in_and_is_charged_nothing(tmp_path: Path) -> None:
+    env = harness.env_for("subscription", "claude-sonnet-5-6", {"ANTHROPIC_API_KEY": "blocked"})
+    assert env["ANTHROPIC_API_KEY"] == "" and env["ANTHROPIC_AUTH_TOKEN"] == "" and "ANTHROPIC_BASE_URL" not in env
+    seen: list = []
+    answers: list = []
+    paid = scripted([("submit", {"x": 1})], result(cost=0.4), seen)
+    runner = Runner(tmp_path, 0.0, "subscription", "claude-sonnet-5-5", effort="low", query=paid)  # no cap needed
+    record = runner.run(Task("sys", "prompt", [submit_tool(answers)], answers))
+    assert record["cost_usd"] == 0.0 and runner.spent == 0.0 and answers == [1]
+    assert seen[0].effort == "low" and seen[0].max_budget_usd is None
+    Runner(tmp_path, 0.0, "subscription", "a-model-with-no-price")  # any model the plan serves

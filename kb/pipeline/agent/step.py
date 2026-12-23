@@ -50,8 +50,8 @@ def chosen() -> tuple[str, str] | None:
     if not value:
         return None
     provider, _, model = value.partition(":")
-    if provider not in ("anthropic", "openrouter", "local") or not model:
-        raise ValueError(f"{ENV} must be <anthropic|openrouter|local>:<model>, not {value!r}")
+    if provider not in harness.PROVIDERS or not model:
+        raise ValueError(f"{ENV} must be <{'|'.join(harness.PROVIDERS)}>:<model>, not {value!r}")
     return provider, model
 
 

@@ -515,7 +515,7 @@ def matcher(
     provider, model, bundle = on
     runner = harness.Runner(cache, cap_usd, provider, model, EFFORT, MAX_TURNS)
     runner.keep_out_of_turns = True
-    runner.purse = purse if provider != "local" else None  # a local model is free: nothing to draw
+    runner.purse = purse if provider not in harness.FREE else None  # nothing to draw for a free provider
     graph, version = graph_for(bundle), harness.graph_version(bundle)
 
     def match(
