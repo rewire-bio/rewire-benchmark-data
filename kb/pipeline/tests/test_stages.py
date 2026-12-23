@@ -7,7 +7,7 @@ import pytest
 
 from kb.pipeline import legacy, stages
 from kb.pipeline.agent import resolve
-from kb.pipeline.contracts import Archived, Extraction, Links, RecordBatch, Structured
+from kb.pipeline.contracts import Archived, ExtractedValue, Extraction, Links, RecordBatch, Structured
 from kb.pipeline.stage import Budget, Context, Skip, Stop
 from kb.pipeline.stages import archive, compare, extract, link, records
 from kb.pipeline.structure import store as structure_store
@@ -1108,3 +1108,24 @@ def test_a_stage_that_asks_models_is_another_version_when_new_answers_come_from_
     assert link.LinkStage().settings()["new_answers"] == "local:qwen3.5:9b"
     monkeypatch.setenv("PIPELINE_METRIC_AGENT", "local:qwen3.5:9b")
     assert records.RecordsStage().settings()["new_answers"] == "local:qwen3.5:9b"
+
+
+def test_a_name_read_from_the_examples_row_does_not_name_other_rows():
+    def value(pred, *labels):
+        return ExtractedValue(pred_id=pred, kind="table", value="1", labels=list(labels))
+
+    column = {"system": "RhoMax", "quote": "split 1; RhoMax", "beside": ["RhoMax"]}
+    assert resolve.lent(column) == ["RhoMax"]
+    assert resolve.applies(column, value("a", "RhoMax", "split 1"))
+    assert not resolve.applies(column, value("b", "BLASSO", "split 1"))
+    # a row label that holds the name as a word lends it too; one that only looks like it does not
+    plus = {"system": "RhoMax", "beside": ["RhoMax + retinal", "MAE"]}
+    assert resolve.lent(plus) == ["RhoMax + retinal"] and resolve.applies(
+        plus, value("c", "RhoMax + retinal", "split 2")
+    )
+    assert resolve.lent({"system": "Rho", "beside": ["RhoMax"]}) == []
+    # a name read from the caption or the text is the label's own answer, for every value
+    caption = {"system": "ASSAYFORMER", "beside": ["BPMF", "After RL"]}
+    assert resolve.lent(caption) == [] and resolve.applies(caption, value("d", "SVD", "After SFT"))
+    assert resolve.applies({"system": "X"}, value("e", "Y"))  # an answer stored before `beside` was kept
+    assert not resolve.applies(None, value("f", "Y")) and not resolve.applies({"system": ""}, value("g", "Y"))

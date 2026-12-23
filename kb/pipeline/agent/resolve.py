@@ -24,6 +24,7 @@ probe (context_probe.py), which scored this design on the dev gold: 0.869 with H
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -91,6 +92,34 @@ def labels_of(value: ExtractedValue) -> list[str]:
     return [x for x in ([value.system] if value.system else []) + list(value.labels) if x]
 
 
+def label_of(batch: list, answer: dict) -> str:
+    return batch[answer["question"] - 1][0]
+
+
+def lent(answer: dict) -> list[str]:
+    """The labels beside the question's example value that the answer's system name comes from.
+
+    A question is asked once for a label, with one value that carries it as the example. For a
+    column label ("split 1") the model names the system of the example's row ("RhoMax"), and that
+    answer then stood for every value of the column, the "BLASSO" row included. Such an answer is
+    about the example's row, not about the label."""
+    name = squash(answer.get("system") or "")
+    return [x for x in answer.get("beside") or [] if name and (squash(x) == name or name in squash(x).split())]
+
+
+def squash(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9+]+", " ", text.lower()).split())
+
+
+def applies(answer: dict | None, value: ExtractedValue) -> bool:
+    """Whether a label's answer names a system for this value: it does, unless the name was read
+    from a label of the example value that this value does not carry."""
+    if not answer or not answer["system"]:
+        return False
+    from_row = lent(answer)
+    return not from_row or any(x in labels_of(value) for x in from_row)
+
+
 def table_of(value: ExtractedValue, index: Index) -> tuple[str, str]:
     place = index.at(value.printed_at) if value.printed_at else None
     return ("store", place[0]) if place else ("extractor", value.table_ref or "")
@@ -154,6 +183,9 @@ def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple
                     read[key, batch[answer["question"] - 1][0]] = {
                         **{k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")},
                         "where": where_of(index, key, batch),
+                        "beside": [
+                            x for x in labels_of(batch[answer["question"] - 1][1][0]) if x != label_of(batch, answer)
+                        ],
                     }
         calls = again
     return read
@@ -194,7 +226,7 @@ def resolve_paper(
     out: dict[str, dict[str, Any]] = {}
     for value in values:
         named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))
-        answer = next((a for a in named if a and a["system"]), None)  # the first label that names a system
+        answer = next((a for a in named if applies(a, value)), None)  # the first label that names a system for it
         if answer:
             choice = answer.get("choice")
             out[value.pred_id] = {
