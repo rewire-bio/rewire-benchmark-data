@@ -274,6 +274,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "members_filed": sum(1 for r in file_rows if r.get("unpacked_from")),
         "left_packed": [{k: r[k] for k in ("work_id", "sha256", "name", "packed_kind", "not_unpacked")}
                         for r in file_rows if r.get("not_unpacked")],
+        "flags_before": dict(sorted(collections.Counter(f for a in archived.values() for f in a["work"]["flags"]).items())),
         "described_from": dict(sorted(collections.Counter(w.get("described_from") or "source record" for w in all_works
                                                            if w["kind"] == "paper").items())),
         "works_with_code_repositories": sum(1 for r in work_rows if r.get("code_repositories")),

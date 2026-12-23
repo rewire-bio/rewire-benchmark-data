@@ -39,6 +39,8 @@ META = re.compile(r"<meta\b[^>]*>", re.I)
 ATTR = re.compile(r"""\b(name|property|content)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.I)
 HTML_TITLE = ("citation_title", "dc.title")
 HTML_DATE = ("citation_publication_date", "citation_online_date", "citation_date", "dc.date")
+JATS_ID = re.compile(r"""<article-id[^>]*pub-id-type\s*=\s*["'](doi|pmc|pmcid|arxiv)["'][^>]*>\s*([^<\s]+)\s*</article-id>""", re.I)
+HTML_ID = {"citation_doi": "doi", "citation_arxiv_id": "arxiv", "citation_pmcid": "pmc"}
 ARXIV = re.compile(r"^arxiv:(\d{2})(\d{2})\.\d{4,5}$")
 DATED_DOI = re.compile(r"^doi:10\.(?:1101|64898)/((?:19|20)\d{2})\.\d{2}\.\d{2}\.")
 
@@ -52,13 +54,23 @@ def year_in(text: str, latest: int) -> int | None:
     return int(found.group(1)) if found and FIRST_YEAR <= int(found.group(1)) <= latest else None
 
 
-def from_markup(data: bytes, latest: int) -> tuple[str | None, int | None]:
+def work_id_of(scheme: str, value: str) -> str:
+    """An id as markup writes it, in the spelling of a work id."""
+    scheme, value = scheme.lower().replace("pmcid", "pmc"), re.sub(r"^https?://(dx\.)?doi\.org/", "", value.strip(), flags=re.I)
+    if scheme == "pmc":
+        return "pmc:PMC" + re.sub(r"^pmc", "", value, flags=re.I)
+    return f"{scheme}:{re.sub(r'v[0-9]+$', '', value.lower()) if scheme == 'arxiv' else value.lower()}"
+
+
+def from_markup(data: bytes, latest: int) -> tuple[str | None, int | None, set[str]]:
     """The title and the year of first publication an article's markup states, each None when it
-    states none. Only the part before the body is read, so a cited paper's title is never taken."""
+    states none, and the ids it gives itself. Only the part before the body is read, so a cited
+    paper's title is never taken."""
     text = data.decode("utf-8", "replace")
     front = re.split(r"<body\b", text, maxsplit=1, flags=re.I)[0]
     titles = [clean(t) for t in JATS_TITLE.findall(front)]
     years = [y for d in JATS_DATE.findall(front) for m in JATS_YEAR.findall(d) if (y := year_in(m, latest))]
+    ids = {work_id_of(scheme, value) for scheme, value in JATS_ID.findall(front)}
     for tag in META.findall(front):
         said = {k.lower(): a or b for k, a, b in ATTR.findall(tag)}
         name, content = (said.get("name") or said.get("property") or "").lower(), said.get("content") or ""
@@ -66,8 +78,18 @@ def from_markup(data: bytes, latest: int) -> tuple[str | None, int | None]:
             titles.append(clean(content))
         if name in HTML_DATE and (year := year_in(content, latest)):
             years.append(year)
+        if name in HTML_ID and content.strip():
+            ids.add(work_id_of(HTML_ID[name], content))
     title = next((t for t in titles if 5 <= len(t) <= 500), None)
-    return title, min(years) if years else None
+    return title, min(years) if years else None, ids
+
+
+def is_this_work(work_id: str, role: str, ids: set[str]) -> bool:
+    """Whether markup that gives itself these ids is the work's own. An id of the work's kind that
+    is another work's rules it out. Markup filed as `other` must also name the work."""
+    scheme = work_id.split(":", 1)[0]
+    same = {i for i in ids if i.startswith(scheme + ":")}
+    return work_id.lower() in {i.lower() for i in same} if same or role == "other" else True
 
 
 def from_identifier(work_id: str, latest: int) -> int | None:
@@ -96,11 +118,15 @@ def describe_work(work: dict, read: Callable[[str], bytes | None], latest: int) 
     if not waiting(work):
         return None, None
     title = year = None
+    another = []
     for f in stated_in(work):
         data = read(f["sha256"])
         if data is None:
             return None, None
         found = from_markup(data, latest)
+        if not is_this_work(work["work_id"], f["role"], found[2]):
+            another.append({"sha256": f["sha256"], "role": f["role"], "names": sorted(found[2])})
+            continue
         title, year = title or found[0], year or found[1]
         if title and year:
             break
@@ -108,7 +134,8 @@ def describe_work(work: dict, read: Callable[[str], bytes | None], latest: int) 
     if not year and (year := from_identifier(work["work_id"], latest)):
         source = IDENTIFIER if source == NOTHING else source
     said = {"work_id": work["work_id"], "described_from": source, "title_was": work.get("title"),
-            "title": title or work.get("title"), "year_was": work.get("year"), "year": work.get("year") or year}
+            "title": title or work.get("title"), "year_was": work.get("year"), "year": work.get("year") or year,
+            **({"markup_of_another_work": another} if another else {})}
     return {**work, "title": said["title"], "year": said["year"], "described_from": source}, said
 
 
@@ -144,7 +171,16 @@ def main() -> int:
     with args.extras.open("a") as out:
         out.writelines(json.dumps(w, sort_keys=True, ensure_ascii=False) + "\n" for w in works)
     args.report.write_text(json.dumps(lines, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+    retitled = [x for x in lines if x["title"] != x["title_was"]]
+    for x in retitled[:: max(1, len(retitled) // 20)][:20]:  # a sample to read before a real build
+        print(f"title  {x['work_id']}: {x['title_was']!r} -> {x['title']!r}")
+    for x in lines:
+        if x["year"] and not x["year_was"] and not 1950 <= int(x["year"]) <= args.latest:
+            print(f"year   {x['work_id']}: {x['year']}")
+        for other in x.get("markup_of_another_work", []):
+            print(f"other  {x['work_id']}: {other['role']} {other['sha256'][:12]} names {other['names']}")
     print(json.dumps({"papers_described": len(lines),
+                      "markup_of_another_work": sum(len(x.get("markup_of_another_work", [])) for x in lines),
                       "from": {k: sum(x["described_from"] == k for x in lines) for k in (ARTICLE, IDENTIFIER, NOTHING)},
                       "titles_changed": sum(x["title"] != x["title_was"] for x in lines),
                       "years_added": sum(bool(x["year"]) and not x["year_was"] for x in lines)}, sort_keys=True))

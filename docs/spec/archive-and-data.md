@@ -271,13 +271,17 @@ both itself, so `kb/archive/describe.py` reads them in every build for each pape
 | HTML, before the body | `citation_title`, `dc.title` | The earliest of `citation_publication_date`, `citation_online_date`, `citation_date`, `dc.date` |
 | The work id | | An arXiv id from 2007 (`arxiv:2502.09571` is 2025) and a bioRxiv or medRxiv DOI that carries its date |
 
+Markup is the paper's own unless it gives itself the id of another work of the same kind (a DOI for a
+`doi:` work, and so on). Markup filed with role `other` must also name the work's id. Markup that is
+another work's is not used, and the build's summary lists it.
+
 `rw:describedFrom` on the work says where they were read: `article`, `identifier` (the year only), or
 `none` when the paper was read and states neither. A work without it has the source record's title and year.
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
-| A27 | A title or year a paper's own article states MUST replace the source record's, a year from the work id MUST fill a missing year only, and `rw:describedFrom` MUST say which was used. A later build MUST keep them. | `kb/archive/tests/test_archive.py::test_papers_are_described_once_from_what_they_state`, `kb/archive/tests/test_archive.py::test_a_title_and_year_are_read_from_the_article_and_the_identifier` |
-| A28 | The flags `no-full-text`, `landing-page-stored`, `licence-missing` and `single-copy` MUST be set from the work's files in every build, so that none outlives its cause. | `kb/archive/tests/test_archive.py::test_flags_that_follow_from_the_files_are_set_again` |
+| A27 | A title or year a paper's own article states MUST replace the source record's, a year from the work id MUST fill a missing year only, and `rw:describedFrom` MUST say which was used. A later build MUST keep them. Markup that names another work MUST NOT be used. | `kb/archive/tests/test_archive.py::test_papers_are_described_once_from_what_they_state`, `kb/archive/tests/test_archive.py::test_a_title_and_year_are_read_from_the_article_and_the_identifier` |
+| A28 | A paper has a full text when it holds a file of role `article-pdf`, `article-xml` or `article-html`; a `preprint` or `other` file does not count. The flags `no-full-text`, `landing-page-stored`, `licence-missing` and `single-copy` MUST be set from the work's files in every build, so that none outlives its cause. | `kb/archive/tests/test_archive.py::test_flags_that_follow_from_the_files_are_set_again` |
 
 ## 5. Layer 2: the bucket index
 

@@ -599,9 +599,17 @@ PAGE = b"""<html><head><meta name="citation_title" content="A page&#39;s paper">
 
 
 def test_a_title_and_year_are_read_from_the_article_and_the_identifier():
-    assert describe.from_markup(JATS, 2026) == ("Deep learning of enhancers & promoters", 2024)
-    assert describe.from_markup(PAGE, 2026) == ("A page's paper", 2022)
-    assert describe.from_markup(b"<html><body>Just a moment...</body></html>", 2026) == (None, None)
+    assert describe.from_markup(JATS, 2026) == ("Deep learning of enhancers & promoters", 2024, {"doi:10.1000/x"})
+    assert describe.from_markup(PAGE, 2026) == ("A page's paper", 2022, set())
+    assert describe.from_markup(b"<html><body>Just a moment...</body></html>", 2026) == (None, None, set())
+    named = b'<meta name="citation_doi" content="https://doi.org/10.1000/ABC"><meta name="citation_arxiv_id" content="2502.09571v2">'
+    named += b'<article-id pub-id-type="pmc">9556750</article-id><article-id pub-id-type="pmcid">PMC9556750</article-id>'
+    assert describe.from_markup(named, 2026)[2] == {"doi:10.1000/abc", "arxiv:2502.09571", "pmc:PMC9556750"}
+    # markup is the work's own unless it names another work of the same kind; filed as `other` it must name the work
+    assert describe.is_this_work("doi:10.1000/x", "article-xml", {"doi:10.1000/x", "pmc:PMC1"})
+    assert describe.is_this_work("pmc:PMC1", "article-xml", {"doi:10.1000/x"}) and describe.is_this_work("doi:10.1000/x", "article-html", set())
+    assert not describe.is_this_work("doi:10.1000/x", "article-xml", {"doi:10.1000/y"})
+    assert not describe.is_this_work("doi:10.1000/x", "other", set()) and describe.is_this_work("doi:10.1000/x", "other", {"doi:10.1000/x"})
     assert describe.from_markup(JATS.replace(b"2024", b"2031"), 2026)[1] == 2025  # a year not yet reached is no date
     assert describe.from_identifier("arxiv:2502.09571", 2026) == 2025
     assert describe.from_identifier("arxiv:9912.12345", 2026) is None and describe.from_identifier("arxiv:2613.00001", 2026) is None
@@ -612,12 +620,13 @@ def test_a_title_and_year_are_read_from_the_article_and_the_identifier():
 
 def test_papers_are_described_once_from_what_they_state(tmp_path, monkeypatch, capsys):
     pdf, other, landing = b"%PDF article", b"%PDF second", b"<html>Just a moment</html>"
-    objects = store(tmp_path, [JATS, pdf, other, landing, PAGE])
+    related = JATS.replace(b"10.1000/x", b"10.1000/related").replace(b"Deep", b"A related paper on deep")
+    objects = store(tmp_path, [JATS, pdf, other, landing, PAGE, related])
     roles = {"xml": ("article-xml", "application/xml", "https://x.org/x.xml"), "pdf": ("article-pdf", "application/pdf", "https://x.org/x.pdf"),
              "page": ("article-html", "text/html", "https://x.org/x")}
     works = [work("doi:10.1000/x", "paper", [JATS, pdf], [roles["xml"], roles["pdf"]]),
              work("arxiv:2502.09571", "paper", [other], [roles["pdf"]]),
-             work("doi:10.1000/blocked", "paper", [landing], [roles["page"]]),
+             work("doi:10.1000/blocked", "paper", [landing, related], [roles["page"], ("other", "application/xml", "https://x.org/r.xml")]),
              work("github:o/r", "repository", [PAGE], [("file", "text/html", "https://github.com/o/r")])]
     works[0]["title"], works[0]["year"] = "PMC1.xml", None
     works[1]["title"], works[1]["year"] = "arXiv 2502.09571v2 full text, text layer", None
@@ -627,7 +636,7 @@ def test_papers_are_described_once_from_what_they_state(tmp_path, monkeypatch, c
     archived = migrate.load_archive(existing)
     # only the markup of papers not yet described is fetched
     fetch = describe.wanted(archived)
-    assert sorted(sha for _, sha in fetch) == sorted(ocfl.sha256(b) for b in (JATS, landing))
+    assert sorted(sha for _, sha in fetch) == sorted(ocfl.sha256(b) for b in (JATS, landing, related))
     assert set(fetch) <= set(needed.needed(works, archived, set()))
     # a paper whose markup is not there to be read waits for another build
     assert describe.describe_work(archived["doi:10.1000/x"]["work"], lambda sha: None, 2026) == (None, None)
@@ -637,8 +646,12 @@ def test_papers_are_described_once_from_what_they_state(tmp_path, monkeypatch, c
     monkeypatch.setattr(sys, "argv", ["describe.py", "--objects", str(objects), "--existing", str(existing),
                                       "--extras", str(extras), "--report", str(report), "--latest", "2026"])
     assert describe.main() == 0
-    assert json.loads(capsys.readouterr().out) == {
-        "from": {"article": 1, "identifier": 1, "none": 1}, "papers_described": 3, "titles_changed": 1, "years_added": 2}
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "title  doi:10.1000/x: 'PMC1.xml' -> 'Deep learning of enhancers & promoters'"
+    # the XML of another paper, filed as `other`, gives this one no title: it is named in the report
+    assert said[1] == f"other  doi:10.1000/blocked: other {ocfl.sha256(related)[:12]} names ['doi:10.1000/related']"
+    assert json.loads(said[-1]) == {"from": {"article": 1, "identifier": 1, "none": 1}, "markup_of_another_work": 1,
+                                    "papers_described": 3, "titles_changed": 1, "years_added": 2}
     more = [json.loads(x) for x in extras.read_text().splitlines()]
     rep = migrate.migrate(works, objects, existing, tmp_path / "out2", CREATED, "described", more)
     assert rep["outcome"] == {"new-version": 3, "unchanged": 1}
