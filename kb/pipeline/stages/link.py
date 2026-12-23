@@ -16,7 +16,9 @@ opens no source file. The default is `extractor`, the labels as extracted, until
 shows that the store's context links more values. It is a setting too.
 
 PIPELINE_LINK_MATCHER=resolve adds the two-step linker (kb/pipeline/agent/resolve.py) for the values
-the ranked matcher leaves without a system: a model names each label's system from what the source
+the ranked matcher leaves without a system, and for the links it made on thin grounds (`doubted`: a
+record named only by words inside a label, or from a label outside the table's system column), which
+stand unless the model reads another system: a model names each label's system from what the source
 store prints around its table, with no candidates shown, then the paper's distinct names are matched
 to records. PIPELINE_LINK_RESOLVE_MODEL names the model (default Haiku 5.5). Paid, inside the run's cap.
 
@@ -140,6 +142,55 @@ def labels_of(rec: dict[str, Any]) -> list[str]:
     return out + [x for x in rec.get("labels") or [] if x]
 
 
+SURE_PLACE = 2  # a record named by a whole label or by the start of one
+COLUMN_SHARE = 2 / 3
+COLUMN_VALUES = 3
+
+
+def squashed(text: str) -> str:
+    return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+
+def says(named: str | None, record: dict) -> bool:
+    """Whether a name the model read contains the record's name, or nothing was read at all."""
+    if not named:
+        return True
+    names = (record.get("name"), (record.get("attributes") or {}).get("reported_name"))
+    return any(squashed(name) in squashed(named) for name in names if name and squashed(name))
+
+
+def doubted(items: list[dict], out: dict[str, dict], cat: Any) -> set[str]:
+    """The values whose free link rests on thin grounds, so the model is asked about them too.
+
+    Two grounds are thin. The record's name was found only as words inside a label or outside the labels
+    ("AssayFormer (GenePT-PCA)" is not the method PCA). Or it was found in a label that is not where the
+    value's table keeps its systems: when two thirds of a table's linked values take their system from one
+    label place, a value linked from another place ("snv" beside the unknown "Union") is doubted."""
+    match = legacy.module("link_match")
+    place: dict[str, int | None] = {}
+    votes: dict[tuple, Counter] = {}
+    unsure = set()
+    for item in items:
+        system = (out.get(item["id"]) or {}).get("system")
+        if not system:
+            continue
+        rank = next((r for r, entity, _ in match.candidates(item, cat, "system") if entity == system), None)
+        label = match.system_label(item, cat, system)
+        place[item["id"]] = item["labels"].index(label) if label else None
+        if rank is None or rank[0] < SURE_PLACE:
+            unsure.add(item["id"])
+        elif label:
+            votes.setdefault(match.table_of(item), Counter())[place[item["id"]]] += 1
+    for item in items:
+        tally = votes.get(match.table_of(item))
+        if item["id"] not in place or item["id"] in unsure or not tally:
+            continue
+        column, most = tally.most_common(1)[0]
+        if most >= COLUMN_VALUES and most >= COLUMN_SHARE * sum(tally.values()) and place[item["id"]] != column:
+            unsure.add(item["id"])
+    return unsure
+
+
 class LinkStage(Stage):
     name = "link"
     folder = "links"
@@ -208,16 +259,29 @@ class LinkStage(Stage):
 
             return resolve.resolve_paper(left, index, work.title or "", paper, cat, cat.store.records, ask, known)
 
-        # The free matcher's links are kept; the model is asked only about the values it left unlinked.
+        # The free matcher's sure links are kept; the model is asked about the values it left unlinked and
+        # about the links it made on thin grounds, which stand unless the model reads another system.
         out = {item["id"]: ranked(item, cat) for item in items}
-        left = [rec for rec in extraction.records if not (out.get(rec.pred_id) or {}).get("system")]
-        linked = Counter(found["system"] for found in out.values() if found.get("system"))
+        unsure = doubted(items, out, cat)
+        left = [
+            rec for rec in extraction.records if rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system")
+        ]
+        linked = Counter(
+            found["system"] for pred_id, found in out.items() if found.get("system") and pred_id not in unsure
+        )
         known = tuple(system for system, _ in linked.most_common(KNOWN))
         named = self.paid(ctx, work_on) if left and items else {}
         for pred_id, found in named.items():
+            if (
+                pred_id in unsure
+                and not found["system"]
+                and says(found["named"], cat.store.records[out[pred_id]["system"]])
+            ):
+                continue  # the model read the same system under the paper's fuller name: the record stands
             if pred_id in out and found["system"]:
                 out[pred_id] = {**out[pred_id], "system": found["system"]}
             elif pred_id in out and found["named"]:
+                out[pred_id] = {**out[pred_id], "system": None}
                 # no record matched: the name the paper gives the system goes to the writer, which
                 # would otherwise name a new system after the value's first label ("TF", "100M")
                 out[pred_id] = {**out[pred_id], "named": found["named"], "quote": found.get("quote") or None}

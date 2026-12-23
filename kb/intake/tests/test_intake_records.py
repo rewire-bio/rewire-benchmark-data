@@ -148,6 +148,9 @@ def test_locators_groups_and_dropped_values():
     assert records.origin_of(cell, "AUROC on the test split.") == "author_reported"
     assert records.origin_of({**cell, "file": "supp/Table S1.XLSX"}, "") == "author_reported"
     assert records.origin_of({**cell, "kind": "figure"}, "") == "author_reported"
+    # a PDF table inside a deposited archive is the authors' data; a supplementary PDF on its own is judged as the article is
+    assert records.origin_of({**cell, "file": "supplement-0/extended_data/ExtendedData1.pdf"}, "") == "author_reported"
+    assert records.origin_of({**cell, "file": "supplement-0.pdf"}, "") == "unreported"
     assert records.origin_of({**cell, "file": "s1.csv", "labels": ["values taken from the original papers"]}, "") == "paper_compilation"
     assert [records.printed_direction(x) for x in ("KS ↓", "Match ↑", "AUROC", "↑↓")] == ["lower", "higher", None, None]
     assert records.origin_of(cell, "Baseline numbers are taken from the original papers.") == "paper_compilation"

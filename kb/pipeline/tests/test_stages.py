@@ -196,14 +196,24 @@ class Cat:
         self.store = types.SimpleNamespace(paper_of={"src-x": "paper-x"}, records={"src-x": {"name": "Title"}})
 
 
+def fake_candidates(item, catalogue, slot):
+    """Where the fake matcher found its record: a whole label, words inside one ("in A"), or nowhere."""
+    label = (item["labels"] or [""])[0]
+    place = {"A": 3, "in A": 1}.get(label)
+    return [((place, 1, 1), "model-a", label)] if place else []
+
+
 def fake_ranked(item, catalogue):
     label = (item["labels"] or [""])[0]
-    return {"system": "model-a" if label == "A" else None, "benchmark": None, "dataset": "ds" if label else None}
+    system = "model-a" if label in ("A", "in A") or label.startswith("far A") else None
+    return {"system": system, "benchmark": None, "dataset": "ds" if label else None}
 
 
 @pytest.fixture
 def linked(ctx, monkeypatch):
     monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", fake_ranked)
+    monkeypatch.setattr(legacy.module("link_match"), "candidates", fake_candidates)
+    monkeypatch.setattr(legacy.module("link_match"), "system_label", lambda item, cat, entity: item["labels"][0])
     ctx.settings["catalogue"] = Cat
     ctx.settings["writer_rules"] = lambda work, extraction, cat: {}
     return ctx
@@ -781,9 +791,15 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
         {"pred_id": "f", "kind": "table", "value": "3", "labels": ["X"], "table_ref": "Table 7", "caption": "Seven."},
         {"pred_id": "e", "kind": "text", "value": "0.5", "labels": []},
         {"pred_id": "g", "kind": "table", "value": "0.4", "labels": ["A", "Kept"], "table_ref": "Table 8"},
+        # linked by words inside a label, or from nowhere in the labels: the model is asked about these too
+        {"pred_id": "h", "kind": "table", "value": "1", "labels": ["in A"], "table_ref": "Table 9"},
+        {"pred_id": "i", "kind": "table", "value": "2", "labels": ["far A1"], "table_ref": "Table 9"},
+        {"pred_id": "j", "kind": "table", "value": "3", "labels": ["far A2"], "table_ref": "Table 9"},
+        {"pred_id": "k", "kind": "table", "value": "4", "labels": ["in A"], "table_ref": "Table 10"},
     ]
     inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **structured}
     found = {"toolb": [("model-b", "", "")], "toola": [], "toolc": [("model-b", "", "")]}
+    found.update({"model a large": [], "other": []})
     monkeypatch.setattr(
         legacy.module("link_model"),
         "offered",
@@ -819,6 +835,15 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
                     {"question": 3, "system": "ToolA", "change": "", "quote": ""},
                     {"question": 5, "system": "Nope", "change": "", "quote": ""},
                 ]
+            elif "Table 9" in text:
+                read = {"in A": "ToolB", "far A1": "Model A large", "far A2": "Other"}
+                asked_of = [x.split(": ", 1) for x in text.splitlines() if x.startswith("Question")]
+                answers = [
+                    {"question": int(q.split()[1]), "system": read[label], "change": "", "quote": ""}
+                    for q, label in asked_of
+                ]
+            elif "Table 10" in text:
+                answers = [{"question": 1, "system": "", "change": "", "quote": ""}]
             else:
                 answers = [{"question": 1, "system": "ToolC", "change": "", "quote": "ToolC got 0.6"}]
             return {"data": {"answers": answers}}
@@ -834,15 +859,25 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
         ("d", None),
         ("f", None),
         ("e", None),
-        ("g", "model-a"),  # the free matcher links it, so the model is not asked about it
+        ("g", "model-a"),  # the free matcher links it by a whole label, so the model is not asked about it
+        ("h", "model-b"),  # linked by words inside a label, and the model read another system there
+        ("i", "model-a"),  # the model read the record's own name with more words: the link stands
+        ("j", None),  # the model read a system the database lacks
+        ("k", "model-a"),  # the model read no system: the link stands
     ]
     # where no record matched, the name the paper gives the system is kept for the writer
-    assert {d.pred_id: d.named for d in out.decisions if d.named} == {"b": "ToolA", "d": "ToolC", "f": "ToolC"}
+    assert {d.pred_id: d.named for d in out.decisions if d.named} == {
+        "b": "ToolA",
+        "d": "ToolC",
+        "f": "ToolC",
+        "j": "Other",
+    }
     assert {d.pred_id: d.quote for d in out.decisions if d.quote} == {"d": "ToolC got 0.6", "f": "ToolC got 0.6"}
     assert not any("Kept" in text for _, _, text in asked)
     # One reading call for each table and one for the values outside any, then one matching call for the paper.
-    assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 4
-    table, loose, named, match = (text for _, _, text in asked)
+    # Tables 9 and 10 hold only values the free matcher linked on thin grounds.
+    assert [m for m, _, _ in asked] == ["claude-haiku-5-5"] * 6
+    table, loose, named, _, _, match = (text for _, _, text in asked)
     assert "Table: Table 7\nCaption: Seven." in named  # a table the store does not hold: the extractor's caption
     assert asked[0][1] == resolve.probe.READ_PROMPT and "Candidates" not in table and "choice" not in asked[0][1]
     assert "Caption: Accuracy of callers." in table and "caller | F1" in table
@@ -864,7 +899,9 @@ def test_the_two_step_linker_names_each_system_from_the_store_then_matches_the_n
     # Nothing the model names: no matching call. No values: no call at all.
     asked.clear()
     Session.ask = lambda self, *a, **k: asked.append(a) or {"data": {"answers": []}}
-    assert all(d.system is None for d in stage.run(make_work(), inputs, linked).decisions[:-1]) and len(asked) == 3
+    again = {d.pred_id: d.system for d in stage.run(make_work(), inputs, linked).decisions}
+    assert [k for k, system in again.items() if system] == ["g", "h", "i", "j", "k"] and len(asked) == 5
+    inputs = {**inputs, "extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values[:7])}
     # A reply cut at its length limit has no data: the batch is asked again in halves, down to one question.
     asked.clear()
     Session.ask = lambda self, *a, **k: asked.append(a) or {"data": None}
@@ -911,3 +948,23 @@ def test_what_the_linker_is_shown_about_a_table_is_cut_to_size_and_names_where_s
     assert (
         "- HS: HS means high sensitivity." in text and "Caption" not in text and "The paper on this table" not in text
     )
+
+
+def test_a_free_link_from_outside_its_tables_system_column_is_doubted(monkeypatch):
+    match = legacy.module("link_match")
+    monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((3, 1, 1), "m-" + item["sys"], item["sys"])])
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["sys"])
+
+    def item(n, labels, sys, table="T1"):
+        return {"id": n, "labels": labels, "sys": sys, "paper": "p", "locator": table}
+
+    items = [item(str(n), ["ToolA", "snv", "tp"], "ToolA") for n in range(3)]
+    items += [item("u", ["Union", "snv", "tp"], "snv"), item("lone", ["Union", "snv", "tp"], "snv", "T2")]
+    items += [item("none", ["x", "y", "z"], "x")]
+    out = {i["id"]: {"system": None if i["id"] == "none" else "m-" + i["sys"]} for i in items}
+    # three of four linked values of T1 take their system from the first label, so "snv" in the second is doubted;
+    # T2 has no such agreement, and a value without a link is not this rule's business
+    assert link.doubted(items, out, None) == {"u"}
+    assert link.says("PolyPhen-2 (HumVar)", {"name": "Polyphen 2"}) and link.says(None, {})
+    assert link.says("the SNV caller", {"name": "x", "attributes": {"reported_name": "SNV"}})
+    assert not link.says("AssayFormer", {"name": "PCA", "attributes": {}}) and not link.says("x", {"name": "-"})
