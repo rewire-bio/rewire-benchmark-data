@@ -621,6 +621,7 @@ def test_a_stored_session_that_could_not_read_is_asked_again_where_that_is_free(
     assert not harness.starved({**old, "calls": [{"tool": "find"}]}, task)  # it read first
     refused = {**old, "calls": [{"tool": "find"}, {"tool": "submit"}], "transcript": [{"tool": "submit"}]}
     assert harness.starved(refused, task)  # its lookup was called and never ran
+    assert harness.starved({**refused, "calls": [{"tool": "find"}], "transcript": []}, task)  # nothing ran at all
     assert not harness.starved({**refused, "transcript": [{"tool": "find"}, {"tool": "submit"}]}, task)
     assert not harness.starved({**old, "answers": [1]}, task) and not harness.starved({**old, "passes": 1}, task)
     assert not harness.starved(old, Task("s", "p", [], []))
