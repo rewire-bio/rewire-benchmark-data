@@ -8,7 +8,7 @@ For each extracted value:
 
 - The value must parse as one number (a spread in brackets or after a plus-minus sign is allowed).
 - The metric is resolved against the metric vocabulary from the value's labels, nearest first
-  (kb/extract.py, as kb/promote.py does), then from the caption of its table when the caption
+  (kb/extract.py), then from the caption of its table when the caption
   names exactly one metric. A value whose metric does not resolve is not written; its printed
   metric name is counted in `metric_requests`.
 - The system, benchmark and dataset are found with a matcher from kb/linking (`ranked` by default),

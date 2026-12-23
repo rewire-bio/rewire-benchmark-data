@@ -6,11 +6,11 @@ The agents and pipelines that keep the database, all run from GitHub Actions. Th
 | --- | --- | --- | --- |
 | [Discovery](#discovery-scan) | Finds models, methods, benchmarks and datasets the database lacks, and files an issue for each | `discovery.yml`, daily | Claude (Haiku 5.5, Sonnet 5.5) |
 | [Archival](#archival-agent) | Takes a paper title or id, finds the paper and puts its files in the bucket's `inbox/` | `archive-agent.yml`, on request | DeepSeek through OpenRouter |
-| [Ingestion](ingestion.md#the-ingestion-pipeline) | A pipeline, not an agent: runs after archival, files each inbox upload into the archive and reads it with the pinned extractor | Being wired: [what is built](ingestion.md#what-is-built-and-what-is-not) | Only inside the pinned extractor |
+| [Pipeline](../kb/pipeline/README.md) | Runs after archival: turns each archived paper into records through the stages archive, extract, link, records and compare | `pipeline.yml`, on request | Set per stage ([kb/pipeline/README.md](../kb/pipeline/README.md)) |
 | [Intake](#intake-agent) and [reviewer](#reviewer-agent) | Turn an `entity-request` issue into a pull request of entity records, and review it | `intake.yml`, `reviewer.yml` | Claude |
 | [Watcher](#disagreement-watcher), [digest](#weekly-digest), [sweep](#monthly-entity-sweep) | Lead issues from new discrepancies, the weekly digest, the monthly check of stored entities | `watcher.yml`, `digest.yml`, `sweep.yml` | Claude (watcher, sweep) or none (digest) |
 
-The order a paper goes through: discovery (or a person, or an issue) names it, the archival agent fetches it into `inbox/`, and the ingestion pipeline does the rest. The bucket is the one source the database is derived from, so nothing downstream fetches a paper itself.
+The order a paper goes through: discovery (or a person, or an issue) names it, the archival agent fetches it into `inbox/`, and the pipeline ([kb/pipeline](../kb/pipeline/README.md)) does the rest. The bucket is the one source the database is derived from, so nothing downstream fetches a paper itself.
 
 The Claude agents are paid from the API credits linked to the owner's Claude plan (#253). The whole fleet should stay under about $100 a month, so each run writes its token use and estimated cost to the job summary. The archival agent is paid from the OpenRouter key and capped per run and per paper.
 

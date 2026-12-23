@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT / "kb" / "works"))
 import build as works_build  # noqa: E402
 import check_bytes  # noqa: E402
 import migrate  # noqa: E402
+import program_source  # noqa: E402
 
 DOI = re.compile(rb"\b10\.\d{4,9}/[^\s\"'<>)\]\\},&]+")
 ARTICLE_HINTS = {"article-pdf", "article-xml", "article-html", "preprint"}
@@ -98,6 +99,9 @@ def put_object(objects: Path, data: bytes) -> str:
     return sha
 
 
+NO_CODE = "code is not copied from a code host: name the repository in code_repositories"
+
+
 def ingest_upload(folder: Path, rel: str, objects: Path, now: str) -> tuple[dict | None, dict]:
     """(work to add or None, report) for one inbox upload."""
     meta = json.loads((folder / "upload.json").read_text())
@@ -106,6 +110,9 @@ def ingest_upload(folder: Path, rel: str, objects: Path, now: str) -> tuple[dict
         path = folder / entry["name"]
         if not path.is_file() or ".." in Path(entry["name"]).parts:
             refused.append({"name": entry["name"], "reason": "file not in the upload"})
+            continue
+        if program_source.copied_from_a_code_host(entry.get("url")):
+            refused.append({"name": entry["name"], "reason": NO_CODE})
             continue
         data = path.read_bytes()
         media = migrate.sniff(data)
