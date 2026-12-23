@@ -1,0 +1,57 @@
+"""Whether a table or figure of a paper holds benchmark results, asked before its values are written.
+
+The extractor reads every number a table or figure prints. Many are not results: sample counts,
+patients at risk, gene scores from a portal screenshot, a README's file list. In the first batch
+of random papers 30 of 150 written results checked by hand were of this kind. One question per
+table or figure (its caption and a sample of its values with their labels) decides for all of its
+values; text results are not asked about. An unanswered question keeps the values.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+MODEL = "claude-haiku-5-5"
+PROMPT = Path(__file__).parent / "prompts" / "results.md"
+SHOWN = 15  # values of a table or figure shown in its question
+ASKED = ("table", "figure")
+SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["results", "holds"],
+    "properties": {"results": {"type": "boolean"},
+                   "holds": {"type": "string", "description": "what the values are, in a few words"}},
+}
+
+
+def group_of(pred: dict) -> tuple[str, str] | None:
+    """The table or figure a value was read from, or None for a value that is asked about alone."""
+    if pred.get("kind") not in ASKED or not pred.get("table_ref"):
+        return None
+    return (pred.get("file") or "", pred["table_ref"])
+
+
+def question(title: str, name: str, kind: str, caption: str, preds: list[dict]) -> str:
+    step = max(1, len(preds) // SHOWN)
+    lines = [f"Paper title: {title or 'not known'}", f"{kind.capitalize()}: {name}",
+             f"Caption: {caption or 'not read'}", "", f"Values ({len(preds)} read; some shown):"]
+    for pred in preds[::step][:SHOWN]:
+        labels = " | ".join(x for x in pred.get("labels") or [] if x) or "no labels"
+        lines.append(f"- {labels}: {pred['value']}")
+    return "\n".join(lines)
+
+
+def judge(preds: list[dict], title: str, session, model: str = MODEL) -> dict[tuple[str, str], str]:
+    """{(file, table or figure): what it holds} for the tables and figures that hold no results."""
+    groups: dict[tuple[str, str], list[dict]] = {}
+    for pred in preds:
+        key = group_of(pred)
+        if key is not None:
+            groups.setdefault(key, []).append(pred)
+    system = PROMPT.read_text("utf-8")
+    out: dict[tuple[str, str], str] = {}
+    for key, members in sorted(groups.items()):
+        caption = next((m["caption"] for m in members if m.get("caption")), "")
+        text = question(title, key[1], members[0]["kind"], caption, members)
+        answer = session.ask(model, system, [{"type": "text", "text": text}], SCHEMA, 0, effort="low", max_tokens=2000)
+        data = answer["data"] or {}
+        if data.get("results") is False:
+            out[key] = str(data.get("holds") or "")[:200]
+    return out

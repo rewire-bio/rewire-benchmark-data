@@ -129,7 +129,10 @@ def data_grids(name: str, data: bytes) -> dict[str, list[list[str]]]:
     lower = name.lower()
     if lower.endswith((".csv", ".tsv")):
         text = data.decode("utf-8-sig", "replace")
-        return {name: [r for r in csv.reader(io.StringIO(text), delimiter="\t" if lower.endswith(".tsv") else ",")]}
+        try:
+            return {name: list(csv.reader(io.StringIO(text), delimiter="\t" if lower.endswith(".tsv") else ","))}
+        except csv.Error:  # a field over the csv module's limit (a sequence in one cell): not a table to read
+            return {}
     if lower.endswith((".xlsx", ".xlsm")):
         import openpyxl
 

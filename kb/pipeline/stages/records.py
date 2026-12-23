@@ -16,6 +16,7 @@ source store carries that address in `locator`; and how many extracted values be
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,14 @@ WRITER = "intake/records.py"
 WRITER_USD = 0.5  # the most the writer's own calls may cost a paper when the metric agent is on
 METRICS = "linking/link_metric.py"
 SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
+RESULTS = [legacy.KB / "intake/results.py", legacy.KB / "intake/prompts/results.md"]
+GATE = "PIPELINE_RESULTS_GATE"
+
+
+def gated(environ: dict[str, str] | None = None) -> bool:
+    """Whether each table and figure is asked if it holds benchmark results before its values are
+    written (kb/intake/results.py): yes, unless PIPELINE_RESULTS_GATE is 0, off or false."""
+    return ((os.environ if environ is None else environ).get(GATE) or "1").strip().lower() not in ("0", "off", "false")
 
 
 def writer():
@@ -141,12 +150,13 @@ class RecordsStage(Stage):
     def settings(self) -> dict[str, Any]:
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
+        gate = {} if gated() else {"results_gate": "off"}
         if not agent:
-            return self.model_route()
+            return {**gate, **self.model_route()}
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
         # The paper's code is read live from GitHub by the links the work's metadata and text give.
         code = {"metric_repositories": "github"} if step.repositories() else {}
-        return {"metric_agent": ":".join(agent), **store, **code, **self.model_route()}
+        return {"metric_agent": ":".join(agent), **store, **code, **gate, **self.model_route()}
 
     def code_files(self) -> list[Path]:
         if not legacy.exists(WRITER):
@@ -157,6 +167,7 @@ class RecordsStage(Stage):
             Path(arrows.__file__),
             legacy.KB / WRITER,
             *SYSTEMS,
+            *RESULTS,
             # the metric step's labels and vocabulary listing: a change there changes what is asked
             *([*step.CODE, legacy.KB / "linking/link_metric.py"] if step.chosen() else []),
         ]
@@ -207,10 +218,22 @@ class RecordsStage(Stage):
             read = ctx.settings.get("read_object", lambda sha: None)
             document = structured.document if isinstance(structured, Structured) and step.toolset() == "store" else None
             get = ctx.settings.get("github_get", step.github()) if step.repositories() else None
-            metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document, get)
+            tables = structured.document if isinstance(structured, Structured) and document is None else None
+            metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document, get, tables)
+        doc = extraction.model_dump()
+        left_out: list[dict[str, Any]] = []
         try:
+            if gated():
+                gate = legacy.file("intake/results.py", "kb_intake_results")
+                held = ctx.settings.get("results", gate.judge)(doc["records"], title, session)
+                left_out = [
+                    {"pred_id": r["pred_id"], "fate": "not_a_result", "holds": held[gate.group_of(r)]}
+                    for r in doc["records"]
+                    if gate.group_of(r) in held
+                ]
+                doc["records"] = [r for r in doc["records"] if gate.group_of(r) not in held]
             out: dict[str, Any] = w.build(
-                extraction.model_dump(),
+                doc,
                 source_id,
                 title,
                 cat,
@@ -237,8 +260,8 @@ class RecordsStage(Stage):
             records=[*([made] if made else []), *out["records"]],
             entity_requests=out["entity_requests"],
             metric_requests=out["metric_requests"],
-            counts=out["counts"],
-            fates=out.get("fates", []),
+            counts={**out["counts"], "not_a_result": len(left_out)},
+            fates=[*left_out, *out.get("fates", [])],
         )
 
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:

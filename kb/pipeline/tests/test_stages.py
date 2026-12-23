@@ -222,6 +222,7 @@ def linked(ctx, monkeypatch):
     monkeypatch.setattr(legacy.module("link_match"), "system_label", lambda item, cat, entity: item["labels"][0])
     ctx.settings["catalogue"] = Cat
     ctx.settings["writer_rules"] = lambda work, extraction, cat: {}
+    ctx.settings["results"] = lambda preds, title, session: {}  # every table holds results
     return ctx
 
 
@@ -378,7 +379,7 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
         h["id"]: (matcher, vocab, titles) for h in headings
     }
     stage = records.RecordsStage()
-    assert stage.ready() is None and len(stage.code_files()) == 6
+    assert stage.ready() is None and len(stage.code_files()) == 8
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
 
@@ -406,6 +407,31 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
         assert {k: source.attributes[k] for k in known} == known and source.attributes["source_locator"] == work_id
         assert source.attributes["artifact_sha256"] == fresh.files[0].sha256
         assert ("url" in source.attributes["missing_metadata"]) is (not known)
+    # a table judged to hold no benchmark results is left out before the writer, and said in the fates
+    kept: list[list[str]] = []
+
+    def build_seen(doc, *args, **kwargs):
+        kept.append([r["pred_id"] for r in doc["records"]])
+        return {"records": GOOD, "entity_requests": [], "metric_requests": [], "counts": {"written": 1}, "fates": []}
+
+    linked.settings["writer"] = lambda: types.SimpleNamespace(build=build_seen, Vocab=lambda: "V")
+    linked.settings["results"] = lambda preds, title, asked: {("", "T1"): "sample counts"} if asked is session else {}
+    batch = stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert kept == [["b"]] and batch.counts == {"written": 1, "not_a_result": 1}
+    assert batch.fates == [{"pred_id": "a", "fate": "not_a_result", "holds": "sample counts"}]
+    monkeypatch.setenv("PIPELINE_RESULTS_GATE", "off")
+    assert stage.settings()["results_gate"] == "off" and not records.gated()
+    assert stage.run(make_work(), {"extract": EXTRACTION}, linked).counts["not_a_result"] == 0 and kept[-1] == [
+        "a",
+        "b",
+    ]
+    monkeypatch.delenv("PIPELINE_RESULTS_GATE")
+    assert (
+        "results_gate" not in stage.settings()
+        and records.gated({})
+        and not records.gated({"PIPELINE_RESULTS_GATE": "0"})
+    )
+    linked.settings["results"] = lambda preds, title, session: {}
     bare = make_work("doi:10.1/bare", roles=("supplement",))
     assert "artifact_sha256" not in records.new_source(bare)["attributes"]
     linked.settings["writer"] = lambda: writer_module(GOOD)
@@ -449,7 +475,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setenv(step.REPOS, "0")
     assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
     monkeypatch.delenv(step.REPOS)
-    assert stage.version() != plain and len(stage.code_files()) == 7 + len(step.CODE)
+    assert stage.version() != plain and len(stage.code_files()) == 9 + len(step.CODE)
     session = types.SimpleNamespace(spent=0.25)
     runner = types.SimpleNamespace(spent=0.5)
     made = {}
@@ -464,13 +490,17 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setattr(
         step,
         "metrics",
-        lambda work, read, r, vocab, titles, doc, get: (
+        lambda work, read, r, vocab, titles, doc, get, tables: (
             lambda headings: (
-                handed.append(doc) or got.append(get) or {h["id"]: ("model", vocab, titles) for h in headings}
+                handed.append(doc)
+                or read_tables.append(tables)
+                or got.append(get)
+                or {h["id"]: ("model", vocab, titles) for h in headings}
             )
         ),
     )
     handed: list = []
+    read_tables: list = []
     got: list = []
     linked.settings["github_get"] = "github"
     linked.settings["writer"] = lambda: writer_module(GOOD)
@@ -489,10 +519,13 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     document = Document(work_id="w", parser={"name": "p", "version": "1"}, files=[])
     structured = Structured(document=document, table_reader="", cost_usd=0.0)
     stage.run(make_work(), {"extract": EXTRACTION, "structure": structured}, linked)
-    assert handed[-1] == document
+    assert handed[-1] == document and read_tables[-1] is None
     monkeypatch.delenv(step.TOOLSET)
+    # the workspace toolset gets the same document for the tables a reader proposed from a PDF
+    stage.run(make_work(), {"extract": EXTRACTION, "structure": structured}, linked)
+    assert handed[-1] is None and read_tables[-1] == document and read_tables[0] is None
 
-    def capped(work, read, r, vocab, titles, doc, get):
+    def capped(work, read, r, vocab, titles, doc, get, tables):
         def name(headings):
             raise harness.BudgetExceeded("cap")
 
