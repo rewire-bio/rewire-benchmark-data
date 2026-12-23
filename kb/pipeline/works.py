@@ -33,12 +33,19 @@ def from_index(index: Path, known: list[Work] | None = None) -> list[Work]:
     """Works from the bucket index: works.jsonl joined with files.jsonl by work id.
 
     The index does not carry source record ids; a file this repository also lists (`known`, by
-    sha256) takes its source ids from there, so the record writer can cite them.
+    sha256) takes its source ids from there, so the record writer can cite them. So does each
+    member of a packed file the archive withdrew (`withdrawn.jsonl`), from the packed file.
 
     The archive version (`head`, `metadata`) is left out: a stage reruns when its input changes, and
     a new version that only rewrites the metadata changes nothing a stage reads.
     """
     sources = {f.sha256: f.source_ids for w in known or [] for f in w.files if f.source_ids}
+    # A packed file the archive withdrew was what the source record cited; its members stand for it.
+    # Without this a deposit that was one zip has no file with a source id, and nothing can be written.
+    for packed, members in moved(index).items():
+        for member in members.values():
+            if packed in sources:
+                sources.setdefault(member, sources[packed])
     files: dict[str, list[dict]] = {}
     for f in read_jsonl(index / "files.jsonl"):
         row = {k: v for k, v in f.items() if k != "work_id"}
