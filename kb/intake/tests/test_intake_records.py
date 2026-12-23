@@ -360,24 +360,33 @@ def test_a_label_judged_a_system_gets_a_record_with_its_configuration_under_it()
     assert not [r for r in plain["records"] if r["kind"] == "model"] and len(plain["entity_requests"]) == 2
 
 
-def test_a_new_system_takes_the_name_the_link_stage_read_and_every_label_under_it_is_its_configuration():
+def test_labels_not_judged_systems_go_under_the_system_the_link_stage_read_for_them():
     rows = [pred("p1", "0.9", ["100M", "AUROC"], address="r1c1"), pred("p2", "0.8", ["4B", "AUROC"], address="r2c1"),
-            pred("p3", "0.7", ["Other", "AUROC"], address="r3c1")]
+            pred("p3", "0.7", ["Other", "AUROC"], address="r3c1"), pred("p4", "0.6", ["BLASSO", "AUROC"], address="r4c1"),
+            pred("p5", "0.5", ["Odd", "AUROC"], address="r5c1")]
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
-    named = {"p1": {"system_name": "GenomeOcean"}, "p2": {"system_name": " GenomeOcean "}}
-    asked = []
+    named = {"p1": {"system_name": "GenomeOcean"}, "p2": {"system_name": " GenomeOcean "},
+             "p4": {"system_name": "Bayesian LASSO"}, "p5": {"system_name": "Nothing"},
+             "p3": {"system_name": "Other", "system_quote": "Other, our model, was trained on"}}
+    asked, read = [], {}
 
     def judge(candidates, title):
-        asked.extend(c["name"] for c in candidates)
-        return {"GenomeOcean": "model"}
+        asked.append(sorted(c["name"] for c in candidates))
+        read.update({c["name"]: c.get("read") for c in candidates if c.get("read")})
+        return {"GenomeOcean": "model", "BLASSO": "method", **({"Other": "model"} if read else {})}
 
     out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: named.get(q["id"], {}), records.Vocab(), systems=judge)
-    made = [r for r in out["records"] if r["kind"] == "model"]
-    assert [r["name"] for r in made] == ["GenomeOcean"] and sorted(asked) == ["GenomeOcean", "Other"]
-    configs = {r["name"]: r["links"] for r in out["records"] if r["kind"] == "configuration"}
-    under = [{"relation": "configuration_of", "target_id": made[0]["id"]}]
-    assert configs == {"100M": under, "4B": under, "Other": []}
-    assert [r["name"] for r in out["entity_requests"]] == ["Other"] and "configurations" not in out["entity_requests"][0]
+    # the labels are judged first, as they always were; only then the names read for the labels left
+    assert asked == [["100M", "4B", "BLASSO", "Odd", "Other"], ["GenomeOcean", "Nothing", "Other"]]
+    # a label the judge refused on its own is asked again with the paper's words the linker read it from
+    assert read == {"Other": "Other, our model, was trained on"}
+    made = {r["name"]: r["id"] for r in out["records"] if r["kind"] in ("model", "method")}
+    assert sorted(made) == ["BLASSO", "GenomeOcean", "Other"] and out["counts"]["system_created"] == 3
+    configs = {r["name"]: [x["target_id"] for x in r["links"]] for r in out["records"] if r["kind"] == "configuration"}
+    assert configs == {"100M": [made["GenomeOcean"]], "4B": [made["GenomeOcean"]], "BLASSO": [made["BLASSO"]],
+                       "Odd": [], "Other": [made["Other"]]}
+    assert [r["name"] for r in out["entity_requests"]] == ["Odd"]
+    assert set(out["entity_requests"][0]) == {"name", "kind", "work_id", "where"}
 
 
 def test_metric_link_names_a_heading_the_rules_cannot():

@@ -31,6 +31,8 @@ def question(title: str, batch: list[dict]) -> str:
             lines.append(f"  printed at: {where}")
         if item.get("beside"):
             lines.append(f"  other labels of the same values: {'; '.join(item['beside'])}")
+        if item.get("read"):
+            lines.append(f"  a reader of the table took this for the system of these values, from the paper's words: {item['read']}")
     return "\n".join(lines)
 
 
