@@ -82,6 +82,11 @@ GENERIC_NOTE = """
 Generic concepts: a label that gives a share or percentage of items (for example "Ess. (%)",
 "Shortfall (%)", "% of genes") and no more specific concept fits is "proportion"; a number of
 items is "count". Answer those concepts rather than "none" or leaving the label out.
+A more specific concept fits more often than the label shows. The share of the items there are to find
+that a method found (the fraction of all hits, positives or relevant items it recovered) is "recall";
+the share of the items a method picked that are right is "precision". Read how the paper or its code
+computes the value before answering "proportion": when the text gives only a name ("fraction of
+hits"), find its definition, in the methods or in a code file, and cite that.
 """
 CONTEXT_NOTE = """
 Some labels give only a subset, split, category or statistic (for example "Missense", "split 1",
