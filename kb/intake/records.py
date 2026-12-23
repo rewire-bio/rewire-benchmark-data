@@ -551,7 +551,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         # "GLM-5.1" and under "Kimi-K2.6") is a configuration of each, and a request of each.
         read_as = "" if parent else (match.get("system_name") or "").strip()
         asked = label.casefold()
-        if not parent and asked in requests and requests[asked].get("named", "").casefold() != read_as.casefold():
+        # A value with no name read keeps the label's one configuration, as does a label never read under a name.
+        if read_as and requests.get(asked, {}).get("named", "").casefold() not in ("", read_as.casefold()):
             asked = f"{asked}|{read_as.casefold()}"
             config_id = f"intake-{work}-config-{short(asked)}"
             counts["label_under_two_systems"] += asked not in requests

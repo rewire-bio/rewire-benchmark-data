@@ -418,7 +418,8 @@ def test_labels_not_judged_systems_go_under_the_system_the_link_stage_read_for_t
 
 def test_an_unlinked_label_read_under_two_systems_is_a_configuration_of_each():
     rows = [pred("p1", "3.65", ["w/o labels", "AUROC"], address="r1c1"), pred("p2", "2.72", ["w/o labels", "AUROC"], address="r2c1"),
-            pred("p3", "2.70", ["w/o labels", "AUROC"], address="r3c1"), pred("p4", "4.0", ["Kimi", "AUROC"], address="r4c1")]
+            pred("p3", "2.70", ["w/o labels", "AUROC"], address="r3c1"), pred("p4", "4.0", ["Kimi", "AUROC"], address="r4c1"),
+            pred("p5", "2.5", ["w/o labels", "AUROC"], address="r5c1")]  # no name read: the label's first configuration
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     named = {"p1": {"system_name": "GLM"}, "p2": {"system_name": "Kimi"}, "p3": {"system_name": "kimi"}}
     judge = lambda candidates, title: {c["name"]: "model" for c in candidates if c["name"] in ("GLM", "Kimi")}  # noqa: E731
@@ -430,7 +431,7 @@ def test_an_unlinked_label_read_under_two_systems_is_a_configuration_of_each():
                  for r in out["records"] if r["kind"] == "evaluation"}
     under = {r["attributes"]["extraction_id"]: configs[next(system_of[x["target_id"]] for x in r["links"] if x["target_id"] in system_of)][1]
              for r in out["records"] if r["kind"] == "result"}
-    assert under == {"p1": "GLM", "p2": "Kimi", "p3": "Kimi", "p4": "Kimi"}
+    assert under == {"p1": "GLM", "p2": "Kimi", "p3": "Kimi", "p4": "Kimi", "p5": "GLM"}
     assert out["counts"]["label_under_two_systems"] == 1 and out["entity_requests"] == []
 
 
