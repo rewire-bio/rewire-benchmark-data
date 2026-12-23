@@ -1040,3 +1040,44 @@ def test_a_purge_that_stopped_part_of_the_way_is_finished_by_the_next_run(tmp_pa
                                       "--approved", str(tmp_path / "approved.tsv"), "--date", "2026-12-23"])
     (tmp_path / "approved.tsv").write_text(f"doi:10.1000/x\t{zip_sha}\n")
     assert withdraw.main() == 0 and (tmp_path / "r4/delete.txt").read_text() == ""
+
+
+def test_an_archive_copy_without_its_head_metadata_is_refused(tmp_path):
+    pdf = b"%PDF article"
+    objects = store(tmp_path, [pdf])
+    w = work("doi:10.1/x", "paper", [pdf], [("article-pdf", "application/pdf", "https://x.org/x.pdf")])
+    migrate.migrate([w], objects, None, tmp_path / "a", CREATED, "first")
+    next((tmp_path / "a/archive").rglob(crate.METADATA)).unlink()
+    with pytest.raises(ValueError, match="head metadata .* not downloaded"):
+        migrate.load_archive(tmp_path / "a/archive")
+
+
+def test_what_a_paper_states_replaces_the_source_records_title_and_year():
+    held = {"work_id": "doi:10.1/x", "files": [{"sha256": "a"}], "title": "x.xml", "year": 2020}
+    stated = {**held, "title": "The paper's own title", "year": 2021, "described_from": "article"}
+    merged = migrate.merge([held], [stated], {})[0]
+    assert (merged["title"], merged["year"], merged["described_from"]) == ("The paper's own title", 2021, "article")
+    # a list that does not say where its title came from only fills what is missing
+    plain = migrate.merge([held], [{**held, "title": "Another", "year": None}], {})[0]
+    assert (plain["title"], plain["year"]) == ("x.xml", 2020) and "described_from" not in plain
+    repo = {"url": "https://github.com/o/r", "relation": "own"}
+    linked = migrate.merge([held], [{**held, "code_repositories": [repo]}], {})[0]
+    assert linked["code_repositories"] == [repo]
+
+
+def test_a_packed_file_whose_bytes_are_not_in_the_copy_stays(tmp_path):
+    sha = "a" * 64
+    inventory = {"head": "v1", "versions": {"v1": {"state": {}}}, "manifest": {sha: ["v1/content/data.zip"]}}
+    gone = {"sha256": sha, "reason": withdraw.UNPACKED}
+    assert withdraw.sound(tmp_path, inventory, gone) == "its bytes are not in the copy"
+
+
+def test_a_year_outside_the_usual_range_is_printed_to_be_read(tmp_path, monkeypatch, capsys):
+    line = {"work_id": "doi:10.1/old", "described_from": "article", "title": "T", "title_was": "T"}
+    lines = [{**line, "year": 1931, "year_was": None}, {**line, "year": 2024, "year_was": None}]
+    monkeypatch.setattr(describe, "run", lambda archived, objects, latest: ([], lines))
+    monkeypatch.setattr(sys, "argv", ["describe.py", "--objects", str(tmp_path), "--existing", str(tmp_path / "none"),
+                                      "--extras", str(tmp_path / "e.jsonl"), "--report", str(tmp_path / "r.json"),
+                                      "--latest", "2026"])  # fmt: skip
+    assert describe.main() == 0
+    assert capsys.readouterr().out.splitlines()[0] == "year   doi:10.1/old: 1931"
