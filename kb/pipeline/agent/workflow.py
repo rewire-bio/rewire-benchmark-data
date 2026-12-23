@@ -58,6 +58,7 @@ VERSION = "workflow-1"  # part of every run's key: raise it when the prompts, to
 SERVER = "paper"
 EFFORT = "low"
 MAX_QUESTIONS = 150  # a paper with more labels than this is left to the two-step linker
+MOST = "PIPELINE_WORKFLOW_MAX_LABELS"  # another limit, to try a large paper in one session
 MAX_NAMES = 60  # distinct names matched by the agent; the rest go to the one-call step
 READ_TURNS, LINK_TURNS, NUDGE_TURNS, LEAD_TURNS = 60, 80, 30, 40
 QUOTE_TRIES = 2  # times `name` refuses a quote that was not shown, per question
@@ -152,7 +153,12 @@ def setting(environ: dict[str, str] | None = None) -> dict[str, str]:
     on = chosen(environ)
     if not on:
         return {}
-    return {"workflow": ":".join(on[:3]), "graph": harness.graph_version(on[3]), "workflow_rules": VERSION}
+    most = {"workflow_max_labels": str(most_labels(environ))} if most_labels(environ) != MAX_QUESTIONS else {}
+    return {"workflow": ":".join(on[:3]), "graph": harness.graph_version(on[3]), "workflow_rules": VERSION, **most}
+
+
+def most_labels(environ: dict[str, str] | None = None) -> int:
+    return int((os.environ if environ is None else environ).get(MOST) or MAX_QUESTIONS)
 
 
 def said(text: str) -> dict[str, Any]:
@@ -262,6 +268,10 @@ class Run:
             lines += [f"  read in: {answer['where']}"] if answer.get("where") else []
             lines += [f"  the paper: {answer.get('quote') or ''}"]
         self.link_text = "\n".join(lines)
+
+    def turns(self) -> tuple[int, int]:
+        """The turns each phase may take: room for an answer and a lookup for every question."""
+        return max(READ_TURNS, 2 * len(self.questions)), max(LINK_TURNS, 4 * len(self.names or self.questions))
 
     def unmatched(self) -> list[int]:
         return [n for n in range(1, len(self.names) + 1) if n not in self.matched]
@@ -508,6 +518,7 @@ class Meter:
         self.calls: list[dict[str, Any]] = []
         self.usage: dict[str, float] = {}
         self.usage_all: dict[str, float] = {}  # with the sub-agents' tokens, which `usage` leaves out
+        self.by_session: dict[str, dict[str, Any]] = {}
         self.turns = 0
         self.passes: list[dict[str, Any]] = []
         self.session = ""
@@ -526,7 +537,10 @@ class Meter:
         for key, value in (result.usage or {}).items():
             if isinstance(value, int | float):
                 self.usage[key] = self.usage.get(key, 0) + value
-        for stats in (getattr(result, "model_usage", None) or {}).values():
+        # a resumed session's model usage already holds its earlier passes: keep the last per session
+        self.by_session[result.session_id or ""] = getattr(result, "model_usage", None) or {}
+        self.usage_all = {}
+        for stats in (s for models in self.by_session.values() for s in models.values()):
             for key, value in stats.items():
                 if key.endswith("Tokens") and not key.startswith("max") and isinstance(value, int | float):
                     self.usage_all[key] = self.usage_all.get(key, 0) + value
@@ -571,7 +585,7 @@ def link_nudge(run: Run) -> str:
 async def phases(run: Run, on: tuple[str, str, str, str], query: harness.QueryFn, meter: Meter) -> None:
     """Code owns the order: read, gate, link, in one session resumed with the next phase's tools."""
     reading = [*run.store_tools(), run.name_tool()]
-    options = options_for(on, reading, READ_TURNS)
+    options = options_for(on, reading, run.turns()[0])
     if not await meter.ask(query, "read", READ_NOTE + "\n" + run.read_text, options):
         return
     if run.unread():
@@ -583,7 +597,7 @@ async def phases(run: Run, on: tuple[str, str, str, str], query: harness.QueryFn
     if not run.names:
         return
     linking = [*run.store_tools(), *run.graph_tools()]
-    options = options_for(on, linking, LINK_TURNS, resume=meter.session)
+    options = options_for(on, linking, run.turns()[1], resume=meter.session)
     await meter.ask(query, "link", LINK_NOTE + "\n" + run.link_text, options)
     if run.unmatched():
         again = dataclasses.replace(options, resume=meter.session, max_turns=NUDGE_TURNS)
@@ -625,7 +639,7 @@ async def gated(run: Run, on: tuple[str, str, str, str], query: harness.QueryFn,
     """One session with every tool; a hook holds the phases apart and `next_phase` is the gate."""
     gate = run.gate_tool("next_phase", "Close the read phase and get the link phase's questions.")
     tools = [*run.store_tools(), run.name_tool(), *run.graph_tools(), gate]
-    options = options_for(on, tools, READ_TURNS + LINK_TURNS, hooks=phase_hook(run))
+    options = options_for(on, tools, sum(run.turns()), hooks=phase_hook(run))
     if not await meter.ask(query, "both", READ_NOTE + "\n" + GATED_NOTE + run.read_text, options):
         return
     if not run.done() and (run.phase == "read" or run.names):
@@ -691,8 +705,8 @@ def resolve_paper(
         return {}
     shape, version = on[0], harness.graph_version(on[3])
     note: dict[str, Any] = {"paper": paper, "shape": shape, "model": on[2], "questions": len(run.questions)}
-    if len(run.questions) > MAX_QUESTIONS:
-        ledger(cache, {**note, "left_to": "resolve", "why": f"more than {MAX_QUESTIONS} labels"})
+    if len(run.questions) > most_labels():
+        ledger(cache, {**note, "left_to": "resolve", "why": f"more than {most_labels()} labels"})
         return resolve.resolve_paper(values, index, title, paper, catalogue, records, ask, known)
     path = cache / "llm" / f"workflow-{run_key(on, run, version)}.json"
     if path.exists():

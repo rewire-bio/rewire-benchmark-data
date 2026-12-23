@@ -194,7 +194,7 @@ def test_phases_resumes_one_session_and_gives_each_phase_only_its_tools(index, t
     assert "LINK PHASE" in link_prompt and "Question 1: ToolB" in link_prompt
     line = ledger(tmp_path)[-1]
     assert line["phase_reached"] == "link" and line["matched"] == 2 and line["new"] == 1 and line["turns"] == 4
-    assert line["usage_all"] == {"inputTokens": 60, "outputTokens": 18} and line["usage"]["output_tokens"] == 10
+    assert line["usage_all"] == {"inputTokens": 30, "outputTokens": 9} and line["usage"]["output_tokens"] == 10
     assert line["tools"] == {"find": 1, "name": 3, "match": 2} and [p["phase"] for p in line["passes"]] == [
         "read",
         "link",
@@ -214,7 +214,13 @@ def test_phases_nudges_each_phase_once_and_a_half_read_paper_goes_to_the_two_ste
     monkeypatch.setattr(resolve, "resolve_paper", lambda *a: {"fell": "back"})
     assert resolved(index, tmp_path / "b", "phases", [READ_ALL[:2], []], seen) == {"fell": "back"}
     assert ledger(tmp_path / "b")[-1]["phase_reached"] == "read"
-    monkeypatch.setattr(workflow, "MAX_QUESTIONS", 2)
+    monkeypatch.setenv("PIPELINE_WORKFLOW_MAX_LABELS", "2")
+    assert (
+        workflow.setting({"PIPELINE_WORKFLOW": "phases:local:q", "PIPELINE_KG_BUNDLE": "b", workflow.MOST: "2"})[
+            "workflow_max_labels"
+        ]
+        == "2"
+    )
     assert resolved(index, tmp_path / "c", "phases", [], seen) == {"fell": "back"}
     assert ledger(tmp_path / "c")[-1]["left_to"] == "resolve"
     assert (
