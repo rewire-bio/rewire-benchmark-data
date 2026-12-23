@@ -605,6 +605,10 @@ def test_a_title_and_year_are_read_from_the_article_and_the_identifier():
     named = b'<meta name="citation_doi" content="https://doi.org/10.1000/ABC"><meta name="citation_arxiv_id" content="2502.09571v2">'
     named += b'<article-id pub-id-type="pmc">9556750</article-id><article-id pub-id-type="pmcid">PMC9556750</article-id>'
     assert describe.from_markup(named, 2026)[2] == {"doi:10.1000/abc", "arxiv:2502.09571", "pmc:PMC9556750"}
+    assert describe.work_id_of("doi", "10.21203/rs.3.rs-4181617/v1") == "doi:10.21203/rs.3.rs-4181617"
+    shouting = {"work_id": "doi:10.1000/x", "kind": "paper", "title": "Deep learning of Enhancers & promoters", "year": 2024,
+                "files": [{"sha256": "a" * 64, "role": "article-xml", "media_type": "application/xml"}]}
+    assert describe.describe_work(shouting, lambda sha: JATS, 2026)[0]["title"] == "Deep learning of Enhancers & promoters"
     # markup is the work's own unless it names another work of the same kind; filed as `other` it must name the work
     assert describe.is_this_work("doi:10.1000/x", "article-xml", {"doi:10.1000/x", "pmc:PMC1"})
     assert describe.is_this_work("pmc:PMC1", "article-xml", {"doi:10.1000/x"}) and describe.is_this_work("doi:10.1000/x", "article-html", set())
