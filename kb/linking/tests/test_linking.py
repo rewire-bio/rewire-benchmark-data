@@ -643,3 +643,18 @@ def test_a_name_that_cuts_a_version_number_is_no_match(tmp_path):
     assert match.ranked({**base, "id": "1", "labels": ["DNABERT-2.1", "MCC"]}, cat)["system"] is None
     assert match.ranked({**base, "id": "2", "labels": ["DNABERT-2 large", "MCC"]}, cat)["system"] == "m-dnabert2"
     assert match.cut_version(["v", "1", "2"], 2, 3) and not match.cut_version(["a", "2"], 0, 2)
+
+
+def test_a_label_joining_several_known_systems_matches_none_of_them(tmp_path):
+    store = make_store(tmp_path)
+    catalogue = Catalogue(store, store.reach())
+    item = {"labels": ["NewNet-DNABERT-2", "F1"], "locator": "", "paper": "p-none", "paper_title": ""}
+    assert match.combined("NewNet-DNABERT-2", catalogue, "p-none") and match.combined("NewNet + DNABERT-2", catalogue, "p-none")
+    assert match.MATCHERS["ranked"](item, catalogue)["system"] is None
+    # one known system with other words, and a name with a hyphen of its own, match as before
+    for label in ("NewNet-large", "DNABERT-2", "DNABERT-2 [4]-DNABERT-2"):
+        assert not match.combined(label, catalogue, "p-none")
+    assert match.MATCHERS["ranked"]({**item, "labels": ["NewNet-large"]}, catalogue)["system"] is not None
+    store.records["m-both"] = rec("m-both", "model", "NewNet-DNABERT-2", ["src-b"])
+    catalogue = Catalogue(store, store.reach())
+    assert match.MATCHERS["ranked"](item, catalogue)["system"] == "m-both"  # the ensemble's own record
