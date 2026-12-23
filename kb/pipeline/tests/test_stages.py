@@ -420,7 +420,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setenv(step.REPOS, "0")
     assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
     monkeypatch.delenv(step.REPOS)
-    assert stage.version() != plain and len(stage.code_files()) == 6 + len(step.CODE)
+    assert stage.version() != plain and len(stage.code_files()) == 7 + len(step.CODE)
     session = types.SimpleNamespace(spent=0.25)
     runner = types.SimpleNamespace(spent=0.5)
     made = {}

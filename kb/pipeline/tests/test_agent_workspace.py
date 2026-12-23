@@ -387,6 +387,12 @@ def test_nearest_first_asks_outer_labels_only_where_the_nearer_one_names_nothing
     assert asked == [[["AUROC"]], [], [["Recall"], ["Errors"]], [], [["median (eV)"]], []]
     assert named == {"AUROC": "auroc", "Recall": "recall", "Errors": None, "median (eV)": None}
     assert metric.nearest(headings[2], named) == "Recall"
+    # one character is asked only as a letter nearest the value: "r" yes, the panel "A" and a "1" never
+    marks = [{"labels": ["A", "tool", "r"], "caption": "T"}, {"labels": ["tool", "1"], "caption": "T"}]
+    assert metric.at_depth(marks, {}, 1, False) == {"T": ["r"]}
+    assert metric.at_depth(marks, {"r": None}, 3, False) == {} and metric.at_depth(marks, {}, 4, True) == {
+        "T": ["tool"]
+    }
 
 
 def test_nearest_first_asks_the_rest_of_a_table_only_when_its_most_used_labels_name_a_metric(monkeypatch) -> None:

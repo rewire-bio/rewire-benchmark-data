@@ -540,7 +540,10 @@ def at_depth(headings: list[dict], named: dict[str, str | None], depth: int, las
         else:
             asked = [labels[-depth]] if not summary(labels[-depth]) else []
         for label in asked:
-            if 1 < len(label) <= 80 and label not in named:
+            # one character is a row or panel mark, unless it is a letter in the place nearest the
+            # value, where a table prints its measure ("r", by its caption Spearman's)
+            letter = depth == 1 and not last and len(label) == 1 and label.isalpha()
+            if (1 < len(label) <= 80 or letter) and label not in named:
                 counts[heading.get("caption") or ""][label] += 1
     out: dict[str, list[str]] = {}
     seen: set[str] = set()
