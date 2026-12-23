@@ -363,6 +363,30 @@ def test_a_label_judged_a_system_gets_a_record_with_its_configuration_under_it()
     assert not [r for r in plain["records"] if r["kind"] == "model"] and len(plain["entity_requests"]) == 2
 
 
+def test_a_label_the_link_stage_puts_under_two_systems_is_two_configurations():
+    rows = [pred("p1", "0.5", ["Random", "AUROC"], address="r1c1", context="Table 1"),
+            pred("p2", "0.6", ["Random", "AUROC"], address="r1c1", context="Table 2"),
+            pred("p3", "0.7", ["Random", "AUROC"], address="r1c1", context="Table 3")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    judge = lambda candidates, title: {c["name"]: "method" for c in candidates}  # noqa: E731
+
+    for linked in (("p1", "p3"), ("p2", "p3"), ("p1",)):  # linked value first, unlinked first, one linked
+        match = lambda q, c, linked=linked: {"system": "m-random"} if q["id"] in linked else {}  # noqa: E731
+        out = records.build(doc, "src-x", "A paper", Catalogue(), match, records.Vocab(), systems=judge)
+        configs = [r for r in out["records"] if r["kind"] == "configuration"]
+        made = next(r for r in out["records"] if r["kind"] == "method")
+        assert sorted(r["links"][0]["target_id"] for r in configs) == sorted(["m-random", made["id"]])
+        assert all(r["name"] == "Random" for r in configs) and out["counts"]["system_created"] == 1
+        under = {r["id"]: r["links"][0]["target_id"] for r in configs}
+        results = {r["attributes"]["extraction_id"]: r for r in out["records"] if r["kind"] == "result"}
+        system_of = {r["id"]: next(x["target_id"] for x in r["links"] if x["relation"] == "system")
+                     for r in out["records"] if r["kind"] == "evaluation"}
+        for pid, result in results.items():
+            config = next(system_of[x["target_id"]] for x in result["links"] if x["target_id"] in system_of)
+            assert (under[config] == "m-random") == (pid in linked)
+        assert out["counts"]["label_under_two_systems"] == (1 if linked == ("p1", "p3") else 2)  # values moved
+
+
 def test_labels_not_judged_systems_go_under_the_system_the_link_stage_read_for_them():
     rows = [pred("p1", "0.9", ["100M", "AUROC"], address="r1c1"), pred("p2", "0.8", ["4B", "AUROC"], address="r2c1"),
             pred("p3", "0.7", ["Other", "AUROC"], address="r3c1"), pred("p4", "0.6", ["BLASSO", "AUROC"], address="r4c1"),

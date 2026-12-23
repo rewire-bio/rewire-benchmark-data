@@ -441,7 +441,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -535,6 +535,13 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             dropped.append({"extraction_id": pred["pred_id"], "written_label": label, "link_label": chosen["system_label"],
                             "system": parent_was, "by": chosen.get("by")})
         config_id = f"intake-{work}-config-{short(label.casefold())}"
+        # A label is one configuration, unless the paper uses it for two things: "Random" is a baseline
+        # in one table and a random initialisation of the paper's model in another. Values the link stage
+        # put under another system than the label's first (or under none) get a configuration of their
+        # own, so a new system made for the unlinked ones does not take the others from their record.
+        if config_id in out and ([x["target_id"] for x in out[config_id]["links"]] or [None])[0] != (parent or None):
+            config_id = f"intake-{work}-config-{short(label.casefold() + '|' + (parent or 'unlinked'))}"
+            counts["label_under_two_systems"] += 1
         put({"id": config_id, "kind": "configuration", "name": label[:500],
              "description": f"{label}; settings beyond the label are not extracted.",
              "status": "needs_review", "facets": {}, "source_ids": [source_id],

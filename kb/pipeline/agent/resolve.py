@@ -75,6 +75,18 @@ def table_text(index: Index, table: str, labels: list[str]) -> str:
     return "\n".join(lines)
 
 
+def where_of(index: Index, key: tuple[str, str], batch: list[tuple[str, list[ExtractedValue]]]) -> str:
+    """The table some names were read in, with its caption: what the paper measures there. Step two
+    judges a record by it ("Random" in a table of genes picked each round is random selection)."""
+    if key[0] == "store":
+        found = next(t for t in index.tables() if t["id"] == key[1])
+        label, caption = found["label"], found["caption"]
+    else:
+        label = key[1]
+        caption = next((c for _, held in batch for v in held if (c := getattr(v, "caption", None))), "")
+    return cut(" ".join(str(x) for x in (label, caption) if x), CAPTION_CHARS)
+
+
 def labels_of(value: ExtractedValue) -> list[str]:
     return [x for x in ([value.system] if value.system else []) + list(value.labels) if x]
 
@@ -96,7 +108,8 @@ def grouped(values: list[ExtractedValue], tables: dict[str, tuple[str, str]]) ->
 
 
 def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple[tuple[str, str], str], dict]:
-    """Step one. (table, label) to {"system", "change", "quote"} as the model read it from the paper.
+    """Step one. (table, label) to {"system", "change", "quote"} as the model read it from the paper,
+    and "where", the table it was read in.
     In each table the labels most values carry are asked, up to ASKED_PER_TABLE: a label on a
     handful of values in a long table is an item of the benchmark (a gene, a sample), not a system."""
 
@@ -139,22 +152,27 @@ def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple
             for answer in (data or {}).get("answers", []):
                 if 1 <= answer["question"] <= len(batch):
                     read[key, batch[answer["question"] - 1][0]] = {
-                        k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")
+                        **{k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")},
+                        "where": where_of(index, key, batch),
                     }
         calls = again
     return read
 
 
 def match_systems(
-    read: dict, paper: str, title: str, catalogue: Any, records: dict, ask: Ask, known: tuple[str, ...] = ()
-) -> None:
+    read: dict, paper: str, title: str, catalogue: Any, records: dict, ask: Ask, known: tuple[str, ...] = (),
+    match_names: Any = None,
+) -> None:  # fmt: skip
     """Step two. Each distinct name gets a record or "new", MATCHED_PER_CALL names to a call, and
-    every answer that gave the name takes it as its "choice"."""
+    every answer that gave the name takes it as its "choice". `match_names` stands in for the
+    one-call step with the same contract: the agent that can look in the knowledge graph
+    (match_agent.py)."""
+    match_names = match_names or probe.match_names
     names = list(dict.fromkeys(a["system"].lower() for a in read.values() if a["system"]))
 
     def match(some: list[str]) -> None:
         held = [a for a in read.values() if a["system"].lower() in set(some)]
-        answered = probe.match_names(dict(enumerate(held)), paper, title, catalogue, records, ask, known)
+        answered = match_names(dict(enumerate(held)), paper, title, catalogue, records, ask, known)
         if not answered and len(some) > 1:  # a reply cut at its length limit: ask for half as many names
             match(some[: len(some) // 2])
             match(some[len(some) // 2 :])
@@ -165,14 +183,14 @@ def match_systems(
 
 def resolve_paper(
     values: list[ExtractedValue], index: Index, title: str, paper: str, catalogue: Any, records: dict, ask: Ask,
-    known: tuple[str, ...] = (),
+    known: tuple[str, ...] = (), match_names: Any = None,
 ) -> dict[str, dict[str, Any]]:  # fmt: skip
     """`known` are the records other values of the paper are already linked to. A name search finds
     a record by its name, and a row called "Union" is not found under "Majority-vote consensus", so
     the paper's known systems are offered for every name."""
     tables = {value.pred_id: table_of(value, index) for value in values}
     read = read_systems(grouped(values, tables), index, title, ask)
-    match_systems(read, paper, title, catalogue, records, ask, known)
+    match_systems(read, paper, title, catalogue, records, ask, known, match_names)
     out: dict[str, dict[str, Any]] = {}
     for value in values:
         named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))

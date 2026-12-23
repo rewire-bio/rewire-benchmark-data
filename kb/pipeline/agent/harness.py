@@ -23,6 +23,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import threading
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -99,6 +100,21 @@ class Task:
     transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
     empty_ok: bool = False  # a run that ends normally without answers has answered (stored, not asked again)
     answer_tool: str = ""  # the only tool offered in the nudge pass, so the agent answers instead of reading on
+    servers: dict[str, Any] = field(default_factory=dict)  # other MCP servers the agent may call, by name
+    server_tools: list[str] = field(default_factory=list)  # their tools the agent is allowed, by full name
+
+
+KG_ARCHIVE = re.compile(r"kg-(.+?)\.tar\.gz$")
+
+
+def graph_version(bundle: str) -> str:
+    """The release a knowledge graph bundle holds: its manifest's version, or the version in an
+    archive's name. Part of the key of every answer an agent gave with the graph at hand."""
+    manifest = Path(bundle) / "manifest.json"
+    if manifest.is_file():
+        return str(json.loads(manifest.read_text()).get("version") or Path(bundle).name)
+    named = KG_ARCHIVE.search(Path(bundle).name)
+    return named.group(1) if named else Path(bundle).name
 
 
 def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -220,8 +236,8 @@ async def _drive(
     options = ClaudeAgentOptions(
         system_prompt=task.system,
         tools=[],
-        mcp_servers={SERVER: server},
-        allowed_tools=[f"mcp__{SERVER}__{t.name}" for t in task.tools],
+        mcp_servers={SERVER: server, **task.servers},
+        allowed_tools=[*(f"mcp__{SERVER}__{t.name}" for t in task.tools), *task.server_tools],
         strict_mcp_config=True,
         setting_sources=[],
         permission_mode="bypassPermissions",
@@ -311,6 +327,9 @@ class Runner:
         # object with take(worst) and settle(worst, cost). `settled` is what was charged to it.
         self.purse: Any = None
         self.keep_out_of_turns = False  # the pipeline's step sets it: see `run`
+        # Answers stored under these (provider, model) are used before the task is asked: a run on a
+        # local model keeps what a paid model already answered and asks only what is new.
+        self.stored_as: list[tuple[str, str]] = []
         self.settled = 0.0
         self.lock = threading.Condition()
 
@@ -330,6 +349,11 @@ class Runner:
     def run(self, task: Task) -> dict[str, Any]:
         key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
         path = self.cache / "llm" / f"agent-{key}.json"
+        for provider, model in () if path.exists() else self.stored_as:
+            other = task_key(provider, model, self.effort, self.max_turns, task, None, self.repeat)
+            if (self.cache / "llm" / f"agent-{other}.json").exists():
+                path = self.cache / "llm" / f"agent-{other}.json"
+                break
         if path.exists():
             stored = json.loads(path.read_text())
             with self.lock:
