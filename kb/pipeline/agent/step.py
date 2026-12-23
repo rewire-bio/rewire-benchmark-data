@@ -12,6 +12,7 @@ locators. Unset or `workspace`, the agent parses the files itself, as before.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 import zipfile
@@ -72,14 +73,19 @@ def toolset() -> str:
 def files_of(work: Any, read: Callable[[str], bytes | None]) -> list[tuple[str, str, bytes]]:
     """(role, name, bytes) of a work's article and data files that can be read."""
     out = []
+    listed = {f.sha256 for f in work.files}
     for f in work.files:
         if f.role in metric.ARTICLE_SUFFIX:
             name = f.sha256[:12] + metric.ARTICLE_SUFFIX[f.role]
         elif f.media_type in DATA_MEDIA:
             name = f.sha256[:12] + DATA_MEDIA[f.media_type]
         else:
-            data = read(f.sha256)
-            out.extend((f.role, f"{f.sha256[:12]}-{name}", inner) for name, inner in packed(data or b""))
+            # a member the archive already files as a file of the work is read as that file
+            out.extend(
+                (f.role, f"{f.sha256[:12]}-{name}", inner)
+                for name, inner in packed(read(f.sha256) or b"")
+                if hashlib.sha256(inner).hexdigest() not in listed
+            )
             continue
         data = read(f.sha256)
         if data is not None:

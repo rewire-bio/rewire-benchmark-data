@@ -403,8 +403,9 @@ def test_labels_not_judged_systems_go_under_the_system_the_link_stage_read_for_t
         return {"GenomeOcean": "model", "BLASSO": "method", **({"Other": "model"} if read else {})}
 
     out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: named.get(q["id"], {}), records.Vocab(), systems=judge)
-    # the labels are judged first, as they always were; only then the names read for the labels left
-    assert asked == [["100M", "4B", "BLASSO", "Odd", "Other"], ["GenomeOcean", "Nothing", "Other"]]
+    # labels with no other name read for them are judged first; then the names read; then, alone,
+    # the labels whose name was not judged a system
+    assert asked == [["Other"], ["Bayesian LASSO", "GenomeOcean", "Nothing", "Other"], ["BLASSO", "Odd"]]
     # a label the judge refused on its own is asked again with the paper's words the linker read it from
     assert read == {"Other": "Other, our model, was trained on"}
     made = {r["name"]: r["id"] for r in out["records"] if r["kind"] in ("model", "method")}
@@ -414,6 +415,21 @@ def test_labels_not_judged_systems_go_under_the_system_the_link_stage_read_for_t
                        "Odd": [], "Other": [made["Other"]]}
     assert [r["name"] for r in out["entity_requests"]] == ["Odd"]
     assert set(out["entity_requests"][0]) == {"name", "kind", "work_id", "where"}
+
+
+def test_a_label_read_under_a_system_is_not_made_a_system_of_its_own():
+    rows = [pred("p1", "0.9", ["- hit labels", "AUROC"], address="r1c1"), pred("p2", "0.8", ["w/o labels", "AUROC"], address="r2c1")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    named = {"p1": {"system_name": "GLM-5.1"}, "p2": {"system_name": "GLM-5.1"}}
+
+    def judge(candidates, title):  # a judge that takes every name for a method, ablation rows included
+        return {c["name"]: "method" for c in candidates}
+
+    out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: named[q["id"]], records.Vocab(), systems=judge)
+    made = {r["name"]: r["id"] for r in out["records"] if r["kind"] in ("model", "method")}
+    assert sorted(made) == ["GLM-5.1"] and out["counts"]["system_created"] == 1
+    configs = {r["name"]: [x["target_id"] for x in r["links"]] for r in out["records"] if r["kind"] == "configuration"}
+    assert configs == {"- hit labels": [made["GLM-5.1"]], "w/o labels": [made["GLM-5.1"]]} and out["entity_requests"] == []
 
 
 def test_metric_link_names_a_heading_the_rules_cannot():
