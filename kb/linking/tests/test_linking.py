@@ -478,6 +478,23 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     same = [{**cells[1], "semantic": {"metric_concept": "mcc"}}]
     assert benchmark.cell_truth(store, same, paper, support)["by-name"]["metric"] == "mcc"
     assert benchmark.other_metric({"semantic": {"metric_concept": "a"}}, "b", {"b": {"a"}}) is False
+    # a result read in one sheet or file is not joined to an equal number somewhere else, unless that
+    # place prints the result's own row and column
+    results["r-a2"]["attributes"]["source_locator"] = "workbook sheet 'S1 counts', E4; tool 'NewNet'; column 'F1'"
+    cell = {**cells[1], "locator": {"sheet": "S2", "file": "a.xlsx"}}
+    sheets = [{**cell, "cell_id": "same", "locator": {"sheet": "S1 Counts"}},
+              {**cell, "cell_id": "reprint", "column_headers": ["A caption that says F1 and is far too long to be a name", "Set_F1"]},
+              {**cell, "cell_id": "chance", "column_headers": ["Rank", "A caption that says F1 and is far too long to be a name"]},
+              {**cell, "cell_id": "other-tool", "row_labels": ["NewNet"], "column_headers": ["F1"]},
+              {**cells[1], "cell_id": "no-place"}]
+    got_places = benchmark.cell_truth(store, sheets, paper, support)
+    assert set(got_places) == {"same", "reprint", "other-tool", "no-place"}
+    assert benchmark.other_place({**cell, "row_labels": []}, "sheet 'S1'; column 'F1'") is False  # a value in the text
+    results["r-a2"]["attributes"]["source_locator"] = "Zenodo tables/Table1.tsv, row 'Other', column 'F1'"
+    files = [{**cell, "cell_id": "in-file", "locator": {"file": "tables/Table1.tsv"}},
+             {**cell, "cell_id": "other-file", "locator": {"file": "tables/Table7.tsv"}}]
+    assert set(benchmark.cell_truth(store, files, paper, support)) == {"in-file"}
+    results["r-a2"]["attributes"]["source_locator"] = ""
     assert "no-result" not in got and "other-row" not in got
     # a cell two results place differently is left out, unless a name on the cell settles it
     results["r-a2"]["attributes"]["source_locator"] = "row 'DNABERT-2', column 'MCC'"

@@ -174,6 +174,37 @@ def other_metric(cell: dict, metric: str | None, close: dict[str, set[str]]) -> 
     return bool(concept and metric) and concept != metric and concept not in close.get(metric, set())
 
 
+SHEET = re.compile(r"\bsheet '([^']+)'")
+NAME = 40  # a longer heading is a caption
+FILE = re.compile(r"[\w.\-]+\.(?:tsv|csv|xlsx|xls|txt|json)\b")
+
+
+def other_place(cell: dict, locator: str) -> bool:
+    """Whether a result was read somewhere else than the gold cell and is not the cell's measurement
+    printed twice. The result's locator names a sheet or a data file; the gold cell is in another
+    sheet, another file, or the text. A paper does print one measurement in two places, under the
+    same row and column names, and that cell is kept: the locator must hold one of the cell's row
+    labels and one of its column headings. An equal number under other names is chance."""
+    at = cell.get("locator") or {}
+    if not at or not (cell.get("row_labels") and cell.get("column_headers")):
+        return False  # a value in the text has no row and column to compare
+    sheet, files = SHEET.search(locator), FILE.findall(locator)
+    apart = bool(sheet) and squash(sheet.group(1)) != squash(at.get("sheet") or "")
+    apart = apart or (bool(files) and Path(at.get("file") or "").name not in files)
+    if not apart:
+        return False
+    said = squash(locator)
+    quoted = [q for q in map(squash, re.findall(r"'([^']+)'", locator)) if len(q) > 1]
+
+    def held(labels: list[str]) -> bool:
+        # the label is in the locator, or holds a name the locator quotes ("G7_HG008_F1" for column 'F1');
+        # a caption carried as a heading is no name
+        short = [x for x in map(squash, labels) if 1 < len(x) <= NAME]
+        return any(x in said or any(q in x for q in quoted) for x in short)
+
+    return not (held(cell.get("row_labels")) and held(cell.get("column_headers")))
+
+
 def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, set[str]]) -> dict[str, dict]:
     """The system the store gives each gold cell of one paper: {cell id: {"system", "status"}}.
 
@@ -207,6 +238,9 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
         # A cell the gold gives another metric is not this result's: equal printed values of one
         # system ("0.85" as its F1 in one table and its precision in another) are common.
         options = [c for c in options if not other_metric(c, a.get("metric"), close)]
+        # Nor is a cell in another sheet or file than the one the result says it was read from, unless
+        # it prints the same row and column: small counts ("1", "14") print in many places.
+        options = [c for c in options if not other_place(c, a.get("source_locator") or "")]
         ranked = sorted(((sum(l.lower() in locator for l in cell_labels(c)), i) for i, c in enumerate(options)), reverse=True)
         if ranked and ranked[0][0] and (len(ranked) == 1 or ranked[0][0] != ranked[1][0]):
             placed[options[ranked[0][1]]["cell_id"]].add(system)
