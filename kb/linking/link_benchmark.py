@@ -168,30 +168,6 @@ def close_metrics(path: Path = VOCAB) -> dict[str, set[str]]:
     return dict(out)
 
 
-SHEET = re.compile(r"sheets? '([^']+)'", re.I)
-DATA_FILE = re.compile(r"[\w.()-]+\.(?:tsv|csv|xlsx|xls)\b", re.I)
-
-
-def other_place(cell: dict, locator: str) -> bool:
-    """Whether a store result's locator names a sheet, or a data file, that is not the gold cell's.
-
-    One number is often printed in several tables of a paper ("0.966" as a recall in one sheet
-    and a false discovery rate in another), and a join by printed value then gives the cell the
-    system and the metric of a result read somewhere else. A locator that names no sheet or
-    file, or a cell that has none or is in the article itself, decides nothing."""
-    at = cell.get("locator") or {}
-    # Every quoted name of a locator that speaks of sheets: "sheets 'S1' and 'S2'" names two.
-    sheets = {squash(x) for x in re.findall(r"'([^']+)'", locator)} if SHEET.search(locator) else set()
-    if at.get("sheet") and sheets and squash(at["sheet"]) not in sheets:
-        return True
-    # File names without their folders ("tables/Table2.tsv" in a deposit is "Table2.tsv" in a
-    # locator), and only for a cell that is itself in a data file: a number in the article's text
-    # is often the store's result from the table behind it.
-    own = Path(str(at.get("file") or "")).name.lower()
-    files = {Path(x).name.lower() for x in DATA_FILE.findall(locator)}
-    return bool(DATA_FILE.fullmatch(own) and files and own not in files)
-
-
 def other_metric(cell: dict, metric: str | None, close: dict[str, set[str]]) -> bool:
     """Whether the gold names a metric concept for the cell that is neither `metric` nor close to it."""
     concept = (cell.get("semantic") or {}).get("metric_concept")
@@ -207,8 +183,7 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
     `system_printed` counts as a label here). The name wins where the two ways differ; a cell
     that names, or failing that places, give two systems is left out, and so is a cell whose
     `system_printed` is no name of the system its value was joined to. A result is not joined to a
-    cell the gold gives another metric concept (one not close to the result's), nor to a cell in
-    another sheet or data file than the one its locator names. `status` says whether another paper supports the
+    cell the gold gives another metric concept (one not close to the result's). `status` says whether another paper supports the
     system (`existing`) or only this one (`new`: a rebuild is right to make its own record).
     `metric`, `direction` and `unit` are the store's for that cell, when its results there agree;
     `metric_close` lists the concepts the vocabulary calls close to that metric, to be counted as it.
@@ -232,8 +207,6 @@ def cell_truth(store: Store, cells: list[dict], paper: str, support: dict[str, s
         # A cell the gold gives another metric is not this result's: equal printed values of one
         # system ("0.85" as its F1 in one table and its precision in another) are common.
         options = [c for c in options if not other_metric(c, a.get("metric"), close)]
-        # Nor is a cell in another sheet or file than the one the result was read from.
-        options = [c for c in options if not other_place(c, a.get("source_locator") or "")]
         ranked = sorted(((sum(l.lower() in locator for l in cell_labels(c)), i) for i, c in enumerate(options)), reverse=True)
         if ranked and ranked[0][0] and (len(ranked) == 1 or ranked[0][0] != ranked[1][0]):
             placed[options[ranked[0][1]]["cell_id"]].add(system)

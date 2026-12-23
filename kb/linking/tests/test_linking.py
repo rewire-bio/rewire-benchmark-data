@@ -453,24 +453,6 @@ def test_decisions_name_the_label_that_holds_the_system():
     assert match.system_label(rows[1], catalogue, got["1"]["system"]) is None
 
 
-def test_a_result_read_in_another_sheet_or_file_is_not_the_gold_cells():
-    cell = {"locator": {"file": "ESM.xlsx", "sheet": "S7 WES SNVs", "cell": "G111"}}
-    assert benchmark.other_place(cell, "Table S1 (sheet 'S1 WGS SNVs'), E115; column 'Recall'")
-    assert not benchmark.other_place(cell, "sheet 's7 wes snvs', G111") and not benchmark.other_place(cell, "ESM.xlsx, G111")
-    assert not benchmark.other_place(cell, "sheets 'S1 WGS SNVs' and 'S7 WES SNVs'")
-    assert not benchmark.other_place(cell, "Table 2, row VarScan") and not benchmark.other_place({}, "sheet 'S1', E1")
-    tsv = {"locator": {"file": "Table7_G9_indel_length.tsv"}}
-    assert benchmark.other_place(tsv, "Table1_HG008_primary_metrics.tsv; row StrictIntersection; column FP")
-    assert not benchmark.other_place(tsv, "table7_g9_indel_length.tsv; column fn")
-    assert not benchmark.other_place({"locator": {"kind": "text"}}, "Table1.tsv; column FP")
-    deep = {"locator": {"file": "content/P003-v1.0.0/tables/Table2_HG008_variant_class_metrics.tsv"}}
-    assert not benchmark.other_place(deep, "Zenodo tables/Table2_HG008_variant_class_metrics.tsv, row 'Strelka2'")
-    assert benchmark.other_place(deep, "Zenodo tables/Table1_HG008_primary_metrics.tsv, column 'FP'")
-    # a cell in the article's text or PDF may be the store's result from the table behind it
-    assert not benchmark.other_place({"locator": {"file": "paper.source.xml"}}, "counts_summary.tsv.gz, column 'known'")
-    assert not benchmark.other_place({"locator": {"file": "ExtendedData3.pdf"}}, "tables/Table2.tsv, row 'x'")
-
-
 def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(tmp_path):
     store = make_store(tmp_path)
     results = {r["id"]: r for r in store.results}
@@ -495,11 +477,6 @@ def test_cell_truth_joins_gold_cells_to_the_stores_system_by_place_and_by_name(t
     assert benchmark.cell_truth(store, f1, paper, support) == {}
     same = [{**cells[1], "semantic": {"metric_concept": "mcc"}}]
     assert benchmark.cell_truth(store, same, paper, support)["by-name"]["metric"] == "mcc"
-    # the result was read in another sheet than the cell's: not joined either
-    results["r-a2"]["attributes"]["source_locator"] = "sheet 'S1', B4; column 'MCC'"
-    assert benchmark.cell_truth(store, [{**cells[1], "locator": {"sheet": "S7"}}], paper, support) == {}
-    assert benchmark.cell_truth(store, [{**cells[1], "locator": {"sheet": "S1"}}], paper, support)["by-name"]["metric"] == "mcc"
-    del results["r-a2"]["attributes"]["source_locator"]
     assert benchmark.other_metric({"semantic": {"metric_concept": "a"}}, "b", {"b": {"a"}}) is False
     assert "no-result" not in got and "other-row" not in got
     # a cell two results place differently is left out, unless a name on the cell settles it
