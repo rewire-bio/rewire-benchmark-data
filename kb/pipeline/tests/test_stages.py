@@ -1029,3 +1029,44 @@ def test_a_free_link_from_outside_its_tables_system_column_is_doubted(monkeypatc
     assert link.says("PolyPhen-2 (HumVar)", {"name": "Polyphen 2"}) and link.says(None, {})
     assert link.says("the SNV caller", {"name": "x", "attributes": {"reported_name": "SNV"}})
     assert not link.says("AssayFormer", {"name": "PCA", "attributes": {}}) and not link.says("x", {"name": "-"})
+
+
+def test_the_matching_agent_takes_step_two_of_the_linker_when_it_is_switched_on(linked, monkeypatch):
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    plain = link.LinkStage()
+    without, files = plain.version(), plain.code_files()
+    monkeypatch.setenv("PIPELINE_LINK_AGENT", "local:qwen3.5:9b")
+    monkeypatch.setenv("PIPELINE_KG_BUNDLE", "/data/kg-2026-12-16-abc.tar.gz")
+    stage = link.LinkStage()
+    assert stage.settings()["match_agent"] == "local:qwen3.5:9b" and stage.settings()["graph"] == "2026-12-16-abc"
+    assert stage.version() != without  # outputs made with the agent are not read as outputs made without it
+    assert {f.name for f in stage.code_files()} - {f.name for f in files} == {"match_agent.py", "harness.py"}
+    values = [
+        {"pred_id": "d", "kind": "text", "value": "0.6", "system": "ToolC", "labels": [], "context": "ToolC got 0.6"}
+    ]
+    inputs = {"extract": Extraction(work_id="doi:10.1/x", extractor_version="v", records=values), **STORED}
+
+    class Session:
+        spent = 0.0
+
+        def ask(self, model, prompt, content, schema, repeat, **more):
+            answer = {"question": 1, "system": "ToolC", "change": "", "quote": "ToolC got 0.6"}
+            return {"data": {"answers": [answer]}}
+
+    made = []
+
+    def agent(on, cache, cap, purse):
+        made.append((on, cache.name, cap, purse is linked.budget))
+
+        def match_names(answers, paper, title, catalogue, records, ask, known):
+            for a in answers.values():
+                a["choice"] = "model-b"
+            return True
+
+        return match_names
+
+    linked.settings["session"] = lambda cap: Session()
+    linked.settings["match_agent"] = agent
+    out = stage.run(make_work(), inputs, linked)
+    assert [(d.pred_id, d.system) for d in out.decisions] == [("d", "model-b")]
+    assert made == [(("local", "qwen3.5:9b", "/data/kg-2026-12-16-abc.tar.gz"), "agent", linked.budget.cap_usd, True)]

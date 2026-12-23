@@ -21,6 +21,7 @@ from kb.pipeline.agent import harness, metric, store_space
 from kb.pipeline.agent.workspace import Workspace
 
 ENV = "PIPELINE_METRIC_AGENT"
+STORED = "PIPELINE_AGENT_STORED"
 TOOLSET = "PIPELINE_METRIC_TOOLSET"
 EFFORT = "medium"
 MAX_TURNS = 30
@@ -118,4 +119,15 @@ def metrics(
 def runner(provider: str, model: str, cache: Path, cap_usd: float) -> harness.Runner:
     made = harness.Runner(cache, cap_usd, provider, model, EFFORT, MAX_TURNS)
     made.keep_out_of_turns = True  # a paper is run many times; an empty session is paid for once
+    made.stored_as = stored_as()
     return made
+
+
+def stored_as(environ: dict[str, str] | None = None) -> list[tuple[str, str]]:
+    """Other agents whose stored answers this run uses before asking its own, from
+    PIPELINE_AGENT_STORED=<provider>:<model>[,<provider>:<model>]."""
+    value = (os.environ if environ is None else environ).get(STORED) or ""
+    pairs = [tuple(part.strip().partition(":")[::2]) for part in value.split(",") if part.strip()]
+    if any(provider not in harness.PROVIDERS or not model for provider, model in pairs):
+        raise ValueError(f"{STORED} must be <provider>:<model>[,...], not {value!r}")
+    return pairs  # type: ignore[return-value]

@@ -14,6 +14,11 @@ The client is created only when a paid call is made, from the environment: the A
 (ANTHROPIC_API_KEY), or the same Claude models through OpenRouter when LLM_PROVIDER=openrouter
 (OPENROUTER_API_KEY). The model id and the cache key stay the same either way, so answers stored
 from one are read by the other. Tests pass their own client.
+
+With LLM_PROVIDER=local a question with no stored answer goes to a model on this machine instead
+(Ollama at LOCAL_MODEL_URL, the model named by LOCAL_MODEL). It costs nothing and is stored under
+a key of its own that names the local model, so a local answer is never read as the pinned model's;
+an answer the pinned model already gave is still used first.
 """
 from __future__ import annotations
 
@@ -130,6 +135,7 @@ class Session:
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.calls = {"cached": 0, "paid": 0, "failed": 0, "refused": 0, "fallback": 0}
+        self.local = None  # tests put their own local model here
 
     def _client(self):
         if self.client is None:
@@ -165,6 +171,8 @@ class Session:
             self.calls["cached"] += 1
             self.answers_cost += stored["cost_usd"]
             return {**stored, "cached": True}
+        if local_model():
+            return self._local(local_model(), effort, system, content, schema, repeat, max_tokens)
         record = self._paid(model, system, content, schema, effort, max_tokens)
         if record["stop_reason"] == "refusal":
             self.calls["refused"] += 1
@@ -180,6 +188,21 @@ class Session:
         self.calls["paid" if record["data"] is not None else "failed"] += 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, ensure_ascii=False))
+        return {**record, "cached": False}
+
+    def _local(self, name: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int,
+               max_tokens: int) -> dict:
+        """The local model's answer: stored under its own key, free, and kept only when it is whole."""
+        path = self.cache / "llm" / f"{call_key(LOCAL_PREFIX + name, effort, system, content, schema, repeat)}.json"
+        if path.exists():
+            self.calls["cached"] += 1
+            return {**json.loads(path.read_text()), "cached": True}
+        record = (self.local or local_chat)(name, system, content, schema, min(max_tokens, LOCAL_MAX_TOKENS))
+        self.calls["paid" if record["data"] is not None else "failed"] += 1
+        self.calls["local"] = self.calls.get("local", 0) + 1
+        if record["data"] is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(record, ensure_ascii=False))
         return {**record, "cached": False}
 
     def _worst(self, model: str, system: str, content: list[dict], max_tokens: int) -> float:
@@ -206,6 +229,49 @@ class Session:
             text = next((b.text for b in message.content if b.type == "text"), None)
             data = json.loads(text) if text else None
         return {"data": data, "stop_reason": message.stop_reason, "model": message.model, "usage": usage, "cost_usd": cost}
+
+
+LOCAL_PREFIX = "local:"
+LOCAL_URL = "http://localhost:11434"
+LOCAL_DEFAULT = "qwen3.5:9b"
+LOCAL_MAX_TOKENS = 8000  # a local model's context is small; a longer answer is cut and asked in halves
+LOCAL_STOPS = {"stop": "end_turn", "length": "max_tokens"}
+
+
+def local_model() -> str | None:
+    """The local model new questions go to, when LLM_PROVIDER=local."""
+    return os.environ.get("LOCAL_MODEL", LOCAL_DEFAULT) if os.environ.get("LLM_PROVIDER") == "local" else None
+
+
+def local_body(name: str, system: str, content: list[dict], schema: dict, max_tokens: int) -> dict:
+    """An Ollama chat request: the schema as the answer's format, images beside the text, no thinking text."""
+    text = "\n\n".join(b.get("text", "") for b in content if b.get("type") != "image")
+    images = [b["source"]["data"] for b in content if b.get("type") == "image"]
+    user = {"role": "user", "content": text, **({"images": images} if images else {})}
+    return {"model": name, "stream": False, "think": False, "format": schema,
+            "messages": [{"role": "system", "content": system}, user],
+            "options": {"temperature": 0, "num_predict": max_tokens}}
+
+
+def local_record(name: str, reply: dict) -> dict:
+    stop = LOCAL_STOPS.get(reply.get("done_reason"), reply.get("done_reason"))
+    text = (reply.get("message") or {}).get("content") or ""
+    data = None
+    if stop == "end_turn" and text:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            stop = "malformed"
+    usage = {"input_tokens": reply.get("prompt_eval_count", 0), "output_tokens": reply.get("eval_count", 0)}
+    return {"data": data, "stop_reason": stop, "model": LOCAL_PREFIX + name, "usage": usage, "cost_usd": 0.0}
+
+
+def local_chat(name: str, system: str, content: list[dict], schema: dict, max_tokens: int) -> dict:  # pragma: no cover - network
+    body = json.dumps(local_body(name, system, content, schema, max_tokens)).encode()
+    req = urllib.request.Request(os.environ.get("LOCAL_MODEL_URL", LOCAL_URL).rstrip("/") + "/api/chat", data=body,
+                                 method="POST", headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        return local_record(name, json.loads(r.read()))
 
 
 POST_TRIES = 3

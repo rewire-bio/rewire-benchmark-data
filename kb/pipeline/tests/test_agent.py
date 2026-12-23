@@ -550,3 +550,41 @@ def test_an_agent_that_does_not_start_in_time_is_started_again(
     with pytest.raises(Exception, match="boom"):  # any other fault is not asked again
         broken.run(Task("s", "p", [], []))
     assert len(tries) == 1
+
+
+def test_a_task_can_bring_another_mcp_server_and_its_allowed_tools(tmp_path: Path) -> None:
+    answers: list = []
+    seen: list = []
+    runner = Runner(
+        tmp_path,
+        1.0,
+        "openrouter",
+        "deepseek/deepseek-v4-pro",
+        query=scripted([("submit", {"x": "a"})], result(), seen),
+    )
+    graph = {"type": "stdio", "command": "rdf-kg-mcp", "args": ["serve", "bundle"]}
+    task = Task(
+        "sys", "prompt", [submit_tool(answers)], answers, servers={"kg": graph}, server_tools=["mcp__kg__search"]
+    )
+    assert runner.run(task)["answers"] == ["a"]
+    options = seen[0]
+    assert options.mcp_servers["kg"] == graph and set(options.mcp_servers) == {harness.SERVER, "kg"}
+    assert options.allowed_tools == ["mcp__task__submit", "mcp__kg__search"]
+
+
+def test_a_run_uses_an_answer_another_agent_stored_before_it_asks_its_own(tmp_path: Path) -> None:
+    answers: list = []
+    paid = Runner(
+        tmp_path, 1.0, "openrouter", "deepseek/deepseek-v4-pro", query=scripted([("submit", {"x": "paid"})], result())
+    )
+    assert paid.run(Task("sys", "prompt", [submit_tool(answers)], answers))["answers"] == ["paid"]
+    asked: list = []
+    local = Runner(
+        tmp_path, 0.0, "local", "qwen3.5:9b", query=scripted([("submit", {"x": "local"})], result(cost=0.0), asked)
+    )
+    mine: list = []
+    assert local.run(Task("sys", "new", [submit_tool(mine)], mine))["answers"] == ["local"] and len(asked) == 1
+    local.stored_as = [("openrouter", "other/model"), ("openrouter", "deepseek/deepseek-v4-pro")]
+    kept = local.run(Task("sys", "prompt", [submit_tool([])], []))
+    assert kept["answers"] == ["paid"] and kept["cached"] and len(asked) == 1  # the paid answer, not asked again
+    assert local.run(Task("sys", "new", [submit_tool([])], []))["answers"] == ["local"]  # its own answer comes first

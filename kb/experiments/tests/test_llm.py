@@ -294,3 +294,40 @@ def test_openrouter_answers_like_the_anthropic_client(tmp_path, monkeypatch):
     assert isinstance(llm.Session(tmp_path, 1.0)._client(), llm.OpenRouter)
     assert llm.openrouter_model("claude-sonnet-5-5") == "anthropic/claude-sonnet-5.5"
     assert llm.openrouter_model("deepseek/deepseek-v4.1-flash") == "deepseek/deepseek-v4.1-flash"
+
+
+def test_a_new_question_goes_to_the_local_model_and_a_stored_answer_is_still_used(tmp_path, monkeypatch):
+    paid = llm.Session(tmp_path, 5.0, FakeClient({"x": 1}))
+    paid.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)
+    monkeypatch.setenv("LLM_PROVIDER", "local")
+    monkeypatch.setenv("LOCAL_MODEL", "small:1b")
+    asked = []
+
+    def local(name, system, content, schema, max_tokens):
+        asked.append((name, max_tokens))
+        return llm.local_record(name, {"done_reason": "stop", "message": {"content": '{"x": 2}'}, "prompt_eval_count": 7, "eval_count": 3})
+
+    s = llm.Session(tmp_path, 0.0)
+    s.local = local
+    assert s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["data"] == {"x": 1} and not asked
+    got = s.ask("claude-opus-5-5", "other", CONTENT, SCHEMA, 0)
+    assert got["data"] == {"x": 2} and got["model"] == "local:small:1b" and got["cost_usd"] == 0.0 and not got["cached"]
+    assert asked == [("small:1b", llm.LOCAL_MAX_TOKENS)] and s.spent == 0.0 and s.calls["local"] == 1
+    assert s.ask("claude-opus-5-5", "other", CONTENT, SCHEMA, 0)["cached"] and len(asked) == 1
+    monkeypatch.delenv("LLM_PROVIDER")
+    assert llm.local_model() is None  # and the pinned model does not read the local answer
+    with pytest.raises(llm.BudgetExceeded):
+        llm.Session(tmp_path, 0.0, FakeClient({"x": 3})).ask("claude-opus-5-5", "other", CONTENT, SCHEMA, 0)
+
+
+def test_a_local_answer_that_is_cut_or_not_json_is_not_kept(tmp_path, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "local")
+    replies = [{"done_reason": "length", "message": {"content": '{"x"'}}, {"done_reason": "stop", "message": {"content": "no"}},
+               {"done_reason": "stop", "message": {"content": '{"x": 1}'}}]
+    s = llm.Session(tmp_path, 0.0)
+    s.local = lambda name, *a: llm.local_record(name, replies.pop(0))
+    stops = [s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["stop_reason"] for _ in range(3)]
+    assert stops == ["max_tokens", "malformed", "end_turn"] and s.calls["failed"] == 2
+    body = llm.local_body("m", "sys", [{"type": "text", "text": "a"}, {"type": "image", "source": {"media_type": "image/png", "data": "QQ=="}}], SCHEMA, 9)
+    assert body["messages"][1] == {"role": "user", "content": "a", "images": ["QQ=="]} and body["format"] == SCHEMA
+    assert body["options"]["num_predict"] == 9 and body["think"] is False and llm.local_model() == llm.LOCAL_DEFAULT

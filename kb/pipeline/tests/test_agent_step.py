@@ -75,3 +75,15 @@ def test_runner_uses_the_step_settings(tmp_path: Path) -> None:
     r = step.runner("openrouter", "deepseek/deepseek-v4.1-flash", tmp_path, 1.5)
     assert isinstance(r, harness.Runner) and r.cap_usd == 1.5 and r.effort == step.EFFORT
     assert r.max_turns == step.MAX_TURNS and all(p.is_file() for p in step.CODE)
+
+
+def test_the_step_reads_which_stored_answers_a_run_may_use(tmp_path, monkeypatch):
+    assert step.stored_as({}) == [] and step.runner("local", "qwen3.5:9b", tmp_path, 0.0).stored_as == []
+    env = {"PIPELINE_AGENT_STORED": "openrouter:deepseek/deepseek-v4.1-flash, local:qwen3.5:9b"}
+    assert step.stored_as(env) == [("openrouter", "deepseek/deepseek-v4.1-flash"), ("local", "qwen3.5:9b")]
+    monkeypatch.setenv("PIPELINE_AGENT_STORED", "openrouter:deepseek/deepseek-v4.1-flash")
+    made = step.runner("local", "qwen3.5:9b", tmp_path, 0.0)
+    assert made.stored_as == [("openrouter", "deepseek/deepseek-v4.1-flash")]
+    for bad in ("deepseek", "other:model", "openrouter:"):
+        with pytest.raises(ValueError, match="PIPELINE_AGENT_STORED"):
+            step.stored_as({"PIPELINE_AGENT_STORED": bad})
