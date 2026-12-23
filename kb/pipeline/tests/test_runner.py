@@ -8,6 +8,7 @@ import pytest
 from kb.pipeline import runner
 from kb.pipeline.contracts import Envelope
 from kb.pipeline.stage import Budget, Context, Stage, fingerprint
+from kb.pipeline.stages import records as records_stage
 from kb.pipeline.store import Store, legacy_slug, slug
 
 from .conftest import Fake, chain, make_work
@@ -106,6 +107,22 @@ def test_a_skip_is_stored_and_reused_and_blocks_later_stages(tmp_path, ctx):
     again = runner.run([make_work()], stages, store, ctx)
     assert statuses(again) == [("a", "skipped", True), ("b", "skipped", False)]
     assert stages[0].calls == 1
+
+
+def test_a_stage_that_reads_the_work_runs_again_when_that_part_changes(tmp_path, ctx):
+    class Citing(Fake):
+        def of_work(self, work):
+            return {"title": work.title}
+
+    stages = [Fake("a"), Citing("b", ("a",), "skip")]
+    store = Store(tmp_path)
+    runner.run([make_work()], stages, store, ctx)
+    assert statuses(runner.run([make_work()], stages, store, ctx)) == [("a", "ok", True), ("b", "skipped", True)]
+    # the first stage's output is the same, but the part of the work the second reads is not: its skip does not stand
+    renamed = make_work().model_copy(update={"title": "Another"})
+    stages[0].of_work = lambda work: "unused by a stage that needs nothing"
+    assert statuses(runner.run([renamed], [stages[0], Citing("b", ("a",))], store, ctx))[1] == ("b", "ok", False)
+    assert records_stage.RecordsStage().of_work(make_work()) == {"source": "src-x"}
 
 
 def test_a_lost_stage_blocks_only_the_stages_that_need_it(tmp_path, ctx):

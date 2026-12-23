@@ -199,6 +199,11 @@ class Stage(ABC):
             "settings": self.settings(),
         }
 
+    def of_work(self, work: Work) -> Any:
+        """What this stage reads of the work itself, when it needs other stages' outputs: part of the
+        key its stored output is reused under. None (the default) for a stage that reads only those."""
+        return None
+
     @abstractmethod
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> BaseModel:
         """This stage's output for one paper. Raises Skip or Stop."""

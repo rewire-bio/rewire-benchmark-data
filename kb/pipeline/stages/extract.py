@@ -164,6 +164,11 @@ class ExtractStage(Stage):
     def code_files(self) -> list[Path]:
         return [legacy.KB / "extractor/run.py", Path(__file__)]
 
+    def of_work(self, work: Work) -> Any:
+        """The files the extractor reads and the path it gives each: a file list that changes (a zip
+        withdrawn, its members in its place) or is laid out another way is another extraction."""
+        return [[f["sha256"], f["path"]] for f in extractor().paper_files(work.model_dump())]
+
     def finish(self, doc: Extraction, work: Work, inputs: dict[str, BaseModel]) -> Extraction:
         store = inputs["structure"]
         assert isinstance(store, Structured)
