@@ -359,25 +359,30 @@ def test_a_build_reads_only_what_the_archive_does_not_hold(tmp_path, monkeypatch
     assert (tmp_path / "copies.tsv").read_text() == f"{ocfl.sha256(stray)}.gz\t{ocfl.sha256(stray)}.gz\n"
 
 
-def test_program_source_is_linked_and_never_taken_in(tmp_path):
+def test_code_is_linked_and_not_copied_from_a_code_host(tmp_path):
     import ingest
     import program_source
-    assert program_source.is_program_source("run.PY") and program_source.is_program_source(None, "https://x.org/a/b.ipynb?raw=1")
-    assert not program_source.is_program_source("README.md", "https://github.com/a/b", "results.csv", "config.yaml")
-    # From the inbox: the script is refused with the reason, the table beside it is filed.
+    raw = "https://raw.githubusercontent.com/a/b/abc/"
+    assert program_source.copied_from_a_code_host(raw + "run.PY")
+    assert program_source.copied_from_a_code_host("https://github.com/a/b/blob/main/n.ipynb?raw=1")
+    for kept in (raw + "README.md", raw + "scores.csv", "https://zenodo.org/records/1/files/train.py", "train.py", None):
+        assert not program_source.copied_from_a_code_host(kept), kept
+    # From the inbox: the script from GitHub is refused with the reason; the same kind of file from
+    # the paper's supplement, and the table beside it, are filed.
     up = tmp_path / "inbox/2026-12-23/u1"
     up.mkdir(parents=True)
-    (up / "train.py").write_bytes(b"print(1)\n")
-    (up / "scores.csv").write_bytes(b"model,auc\na,0.9\n")
-    (up / "upload.json").write_text(json.dumps({"work_id": "doi:10.1/y", "files": [{"name": "train.py"}, {"name": "scores.csv"}],
-                                                "code_repositories": [{"url": "https://github.com/a/b", "relation": "own"}]}))  # fmt: skip
+    for name in ("train.py", "supplement-code.py", "scores.csv"):
+        (up / name).write_bytes(name.encode())
+    (up / "upload.json").write_text(json.dumps({"work_id": "doi:10.1/y", "files": [
+        {"name": "train.py", "url": raw + "train.py"}, {"name": "supplement-code.py", "url": "https://x.org/suppl/code.py"},
+        {"name": "scores.csv", "url": raw + "scores.csv"}],
+        "code_repositories": [{"url": "https://github.com/a/b", "relation": "own"}]}))  # fmt: skip
     (tmp_path / "objects-in").mkdir()
     filed, report = ingest.ingest_upload(up, "2026-12-23/u1", tmp_path / "objects-in", CREATED)
-    assert report["refused_files"] == [{"name": "train.py", "reason": ingest.NO_CODE}] and len(filed["files"]) == 1
-    # From any other route: a build leaves new program source out and says so; what it held stays.
+    assert report["refused_files"] == [{"name": "train.py", "reason": ingest.NO_CODE}] and len(filed["files"]) == 2
+    # From any other route: a build leaves new code from a code host out and says so; what it held stays.
     script, table, later = b"import x\n", b"a,b\n1,2\n", b"library(y)\n"
     objects = store(tmp_path, [script, table, later])
-    raw = "https://raw.githubusercontent.com/a/b/abc/"
     work_of = work("github:a/b", "repository", [script, table], [("file", "text/plain", raw + "eval.py"), ("file", "text/csv", raw + "scores.csv")])
     kept, refused = migrate.without_new_code([work_of], {})
     assert [f["origin"] for f in kept[0]["files"]] == [raw + "scores.csv"] and refused[0]["origin"] == raw + "eval.py"

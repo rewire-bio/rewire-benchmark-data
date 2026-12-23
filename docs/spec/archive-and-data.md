@@ -198,7 +198,8 @@ then `upload.json` ([schema](schemas/upload.schema.json)), written last to mark 
 ### 4.5 Code
 
 A paper's results are often computed by code in a repository, and a reader of the paper needs to find
-it. The archive records where that code is. It does not hold the code (Tim, 23 December 2026).
+it. The archive records where that code is. It does not copy the code from the host, because the code is
+better read there, at a commit (Tim, 23 December 2026).
 
 Each repository found for a work is an entity in the work's metadata, linked from the root:
 
@@ -209,18 +210,20 @@ Each repository found for a work is an entity in the work's metadata, linked fro
 | Repository entity | `@id` and `url` (the repository's address), `@type` `CreativeWork`, `name`, and `rw:relation`: `own` when the work's authors wrote it for this work, `mentioned` when the work only points to it |
 | `code_repositories[]` in `upload.json` and in `index/works.jsonl` | The same list as `url` and `relation` |
 
-Program source is a file whose name, or the address it was fetched from, ends in one of the extensions in
-`kb/archive/program_source.py` (`.py`, `.ipynb`, `.R`, `.sh` and the like). A README, a configuration file
-or a table of results in a repository is a document and may be archived like any other file.
+What is not copied is program source fetched from a code host: a file whose address is on GitHub, GitLab,
+Bitbucket or Codeberg and whose name ends in one of the extensions in `kb/archive/program_source.py`
+(`.py`, `.ipynb`, `.R`, `.sh` and the like). Code that came with the paper, in a supplement or a data
+deposit, is archived like any other file. So is a README, a configuration file or a table of results from
+a repository.
 
 A stage that needs the code reads it at the link when it runs, and writes down what it read. The archive
-took in program source before this rule (at least 250 files, most of them in `github:` works, which
-records cite as sources). Rule A3 keeps them; no more are added.
+copied code from GitHub before this rule (249 files, in `github:` works, which records cite as sources).
+Rule A3 keeps them; no more are added.
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
-| A19 | Every code repository found for a work MUST be recorded in the work's metadata and in its line of `index/works.jsonl`, as a link with its relation. | `kb/archive/tests/test_archive.py::test_code_repositories_ride_along_without_new_versions`, `kb/archive/tests/test_archive.py::test_program_source_is_linked_and_never_taken_in`, `kb/pipeline/spec/formats.py::IndexWork` |
-| A20 | The archive MUST NOT take in program source. Ingest refuses such a file in an upload and says why in its report; a build leaves out one that reaches it another way and lists it under `program_source_refused` in `index/report.json`. | `kb/archive/tests/test_archive.py::test_program_source_is_linked_and_never_taken_in` |
+| A19 | Every code repository found for a work MUST be recorded in the work's metadata and in its line of `index/works.jsonl`, as a link with its relation. | `kb/archive/tests/test_archive.py::test_code_repositories_ride_along_without_new_versions`, `kb/archive/tests/test_archive.py::test_code_is_linked_and_not_copied_from_a_code_host`, `kb/pipeline/spec/formats.py::IndexWork` |
+| A20 | The archive MUST NOT copy program source from a code host. Ingest refuses such a file in an upload and says why in its report; a build leaves out one that reaches it another way and lists it under `program_source_refused` in `index/report.json`. Code in a paper's supplement MAY be archived. | `kb/archive/tests/test_archive.py::test_code_is_linked_and_not_copied_from_a_code_host` |
 | A21 | A stage that reads code at a link MUST record the repository and the commit it read in its output, and MUST NOT store the code in the bucket or in git. | `kb/extractor/tests/test_run.py::test_result_files_of_the_papers_own_repository_are_extracted_with_their_origin` |
 | A22 | A reader MUST take a work's code links from the index or the metadata. It MUST NOT search the work's files for them. | Gap G13 |
 

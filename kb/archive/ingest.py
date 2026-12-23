@@ -99,7 +99,7 @@ def put_object(objects: Path, data: bytes) -> str:
     return sha
 
 
-NO_CODE = "program source is not archived: name the repository in code_repositories"
+NO_CODE = "code is not copied from a code host: name the repository in code_repositories"
 
 
 def ingest_upload(folder: Path, rel: str, objects: Path, now: str) -> tuple[dict | None, dict]:
@@ -111,7 +111,7 @@ def ingest_upload(folder: Path, rel: str, objects: Path, now: str) -> tuple[dict
         if not path.is_file() or ".." in Path(entry["name"]).parts:
             refused.append({"name": entry["name"], "reason": "file not in the upload"})
             continue
-        if program_source.is_program_source(entry["name"], entry.get("url")):
+        if program_source.copied_from_a_code_host(entry.get("url")):
             refused.append({"name": entry["name"], "reason": NO_CODE})
             continue
         data = path.read_bytes()

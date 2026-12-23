@@ -156,12 +156,12 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
 
 
 def without_new_code(works: list[dict], archived: dict[str, dict]) -> tuple[list[dict], list[dict]]:
-    """The works without program source the archive does not hold yet, and what was left out. The
-    archive records where code is and does not take the code in; what it already holds stays."""
+    """The works without code copied from a code host that the archive does not hold yet, and what
+    was left out. The archive records where that code is; what it already holds stays."""
     kept, refused = [], []
     for w in works:
         held = archived[w["work_id"]]["inventory"]["manifest"] if w["work_id"] in archived else {}
-        code = [f for f in w["files"] if f["sha256"] not in held and program_source.is_program_source(f.get("origin"))]
+        code = [f for f in w["files"] if f["sha256"] not in held and program_source.copied_from_a_code_host(f.get("origin"))]
         refused += [{"work_id": w["work_id"], "sha256": f["sha256"], "origin": f["origin"]} for f in code]
         files = [f for f in w["files"] if f not in code]
         if files or not code or held or w.get("code_repositories"):
