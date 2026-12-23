@@ -148,3 +148,39 @@ def test_the_agent_reads_the_papers_repositories_unless_switched_off() -> None:
     made = types.SimpleNamespace(code_repositories=listed)
     assert step.recorded(made) == ("https://github.com/lab/paper-code", "https://github.com/other/tool")
     assert step.recorded(types.SimpleNamespace()) == ()
+
+
+def test_a_workspace_built_from_files_gets_the_tables_a_reader_read_from_a_pdf() -> None:
+    from kb.pipeline.agent.workspace import Workspace
+    from kb.pipeline.structure.model import Address, Cell, Document, Table
+
+    at = Address(file="a" * 64, kind="pdf-rect", value="2", exact="x")
+
+    def table(name: str, read_by: str) -> Table:
+        cells = [
+            Cell(row=1, col=1, header=True, text="Method", address=at),
+            Cell(row=1, col=2, header=True, text="Hit@1", address=at),
+            Cell(row=2, col=1, text="ours", address=at),
+            Cell(row=2, col=2, text="0.41", address=at),
+        ]
+        return Table(id=name, label=f"Table {name}", caption="Retrieval.", footnotes="Higher is better.",
+                     rows=2, cols=2, cells=cells, address=at, read_by=read_by)  # fmt: skip
+
+    document = Document(
+        work_id="w", parser={"name": "p", "version": "1"}, files=[], tables=[table("t1", "markup"), table("t2", "m")]
+    )
+    space = Workspace()
+    assert step.add_read_tables(space, document) == 1 and step.add_read_tables(space, document) == 0
+    (doc,) = space.docs
+    assert (doc.locator, doc.kind, doc.title) == ("table:t2", "table", "Table t2")
+    assert doc.rows == [["Method", "Hit@1"], ["ours", "0.41"]]
+    assert doc.text.startswith("Table t2 Retrieval.") and doc.text.endswith("Higher is better.")
+
+    built: list = []
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(step.Workspace, "build", classmethod(lambda cls, files, get, repos: space))
+    monkeypatch.setattr(step, "add_read_tables", lambda made, tables: built.append((made, tables)))
+    monkeypatch.setattr(metric, "decide", lambda headings, *a, **k: ({}, []))
+    step.metrics(work(), {}.get, "runner", "V", {}, read_tables=document)([{"id": "h", "paper": "src"}])
+    monkeypatch.undo()
+    assert built == [(space, document)]

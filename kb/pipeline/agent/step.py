@@ -22,7 +22,8 @@ from typing import Any
 
 from kb.pipeline import legacy
 from kb.pipeline.agent import harness, metric, store_space
-from kb.pipeline.agent.workspace import Workspace
+from kb.pipeline.agent.workspace import Doc, Workspace, render_grid
+from kb.pipeline.structure import store
 
 ENV = "PIPELINE_METRIC_AGENT"
 STORED = "PIPELINE_AGENT_STORED"
@@ -138,10 +139,13 @@ def metrics(
     titles: dict[str, str],
     document: Any = None,
     get: Any = None,
+    read_tables: Any = None,
 ) -> Callable[[list[dict]], dict[str, dict]]:
     """The records writer's `metrics(headings)` callable, run by the agent in the work's workspace,
     which is read only when the writer has headings to ask about. With `document` (the structure
-    stage's), the workspace is the store's tables and passages instead of the files parsed again."""
+    stage's), the workspace is the store's tables and passages instead of the files parsed again.
+    `read_tables` (the structure stage's document too) gives a workspace built from the files the
+    tables a reader proposed from a PDF, which the files' own markup does not hold."""
     built: list[Workspace] = []
 
     def name(headings: list[dict]) -> dict[str, dict]:
@@ -150,6 +154,8 @@ def metrics(
             built.append(store_space.space(document, article))
         if not built:
             built.append(Workspace.build(files_of(work, read), get, recorded(work)))
+            if read_tables is not None:
+                add_read_tables(built[0], read_tables)
         papers = {h["paper"] for h in headings}
         out, _ = metric.decide(
             headings,
@@ -166,6 +172,22 @@ def metrics(
         return out
 
     return name
+
+
+def add_read_tables(space: Workspace, document: Any) -> int:
+    """Add the tables a reader proposed from a PDF to a workspace built from the paper's files.
+    `Workspace.build` finds tables in markup only, so for a paper held as a PDF the agent had the
+    pages as text and no table to open ("The workspace has no table for this paper"). Returns how
+    many were added."""
+    before = len(space.docs)
+    for t in document.tables:
+        if t.read_by == "markup":
+            continue
+        rows = store.grid_of(t)
+        head = " ".join(filter(None, [t.label, t.caption]))
+        body = "\n".join(filter(None, [head, render_grid(rows), t.footnotes]))
+        space.add(Doc(f"table:{t.id}", "table", t.label or t.id, body, rows))
+    return len(space.docs) - before
 
 
 def runner(provider: str, model: str, cache: Path, cap_usd: float) -> harness.Runner:

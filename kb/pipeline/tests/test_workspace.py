@@ -75,6 +75,7 @@ def test_data_files_csv_tsv_excel() -> None:
     book.save(buf)
     assert ws.data_grids("S1.xlsx", buf.getvalue()) == {"S1.xlsx#Results": [["model", "EF"], ["ours", "25.3"]]}
     assert ws.data_grids("notes.txt", b"hello") == {} and ws.data_grids("bad.xlsx", b"not a zip") == {}
+    assert ws.data_grids("long.csv", b"id,sequence\n1," + b"A" * 140_000 + b"\n") == {}
 
 
 def fake_github(files: dict[str, bytes]):
