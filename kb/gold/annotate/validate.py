@@ -55,9 +55,9 @@ def native(cell: dict) -> tuple[int, int]:
 
 def address(loc: dict) -> str:
     if loc["kind"] == "spreadsheet":
-        return f"{loc.get('sheet')}!{loc['cell']}"
+        return f"{loc.get('sheet')}!{loc.get('cell')}"
     if loc["kind"] == "markup_table":
-        return f"r{loc['row']}c{loc['col']}"
+        return f"r{loc.get('row')}c{loc.get('col')}"
     if loc["kind"] == "pdf_table":
         return f"p{loc.get('page')}r{loc.get('row')}c{loc.get('col')}"
     if loc["kind"] == "figure":

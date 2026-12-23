@@ -574,42 +574,7 @@ class RecordEncoder:
 
     def __init__(self, records: list[dict[str, Any]]) -> None:
         self.by_id = {r["id"]: r for r in records}
-        self.full_by_obj_id = {id(r): r["id"] for r in records}
         self.ref_by_id = {r["id"]: record_reference(r) for r in records}
-        self.full_json: dict[str, str] = {}
-        self.ref_json: dict[str, str] = {}
-
-    def _get_full(self, rid: str) -> str:
-        val = self.full_json.get(rid)
-        if val is None:
-            val = js_dumps(self.by_id[rid])
-            self.full_json[rid] = val
-        return val
-
-    def _get_ref(self, rid: str) -> str:
-        val = self.ref_json.get(rid)
-        if val is None:
-            val = js_dumps(self.ref_by_id[rid])
-            self.ref_json[rid] = val
-        return val
-
-    def encode(self, value: Any) -> Any:
-        t = type(value)
-        if t is list:
-            return [self.encode(v) for v in value]
-        if t is not dict:
-            return value
-        oid = id(value)
-        if oid in self.full_by_obj_id:
-            return {"$r": self.full_by_obj_id[oid]}
-        rid = value.get("id")
-        if isinstance(rid, str) and isinstance(value.get("kind"), str) and rid in self.by_id:
-            text = js_dumps(value)
-            if text == self._get_full(rid):
-                return {"$r": rid}
-            if text == self._get_ref(rid):
-                return {"$ref": rid}
-        return {k: self.encode(v) for k, v in value.items()}
 
     def encode_record(self, rec: dict[str, Any]) -> dict[str, str]:
         return {"$r": rec["id"]}
@@ -716,12 +681,7 @@ def build_evidence_and_summary(
                 if link["relation"] == "subject":
                     claims_map[f"{link['target_id']}:{field_text}"].append(rec)
 
-    source_fields_cache: dict[str, dict[str, str]] = {}
-
     def get_source_fields(source_id: str) -> dict[str, str]:
-        cached = source_fields_cache.get(source_id)
-        if cached is not None:
-            return cached
         src = by_id.get(source_id) if source_id else None
         if source_id and (not src or src["kind"] != "source"):
             raise ValueError(f"Unresolved evidence source: {source_id}")
@@ -745,7 +705,6 @@ def build_evidence_and_summary(
             "source_concerns": js_text(attrs.get("evidence_concerns")),
             "retrieved_at": js_text(attrs.get("artifact_retrieved_at") if "artifact_retrieved_at" in attrs else attrs.get("retrieved_at")),
         }
-        source_fields_cache[source_id] = fields
         return fields
 
     evidence_sources: dict[str, dict[str, str]] = {}
@@ -1600,8 +1559,6 @@ def build_use_cases(
                     claims_map[f"{l['target_id']}|{field}"].append(r)
 
     def reviewed_association(subject: dict[str, Any], relation: str, target_id: str) -> bool:
-        if not any(l["relation"] == relation and l["target_id"] == target_id for l in subject["links"]):
-            return False
         for claim in claims_map.get(f"{subject['id']}|links:{relation}:{target_id}", ()):
             loc = claim["attributes"].get("source_locator")
             if (
@@ -2113,12 +2070,8 @@ def build_serving_sqlite(
     del ev_rows
 
     rr_rows = []
-    seen_rr: set[str] = set()
     for row in engine.rows:
         res_id = row["result"]["id"]
-        if res_id in seen_rr:
-            continue
-        seen_rr.add(res_id)
         rr_rows.append((res_id, gz_json(encode_result_row(row, enc))))
     db.executemany("INSERT INTO result_rows VALUES (?, ?)", rr_rows)
     counts["result_rows"] = len(rr_rows)

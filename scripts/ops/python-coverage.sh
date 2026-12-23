@@ -13,6 +13,16 @@ rm -f .coverage .coverage.* coverage.json
 "${run[@]}" kb/migrate.py --check
 "${run[@]}" kb/curate.py
 "${run[@]}" kb/board.py
+# The discrepancy report and the content audits, as in data.yml; the query tests read the report.
+"${run[@]}" kb/discrepancies.py --release unreleased --out kb/build/discrepancies.json
+"${run[@]}" kb/audit.py
+# The site's prepared database, built from the real store. The release folder holds only a manifest.
+mkdir -p kb/build/coverage-release
+echo '{"release_id":"unreleased","schema_version":"1.0","released_at":"2026-01-01T00:00:00Z","coverage":{},"catalogue_sha256":""}' \
+  > kb/build/coverage-release/manifest.json
+"${run[@]}" kb/serving.py --db kb/build/kb.sqlite --release-dir kb/build/coverage-release \
+  --discrepancies kb/build/discrepancies.json --out kb/build/coverage-serving.sqlite
+rm -f kb/build/coverage-serving.sqlite
 "${run[@]}" -m pytest -q -p no:cacheprovider kb/pipeline/tests
 "${run[@]}" -m pytest -q -p no:cacheprovider kb/gold/tests kb/experiments/tests kb/works/tests \
   kb/extractor/tests kb/linking/tests kb/compare/tests kb/intake/tests kb/format/tests

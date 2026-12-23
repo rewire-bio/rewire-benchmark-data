@@ -139,6 +139,52 @@ Table 6: Unaligned.
         with self.assertRaises(SystemExit):
             batch.hash_batch(self.folder, {"x": self.txt})
 
+    def run_main(self, *argv):
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = batch.main([str(a) for a in argv])
+        return code, out.getvalue()
+
+    def test_commands_and_their_refusals(self):
+        digest = hashlib.sha256(self.xml.read_bytes()).hexdigest()
+        self.write([{"id": "x", "kind": "source", "attributes": {"artifact_sha256": digest}},
+                    {"id": "note", "kind": "claim"},
+                    result("r1", "x", "0.79 [0.75, 0.82]", 'Table 3, row "R2", column "Method A"'),
+                    result("r2", "x", None, 'Table 3, row "MUE", column "Method B"'),
+                    {**result("r3", "x", "1.35", "Table 3"), "attributes": {"printed_value": "1.35", "derivation": "sum"}}])
+        code, printed = self.run_main("check-values", self.folder, f"x={self.xml}")
+        counts = json.loads(printed.splitlines()[0])
+        self.assertEqual((code, counts), (1, {"in_cell": 1, "skipped_derived": 1, "skipped_no_printed_value": 1}))
+        self.assertIn("wrote", printed)
+        code, printed = self.run_main("hash", self.folder, f"x={self.xml}")
+        self.assertEqual(code, 0)
+        self.assertIn("source artifacts", printed.splitlines()[0])
+        self.assertIn("review.json still needs: method, reviewer, reviewed_at, scope", printed)
+        self.assertEqual(json.loads((self.folder / "review.json").read_text())["schema_version"], "1.0")
+        with self.assertRaisesRegex(SystemExit, "no source record with artifact_sha256"):
+            self.run_main("hash", self.folder, f"other={self.xml}")
+        with self.assertRaisesRegex(SystemExit, "expected <source-id>=<artifact>"):
+            self.run_main("hash", self.folder, "no-equals-sign")
+        with self.assertRaises(SystemExit):
+            self.run_main("unknown", self.folder)
+
+    def test_table_command_on_xml_and_on_labels_it_cannot_find(self):
+        code, printed = self.run_main("table", self.xml, "Table 3")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(printed.splitlines()), 3)
+        self.assertIn("0.56 [0.51, 0.60]", printed)
+        with self.assertRaisesRegex(SystemExit, "Table 9 not found"):
+            self.run_main("table", self.xml, "Table 9")
+        with self.assertRaisesRegex(SystemExit, "expected a label like"):
+            self.run_main("table", self.xml, "Figure 2")
+        with self.assertRaisesRegex(SystemExit, "check values by row only"):
+            self.run_main("table", self.txt, "Table 77")
+        short = self.dir / "short.txt"
+        short.write_text("Table 5: One row.\n          method   Score\n          A        0.5\n")
+        with self.assertRaisesRegex(SystemExit, "Table 5: (fewer than two body rows|no table body)"):
+            self.run_main("table", short, "Table 5")
+
 
 if __name__ == "__main__":
     unittest.main()
