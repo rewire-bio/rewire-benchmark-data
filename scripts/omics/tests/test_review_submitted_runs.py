@@ -71,5 +71,106 @@ class SubmittedRunReviewTests(unittest.TestCase):
             review.validate_artifacts(entry, docs)
 
 
+class FetchQueueAndCommandTests(unittest.TestCase):
+    """Reading the pinned files, by git or by HTTP, the private queue check and the command."""
+
+    BASE = 'https://raw.githubusercontent.com/rewire-bio/rewire-benchmarks/' + 'a' * 40 + '/research/'
+
+    def entries(self):
+        import hashlib
+        import json
+        entries, files = [], {}
+        for n in range(10):
+            entry, docs = SubmittedRunReviewTests().fixture()
+            entry['evaluation_id'] = f'eval-{n}'
+            entry['artifacts'] = {}
+            for role, document in docs.items():
+                raw = json.dumps({**document, 'n': n}).encode()
+                url = f'{self.BASE}run{n}/{role}.json'
+                files[url] = raw
+                entry['artifacts'][role] = {'url': url, 'sha256': hashlib.sha256(raw).hexdigest()}
+            entries.append(entry)
+        return entries, files
+
+    def patched(self, files):
+        from unittest import mock
+
+        class Response:
+            def __init__(self, url, final=None):
+                self.url, self.raw = final or url, files[url]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, limit):
+                return self.raw[:limit]
+
+        def from_git(command):
+            commit, path = command[-1].split(':', 1)
+            return files[f'https://raw.githubusercontent.com/rewire-bio/rewire-benchmarks/{commit}/{path}']
+
+        return (mock.patch.object(review, 'urlopen', lambda url, timeout: Response(url)),
+                mock.patch.object(review.subprocess, 'check_output', from_git), Response)
+
+    def test_files_are_read_by_http_or_from_a_local_clone_and_checked(self):
+        from unittest import mock
+        entries, files = self.entries()
+        by_http, by_git, Response = self.patched(files)
+        with by_http, by_git:
+            self.assertEqual(review.load_artifacts(entries[0]), review.load_artifacts(entries[0], Path('/runner')))
+            changed = copy.deepcopy(entries[1])
+            changed['artifacts']['report']['sha256'] = '0' * 64
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                review.load_artifacts(changed)
+            files[entries[2]['artifacts']['report']['url']] = b' ' * 2_000_002
+            with self.assertRaisesRegex(ValueError, 'size'):
+                review.load_artifacts(entries[2])
+        with mock.patch.object(review, 'urlopen', lambda url, timeout: Response(url, 'https://elsewhere.example/x')):
+            with self.assertRaisesRegex(ValueError, 'redirect'):
+                review.load_artifacts(entries[3])
+
+    def test_the_command_counts_verified_sets_and_private_acknowledgements(self):
+        import contextlib
+        import io
+        import json
+        import sys
+        import tempfile
+        from unittest import mock
+        entries, files = self.entries()
+        by_http, by_git, _ = self.patched(files)
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / 'manifest.json'
+            manifest.write_text(json.dumps({'evaluations': entries}))
+            queue = Path(folder) / 'queue'
+            queue.mkdir()
+            for n, entry in enumerate(entries):
+                source = entry['artifacts']['report']['url'].replace('raw.githubusercontent.com/rewire-bio/rewire-benchmarks/',
+                                                                     'github.com/rewire-bio/rewire-benchmarks/blob/')
+                (queue / f'{n}.json').write_text(json.dumps({
+                    'arguments': {'source_url': source}, 'bundle': json.loads(files[entry['artifacts']['bundle']['url']]),
+                    'status': 'submitted', 'tracking': {'status': 'submitted', 'id': f'sub-{n}'},
+                    'receipt': {'submission': {'id': f'sub-{n}'}}}))
+
+            def run(*argv):
+                out = io.StringIO()
+                with by_http, by_git, mock.patch.object(review, 'MANIFEST', manifest), \
+                        mock.patch.object(sys, 'argv', ['review-submitted-runs.py', *argv]), contextlib.redirect_stdout(out):
+                    review.main()
+                return json.loads(out.getvalue())
+
+            self.assertEqual(run(), {'public_artifact_sets_verified': 10, 'private_acknowledgements_verified': None,
+                                     'new_executions': 0, 'publication_writes': 0})
+            self.assertEqual(run('--private-queue', str(queue), '--runner-repo', folder)['private_acknowledgements_verified'], 10)
+            last = json.loads((queue / '9.json').read_text())
+            last['tracking']['id'] = last['receipt']['submission']['id'] = 'sub-0'
+            (queue / '9.json').write_text(json.dumps(last))
+            with self.assertRaisesRegex(ValueError, 'Duplicate private submission identity'):
+                run('--private-queue', str(queue))
+            self.assertNotIn('sub-', json.dumps(run()))
+
+
 if __name__ == '__main__':
     unittest.main()
