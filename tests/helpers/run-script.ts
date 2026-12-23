@@ -10,7 +10,14 @@ export type ScriptRun = { out: string; err: string; code: number | null; error: 
  * console output collected and `process.exit` turned into the returned code. */
 export async function runScript(
   file: string,
-  options: { cwd?: string; args?: string[]; env?: Record<string, string | undefined> } = {},
+  options: {
+    cwd?: string;
+    args?: string[];
+    env?: Record<string, string | undefined>;
+    /** For a script whose work outlasts its import by more than a few turns of the event loop:
+     * keep waiting, up to ten seconds, until this says the script has finished. */
+    until?: (seen: { out: string; err: string; code: number | null }) => boolean;
+  } = {},
 ): Promise<ScriptRun> {
   const absolute = path.resolve(file);
   const before = { cwd: process.cwd(), argv: process.argv, env: { ...process.env } };
@@ -48,6 +55,8 @@ export async function runScript(
     vi.resetModules();
     await import(/* @vite-ignore */ absolute);
     for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setImmediate(resolve));
+    const finished = () => options.until!({ out: out.join("\n"), err: err.join("\n"), code: code ?? (process.exitCode ? Number(process.exitCode) : null) });
+    for (let waited = 0; options.until && error === null && !finished() && waited < 2000; waited++) await new Promise((resolve) => setTimeout(resolve, 5));
   } catch (caught) {
     late(caught);
   } finally {
