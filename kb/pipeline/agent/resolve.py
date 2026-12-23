@@ -116,6 +116,22 @@ def squash(text: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9+]+", " ", text.lower()).split())
 
 
+CODE = re.compile(r"[A-Za-z]{0,2}\d{1,3}")
+
+
+def bare_code(name: str, record: dict) -> bool:
+    """Whether a name is a bare code (a letter or two and a number, or a number: "C5", "X5", "12")
+    that the record matched to it carries in none of its names. Step two matches a name to a record
+    the words do not find ("Union" to a majority vote), which is its purpose, but a bare code names
+    a fold, a class or a row, and a record chosen for it is a guess: "C5", the fifth fold of a
+    cross-validation, was matched to DELFI."""
+    if not CODE.fullmatch(name.strip()):
+        return False
+    attributes = record.get("attributes") or {}
+    names = [record.get("name"), attributes.get("reported_name"), *(attributes.get("aliases") or [])]
+    return not any(states(str(x), squash(name)) for x in names if x)
+
+
 def applies(answer: dict | None, value: ExtractedValue) -> bool:
     """Whether a label's answer names a system for this value: it does, unless the name was read
     from a label of the example value, and this value neither carries that label nor states the name."""
@@ -244,6 +260,8 @@ def resolve_paper(
             out[value.pred_id] = {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
         if answer:
             choice = answer.get("choice")
+            if choice not in (None, "new") and bare_code(answer["system"], records.get(choice) or {}):
+                choice = "new"  # a fold or class code ("C5") matched to a record that nowhere carries it
             out[value.pred_id] = {
                 "system": choice if choice not in (None, "new") else None,
                 "named": answer["system"],

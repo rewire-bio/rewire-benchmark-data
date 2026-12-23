@@ -1151,8 +1151,18 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     def value(pred, *labels):
         return ExtractedValue(pred_id=pred, kind="table", value="1", labels=list(labels), table_ref="T1")
 
-    values = [value("own", "C1 net", "AUROC"), value("other", "C5", "AUROC"), value("bare", "C1")]
-    out = resolve.resolve_paper(values, None, "T", "p", None, {}, None)
+    values = [value("own", "C1 net", "AUROC"), value("other", "C7", "AUROC"), value("bare", "C1")]
+    read[table, "C5"] = {"system": "C5", "quote": "C5", "beside": ["AUROC"], "choice": "m-delfi"}
+    read[table, "K9"] = {"system": "K9", "quote": "K9", "choice": "m-k9"}
+    read[table, "Union"] = {"system": "Union", "quote": "Union", "choice": "m-vote"}
+    store = {"m-delfi": {"name": "DELFI fragmentation profile"}, "m-vote": {"name": "Majority vote"},
+             "m-k9": {"name": "Kernel", "attributes": {"aliases": ["K9 kernel"]}}}  # fmt: skip
+    values += [value("code", "C5"), value("alias", "K9"), value("word", "Union")]
+    out = resolve.resolve_paper(values, None, "T", "p", None, store, None)
+    # a bare code is not matched to a record that nowhere carries it; a word is, and so is a code the record carries
+    assert (out["code"]["system"], out["code"]["new"], out["code"]["named"]) == (None, True, "C5")
+    assert out["alias"]["system"] == "m-k9" and out["word"]["system"] == "m-vote"
+    assert resolve.bare_code("12", {}) and not resolve.bare_code("ResNet18", {})
     assert out["own"]["named"] == "C1 net" and out["own"]["new"] and "bare" not in out
     assert out["other"] == {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
 
