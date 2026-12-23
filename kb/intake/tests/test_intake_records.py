@@ -472,6 +472,30 @@ def test_a_metric_read_from_the_caption_is_left_to_the_metric_step_when_it_names
     assert got == {"p1": "true-positive-count", "p2": "precision", "p3": "auroc"}
     assert sorted(x[-1] for x in asked) == ["fusions identified", "fusions identified again"]
     assert records.unsettled("", None) and records.unsettled("count", "heading") and not records.unsettled("auroc", "heading")
+    # a heading of one letter settles nothing: "r" is Pearson's in one paper and Spearman's in the next
+    assert records.unsettled("pearson", "label", "r") and records.unsettled("pearson", "label", "(R)")
+    assert not records.unsettled("pearson", "label", "Pearson r") and not records.one_letter("")
+
+
+def test_the_label_that_states_the_system_the_link_stage_read_is_written_not_the_first():
+    # a sheet with the data set in its first column and the method in its second
+    rows = [pred("p1", "0.4", ["Set A", "kmer", "AUROC"], system=None),
+            pred("p2", "0.5", ["Set A", "motif", "AUROC"], system=None, address="r2c1"),
+            pred("p3", "0.6", ["Set B", "kmer", "AUROC"], system=None, address="r3c1"),
+            pred("p4", "0.7", ["Set B", "AUROC"], system=None, address="r4c1")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    read = {"p1": "kmer", "p2": "Motif", "p3": "k-mer counts", "p4": "AUROC"}
+    out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: {"system_name": read[q["id"]]},
+                        records.Vocab(), systems=lambda candidates, title: {c["name"]: "method" for c in candidates})
+    names = {r["id"]: r["name"] for r in out["records"] if r["kind"] == "configuration"}
+    system_of = {r["id"]: next(x["target_id"] for x in r["links"] if x["relation"] == "system")
+                 for r in out["records"] if r["kind"] == "evaluation"}
+    got = {r["attributes"]["extraction_id"]: names[next(system_of[x["target_id"]] for x in r["links"] if x["target_id"] in system_of)]
+           for r in out["records"] if r["kind"] == "result"}
+    # a name no label states, and one that is the metric heading, leave the first label
+    assert got == {"p1": "kmer", "p2": "motif", "p3": "Set B", "p4": "Set B"}
+    assert out["counts"]["system_label_from_reading"] == 2
+    assert records.read_label({"labels": ["a  B"]}, "A b") == "a  B" and records.read_label({"labels": ["a"]}, "") == ""
 
 
 def test_a_value_with_no_system_label_takes_the_system_the_link_stage_read():

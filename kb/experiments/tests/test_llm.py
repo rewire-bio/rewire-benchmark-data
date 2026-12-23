@@ -322,12 +322,14 @@ def test_a_new_question_goes_to_the_local_model_and_a_stored_answer_is_still_use
 
 def test_a_local_answer_that_is_cut_or_not_json_is_not_kept(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "local")
+    # an answer that is no JSON is asked for once more, and only then given up
     replies = [{"done_reason": "length", "message": {"content": '{"x"'}}, {"done_reason": "stop", "message": {"content": "no"}},
+               {"done_reason": "stop", "message": {"content": "no again"}}, {"done_reason": "stop", "message": {"content": "no"}},
                {"done_reason": "stop", "message": {"content": '{"x": 1}'}}]
     s = llm.Session(tmp_path, 0.0)
     s.local = lambda name, *a: llm.local_record(name, replies.pop(0))
     stops = [s.ask("claude-opus-5-5", "sys", CONTENT, SCHEMA, 0)["stop_reason"] for _ in range(3)]
-    assert stops == ["max_tokens", "malformed", "end_turn"] and s.calls["failed"] == 2
+    assert stops == ["max_tokens", "malformed", "end_turn"] and s.calls["failed"] == 2 and not replies
     body = llm.local_body("m", "sys", [{"type": "text", "text": "a"}, {"type": "image", "source": {"media_type": "image/png", "data": "QQ=="}}], SCHEMA, 9)
     assert body["messages"][1] == {"role": "user", "content": "a", "images": ["QQ=="]} and body["format"] == SCHEMA
     assert body["options"]["num_predict"] == 9 and body["think"] is False and llm.local_model() == llm.LOCAL_DEFAULT
@@ -350,7 +352,11 @@ def test_a_new_question_goes_to_claude_through_the_machines_sign_in(tmp_path, mo
     assert got["data"] == {"x": 3} and got["model"] == "subscription:claude-sonnet-5-5" and got["cost_usd"] == 0.0
     assert asked[0].startswith("q\n\nAnswer with one JSON object") and s.spent == 0.0
     assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "q"}], SCHEMA, 0)["cached"] and len(asked) == 1
+    replies[:0] = ["still not json"]
     assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "b"}], SCHEMA, 0)["stop_reason"] == "malformed"
+    # the object is read out of a reply that puts a sentence round it
+    assert llm.subscription_record("m", 'Here it is:\n{"x": 4}\nDone.')["data"] == {"x": 4}
+    assert llm.braced("no braces") is None and llm.braced("{not json}") is None and llm.braced("x {} y") == {}
     assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "c"}], SCHEMA, 0)["stop_reason"] == "empty"
     assert llm.subscription_record("m", "x", "error_max_turns")["data"] is None
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}

@@ -208,7 +208,12 @@ class Session:
         if path.exists():
             self.calls["cached"] += 1
             return {**json.loads(path.read_text()), "cached": True}
-        record = (chat or self.local or local_chat)(name, system, content, schema, min(max_tokens, LOCAL_MAX_TOKENS))
+        ask = chat or self.local or local_chat
+        record = ask(name, system, content, schema, min(max_tokens, LOCAL_MAX_TOKENS))
+        if record["stop_reason"] == "malformed":
+            # an answer that is no JSON is asked for once more: read as no answer, a stage takes it
+            # for "nothing found" (the systems judge: no label is a system)
+            record = ask(name, system, content, schema, min(max_tokens, LOCAL_MAX_TOKENS))
         self.calls["paid" if record["data"] is not None else "failed"] += 1
         self.calls["local"] = self.calls.get("local", 0) + 1
         if record["data"] is not None:
@@ -284,13 +289,24 @@ def subscription_message(content: list[dict], schema: dict) -> dict | None:
     return {"type": "user", "message": {"role": "user", "content": blocks}, "parent_tool_use_id": None}
 
 
+def braced(text: str) -> dict | None:
+    """The JSON object inside a reply that wraps it in words, from its first brace to its last."""
+    start, end = text.find("{"), text.rfind("}")
+    try:
+        data = json.loads(text[start:end + 1]) if 0 <= start < end else None
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def subscription_record(name: str, text: str | None, stop: str = "end_turn") -> dict:
     data = None
     if text and stop == "end_turn":
         try:
             data = json.loads(FENCE.sub("", text.strip()))
         except ValueError:
-            stop = "malformed"
+            data = braced(text)  # the object with a sentence before or after it
+            stop = stop if data is not None else "malformed"
     elif stop == "end_turn":
         stop = "empty"
     return {"data": data if isinstance(data, dict) else None, "stop_reason": stop,

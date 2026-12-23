@@ -1182,6 +1182,18 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     assert systems(set(), {"a": out["other"], "b": out["other"]})["a"] == "model-a"  # a sure link is left alone
     assert systems({"a"}, {})["a"] == "model-a"  # and a doubted one the model was not asked about stands
 
+    # the model read the record's name with more words. With no answer from step two the record stands;
+    # when step two looked and answered "new", it is a system of its own ("Fast-BWA" beside "BWA")
+    class Named(Cat):
+        def __init__(self):
+            super().__init__()
+            self.store.records["model-a"] = {"name": "BWA"}
+
+    linked.settings["catalogue"] = Named
+    fuller = {"system": None, "named": "Fast-BWA", "quote": ""}
+    assert systems({"a"}, {"a": {**fuller, "new": False}})["a"] == "model-a"
+    assert systems({"a"}, {"a": {**fuller, "new": True}})["a"] is None
+
 
 UNDER = (
     b'<article><body><sec><title>Results</title><table-wrap id="t1"><label>Table 1</label>'

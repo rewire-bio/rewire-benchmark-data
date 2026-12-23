@@ -258,13 +258,19 @@ CONTEXT_CHARS, CONTEXT_SENTENCES = 300, 3
 GENERIC_METRICS = frozenset({"proportion", "count"})
 
 
-def unsettled(metric: str | None, read_from: str | None) -> bool:
+def unsettled(metric: str | None, read_from: str | None, label: str = "") -> bool:
     """Whether the rules' metric for a value is left to the metric step when it names another
-    concept: no metric, a generic one, or one read from the table's caption and not from the value's
-    own heading. A caption names what the table is about ("Improved precision in fusion detection",
-    "Throughput change is computed relative to ...") over columns that print other measures
-    ("fusions identified", "Throughput (tok/s)")."""
-    return not metric or metric in GENERIC_METRICS or read_from == "caption"
+    concept: no metric, a generic one, one read from the table's caption and not from the value's
+    own heading, or one read from a heading of a single letter. A caption names what the table is
+    about ("Improved precision in fusion detection", "Throughput change is computed relative to ...")
+    over columns that print other measures ("fusions identified", "Throughput (tok/s)"). A single
+    letter is what the paper's words make of it: "r" is Pearson's correlation in one paper and
+    Spearman's, by its caption, in the next."""
+    return not metric or metric in GENERIC_METRICS or read_from == "caption" or one_letter(label)
+
+
+def one_letter(label: str) -> bool:
+    return len(re.sub(r"[\W_]+", "", label or "")) == 1
 
 
 def defining_text(heading: dict, sentences: list[str]) -> list[str]:
@@ -332,6 +338,14 @@ def codes(preds: list[dict]) -> frozenset[str]:
     digits = {x.strip() for p in preds for x in p.get("row_labels") or p.get("labels") or [] if x.strip().isdigit()}
     lengths = {len(x) for x in digits if x.startswith("0") and len(x) > 1}
     return frozenset(x for x in digits if len(x) in lengths)
+
+
+def read_label(pred: dict, name: str) -> str:
+    """The label of a value that states `name`, the system the link stage read for it: the same
+    text, whatever its case and spacing. Empty when none does."""
+    want = re.sub(r"\s+", " ", name).strip().casefold()
+    labels = [*(pred.get("row_labels") or []), *(pred.get("column_labels") or [])] or pred.get("labels") or []
+    return next((t.strip() for t in labels if want and re.sub(r"\s+", " ", t).strip().casefold() == want), "")
 
 
 def system_label(pred: dict, vocab: "Vocab | None" = None, coded: frozenset[str] = frozenset()) -> str:
@@ -455,7 +469,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -473,7 +487,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         unnamed = {}
         for pred in doc["records"]:
             caption = pred.get("caption") or (captions(pred) if captions else "")
-            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and unsettled(*vocab.metric(pred, caption)[:2]):
+            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and unsettled(*vocab.metric(pred, caption)):
                 heading = heading_of(pred, caption, source_id)
                 unnamed.setdefault(heading["id"], heading)
         sentences = list(dict.fromkeys(p["context"] for p in doc["records"] if p["kind"] == "text" and p.get("context")))
@@ -500,7 +514,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
         direction = None
-        if unsettled(metric, read_from):
+        if unsettled(metric, read_from, metric_label):
             link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
             if link.get("metric") in vocab.valid and link["metric"] not in (SOURCE_DEFINED, metric):
                 metric, read_from = link["metric"], "link"
@@ -526,6 +540,13 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["system_label_from_link"] += 1
         else:
             label = system_label(pred, vocab, coded)
+            # The first label is where most tables name the system, but not all: a sheet that repeats
+            # the data set in its first column and names the method in its second. Where the link stage
+            # read the system's name and one of the value's own labels states it, that label is written.
+            stated = read_label(pred, matches[pred["pred_id"]].get("system_name") or "")
+            if stated and stated != label and not vocab.heading(stated) and not (pred.get("system") or "").strip():
+                label = stated
+                counts["system_label_from_reading"] += 1
         label = CITATION.sub("", label)
         if not label:
             # no label of the value names a system, but the link stage read one for it from the paper
