@@ -417,14 +417,18 @@ def name_labels(
     tweaks: frozenset[str] = frozenset(),
     votes: int = 1,
     workers: int = 1,
+    ceiling: float | None = None,
 ) -> tuple[dict | None, dict]:
     """{label: concept or None} for one paper, and the run record; None when a batch gave no answer.
     A paper's labels are asked in batches of link_metric.LABELS_PER_CALL, one agent run each, as the
     fixed step does: one run over hundreds of labels answers only some of them. In a workspace,
     `votes` > 1 runs each session that many times and keeps an answer only where more than half of
     the runs gave it (majority voting, as in self-consistency). `workers` > 1 runs that many workspace
-    sessions at once; answers do not depend on it."""
+    sessions at once; answers do not depend on it. `ceiling` is the most one paper's workspace sessions
+    may cost in this run: once it is paid, the sessions not yet started are not asked and their labels
+    stay unnamed (stored answers cost nothing, so a later run goes further)."""
     lm = legacy.module("link_metric")
+    paid: list[float] = []
     if space is not None:
         batches = sessions(headings, NEAR_LABELS if "near-labels" in tweaks else None)
     else:
@@ -436,6 +440,11 @@ def name_labels(
 
         def ask(n: int, of: int, batch: list[str]) -> tuple[list[dict], dict[str, str | None]]:
             done, ballots = [], []
+            if ceiling is not None and sum(paid) >= ceiling:
+                print(
+                    f"session {n}/{of}: {len(batch)} labels not asked, the paper's ${ceiling:.2f} is paid", flush=True
+                )
+                return done, {}
             for vote in range(votes):
                 task, asked, concepts = workspace_task(
                     title, headings, vocab, space, batch, vision, runner.context, tweaks, vote
@@ -444,6 +453,7 @@ def name_labels(
                 done.append(record)
                 ballots.append(answered(record, asked, concepts))
                 cost = 0.0 if record.get("cached") else record["cost_usd"]
+                paid.append(cost)
                 print(f"session {n}/{of}: {len(batch)} labels, {record['stop']}, ${cost:.3f}", flush=True)
             return done, majority(ballots)
 
@@ -572,6 +582,7 @@ def decide(
     votes: int = 1,
     strict: bool = False,
     workers: int = 1,
+    ceiling: float | None = None,
 ) -> tuple[dict[str, dict], list[dict]]:
     """link_metric.decide with the agent as matcher. Also returns one run record per paper.
     `readings` gives the papers whose agent also gets the reading tools. `on_paper(record)` is called
@@ -597,6 +608,7 @@ def decide(
                 tweaks,
                 votes,
                 workers,
+                ceiling,
             )
         except BudgetExceeded as stop:  # papers with stored answers after this one still replay
             if strict:

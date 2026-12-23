@@ -20,19 +20,25 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import legacy
+from kb.pipeline import arrows, headings, legacy
 from kb.pipeline.agent import harness, step
 from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue
 
 WRITER = "intake/records.py"
+WRITER_USD = 0.5  # the most the writer's own calls may cost a paper when the metric agent is on
 METRICS = "linking/link_metric.py"
 SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
 
 
 def writer():
     return legacy.file(WRITER, "kb_intake_records")
+
+
+def paper_files(work: Work) -> list[dict[str, Any]]:
+    """The paper's files as the extractor lays them out: path and sha256."""
+    return legacy.file("extractor/run.py", "kb_extractor_run").paper_files(work.model_dump())
 
 
 def source_of(work: Work) -> str | None:
@@ -85,9 +91,9 @@ class RecordsStage(Stage):
 
     @property
     def needs(self) -> tuple[str, ...]:  # type: ignore[override]
-        # the store toolset hands the agent the structure stage's document
-        store = step.chosen() and step.toolset() == "store"
-        return ("extract", "link", "structure") if store else ("extract", "link")
+        # the structured tables give a split table's later blocks their headings (kb/pipeline/headings.py),
+        # and the store toolset hands the agent the same document
+        return ("extract", "link", "structure")
 
     def ready(self) -> str | None:
         return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
@@ -103,7 +109,14 @@ class RecordsStage(Stage):
     def code_files(self) -> list[Path]:
         if not legacy.exists(WRITER):
             return []
-        return [Path(__file__), legacy.KB / WRITER, *SYSTEMS, *(step.CODE if step.chosen() else [])]
+        return [
+            Path(__file__),
+            Path(headings.__file__),
+            Path(arrows.__file__),
+            legacy.KB / WRITER,
+            *SYSTEMS,
+            *(step.CODE if step.chosen() else []),
+        ]
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
         extraction = inputs["extract"]
@@ -111,6 +124,11 @@ class RecordsStage(Stage):
         source_id = source_of(work)
         if not source_id:
             raise Skip("the main article has no source record to cite")
+        structured = inputs.get("structure")
+        if isinstance(structured, Structured):
+            placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
+            extraction = headings.headed(extraction, structured.document, placed)
+            extraction = arrows.tied(extraction, structured.document)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
@@ -123,7 +141,8 @@ class RecordsStage(Stage):
                 ctx.settings.get("cache", legacy.KB / "experiments/.cache"), cap, fallback=llm.FALLBACK
             ),
         )
-        session = make(ctx.budget.left)
+        # with the agent, the writer's own calls are a few one-line questions; the agent's go through `take`
+        session = make(ctx.budget.allow(WRITER_USD) if step.chosen() else ctx.budget.left)
         judge = ctx.settings.get("systems", legacy.module("systems").judge)
         name = ctx.settings.get("metrics")
         if name is None and legacy.exists(METRICS):
@@ -133,10 +152,10 @@ class RecordsStage(Stage):
         runner = None
         if agent:
             cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
-            runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.left)
+            runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.cap_usd)
+            runner.purse = ctx.budget  # its calls draw on the run's budget one by one, not on a share
             read = ctx.settings.get("read_object", lambda sha: None)
-            structured = inputs.get("structure")
-            document = structured.document if isinstance(structured, Structured) else None
+            document = structured.document if isinstance(structured, Structured) and step.toolset() == "store" else None
             metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document)
         try:
             out: dict[str, Any] = w.build(
@@ -159,7 +178,9 @@ class RecordsStage(Stage):
                 raise
             raise Stop(f"the API account has no credit left: {error}") from error
         finally:
-            ctx.budget.charge(session.spent + (runner.spent if runner else 0.0))
+            settled = getattr(runner, "settled", 0.0) if runner else 0.0
+            ctx.budget.own(settled)
+            ctx.budget.charge(session.spent + (runner.spent if runner else 0.0) - settled)
         return RecordBatch(
             work_id=work.work_id,
             records=out["records"],

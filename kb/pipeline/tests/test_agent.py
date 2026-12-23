@@ -160,6 +160,14 @@ def test_runner_failed_run_is_not_stored(tmp_path: Path) -> None:
     record = runner.run(Task("s", "p", [], []))
     assert record["is_error"] and runner.counts["failed"] == 1
     assert not (tmp_path / "llm").exists()
+    # the pipeline's runner keeps a run that used every turn, so the next run of the paper does not pay again
+    from kb.pipeline.agent import step
+
+    kept = step.runner("openrouter", "deepseek/deepseek-v4.1-flash", tmp_path / "kept", 1.0)
+    kept.query = scripted([], result(error=True))
+    assert kept.run(Task("s", "p", [], []))["cached"] is False and kept.counts["failed"] == 1
+    again = kept.run(Task("s", "p", [], []))
+    assert again["cached"] is True and not again["answers"] and kept.counts == {"cached": 1, "paid": 0, "failed": 1}
 
 
 def test_runner_keeps_answers_when_claude_code_exits_with_an_error(tmp_path: Path) -> None:
@@ -443,3 +451,102 @@ def test_nearest_skips_labels_left_out() -> None:
     assert metric.nearest(heading, {"mean": None, "test_auroc": "auroc"}) == "test_auroc"
     assert metric.nearest(heading, {"mean": "accuracy", "test_auroc": "auroc"}) == "mean"
     assert metric.nearest(heading, {"mean": None}) is None
+
+
+def test_a_task_waits_for_running_sessions_instead_of_stopping(tmp_path: Path) -> None:
+    import threading
+    import time
+
+    from kb.pipeline.agent.harness import worst_cost
+
+    model = "deepseek/deepseek-v4.1-flash"
+    worst = worst_cost(model, "s", "p0", 50)
+
+    async def slow(prompt: str, options: Any):
+        time.sleep(0.05)
+        async for m in scripted([], result(cost=0.001))(prompt, options):
+            yield m
+
+    # Room for one worst case at a time, not for two: the second waits for the first.
+    runner = Runner(tmp_path, worst * 1.5, "openrouter", model, max_turns=50, query=slow)
+    stopped: list[Exception] = []
+
+    def ask(n: int) -> None:
+        try:
+            runner.run(Task("s", f"p{n}", [], [], empty_ok=True))
+        except BudgetExceeded as error:  # pragma: no cover - the fault this test guards against
+            stopped.append(error)
+
+    threads = [threading.Thread(target=ask, args=(n,)) for n in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not stopped and runner.counts["paid"] == 3 and abs(runner.reserved) < 1e-9
+    with pytest.raises(BudgetExceeded):  # nothing is running, so there is nothing to wait for
+        Runner(tmp_path / "b", worst / 2, "openrouter", model, max_turns=50, query=slow).run(Task("s", "p", [], []))
+
+
+def test_a_runner_given_the_run_budget_draws_on_it_call_by_call(tmp_path: Path) -> None:
+    import threading
+
+    from kb.pipeline.agent.harness import worst_cost
+    from kb.pipeline.stage import Budget
+
+    model = "deepseek/deepseek-v4.1-flash"
+    worst = worst_cost(model, "s", "p0", 50)
+    budget = Budget(cap_usd=worst * 1.5, shares=4)
+    query = scripted([], result(cost=0.001))
+    # two papers' runners, each handed a share too small for one call, share the run's budget
+    runners = [Runner(tmp_path / str(n), worst / 4, "openrouter", model, max_turns=50, query=query) for n in range(2)]
+    for runner in runners:
+        runner.purse = budget
+    threads = [
+        threading.Thread(target=runners[n % 2].run, args=(Task("s", f"p{n}", [], [], empty_ok=True),)) for n in range(4)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    paid = sum(r.settled for r in runners)
+    assert paid > 0 and budget.spent_usd == pytest.approx(paid) and budget.held_usd == pytest.approx(0.0)
+    assert [r.counts["paid"] for r in runners] == [2, 2] and budget.mine == 0.0
+    budget.own(paid)
+    assert budget.mine == pytest.approx(paid, abs=1e-6)
+    assert budget.left == pytest.approx((budget.cap_usd - budget.spent_usd) / 4)
+    spent = Budget(cap_usd=worst / 2)
+    runners[0].purse = spent
+    with pytest.raises(BudgetExceeded):  # it cannot fit alone
+        runners[0].run(Task("s", "other", [], []))
+    assert spent.held_usd == 0.0
+
+
+def test_an_agent_that_does_not_start_in_time_is_started_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tries: list[int] = []
+
+    def flaky(fails: int, message: str):
+        async def query(prompt: str, options: Any):
+            tries.append(1)
+            if len(tries) <= fails:
+                raise Exception(message)
+            async for m in scripted([], result(cost=0.0))(prompt, options):
+                yield m
+
+        return query
+
+    model = "deepseek/deepseek-v4.1-flash"
+    slow = Runner(tmp_path / "a", 5.0, "openrouter", model, query=flaky(2, "Control request timeout: initialize"))
+    assert slow.run(Task("s", "p", [], [], empty_ok=True))["cached"] is False and len(tries) == 3
+    assert "starting it again" in capsys.readouterr().out and abs(slow.reserved) < 1e-9
+    tries.clear()
+    never = Runner(tmp_path / "b", 5.0, "openrouter", model, query=flaky(9, "Control request timeout: initialize"))
+    with pytest.raises(Exception, match="timeout"):
+        never.run(Task("s", "p", [], []))
+    assert len(tries) == 3 and abs(never.reserved) < 1e-9
+    tries.clear()
+    broken = Runner(tmp_path / "c", 5.0, "openrouter", model, query=flaky(9, "boom"))
+    with pytest.raises(Exception, match="boom"):  # any other fault is not asked again
+        broken.run(Task("s", "p", [], []))
+    assert len(tries) == 1

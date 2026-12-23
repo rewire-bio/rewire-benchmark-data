@@ -65,7 +65,7 @@ def table_text(index: Index, table: str, labels: list[str]) -> str:
         lines += ["The paper on this table:", *(f"- {cut(p['text'], SENTENCE_CHARS)}" for p in said)]
     shown = {p["id"] for p in said}
     defined = []
-    for label in sorted({x for x in labels if 0 < len(x.split()) <= 3}, key=len)[:LABELS]:
+    for label in sorted({x for x in labels if 0 < len(x.split()) <= 3}, key=lambda x: (len(x), x))[:LABELS]:
         for p in index.find(label, DEFINED):
             if p["id"] not in shown:
                 shown.add(p["id"])
