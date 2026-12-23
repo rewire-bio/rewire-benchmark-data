@@ -10,6 +10,7 @@ A label is not a system when it names something else:
 - a hyperparameter, setting name, table section heading or group of systems ("Supervised methods")
 - a rule that combines systems without being one itself ("at least two callers"), unless the paper presents it as its method
 - a bare number or code with no name
+- a change made to a system, printed without the system's name: a row of an ablation or a variant table such as "+ BPMF Embeddings", "- hit labels", "w/o labels", "without screen description", "with SVD initialization", "no pretraining". The system is the one the row changes, and it is named elsewhere. (A label that names the system and the change together, "AssayFormer + GRPO", is a system.)
 
 Use the paper title and the context given with each label. When the context does not let you tell, answer that it is not a system.
 
