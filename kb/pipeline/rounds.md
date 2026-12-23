@@ -10,6 +10,17 @@ Write the row whether the change is kept or not, so an idea that failed is not t
 run report (artifact of the run) holds the per-paper counts and, since round 9, examples of the
 cells each step lost.
 
+## Closed ideas
+
+Not to be tried again unless the person who closed it reopens it.
+
+- **Majority voting** (several runs of the same question, the answer most runs give). Closed by Tim,
+  23 Dec 2026. Tested on the metric agent (`--votes 3`, PR 768; `kb/pipeline/agent/rounds.md`, "Paid
+  models through OpenRouter" and "Research and candidate changes"): three votes scored 42 of 69 on
+  the hard set against 45, 34 and 42 for single runs, so it is steadier and not higher, at three
+  times the calls. The misses are systematic, the same in every run, which votes cannot fix. A vote
+  of three Claude models in the linker (round 19) was cancelled before it ran, on cost.
+
 | # | Date (UTC) | Run | Change tried | Cells | Extr. | Rec. | Linked | Metric | Ready (e2e) | Kept? |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 19 Dec 00:13 | 50412422737 | first full replay | 11,393 | | | | | 0.0007 | scoring artefact, fixed by PR 707 |
