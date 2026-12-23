@@ -643,3 +643,48 @@ def test_a_name_that_cuts_a_version_number_is_no_match(tmp_path):
     assert match.ranked({**base, "id": "1", "labels": ["DNABERT-2.1", "MCC"]}, cat)["system"] is None
     assert match.ranked({**base, "id": "2", "labels": ["DNABERT-2 large", "MCC"]}, cat)["system"] == "m-dnabert2"
     assert match.cut_version(["v", "1", "2"], 2, 3) and not match.cut_version(["a", "2"], 0, 2)
+
+
+def test_the_store_walks_end_on_a_missing_record_a_loop_or_another_kind():
+    store = Store.__new__(Store)
+    records = [
+        rec("m-a", "model", "A", links=[("alias_of", "m-b")]),
+        rec("m-b", "model", "B", links=[("alias_of", "m-a")]),
+        rec("t-1", "task", "Task", links=[("part_of", "t-1")]),
+        rec("d-a", "dataset", "A", links=[("same_data_as", "d-b")]),
+        rec("d-b", "dataset", "B", links=[("same_data_as", "d-a")]),
+        rec("r-1", "result", "no evaluation"),
+    ]
+    store.records = {r["id"]: r for r in records}
+    store.same = {}
+    assert store.system(None) is None and store.system(store.records["m-a"]) is None  # aliases in a ring
+    assert store.system(store.records["t-1"]) is None  # a task is no system
+    assert store.benchmark(store.records["t-1"]) is None  # its own parent, for ever
+    assert store.dataset(store.records["d-a"]) is None  # the same data in a ring
+    assert store.truth(store.records["r-1"]) == {"system": None, "benchmark": None, "dataset": None}
+
+
+def test_the_score_command_reports_what_a_model_run_spent(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    made = []
+
+    def session(cache, cap, fallback):
+        made.append((cap, fallback))
+        return SimpleNamespace(spent=0.25, answers_cost=0.5, calls=3)
+
+    fake = SimpleNamespace(
+        llm=SimpleNamespace(Session=session, FALLBACK="fallback-model"),
+        match_all=lambda items, catalogue, records, session: {
+            i["id"]: {"system": None, "benchmark": None, "dataset": None} for i in items
+        },
+    )
+    monkeypatch.setitem(sys.modules, "link_model", fake)
+    monkeypatch.setattr(score, "LEDGER", tmp_path / "ledger.jsonl")
+    assert score.main(["--matcher", "model", "--set", "gold", "--papers", "2", "--cap-usd", "1", "--record", "m"]) == 0
+    entry = json.loads((tmp_path / "ledger.jsonl").read_text())
+    assert (entry["cost_usd"], entry["calls"], entry["papers"]) == (0.5, 3, 2) and made == [(1.0, "fallback-model")]
+    assert "spend: paid $0.25 this run, answers worth $0.50, calls 3" in capsys.readouterr().out
+    items = score.first_papers(benchmark.load("gold"), 1)
+    store = Store()
+    assert set(score.run("ranked", items, Catalogue(store, store.reach()))) == {"system", "benchmark", "dataset"}
