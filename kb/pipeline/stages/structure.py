@@ -33,6 +33,7 @@ from kb.pipeline.contracts import EvalResult, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
 from kb.pipeline.stages.archive import release_object
 from kb.pipeline.structure import pdf, store
+from kb.pipeline.structure import read as readers
 
 MARKUP = ("article-xml", "article-html")
 MAX_BYTES = 60_000_000
@@ -47,6 +48,22 @@ def chosen_reader() -> str:
             f"PIPELINE_TABLE_READER must be {RULES} or one of {', '.join(table_reader.PRICES)}, not {name!r}"
         )
     return name
+
+
+def read_in_place(work: Work) -> set[str]:
+    """The files of a work that are unpacked copies of members the store reads inside their zip.
+    Such a member has one address, the zip's sha256 and its path, so the copy is not read again.
+    Members of other packed files, of packed files inside a zip, and members too large to be read
+    in place are read as the files they are."""
+    packed = {f.sha256: f for f in work.files}
+    out = set()
+    for f in work.files:
+        source = getattr(f, "unpacked_from", None) or {}
+        zipped = packed.get(source.get("sha256", ""))
+        if (zipped is not None and getattr(zipped, "packed_kind", None) == "zip" and "!/" not in source["member"]
+                and (zipped.bytes or 0) <= MAX_BYTES and (f.bytes or 0) <= readers.MAX_MEMBER_BYTES):  # fmt: skip
+            out.add(f.sha256)
+    return out
 
 
 class StructureStage(Stage):
@@ -66,7 +83,10 @@ class StructureStage(Stage):
         read = ctx.settings.get("read_object", release_object)
         has_markup = any(f.role in MARKUP for f in work.files)
         files, unread = [], {}
+        in_place = read_in_place(work)
         for f in sorted(work.files, key=lambda f: (f.role, f.sha256)):
+            if f.sha256 in in_place:
+                continue  # read as a member of its zip, which is where its address points (rule A25)
             data = None if (f.bytes or 0) > MAX_BYTES else read(f.sha256)
             if data is None:
                 unread[f"{f.sha256[:12]}:{f.role}"] = (

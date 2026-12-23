@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 2.0, 2026-12-23. Owner: Tim Richardson.
+Version 2.1, 2026-12-23. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -145,7 +145,7 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 | Entity | Required | Written when known |
 | --- | --- | --- |
 | Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories` |
-| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords` |
+| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6) |
 | Source record, code repository, licence | `@id`, `@type`, `name` | What the record or licence says about itself; `rw:relation` on a repository |
 
 RO-Crate requires a `datePublished` and a `license` on the root, and we often know neither. The
@@ -227,6 +227,35 @@ Rule A3 keeps them; no more are added.
 | A21 | A stage that reads code at a link MUST record the repository and the commit it read in its output, and MUST NOT store the code in the bucket or in git. | `kb/extractor/tests/test_run.py::test_result_files_of_the_papers_own_repository_are_extracted_with_their_origin` |
 | A22 | A reader MUST take a work's code links from the index or the metadata. It MUST NOT search the work's files for them. | Gap G13 |
 
+### 4.6 Packed files
+
+A supplement often arrives as a zip, a gzip or a tar. It is stored as fetched (A2), and what it holds
+is then filed beside it, so that the index names every file a reader can open and no reader has to
+unpack anything (Tim, 23 December 2026). `kb/archive/unpack.py` does this in every build.
+
+A packed file is a zip, gzip, tar, bzip2, xz, 7z, rar or zstd file, told from its bytes. A spreadsheet,
+a Word file or another document in a zip container is not packed. Each file inside a packed file, at
+any depth, is a member. Its path is the path inside the packed file; a member of a packed member has
+the path `<packed member>!/<path inside it>`; a compressed tar counts as one packed file.
+
+| Where | Holds |
+| --- | --- |
+| `rw:packedKind` on a File, `packed_kind` in `files.jsonl` | The kind of packed file. The metadata also says `none` for a file that was looked at and is not packed, so it is fetched once |
+| `rw:unpackedFrom` and `rw:member` on a File, `unpacked_from` (`sha256`, `member`) in `files.jsonl` | For a member: the packed file of the same work it came out of, and its path there |
+| `rw:notUnpacked` on a File, `not_unpacked` in `files.jsonl` | For a packed file whose members are not filed: why |
+
+A member is filed under its packed file's role (`other` when that role fixes a name), in a folder named
+after the packed file: `supplements/supplementaryFiles.zip` gives `supplements/supplementaryFiles/<path>`.
+It takes the packed file's licence, source ids and retrieval date, and has no `origin` of its own.
+Empty members and operating system litter (`__MACOSX/`, `.DS_Store`, `Thumbs.db`) are not filed.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A23 | Every member of a packed file MUST be filed as a file of the same work, with `unpacked_from` naming the packed file and the member's path. A member whose bytes the work already holds is not filed twice. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_members_are_read_through_every_layer` |
+| A24 | A packed file MUST be left packed, with the reason in `not_unpacked` and in `left_packed` of `index/report.json`, when it holds over 5,000 members, a member over 200 MiB, over 2 GiB in all, packed files nested deeper than 5, when it cannot be read, or when it is a repository snapshot from a code host (A20). | `kb/archive/tests/test_archive.py::test_the_limits_leave_a_file_packed`, `kb/archive/tests/test_archive.py::test_what_is_left_packed_says_why` |
+| A25 | The packed file MUST stay in the work under its name (A3, A4), and whether a file is packed MUST be decided from its bytes. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_a_packed_file_is_told_from_its_bytes` |
+| A26 | A place has one address. A member the source store reads inside its zip is cited as the zip's sha256 and the member path (section 7), and the store MUST NOT read its unpacked copy as well. A member the store cannot read in place (out of a gzip or a tar, inside a packed member, or over the store's member limit) is cited by its own sha256. | `kb/pipeline/tests/test_stage_structure.py::test_a_member_of_a_zip_has_one_address_the_zip_and_its_path` |
+
 ## 5. Layer 2: the bucket index
 
 `index/` says what the archive holds. It is rebuilt in full by every build and never edited.
@@ -234,7 +263,7 @@ Rule A3 keeps them; no more are added.
 | File | One line per | Schema |
 | --- | --- | --- |
 | `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags`, and `code_repositories` (links only, as in the work metadata) when the work has any | [index-work](schemas/index-work.schema.json) |
-| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence` | [index-file](schemas/index-file.schema.json) |
+| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, and for a packed file or a member `packed_kind`, `not_unpacked`, `unpacked_from` (section 4.6) | [index-file](schemas/index-file.schema.json) |
 | `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
 | `report.json` | Counts and what the last build did | |
 

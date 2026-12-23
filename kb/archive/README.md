@@ -53,6 +53,10 @@ take a name already used gets `-2`, `-3` before its extension, oldest first.
 Files are stored exactly as fetched, uncompressed: the sha256 in the inventory is the sha256 of
 the file in the bucket and of the original download.
 
+A zip, gzip or tar is kept as fetched too, and every file inside it is also filed beside it, in a
+folder named after the packed file (`supplements/data.zip` gives `supplements/data/...`). Each of
+those files says which packed file it came out of (`rw:unpackedFrom`) and its path there (`rw:member`).
+
 ## The metadata file
 
 `ro-crate-metadata.json` is an [RO-Crate 1.2](https://www.researchobject.org/ro-crate/) metadata

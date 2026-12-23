@@ -1,4 +1,21 @@
 {
+ "$defs": {
+  "Link": {
+   "additionalProperties": false,
+   "description": "A link to another entity of the same document. RO-Crate allows no other nested object.",
+   "properties": {
+    "@id": {
+     "title": "@Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "@id"
+   ],
+   "title": "Link",
+   "type": "object"
+  }
+ },
  "additionalProperties": true,
  "description": "One `File` entity of a work's ro-crate-metadata.json.",
  "properties": {
@@ -41,6 +58,67 @@
    ],
    "title": "Rw:Role",
    "type": "string"
+  },
+  "rw:packedKind": {
+   "anyOf": [
+    {
+     "enum": [
+      "zip",
+      "gzip",
+      "tar",
+      "bzip2",
+      "xz",
+      "7z",
+      "rar",
+      "zstd"
+     ],
+     "type": "string"
+    },
+    {
+     "const": "none",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Packedkind"
+  },
+  "rw:notUnpacked": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Notunpacked"
+  },
+  "rw:unpackedFrom": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/Link"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
+  },
+  "rw:member": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Member"
   }
  },
  "required": [
