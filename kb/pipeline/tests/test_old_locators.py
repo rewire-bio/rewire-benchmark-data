@@ -14,6 +14,7 @@ from kb.pipeline.contracts import Work
 from kb.pipeline.structure import read, store
 from kb.pipeline.structure.locate import Locator
 
+PDF = b"%PDF-1.7 its pages are never parsed here"
 CSV = b"model,AUROC,AUPRC\nAlpha,0.91,0.50\nBeta,0.80,0.50\n"
 XML = b"""<article><body><sec><p>Text.</p><table-wrap><label>Table 2</label><caption><p>Scores on ClinVar</p></caption>
 <table><tr><th>Model</th><th>MCC</th></tr><tr><td>Alpha</td><td>0.42</td></tr><tr><td>Beta</td><td>0.91</td></tr></table>
@@ -70,6 +71,7 @@ def test_the_report_counts_every_result_and_changes_none(tmp_path: Path, monkeyp
         result(4, "gone", "1", "Table 1"),
         result(5, "s3", "1", "Table 1"),
         result(6, "s1", "0.91", "cell B2", locator={"address": {"file": "x"}}),  # has one already
+        result(7, "s4", "0.5", "Table 3"),  # printed in a PDF, which is not parsed
     ]
     folder = tmp_path / "results"
     folder.mkdir()
@@ -85,22 +87,23 @@ def test_the_report_counts_every_result_and_changes_none(tmp_path: Path, monkeyp
         {"work_id": "a", "kind": "paper", "files": [file(CSV, "supplement", "text/csv", ["s1"]),
                                                     file(XML, "article-xml", "application/xml", ["s2"])]},
         {"work_id": "b", "kind": "paper", "files": [file(b"not held", "supplement", "text/csv", ["s3"])]},
+        {"work_id": "c", "kind": "paper", "files": [file(PDF, "article-pdf", "application/octet-stream", ["s4"])]},
     ]  # fmt: skip
     monkeypatch.setattr(old.works_of, "from_repository", lambda: [])
     monkeypatch.setattr(old.works_of, "from_index", lambda index, known: [Work.model_validate(w) for w in works])
     objects = tmp_path / "objects"
     objects.mkdir()
-    for data in (CSV, XML):
+    for data in (CSV, XML, PDF):
         (objects / sha(data)).write_bytes(data)
     keys, out = tmp_path / "keys.tsv", tmp_path / "out"
     assert old.main(["plan", "--index", str(tmp_path), "--keys", str(keys)]) == 0
-    assert f"{sha(CSV)}\tarchive/supplement\n" in keys.read_text() and len(keys.read_text().splitlines()) == 3
+    assert f"{sha(CSV)}\tarchive/supplement\n" in keys.read_text() and len(keys.read_text().splitlines()) == 4
     run = ["run", "--index", str(tmp_path), "--objects", str(objects), "--out", str(out)]
     assert old.main(run) == 0
     got = json.loads((out / "report.json").read_text())
-    assert got["results"] == 5 and got["confirmed"] == 2 and got["confirmed_share"] == 0.4
+    assert got["results"] == 6 and got["confirmed"] == 2 and got["confirmed_share"] == 0.3333
     assert got["outcome"] == {
-        "named cell": 1, "words agree": 1, old.VALUE_ONLY: 1, old.NOT_READ: 1,
+        "named cell": 1, "words agree": 1, old.VALUE_ONLY: 1, old.NOT_READ: 1, old.IN_PDF: 1,
         "the source has no file in the archive": 1,
     }  # fmt: skip
     placed = [json.loads(x) for x in (out / "addresses.jsonl").read_text().splitlines()]
@@ -124,3 +127,33 @@ def test_the_report_counts_every_result_and_changes_none(tmp_path: Path, monkeyp
     assert json.loads((out / "report.json").read_text())["outcome"]["the work could not be read: ValueError"] == 3
     assert old.report([], 0)["confirmed_share"] is None
     capsys.readouterr()
+
+
+def test_a_result_read_under_two_works_is_counted_once() -> None:
+    found = {"id": "r1", "work_id": "b", "how": "named cell", "address": {"file": "x", "kind": "csv-cell"}}
+    rows = [{"id": "r1", "work_id": "a", "how": old.NOWHERE, "address": None}, found, {**found, "work_id": "c"}]
+    assert old.once(rows) == [found]
+    assert old.report(old.once(rows), 2)["outcome"]["the source has no file in the archive"] == 1
+
+
+def test_a_value_no_cell_prints_says_where_else_it_may_be(monkeypatch) -> None:
+    def job(*datas: bytes):
+        files = [
+            {
+                "sha256": sha(d),
+                "role": "supplement",
+                "media_type": "text/csv",
+                "bytes": len(d),
+                "source_ids": ["s"],
+                "path": "p",
+            }
+            for d in datas
+        ]
+        work = Work.model_validate({"work_id": "w", "kind": "paper", "files": files})
+        return work, work.files, {"s": [{"id": "r", "value": "0.123", "text": "Table 9"}]}
+
+    held = {sha(d): d for d in (CSV, PDF)}
+    assert old.one(job(CSV), held.get)[0]["how"] == old.NOWHERE
+    assert old.one(job(CSV, PDF), held.get)[0]["how"] == old.WITH_PDF
+    monkeypatch.setattr(old.read, "MAX_TABLE_CELLS", 4)
+    assert old.one(job(CSV), held.get)[0]["how"] == old.CUT

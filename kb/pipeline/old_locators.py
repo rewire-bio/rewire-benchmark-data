@@ -48,6 +48,9 @@ TABLE = re.compile(r"\btable\s*\.?\s*(s?\d+[a-z]?)\b", re.I)
 CONFIRMED = ("named cell", "words agree")
 NOT_READ = "none of the source's files is read by the store"
 NOWHERE = "no cell prints the value"
+WITH_PDF = "no cell prints the value, and the work also holds a PDF"
+CUT = "no cell prints the value, and a table of the work was cut at the size limit"
+IN_PDF = "the source is a PDF, whose tables this report does not read"
 SEVERAL = "several cells fit"
 VALUE_ONLY = "value only"
 ELSEWHERE = "the named cell prints something else"
@@ -149,7 +152,12 @@ def one(job: Job, get: Callable[[str], bytes | None]) -> list[dict]:
     then in the work's other files (a supplement is often filed under another record)."""
     work, files, mine = job
     held = [(f.sha256, f.role, f.sha256[:12], data) for f in files if (data := get(f.sha256)) is not None]
-    locator = Locator(store.build(work.work_id, held))
+    # Without a table reader the store takes only prose from a PDF, and parsing it is most of the time.
+    pdfs = {sha for sha, _, _, data in held if data.startswith(b"%PDF")}
+    held = [h for h in held if h[0] not in pdfs]
+    document = store.build(work.work_id, held)
+    locator = Locator(document)
+    cut = any("not read: the table has" in why for why in document.unread.values())
     data_of, cache = {sha: data for sha, _, _, data in held}, {}
     rows = []
     for source, items in mine.items():
@@ -160,9 +168,23 @@ def one(job: Job, get: Callable[[str], bytes | None]) -> list[dict]:
                 found, how = place(r["value"], r["text"], [f.sha256 for f in files], locator)
             if found and read.resolve(found, data_of[found.file], found.file[:12], cache) != found.exact:
                 found, how = None, "the address does not lead back to the text"
+            if how == NOT_READ and pdfs & set(own):
+                how = IN_PDF
+            elif how == NOWHERE and (pdfs or cut):  # where the value may be printed instead
+                how = WITH_PDF if pdfs else CUT
             address = found.model_dump(exclude_none=True) if found else None
             rows.append({"id": r["id"], "work_id": work.work_id, "how": how, "address": address})
     return rows
+
+
+def once(rows: list[dict]) -> list[dict]:
+    """One row per result: a source record filed under two works is read twice, and the row that
+    found an address is the one kept."""
+    best: dict[str, dict] = {}
+    for r in rows:
+        if r["id"] not in best or (r["address"] and not best[r["id"]]["address"]):
+            best[r["id"]] = r
+    return list(best.values())
 
 
 def report(rows: list[dict], total: int) -> dict:
@@ -222,14 +244,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     reader = Reader(args.objects)
     if args.workers > 1:  # pragma: no cover - the same calls in other processes
-        with ProcessPoolExecutor(args.workers, max_tasks_per_child=20) as pool:
+        # No max_tasks_per_child: on Python 3.12 a pool that replaces its workers stops for good
+        # after a few hundred tasks, which held the first real runs until their time limit.
+        with ProcessPoolExecutor(args.workers) as pool:
             rows = [r for part in pool.map(reader, todo) for r in part]
     else:
         rows = [r for job in todo for r in reader(job)]
+    rows = once(rows)
     out = report(rows, sum(len(v) for v in by_source.values()))
     args.out.mkdir(parents=True, exist_ok=True)
     placed = [r for r in rows if r["address"]]
     (args.out / "addresses.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in placed))
+    every = [{"id": r["id"], "work_id": r["work_id"], "how": r["how"]} for r in rows]
+    (args.out / "outcomes.jsonl").write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in every))
     (args.out / "report.json").write_text(json.dumps(out, indent=1) + "\n")
     print(json.dumps(out, indent=1))
     return 0
