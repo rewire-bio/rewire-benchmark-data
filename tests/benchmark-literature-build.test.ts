@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { asProcess, runScript } from "./helpers/run-script";
 import { getLiterature, parseCsv, validateLiterature } from "../lib/benchmark-literature";
 
 describe("literature build validators", () => {
-  it("distinguishes model and dataset versions while rejecting repeated evidence in both validators", () => {
+  it("distinguishes model and dataset versions while rejecting repeated evidence in both validators", async () => {
     const { papers, results } = getLiterature();
     const modelRevision = { ...results[0], id: "model-revision", model_version: "another-model-revision" };
     const datasetRevision = { ...results[0], id: "dataset-revision", dataset_version: "another-dataset-release" };
@@ -28,7 +28,7 @@ describe("literature build validators", () => {
           columns.join(","),
           ...rows.map((row) => columns.map((column) => encode(row[column])).join(",")),
         ].join("\n"));
-        const run = spawnSync(process.execPath, [validator], { cwd: root, encoding: "utf8" });
+        const run = asProcess(await runScript(validator, { cwd: root }));
         if (valid) expect(run.status, run.stderr).toBe(0);
         else {
           expect(run.status).not.toBe(0);
@@ -40,7 +40,7 @@ describe("literature build validators", () => {
     }
   });
 
-  it("also rejects missing scores and malformed quoted fields during build validation", () => {
+  it("also rejects missing scores and malformed quoted fields during build validation", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "rewire-literature-"));
     const fixture = path.join(root, "data", "benchmark-literature");
     const validator = path.resolve("scripts/validate-benchmark-literature.mjs");
@@ -56,7 +56,7 @@ describe("literature build validators", () => {
           return encode(result[column as keyof typeof result]);
         }).join(","));
         fs.writeFileSync(path.join(fixture, "results.csv"), [columns.join(","), ...rows].join("\n"));
-        const run = spawnSync(process.execPath, [validator], { cwd: root, encoding: "utf8" });
+        const run = asProcess(await runScript(validator, { cwd: root }));
         expect(run.status).not.toBe(0);
         expect(run.stderr).toContain(expected);
       }

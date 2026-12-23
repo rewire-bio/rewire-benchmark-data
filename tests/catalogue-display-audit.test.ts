@@ -2,10 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { spawnSync } from "node:child_process";
 import { expect, it } from "vitest";
+import { asProcess, runScript } from "./helpers/run-script";
 
-it("audits immutable inputs, classifies empty conditions and rejects broken references", () => {
+it("audits immutable inputs, classifies empty conditions and rejects broken references", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rewire-display-audit-"));
   try {
     const record = {
@@ -37,19 +37,9 @@ it("audits immutable inputs, classifies empty conditions and rejects broken refe
         }) + "\n",
       ),
     );
-    const run = (output: string) =>
-      spawnSync(
-        process.execPath,
-        [
-          "scripts/omics/audit-display-data.mjs",
-          "--release-dir",
-          root,
-          "--output",
-          path.join(root, output),
-        ],
-        { encoding: "utf8" },
-      );
-    expect(run("first").status).toBe(0);
+    const run = async (output: string) =>
+      asProcess(await runScript("scripts/omics/audit-display-data.mjs", { args: ["--release-dir", root, "--output", path.join(root, output)] }));
+    expect((await run("first")).status).toBe(0);
     const summary = JSON.parse(
       fs.readFileSync(path.join(root, "first/summary.json"), "utf8"),
     );
@@ -59,7 +49,7 @@ it("audits immutable inputs, classifies empty conditions and rejects broken refe
     expect(fs.readFileSync(path.join(root, "catalogue.json.gz"))).toEqual(
       input,
     );
-    expect(run("first").status).not.toBe(0);
+    expect((await run("first")).status).not.toBe(0);
     fs.writeFileSync(
       path.join(root, "catalogue.json.gz"),
       gzipSync(
@@ -69,7 +59,7 @@ it("audits immutable inputs, classifies empty conditions and rejects broken refe
         }),
       ),
     );
-    expect(run("broken").status).toBe(1);
+    expect((await run("broken")).status).toBe(1);
     expect(
       JSON.parse(
         fs.readFileSync(path.join(root, "broken/findings.json"), "utf8"),
