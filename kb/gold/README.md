@@ -28,7 +28,8 @@ change is a new version.
 
 These tags and `harness-freeze-20261207` were removed from GitHub with the history cut of 23 December 2026
 (`maintenance/history-2026-12-23/`). They name commits of the old history, which is kept in the backup that
-record names. `protocol/overlap_check.py` needs the freeze tag restored from that backup to run again.
+record names. The six files `protocol/overlap_check.py` compares against are kept as they were at the freeze
+tag in `protocol/frozen/harness-freeze-20261207/`.
 
 ## Pre-pass rules
 
