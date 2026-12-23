@@ -8,7 +8,7 @@ For each extracted value:
 
 - The value must parse as one number (a spread in brackets or after a plus-minus sign is allowed).
 - The metric is resolved against the metric vocabulary from the value's labels, nearest first
-  (kb/extract.py, as kb/promote.py does), then from the caption of its table when the caption
+  (kb/extract.py), then from the caption of its table when the caption
   names exactly one metric. A value whose metric does not resolve is not written; its printed
   metric name is counted in `metric_requests`.
 - The system, benchmark and dataset are found with a matcher from kb/linking (`ranked` by default),
@@ -251,6 +251,11 @@ def heading_of(pred: dict, caption: str, paper: str) -> dict:
 
 
 CONTEXT_CHARS, CONTEXT_SENTENCES = 300, 3
+# What the rules name a heading that says only "a share" or "a number" ("Frac. hits (%)" under a
+# caption with "fraction of", "# genes"). The paper often means something more specific (a fraction
+# of all hits found is recall), so the metric step is asked about such a heading too, and its answer
+# is taken when it names another concept.
+GENERIC_METRICS = frozenset({"proportion", "count"})
 
 
 def defining_text(heading: dict, sentences: list[str]) -> list[str]:
@@ -459,7 +464,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         unnamed = {}
         for pred in doc["records"]:
             caption = pred.get("caption") or (captions(pred) if captions else "")
-            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and not vocab.metric(pred, caption)[0]:
+            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and (vocab.metric(pred, caption)[0] or "") in {"", *GENERIC_METRICS}:
                 heading = heading_of(pred, caption, source_id)
                 unnamed.setdefault(heading["id"], heading)
         sentences = list(dict.fromkeys(p["context"] for p in doc["records"] if p["kind"] == "text" and p.get("context")))
@@ -486,9 +491,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
         direction = None
-        if not metric:
+        if not metric or metric in GENERIC_METRICS:
             link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
-            if link.get("metric") in vocab.valid and link["metric"] != SOURCE_DEFINED:
+            if link.get("metric") in vocab.valid and link["metric"] not in (SOURCE_DEFINED, metric):
                 metric, read_from = link["metric"], "link"
                 metric_label = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or metric).strip()
                 direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None

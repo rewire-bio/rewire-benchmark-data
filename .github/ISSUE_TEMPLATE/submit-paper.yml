@@ -6,12 +6,12 @@ body:
     attributes:
       value: |
         Submit a DOI, PMCID, preprint URL, publisher URL, or spreadsheet attachment.
-        A maintainer reads the submission and applies the `paper` label. That archives the source bytes, builds deterministic table candidates, grounds unambiguous models, datasets, and tasks, and posts an automated literature QC report back to this issue.
+        A maintainer reads the submission and passes the paper to the archival agent, which archives its files. The pipeline then reads the archived paper into records.
   - type: input
     id: target
     attributes:
       label: Paper identifier or URL
-      description: Provide a DOI (`10.xxxx/...`), PMCID (`PMC...`), bioRxiv/medRxiv/arXiv URL, or publisher article URL. If you are attaching a file below instead, write `attached` (for repository files committed under `inbox/`, open a pull request or push to `main`).
+      description: Provide a DOI (`10.xxxx/...`), PMCID (`PMC...`), bioRxiv/medRxiv/arXiv URL, or publisher article URL. If you are attaching a file below instead, write `attached`.
       placeholder: "e.g. 10.1038/s41588-023-01465-0 or PMC1234567"
     validations:
       required: true

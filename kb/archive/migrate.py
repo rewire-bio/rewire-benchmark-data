@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "kb" / "works"))
 import build as works_build  # noqa: E402
 import crate  # noqa: E402
 import ocfl_store as ocfl  # noqa: E402
+import program_source  # noqa: E402
 
 USER = {"name": "rewire-bio archive", "address": "https://github.com/rewire-bio/rewire-benchmark-data"}
 
@@ -154,10 +155,24 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
     return [merged[k] for k in sorted(merged)]
 
 
+def without_new_code(works: list[dict], archived: dict[str, dict]) -> tuple[list[dict], list[dict]]:
+    """The works without code copied from a code host that the archive does not hold yet, and what
+    was left out. The archive records where that code is; what it already holds stays."""
+    kept, refused = [], []
+    for w in works:
+        held = archived[w["work_id"]]["inventory"]["manifest"] if w["work_id"] in archived else {}
+        code = [f for f in w["files"] if f["sha256"] not in held and program_source.copied_from_a_code_host(f.get("origin"))]
+        refused += [{"work_id": w["work_id"], "sha256": f["sha256"], "origin": f["origin"]} for f in code]
+        files = [f for f in w["files"] if f not in code]
+        if files or not code or held or w.get("code_repositories"):
+            kept.append({**w, "files": files})
+    return kept, refused
+
+
 def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, created: str, message: str,
             extras: list[dict] = ()) -> dict:
     archived = load_archive(existing)
-    all_works = merge(works, list(extras), archived)
+    all_works, refused_code = without_new_code(merge(works, list(extras), archived), archived)
     paths = {w["work_id"]: archived[w["work_id"]]["path"] if w["work_id"] in archived
              else crate.object_path(w["work_id"], w["kind"]) for w in all_works}
     clash = [p for p, n in collections.Counter(p.lower() for p in paths.values()).items() if n > 1]
@@ -228,6 +243,8 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "bytes": sum(r["bytes"] for r in {r["sha256"]: r for r in file_rows}.values()),
         "flags": dict(sorted(collections.Counter(f for r in work_rows for f in r["flags"]).items())),
         "missing_bytes": missing,
+        "program_source_refused": refused_code,
+        "works_with_code_repositories": sum(1 for r in work_rows if r.get("code_repositories")),
         "unindexed": unindexed(objects, {f["sha256"] for w in all_works for f in w["files"]}),
     }
     report["unindexed_by_type"] = dict(sorted(collections.Counter(r["media_type"] for r in report["unindexed"]).items()))

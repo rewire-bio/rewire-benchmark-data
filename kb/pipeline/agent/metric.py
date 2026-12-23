@@ -87,6 +87,10 @@ that a method found (the fraction of all hits, positives or relevant items it re
 the share of the items a method picked that are right is "precision". Read how the paper or its code
 computes the value before answering "proportion": when the text gives only a name ("fraction of
 hits"), find its definition, in the methods or in a code file, and cite that.
+A metric taken at an operating point or under a condition (accuracy at 95% specificity as
+"test_acc_95spe", F1 at a threshold, a score on a split or over the top k) is the concept of that
+exact variant when the vocabulary has one, and otherwise its base metric: accuracy, F1 score. The
+condition is recorded elsewhere. Answer "none" only when no base metric fits either.
 """
 CONTEXT_NOTE = """
 Some labels give only a subset, split, category or statistic (for example "Missense", "split 1",

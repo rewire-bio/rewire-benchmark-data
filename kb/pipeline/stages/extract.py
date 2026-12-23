@@ -20,6 +20,7 @@ the dev gold, recall, precision and F1 on its primary gold cells with the gold s
 from __future__ import annotations
 
 import json
+import os
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -136,6 +137,14 @@ def shape(doc: Extraction) -> dict[str, float | int | None]:
     }
 
 
+REREAD = "PIPELINE_EXTRACT_REPOS"
+
+
+def reread(environ: dict[str, str] | None = None) -> bool:
+    """Whether a stored extraction that did not read the work's own repositories is made again."""
+    return ((os.environ if environ is None else environ).get(REREAD) or "").strip().lower() in ("1", "on", "true")
+
+
 class ExtractStage(Stage):
     name = "extract"
     folder = "extract"
@@ -159,12 +168,19 @@ class ExtractStage(Stage):
         return addressed(doc, store.document, placed)
 
     def adopt(self, raw: dict[str, Any], work: Work, inputs: dict[str, BaseModel]) -> Extraction | None:
-        """A document the bucket runner stored, when it was made from this paper's current files."""
+        """A document the bucket runner stored, when it was made from this paper's current files.
+
+        A repository the work's metadata lists as its own and the document did not read is no
+        reason to extract the paper again, unless PIPELINE_EXTRACT_REPOS asks for it: the index
+        gained those links for 646 works at once (23 Dec 2026), and a paid extraction of each was
+        nobody's decision. The metric agent reads the code live either way."""
         ex = extractor()
         if raw.get("extractor_version") != self.version():
             return None
         files = sorted(f["sha256"] for f in ex.paper_files(work.model_dump()))
-        if sorted(raw.get("sources") or []) != files or not ex.repositories_read(raw, work.model_dump()):
+        if sorted(raw.get("sources") or []) != files:
+            return None
+        if reread() and not ex.repositories_read(raw, work.model_dump()):
             return None
         return self.finish(Extraction.model_validate(raw), work, inputs)
 

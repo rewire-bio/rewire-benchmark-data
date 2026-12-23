@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 1.0, 2026-12-22. Owner: Tim Richardson.
+Version 2.0, 2026-12-23. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -187,13 +187,45 @@ then `upload.json` ([schema](schemas/upload.schema.json)), written last to mark 
 | `work_id` | When known | Section 3.1. Without it, the DOI in an article file is used |
 | `title`, `requested_by`, `notify_url` | No | Who asked and where to answer |
 | `files[]` | Yes, may be empty | `name`, and when known `url`, `retrieved_at`, `role_hint`, `licence`, `licence_evidence` |
-| `code_repositories[]` | No | `url` and `relation` (`own` or `mentioned`) |
+| `code_repositories[]` | No | `url` and `relation` (`own` or `mentioned`), section 4.5 |
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | A15 | An uploader MUST write `upload.json` last and to the schema. | `kb/pipeline/tests/test_spec.py::test_the_archival_agent_writes_uploads_to_the_schema`, `kb/archive_agent/agent.py::upload.json` |
 | A16 | Ingest MUST answer every upload with an `ingest-report.json`, `filed` or `refused` with the reason. One bad upload MUST NOT stop the others. | `kb/archive/tests/test_archive.py::test_a_malformed_upload_is_refused_and_the_others_are_filed` |
 | A17 | An upload MUST NOT be deleted, and one that has a report MUST NOT be read again. | `kb/archive/tests/test_archive.py::test_ingest_files_uploads_and_unindexed_objects` |
+
+### 4.5 Code
+
+A paper's results are often computed by code in a repository, and a reader of the paper needs to find
+it. The archive records where that code is. It does not copy the code from the host, because the code is
+better read there, at a commit (Tim, 23 December 2026).
+
+Each repository found for a work is an entity in the work's metadata, linked from the root:
+
+| Where | Holds |
+| --- | --- |
+| `rw:codeRepositories` on the work | Every repository found for it, each a link to its entity |
+| `codeRepository` on the work | The URLs of the work's own repositories |
+| Repository entity | `@id` and `url` (the repository's address), `@type` `CreativeWork`, `name`, and `rw:relation`: `own` when the work's authors wrote it for this work, `mentioned` when the work only points to it |
+| `code_repositories[]` in `upload.json` and in `index/works.jsonl` | The same list as `url` and `relation` |
+
+What is not copied is program source fetched from a code host: a file whose address is on GitHub, GitLab,
+Bitbucket or Codeberg and whose name ends in one of the extensions in `kb/archive/program_source.py`
+(`.py`, `.ipynb`, `.R`, `.sh` and the like). Code that came with the paper, in a supplement or a data
+deposit, is archived like any other file. So is a README, a configuration file or a table of results from
+a repository.
+
+A stage that needs the code reads it at the link when it runs, and writes down what it read. The archive
+copied code from GitHub before this rule (249 files, in `github:` works, which records cite as sources).
+Rule A3 keeps them; no more are added.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A19 | Every code repository found for a work MUST be recorded in the work's metadata and in its line of `index/works.jsonl`, as a link with its relation. | `kb/archive/tests/test_archive.py::test_code_repositories_ride_along_without_new_versions`, `kb/archive/tests/test_archive.py::test_code_is_linked_and_not_copied_from_a_code_host`, `kb/pipeline/spec/formats.py::IndexWork` |
+| A20 | The archive MUST NOT copy program source from a code host. Ingest refuses such a file in an upload and says why in its report; a build leaves out one that reaches it another way and lists it under `program_source_refused` in `index/report.json`. Code in a paper's supplement MAY be archived. | `kb/archive/tests/test_archive.py::test_code_is_linked_and_not_copied_from_a_code_host` |
+| A21 | A stage that reads code at a link MUST record the repository and the commit it read in its output, and MUST NOT store the code in the bucket or in git. | `kb/extractor/tests/test_run.py::test_result_files_of_the_papers_own_repository_are_extracted_with_their_origin` |
+| A22 | A reader MUST take a work's code links from the index or the metadata. It MUST NOT search the work's files for them. | Gap G13 |
 
 ## 5. Layer 2: the bucket index
 
@@ -427,6 +459,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G5 | The store does not read scanned PDFs, figures, `.xls`, Word or JSON. PDF prose is read (`kb/pipeline/tests/test_structure_pdf.py::test_a_pdfs_paragraphs_are_passages_with_the_rectangle_that_holds_them`). PDF tables are read, and the reader is still being chosen. | A reader for each, scored on the gold set. JSON needs a new address kind (RFC 6901) |
 | G10 | 18 programs and workflows still read the flat store or the git index. The archive build is one of them, but it now reads only objects not filed yet; everything else it takes from the archive (`kb/archive/needed.py`). They are listed in [legacy-readers.txt](ratchet/legacy-readers.txt), which can only get shorter. | Filing fetched sources through the inbox instead of the flat store, then moving each reader to `files.jsonl` |
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | The report of `kb/pipeline/old_locators.py` (run by `old-locators.yml`), which proposes an address only where the old locator's own words confirm it, then a reviewed change |
+| G13 | The archival agent records repositories for the works it files, and the older works list has none on its 1,543 works. The pipeline's agents find repositories by searching the paper's text (`kb/pipeline/agent/workspace.py`), and `document.json` in the source store does not carry the links. | The agents and the metric step taking the links from the work's line of the index and a `code_repositories` field on `document.json` with the next parser version. `index/report.json` counts the works with links (`works_with_code_repositories`) |
 | G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`, and the history was [rewritten without them](../../maintenance/history-2026-12-22/README.md). GitHub still keeps the old commits behind its pull request refs. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and GitHub Support removing the old pull request refs |
 
 ## 12. Standards

@@ -104,12 +104,14 @@ nothing for it and `Stop` at the spend cap. Wrapped code that predates packaging
 Checks (`.github/workflows/pipeline-ci.yml`): `uv lock --check`, `ruff check`, `ruff format --check`,
 and `pytest --cov` with branch coverage held at 90% or more.
 
-## What it replaces
+## What it replaced
 
-Two older generations of the same pipeline are still in the repo: the rules pipeline
-(`kb/ingest.py`, `paper_pipeline.py`, `promote.py`, `ground.py`) with its benchmark (`kb/benchmark/`),
-and the entity intake agent in `scripts/agents/`. They are removed in one change once this pipeline
-runs the gold papers end to end with every stage real and its evals at least as good.
+Two older generations of the same pipeline were removed on 23 December 2026, once this pipeline ran
+the gold papers end to end with every stage real: the rules pipeline (`kb/ingest.py`,
+`paper_pipeline.py`, `promote.py`, `ground.py`, `verify.py`) with its benchmark (`kb/benchmark/`,
+of which `common.py` and `papers.jsonl` remain because `kb/gold`, `kb/works` and `kb/experiments`
+read them), and the checks that guarded only its records. They are in the git history.
+The entity intake agent in `scripts/agents/` is the other older generation.
 
 ## Model steps as agents (trial)
 
