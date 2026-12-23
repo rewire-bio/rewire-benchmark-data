@@ -111,7 +111,7 @@ def test_extract_stops_at_the_cap_and_skips_missing_files(ctx):
         extract.ExtractStage().run(make_work(), STORED, ctx)
 
 
-def test_extract_adopts_only_a_current_document_of_the_same_files():
+def test_extract_adopts_only_a_current_document_of_the_same_files(monkeypatch):
     stage = extract.ExtractStage()
     doc = {"work_id": "doi:10.1/x", "extractor_version": stage.version(), "sources": [SHA], "records": []}
     assert stage.adopt(doc, make_work(), STORED).work_id == "doi:10.1/x"
@@ -120,7 +120,12 @@ def test_extract_adopts_only_a_current_document_of_the_same_files():
     with_repo = make_work().model_copy(
         update={"code_repositories": [{"url": "https://github.com/lab/tool", "relation": "own"}]}
     )
+    assert stage.adopt(doc, with_repo, STORED).work_id == "doi:10.1/x"  # a new link alone does not re-extract
+    monkeypatch.setenv(extract.REREAD, "1")
     assert stage.adopt(doc, with_repo, STORED) is None
+    assert (
+        extract.reread({extract.REREAD: "on"}) and not extract.reread({}) and not extract.reread({extract.REREAD: "0"})
+    )
     read = {
         **doc,
         "repositories": [{"url": "https://github.com/lab/tool", "repository": "x", "commit": "abc", "files": 1}],
