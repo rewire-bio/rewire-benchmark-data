@@ -104,6 +104,10 @@ class Task:
     transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
     empty_ok: bool = False  # a run that ends normally without answers has answered (stored, not asked again)
     answer_tool: str = ""  # the only tool offered in the nudge pass, so the agent answers instead of reading on
+    # Tools kept beside the answer tool in the nudge pass: an answer that must cite a place the agent
+    # opened ("record" refuses a locator never opened) needs "open", or the agent that found the
+    # place and did not open it can only answer nothing.
+    nudge_tools: list[str] = field(default_factory=list)
     servers: dict[str, Any] = field(default_factory=dict)  # other MCP servers the agent may call, by name
     server_tools: list[str] = field(default_factory=list)  # their tools the agent is allowed, by full name
 
@@ -308,7 +312,8 @@ async def _drive(
             # has nothing to answer from: it keeps its tools and its turns.
             read = any(c["tool"] != task.answer_tool for c in calls)
             kept_tools = not read
-            only = [f"mcp__{SERVER}__{task.answer_tool}"] if task.answer_tool and read else options.allowed_tools
+            few = [f"mcp__{SERVER}__{name}" for name in (task.answer_tool, *task.nudge_tools)]
+            only = few if task.answer_tool and read else options.allowed_tools
             options = dataclasses.replace(
                 options,
                 resume=result.session_id,
