@@ -50,6 +50,10 @@ SERVER = "task"
 TURN_TOKENS = (1_500, 1_500)  # worst case per turn: tool output read, tokens written
 
 
+OUT_OF_TURNS = "error_max_turns"  # the agent's stop reason when it has used max_turns
+STARTS = 3  # times an agent run is started when the agent process does not answer in time
+
+
 class BudgetExceeded(RuntimeError):
     pass
 
@@ -303,7 +307,25 @@ class Runner:
         # Sessions may run in threads (metric.name_labels workers): each holds its worst case
         # against the cap until it has finished.
         self.reserved = 0.0
-        self.lock = threading.Lock()
+        # Set by a caller whose budget is shared with other runners (the pipeline's run budget): an
+        # object with take(worst) and settle(worst, cost). `settled` is what was charged to it.
+        self.purse: Any = None
+        self.keep_out_of_turns = False  # the pipeline's step sets it: see `run`
+        self.settled = 0.0
+        self.lock = threading.Condition()
+
+    def driven(self, task: Task, left: float, query: Any) -> dict[str, Any]:
+        """One agent run. The agent is a process started for the task: on a busy machine it may not
+        answer in time ("Control request timeout: initialize"), and nothing was asked or paid yet,
+        so the task is started again, STARTS times in all."""
+        for attempt in range(1, STARTS + 1):
+            try:
+                return asyncio.run(_drive(task, self.provider, self.model, self.effort, self.max_turns, left, query))
+            except Exception as error:
+                if attempt == STARTS or "timeout" not in str(error).lower():
+                    raise
+                print(f"agent did not start ({error}); starting it again")
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def run(self, task: Task) -> dict[str, Any]:
         key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
@@ -319,19 +341,40 @@ class Runner:
         worst = (
             0.0 if self.provider == "anthropic" else worst_cost(self.model, task.system, task.prompt, self.max_turns)
         )
-        with self.lock:
-            if self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
+        if self.purse is not None:
+            # the run's one budget, shared with every other paper's calls
+            left = self.purse.take(worst)
+            if left is None:
                 raise BudgetExceeded(
-                    f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
+                    f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; the run's cap is used"
                 )
-            self.reserved += worst
-            left = self.cap_usd - self.spent - self.reserved + worst
-        query = self.query or _sdk_query()
-        try:
-            record = asyncio.run(_drive(task, self.provider, self.model, self.effort, self.max_turns, left, query))
-        finally:
+        else:
             with self.lock:
-                self.reserved -= worst
+                # A task that fits only once the sessions running now have finished waits for them:
+                # their worst case is nearly always far more than they spend. It stops when it cannot
+                # fit alone.
+                while self.provider != "local" and self.spent + self.reserved + worst >= self.cap_usd:
+                    if not self.reserved:
+                        raise BudgetExceeded(
+                            f"spent ${self.spent:.2f}; this task could cost ${worst:.2f}; cap ${self.cap_usd:.2f}"
+                        )
+                    self.lock.wait()
+                self.reserved += worst
+                left = self.cap_usd - self.spent - self.reserved + worst
+        query = self.query or _sdk_query()
+        cost = 0.0
+        try:
+            record = self.driven(task, left, query)
+            cost = record["cost_usd"]
+        finally:
+            if self.purse is not None:
+                self.purse.settle(worst, cost)
+                with self.lock:
+                    self.settled += cost
+            else:
+                with self.lock:
+                    self.reserved -= worst
+                    self.lock.notify_all()
         with self.lock:
             self.spent += record["cost_usd"]
             self.answers_cost += record["cost_usd"]
@@ -341,7 +384,10 @@ class Runner:
                 self.counts["paid"] += 1
         if not record["answers"] and not (task.empty_ok and not record["is_error"]):
             print(f"no answer ({record['stop']}): {record['said'][:300]!r}")
-            return {**record, "cached": False}  # not stored: a later run asks again
+            # Not stored, so a later run asks again: except a run that used every turn it has. Asked
+            # again with the same turns it pays the same for the same nothing (15 to 20 cents a time).
+            if not (self.keep_out_of_turns and str(record["stop"]).startswith(OUT_OF_TURNS)):
+                return {**record, "cached": False}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(record, ensure_ascii=False))
         return {**record, "cached": False}

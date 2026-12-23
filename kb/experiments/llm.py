@@ -19,9 +19,12 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
 import shutil
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
@@ -205,6 +208,7 @@ class Session:
         return {"data": data, "stop_reason": message.stop_reason, "model": message.model, "usage": usage, "cost_usd": cost}
 
 
+POST_TRIES = 3
 OPENROUTER = "https://openrouter.ai/api/v1/chat/completions"
 STOPS = {"stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"}
 
@@ -238,8 +242,16 @@ class OpenRouter:
     def _post(self, body: dict) -> dict:  # pragma: no cover - network
         req = urllib.request.Request(OPENROUTER, data=json.dumps(body).encode(), method="POST",
                                      headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=600) as r:
-            return json.loads(r.read())
+        for attempt in range(POST_TRIES):  # a dropped connection mid-reply is asked again, not the end of the paper
+            try:
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    return json.loads(r.read())
+            except urllib.error.HTTPError:
+                raise
+            except (http.client.HTTPException, ConnectionError, TimeoutError, urllib.error.URLError):
+                if attempt == POST_TRIES - 1:
+                    raise
+                time.sleep(2 * (attempt + 1))
 
     def stream(self, model: str, max_tokens: int, system: str, messages: list[dict], output_config: dict):
         body = {

@@ -124,6 +124,11 @@ def test_sessions_in_parallel_give_the_same_answers(tmp_path: Path, capsys: pyte
     assert together == alone and len(records) == 1 and records[0]["batches"] >= 2
     assert abs(many.reserved) < 1e-9 and many.spent == pytest.approx(one.spent) and many.counts == one.counts
     assert "session 3/3" in capsys.readouterr().out
+    # a paper's ceiling: once it is paid, the sessions not yet started are not asked
+    capped = Runner(tmp_path / "c", 5.0, "openrouter", "deepseek/deepseek-v4.1-flash", query=query)
+    some, _ = metric.decide(headings, Vocab(), capped, {}, {}, spaces={"p1": space()}, ceiling=1e-9)
+    assert capped.counts["paid"] == 1 and "labels not asked" in capsys.readouterr().out
+    assert set(some) <= set(alone)
 
     # Asked from the value outwards, the same headings get the same metrics.
     async def second(prompt: str, options: Any):  # "EF1%" is the second label of its session here
