@@ -1124,6 +1124,14 @@ def test_a_name_read_from_the_examples_row_does_not_name_other_rows():
         plus, value("c", "RhoMax + retinal", "split 2")
     )
     assert resolve.lent({"system": "Rho", "beside": ["RhoMax"]}) == []
+    # a value whose own label states the name keeps it, though it is another row than the example's
+    init = {"system": "ASSAYFORMER", "beside": ["ASSAYFORMER with BPMF initialization", "EF"]}
+    assert resolve.applies(init, value("h", "ASSAYFORMER with SVD initialization", "EF"))
+    assert not resolve.applies(init, value("i", "ASSAYLLM (SFT + GRPO)", "EF"))
+    many = {"system": "GLM-5.1", "beside": ["GLM-5.1"]}
+    assert resolve.applies(many, value("j", "GLM-5.1 → AssayFormer")) and not resolve.applies(
+        many, value("k", "GLM-5.2")
+    )
     # a name read from the caption or the text is the label's own answer, for every value
     caption = {"system": "ASSAYFORMER", "beside": ["BPMF", "After RL"]}
     assert resolve.lent(caption) == [] and resolve.applies(caption, value("d", "SVD", "After SFT"))

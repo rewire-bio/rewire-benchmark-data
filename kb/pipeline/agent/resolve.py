@@ -104,7 +104,12 @@ def lent(answer: dict) -> list[str]:
     answer then stood for every value of the column, the "BLASSO" row included. Such an answer is
     about the example's row, not about the label."""
     name = squash(answer.get("system") or "")
-    return [x for x in answer.get("beside") or [] if name and (squash(x) == name or name in squash(x).split())]
+    return [x for x in answer.get("beside") or [] if name and states(x, name)]
+
+
+def states(label: str, name: str) -> bool:
+    """Whether a label holds a (squashed) system name as whole words."""
+    return f" {name} " in f" {squash(label)} "
 
 
 def squash(text: str) -> str:
@@ -113,11 +118,16 @@ def squash(text: str) -> str:
 
 def applies(answer: dict | None, value: ExtractedValue) -> bool:
     """Whether a label's answer names a system for this value: it does, unless the name was read
-    from a label of the example value that this value does not carry."""
+    from a label of the example value, and this value neither carries that label nor states the name."""
     if not answer or not answer["system"]:
         return False
     from_row = lent(answer)
-    return not from_row or any(x in labels_of(value) for x in from_row)
+    if not from_row:
+        return True
+    name = squash(answer["system"])
+    # the value is on that row, or its own label states the same name ("ASSAYFORMER with SVD
+    # initialization" under an answer read from "ASSAYFORMER with BPMF initialization")
+    return any(x in from_row or states(x, name) for x in labels_of(value))
 
 
 def table_of(value: ExtractedValue, index: Index) -> tuple[str, str]:
