@@ -15,6 +15,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import crate  # noqa: E402
+import describe  # noqa: E402
 import migrate  # noqa: E402
 import needed  # noqa: E402
 import unpack  # noqa: E402
@@ -580,3 +581,106 @@ def test_members_go_in_a_folder_no_other_file_uses():
     # a file that is not there to be read is left for another build
     assert unpack.unpack_work({"work_id": "w", "kind": "paper", "files": [f1]}, {"a" * 64: "object.zip"},
                               lambda sha: None, lambda sha, d: None) == (None, [])
+
+
+# ------------------------------------------------------------------------------ what a paper states itself
+
+JATS = b"""<?xml version="1.0"?><article><front><article-meta>
+<article-id pub-id-type="doi">10.1000/x</article-id>
+<title-group><article-title>Deep <italic>learning</italic> of
+ enhancers &amp; promoters</article-title></title-group>
+<pub-date pub-type="collection"><year>2025</year></pub-date>
+<pub-date pub-type="epub"><day>3</day><month>12</month><year>2024</year></pub-date>
+</article-meta></front><body><p>See <article-title>A cited paper of 1999</article-title>
+<pub-date><year>1999</year></pub-date></p></body></article>"""
+PAGE = b"""<html><head><meta name="citation_title" content="A page&#39;s paper">
+<meta content='2023/05/17' name='citation_publication_date'><meta name="citation_online_date" content="2022-11-02">
+<meta property="og:title" content="not this"><meta name="citation_date" content="soon"></head><body></body></html>"""
+
+
+def test_a_title_and_year_are_read_from_the_article_and_the_identifier():
+    assert describe.from_markup(JATS, 2026) == ("Deep learning of enhancers & promoters", 2024, {"doi:10.1000/x"})
+    assert describe.from_markup(PAGE, 2026) == ("A page's paper", 2022, set())
+    assert describe.from_markup(b"<html><body>Just a moment...</body></html>", 2026) == (None, None, set())
+    named = b'<meta name="citation_doi" content="https://doi.org/10.1000/ABC"><meta name="citation_arxiv_id" content="2502.09571v2">'
+    named += b'<article-id pub-id-type="pmc">9556750</article-id><article-id pub-id-type="pmcid">PMC9556750</article-id>'
+    assert describe.from_markup(named, 2026)[2] == {"doi:10.1000/abc", "arxiv:2502.09571", "pmc:PMC9556750"}
+    # markup is the work's own unless it names another work of the same kind; filed as `other` it must name the work
+    assert describe.is_this_work("doi:10.1000/x", "article-xml", {"doi:10.1000/x", "pmc:PMC1"})
+    assert describe.is_this_work("pmc:PMC1", "article-xml", {"doi:10.1000/x"}) and describe.is_this_work("doi:10.1000/x", "article-html", set())
+    assert not describe.is_this_work("doi:10.1000/x", "article-xml", {"doi:10.1000/y"})
+    assert not describe.is_this_work("doi:10.1000/x", "other", set()) and describe.is_this_work("doi:10.1000/x", "other", {"doi:10.1000/x"})
+    assert describe.from_markup(JATS.replace(b"2024", b"2031"), 2026)[1] == 2025  # a year not yet reached is no date
+    assert describe.from_identifier("arxiv:2502.09571", 2026) == 2025
+    assert describe.from_identifier("arxiv:9912.12345", 2026) is None and describe.from_identifier("arxiv:2613.00001", 2026) is None
+    assert describe.from_identifier("doi:10.1101/2024.12.01.625444", 2026) == 2024
+    assert describe.from_identifier("doi:10.64898/2026.12.06.771668", 2026) == 2026
+    assert describe.from_identifier("doi:10.1038/s41586-024-07487-w", 2026) is None
+
+
+def test_papers_are_described_once_from_what_they_state(tmp_path, monkeypatch, capsys):
+    pdf, other, landing = b"%PDF article", b"%PDF second", b"<html>Just a moment</html>"
+    related = JATS.replace(b"10.1000/x", b"10.1000/related").replace(b"Deep", b"A related paper on deep")
+    objects = store(tmp_path, [JATS, pdf, other, landing, PAGE, related])
+    roles = {"xml": ("article-xml", "application/xml", "https://x.org/x.xml"), "pdf": ("article-pdf", "application/pdf", "https://x.org/x.pdf"),
+             "page": ("article-html", "text/html", "https://x.org/x")}
+    works = [work("doi:10.1000/x", "paper", [JATS, pdf], [roles["xml"], roles["pdf"]]),
+             work("arxiv:2502.09571", "paper", [other], [roles["pdf"]]),
+             work("doi:10.1000/blocked", "paper", [landing, related], [roles["page"], ("other", "application/xml", "https://x.org/r.xml")]),
+             work("github:o/r", "repository", [PAGE], [("file", "text/html", "https://github.com/o/r")])]
+    works[0]["title"], works[0]["year"] = "PMC1.xml", None
+    works[1]["title"], works[1]["year"] = "arXiv 2502.09571v2 full text, text layer", None
+    works[2]["year"] = None
+    assert migrate.migrate(works, objects, None, tmp_path / "out", CREATED, "first")["described_from"] == {"source record": 3}
+    existing = tmp_path / "out/archive"
+    archived = migrate.load_archive(existing)
+    # only the markup of papers not yet described is fetched
+    fetch = describe.wanted(archived)
+    assert sorted(sha for _, sha in fetch) == sorted(ocfl.sha256(b) for b in (JATS, landing, related))
+    assert set(fetch) <= set(needed.needed(works, archived, set()))
+    # a paper whose markup is not there to be read waits for another build
+    assert describe.describe_work(archived["doi:10.1000/x"]["work"], lambda sha: None, 2026) == (None, None)
+
+    extras, report = tmp_path / "extras.jsonl", tmp_path / "describe.json"
+    extras.write_text("")
+    monkeypatch.setattr(sys, "argv", ["describe.py", "--objects", str(objects), "--existing", str(existing),
+                                      "--extras", str(extras), "--report", str(report), "--latest", "2026"])
+    assert describe.main() == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "title  doi:10.1000/x: 'PMC1.xml' -> 'Deep learning of enhancers & promoters'"
+    # the XML of another paper, filed as `other`, gives this one no title: it is named in the report
+    assert said[1] == f"other  doi:10.1000/blocked: other {ocfl.sha256(related)[:12]} names ['doi:10.1000/related']"
+    assert json.loads(said[-1]) == {"from": {"article": 1, "identifier": 1, "none": 1}, "markup_of_another_work": 1,
+                                    "papers_described": 3, "titles_changed": 1, "years_added": 2}
+    more = [json.loads(x) for x in extras.read_text().splitlines()]
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out2", CREATED, "described", more)
+    assert rep["outcome"] == {"new-version": 3, "unchanged": 1}
+    assert rep["described_from"] == {"article": 1, "identifier": 1, "none": 1}
+    rows = {r["work_id"]: r for r in map(json.loads, (tmp_path / "out2/index/works.jsonl").read_text().splitlines())}
+    # the paper's own title and year outrank the source record's; a year from the id leaves the title alone
+    assert (rows["doi:10.1000/x"]["title"], rows["doi:10.1000/x"]["year"]) == ("Deep learning of enhancers & promoters", 2024)
+    assert (rows["arxiv:2502.09571"]["title"], rows["arxiv:2502.09571"]["year"]) == ("arXiv 2502.09571v2 full text, text layer", 2025)
+    assert (rows["doi:10.1000/blocked"]["title"], rows["doi:10.1000/blocked"]["year"]) == ("title doi:10.1000/blocked", None)
+    shutil.copytree(tmp_path / "out2/archive", existing, dirs_exist_ok=True)
+    doc = json.loads((existing / "papers/doi/10.1000_x/v2/content/ro-crate-metadata.json").read_text())
+    root = doc["@graph"][1]
+    assert (root["name"], root["datePublished"], root["rw:datePublishedFrom"], root["rw:describedFrom"]) == (
+        "Deep learning of enhancers & promoters", "2024", "work", "article")
+
+    # described once: nothing is fetched again, and the next build keeps what the paper states and writes nothing
+    archived = migrate.load_archive(existing)
+    assert describe.wanted(archived) == [] and describe.run(archived, objects, 2026) == ([], [])
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "again")
+    assert rep["outcome"] == {"unchanged": 4}
+    rows = {r["work_id"]: r for r in map(json.loads, (tmp_path / "out3/index/works.jsonl").read_text().splitlines())}
+    assert rows["doi:10.1000/x"]["title"] == "Deep learning of enhancers & promoters"
+
+
+def test_flags_that_follow_from_the_files_are_set_again():
+    article = {"role": "article-pdf", "licence": "CC BY 4.0", "copies": ["r2", "mirror"]}
+    stale = {"kind": "paper", "flags": ["no-full-text", "origin-unknown"], "files": [article]}
+    assert migrate.flagged(stale)["flags"] == ["origin-unknown"]
+    bare = {"kind": "paper", "flags": [], "files": [{"role": "landing-page", "copies": ["r2"]}]}
+    assert migrate.flagged(bare)["flags"] == ["landing-page-stored", "licence-missing", "no-full-text", "single-copy"]
+    same = {"kind": "repository", "flags": ["single-copy", "licence-missing"], "files": [{"role": "file", "copies": ["r2"]}]}
+    assert migrate.flagged(same) is same  # nothing to change, so the order written before stays and no version is added

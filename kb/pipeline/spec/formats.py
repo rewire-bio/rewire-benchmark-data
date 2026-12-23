@@ -151,6 +151,7 @@ class CrateWork(Named):
     license: Link | str
     sourceRecords: list[Link] = Field(alias="rw:sourceRecords")
     hasPart: list[Link]
+    describedFrom: Literal["article", "identifier", "none"] | None = Field(default=None, alias="rw:describedFrom")
 
 
 class CrateFile(Named):

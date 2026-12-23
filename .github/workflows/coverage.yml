@@ -41,10 +41,5 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - name: Build the store database the kb tests read
-        run: |
-          uv run python kb/migrate.py --check
-          uv run python kb/curate.py
-          uv run python kb/board.py
       - name: Every suite under coverage, each folder at its floor
         run: scripts/ops/python-coverage.sh

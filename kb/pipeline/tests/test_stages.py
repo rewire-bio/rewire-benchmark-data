@@ -1181,6 +1181,7 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     assert systems({"a"})["a"] is None  # the doubted link stood on nothing the model read for this row
     assert systems(set(), {"a": out["other"], "b": out["other"]})["a"] == "model-a"  # a sure link is left alone
     assert systems({"a"}, {})["a"] == "model-a"  # and a doubted one the model was not asked about stands
+<<<<<<< HEAD
 
 
 UNDER = (
@@ -1231,3 +1232,5 @@ def test_a_row_printed_under_the_row_it_varies_gets_that_rows_name():
         assert out[same].labels == next(v["labels"] for v in values if v["pred_id"] == same)
     untouched = doc.model_copy(update={"records": doc.records[:1]})
     assert headings.told_apart(untouched, document) is untouched
+=======
+>>>>>>> origin/main

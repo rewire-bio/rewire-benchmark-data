@@ -193,6 +193,8 @@ def crate(work: dict, names: dict[str, str]) -> dict:
             "name": work.get("title") or work["work_id"], "description": describe(work), "rw:kind": work["kind"],
             "hasPart": [{"@id": names[f["sha256"]]} for f in files], "rw:flags": work.get("flags") or [],
             "rw:sourceRecords": records}
+    if work.get("described_from"):
+        root["rw:describedFrom"] = work["described_from"]
     date, dated = published(work)
     if date:
         root["datePublished"], root["rw:datePublishedFrom"] = date, dated
@@ -246,6 +248,8 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
             "title": root.get("name") if root.get("name") != root["identifier"] else None,
             "year": root.get("datePublished") if root.get("rw:datePublishedFrom", "work") == "work" else None,
             "flags": root.get("rw:flags", []), "versions": records, "files": files}
+    if root.get("rw:describedFrom"):
+        work["described_from"] = root["rw:describedFrom"]
     if root.get("rw:codeRepositories"):
         work["code_repositories"] = [
             {"url": entity[r["@id"]]["url"], "relation": entity[r["@id"]]["rw:relation"]} if "@id" in r else r
