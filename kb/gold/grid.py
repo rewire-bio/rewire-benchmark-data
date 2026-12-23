@@ -375,9 +375,6 @@ def _cell_text(el) -> tuple[str, str | None]:
                 walk(ch)
                 if ch.tail:
                     parts.append(("text", ch.tail))
-            return
-        if node.tail is not None and node is not el:
-            pass
 
     if el.text:
         parts.append(("text", el.text))

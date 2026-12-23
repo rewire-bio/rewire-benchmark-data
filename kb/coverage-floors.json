@@ -1,5 +1,5 @@
 {
-  "kb/*": 90,
+  "kb/*": 95,
   "kb/archive": 93,
   "kb/archive_agent": 92,
   "kb/audits": 93,
@@ -8,13 +8,13 @@
   "kb/experiments": 97,
   "kb/extractor": 100,
   "kb/format": 98,
-  "kb/gold": 73,
+  "kb/gold": 88,
   "kb/intake": 97,
   "kb/linking": 97,
   "kb/pipeline": 98,
   "kb/tools": 91,
   "kb/works": 99,
   "scripts/*": 100,
-  "scripts/omics": 47,
+  "scripts/omics": 85,
   "scripts/runs": 83
 }

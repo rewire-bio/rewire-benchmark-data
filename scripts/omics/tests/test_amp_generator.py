@@ -124,5 +124,70 @@ class AmpGeneratorRegressionTests(unittest.TestCase):
                              attributes["artifact_sha256"] == attributes["original_artifact_sha256"], source["id"])
 
 
+class AmpGeneratorWholeRunTests(unittest.TestCase):
+    """The generator still writes the committed lane files.
+
+    Its input copies of the papers moved to the archive bucket, so the byte check on them
+    is replaced by the hashes the store's source records carry. Everything after that check
+    runs as written, into a temporary folder.
+    """
+
+    BATCH = "data/omics/use-case-coverage-amp-20261007/clinical/records.jsonl"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.generator = generator = load_generator()
+        cls.store = {record["id"]: record for record in batch_records(cls.BATCH)}
+        archive_hashes = {record["attributes"]["review_artifact"]: record["attributes"]["archive_sha256"]
+                          for record in cls.store.values() if record["kind"] == "source"}
+
+        def recorded(relpath, expected, known_original_sha256=None):
+            transform = generator.ARCHIVE_TRANSFORM_REGISTRY.get(relpath)
+            original = known_original_sha256 or (transform["original_artifact_sha256"] if transform else expected)
+            archive = archive_hashes.get(relpath, "0" * 64)
+            generator.ARTIFACT_BINDINGS[relpath] = {
+                "artifact_sha256": expected, "archive_sha256": archive,
+                "matches_original_artifact_sha256": expected == original}
+            return expected, archive, expected == original, original
+
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.out = Path(cls.folder.name)
+        with patch.object(generator, "bind_artifact", recorded), patch.object(generator, "OUT", cls.out), \
+                patch.object(generator, "ARTIFACT_BINDINGS", {}):
+            cls.records, drafts = generator.build_all()
+            cls.mappings = generator.write_lane(cls.records, drafts)
+
+    def test_every_generated_record_is_in_the_store(self):
+        self.assertEqual(len(self.records), 431)
+        self.assertEqual({record["id"] for record in self.records}, set(self.store))
+        for record in self.records:
+            self.assertEqual(record["kind"], self.store[record["id"]]["kind"], record["id"])
+
+    def test_lane_files_are_the_committed_ones(self):
+        # The two review files that list the records file differ: the records now live in the store.
+        moved = {"clinical/records.jsonl", "review.json", "review-clinical.json"}
+        written = {str(path.relative_to(self.out)) for path in self.out.rglob("*") if path.is_file()}
+        self.assertEqual(len(written - moved), 20)
+        for name in sorted(written - moved):
+            self.assertEqual((self.out / name).read_bytes(), (NATIVE_ROOT / name).read_bytes(), name)
+        self.assertLessEqual(moved, written)
+
+    def test_mapping_drafts_are_the_committed_ones(self):
+        self.assertEqual(json.dumps(self.mappings, indent=2, sort_keys=True) + "\n",
+                         (NATIVE_ROOT / "mappings-draft.json").read_text())
+
+    def test_duplicate_record_ids_are_refused(self):
+        def twice(records):
+            records += [{"id": "same"}, {"id": "same"}]
+            return []
+
+        nothing = lambda records: []  # noqa: E731
+        with patch.multiple(self.generator, build_oncology_rna=twice, build_pathogens_fragmentomics=nothing,
+                            build_methylation_cnv=nothing, build_feng_expansion=nothing):
+            with self.assertRaisesRegex(ValueError, "Duplicate canonical record IDs"):
+                self.generator.build_all()
+
+
 if __name__ == "__main__":
     unittest.main()
