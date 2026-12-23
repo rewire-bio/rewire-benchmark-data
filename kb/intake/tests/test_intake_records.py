@@ -416,6 +416,24 @@ def test_labels_not_judged_systems_go_under_the_system_the_link_stage_read_for_t
     assert set(out["entity_requests"][0]) == {"name", "kind", "work_id", "where"}
 
 
+def test_an_unlinked_label_read_under_two_systems_is_a_configuration_of_each():
+    rows = [pred("p1", "3.65", ["w/o labels", "AUROC"], address="r1c1"), pred("p2", "2.72", ["w/o labels", "AUROC"], address="r2c1"),
+            pred("p3", "2.70", ["w/o labels", "AUROC"], address="r3c1"), pred("p4", "4.0", ["Kimi", "AUROC"], address="r4c1")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    named = {"p1": {"system_name": "GLM"}, "p2": {"system_name": "Kimi"}, "p3": {"system_name": "kimi"}}
+    judge = lambda candidates, title: {c["name"]: "model" for c in candidates if c["name"] in ("GLM", "Kimi")}  # noqa: E731
+    out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: named.get(q["id"], {}), records.Vocab(), systems=judge)
+    made = {r["id"]: r["name"] for r in out["records"] if r["kind"] == "model"}
+    configs = {r["id"]: (r["name"], made[r["links"][0]["target_id"]]) for r in out["records"] if r["kind"] == "configuration"}
+    assert sorted(configs.values()) == [("Kimi", "Kimi"), ("w/o labels", "GLM"), ("w/o labels", "Kimi")]
+    system_of = {r["id"]: next(x["target_id"] for x in r["links"] if x["relation"] == "system")
+                 for r in out["records"] if r["kind"] == "evaluation"}
+    under = {r["attributes"]["extraction_id"]: configs[next(system_of[x["target_id"]] for x in r["links"] if x["target_id"] in system_of)][1]
+             for r in out["records"] if r["kind"] == "result"}
+    assert under == {"p1": "GLM", "p2": "Kimi", "p3": "Kimi", "p4": "Kimi"}
+    assert out["counts"]["label_under_two_systems"] == 1 and out["entity_requests"] == []
+
+
 def test_metric_link_names_a_heading_the_rules_cannot():
     rows = [{**pred("p1", "7.5", ["Net", "EP-B"], address="r1c1"), "column_labels": ["EP-B"], "row_labels": ["Net"], "system": "Net"},
             {**pred("p2", "8.5", ["Net", "Odd"], address="r1c2"), "column_labels": ["Odd"], "row_labels": ["Net"], "system": "Net"},

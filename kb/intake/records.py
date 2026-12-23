@@ -547,6 +547,14 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if config_id in out and ([x["target_id"] for x in out[config_id]["links"]] or [None])[0] != (parent or None):
             config_id = f"intake-{work}-config-{short(label.casefold() + '|' + (parent or 'unlinked'))}"
             counts["label_under_two_systems"] += 1
+        # An unlinked label the link stage read under two of the paper's systems ("- hit labels" under
+        # "GLM-5.1" and under "Kimi-K2.6") is a configuration of each, and a request of each.
+        read_as = "" if parent else (match.get("system_name") or "").strip()
+        asked = label.casefold()
+        if not parent and asked in requests and requests[asked].get("named", "").casefold() != read_as.casefold():
+            asked = f"{asked}|{read_as.casefold()}"
+            config_id = f"intake-{work}-config-{short(asked)}"
+            counts["label_under_two_systems"] += asked not in requests
         put({"id": config_id, "kind": "configuration", "name": label[:500],
              "description": f"{label}; settings beyond the label are not extracted.",
              "status": "needs_review", "facets": {}, "source_ids": [source_id],
@@ -556,13 +564,13 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                             "missing_metadata": {"checkpoint_revision": {"reason": "unextracted"},
                                                  "parameters": {"reason": "unextracted"}}, **stamp}})
         if not parent:
-            req = requests.setdefault(label.casefold(), {"name": label, "kind": "model or method",
+            req = requests.setdefault(asked, {"name": label, "kind": "model or method",
                                                          "work_id": doc["work_id"], "where": [], "beside": []})
             if len(req["where"]) < 3 and loc not in req["where"]:
                 req["where"].append(loc)
             req["configuration"] = config_id
             # what the link stage read as the paper's name for the system ("ichorCNA" for a row "TF")
-            req.setdefault("named", (match.get("system_name") or "").strip())
+            req.setdefault("named", read_as)
             req.setdefault("quote", (match.get("system_quote") or "").strip())
             for other in pred.get("labels") or []:
                 if other and other != label and other not in req["beside"] and len(req["beside"]) < 6:
@@ -683,7 +691,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     under: dict[str, dict] = {}
     for key, req in requests.items():
         # the name read for a label, or the label itself when the reader gave the paper's words for it
-        if req.get("named") and (req["named"].casefold() != key or req.get("quote")):
+        if req.get("named") and (req["named"].casefold() != req["name"].casefold() or req.get("quote")):
             group = under.setdefault(req["named"].casefold(), {"name": req["named"], "kind": "model or method",
                                                                "work_id": doc["work_id"], "where": [], "beside": [],
                                                                "read": req.get("quote") or "", "keys": []})
