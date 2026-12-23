@@ -214,6 +214,14 @@ def test_table_cells_with_the_same_labels_are_kept_and_told_apart_by_cell():
     assert [r["attributes"].get("metric_qualifier") for r in results] == [None, "cell r4c2"]
 
 
+def test_two_values_at_one_place_under_other_labels_are_written_once():
+    cell = {"row_labels": ["Net"], "column_labels": ["AUROC"], "address": "r1c2"}
+    rows = [pred("p1", "0.93", ["Net", "AUROC", "test"], **cell), pred("p2", "0.93", ["Net", "AUROC", "held out"], **cell)]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert out["counts"]["written"] == 1 and out["counts"]["duplicate"] == 1
+
+
 def test_spread_columns_become_the_uncertainty_of_the_value_to_their_left():
     def at(pid, address, value, col):
         return {**pred(pid, value, ["Net", col], address=address), "table_ref": "a.xml#t1", "column_labels": [col], "row_labels": ["Net"]}

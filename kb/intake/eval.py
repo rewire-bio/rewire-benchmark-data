@@ -27,7 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 for folder in (HERE, HERE.parent / "gold", HERE.parent / "experiments"):
-    if str(folder) not in sys.path:
+    if str(folder) not in sys.path:  # pragma: no cover - depends on what was imported before
         sys.path.insert(0, str(folder))
 
 import records  # noqa: E402
