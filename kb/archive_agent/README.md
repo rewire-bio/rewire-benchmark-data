@@ -141,6 +141,12 @@ eval scores the agent's own repositories against it: `repo_own_recall`, `repo_ow
 | dev (79 papers) | 78 | 0.987 | 1.000 |
 | test (39 papers) | 36 | 1.000 | 0.973 |
 
+Papers archived before the finder existed get their links from `backfill_repos.py` (workflow
+`archive-repo-links.yml`, by hand, dry run by default). It reads each paper's archived article, runs the
+finder without a model (a repository in an availability statement or after "our code" is own, any other
+mentioned) and puts the links a work does not record yet in an inbox upload with no files; the next
+archive build adds them. A recorded link keeps its relation.
+
 `python kb/archive_agent/eval.py roles` checks that every verified supplement the archive index holds
 is labelled `supplement` (extraction reads only those); CI runs it.
 
