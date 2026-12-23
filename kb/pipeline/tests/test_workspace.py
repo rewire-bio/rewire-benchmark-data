@@ -120,7 +120,8 @@ def test_repository_lists_reads_and_greps_lazily() -> None:
 
 def test_a_repository_that_fails_part_way_is_read_as_far_as_it_goes() -> None:
     get, _ = fake_github(REPO_FILES)
-    assert ws.Repo.open("https://github.com/acme/dockbench", lambda url: None if "/git/trees/" in url else get(url)) is None
+    no_tree = lambda url: None if "/git/trees/" in url else get(url)  # noqa: E731
+    assert ws.Repo.open("https://github.com/acme/dockbench", no_tree) is None
     repo = ws.Repo.open("https://github.com/acme/dockbench", get)
 
     def broken(url: str) -> bytes:
