@@ -88,10 +88,7 @@ def _check_benchmark_layers(bm_id: str, bm_name: str, layers: list[ArchivedLayer
 
     for layer in layers:
         for table_label, raw in _iter_tables_from_layer(layer):
-            try:
-                text = raw.decode("utf-8", errors="replace")
-            except Exception:
-                continue
+            text = raw.decode("utf-8", errors="replace")
             header, data_rows = _parse_delimited(text)
             if not header or not data_rows:
                 continue
