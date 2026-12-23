@@ -103,6 +103,7 @@ def test_find_concepts_and_look(space: ws.Workspace, tmp_path) -> None:
         and len(side) == 1
     )
     assert call(tools["look"], {"page": 7, "question": "q"}).startswith("No such page")
+    assert call(tools["look"], {"page": "the second", "question": "q"}).startswith("No such page")
     assert "look" not in tools_by_name(ws.Workspace.build([("supplement", "S1.csv", b"a,b\n1,2\n")]), vision=vision)
 
 
