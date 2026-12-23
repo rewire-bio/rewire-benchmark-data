@@ -34,7 +34,7 @@ import hashlib
 import json
 import re
 import sys
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -69,10 +69,7 @@ def numeric(printed: str) -> tuple[str | None, bool]:
         return None, False
     text = re.sub(r"[,\u2009\u202f ]", "", m.group(1)).replace("\u2212", "-")
     text = re.sub(r"[x\u00d7]10\^?", "e", text)
-    try:
-        return str(Decimal(text)), bool(m.group(2))
-    except InvalidOperation:
-        return None, False
+    return str(Decimal(text)), bool(m.group(2))  # every string NUMBER accepts is a decimal once cleaned
 
 
 def rounds_to(full: Decimal, printed: str, percent: bool = False) -> bool:

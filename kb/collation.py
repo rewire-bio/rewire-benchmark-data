@@ -137,8 +137,6 @@ def _append(text: str, s: str, numeric: bool, tag: int | None, out: list) -> Non
         elif ch in COMPAT:
             decomposition = unicodedata.decomposition(ch)
             kind = decomposition.split(" ", 1)[0] if decomposition.startswith("<") else ""
-            if kind not in TERTIARY:
-                raise _refuse(ch, s)
             _append(unicodedata.normalize("NFD", unicodedata.normalize("NFKD", ch)), s, numeric, TERTIARY[kind], out)
         elif "α" <= ch <= "ω":
             if ch == "ς":  # final sigma: sigma with a tertiary difference

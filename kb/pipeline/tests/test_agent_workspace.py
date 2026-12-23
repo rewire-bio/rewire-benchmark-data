@@ -232,6 +232,24 @@ def test_hard_cases_are_the_rules_misses_once_each(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(cli, "HARD", out)
     assert cli.main(["hard-cases", "--out", str(out)], Store(), Vocab(), []) == 0
     assert [q["id"] for q in cli.questions(Store(), Vocab(), "hard", 0)] == ["a"]
+    fake.items = lambda store, valid, papers: [{**g, "split": "dev" if g["id"] != "c" else "test"} for g in gold]
+    fake.dev_gold_papers = lambda store: {"p"}
+    assert [q["id"] for q in cli.questions(Store(), Vocab(), "gold", 1)] == ["a", "b", "c"]
+    assert [q["id"] for q in cli.questions(Store(), Vocab(), "dev", 0)] == ["a", "b"]
+
+
+def test_a_workspace_keeps_one_document_per_locator_and_finds_quotes() -> None:
+    space = ws.Workspace()
+    space.add(ws.Doc("section:1", "section", "Results", "Top-1  accuracy was\n0.91 on the test set."))
+    empty = space.key()
+    space.add(ws.Doc("section:1", "section", "Results", "another text under the same locator"))
+    space.add(ws.Doc("section:2", "section", "Blank", "   "))
+    assert [d.locator for d in space.docs] == ["section:1"] and space.key() == empty
+    space.add(ws.Doc("table:1", "table", "Table 1", "accuracy was 0.91"))
+    assert space.key() != empty
+    space.opened.add("table:1")
+    assert space.where("ACCURACY was 0.91") == ["table:1", "section:1"]
+    assert space.where("  ") == [] and space.where("not printed") == []
 
 
 def test_a_local_model_with_a_short_context_is_refused(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -443,3 +461,25 @@ def test_labels_a_session_skipped_are_asked_again_a_few_at_a_time() -> None:
     named = metric.nearest_first(headings, ask_all)
     assert sorted(map(len, asked[1])) == [2, 8] and {x for b in asked[1] for x in b} == set(labels[2:])
     assert named["m0"] == "k1" and named["m1"] is None and named["m5"] == "k2" and named["gene pair"] is None
+
+
+def test_labels_a_later_session_skipped_are_asked_once_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(metric, "SESSION_LABELS", 2)
+    monkeypatch.setattr(metric, "AGAIN_LABELS", 2)
+    labels = ["auroc", "auroc", "recall", "recall", "precision", "f1", "mcc"]
+    headings = [{"labels": [label], "caption": "Table 1"} for label in labels]
+    asked: list[list[list[str]]] = []
+    answers = {
+        ("auroc", "recall"): {"auroc": "area-under-roc", "recall": "recall"},
+        ("f1", "mcc"): {"f1": "f1"},  # says nothing of mcc
+        ("precision",): {},  # names nothing: its label is left
+        ("mcc",): {"mcc": "matthews-correlation"},
+    }
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: concept for batch in batches for label, concept in answers[tuple(batch)].items()}
+
+    named = metric.nearest_first(headings, ask_all)
+    assert named["mcc"] == "matthews-correlation" and named["precision"] is None
+    assert [["mcc"]] in asked

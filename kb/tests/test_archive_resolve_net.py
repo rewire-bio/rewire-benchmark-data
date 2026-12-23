@@ -192,6 +192,22 @@ class ChoosingWithAModel(unittest.TestCase):
             "none: best title match", resolve.choose(loose, self.records(), self.llm(ModelUnavailable("off")))[1]
         )
         self.assertIn("no model to decide", resolve.choose(loose, self.records())[1])
+        record, how = resolve.choose(request, self.records())
+        self.assertEqual(record, self.records()[0])
+        self.assertRegex(how, r"title match 1\.00, runner-up \d\.\d\d, no model")
+
+    def test_hits_keep_the_earliest_year_and_a_record_with_two_titles_joins_two_papers(self):
+        hits = [
+            {"doi": "10.1000/a", "title": "First title of the work", "via": "crossref", "year": 2026},
+            {"doi": "10.1101/b", "title": "Second title of the work", "via": "openalex", "year": 2025},
+            {"doi": "10.1000/c", "title": "First title of the work", "via": "europepmc", "year": 2024},
+            {"doi": "10.1000/c", "title": "Second title of the work", "via": "crossref", "year": 2023},
+        ]
+        merged = resolve.merge(hits)
+        # The two journal articles stay apart; the preprint goes with the one that shares its title.
+        self.assertEqual([(r["doi"], r["aliases"]) for r in merged], [("10.1000/c", ["doi:10.1101/b"]), ("10.1000/a", [])])
+        self.assertEqual(len(resolve.merge(hits[:2])), 2)
+        self.assertEqual([r["year"] for r in resolve._records(hits)], [2026, 2025, 2023])
 
 
 if __name__ == "__main__":

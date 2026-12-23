@@ -105,3 +105,12 @@ def test_score_paper_lists_the_cells_the_writer_got_wrong():
     assert writer_eval.score_paper(old_name, items, PREDS, built, vocab)["metric_agree"] == writer_eval.score_paper(
         GOLD, items, PREDS, built, vocab)["metric_agree"]
     assert writer_eval.score_paper(GOLD, items, PREDS, built, vocab) == writer_eval.score_paper(GOLD, items, PREDS, built, vocab, misses=[])
+
+
+def test_a_value_read_from_another_table_is_paired_last_and_an_unread_cell_is_only_counted():
+    items = {"a.xml#t1": {"kind": "markup_table", "status": "transcribed"}}
+    elsewhere = [{**PREDS[0], "table_ref": "a.xml#t9"}]
+    assert writer_eval.pairs(GOLD[:2], items, elsewhere, 0.5) == {"c1": "p1"}
+    built = build("p1", elsewhere, "src-x", "10.1/x")
+    n = writer_eval.score_paper(GOLD[:2], items, elsewhere, built, records.Vocab())
+    assert (n["gold_results"], n["extracted"]) == (2, 1)

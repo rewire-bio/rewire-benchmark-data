@@ -118,14 +118,15 @@ def ask_patiently(session: llm.Session, system: str, content: list[dict], waits:
                   sleep=time.sleep, schema: dict | None = None, max_tokens: int = MAX_TOKENS, model: str = MODEL) -> dict:
     """One call, waiting when the key is busy. Other workflows share the key, and the API refuses a
     call with a rate-limit error while they hold its connections. A refused call costs nothing."""
-    for attempt in range(waits + 1):
+    attempt = 0
+    while True:
         try:
             return session.ask(model, system, content, schema or SCHEMA, 0, effort=EFFORT, max_tokens=max_tokens)
         except Exception as error:  # the SDK's RateLimitError, named here so tests need no SDK
             if type(error).__name__ != "RateLimitError" or attempt == waits:
                 raise
+            attempt += 1
             sleep(pause)
-    raise AssertionError("unreachable")
 
 
 def voters() -> list[str]:

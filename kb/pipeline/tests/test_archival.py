@@ -342,6 +342,28 @@ def test_workspace_give_up_rules_and_limits() -> None:
     assert limited.give_up("closed", "ran out") == "Accepted. Stop now."
 
 
+def test_every_tool_stops_at_the_action_limit_and_the_same_bytes_are_kept_once() -> None:
+    spent = workspace({}, max_actions=0)
+    spent.set_record(REC)
+    calls = (
+        lambda: spent.find_paper(TITLE),
+        lambda: spent.choose_paper("p1"),
+        lambda: spent.list_copies(),
+        lambda: spent.open_page("c1"),
+        lambda: spent.read_page(),
+        lambda: spent.fetch("c2", "article-pdf"),
+    )
+    assert all("Action limit (0) reached" in call() for call in calls)
+    pdf = article_pdf(TITLE, DOI)
+    ws = workspace({"https://repo/a.pdf": (200, pdf), "https://mirror/a.pdf": (200, pdf)})
+    ws.set_record(REC)
+    ws._known.add("https://mirror/a.pdf")
+    assert "there is no copy c9" in ws.open_page("c9")
+    assert "Kept as article-pdf" in ws.fetch("c2", "article-pdf")
+    assert ws.fetch("https://mirror/a.pdf", "article-pdf").startswith("Not kept: the same bytes are already kept.")
+    assert len(ws.kept) == 1
+
+
 def test_workspace_reading_pages_and_supplement_limit() -> None:
     ws = workspace({"https://pub/landing": (200, b"<p>" + b"word " * 1300 + b"</p><a href='https://a'>A</a>")})
     assert "No page is open" in ws.read_page()
@@ -1083,3 +1105,33 @@ def test_a_chosen_paper_is_found_so_its_verdict_is_closed() -> None:
     assert ws.give_up("closed", "403") == "Accepted. Stop now."
     nothing = Workspace("x", Web(), records_for=lambda q, w, **kw: [])
     assert nothing.give_up("not_found", "no record") == "Accepted. Stop now."
+
+
+def test_policy_takes_the_page_itself_when_no_pdf_can_be_had() -> None:
+    body = landing_page(TITLE, DOI, "https://pub/gone.pdf", "<p>" + "Full text of the article. " * 400 + "</p>")
+    ws = workspace(
+        {"https://pub/landing": (200, body)}, found=[copies.Copy("https://pub/landing", "page", "page", "doi")]
+    )
+    result = policy.run(TITLE, Web(), workspace=ws)
+    assert result.status == "archived" and ws.have() == ["article-html"]
+
+
+def test_a_case_without_work_ids_accepts_any_work_and_an_unresolved_id_is_said_so() -> None:
+    assert case_sets.same_work({"record": {"work_id": "doi:a"}}, {"work_ids": []}) is True
+    unresolved = Workspace("doi:10.1038/s41586-019-0000-0/full", Web(), records_for=lambda q, w: [])
+    assert "an id that no service resolves" in archival_task.prompt_for(unresolved)
+
+
+def test_each_package_runs_its_command_as_a_module(monkeypatch) -> None:
+    import runpy
+
+    import pytest
+
+    for package, command in (
+        ("kb.pipeline", "kb.pipeline.cli"),
+        ("kb.pipeline.agent.archival", "kb.pipeline.agent.archival.cli"),
+    ):
+        monkeypatch.setattr(f"{command}.main", lambda: 7)
+        with pytest.raises(SystemExit) as stop:
+            runpy.run_module(package, run_name="__main__")
+        assert stop.value.code == 7

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
+if str(ROOT) not in sys.path:  # pragma: no cover - only when run as a script
     sys.path.insert(0, str(ROOT))
 
 from kb.audits import Audit, AuditContext, AuditResult

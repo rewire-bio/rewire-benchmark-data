@@ -42,14 +42,6 @@ def slug(text):
     return s
 
 
-def sha256_file(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def sha256_bytes(data):
-    return hashlib.sha256(data).hexdigest()
-
-
 ARTIFACT_BINDINGS = {}  # repo-relative path -> {artifact_sha256, archive_sha256, matches_original_artifact_sha256}
 
 _ARCHIVE_TRANSFORM_PATH = GROUPS / "archive-transformation.json"
@@ -144,7 +136,7 @@ def artifact_format_fields(relpath, is_receipt):
 
 
 def result_record(rid, name, source_id, evaluation_id, metric, printed_value, numeric_value,
-                   unit, metric_direction, uncertainty, locator, notes=None, extra_attrs=None):
+                   unit, metric_direction, uncertainty, locator, notes=None):
     attrs = {
         "printed_value": printed_value,
         "numeric_value": numeric_value,
@@ -161,8 +153,6 @@ def result_record(rid, name, source_id, evaluation_id, metric, printed_value, nu
         },
         "missing_metadata": {},
     }
-    if extra_attrs:
-        attrs.update(extra_attrs)
     return {
         "id": rid, "kind": "result", "name": name,
         "description": f"{name}; bounded additive AMP intake, Codex-checked primary value.",
@@ -469,11 +459,6 @@ def build_canonical_group(records, group, case_relevance, mapping_prefix, ration
                 for link in ev["links"]:
                     if link["relation"] == "protocol":
                         protocol_id = link["target_id"]
-        if not protocol_id:
-            # pathogens-fragmentomics shape: one record set per case, protocol
-            # is the sibling id for this case's key.
-            key = case["key"]
-            protocol_id = f"amp-20261007-{key}-protocol"
         mappings.append(dict(
             id=f"{mapping_prefix}-issue{issue}",
             use_case_id=NEW_USE_CASE_BY_ISSUE[issue],
@@ -927,8 +912,6 @@ def build_feng_expansion(records):
             })
             metrics = rows_by_model_metric.get(m, {})
             for metric_name, by_qtl in metrics.items():
-                if qtl_type not in by_qtl:
-                    continue
                 val = by_qtl[qtl_type]
                 is_auc = metric_name == "AUC"
                 direction = "higher" if is_auc else "unknown"

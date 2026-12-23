@@ -199,3 +199,43 @@ def test_held_back_scores_are_only_reported_in_total_and_small_sets_are_refused(
     report = json.loads(out.read_text())
     assert "per_paper" not in report and report["tau"] == 0.6
     assert report["heldback_total"]["precision_all"] == 1.0
+
+
+def test_a_value_equal_to_the_printed_one_is_not_also_a_stored_match():
+    gold = [cell("a", "0.5", ["X"], ["AUC"], kind="spreadsheet", stored="0.5")]
+    r = score.score_paper(gold, items(), [pred("p1", "0.5", ["X", "AUC"]), pred("p2", "", ["X", "AUC"])], TAU)
+    assert (r["matched"], r["stored_matches"], r["false_positives"]) == (1, 0, 1)
+    assert score.value_slots({"value": ""}, score.gold_cell(gold[0])) == []
+
+
+def test_two_predictions_of_one_cell_leave_one_unmatched():
+    gold = [cell("a", "0.5", ["X"], ["AUC"]), cell("b", "0.6", ["Y"], ["AUC"])]
+    twice = [pred("p1", "0.5", ["X", "AUC"]), pred("p2", "0.5", ["X", "AUC"])]
+    r = score.score_paper(gold, items(), twice, TAU)
+    assert (r["matched"], r["false_positives"]) == (1, 1)
+    n = 720
+    large = [cell(f"c{i}", f"{i}.5", [f"row{i}"], ["AUC"]) for i in range(n)] + [cell("twin", "0.5", ["row0"], ["AUC"])]
+    preds = [pred(f"p{i}", f"{i}.5", [f"row{i}", "AUC"]) for i in range(n)] + [pred("again", "1.5", ["row1", "AUC"])]
+    r = score.score_paper(large, items(), preds, TAU)
+    assert (r["matched"], r["false_positives"]) == (n, 1)
+
+
+def test_an_empty_value_is_never_outside_a_sample_and_exclusions_are_totalled():
+    grid = [{"address": "B4", "value": "0.70", "row_labels": ["Y"], "column_headers": ["AUC"]}]
+    its = {"t1": Item("t1", "spreadsheet", "transcribed-sampled", {"B3"}, 0.5, grid)}
+    assert score.out_of_sample(pred("p0", "", ["Y", "AUC"]), its["t1"], TAU) is False
+    gold = [cell("a", "0.5", ["X"], ["AUC"], kind="spreadsheet", address="B3")]
+    r = score.score_paper(gold, its, [pred("p1", "0.70", ["Y", "AUC"])], TAU)
+    assert score.aggregate({"p": r})["counts"]["excluded_out_of_sample"] == 1
+
+
+def test_held_back_totals_too_close_in_size_are_refused():
+    with pytest.raises(SystemExit, match="differ by 2 papers"):
+        score.heldback_guard([("all", 12), ("tables", 10)])
+    score.heldback_guard([("all", 12), ("again", 12), ("fewer", 6)])
+
+
+def test_a_marker_printed_before_the_value_is_dropped():
+    from equivalence import canonical
+
+    assert canonical("* 0.91", "*").point == canonical("^{a}0.91", "a").point == "0.91"

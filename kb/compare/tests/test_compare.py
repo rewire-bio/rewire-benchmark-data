@@ -123,3 +123,11 @@ def test_a_measure_with_no_direction_by_design_is_not_counted_as_lacking_one():
     assert (got["results"], got["comparable"], got["not_comparable"]) == (3, 1, 2)
     assert got["lacking"]["direction"] == 1 and got["share"] == 0.0 and got["share_of_all"] == 0.0
     assert compare.ready(Empty(), [{"id": "r1", "attributes": {"metric": "count"}}])["share"] is None
+
+
+def test_a_result_that_was_never_reviewed_is_not_counted_as_pinned(tmp_path):
+    old = store(tmp_path / "old", "0.91")
+    path = old / "data/evidence/results/0.jsonl"
+    draft = {**json.loads(path.read_text()), "id": "r2", "status": "needs_review"}
+    path.write_text(path.read_text() + json.dumps(draft) + "\n")
+    assert compare.compare(old, old)["pinned"]["results"] == 1
