@@ -255,6 +255,10 @@ jobs:
           # The bucket as it is now, again: a file that was not deleted comes back and fails the validation.
           aws s3 sync "s3://$R2_BUCKET/archive" "$root" --delete --endpoint-url "$ENDPOINT" --only-show-errors
           python kb/archive/validate.py "$root" | tee -a "$GITHUB_STEP_SUMMARY"
+          # From the bucket as it is now: each changed object has its log and lost the bytes, and an
+          # address into each removed packed file leads to the member's file.
+          python kb/archive/withdraw.py proof --root "$root" --purged "$RUNNER_TEMP/purge/purge.json" \
+            --index "$RUNNER_TEMP/out/index" | tee -a "$GITHUB_STEP_SUMMARY"
           python - "$root" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
           import json, pathlib, sys
           root = pathlib.Path(sys.argv[1])
