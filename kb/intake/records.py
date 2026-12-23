@@ -264,6 +264,15 @@ def printed_direction(name: str) -> str | None:
     return None if up == down else ("higher" if up else "lower")
 
 
+def directed(direction: str, pred: dict) -> str:
+    """The direction, or the arrow the paper prints in the value's own heading when the metric's
+    concept has none: "SF (%)(↓)" under a plain proportion is lower."""
+    if direction in ("higher", "lower"):
+        return direction
+    heading = " ".join([pred.get("metric") or "", *(pred.get("column_labels") or [])])
+    return printed_direction(heading) or direction
+
+
 def group_of(pred: dict) -> str:
     """What one protocol covers: a table, a figure, or the paper's running text in one file."""
     if pred["kind"] == "text":
@@ -613,8 +622,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
              "links": [{"relation": "evaluation", "target_id": eval_id}],
              "attributes": {"printed_value": printed, "numeric_value": number, "metric": metric,
                             **({"metric_qualifier": "; ".join(qualifier)[:300]} if qualifier else {}),
-                            "metric_direction": (printed_direction(printed_metric) if metric == SOURCE_DEFINED else direction)
-                            or vocab.directions.get(metric, "unknown"),
+                            "metric_direction": directed(
+                                (printed_direction(printed_metric) if metric == SOURCE_DEFINED else direction)
+                                or vocab.directions.get(metric, "unknown"), pred),
                             "unit": "percent" if percent else "unit-unreported",
                             "source_locator": loc, "locator": place, "extraction_id": pred["pred_id"], **stamp,
                             **({"uncertainty": {k: v for k, v in spread[pred["pred_id"]].items() if k != "_values"}}

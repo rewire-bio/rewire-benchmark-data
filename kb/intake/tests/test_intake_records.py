@@ -484,3 +484,18 @@ def test_a_citation_mark_is_not_part_of_the_system():
                         lambda q, c: {}, records.Vocab())
     assert {r["name"] for r in out["records"] if r["kind"] == "configuration"} == {"BPMF"}
 
+
+
+def test_a_printed_arrow_gives_a_metric_without_a_direction_its_direction():
+    rows = [{**pred("p1", "10.6", ["Net", "SF (%)(↓)"], address="r1c1"), "column_labels": ["SF (%)(↓)"], "row_labels": ["Net"], "system": "Net"},
+            {**pred("p2", "7.3", ["Net", "Shortfall (%)"], address="r1c2"), "column_labels": ["Shortfall (%)"], "row_labels": ["Net"], "system": "Net"}]
+
+    def metrics(headings):
+        return {h["id"]: {"metric": "proportion", "direction": None, "by": "model"} for h in headings}
+
+    out = records.build({"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}, "src-x", "", Catalogue(),
+                        lambda q, c: {}, records.Vocab(), metrics=metrics)
+    by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
+    assert by["p1"]["metric"] == "proportion" and by["p1"]["metric_direction"] == "lower"
+    assert by["p2"]["metric_direction"] not in ("higher", "lower")
+    assert records.directed("higher", {"column_labels": ["x ↓"]}) == "higher"
