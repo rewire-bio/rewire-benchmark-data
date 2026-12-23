@@ -74,6 +74,13 @@ def test_files_of_takes_the_data_files_packed_in_a_zip_supplement(monkeypatch: p
     assert step.packed(b"png") == [] and step.packed(b"PK\x03\x04 not a zip") == [] and step.packed(b"") == []
     files = step.files_of(work(), {OTHER: pack}.get)
     assert files == [("supplement", OTHER[:12] + "-data_file_s1.csv", b"a,b\n")]
+    # a member the archive files on its own is not given a second time
+    import hashlib
+
+    filed = work()
+    filed.files[1].sha256 = hashlib.sha256(b"a,b\n").hexdigest()
+    again = step.files_of(filed, {OTHER: pack, filed.files[1].sha256: b"a,b\n"}.get)
+    assert again == [("supplement", filed.files[1].sha256[:12] + ".csv", b"a,b\n")]
 
 
 def test_metrics_builds_the_workspace_once_and_asks_strictly(monkeypatch: pytest.MonkeyPatch) -> None:

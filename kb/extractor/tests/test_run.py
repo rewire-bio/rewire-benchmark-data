@@ -50,6 +50,11 @@ def test_paper_files_reads_one_form_of_the_article_and_every_supplement():
     assert [(x["path"], x["role"]) for x in files] == [
         ("article-pdf-0.pdf", "article figures"), ("article-xml-1.xml", "main article"), ("supplement-2/", "supplement")]
     assert files[2]["unpacked_from_zip"] is True
+    # files the archive took out of that zip (section 4.6 of the specification) change nothing here
+    member = {**f("supplement", "text/csv", "a"), "unpacked_from": {"sha256": "z", "member": "t.csv"}}
+    again = run.paper_files(work([f("landing-page", "text/html", "l"), f("article-xml"), member,
+                                  f("supplement", "application/zip", "z"), f("article-pdf", "application/pdf", "p")]))
+    assert again == files
 
 
 def test_article_forms_prefers_markup_unless_it_is_too_small_to_be_the_article():
