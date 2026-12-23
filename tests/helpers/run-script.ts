@@ -21,6 +21,8 @@ export async function runScript(
     vi.spyOn(console, "log").mockImplementation(say(out)),
     vi.spyOn(console, "error").mockImplementation(say(err)),
     vi.spyOn(console, "warn").mockImplementation(say(err)),
+    vi.spyOn(process.stdout, "write").mockImplementation(((text: string) => (out.push(String(text).replace(/\n$/, "")), true)) as never),
+    vi.spyOn(process.stderr, "write").mockImplementation(((text: string) => (err.push(String(text).replace(/\n$/, "")), true)) as never),
     vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
       throw new Exit(code ?? 0);
     }) as never),

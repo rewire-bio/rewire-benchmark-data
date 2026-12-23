@@ -1,9 +1,7 @@
+import { asProcess, runScript } from "./helpers/run-script";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { buildUseCaseArtifact, mappingEvidenceHash, useCaseDeclaration } from "../shared/omics/use-cases";
 import { auditUseCaseCoverage, loadCoverageAudit } from "../scripts/omics/audit-amp-coverage";
@@ -64,7 +62,7 @@ describe("use-case coverage audit", () => {
     expect(auditFixture(snapshot, [], [])).toEqual([]);
   });
 
-  it("fails for missing build, declaration or declared artifact", () => {
+  it("fails for missing build, declaration or declared artifact", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "amp-audit-"));
     try {
       expect(() => loadCoverageAudit(root)).toThrow("No built release found");
@@ -75,7 +73,7 @@ describe("use-case coverage audit", () => {
       expect(() => loadCoverageAudit(root)).toThrow("declares no use-case coverage");
       fs.writeFileSync(manifest, JSON.stringify({ release_id: "release", coverage: { use_cases: {} } }));
       expect(() => loadCoverageAudit(root)).toThrow("Missing use-cases.json");
-      const cli = spawnSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, path.resolve("scripts/omics/audit-amp-coverage.ts"), "--json"], { cwd: root, encoding: "utf8" });
+      const cli = asProcess(await runScript("scripts/omics/audit-amp-coverage.ts", { cwd: root, args: ["--json"] }));
       expect(cli.status).toBe(1);
       expect(cli.stderr).toContain("Missing use-cases.json");
       expect(cli.stdout).toBe("");
@@ -87,7 +85,7 @@ describe("use-case coverage audit", () => {
       const artifactDir = path.join(root, "public/omics/releases", snapshot.release_id);
       fs.mkdirSync(artifactDir, { recursive: true });
       fs.writeFileSync(path.join(artifactDir, "use-cases.json"), JSON.stringify(artifact));
-      const success = spawnSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, path.resolve("scripts/omics/audit-amp-coverage.ts"), "--json"], { cwd: root, encoding: "utf8" });
+      const success = asProcess(await runScript("scripts/omics/audit-amp-coverage.ts", { cwd: root, args: ["--json"] }));
       expect(success.status).toBe(0);
       const report = JSON.parse(success.stdout);
       expect(report.release_id).toBe(snapshot.release_id);
