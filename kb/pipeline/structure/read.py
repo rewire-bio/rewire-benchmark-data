@@ -11,7 +11,7 @@ import csv
 import io
 import re
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -347,6 +347,23 @@ def read_archive(sha: str, data: bytes, start: tuple[int, int], tables_of: pdf.T
 
 
 # -------------------------------------------------------------------------------------------- resolve
+
+
+def current(address: Address, moved: dict[str, dict[str, str]]) -> Address:
+    """The address as it reads today. `moved` is, for each packed file the archive withdrew, the
+    sha256 of each member by its path (`index/withdrawn.jsonl`). An address that names such a file
+    and a member leads to the member's own file; any other address is returned as it is."""
+    file = moved.get(address.file, {}).get(address.member or "")
+    return address.model_copy(update={"file": file, "member": None}) if file else address
+
+
+def fetched(
+    address: Address, read: Callable[[str], bytes | None], moved: dict[str, dict[str, str]] | None = None
+) -> tuple[Address, bytes | None]:
+    """The address as it reads today and the bytes of its file: the one place a reader fetches the
+    file an address names, so that an address into a withdrawn zip is followed (rule A31)."""
+    address = current(address, moved or {})
+    return address, read(address.file)
 
 
 def member_of(address: Address, data: bytes) -> bytes:

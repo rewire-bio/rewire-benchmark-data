@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 2.2, 2026-12-23. Owner: Tim Richardson.
+Version 3.0, 2026-12-23. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -104,13 +104,13 @@ The slug is the id after its scheme, with each run of characters outside `A-Z a-
 | --- | --- | --- |
 | A1 | The storage root and every object MUST be valid OCFL 1.1 with sha256 digests. | `kb/archive/validate.py::validate`, `.github/workflows/archive-build.yml::validate every object` |
 | A2 | Files MUST be stored exactly as fetched, uncompressed. | `kb/archive/tests/test_archive.py::test_migrate_builds_objects_index_and_versions` |
-| A3 | A stored version MUST NOT be changed or deleted. A correction, a new file or a metadata fix is a new version. | `kb/archive/tests/test_archive.py::test_versions_are_forward_deltas` |
-| A4 | A later version MUST NOT drop or rename a file an earlier one held. | `kb/archive/tests/test_archive.py::test_a_build_never_drops_what_the_archive_holds` |
+| A3 | A stored version MUST NOT be changed or deleted, except by a withdrawal (section 4.8). A correction, a new file or a metadata fix is a new version. | `kb/archive/tests/test_archive.py::test_versions_are_forward_deltas` |
+| A4 | A later version MUST NOT drop or rename a file an earlier one held, except a file withdrawn under section 4.8. | `kb/archive/tests/test_archive.py::test_a_build_never_drops_what_the_archive_holds` |
 | A5 | A build that changes nothing MUST write no version. | `kb/archive/tests/test_archive.py::test_code_repositories_ride_along_without_new_versions` |
-| A6 | Only `archive-build.yml` MAY write under `archive/`. It uploads content first, version inventories next and root inventories last. | `.github/workflows/archive-build.yml::Upload, contents first and inventories last` |
+| A6 | Only `archive-build.yml` MAY write or delete under `archive/`. It uploads content first, version inventories next and root inventories last, and deletes only what section 4.8 allows. | `.github/workflows/archive-build.yml::Upload, contents first and inventories last` |
 | A7 | The whole archive MUST be re-hashed at least once a month, whether or not anything was added. | `.github/workflows/archive-fixity.yml::schedule` |
 
-A takedown is the one exception to A3. It is done by hand on Tim's word and recorded in the object's `logs/`.
+A takedown and a withdrawal (section 4.8) are the exceptions to A3. A takedown is done by hand on Tim's word and recorded in the object's `logs/`.
 
 ### 4.2 File roles
 
@@ -144,9 +144,10 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 
 | Entity | Required | Written when known |
 | --- | --- | --- |
-| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories`, `rw:describedFrom` (section 4.7) |
+| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories`, `rw:describedFrom` (section 4.7), `rw:withdrawn` (section 4.8) |
 | File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6) |
 | Source record, code repository, licence | `@id`, `@type`, `name` | What the record or licence says about itself; `rw:relation` on a repository |
+| Withdrawn file (section 4.8) | `@id` (`#withdrawn-<sha256>`), `@type` `CreativeWork`, `name`, `sha256`, `contentSize`, `rw:withdrawnBecause`, `rw:withdrawnAt` | `encodingFormat`, `contentUrl`, `sdDatePublished`, `rw:role`, `rw:sourceIds`, `rw:licenceStatement`, `rw:packedKind`, `rw:commit`, `rw:members` |
 
 RO-Crate requires a `datePublished` and a `license` on the root, and we often know neither. The
 document says so and does not guess:
@@ -217,8 +218,9 @@ deposit, is archived like any other file. So is a README, a configuration file o
 a repository.
 
 A stage that needs the code reads it at the link when it runs, and writes down what it read. The archive
-copied code from GitHub before this rule (249 files, in `github:` works, which records cite as sources).
-Rule A3 keeps them; no more are added.
+copied code from GitHub before this rule (in `github:` works, which records cite as sources). Those
+copies are withdrawn (section 4.8): each work keeps the file's sha256, its address and the commit it was
+read at, and no more are added.
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
@@ -252,9 +254,9 @@ Empty members and operating system litter (`__MACOSX/`, `.DS_Store`, `Thumbs.db`
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | A23 | Every member of a packed file MUST be filed as a file of the same work, with `unpacked_from` naming the packed file and the member's path. A member whose bytes the work already holds is not filed twice. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_members_are_read_through_every_layer` |
-| A24 | A packed file MUST be left packed, with the reason in `not_unpacked` and in `left_packed` of `index/report.json`, when it holds over 5,000 members, a member over 200 MiB, over 2 GiB in all, packed files nested deeper than 5, when it cannot be read, or when it is a repository snapshot from a code host (A20). | `kb/archive/tests/test_archive.py::test_the_limits_leave_a_file_packed`, `kb/archive/tests/test_archive.py::test_what_is_left_packed_says_why` |
-| A25 | The packed file MUST stay in the work under its name (A3, A4), and whether a file is packed MUST be decided from its bytes. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_a_packed_file_is_told_from_its_bytes` |
-| A26 | A place has one address. A member the source store reads inside its zip is cited as the zip's sha256 and the member path (section 7), and the store MUST NOT read its unpacked copy as well. A member the store cannot read in place (out of a gzip or a tar, inside a packed member, or over the store's member limit) is cited by its own sha256. | `kb/pipeline/tests/test_stage_structure.py::test_a_member_of_a_zip_has_one_address_the_zip_and_its_path` |
+| A24 | A packed file MUST be left packed, with the reason in `not_unpacked` and in `left_packed` of `index/report.json`, when it holds over 5,000 members, a member over 200 MiB, over 2 GiB in all, packed files nested deeper than 5, when it cannot be read, or when it is a code host's packed copy of a repository (A20). A file its authors attached to a release is unpacked like any download. | `kb/archive/tests/test_archive.py::test_the_limits_leave_a_file_packed`, `kb/archive/tests/test_archive.py::test_what_is_left_packed_says_why` |
+| A25 | The packed file MUST stay in the work under its name (A3, A4) until it is withdrawn (section 4.8), and whether a file is packed MUST be decided from its bytes. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_a_packed_file_is_told_from_its_bytes` |
+| A26 | A place has one address. A member the source store reads inside its zip is cited as the zip's sha256 and the member path (section 7), and the store MUST NOT read its unpacked copy as well. A member the store cannot read in place (out of a gzip or a tar, inside a packed member, or over the store's member limit) is cited by its own sha256, and so is every member once its packed file is withdrawn (A31). | `kb/pipeline/tests/test_stage_structure.py::test_a_member_of_a_zip_has_one_address_the_zip_and_its_path` |
 
 A reader that lists a work's files sees a packed file and its members. It reads the members, and cites
 each as A26 says; it does not open the packed file as well.
@@ -283,6 +285,50 @@ another work's is not used, and the build's summary lists it.
 | A27 | A title or year a paper's own article states MUST replace the source record's, a year from the work id MUST fill a missing year only, and `rw:describedFrom` MUST say which was used. A later build MUST keep them. Markup that names another work MUST NOT be used. | `kb/archive/tests/test_archive.py::test_papers_are_described_once_from_what_they_state`, `kb/archive/tests/test_archive.py::test_a_title_and_year_are_read_from_the_article_and_the_identifier` |
 | A28 | A paper has a full text when it holds a file of role `article-pdf`, `article-xml` or `article-html`; a `preprint` or `other` file does not count. The flags `no-full-text`, `landing-page-stored`, `licence-missing` and `single-copy` MUST be set from the work's files in every build, so that none outlives its cause. | `kb/archive/tests/test_archive.py::test_flags_that_follow_from_the_files_are_set_again` |
 
+### 4.8 Withdrawal
+
+The archive is not the place for two kinds of file, and removes them once nothing is lost by it (Tim,
+23 December 2026):
+
+| Reason | What goes | Only when |
+| --- | --- | --- |
+| `unpacked` | A packed file | Every member is a file of the same work. The packed file is opened again and each member's sha256 compared with a file the work holds |
+| `code-host-source` | Program source copied from a code host (section 4.5) | The commit it was read at is in its address or in a source record of the work |
+| `code-host-snapshot` | A code host's packed copy of a repository | The same |
+
+A packed file that was left packed (A24) stays: nothing would replace it.
+
+`kb/archive/withdraw.py` does it in two steps, inside a build. `plan` checks every candidate and prints
+the list. It records as withdrawn only the files named in a list Tim approved, which is committed under
+`maintenance/` and passed to the build as `withdraw`. The build then writes a version without those
+files, and the index stops listing them. `purge` runs after that build has uploaded and the whole
+archive has been downloaded and validated again. It checks each packed file once more against the
+bucket's own bytes, rewrites every inventory of the object without the file, and only then are the
+bytes deleted. This is the one time a stored version changes: the object would not be valid OCFL with
+an inventory that lists a missing file. Each inventory as it was is kept under the object's
+`logs/withdrawal-<date>/` (`root.inventory.json`, `v1.inventory.json`, and so on), beside
+`withdrawn.json`, which lists what was removed.
+
+The work keeps a record of each withdrawn file: an entity `#withdrawn-<sha256>` in its metadata, linked
+from `rw:withdrawn`, and a line of `index/withdrawn.jsonl`. It holds the file's sha256, size, name,
+type, role, address, source ids, licence and retrieval date, why and when it went, the commit for code,
+and for a packed file `members`: the sha256 of each member by its path (in the metadata, `rw:members`,
+each `<sha256> <path>`). A member keeps `unpacked_from`, which now names a withdrawn file.
+
+An address written while a zip was held names the zip and a member path. It stays valid:
+`kb.pipeline.structure.read.current` follows it through `members` to the member's own file, where the
+same position prints the same text. An address written after the withdrawal names the member's file.
+
+The legacy copy of a withdrawn file in the flat `<sha256>.gz` store is not touched by this, and is not
+filed again. It is the way back until Tim agrees to delete the flat store.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A29 | A file MUST NOT be withdrawn unless it is one of the three kinds above, its check passed in the same build, and a list Tim approved names it with its work. | `kb/archive/tests/test_archive.py::test_a_withdrawal_is_planned_from_the_bytes_and_only_for_approved_files` |
+| A30 | A work MUST keep the record above of every file withdrawn from it, in its metadata and in `index/withdrawn.jsonl`. A later build MUST NOT file a withdrawn file in that work again, and MUST NOT give its name to another file. | `kb/archive/tests/test_archive.py::test_a_withdrawn_file_leaves_the_work_and_its_record_stays`, `kb/pipeline/spec/formats.py::IndexWithdrawn` |
+| A31 | An address that names a withdrawn packed file and a member MUST still lead to the member's bytes, through `members`. A reader MUST follow it with `read.current` before it fetches the file. | `kb/pipeline/tests/test_stage_structure.py::test_an_address_into_a_withdrawn_zip_leads_to_the_member_file` |
+| A32 | Bytes MUST be deleted only after the version without them is uploaded and validated, the check has passed again on the bucket's bytes, and the inventories are rewritten with the old ones kept in `logs/`. The archive MUST be valid OCFL before and after. | `kb/archive/tests/test_archive.py::test_the_bytes_of_a_withdrawn_file_go_and_the_inventories_say_what_was_there`, `.github/workflows/archive-build.yml::Remove the bytes of withdrawn files` |
+
 ## 5. Layer 2: the bucket index
 
 `index/` says what the archive holds. It is rebuilt in full by every build and never edited.
@@ -291,6 +337,7 @@ another work's is not used, and the build's summary lists it.
 | --- | --- | --- |
 | `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags`, and `code_repositories` (links only, as in the work metadata) when the work has any | [index-work](schemas/index-work.schema.json) |
 | `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, and for a packed file or a member `packed_kind`, `not_unpacked`, `unpacked_from` (section 4.6) | [index-file](schemas/index-file.schema.json) |
+| `withdrawn.jsonl` | File a work held and no longer holds (section 4.8), with `members` for a packed file | [index-withdrawn](schemas/index-withdrawn.schema.json) |
 | `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
 | `report.json` | Counts and what the last build did | |
 
@@ -298,7 +345,7 @@ another work's is not used, and the build's summary lists it.
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
-| I1 | Both files MUST follow their schemas, agree with each other, and list only paths that exist. | `kb/pipeline/spec/formats.py::check_index`, `.github/workflows/archive-build.yml::indexed files present in the bucket` |
+| I1 | `works.jsonl`, `files.jsonl` and `withdrawn.jsonl` MUST follow their schemas, agree with each other, and list only paths that exist. | `kb/pipeline/spec/formats.py::check_index`, `.github/workflows/archive-build.yml::indexed files present in the bucket` |
 | I2 | A reader MUST find files through `files.jsonl`. It MUST NOT list bucket folders. | Gap G10 |
 | I3 | The flat `<sha256>.gz` store, `data/archive/objects/` and `works/` are legacy. New code MUST NOT read them. | `kb/tests/test_archive_rules.py::test_no_new_code_reads_the_legacy_stores` |
 

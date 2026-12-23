@@ -82,12 +82,20 @@ entity per file.
 | `rw:checkVerdict`, `rw:checkWords` | file | The byte check of a file offered as the article: verdict and words |
 | `rw:copies` | file | Where else a copy is kept (`r2`, `github-release`) |
 | `rw:sourceIds` | file | The source records this file was stored for |
+| `rw:withdrawn` | work | Links to the files the work held and no longer holds: a packed file once its members were filed, code copied from a code host. Each `#withdrawn-<sha256>` entity says what the file was (`sha256`, `contentSize`, `contentUrl`), why and when it went (`rw:withdrawnBecause`, `rw:withdrawnAt`), the commit for code (`rw:commit`) and, for a packed file, the sha256 of each member (`rw:members`, each `<sha256> <path>`) |
 
 `rw:` is `https://rewire.it/ns/archive#`.
 
 ## Next to this folder
 
 The bucket also holds `index/` (rebuilt after every change, never edited: `works.jsonl`,
-`files.jsonl`, `report.json`), `inbox/` (uploads waiting to be filed), `derived/` (extractions
+`files.jsonl`, `withdrawn.jsonl`, `report.json`), `inbox/` (uploads waiting to be filed), `derived/` (extractions
 and other outputs, by tool version), and, until it is retired, the old flat store of
 `<sha256>.gz` objects at the bucket root.
+
+## Withdrawn files
+
+A packed file whose members are all filed, and code copied from a code host, are withdrawn
+(`kb/archive/withdraw.py`; section 4.8 of the specification). The object's inventories are then
+rewritten without the file, which is the only time a stored version changes. Every inventory as it
+was is in the object's `logs/withdrawal-<date>/`, with `withdrawn.json` listing what was removed.

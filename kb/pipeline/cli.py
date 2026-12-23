@@ -205,7 +205,11 @@ def main(argv: list[str] | None = None) -> int:
     ctx = Context(
         workdir=args.root / "work",
         budget=Budget(cap_usd=args.cap_usd),
-        settings={"read_object": works_mod.object_reader(args.objects, release_object)},
+        settings={
+            "read_object": works_mod.object_reader(args.objects, release_object),
+            # where an address into a packed file the archive withdrew leads now (specification, rule A31)
+            "moved": works_mod.moved(args.index) if args.index else {},
+        },
     )
     store = Store(args.root)
     run_id = runner.now().replace(":", "").replace("-", "")

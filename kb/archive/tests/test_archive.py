@@ -20,6 +20,7 @@ import migrate  # noqa: E402
 import needed  # noqa: E402
 import unpack  # noqa: E402
 import validate  # noqa: E402
+import withdraw  # noqa: E402
 import ocfl_store as ocfl  # noqa: E402
 
 CREATED = "2026-12-17T16:00:00Z"
@@ -467,6 +468,35 @@ def test_what_is_left_packed_says_why(data, origin, why):
         unpack.members(data, "supplements/s", origin)
 
 
+def test_a_release_download_is_unpacked_and_a_snapshot_is_not():
+    import program_source
+
+    snapshots = ["https://github.com/o/r/archive/refs/heads/main.zip", "https://codeload.github.com/o/r/tar.gz/abc",
+                 "https://api.github.com/repos/o/r/tarball/v1", "https://gitlab.com/o/r/-/archive/main/r-main.zip"]
+    assert all(program_source.snapshot_of_a_repository(u) for u in snapshots)
+    release = "https://github.com/o/r/releases/download/v1/scores.tsv.gz"
+    assert not program_source.snapshot_of_a_repository(release) and not program_source.snapshot_of_a_repository(None)
+    skipped = []
+    assert unpack.members(gzip.compress(b"a\tb\n"), "files/scores.tsv.gz", release, skipped) == [("scores.tsv", b"a\tb\n")]
+    # a file left packed as a snapshot before the two were told apart is looked at again, and the old reason goes
+    left = {"sha256": ocfl.sha256(gzip.compress(b"a\tb\n")), "role": "file", "media_type": "application/gzip", "bytes": 3,
+            "origin": release, "packed_kind": "gzip", "not_unpacked": unpack.SNAPSHOT}
+    assert not unpack.looked_at(left) and unpack.looked_at({**left, "origin": snapshots[0]})
+    w, lines = unpack.unpack_work({"work_id": "github:o/r", "files": [left]}, {left["sha256"]: "files/scores.tsv.gz"},
+                                  lambda sha: gzip.compress(b"a\tb\n"), lambda sha, data: None)
+    assert w["files"][0]["not_unpacked"] is None and lines[0]["filed"] == 1 and w["files"][1]["unpacked_from"]["member"] == "scores.tsv"
+    held = {"work_id": "github:o/r", "kind": "repository", "files": [dict(left)]}
+    merged = migrate.merge([held], [w], {})[0]
+    assert merged["files"][0]["not_unpacked"] is None and len(merged["files"]) == 2
+    # what unpacking passes over is named, inside packed members too
+    skipped = []
+    data = zipped({"a.txt": b"1", "__MACOSX/._a": b"x", "in.zip": zipped({"e.txt": b"", "b.txt": b"2"}),
+                   "t.tar.gz": gzip.compress(tarred({"c.txt": b"3", ".DS_Store": b"x"}))})
+    assert [p for p, _ in unpack.members(data, "s.zip", None, skipped)] == ["a.txt", "in.zip!/b.txt", "t.tar.gz!/c.txt"]
+    assert sorted(skipped) == [("__MACOSX/._a", "operating system litter"), ("in.zip!/e.txt", "empty"),
+                               ("t.tar.gz!/.DS_Store", "operating system litter")]
+
+
 def test_the_limits_leave_a_file_packed(monkeypatch):
     data = zipped({"a": b"12", "b": b"34", "c": b"56"})
     monkeypatch.setattr(unpack, "MAX_MEMBERS", 2)
@@ -688,3 +718,296 @@ def test_flags_that_follow_from_the_files_are_set_again():
     assert migrate.flagged(bare)["flags"] == ["landing-page-stored", "licence-missing", "no-full-text", "single-copy"]
     same = {"kind": "repository", "flags": ["single-copy", "licence-missing"], "files": [{"role": "file", "copies": ["r2"]}]}
     assert migrate.flagged(same) is same  # nothing to change, so the order written before stays and no version is added
+
+
+def build_with_a_zip_and_copied_code(tmp_path):
+    """An archive holding a paper with an unpacked zip, and a repository with a copied script."""
+    commit = "a" * 40
+    csv, tsv, pdf, readme, script = b"a,b\n1,2\n", b"a\tb\n", b"%PDF article", b"# r\n", b"print(1)\n"
+    bundle = zipped({"Table S1.csv": csv, "more.zip": zipped({"t.tsv": tsv}), "copy.pdf": pdf, "empty.txt": b"",
+                     "__MACOSX/._x": b"litter"})
+    objects = store(tmp_path, [pdf, bundle, readme, script])
+    works = [work("doi:10.1000/x", "paper", [pdf, bundle], [
+        ("article-pdf", "application/pdf", "https://x.org/x.pdf"),
+        ("supplement", "application/zip", "https://x.org/suppl/supplementaryFiles")]),
+        work("github:o/r", "repository", [readme, script], [
+            ("file", "text/markdown", f"https://raw.githubusercontent.com/o/r/{commit}/README.md"),
+            ("file", "text/x-python", "https://raw.githubusercontent.com/o/r/main/run.py")])]
+    works[1]["versions"] = [{"source_id": "s1", "url": "https://github.com/o/r", "version": f"git commit {commit}", "stored": True}]
+    for f in works[1]["files"]:
+        f["source_ids"] = ["s1"]
+    with pytest.MonkeyPatch.context() as before_the_rule:  # the script was copied before rule A20 refused such files
+        before_the_rule.setattr(migrate, "without_new_code", lambda works, archived: (works, []))
+        migrate.migrate(works, objects, None, tmp_path / "out", CREATED, "first")
+    existing = tmp_path / "out/archive"
+    unpacked, _ = unpack.run(migrate.load_archive(existing), objects)
+    migrate.migrate(works, objects, existing, tmp_path / "out2", CREATED, "unpacked", unpacked)
+    shutil.copytree(tmp_path / "out2/archive", existing, dirs_exist_ok=True)
+    return works, objects, existing, {"bundle": bundle, "script": script, "csv": csv, "tsv": tsv, "pdf": pdf, "commit": commit}
+
+
+def test_a_withdrawal_is_planned_from_the_bytes_and_only_for_approved_files(tmp_path, monkeypatch, capsys):
+    works, objects, existing, made = build_with_a_zip_and_copied_code(tmp_path)
+    archived = migrate.load_archive(existing)
+    zip_sha, script_sha = ocfl.sha256(made["bundle"]), ocfl.sha256(made["script"])
+    assert [(c["work_id"], c["reason"]) for c in withdraw.candidates(archived)] == [
+        ("doi:10.1000/x", "unpacked"), ("github:o/r", "code-host-source")]
+    assert [sha for _, sha in withdraw.wanted(archived)] == [zip_sha]
+    assert set(withdraw.wanted(archived)) <= set(needed.needed(works, archived, set(), withdrawing=True))
+    assert not set(withdraw.wanted(archived)) & set(needed.needed(works, archived, set()))
+
+    # nothing approved: every candidate is checked and listed, and no work changes
+    changed, lines = withdraw.plan(archived, objects, None, "2026-12-23")
+    assert changed == [] and not [x for x in lines if "held_back" in x or "withdrawn" in x]
+    packed = lines[0]
+    assert packed["members"] == 3 and packed["held_before"] == 1 and packed["not_filed"] == {
+        "empty": 1, "operating system litter": 1}
+    assert lines[1]["commit"] == made["commit"]  # from the source record: the address names a branch
+
+    # a candidate is held back when its bytes are not there, when a member is not held, or with no commit
+    assert withdraw.plan(archived, tmp_path / "nowhere", set(), "d")[1][0]["held_back"] == "its bytes were not fetched"
+    short = {k: {**a, "inventory": {**a["inventory"], "manifest": {zip_sha: ["v1/content/x"]}}} for k, a in archived.items()}
+    assert withdraw.plan(short, objects, set(), "d")[1][0]["held_back"] == "3 members are not held, the first Table S1.csv"
+    loose = json.loads(json.dumps(archived))
+    loose["github:o/r"]["work"]["versions"] = []
+    assert withdraw.plan(loose, objects, set(), "d")[1][1]["held_back"] == "no commit is recorded for it"
+    assert withdraw.check({"files": []}, set(), {"file": {"sha256": "0" * 64}, "name": "e.zip", "reason": "unpacked"},
+                          lambda sha: zipped({"e": b""}))[1] == "nothing inside it is filed"
+    assert withdraw.check({"files": []}, set(), {"file": {"sha256": "0" * 64}, "name": "e.gz", "reason": "unpacked"},
+                          lambda sha: b"\x1f\x8bnot gzip")[1] == "it cannot be opened again: unreadable: BadGzipFile"
+
+    approved, extras, report = tmp_path / "approved.tsv", tmp_path / "extras.jsonl", tmp_path / "withdraw.json"
+    approved.write_text(f"# approved by Tim\ndoi:10.1000/x\t{zip_sha}\n\ngithub:o/r\t{script_sha}\ngithub:o/r\t{'0' * 64}\n")
+    extras.write_text("")
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "plan", "--existing", str(existing), "--objects", str(objects),
+                                      "--approved", str(approved), "--extras", str(extras), "--report", str(report),
+                                      "--date", "2026-12-23"])
+    assert withdraw.main() == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0].split("\t")[:6] == ["doi:10.1000/x", zip_sha, "unpacked", "3",
+                                       "supplements/supplementaryFiles.zip", "ok"]
+    assert json.loads(said[-1]) == {"approved_and_not_a_candidate": 1, "bytes": 6,
+                                    "candidates": {"code-host-source": 1, "unpacked": 1}, "held_back": 0,
+                                    "members_checked": 3, "withdrawn_now": 2, "works_changed": 2}
+    paper, repo = [json.loads(x) for x in extras.read_text().splitlines()]
+    assert paper["withdrawn"][0]["members"] == {"Table S1.csv": ocfl.sha256(made["csv"]), "copy.pdf": ocfl.sha256(made["pdf"]),
+                                                "more.zip!/t.tsv": ocfl.sha256(made["tsv"])}
+    assert repo["withdrawn"][0]["commit"] == made["commit"] and repo["withdrawn"][0]["reason"] == "code-host-source"
+    assert len(json.loads(report.read_text())) == 2
+
+
+def test_a_withdrawn_file_leaves_the_work_and_its_record_stays(tmp_path):
+    works, objects, existing, made = build_with_a_zip_and_copied_code(tmp_path)
+    zip_sha, script_sha = ocfl.sha256(made["bundle"]), ocfl.sha256(made["script"])
+    approved = {("doi:10.1000/x", zip_sha), ("github:o/r", script_sha)}
+    changed, _ = withdraw.plan(migrate.load_archive(existing), objects, approved, "2026-12-23")
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "withdrawn", changed)
+    assert rep["outcome"] == {"new-version": 2} and rep["withdrawn"] == {"code-host-source": 1, "unpacked": 1}
+    assert rep["program_source_refused"] == [] and rep["packed_files"] == 0 and rep["members_filed"] == 2
+    index = tmp_path / "out3/index"
+    rows = {r["name"]: r for r in map(json.loads, (index / "files.jsonl").read_text().splitlines())}
+    assert sorted(rows) == ["article.pdf", "files/README.md", "supplements/supplementaryFiles/Table_S1.csv",
+                            "supplements/supplementaryFiles/more.zip/t.tsv"]
+    assert rows["supplements/supplementaryFiles/Table_S1.csv"]["unpacked_from"] == {"sha256": zip_sha, "member": "Table S1.csv"}
+    gone = {r["name"]: r for r in map(json.loads, (index / "withdrawn.jsonl").read_text().splitlines())}
+    assert gone["supplements/supplementaryFiles.zip"]["members"]["more.zip!/t.tsv"] == ocfl.sha256(made["tsv"])
+    assert gone["supplements/supplementaryFiles.zip"]["origin"] == "https://x.org/suppl/supplementaryFiles"
+    assert gone["files/run.py"] == {"work_id": "github:o/r", "sha256": script_sha, "bytes": 3, "name": "files/run.py",
+                              "media_type": "text/x-python", "role": "file", "first_seen_at": "2026-12-01T00:00:00Z",
+                              "origin": "https://raw.githubusercontent.com/o/r/main/run.py", "source_ids": ["s1"],
+                              "licence": "CC BY 4.0", "reason": "code-host-source", "withdrawn_at": "2026-12-23",
+                              "commit": made["commit"]}
+    shutil.copytree(tmp_path / "out3/archive", existing, dirs_exist_ok=True)
+    paper = existing / "papers/doi/10.1000_x"
+    doc = json.loads((paper / "v3/content/ro-crate-metadata.json").read_text())
+    by_id = {e["@id"]: e for e in doc["@graph"]}
+    was = by_id[f"#withdrawn-{zip_sha}"]
+    assert by_id["./"]["rw:withdrawn"] == [{"@id": was["@id"]}] and was["name"] == "supplements/supplementaryFiles.zip"
+    assert was["rw:withdrawnBecause"] == "unpacked" and f"{ocfl.sha256(made['csv'])} Table S1.csv" in was["rw:members"]
+    assert by_id["supplements/supplementaryFiles/Table_S1.csv"]["rw:unpackedFrom"] == {"@id": was["@id"]}
+    if importlib.util.find_spec("pydantic"):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        from kb.pipeline.spec import formats
+
+        lists = [list(map(json.loads, (index / f"{n}.jsonl").read_text().splitlines())) for n in ("works", "files", "withdrawn")]
+        assert formats.check_crate(doc, "paper") == [] and formats.check_index(*lists) == []
+        assert formats.check_index(lists[0], lists[1], [{**lists[2][0], "sha256": rows["article.pdf"]["sha256"]}]) == [
+            "withdrawn.jsonl: doi:10.1000/x still holds supplements/supplementaryFiles.zip"]
+
+    # the bytes are still in the earlier version, and nothing files them again: not the index's works,
+    # which still list them, and not the flat store, which still holds them
+    assert (paper / "v1/content/supplements/supplementaryFiles.zip").is_file()
+    archived = migrate.load_archive(existing)
+    assert withdraw.candidates(archived) == [] and unpack.suspects(archived) == []
+    flat = {ocfl.sha256(b) for b in (made["bundle"], made["script"])}
+    assert not [name for _, name in needed.needed(works, archived, flat) if name.endswith(".gz")]
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out4", CREATED, "again")
+    assert rep["outcome"] == {"unchanged": 2} and rep["unindexed"] == [] and rep["withdrawn"] == {"code-host-source": 1, "unpacked": 1}
+    # a file that takes the withdrawn file's place gets another name
+    later = work("doi:10.1000/x", "paper", [b"other zip"], [("supplement", "application/zip", "https://x.org/suppl/supplementaryFiles")])
+    store(tmp_path, [b"other zip"])
+    migrate.migrate(works, objects, existing, tmp_path / "out5", CREATED, "more", [later])
+    names = [json.loads(x)["name"] for x in (tmp_path / "out5/index/files.jsonl").read_text().splitlines()]
+    assert "supplements/supplementaryFiles-2.zip" in names and "supplements/supplementaryFiles.zip" not in names
+
+
+def test_the_bytes_of_a_withdrawn_file_go_and_the_inventories_say_what_was_there(tmp_path, monkeypatch, capsys):
+    works, objects, existing, made = build_with_a_zip_and_copied_code(tmp_path)
+    zip_sha, script_sha = ocfl.sha256(made["bundle"]), ocfl.sha256(made["script"])
+    paper, repo = existing / "papers/doi/10.1000_x", existing / "repositories/github/o_r"
+    approved = {("doi:10.1000/x", zip_sha), ("github:o/r", script_sha)}
+    listed = tmp_path / "approved.tsv"
+    listed.write_text("".join(f"{w}\t{sha}\n" for w, sha in sorted(approved)))
+    # nothing is recorded as withdrawn yet: nothing goes
+    assert withdraw.run(existing, tmp_path / "p0", "2026-12-23", approved, False) == {"removed": [], "held_back": []}
+    changed, _ = withdraw.plan(migrate.load_archive(existing), objects, approved, "2026-12-23")
+    migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "withdrawn", changed)
+    shutil.copytree(tmp_path / "out3/archive", existing, dirs_exist_ok=True)
+    before = json.loads((paper / "inventory.json").read_text())
+
+    # a file that is not on the approved list, or a path that is not content of a version, stops the
+    # run before anything changes
+    with pytest.raises(SystemExit, match="files/run.py is not on the approved list"):
+        withdraw.run(existing, tmp_path / "g1", "2026-12-23", {("doi:10.1000/x", zip_sha)}, False)
+    line = {"object": "o", "name": "n", "sha256": zip_sha}
+    for bad in ("inventory.json", "v1/inventory.json", "v1/content/ro-crate-metadata.json", "v1/content/../../x", "logs/x"):
+        with pytest.raises(SystemExit, match="is not a file a withdrawal may delete"):
+            withdraw.guard("doi:10.1000/x", [{**line, "content": [bad]}], approved)
+    assert (repo / "v1/content/files/run.py").is_file() and not (repo / "logs").exists()
+
+    # a member whose bytes are not what the packed file holds keeps the packed file
+    member = paper / "v2/content/supplements/supplementaryFiles/Table_S1.csv"
+    good = member.read_bytes()
+    member.write_bytes(b"changed")
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "purge", "--root", str(existing), "--out", str(tmp_path / "p1"),
+                                      "--approved", str(listed), "--date", "2026-12-23"])
+    assert withdraw.main() == 1
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == ("held back\tpapers/doi/10.1000_x\tsupplements/supplementaryFiles.zip\t"
+                       "member Table S1.csv is not held with its bytes")
+    assert json.loads(said[-1]) == {"bytes_removed": 3, "files_removed": 1, "held_back": 1, "objects_changed": 1}
+    assert (paper / "v1/content/supplements/supplementaryFiles.zip").is_file() and not (repo / "v1/content/files/run.py").exists()
+    member.write_bytes(good)
+    for why, damage in (("its members are not the ones recorded", lambda w: w["members"].pop("copy.pdf")),
+                        ("no commit is recorded for it", lambda w: w.update(reason="code-host-source")),
+                        ("it cannot be opened again: a snapshot fetched from a code host (rule A20)",
+                         lambda w: w.update(origin="https://github.com/o/r/archive/main.zip"))):
+        gone = json.loads(json.dumps(withdraw.head_work(paper, before)["withdrawn"][0]))
+        damage(gone)
+        assert withdraw.sound(paper, before, gone) == why
+    assert withdraw.sound(paper, {**before, "head": "v1"}, gone) == "it is still a file of the head version"
+
+    out = tmp_path / "p2"
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "purge", "--root", str(existing), "--out", str(out), "--approved", str(listed),
+                                      "--date", "2026-12-23"])
+    assert withdraw.main() == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {
+        "bytes_removed": 3, "files_removed": 1, "held_back": 0, "objects_changed": 1}
+    assert (out / "delete.txt").read_text() == "archive/papers/doi/10.1000_x/v1/content/supplements/supplementaryFiles.zip\n"
+    assert not (paper / "v1/content/supplements/supplementaryFiles.zip").exists()
+    assert (paper / "v2/content/supplements/supplementaryFiles/Table_S1.csv").read_bytes() == made["csv"]
+    # every object is sound, every version's inventory lost the file, and the old inventories are kept
+    assert ocfl.check_object(paper) == [] and ocfl.check_object(repo) == []
+    after = json.loads((paper / "inventory.json").read_text())
+    assert zip_sha not in after["manifest"] and not [v for v in after["versions"].values() if zip_sha in v["state"]]
+    assert {**after, "manifest": before["manifest"], "versions": before["versions"]} == before
+    assert (paper / "inventory.json").read_bytes() == (paper / "v3/inventory.json").read_bytes()
+    for version in ("v1", "v2", "v3"):
+        inv = json.loads((paper / version / "inventory.json").read_text())
+        assert zip_sha not in inv["manifest"] and inv["head"] == version
+        side = (paper / version / "inventory.json.sha256").read_text().split()[0]
+        assert side == ocfl.sha256((paper / version / "inventory.json").read_bytes())
+        assert zip_sha in json.loads((paper / f"logs/withdrawal-2026-12-23/{version}.inventory.json").read_text())["manifest"]
+    assert json.loads((paper / "logs/withdrawal-2026-12-23/root.inventory.json").read_text()) == before
+    logged = json.loads((paper / "logs/withdrawal-2026-12-23/withdrawn.json").read_text())
+    assert [(x["sha256"], x["content"]) for x in logged] == [(zip_sha, ["v1/content/supplements/supplementaryFiles.zip"])]
+    # what to upload: logs and version inventories first, the root inventory last; a second run the same day keeps both logs
+    rel = "papers/doi/10.1000_x"
+    assert sorted(p.relative_to(out / "stage3" / rel).as_posix() for p in (out / "stage3" / rel).rglob("*") if p.is_file()) == [
+        "inventory.json", "inventory.json.sha256"]
+    assert (out / "stage2" / rel / "v1/inventory.json").is_file() and not (out / "stage2" / rel / "inventory.json").exists()
+    assert sorted(p.name for p in (out / "stage1" / rel / "logs/withdrawal-2026-12-23").iterdir()) == [
+        "root.inventory.json", "v1.inventory.json", "v2.inventory.json", "v3.inventory.json", "withdrawn.json"]
+    assert (repo / "logs/withdrawal-2026-12-23/withdrawn.json").is_file() and not (repo / "logs/withdrawal-2026-12-23-2").exists()
+    if importlib.util.find_spec("ocfl"):
+        assert validate.validate(str(existing)) == (True, 2, 2)
+
+    # done once: a second run finds nothing, and the next build changes nothing and reads the work back whole
+    nothing = {"removed": [], "held_back": []}
+    assert withdraw.run(existing, tmp_path / "p3", "2026-12-23", approved, False) == nothing
+    assert withdraw.run(existing, tmp_path / "p4", "2026-12-23", approved, True) == nothing
+    rep = migrate.migrate(works, objects, existing, tmp_path / "out6", CREATED, "after")
+    assert rep["outcome"] == {"unchanged": 2} and rep["files"] == 4
+
+
+def test_what_is_a_candidate_for_withdrawal():
+    commit = "b" * 40
+    snapshot = {"sha256": "1" * 64, "origin": f"https://github.com/o/r/archive/{commit}.tar.gz", "packed_kind": "gzip",
+                "not_unpacked": unpack.SNAPSHOT}
+    assert withdraw.reason_for(snapshot) == "code-host-snapshot" and withdraw.commit_of({}, snapshot) == commit
+    assert withdraw.check({}, set(), {"file": snapshot, "name": "r.tar.gz", "reason": "code-host-snapshot"}, None) == (
+        {"commit": commit}, None)
+    # a packed file left packed stays, and so do a file that is not packed and a README from a code host
+    assert withdraw.reason_for({"origin": "https://zenodo.org/x.tar.gz", "packed_kind": "gzip", "not_unpacked": "over 5000 members"}) is None
+    assert withdraw.reason_for({"origin": "https://x.org/t.xlsx", "packed_kind": "none"}) is None
+    assert withdraw.reason_for({"origin": "https://raw.githubusercontent.com/o/r/main/README.md"}) is None
+    assert withdraw.reason_for({"origin": None, "packed_kind": "zip"}) == "unpacked"
+
+
+def test_a_purge_that_stopped_part_of_the_way_is_finished_by_the_next_run(tmp_path, monkeypatch, capsys):
+    works, objects, existing, made = build_with_a_zip_and_copied_code(tmp_path)
+    zip_sha = ocfl.sha256(made["bundle"])
+    approved = {("doi:10.1000/x", zip_sha)}
+    changed, _ = withdraw.plan(migrate.load_archive(existing), objects, approved, "2026-12-23")
+    migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "withdrawn", changed)
+    shutil.copytree(tmp_path / "out3/archive", existing, dirs_exist_ok=True)
+    paper, rel, packed = existing / "papers/doi/10.1000_x", "papers/doi/10.1000_x", "v1/content/supplements/supplementaryFiles.zip"
+    bucket = tmp_path / "bucket"  # stands for the bucket: the purge works on a copy of it
+    shutil.copytree(existing, bucket)
+    out = tmp_path / "p1"
+    assert len(withdraw.run(existing, out, "2026-12-23", approved, False)["removed"]) == 1
+    done = {p.relative_to(paper).as_posix(): p.read_bytes() for p in paper.rglob("*") if p.is_file()}
+
+    def copy_again():
+        shutil.rmtree(existing)
+        shutil.copytree(bucket, existing)
+
+    def finish(n):
+        report = withdraw.run(existing, tmp_path / f"r{n}", "2026-12-23", approved, True)
+        assert [x["sha256"] for x in report["removed"]] == [zip_sha]
+        assert (tmp_path / f"r{n}/delete.txt").read_text() == f"archive/{rel}/{packed}\n"
+        assert {p.relative_to(paper).as_posix(): p.read_bytes() for p in paper.rglob("*") if p.is_file()} == done
+        assert ocfl.check_object(paper) == []
+
+    # stopped while the logs were going up, the old inventories not all there: not resumed, purge starts again
+    shutil.copytree(out / "stage1", bucket, dirs_exist_ok=True)
+    (bucket / rel / "logs/withdrawal-2026-12-23/v2.inventory.json").unlink()
+    copy_again()
+    assert withdraw.run(existing, tmp_path / "r0", "2026-12-23", approved, True) == {"removed": [], "held_back": []}
+    assert [x["sha256"] for x in withdraw.run(existing, tmp_path / "r0b", "2026-12-23", approved, False)["removed"]] == [zip_sha]
+    assert (paper / "logs/withdrawal-2026-12-23-2/withdrawn.json").is_file()
+    shutil.rmtree(bucket / rel / "logs")
+
+    # stopped after the logs, after the version inventories, after the root inventory, and after the delete
+    shutil.copytree(out / "stage1", bucket, dirs_exist_ok=True)
+    copy_again()
+    finish(1)
+    # a logged file that is a file of the head version is not touched
+    copy_again()
+    shutil.copy(paper / "v2/inventory.json", paper / "inventory.json")
+    with pytest.raises(SystemExit, match="is a file of the head version"):
+        withdraw.run(existing, tmp_path / "r5", "2026-12-23", approved, True)
+    shutil.copytree(out / "stage2", bucket, dirs_exist_ok=True)
+    copy_again()
+    finish(2)
+    assert not (tmp_path / "r2/stage2" / rel / "v1").exists() and (tmp_path / "r2/stage3" / rel / "inventory.json").is_file()
+    shutil.copytree(out / "stage3", bucket, dirs_exist_ok=True)
+    copy_again()
+    finish(3)
+    assert not (tmp_path / "r3/stage3").exists()
+    (bucket / rel / packed).unlink()
+    copy_again()
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "resume", "--root", str(existing), "--out", str(tmp_path / "r4"),
+                                      "--approved", str(tmp_path / "approved.tsv"), "--date", "2026-12-23"])
+    (tmp_path / "approved.tsv").write_text(f"doi:10.1000/x\t{zip_sha}\n")
+    assert withdraw.main() == 0 and (tmp_path / "r4/delete.txt").read_text() == ""

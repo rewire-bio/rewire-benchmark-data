@@ -26,8 +26,13 @@ CELL_CHARS = 40
 
 
 class StoreTools:
-    def __init__(self, index: store.Index, read: Callable[[str], bytes | None] | None = None):
-        self.index, self.read = index, read or (lambda sha: None)
+    def __init__(
+        self,
+        index: store.Index,
+        read: Callable[[str], bytes | None] | None = None,
+        moved: dict[str, dict[str, str]] | None = None,
+    ):
+        self.index, self.read, self.moved = index, read or (lambda sha: None), moved or {}
         self.cited: list[dict] = []
 
     def tables(self, query: str = "") -> str:
@@ -97,7 +102,7 @@ class StoreTools:
         except KeyError as error:
             return str(error.args[0])
         found = pdf.RECT.fullmatch(address.value) if address.kind == "pdf-rect" else None
-        data = self.read(address.file)
+        address, data = store.readers.fetched(address, self.read, self.moved)
         if not found or data is None:
             return f"{ref} is not in a PDF that is held; read it with table or cell."
         top, high = float(found.group(3)), float(found.group(5))

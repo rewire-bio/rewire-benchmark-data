@@ -158,10 +158,40 @@ def describe(work: dict) -> str:
     return f"Files archived for the {kind} {work['work_id']}, as fetched. Files by role: {held}."
 
 
+# A withdrawn file as recorded on its work, and the terms it is written with (section 4.8 of the specification).
+WITHDRAWN_TERMS = {"sha256": "sha256", "media_type": "encodingFormat", "origin": "contentUrl",
+                   "first_seen_at": "sdDatePublished", "role": "rw:role", "source_ids": "rw:sourceIds",
+                   "licence": "rw:licenceStatement", "packed_kind": "rw:packedKind", "reason": "rw:withdrawnBecause",
+                   "withdrawn_at": "rw:withdrawnAt", "commit": "rw:commit"}
+
+
+def withdrawn_id(sha: str) -> str:
+    return f"#withdrawn-{sha}"
+
+
+def withdrawn_entity(w: dict) -> dict:
+    """The entity that stands for a file the archive held and no longer holds: what it was, where it
+    came from, why it went, and for a packed file the sha256 of each member, as `<sha256> <path>`."""
+    e = {"@id": withdrawn_id(w["sha256"]), "@type": "CreativeWork", "name": w["name"], "contentSize": str(w["bytes"])}
+    e.update({term: w[key] for key, term in WITHDRAWN_TERMS.items() if w.get(key) is not None})
+    if w.get("members"):
+        e["rw:members"] = [f"{sha} {path}" for path, sha in sorted(w["members"].items())]
+    return e
+
+
+def withdrawn_from(e: dict) -> dict:
+    w = {"name": e["name"], "bytes": int(e["contentSize"])}
+    w.update({key: e[term] for key, term in WITHDRAWN_TERMS.items() if term in e})
+    if e.get("rw:members"):
+        w["members"] = {path: sha for sha, path in (m.split(" ", 1) for m in e["rw:members"])}
+    return w
+
+
 def crate(work: dict, names: dict[str, str]) -> dict:
     """The RO-Crate metadata document for one work: flat, every link leading to an entity in it."""
     files = sorted(work["files"], key=lambda f: names[f["sha256"]])
     entities, linked = [], {}
+    gone = {w["sha256"]: w for w in work.get("withdrawn") or []}
     for f in files:
         check = f.get("check") or {}
         e = {"@id": names[f["sha256"]], "@type": "File", "name": names[f["sha256"]].rsplit("/", 1)[-1],
@@ -175,7 +205,8 @@ def crate(work: dict, names: dict[str, str]) -> dict:
              "rw:checkWords": check.get("words"), "rw:packedKind": f.get("packed_kind"),
              "rw:notUnpacked": f.get("not_unpacked")}
         if f.get("unpacked_from"):
-            e["rw:unpackedFrom"] = {"@id": names[f["unpacked_from"]["sha256"]]}
+            packed = f["unpacked_from"]["sha256"]
+            e["rw:unpackedFrom"] = {"@id": withdrawn_id(packed) if packed in gone else names[packed]}
             e["rw:member"] = f["unpacked_from"]["member"]
         url = licence_url(f.get("licence"))
         if url:
@@ -195,6 +226,10 @@ def crate(work: dict, names: dict[str, str]) -> dict:
             "rw:sourceRecords": records}
     if work.get("described_from"):
         root["rw:describedFrom"] = work["described_from"]
+    if gone:
+        root["rw:withdrawn"] = [{"@id": withdrawn_id(sha)} for sha in sorted(gone)]
+        for sha in sorted(gone):
+            linked[withdrawn_id(sha)] = withdrawn_entity(gone[sha])
     date, dated = published(work)
     if date:
         root["datePublished"], root["rw:datePublishedFrom"] = date, dated
@@ -250,6 +285,8 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
             "flags": root.get("rw:flags", []), "versions": records, "files": files}
     if root.get("rw:describedFrom"):
         work["described_from"] = root["rw:describedFrom"]
+    if root.get("rw:withdrawn"):
+        work["withdrawn"] = [withdrawn_from(entity[r["@id"]]) for r in root["rw:withdrawn"]]
     if root.get("rw:codeRepositories"):
         work["code_repositories"] = [
             {"url": entity[r["@id"]]["url"], "relation": entity[r["@id"]]["rw:relation"]} if "@id" in r else r

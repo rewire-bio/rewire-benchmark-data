@@ -1,0 +1,175 @@
+{
+ "additionalProperties": false,
+ "description": "One line of index/withdrawn.jsonl: a file a work held and no longer holds (section 4.8).",
+ "properties": {
+  "sha256": {
+   "pattern": "^[0-9a-f]{64}$",
+   "title": "Sha256",
+   "type": "string"
+  },
+  "work_id": {
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "title": "Work Id",
+   "type": "string"
+  },
+  "name": {
+   "minLength": 1,
+   "title": "Name",
+   "type": "string"
+  },
+  "bytes": {
+   "minimum": 0,
+   "title": "Bytes",
+   "type": "integer"
+  },
+  "reason": {
+   "enum": [
+    "unpacked",
+    "code-host-source",
+    "code-host-snapshot"
+   ],
+   "title": "Reason",
+   "type": "string"
+  },
+  "withdrawn_at": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+   "title": "Withdrawn At",
+   "type": "string"
+  },
+  "media_type": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Media Type"
+  },
+  "role": {
+   "anyOf": [
+    {
+     "enum": [
+      "article-pdf",
+      "article-xml",
+      "article-html",
+      "preprint",
+      "supplement",
+      "landing-page",
+      "abstract",
+      "metadata",
+      "other",
+      "file",
+      "unidentified"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Role"
+  },
+  "origin": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Origin"
+  },
+  "first_seen_at": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "First Seen At"
+  },
+  "source_ids": {
+   "default": [],
+   "items": {
+    "type": "string"
+   },
+   "title": "Source Ids",
+   "type": "array"
+  },
+  "licence": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Licence"
+  },
+  "packed_kind": {
+   "anyOf": [
+    {
+     "enum": [
+      "zip",
+      "gzip",
+      "tar",
+      "bzip2",
+      "xz",
+      "7z",
+      "rar",
+      "zstd"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Packed Kind"
+  },
+  "commit": {
+   "anyOf": [
+    {
+     "pattern": "^[0-9a-f]{40}$",
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Commit"
+  },
+  "members": {
+   "additionalProperties": {
+    "pattern": "^[0-9a-f]{64}$",
+    "type": "string"
+   },
+   "default": {},
+   "title": "Members",
+   "type": "object"
+  }
+ },
+ "required": [
+  "sha256",
+  "work_id",
+  "name",
+  "bytes",
+  "reason",
+  "withdrawn_at"
+ ],
+ "title": "IndexWithdrawn",
+ "type": "object"
+}

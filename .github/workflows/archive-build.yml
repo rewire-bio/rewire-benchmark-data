@@ -5,7 +5,8 @@ name: Build the archive
 # repository lists and the archive does not hold yet, and inbox uploads.
 #
 # A work already in archive/ gets a new version only when its files or metadata changed; nothing in
-# an existing version folder is rewritten, and nothing is ever deleted (no --delete anywhere). Only
+# an existing version folder is rewritten, and nothing is deleted, with one exception: a withdrawal
+# (section 4.8 of the specification), which runs only when `withdraw` names a list Tim approved. Only
 # objects not filed yet are read from the flat store at the bucket root (kb/archive/needed.py), which
 # is never changed. After an upload, the whole of archive/ is
 # downloaded again and every object and digest is validated with ocfl-py.
@@ -36,6 +37,11 @@ on:
         required: true
         type: number
         default: 60
+      withdraw:
+        description: "Withdrawal (specification 4.8): empty for none, 'plan' to check and list the candidates, or the path of an approved list in this repository"
+        required: false
+        type: string
+        default: ""
       message:
         description: "Why, for the history of each work that gets a new version (default: the commit it was built from)"
         required: false
@@ -89,6 +95,8 @@ jobs:
         run: python -m pytest -q kb/archive/tests -p no:cacheprovider
       - name: Download the inbox, the archive's inventories and metadata, and the bytes not filed yet
         if: steps.waiting.outputs.run == 'true'
+        env:
+          WITHDRAW: ${{ inputs.withdraw }}
         run: |
           set -o pipefail
           endpoint="$ENDPOINT"
@@ -99,7 +107,7 @@ jobs:
           echo "archive: $(find "$RUNNER_TEMP/existing" -name inventory.json -not -path '*/v[0-9]*' | wc -l) inventories"
           aws s3 ls "s3://$R2_BUCKET/" --endpoint-url "$endpoint" | awk '{print $4}' > "$RUNNER_TEMP/flat.txt"
           python kb/archive/needed.py --flat "$RUNNER_TEMP/flat.txt" --existing "$RUNNER_TEMP/existing" \
-            --out "$RUNNER_TEMP/copies.tsv" | tee -a "$GITHUB_STEP_SUMMARY"
+            --out "$RUNNER_TEMP/copies.tsv" ${WITHDRAW:+--withdrawing} | tee -a "$GITHUB_STEP_SUMMARY"
           while IFS=$'\t' read -r key name; do
             aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/objects/$name" --endpoint-url "$endpoint" --only-show-errors < /dev/null
           done < "$RUNNER_TEMP/copies.tsv"
@@ -108,7 +116,9 @@ jobs:
         env:
           MESSAGE: ${{ inputs.message }}
           ALLOW_MISSING: ${{ inputs.allow_missing && '--allow-missing' || '' }}
+          WITHDRAW: ${{ inputs.withdraw }}
         run: |
+          set -o pipefail
           python kb/archive/ingest.py --inbox "$RUNNER_TEMP/inbox" --objects "$RUNNER_TEMP/objects" \
             --existing "$RUNNER_TEMP/existing" --extras "$RUNNER_TEMP/extras.jsonl" --reports "$RUNNER_TEMP/reports" \
             | tee "$RUNNER_TEMP/ingest.json"
@@ -119,6 +129,19 @@ jobs:
           python kb/archive/describe.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
             --extras "$RUNNER_TEMP/extras.jsonl" --report "$RUNNER_TEMP/describe.json" --latest "$(date -u +%Y)" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+          # Check what could be withdrawn (section 4.8), and record the approved files as withdrawn on
+          # their works. The build then writes a version without them; their bytes go in the last step.
+          if [ -n "$WITHDRAW" ]; then
+            approved=""
+            if [ "$WITHDRAW" != plan ]; then
+              [ -f "$WITHDRAW" ] || { echo "no approved list at $WITHDRAW"; exit 1; }
+              approved="$WITHDRAW"
+            fi
+            python kb/archive/withdraw.py plan --existing "$RUNNER_TEMP/existing" --objects "$RUNNER_TEMP/objects" \
+              ${approved:+--approved "$approved"} --extras "$RUNNER_TEMP/extras.jsonl" \
+              --report "$RUNNER_TEMP/withdraw.json" --date "$(date -u +%F)" | tee "$RUNNER_TEMP/withdraw.txt"
+            { echo '### Withdrawal plan'; tail -n 1 "$RUNNER_TEMP/withdraw.txt"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
           python kb/archive/migrate.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
             --extras "$RUNNER_TEMP/extras.jsonl" --out "$RUNNER_TEMP/out" \
             ${MESSAGE:+--message "$MESSAGE"} $ALLOW_MISSING | tee "$RUNNER_TEMP/summary.json"
@@ -196,8 +219,17 @@ jobs:
           echo "asked the pipeline to run $n filed papers" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Download the whole archive again and validate every object
         if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run }}
+        env:
+          WITHDRAW: ${{ inputs.withdraw }}
         run: |
+          set -o pipefail
           aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/verify" --endpoint-url "$ENDPOINT" --only-show-errors
+          # A withdrawal that stopped part of the way left an inventory or a file behind: finish it first.
+          if [ -n "$WITHDRAW" ] && [ "$WITHDRAW" != plan ]; then
+            python kb/archive/withdraw.py resume --root "$RUNNER_TEMP/verify" --out "$RUNNER_TEMP/resume" \
+              --approved "$WITHDRAW" --date "$(date -u +%F)" | tee -a "$GITHUB_STEP_SUMMARY"
+            bash kb/archive/withdraw-upload.sh "$RUNNER_TEMP/resume"
+          fi
           python kb/archive/validate.py "$RUNNER_TEMP/verify" | tee -a "$GITHUB_STEP_SUMMARY"
           python - "$RUNNER_TEMP/verify" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
           import json, pathlib, sys
@@ -205,5 +237,29 @@ jobs:
           rows = [json.loads(x) for x in open(sys.argv[2])]
           missing = [r["path"] for r in rows if not (root / r["path"].removeprefix("archive/")).is_file()]
           print(f"{len(rows) - len(missing)} of {len(rows)} indexed files present in the bucket")
+          sys.exit(1 if missing else 0)
+          PY
+      - name: Remove the bytes of withdrawn files (specification 4.8), checked against the copy just validated
+        if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run && inputs.withdraw != '' && inputs.withdraw != 'plan' }}
+        env:
+          WITHDRAW: ${{ inputs.withdraw }}
+        run: |
+          set -o pipefail
+          root="$RUNNER_TEMP/verify"
+          # Every packed file is opened again from the bucket's own bytes and each member compared with
+          # the file the object holds. One file held back stops the step before anything is uploaded.
+          python kb/archive/withdraw.py purge --root "$root" --out "$RUNNER_TEMP/purge" --approved "$WITHDRAW" \
+            --date "$(date -u +%F)" | tee -a "$GITHUB_STEP_SUMMARY"
+          python kb/archive/validate.py "$root"
+          bash kb/archive/withdraw-upload.sh "$RUNNER_TEMP/purge" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The bucket as it is now, again: a file that was not deleted comes back and fails the validation.
+          aws s3 sync "s3://$R2_BUCKET/archive" "$root" --delete --endpoint-url "$ENDPOINT" --only-show-errors
+          python kb/archive/validate.py "$root" | tee -a "$GITHUB_STEP_SUMMARY"
+          python - "$root" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          rows = [json.loads(x) for x in open(sys.argv[2])]
+          missing = [r["path"] for r in rows if not (root / r["path"].removeprefix("archive/")).is_file()]
+          print(f"{len(rows) - len(missing)} of {len(rows)} indexed files present in the bucket after the withdrawal")
           sys.exit(1 if missing else 0)
           PY

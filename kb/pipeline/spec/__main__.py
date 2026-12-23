@@ -34,6 +34,7 @@ def schemas() -> dict[str, str]:
         "upload": formats.Upload,
         "index-work": formats.IndexWork,
         "index-file": formats.IndexFile,
+        "index-withdrawn": formats.IndexWithdrawn,
         "crate-work": formats.CrateWork,
         "crate-file": formats.CrateFile,
         **{f"stage-{m.__name__.lower()}": m for m in contracts.MODELS},
@@ -72,7 +73,9 @@ def main(argv: list[str]) -> int:
             return 0
         case ["index", folder]:
             works, files = lines(Path(folder) / "works.jsonl"), lines(Path(folder) / "files.jsonl")
-            what, found = f"{len(works)} works and {len(files)} files", formats.check_index(works, files)
+            gone = lines(Path(folder) / "withdrawn.jsonl") if (Path(folder) / "withdrawn.jsonl").is_file() else []
+            what = f"{len(works)} works and {len(files)} files" + (f", {len(gone)} withdrawn" if gone else "")
+            found = formats.check_index(works, files, gone)
         case ["crates", *folders] if folders:
             files = heads([Path(f) for f in folders])
             what = f"current metadata of {len(files)} works"

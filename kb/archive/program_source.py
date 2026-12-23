@@ -25,6 +25,15 @@ def on_a_code_host(url: str | None) -> bool:
     return any(host == h or host.endswith("." + h) for h in HOSTS)
 
 
+SNAPSHOT = re.compile(r"/(archive|tarball|zipball|-/archive|get)/|^/[^/]+/[^/]+/(zip|tar\.gz|legacy\.(zip|tar\.gz))/")
+
+
+def snapshot_of_a_repository(url: str | None) -> bool:
+    """Whether this address gives a code host's own packed copy of a repository at a commit, branch
+    or tag. A file its authors attached to a release is not one: it is theirs, like any download."""
+    return on_a_code_host(url) and bool(SNAPSHOT.search(urlparse(url or "").path)) and "/releases/" not in (url or "")
+
+
 def copied_from_a_code_host(url: str | None) -> bool:
     """Whether a file fetched from this address is program source on a code host."""
     return on_a_code_host(url) and bool(NAME.search(urlparse(url or "").path))

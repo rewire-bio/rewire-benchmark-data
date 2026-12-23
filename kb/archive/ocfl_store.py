@@ -78,6 +78,15 @@ def plan_version(object_id: str, state: dict[str, bytes | str], previous: dict |
     return inventory, writes
 
 
+def without(inventory: dict, digests: set[str]) -> dict:
+    """The inventory with some content taken out of the manifest and out of every version's state:
+    the one change to a stored version the archive allows (a withdrawal)."""
+    versions = {v: {**block, "state": {d: p for d, p in block["state"].items() if d not in digests}}
+                for v, block in inventory["versions"].items()}
+    return {**inventory, "manifest": {d: p for d, p in inventory["manifest"].items() if d not in digests},
+            "versions": versions}
+
+
 def write_version(object_root: Path, inventory: dict, writes: dict[str, bytes]) -> list[str]:
     """Write one planned version under object_root. Returns the paths written, relative to it."""
     out = []

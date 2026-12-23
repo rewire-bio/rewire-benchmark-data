@@ -63,14 +63,16 @@ def addresses(doc: Document) -> list[tuple[str, Address]]:
     return out
 
 
-def check(doc: Document, read: Read) -> list[str]:
+def check(doc: Document, read: Read, moved: dict[str, dict[str, str]] | None = None) -> list[str]:
     """Each cell or passage address that does not resolve to its `exact` text in the original, and
-    each table address that names no region of its file, with why."""
+    each table address that names no region of its file, with why. `moved` is the member map of the
+    packed files the archive withdrew (`works.moved`): a document written while a zip was held
+    still checks against the member files."""
     names = {f.sha256: f.name for f in doc.files}
     misses = []
     cache: dict = {}
     for where, address in addresses(doc):
-        data = read(address.file)
+        address, data = readers.fetched(address, read, moved)
         if data is None:
             misses.append(f"{where}: file {address.file[:12]} is not held")
             continue
@@ -82,10 +84,10 @@ def check(doc: Document, read: Read) -> list[str]:
         if found != address.exact:
             misses.append(f"{where}: {address.value} prints {found[:60]!r}, not {address.exact[:60]!r}")
     for table in doc.tables:
-        data = read(table.address.file)
+        at, data = readers.fetched(table.address, read, moved)
         try:
             if data is not None:  # a file that is not held is already a miss of each of the table's cells
-                readers.exists(table.address, data, names.get(table.address.file, ""), cache)
+                readers.exists(at, data, names.get(at.file, ""), cache)
         except readers.Unresolved as error:
             misses.append(f"{table.id}: {error}")
     return misses
