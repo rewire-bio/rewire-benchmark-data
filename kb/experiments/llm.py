@@ -136,6 +136,10 @@ class Session:
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.calls = {"cached": 0, "paid": 0, "failed": 0, "refused": 0, "fallback": 0}
+        if local_model() or subscription_model():
+            # counted from the start, so a caller that compares the counters before and after a piece
+            # of work (the extractor) finds the key on both sides
+            self.calls["local"] = 0
         self.local = None  # tests put their own local model here
         self.subscription = None  # and their own Claude Code sign-in here
 

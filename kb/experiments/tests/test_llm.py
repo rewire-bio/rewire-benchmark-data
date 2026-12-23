@@ -337,6 +337,7 @@ def test_a_new_question_goes_to_claude_through_the_machines_sign_in(tmp_path, mo
     monkeypatch.setenv("LLM_PROVIDER", "subscription")
     monkeypatch.setenv("SUBSCRIPTION_MODEL", "claude-sonnet-5-5")
     s = llm.Session(tmp_path, 0.0)
+    assert s.calls["local"] == 0  # there from the start: the extractor subtracts the counters of before
     asked = []
     replies = ['```json\n{"x": 3}\n```', "not json", None]
 
