@@ -1,0 +1,50 @@
+name: Python coverage
+
+# Runs every Python test suite under one coverage measurement and holds each folder at its floor
+# (kb/coverage-floors.json). A floor only rises: after adding tests, run
+# scripts/ops/python-coverage.sh --rewrite and commit the file.
+
+on:
+  pull_request:
+    paths:
+      - "kb/**"
+      - "scripts/**/*.py"
+      - "scripts/ops/python-coverage.sh"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/coverage.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "kb/**"
+      - "scripts/**/*.py"
+      - "scripts/ops/python-coverage.sh"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/coverage.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  floors:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Build the store database the kb tests read
+        run: |
+          uv run python kb/migrate.py --check
+          uv run python kb/curate.py
+          uv run python kb/board.py
+      - name: Every suite under coverage, each folder at its floor
+        run: scripts/ops/python-coverage.sh
