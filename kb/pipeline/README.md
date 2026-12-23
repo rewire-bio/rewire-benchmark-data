@@ -106,12 +106,13 @@ and `pytest --cov` with branch coverage held at 90% or more.
 
 ## What it replaced
 
-Two older generations of the same pipeline were removed on 23 December 2026, once this pipeline ran
-the gold papers end to end with every stage real: the rules pipeline (`kb/ingest.py`,
-`paper_pipeline.py`, `promote.py`, `ground.py`, `verify.py`) with its benchmark (`kb/benchmark/`,
-of which `common.py` and `papers.jsonl` remain because `kb/gold`, `kb/works` and `kb/experiments`
-read them), and the checks that guarded only its records. They are in the git history.
-The entity intake agent in `scripts/agents/` is the other older generation.
+The older rules pipeline was removed on 23 December 2026, once this pipeline ran the gold papers
+end to end with every stage real: ingest, paper_pipeline, promote, ground and verify under `kb/`,
+its benchmark (`kb/benchmark/`, of which `common.py` and `papers.jsonl` remain because `kb/gold`,
+`kb/works` and `kb/experiments` read them), and the checks that guarded only its records.
+
+The entity intake agent in `scripts/agents/` stays until this pipeline creates entity records
+itself: the `records` stage writes its entity requests for that agent.
 
 ## Model steps as agents (trial)
 

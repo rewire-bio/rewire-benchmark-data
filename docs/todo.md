@@ -62,7 +62,7 @@ and protocol records, before any evaluation is added. Genomic element annotation
 servable at about 145 tied tests (`npm run use-cases:check-pages` prints each use case's share). The
 lasting fix is to stop repeating full source and protocol records in every mapping, and to refer to the
 response's top-level sources by id instead. That changes the `useCase` response shape, so the site's
-live check (`scripts/check-live-catalogue.mjs`, which compares every mapping field) and API clients
+live check (rewire-database `scripts/check-live-catalogue.mjs`, which compares every mapping field) and API clients
 must change with it.
 
 ## Pages
