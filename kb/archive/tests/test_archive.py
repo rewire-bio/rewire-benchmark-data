@@ -855,20 +855,32 @@ def test_the_bytes_of_a_withdrawn_file_go_and_the_inventories_say_what_was_there
     works, objects, existing, made = build_with_a_zip_and_copied_code(tmp_path)
     zip_sha, script_sha = ocfl.sha256(made["bundle"]), ocfl.sha256(made["script"])
     paper, repo = existing / "papers/doi/10.1000_x", existing / "repositories/github/o_r"
+    approved = {("doi:10.1000/x", zip_sha), ("github:o/r", script_sha)}
+    listed = tmp_path / "approved.tsv"
+    listed.write_text("".join(f"{w}\t{sha}\n" for w, sha in sorted(approved)))
     # nothing is recorded as withdrawn yet: nothing goes
-    assert withdraw.purge(existing, tmp_path / "p0", "2026-12-23") == {"removed": [], "held_back": []}
-    changed, _ = withdraw.plan(migrate.load_archive(existing), objects,
-                               {("doi:10.1000/x", zip_sha), ("github:o/r", script_sha)}, "2026-12-23")
+    assert withdraw.run(existing, tmp_path / "p0", "2026-12-23", approved, False) == {"removed": [], "held_back": []}
+    changed, _ = withdraw.plan(migrate.load_archive(existing), objects, approved, "2026-12-23")
     migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "withdrawn", changed)
     shutil.copytree(tmp_path / "out3/archive", existing, dirs_exist_ok=True)
     before = json.loads((paper / "inventory.json").read_text())
+
+    # a file that is not on the approved list, or a path that is not content of a version, stops the
+    # run before anything changes
+    with pytest.raises(SystemExit, match="files/run.py is not on the approved list"):
+        withdraw.run(existing, tmp_path / "g1", "2026-12-23", {("doi:10.1000/x", zip_sha)}, False)
+    line = {"object": "o", "name": "n", "sha256": zip_sha}
+    for bad in ("inventory.json", "v1/inventory.json", "v1/content/ro-crate-metadata.json", "v1/content/../../x", "logs/x"):
+        with pytest.raises(SystemExit, match="is not a file a withdrawal may delete"):
+            withdraw.guard("doi:10.1000/x", [{**line, "content": [bad]}], approved)
+    assert (repo / "v1/content/files/run.py").is_file() and not (repo / "logs").exists()
 
     # a member whose bytes are not what the packed file holds keeps the packed file
     member = paper / "v2/content/supplements/supplementaryFiles/Table_S1.csv"
     good = member.read_bytes()
     member.write_bytes(b"changed")
     monkeypatch.setattr(sys, "argv", ["withdraw.py", "purge", "--root", str(existing), "--out", str(tmp_path / "p1"),
-                                      "--date", "2026-12-23"])
+                                      "--approved", str(listed), "--date", "2026-12-23"])
     assert withdraw.main() == 1
     said = capsys.readouterr().out.splitlines()
     assert said[0] == ("held back\tpapers/doi/10.1000_x\tsupplements/supplementaryFiles.zip\t"
@@ -886,7 +898,8 @@ def test_the_bytes_of_a_withdrawn_file_go_and_the_inventories_say_what_was_there
     assert withdraw.sound(paper, {**before, "head": "v1"}, gone) == "it is still a file of the head version"
 
     out = tmp_path / "p2"
-    monkeypatch.setattr(sys, "argv", ["withdraw.py", "purge", "--root", str(existing), "--out", str(out), "--date", "2026-12-23"])
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "purge", "--root", str(existing), "--out", str(out), "--approved", str(listed),
+                                      "--date", "2026-12-23"])
     assert withdraw.main() == 0
     assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {
         "bytes_removed": 3, "files_removed": 1, "held_back": 0, "objects_changed": 1}
@@ -913,12 +926,16 @@ def test_the_bytes_of_a_withdrawn_file_go_and_the_inventories_say_what_was_there
     assert sorted(p.relative_to(out / "stage3" / rel).as_posix() for p in (out / "stage3" / rel).rglob("*") if p.is_file()) == [
         "inventory.json", "inventory.json.sha256"]
     assert (out / "stage2" / rel / "v1/inventory.json").is_file() and not (out / "stage2" / rel / "inventory.json").exists()
+    assert sorted(p.name for p in (out / "stage1" / rel / "logs/withdrawal-2026-12-23").iterdir()) == [
+        "root.inventory.json", "v1.inventory.json", "v2.inventory.json", "v3.inventory.json", "withdrawn.json"]
     assert (repo / "logs/withdrawal-2026-12-23/withdrawn.json").is_file() and not (repo / "logs/withdrawal-2026-12-23-2").exists()
     if importlib.util.find_spec("ocfl"):
         assert validate.validate(str(existing)) == (True, 2, 2)
 
     # done once: a second run finds nothing, and the next build changes nothing and reads the work back whole
-    assert withdraw.purge(existing, tmp_path / "p3", "2026-12-23") == {"removed": [], "held_back": []}
+    nothing = {"removed": [], "held_back": []}
+    assert withdraw.run(existing, tmp_path / "p3", "2026-12-23", approved, False) == nothing
+    assert withdraw.run(existing, tmp_path / "p4", "2026-12-23", approved, True) == nothing
     rep = migrate.migrate(works, objects, existing, tmp_path / "out6", CREATED, "after")
     assert rep["outcome"] == {"unchanged": 2} and rep["files"] == 4
 
@@ -935,3 +952,62 @@ def test_what_is_a_candidate_for_withdrawal():
     assert withdraw.reason_for({"origin": "https://x.org/t.xlsx", "packed_kind": "none"}) is None
     assert withdraw.reason_for({"origin": "https://raw.githubusercontent.com/o/r/main/README.md"}) is None
     assert withdraw.reason_for({"origin": None, "packed_kind": "zip"}) == "unpacked"
+
+
+def test_a_purge_that_stopped_part_of_the_way_is_finished_by_the_next_run(tmp_path, monkeypatch, capsys):
+    works, objects, existing, made = build_with_a_zip_and_copied_code(tmp_path)
+    zip_sha = ocfl.sha256(made["bundle"])
+    approved = {("doi:10.1000/x", zip_sha)}
+    changed, _ = withdraw.plan(migrate.load_archive(existing), objects, approved, "2026-12-23")
+    migrate.migrate(works, objects, existing, tmp_path / "out3", CREATED, "withdrawn", changed)
+    shutil.copytree(tmp_path / "out3/archive", existing, dirs_exist_ok=True)
+    paper, rel, packed = existing / "papers/doi/10.1000_x", "papers/doi/10.1000_x", "v1/content/supplements/supplementaryFiles.zip"
+    bucket = tmp_path / "bucket"  # stands for the bucket: the purge works on a copy of it
+    shutil.copytree(existing, bucket)
+    out = tmp_path / "p1"
+    assert len(withdraw.run(existing, out, "2026-12-23", approved, False)["removed"]) == 1
+    done = {p.relative_to(paper).as_posix(): p.read_bytes() for p in paper.rglob("*") if p.is_file()}
+
+    def copy_again():
+        shutil.rmtree(existing)
+        shutil.copytree(bucket, existing)
+
+    def finish(n):
+        report = withdraw.run(existing, tmp_path / f"r{n}", "2026-12-23", approved, True)
+        assert [x["sha256"] for x in report["removed"]] == [zip_sha]
+        assert (tmp_path / f"r{n}/delete.txt").read_text() == f"archive/{rel}/{packed}\n"
+        assert {p.relative_to(paper).as_posix(): p.read_bytes() for p in paper.rglob("*") if p.is_file()} == done
+        assert ocfl.check_object(paper) == []
+
+    # stopped while the logs were going up, the old inventories not all there: not resumed, purge starts again
+    shutil.copytree(out / "stage1", bucket, dirs_exist_ok=True)
+    (bucket / rel / "logs/withdrawal-2026-12-23/v2.inventory.json").unlink()
+    copy_again()
+    assert withdraw.run(existing, tmp_path / "r0", "2026-12-23", approved, True) == {"removed": [], "held_back": []}
+    assert [x["sha256"] for x in withdraw.run(existing, tmp_path / "r0b", "2026-12-23", approved, False)["removed"]] == [zip_sha]
+    assert (paper / "logs/withdrawal-2026-12-23-2/withdrawn.json").is_file()
+    shutil.rmtree(bucket / rel / "logs")
+
+    # stopped after the logs, after the version inventories, after the root inventory, and after the delete
+    shutil.copytree(out / "stage1", bucket, dirs_exist_ok=True)
+    copy_again()
+    finish(1)
+    # a logged file that is a file of the head version is not touched
+    copy_again()
+    shutil.copy(paper / "v2/inventory.json", paper / "inventory.json")
+    with pytest.raises(SystemExit, match="is a file of the head version"):
+        withdraw.run(existing, tmp_path / "r5", "2026-12-23", approved, True)
+    shutil.copytree(out / "stage2", bucket, dirs_exist_ok=True)
+    copy_again()
+    finish(2)
+    assert not (tmp_path / "r2/stage2" / rel / "v1").exists() and (tmp_path / "r2/stage3" / rel / "inventory.json").is_file()
+    shutil.copytree(out / "stage3", bucket, dirs_exist_ok=True)
+    copy_again()
+    finish(3)
+    assert not (tmp_path / "r3/stage3").exists()
+    (bucket / rel / packed).unlink()
+    copy_again()
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "resume", "--root", str(existing), "--out", str(tmp_path / "r4"),
+                                      "--approved", str(tmp_path / "approved.tsv"), "--date", "2026-12-23"])
+    (tmp_path / "approved.tsv").write_text(f"doi:10.1000/x\t{zip_sha}\n")
+    assert withdraw.main() == 0 and (tmp_path / "r4/delete.txt").read_text() == ""

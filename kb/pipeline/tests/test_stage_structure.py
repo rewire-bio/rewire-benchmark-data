@@ -173,6 +173,15 @@ def test_an_address_into_a_withdrawn_zip_leads_to_the_member_file(ctx, monkeypat
     assert moved == {sha(bundle): {"Table S1.tsv": sha(TSV)}} and works.moved(tmp_path / "none") == {}
     followed = read.current(old, moved)
     assert followed == new and read.resolve(followed, TSV) == old.exact
+    # the document written while the zip was held still checks out, once its addresses are followed
+    from kb.pipeline.structure import store
+
+    assert store.check(before.document, {sha(TSV): TSV}.get, moved) == []
+    assert len(store.check(before.document, {sha(TSV): TSV}.get)) > 1
+    ctx.settings["moved"] = moved
+    stage = structure.StructureStage()
+    assert stage.evaluate(Work(work_id="doi:10.1/x", kind="paper", files=[member]), before, {}, ctx).status == "pass"
+    assert read.fetched(old, {sha(TSV): TSV}.get, moved) == (new, TSV)
     # an address that names no withdrawn file, or a member the map does not hold, is left as it is
     assert read.current(new, moved) == new
     assert read.current(old.model_copy(update={"member": "other.tsv"}), moved).file == sha(bundle)

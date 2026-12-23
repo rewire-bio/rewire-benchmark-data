@@ -219,8 +219,17 @@ jobs:
           echo "asked the pipeline to run $n filed papers" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Download the whole archive again and validate every object
         if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run }}
+        env:
+          WITHDRAW: ${{ inputs.withdraw }}
         run: |
+          set -o pipefail
           aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/verify" --endpoint-url "$ENDPOINT" --only-show-errors
+          # A withdrawal that stopped part of the way left an inventory or a file behind: finish it first.
+          if [ -n "$WITHDRAW" ] && [ "$WITHDRAW" != plan ]; then
+            python kb/archive/withdraw.py resume --root "$RUNNER_TEMP/verify" --out "$RUNNER_TEMP/resume" \
+              --approved "$WITHDRAW" --date "$(date -u +%F)" | tee -a "$GITHUB_STEP_SUMMARY"
+            bash kb/archive/withdraw-upload.sh "$RUNNER_TEMP/resume"
+          fi
           python kb/archive/validate.py "$RUNNER_TEMP/verify" | tee -a "$GITHUB_STEP_SUMMARY"
           python - "$RUNNER_TEMP/verify" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
           import json, pathlib, sys
@@ -232,23 +241,17 @@ jobs:
           PY
       - name: Remove the bytes of withdrawn files (specification 4.8), checked against the copy just validated
         if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run && inputs.withdraw != '' && inputs.withdraw != 'plan' }}
+        env:
+          WITHDRAW: ${{ inputs.withdraw }}
         run: |
           set -o pipefail
           root="$RUNNER_TEMP/verify"
           # Every packed file is opened again from the bucket's own bytes and each member compared with
           # the file the object holds. One file held back stops the step before anything is uploaded.
-          python kb/archive/withdraw.py purge --root "$root" --out "$RUNNER_TEMP/purge" --date "$(date -u +%F)" \
-            | tee -a "$GITHUB_STEP_SUMMARY"
+          python kb/archive/withdraw.py purge --root "$root" --out "$RUNNER_TEMP/purge" --approved "$WITHDRAW" \
+            --date "$(date -u +%F)" | tee -a "$GITHUB_STEP_SUMMARY"
           python kb/archive/validate.py "$root"
-          # The old inventories (logs/) and the version inventories, then the root inventories, then the deletes.
-          for stage in 2 3; do
-            [ -d "$RUNNER_TEMP/purge/stage$stage" ] || continue
-            aws s3 cp "$RUNNER_TEMP/purge/stage$stage" "s3://$R2_BUCKET/archive" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
-          done
-          while IFS= read -r key; do
-            aws s3 rm "s3://$R2_BUCKET/$key" --endpoint-url "$ENDPOINT" --only-show-errors < /dev/null
-          done < "$RUNNER_TEMP/purge/delete.txt"
-          echo "deleted $(wc -l < "$RUNNER_TEMP/purge/delete.txt") objects from the bucket" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash kb/archive/withdraw-upload.sh "$RUNNER_TEMP/purge" | tee -a "$GITHUB_STEP_SUMMARY"
           # The bucket as it is now, again: a file that was not deleted comes back and fails the validation.
           aws s3 sync "s3://$R2_BUCKET/archive" "$root" --delete --endpoint-url "$ENDPOINT" --only-show-errors
           python kb/archive/validate.py "$root" | tee -a "$GITHUB_STEP_SUMMARY"

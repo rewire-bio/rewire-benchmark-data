@@ -120,7 +120,7 @@ class StructureStage(Stage):
         assert isinstance(output, Structured)
         doc = output.document
         read = ctx.settings.get("read_object", release_object)
-        misses = store.check(doc, read)
+        misses = store.check(doc, read, ctx.settings.get("moved"))
         cells = sum(len(t.cells) for t in doc.tables)
         lost = sum(int(v.split(" of ")[0]) for v in doc.unread.values() if "cells not placed" in v)
         pdfs = sum("no table reader was given" in v for v in doc.unread.values())

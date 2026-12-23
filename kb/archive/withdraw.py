@@ -17,13 +17,22 @@ the work holds) and prints the list. With `--approved`, a `work id <tab> sha256`
 candidate that passed is recorded as withdrawn on its work, and the build that follows writes a
 version without it. Nothing is deleted by that: the bytes stay in the earlier version.
 
-    python kb/archive/withdraw.py purge --root <complete copy of archive/> --out <dir> --date <day>
+    python kb/archive/withdraw.py purge --root <complete copy of archive/> --out <dir> \
+        --approved <list> --date <day>
 
 then removes the bytes. For each object whose head metadata records a withdrawn file that an earlier
 version still holds, it checks the copy again from the bytes, keeps every inventory as it was under
 the object's `logs/withdrawal-<day>/` (`root.inventory.json`, `v1.inventory.json`, ...), and rewrites the inventories without the file. `--root` is
 changed in place, so it can be validated before anything is uploaded; `--out` gets the files to
-upload (`stage2/`, then `stage3/`) and `delete.txt`, the bucket keys to delete after them.
+upload (`stage1/` the logs, `stage2/` the version inventories, `stage3/` the root inventories, in
+that order) and `delete.txt`, the bucket keys to delete after them. It stops before changing
+anything when a file to delete is not on the approved list or is not content of a version.
+
+    python kb/archive/withdraw.py resume --root <complete copy> --out <dir> --approved <list> --date <day>
+
+finishes a purge that stopped part of the way: for each file a complete log says was removed and that
+an inventory still lists or whose bytes are still there, it writes the same outputs. With nothing
+left over it does nothing, so both steps can be run again safely.
 """
 from __future__ import annotations
 
@@ -212,9 +221,54 @@ def sound(obj: Path, inventory: dict, gone: dict) -> str | None:
     return None
 
 
-def purge_object(obj: Path, rel: str, out: Path, date: str) -> tuple[list[dict], list[dict]]:
-    """Remove the withdrawn files of one object from its inventories and from `obj`. Returns one line
-    per file removed and one per file held back."""
+CONTENT = re.compile(r"^v[1-9]\d*/content/.+")
+NEVER = re.compile(r"(^|/)(inventory\.json(\.sha256)?|ro-crate-metadata\.json)$")
+
+
+def guard(work_id: str, lines: list[dict], approved: set[tuple[str, str]]) -> None:
+    """Stop before anything changes unless every file to delete is content of a version, is not an
+    inventory or a metadata file, and is on the approved list with its work."""
+    for line in lines:
+        if (work_id, line["sha256"]) not in approved:
+            raise SystemExit(f"{line['object']}: {line['name']} is not on the approved list")
+        for content in line["content"]:
+            if not CONTENT.match(content) or NEVER.search(content) or ".." in content.split("/"):
+                raise SystemExit(f"{line['object']}: {content} is not a file a withdrawal may delete")
+
+
+def apply(obj: Path, rel: str, out: Path, lines: list[dict], logs: dict[str, bytes]) -> None:
+    """Take files out of one object: `logs` and each version's inventory without them go to
+    `stage1/` and `stage2/`, the root inventory to `stage3/`, and the same is done in `obj`, where
+    the files' bytes are removed. An inventory that does not list them is left alone, so it can be
+    run again after a run that stopped part of the way."""
+    digests = {line["sha256"] for line in lines}
+    inventory = json.loads((obj / "inventory.json").read_text())
+    stages: dict[str, dict[str, bytes]] = {"stage1": dict(logs), "stage2": {}, "stage3": {}}
+    for version in sorted(inventory["versions"], key=lambda v: int(v[1:])):
+        was = json.loads((obj / version / "inventory.json").read_text())
+        if digests & set(was["manifest"]):
+            body = ocfl.dump(ocfl.without(was, digests))
+            stages["stage2"][f"{version}/inventory.json"] = body
+            stages["stage2"][f"{version}/inventory.json.{ocfl.DIGEST}"] = f"{ocfl.sha256(body)} inventory.json\n".encode()
+    head = stages["stage2"].get(f"{inventory['head']}/inventory.json") or (obj / inventory["head"] / "inventory.json").read_bytes()
+    if head != (obj / "inventory.json").read_bytes():
+        stages["stage3"] = {"inventory.json": head, f"inventory.json.{ocfl.DIGEST}": f"{ocfl.sha256(head)} inventory.json\n".encode()}
+    for stage, files in stages.items():
+        for name, body in files.items():
+            for path in (obj / name, out / stage / rel / name):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(body)
+    for content in (c for line in lines for c in line["content"]):
+        path = obj / content
+        path.unlink(missing_ok=True)
+        while path.parent != obj and not any(path.parent.iterdir()):
+            path = path.parent
+            path.rmdir()
+
+
+def purge_object(obj: Path, rel: str, date: str, approved: set[tuple[str, str]]) -> tuple[list[dict], list[dict], dict[str, bytes]]:
+    """What a purge does to one object, with nothing changed yet: one line per file to remove, one
+    per file held back, and the log to keep (every inventory as it is, and the list of what goes)."""
     inventory = json.loads((obj / "inventory.json").read_text())
     recorded = [w for w in head_work(obj, inventory).get("withdrawn") or [] if w["sha256"] in inventory["manifest"]]
     removed, held_back = [], []
@@ -224,47 +278,55 @@ def purge_object(obj: Path, rel: str, out: Path, date: str) -> tuple[list[dict],
                 "reason": gone["reason"], "content": list(inventory["manifest"][gone["sha256"]])}
         (held_back if why else removed).append({**line, "held_back": why} if why else line)
     if not removed:
-        return removed, held_back
-    digests = {line["sha256"] for line in removed}
+        return removed, held_back, {}
+    guard(inventory["id"], removed, approved)
     n, logs = 1, f"logs/withdrawal-{date}"
     while (obj / logs).exists():
         n += 1
         logs = f"logs/withdrawal-{date}-{n}"
-    written: dict[str, bytes] = {f"{logs}/withdrawn.json": (json.dumps(removed, indent=1, sort_keys=True) + "\n").encode(),
-                                 f"{logs}/root.inventory.json": (obj / "inventory.json").read_bytes()}
-    last: dict[str, bytes] = {}
-    for version in sorted(inventory["versions"], key=lambda v: int(v[1:])):
-        was = (obj / version / "inventory.json").read_bytes()
-        written[f"{logs}/{version}.inventory.json"] = was
-        body = ocfl.dump(ocfl.without(json.loads(was), digests))
-        target = last if version == inventory["head"] else written
-        written[f"{version}/inventory.json"] = body
-        written[f"{version}/inventory.json.{ocfl.DIGEST}"] = f"{ocfl.sha256(body)} inventory.json\n".encode()
-        if target is last:
-            last["inventory.json"] = body
-            last[f"inventory.json.{ocfl.DIGEST}"] = f"{ocfl.sha256(body)} inventory.json\n".encode()
-    for stage, files in (("stage2", written), ("stage3", last)):
-        for name, body in files.items():
-            for path in (obj / name, out / stage / rel / name):
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(body)
-    for line in removed:
-        for content in line["content"]:
-            path = obj / content
-            path.unlink()
-            while path.parent != obj and not any(path.parent.iterdir()):
-                path = path.parent
-                path.rmdir()
-    return removed, held_back
+    # The log is uploaded whole before any inventory changes; `unfinished` reads only a whole one.
+    kept = {f"{logs}/root.inventory.json": (obj / "inventory.json").read_bytes(),
+            **{f"{logs}/{v}.inventory.json": (obj / v / "inventory.json").read_bytes() for v in inventory["versions"]},
+            f"{logs}/withdrawn.json": (json.dumps(removed, indent=1, sort_keys=True) + "\n").encode()}
+    return removed, held_back, kept
 
 
-def purge(root: Path, out: Path, date: str) -> dict:
+def unfinished(obj: Path) -> list[dict]:
+    """The files a withdrawal log of this object says were removed that are still there: listed by
+    an inventory, or present as bytes. Left by a run that stopped between its uploads and its deletes."""
+    listed = set()
+    for path in [obj / "inventory.json", *obj.glob("v*/inventory.json")]:
+        listed |= set(json.loads(path.read_text())["manifest"])
+    lines = []
+    for log in sorted(obj.glob("logs/withdrawal-*/withdrawn.json")):
+        root = log.with_name("root.inventory.json")
+        # a log that lacks an old inventory was cut short before any inventory changed: purge starts it again
+        if root.is_file() and all(log.with_name(f"{v}.inventory.json").is_file() for v in json.loads(root.read_text())["versions"]):
+            lines += json.loads(log.read_text())
+    return [line for line in lines if line["sha256"] in listed or any((obj / c).is_file() for c in line["content"])]
+
+
+def run(root: Path, out: Path, date: str, approved: set[tuple[str, str]], resume: bool) -> dict:
+    """`purge` over every object, or with `resume` only the finishing of withdrawals already logged.
+    Every object is checked before the first one is changed."""
     out.mkdir(parents=True, exist_ok=True)
-    removed, held_back = [], []
+    removed, held_back, todo = [], [], []
     for obj in object_roots(root):
-        gone, kept = purge_object(obj, obj.relative_to(root).as_posix(), out, date)
-        removed += gone
+        rel = obj.relative_to(root).as_posix()
+        if resume:
+            lines, kept, logs = unfinished(obj), [], {}
+            inventory = json.loads((obj / "inventory.json").read_text())
+            if {line["sha256"] for line in lines} & set(inventory["versions"][inventory["head"]]["state"]):
+                raise SystemExit(f"{rel}: a file its log says was withdrawn is a file of the head version")
+            guard(inventory["id"], lines, approved)
+        else:
+            lines, kept, logs = purge_object(obj, rel, date, approved)
+        if lines:
+            todo.append((obj, rel, lines, logs))
+        removed += lines
         held_back += kept
+    for obj, rel, lines, logs in todo:
+        apply(obj, rel, out, lines, logs)
     keys = [f"archive/{line['object']}/{content}" for line in removed for content in line["content"]]
     (out / "delete.txt").write_text("".join(key + "\n" for key in keys))
     report = {"removed": removed, "held_back": held_back}
@@ -282,13 +344,15 @@ def main() -> int:
     p.add_argument("--extras", type=Path, required=True)
     p.add_argument("--report", type=Path, required=True)
     p.add_argument("--date", required=True)
-    q = sub.add_parser("purge")
-    q.add_argument("--root", type=Path, required=True)
-    q.add_argument("--out", type=Path, required=True)
-    q.add_argument("--date", required=True)
+    for step in ("purge", "resume"):
+        q = sub.add_parser(step)
+        q.add_argument("--root", type=Path, required=True)
+        q.add_argument("--out", type=Path, required=True)
+        q.add_argument("--approved", type=Path, required=True)
+        q.add_argument("--date", required=True)
     args = ap.parse_args()
-    if args.step == "purge":
-        report = purge(args.root, args.out, args.date)
+    if args.step != "plan":
+        report = run(args.root, args.out, args.date, read_approved(args.approved), args.step == "resume")
         for line in report["held_back"]:
             print(f"held back\t{line['object']}\t{line['name']}\t{line['held_back']}")
         print(json.dumps({"files_removed": len(report["removed"]), "bytes_removed": sum(x["bytes"] for x in report["removed"]),
