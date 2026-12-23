@@ -78,3 +78,10 @@ export function folderWith(files: Record<string, string>): string {
   }
   return root;
 }
+
+/** What a child process would have reported for the run: its exit status and what it wrote to stderr. */
+export function asProcess(run: ScriptRun): { status: number; stderr: string; stdout: string } {
+  const failed = run.error !== null;
+  const reason = run.error instanceof Error ? run.error.message : String(run.error);
+  return { status: failed ? 1 : (run.code ?? 0), stderr: failed ? [run.err, reason].filter(Boolean).join("\n") : run.err, stdout: run.out };
+}
