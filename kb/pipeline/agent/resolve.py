@@ -75,6 +75,18 @@ def table_text(index: Index, table: str, labels: list[str]) -> str:
     return "\n".join(lines)
 
 
+def where_of(index: Index, key: tuple[str, str], batch: list[tuple[str, list[ExtractedValue]]]) -> str:
+    """The table some names were read in, with its caption: what the paper measures there. Step two
+    judges a record by it ("Random" in a table of genes picked each round is random selection)."""
+    if key[0] == "store":
+        found = next(t for t in index.tables() if t["id"] == key[1])
+        label, caption = found["label"], found["caption"]
+    else:
+        label = key[1]
+        caption = next((c for _, held in batch for v in held if (c := getattr(v, "caption", None))), "")
+    return cut(" ".join(str(x) for x in (label, caption) if x), CAPTION_CHARS)
+
+
 def labels_of(value: ExtractedValue) -> list[str]:
     return [x for x in ([value.system] if value.system else []) + list(value.labels) if x]
 
@@ -96,7 +108,8 @@ def grouped(values: list[ExtractedValue], tables: dict[str, tuple[str, str]]) ->
 
 
 def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple[tuple[str, str], str], dict]:
-    """Step one. (table, label) to {"system", "change", "quote"} as the model read it from the paper.
+    """Step one. (table, label) to {"system", "change", "quote"} as the model read it from the paper,
+    and "where", the table it was read in.
     In each table the labels most values carry are asked, up to ASKED_PER_TABLE: a label on a
     handful of values in a long table is an item of the benchmark (a gene, a sample), not a system."""
 
@@ -139,7 +152,8 @@ def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple
             for answer in (data or {}).get("answers", []):
                 if 1 <= answer["question"] <= len(batch):
                     read[key, batch[answer["question"] - 1][0]] = {
-                        k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")
+                        **{k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")},
+                        "where": where_of(index, key, batch),
                     }
         calls = again
     return read

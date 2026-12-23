@@ -42,7 +42,7 @@ from kb.pipeline.agent import harness
 from kb.pipeline.agent.harness import Task
 
 ENV, BUNDLE, COMMAND = "PIPELINE_LINK_AGENT", "PIPELINE_KG_BUNDLE", "KG_MCP_COMMAND"
-VERSION = "match-agent-1"  # part of every session's key: raise it when the tools or the rules change
+VERSION = "match-agent-2"  # part of every session's key: raise it when the tools or the rules change
 NAMES_PER_SESSION = 6  # a small model keeps track of a few names; each takes two or three lookups
 MAX_TURNS = 30
 EFFORT = "low"
@@ -56,9 +56,9 @@ GraphCall = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 PROMPT = """You match the systems one scientific paper evaluates to the records of a database.
 
-A system is a model, method, pipeline or service. Each question gives a system's name as read from the paper, and the \
-words of the paper that settled it. You are shown records a name search found, and the records the paper is already \
-linked to. You can look further in the database's knowledge graph:
+A system is a model, method, pipeline or service. Each question gives a system's name as read from the paper, the \
+table it was read in, and the words of the paper that settled it. You are shown records a name search found, and \
+the records the paper is already linked to. You can look further in the database's knowledge graph:
 - find: records whose name matches some text.
 - search: records by topic, for when the paper's name is not the record's name. Search with what the system is or \
 does, in the words of the paper's quote.
@@ -69,7 +69,9 @@ Answer every question with one call of match:
 - record: the id of the record that is the same system, or "new" when the database does not hold it.
 - why: a few words.
 
-A mode, size, setting or ablation of a system belongs to that system's record. A different version ("3.1" beside \
+Judge a record by what it does in this paper's task, which the table's caption tells you: a baseline with a plain \
+name is the record that does the same thing in the same kind of task, whatever field the record was first written \
+for. A mode, size, setting or ablation of a system belongs to that system's record. A different version ("3.1" beside \
 "3"), or a related but different system, is not it: answer "new" before settling for a neighbour. A word that names a \
 kind of data or a class of items, and not a tool, is not a system: answer "new". A record that describes a rule with a \
 setting covers every value of that setting.
@@ -246,10 +248,8 @@ def line(system: str, records: dict[str, dict], found_as: str = "") -> str:
     return shown + (f" | found as its setting: {cut(found_as, 120)}" if found_as else "")
 
 
-def listed(reply: dict[str, Any], visible: Visible, seen: set[str]) -> str:
-    """The hits of find or search the paper may see, one system a line, in the graph's order."""
-    if "error" in reply:
-        return f"The lookup failed: {reply['error']}"
+def hits(reply: dict[str, Any], visible: Visible) -> dict[str, str]:
+    """System id to its line, for the hits of find or search the paper may see, in the graph's order."""
     out: dict[str, str] = {}
     for hit in reply.get("results") or []:
         found = (
@@ -261,6 +261,14 @@ def listed(reply: dict[str, Any], visible: Visible, seen: set[str]) -> str:
             out[found[0]] = line(found[0], visible.records, found[1])
         if len(out) == SHOWN:
             break
+    return out
+
+
+def listed(reply: dict[str, Any], visible: Visible, seen: set[str]) -> str:
+    """What find or search answers the agent."""
+    if "error" in reply:
+        return f"The lookup failed: {reply['error']}"
+    out = hits(reply, visible)
     seen.update(out)
     return "\n".join(out.values()) if out else "No system record matches. Try other words, or answer new."
 
@@ -289,12 +297,18 @@ def described(reply: dict[str, Any], system: str, visible: Visible) -> str:
 # ------------------------------------------------------------------------------------ the session
 
 
-def tools_for(graph: GraphCall, visible: Visible, shown: list[str], count: int, answers: list[dict]) -> list[Any]:
+def tools_for(graph: GraphCall, visible: Visible, shown: list[str], names: list[str], answers: list[dict]) -> list[Any]:
     """find, search and describe over the graph, and match, the answer. `shown` are the records
-    listed in the prompt ("c1" is the first); `count` is how many questions there are."""
+    listed in the prompt ("c1" is the first); `names` are the questions' names, in order.
+
+    "new" is checked once: a small model answers "new" for every name without a lookup. The first
+    "new" for a name is held when the graph has a visible record under that name; the agent is shown
+    those records and answers again, and its second "new" stands."""
     from claude_agent_sdk import tool
 
     seen = set(shown)
+    count = len(names)
+    checked: set[int] = set()
 
     def said(text: str) -> dict[str, Any]:
         return {"content": [{"type": "text", "text": text}]}
@@ -335,6 +349,20 @@ def tools_for(graph: GraphCall, visible: Visible, shown: list[str], count: int, 
         if not 1 <= question <= count:
             return said(f"There is no question {args.get('question')}. The questions are 1 to {count}.")
         given = str(args.get("record") or "").strip()
+        if given.lower() == "new" and question not in checked:
+            checked.add(question)
+            reply = await asyncio.to_thread(
+                graph, "find_entity", {"text": names[question - 1], "type": SYSTEM_TYPE, "limit": 30}
+            )
+            like = {} if "error" in reply else hits(reply, visible)
+            if like:
+                seen.update(like)
+                return said(
+                    f"Not recorded yet. The database has these records under the name of question {question}:\n"
+                    + "\n".join(like.values())
+                    + "\nIf one of them does the same thing in this paper's task, answer its id. "
+                    'If none does, answer "new" again.'
+                )
         found = None if given.lower() == "new" else visible.entity(picked(given, shown))
         if given.lower() != "new" and not found:
             return said(f'"{cut(given, 80)}" is not a system record. Answer with an id shown to you, or "new".')
@@ -376,12 +404,14 @@ def task_for(
         lines += ["", "Records the paper is already linked to:"]
         lines += [f"c{n}: {line(e, records)}" for n, e in enumerate(rest, len(offered) + 1)]
     for n, a in enumerate(named, 1):
-        lines += ["", f"Question {n}: {a['system']}", f"  the paper: {a.get('quote') or ''}"]
+        lines += ["", f"Question {n}: {a['system']}"]
+        lines += [f"  read in: {a['where']}"] if a.get("where") else []
+        lines += [f"  the paper: {a.get('quote') or ''}"]
     answers: list[dict] = []
     return Task(
         PROMPT,
         "\n".join(lines),
-        tools_for(graph, visible, shown, len(named), answers),
+        tools_for(graph, visible, shown, [a["system"] for a in named], answers),
         answers,
         {"linker": VERSION, "graph": version, "paper": visible.paper},
         NUDGE,

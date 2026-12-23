@@ -112,7 +112,7 @@ def test_the_agent_is_chosen_by_two_settings_and_its_graph_version_is_part_of_th
 def test_a_lookup_shows_only_systems_another_paper_supplies_and_a_setting_as_its_system() -> None:
     hits = ["m-rand", "c-own", "m-own", "b-1", "c-genept", "m-assay", "zz"]
     graph = Graph([*map(hit, hits), "odd", {"id": "split:random"}, hit("c-lost"), hit("m-sel")])
-    tools = match_agent.tools_for(graph, match_agent.Visible(catalogue(), "paper-x"), [], 2, [])
+    tools = match_agent.tools_for(graph, match_agent.Visible(catalogue(), "paper-x"), [], ["a", "b"], [])
     shown = call(tools, "find", text="Random").splitlines()
     assert [x.split(" | ")[0] for x in shown] == [
         "m-rand",
@@ -125,22 +125,22 @@ def test_a_lookup_shows_only_systems_another_paper_supplies_and_a_setting_as_its
     call(tools, "search", text="random baseline")
     assert graph.calls[1] == ("search", {"text": "random baseline", "types": ["rb:System"], "limit": 30})
     # another paper sees this paper's records
-    other = match_agent.tools_for(graph, match_agent.Visible(catalogue(), "other3"), [], 1, [])
+    other = match_agent.tools_for(graph, match_agent.Visible(catalogue(), "other3"), [], ["a"], [])
     assert [x.split(" | ")[0] for x in call(other, "find", text="Random").splitlines()] == [
         "m-rand",
         "m-assay",
         "m-own",
         "m-sel",
     ]
-    nothing = match_agent.tools_for(Graph([hit("b-1")]), match_agent.Visible(catalogue(), "paper-x"), [], 1, [])
+    nothing = match_agent.tools_for(Graph([hit("b-1")]), match_agent.Visible(catalogue(), "paper-x"), [], ["a"], [])
     assert call(nothing, "find", text="x").startswith("No system record matches")
     failed = match_agent.tools_for(
-        lambda tool, args: {"error": "timeout"}, match_agent.Visible(catalogue(), "paper-x"), [], 1, []
+        lambda tool, args: {"error": "timeout"}, match_agent.Visible(catalogue(), "paper-x"), [], ["a"], []
     )
     assert call(failed, "search", text="x") == "The lookup failed: timeout"
     assert call(failed, "describe", record="m-sel") == "The lookup failed: timeout"
     many = match_agent.tools_for(
-        Graph([hit("m-sel")] * 3 + [hit("m-rand")]), match_agent.Visible(catalogue(), "p"), [], 1, []
+        Graph([hit("m-sel")] * 3 + [hit("m-rand")]), match_agent.Visible(catalogue(), "p"), [], ["a"], []
     )
     assert len(call(many, "find", text="x").splitlines()) == 2
 
@@ -157,7 +157,7 @@ def test_describe_reads_one_visible_record_without_the_papers_own_sources() -> N
         "odd",
     ]
     graph = Graph([], statements)
-    tools = match_agent.tools_for(graph, match_agent.Visible(catalogue(), "paper-x"), ["m-sel"], 1, [])
+    tools = match_agent.tools_for(graph, match_agent.Visible(catalogue(), "paper-x"), ["m-sel"], ["a"], [])
     said = call(tools, "describe", record="c1").splitlines()
     assert said[0].startswith("m-sel | Random selection | method")
     assert said[1:] == [
@@ -174,7 +174,7 @@ def test_describe_reads_one_visible_record_without_the_papers_own_sources() -> N
         assert call(tools, "describe", record=hidden).startswith("No such system record")
     long = Graph([], [{"predicate": "p", "object": f"o{n}"} for n in range(60)])
     lines = call(
-        match_agent.tools_for(long, match_agent.Visible(catalogue(), "p"), [], 1, []), "describe", record="m-sel"
+        match_agent.tools_for(long, match_agent.Visible(catalogue(), "p"), [], ["a"], []), "describe", record="m-sel"
     )
     assert len(lines.splitlines()) == match_agent.DESCRIBED + 1
 
@@ -182,7 +182,7 @@ def test_describe_reads_one_visible_record_without_the_papers_own_sources() -> N
 def test_match_takes_a_visible_system_or_new_and_nothing_else() -> None:
     answers: list[dict] = []
     tools = match_agent.tools_for(
-        Graph([]), match_agent.Visible(catalogue(), "paper-x"), ["m-rand", "m-sel"], 2, answers
+        Graph([]), match_agent.Visible(catalogue(), "paper-x"), ["m-rand", "m-sel"], ["Random", "BPMF"], answers
     )
     assert call(tools, "match", question=3, record="new", why="").startswith("There is no question 3")
     assert call(tools, "match", question="x", record="new", why="").startswith("There is no question x")
@@ -201,6 +201,23 @@ def test_match_takes_a_visible_system_or_new_and_nothing_else() -> None:
         and answers[-1]["choice"] == "m-assay"
     )
     assert match_agent.picked('"id:m-sel"', []) == "m-sel" and match_agent.record_id("rb:System") is None
+
+
+def test_the_first_new_for_a_name_the_graph_holds_is_held_and_the_second_stands() -> None:
+    answers: list[dict] = []
+    graph = Graph([hit("m-sel"), hit("c-own")])
+    tools = match_agent.tools_for(graph, match_agent.Visible(catalogue(), "paper-x"), [], ["Random", "BPMF"], answers)
+    held = call(tools, "match", question=1, record="new", why="a baseline")
+    assert held.startswith("Not recorded yet.") and "m-sel | Random selection" in held and "c-own" not in held
+    assert graph.calls == [("find_entity", {"text": "Random", "type": "rb:System", "limit": 30})] and answers == []
+    assert call(tools, "match", question=1, record="new", why="not it") == "Recorded for question 1."
+    assert len(graph.calls) == 1 and answers == [{"question": 1, "choice": "new", "why": "not it"}]
+    graph.hits = [hit("c-own")]  # nothing the paper may see under the name: "new" stands at once
+    assert call(tools, "match", question=2, record="new", why="") == "Recorded for question 2."
+    failing = match_agent.tools_for(
+        lambda tool, args: {"error": "down"}, match_agent.Visible(catalogue(), "paper-x"), [], ["Random"], []
+    )
+    assert call(failing, "match", question=1, record="new", why="") == "Recorded for question 1."
 
 
 def test_the_agent_answers_names_and_the_one_call_step_gets_what_it_leaves(tmp_path: Path, monkeypatch) -> None:
@@ -257,13 +274,16 @@ def test_the_agent_answers_names_and_the_one_call_step_gets_what_it_leaves(tmp_p
 
 def test_a_session_shows_the_found_and_known_records_and_each_names_quote() -> None:
     task = match_agent.task_for(
-        [{"system": "Random", "quote": "genes chosen at random"}, {"system": "X", "quote": ""}],
+        [{"system": "Random", "quote": "genes chosen at random", "where": "Table 2 Hit rate per round"},
+         {"system": "X", "quote": ""}],
         "A paper", ["m-rand"], ["m-assay", "m-rand"], match_agent.Visible(catalogue(), "paper-x"), Graph([]), "v1",
     )  # fmt: skip
     lines = task.prompt.splitlines()
     assert lines[0] == "Paper: A paper" and lines[2] == "Records a name search found:"
     assert lines[3].startswith("c1: m-rand | Random | method") and lines[5] == "Records the paper is already linked to:"
     assert lines[6].startswith("c2: m-assay | AssayFormer") and "Question 1: Random" in lines
+    assert lines[lines.index("Question 1: Random") + 1] == "  read in: Table 2 Hit rate per round"
+    assert not any(x.startswith("  read in") for x in lines[lines.index("Question 2: X") :])
     assert "  the paper: genes chosen at random" in lines and task.answer_tool == "match" and task.empty_ok
     assert task.extra == {"linker": match_agent.VERSION, "graph": "v1", "paper": "paper-x"}
     bare = match_agent.task_for([{"system": "X"}], "T", [], [], match_agent.Visible(catalogue(), "p"), Graph([]), "v1")
