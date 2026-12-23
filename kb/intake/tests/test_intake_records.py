@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 import sys
 from pathlib import Path
 
@@ -168,6 +169,12 @@ def test_locators_groups_and_dropped_values():
     counts = out["counts"]
     assert counts["duplicate"] == 1 and counts["not_numeric"] == 1 and counts["no_system_label"] == 1
     assert counts["no_metric"] == 1 and counts["metric_from_caption"] == 1 and counts["written"] == 5
+    # every value has a row saying what became of it, and why
+    fates = Counter(f["fate"] for f in out["fates"])
+    assert len(out["fates"]) == counts["values"] and fates["written"] == 5
+    assert (fates["duplicate"], fates["not_numeric"], fates["no_system_label"], fates["no_metric"]) == (1, 1, 1, 1)
+    kept = next(f for f in out["fates"] if f["fate"] == "written")
+    assert out_ids(out) >= {kept["result"], kept["evaluation"]} and kept["label"] and kept["label_from"]
     assert counts["dataset_linked"] == 5 and counts["benchmark_linked"] == 5 and counts["system_linked"] == 0
     assert out["metric_requests"] == []
     assert not [r for r in out["records"] if r["kind"] == "dataset_subset"]
@@ -211,6 +218,7 @@ def test_table_cells_with_the_same_labels_are_kept_and_told_apart_by_cell():
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     results = [r for r in out["records"] if r["kind"] == "result"]
     assert out["counts"]["written"] == 2 and out["counts"]["same_labels"] == 1 and out["counts"]["duplicate"] == 1
+    assert [f["of"] for f in out["fates"] if f["fate"] == "duplicate"] == ["same evaluation, metric and qualifier"]
     assert [r["attributes"].get("metric_qualifier") for r in results] == [None, "cell r4c2"]
 
 
@@ -232,6 +240,7 @@ def test_spread_columns_become_the_uncertainty_of_the_value_to_their_left():
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
     assert set(by) == {"p1", "p3", "p7"} and out["counts"]["spread"] == 5 and out["counts"]["with_uncertainty"] == 2
+    assert sum(f["fate"] == "spread" for f in out["fates"]) == 5
     assert by["p1"]["uncertainty"] == {"type": "standard_deviation", "value": "0.02", "source_column": "SD"}
     assert by["p3"]["uncertainty"] == {"type": "confidence_interval", "lower": "0.75", "upper": "0.85",
                                        "source_column": "F1_CI_low; F1_CI_high"}
@@ -300,6 +309,7 @@ def test_value_the_paper_prints_again_is_written_once_from_the_repository_file()
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
     assert set(by) == {"p3", "p4"} and out["counts"]["also_in_repository"] == 2
+    assert sum(f["fate"] == "also_in_repository" for f in out["fates"]) == 2
     assert by["p4"]["locator"]["origin"] == origin and "origin" not in by["p3"]["locator"]
     assert records.rounds_to(records.Decimal("0.9127"), "0.91") and not records.rounds_to(records.Decimal("0.9127"), "0.92")
     assert not records.rounds_to(records.Decimal("4.6"), "5") and records.rounds_to(records.Decimal("5"), "5")
@@ -652,3 +662,7 @@ def test_a_printed_arrow_gives_a_metric_without_a_direction_its_direction():
     assert records.directed("higher", {"column_labels": ["x ↓"]}) == "higher"
     assert records.directed("unknown", {"column_labels": ["Shortfall (%)"], "printed_direction": "lower"}) == "lower"
     assert records.directed("unknown", {"column_labels": ["x"], "printed_direction": "odd"}) == "unknown"
+
+
+def out_ids(out: dict) -> set[str]:
+    return {r["id"] for r in out["records"]}

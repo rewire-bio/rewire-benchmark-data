@@ -39,6 +39,15 @@ IMAGE_TOKENS = 2_000  # worst-case input tokens of one page image
 VISION_MAX_TOKENS = 1_500
 
 
+def pdfium_lock() -> Any:
+    """The one lock every use of the PDF renderer in this process takes: PDFium is not safe to call
+    from two threads at once (a run of several papers crashed in FPDF_LoadPage). It is kept on the
+    library, where the extractor's page images (kb/experiments/arms/pages.py) find the same one."""
+    import pypdfium2
+
+    return vars(pypdfium2).setdefault("_one_at_a_time", threading.RLock())
+
+
 def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
@@ -141,7 +150,7 @@ class Paper:
 
         if self.pdf is None or not 1 <= number <= len(self.pages):
             raise ValueError(f"no page {number}")
-        with pdfplumber.open(io.BytesIO(self.pdf)) as pdf:
+        with pdfium_lock(), pdfplumber.open(io.BytesIO(self.pdf)) as pdf:
             image = pdf.pages[number - 1].to_image(resolution=int(72 * scale)).original
         out = io.BytesIO()
         image.save(out, format="PNG")

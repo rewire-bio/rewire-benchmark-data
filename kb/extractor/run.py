@@ -102,14 +102,45 @@ def paper_files(work: dict) -> list[dict]:
     # A file the archive took out of a packed file the work still holds is left out: the packed file is
     # read here and opened, so the same files are read, under the same names, as before they were filed.
     chosen = forms + figures + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES and not read_packed(work, f)]
+    # The members of a packed file the archive withdrew keep the place the packed file gave them: one
+    # folder, each member at its path there ("supplement-0/figures/Figure4.pdf"). A file's name and
+    # folder say what it is (a figure file, a file of the authors' deposit), and the answers stored
+    # while the packed file was held were given under those names.
+    packs = withdrawn_packs(chosen)
+    chosen = [f for f in chosen if not member_of(f, packs)] + [
+        {"sha256": sha, "role": members[0]["role"], "members": members} for sha, members in packs.items()
+    ]
     before = earlier_paths(work)
     for i, f in enumerate(sorted(chosen, key=lambda f: (f["role"], f["sha256"]))):
+        stem = f"{f['role']}-{i}"
+        for member in f.get("members") or []:
+            inside = member["unpacked_from"]["member"]
+            out.append({"sha256": member["sha256"], "role": "supplement", "media_type": member["media_type"],
+                        "stem": stem, "path": f"{stem}/{inside}"})
+        if "members" in f:
+            continue
         role = "main article" if f in forms else pipeline.pages.FIGURES_ONLY if f in figures else "supplement"
-        entry = {"sha256": f["sha256"], "role": role, "media_type": f["media_type"], "stem": f"{f['role']}-{i}"}
+        entry = {"sha256": f["sha256"], "role": role, "media_type": f["media_type"], "stem": stem}
         if f["sha256"] in before:
             entry["earlier_path"] = before[f["sha256"]]
         out.append(placed(entry, extension(f)))
     return out
+
+
+def withdrawn_packs(files: list[dict]) -> dict[str, list[dict]]:
+    """The files read as members of a packed file the work no longer holds, by the packed file's
+    sha256, in member path order. A member whose path would leave the folder is read on its own."""
+    packs: dict[str, list[dict]] = {}
+    for f in files:
+        inside = (f.get("unpacked_from") or {}).get("member") or ""
+        path = PurePosixPath(inside)
+        if inside and not path.is_absolute() and ".." not in path.parts:
+            packs.setdefault(f["unpacked_from"]["sha256"], []).append(f)
+    return {sha: sorted(members, key=lambda m: m["unpacked_from"]["member"]) for sha, members in packs.items()}
+
+
+def member_of(file: dict, packs: dict[str, list[dict]]) -> bool:
+    return any(file is member for members in packs.values() for member in members)
 
 
 def read_packed(work: dict, file: dict) -> bool:

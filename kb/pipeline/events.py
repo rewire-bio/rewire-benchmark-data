@@ -17,6 +17,10 @@ Events hold names, counts, seconds, tokens and costs. They never hold what a too
 returned, a prompt or an answer, so the file can be kept beside the run report. An error is written
 as it was raised (its message cut to 500 characters, a stage's traceback whole).
 
+The words go to a second file when the trail is given a `trace` (trace.py): every question with its
+answer, every message of an agent session, every page the table reader was sent. The watchers below
+write both.
+
 The model session, the agent runner and the PDF table reader are watched from outside (`watch_*`
 replace one method on the object a stage is about to use), so no file that shapes a stage's version
 changes.
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import contextvars
 import datetime as dt
+import hashlib
 import itertools
 import json
 import os
@@ -39,6 +44,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
+
+from kb.pipeline import trace
 
 SUFFIX = ".events.jsonl"
 SLOW = 120.0  # seconds: a model call slower than this is said in the log
@@ -99,6 +106,8 @@ class Scope:
 
 # The agent session a thread is in: set around Runner.run, read where the agent's messages arrive.
 SESSION: contextvars.ContextVar[tuple[Scope | None, int] | None] = contextvars.ContextVar("session", default=None)
+# The page a PDF table reader is on (first 16 characters of the file's sha256, then the page number).
+PAGE: contextvars.ContextVar[str | None] = contextvars.ContextVar("page", default=None)
 
 
 class Trail:
@@ -108,8 +117,10 @@ class Trail:
         stream: TextIO | None = None,
         beat: float = 0.0,
         clock: Callable[[], float] = time.monotonic,
+        trace: Any = None,
     ):
         self.path, self.stream, self.beat, self.clock = path, stream, beat, clock
+        self.trace = trace  # a trace.Trace, or None: the words are then not kept
         self.live: dict[str, Scope] = {}
         self.papers, self.done, self.cost_usd = 0, 0, 0.0
         self._lock = threading.Lock()
@@ -142,6 +153,13 @@ class Trail:
             if say:
                 where = f"{scope.work} {scope.stage}: " if scope is not None else ""
                 print(f"{at} {where}{say}", file=self.stream or sys.stderr, flush=True)
+        if event in ("stage_start", "stage_end", "stage_error"):
+            self.keep(event, scope, **fields)
+
+    def keep(self, kind: str, scope: Scope | None = None, **fields: Any) -> None:
+        """Write one row of the run's trace (the words of a step), when the run keeps one."""
+        if self.trace is not None:
+            self.trace.keep(kind, scope.work if scope else None, scope.stage if scope else None, **fields)
 
     def here(self) -> Scope | None:
         """The stage the calling thread is running, if any."""
@@ -157,6 +175,8 @@ class Trail:
             if self._file is not None:
                 self._file.close()
                 self._file = None
+        if self.trace is not None:
+            self.trace.close()
 
     def stage_start(self, work: str, stage: str, version: str) -> None:
         at = self.clock()
@@ -241,18 +261,24 @@ class Trail:
             thread.join()
 
 
+ASKED = ("model", "system", "content", "schema", "repeat")  # Session.ask's arguments, in order
+
+
 def watch_session(session: Any, trail: Trail) -> Any:
     """Report every `ask` of a model session (kb/experiments/llm.py) under the calling thread's stage."""
     scope, ask = trail.here(), session.ask
 
     def watched(*args: Any, **kwargs: Any) -> dict:
         model = kwargs.get("model") or (args[0] if args else None)
+        asked = {**dict(zip(ASKED, args, strict=False)), **kwargs}
+        asked = {k: asked[k] for k in ("system", "content", "repeat") if k in asked}
         began = trail.clock()
         try:
             record = ask(*args, **kwargs)
         except Exception as error:
             fields = refusal(error, round(trail.clock() - began, 1))
             trail.emit("model_call", scope, say=f"model call to {model} {outcome(fields)}", model=model, **fields)
+            trail.keep("model_call", scope, model=model, **asked, **fields)
             raise
         took = round(trail.clock() - began, 1)
         cached, usage = bool(record.get("cached")), record.get("usage") or {}
@@ -274,6 +300,16 @@ def watch_session(session: Any, trail: Trail) -> Any:
             output_tokens=usage.get("output_tokens"),
             stop_reason=record.get("stop_reason"),
         )
+        trail.keep(
+            "model_call",
+            scope,
+            model=record.get("model") or model,
+            cached=cached,
+            seconds=took,
+            stop_reason=record.get("stop_reason"),
+            **asked,
+            data=record.get("data"),
+        )
         return record
 
     session.ask = watched
@@ -292,6 +328,15 @@ def watching(query: Any, trail: Trail) -> Any:
     async def watched(**kwargs: Any) -> Any:
         source = query or _sdk_query()
         session = SESSION.get()
+        if session is not None:
+            trail.keep(
+                "agent_pass",
+                session[0],
+                agent=session[1],
+                prompt=kwargs.get("prompt"),
+                allowed=[str(t).rsplit("__", 1)[-1] for t in getattr(kwargs.get("options"), "allowed_tools", [])],
+                resumed=bool(getattr(kwargs.get("options"), "resume", None)),
+            )
         async for message in source(**kwargs):
             content = getattr(message, "content", None)
             if session is not None and isinstance(content, list):
@@ -299,9 +344,31 @@ def watching(query: Any, trail: Trail) -> Any:
                     name = getattr(block, "name", None)
                     if isinstance(name, str) and hasattr(block, "input"):
                         trail.emit("agent_tool", session[0], agent=session[1], tool=name.rsplit("__", 1)[-1])
+                trail.keep("agent_message", session[0], agent=session[1], blocks=trace.blocks(content))
+            elif session is not None and hasattr(message, "subtype") and hasattr(message, "num_turns"):
+                trail.keep(
+                    "agent_message",
+                    session[0],
+                    agent=session[1],
+                    result=message.subtype,
+                    turns=message.num_turns,
+                    is_error=bool(getattr(message, "is_error", False)),
+                    said=getattr(message, "result", None),
+                )
             yield message
 
     return watched
+
+
+def stored_key(runner: Any, task: Any) -> str | None:
+    """The name of the file a harness.Runner keeps this task's answer in, so a trace row leads to it."""
+    if not hasattr(runner, "max_turns"):
+        return None
+    from kb.pipeline.agent import harness
+
+    return "agent-" + harness.task_key(
+        runner.provider, runner.model, runner.effort, runner.max_turns, task, runner.context, runner.repeat
+    )
 
 
 def watch_runner(runner: Any, trail: Trail) -> Any:
@@ -315,12 +382,23 @@ def watch_runner(runner: Any, trail: Trail) -> Any:
         n = next(numbers)
         began = trail.clock()
         trail.emit("agent_start", scope, agent=n)
+        task = kwargs.get("task") or (args[0] if args else None)
+        trail.keep(
+            "agent_task",
+            scope,
+            agent=n,
+            key=stored_key(runner, task),
+            system=getattr(task, "system", None),
+            prompt=getattr(task, "prompt", None),
+            tools=[t.name for t in getattr(task, "tools", [])],
+        )
         token = SESSION.set((scope, n))
         try:
             record = run(*args, **kwargs)
         except Exception as error:
             fields = refusal(error, round(trail.clock() - began, 1))
             trail.emit("agent_end", scope, say=f"agent session {n} {outcome(fields)}", agent=n, **fields)
+            trail.keep("agent_result", scope, agent=n, **fields)
             raise
         finally:
             SESSION.reset(token)
@@ -357,6 +435,21 @@ def watch_runner(runner: Any, trail: Trail) -> Any:
             model=record.get("model"),
             **({"error": str(record.get("stop"))} if failed else {}),
         )
+        trail.keep(
+            "agent_result",
+            scope,
+            agent=n,
+            cached=cached,
+            seconds=took,
+            stop=record.get("stop"),
+            said=record.get("said"),
+            turns=record.get("turns"),
+            passes=record.get("passes"),
+            answers=record.get("answers"),
+            calls=record.get("calls"),
+            # a stored session has no messages to keep: what its tools returned is in what was stored
+            transcript=record.get("transcript") if cached else None,
+        )
         return record
 
     runner.run = watched
@@ -372,6 +465,7 @@ def watch_reader(reader: Any, trail: Trail, prices: dict[str, tuple[float, float
     def watched(payload: dict, *args: Any, **kwargs: Any) -> dict:
         model = str(payload.get("model"))
         began = trail.clock()
+        page = PAGE.get()
         try:
             reply = post(payload, *args, **kwargs)
         except Exception as error:
@@ -379,7 +473,17 @@ def watch_reader(reader: Any, trail: Trail, prices: dict[str, tuple[float, float
             trail.emit(
                 "model_call", scope, say=f"table reader call to {model} {outcome(fields)}", model=model, **fields
             )
+            trail.keep("reader_call", scope, model=model, page=page, messages=payload.get("messages"), **fields)
             raise
+        trail.keep(
+            "reader_call",
+            scope,
+            model=model,
+            page=page,
+            seconds=round(trail.clock() - began, 1),
+            messages=payload.get("messages"),
+            reply=[(c.get("message") or {}).get("content") for c in reply.get("choices") or []],
+        )
         usage = reply.get("usage") or {}
         tokens_in, tokens_out = usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
         price_in, price_out = (prices or {}).get(model, (0.0, 0.0))
@@ -396,6 +500,32 @@ def watch_reader(reader: Any, trail: Trail, prices: dict[str, tuple[float, float
         return reply
 
     reader.post = watched
+    if hasattr(reader, "ask"):
+        ask = reader.ask
+
+        def asked(media: str, blob: bytes, text: str, name: str) -> Any:
+            tables = ask(media, blob, text, name)
+            page = PAGE.get()
+            fields = {"page": page, "name": name, "media": media, "bytes": len(blob)}
+            if tables is None:
+                # a reply that is no JSON, a failed call or the cap: the reader keeps which to itself
+                trail.emit("reader_page", scope, say=f"table reader gave no answer for page {page or name}", **fields)
+            trail.keep("reader_page", scope, tables=tables, **fields)
+            return tables
+
+        reader.ask = asked
+    if callable(reader):
+        kind = type(reader)
+
+        def call(self: Any, data: bytes, number: int, lines: Any) -> Any:
+            token = PAGE.set(f"{hashlib.sha256(data).hexdigest()[:16]}:{number}")
+            try:
+                return kind.__call__(self, data, number, lines)
+            finally:
+                PAGE.reset(token)
+
+        # the reader is called as a function, which Python looks up on the class
+        reader.__class__ = type(kind.__name__, (kind,), {"__call__": call})
     return reader
 
 

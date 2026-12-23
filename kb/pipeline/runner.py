@@ -132,6 +132,11 @@ def run_paper(
             refs = [InputRef(stage=n, version=versions[n], sha256=hashes[n]) for n in stage.needs]
         else:
             refs = [InputRef(stage="work", version="", sha256=payload_hash(work.model_dump()))]
+        own = stage.of_work(work)
+        if own is not None and stage.needs:
+            # what the stage reads of the work itself, beside the outputs it needs: a change there
+            # (the source record a paper's records cite) must not leave a stored output or skip standing
+            refs.append(InputRef(stage="work", version="", sha256=payload_hash({"of_work": own})))
         input_sha = sha256("|".join(r.sha256 for r in refs).encode())
         contract = stage.contract()
         common = {

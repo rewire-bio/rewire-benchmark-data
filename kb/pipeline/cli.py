@@ -26,9 +26,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import e2e, events, legacy, runner
+from kb.pipeline import e2e, events, legacy, runner, trace
 from kb.pipeline import works as works_mod
-from kb.pipeline.agent import step, table_reader
+from kb.pipeline.agent import paper, step, table_reader
 from kb.pipeline.contracts import MODELS, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
 from kb.pipeline.stages import default, resolve
@@ -151,6 +151,12 @@ def main(argv: list[str] | None = None) -> int:
     status = sub.add_parser("status", help="what a run has done and is doing now, from its events")
     status.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     status.add_argument("--run", help="a run id; the run that wrote last when not given")
+    traced = sub.add_parser("trace", help="one paper's questions, answers and agent sessions, in order")
+    traced.add_argument("--paper", required=True, help="a work id")
+    traced.add_argument("--root", type=Path, default=ROOT / ".pipeline")
+    traced.add_argument("--run", help="a run id; the run that wrote last when not given")
+    traced.add_argument("--stage", help="only this stage")
+    traced.add_argument("--full", action="store_true", help="print long texts whole, not their first lines")
     run = sub.choices["run"]
     run.add_argument("--from", dest="start", default=None, help="first stage to run; earlier outputs are reused")
     run.add_argument("--to", dest="stop", default=None, help="last stage to run")
@@ -159,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--force", action="store_true", help="rerun stages from --from even when current")
     run.add_argument("--workers", type=int, default=6, help="papers run at once; each is offered its share of the cap")
     run.add_argument("--beat", type=float, default=60.0, help="seconds between heartbeat lines in the log; 0 for none")
+    run.add_argument("--no-trace", action="store_true", help="do not keep the questions and answers of the run")
     run.add_argument("--strict", action="store_true", help="exit 1 when any eval fails, not only on errors")
     run.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
     sub.choices["sources"].add_argument(
@@ -167,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--summary", type=Path, help="also write the report table as Markdown here")
     args = ap.parse_args(argv)
 
+    # Papers run in threads, and the PDF renderer cannot be used from two at once: the table reader's
+    # lock becomes the one the other renderers take (set here, so the structure stage's files and
+    # with them its stored outputs stay as they are).
+    table_reader.RENDER = paper.pdfium_lock()
     stages = default()
     if args.command == "stages":
         for s in stages:
@@ -186,6 +197,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"no run events under {runs}", file=sys.stderr)
             return 1
         print(events.status(events.read(path)))
+        return 0
+    if args.command == "trace":
+        runs = args.root / "derived" / "runs"
+        path = runs / f"{args.run}{trace.SUFFIX}" if args.run else trace.latest(args.root)
+        if path is None or not path.is_file():
+            print(f"no run trace under {runs}", file=sys.stderr)
+            return 1
+        print(trace.render(trace.read(path), args.paper, args.stage, args.full))
         return 0
     repository = works_mod.from_repository(args.works)
     listed = works_mod.from_index(args.index, repository) if args.index else repository
@@ -213,7 +232,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     store = Store(args.root)
     run_id = runner.now().replace(":", "").replace("-", "")
-    trail = events.Trail(args.root / "derived" / "runs" / f"{run_id}{events.SUFFIX}", beat=args.beat)
+    runs = args.root / "derived" / "runs"
+    kept = None if args.no_trace else trace.Trace(runs / f"{run_id}{trace.SUFFIX}", events.now)
+    trail = events.Trail(runs / f"{run_id}{events.SUFFIX}", beat=args.beat, trace=kept)
     ctx.settings.update(observed(trail, ctx.settings))
     report = runner.run(works, stages, store, ctx, start, stop, args.force, run_id, args.workers, trail)
     print(f"{runner.now()} stages done; scoring end to end", file=sys.stderr, flush=True)

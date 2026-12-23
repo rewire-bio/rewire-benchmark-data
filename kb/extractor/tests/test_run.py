@@ -57,7 +57,14 @@ def test_paper_files_reads_one_form_of_the_article_and_every_supplement():
     assert again == files
     # once the zip is withdrawn (section 4.8) its members are the supplements that are read
     alone = run.paper_files(work([f("article-xml"), member]))
-    assert [(x["path"], x["role"]) for x in alone] == [("article-xml-0.xml", "main article"), ("supplement-1.csv", "supplement")]
+    assert [(x["path"], x["role"]) for x in alone] == [("article-xml-0.xml", "main article"), ("supplement-1/t.csv", "supplement")]
+    # they keep the folder the zip had and their paths in it, so names still say what a file is
+    deep = {**f("supplement", "application/pdf", "b"), "unpacked_from": {"sha256": "z", "member": "figures/Figure4.pdf"}}
+    out = {**f("supplement", "text/csv", "c"), "unpacked_from": {"sha256": "z", "member": "../x.csv"}}
+    gone = run.paper_files(work([f("landing-page", "text/html", "l"), f("article-xml"), member, deep, out,
+                                 f("article-pdf", "application/pdf", "p")]))
+    assert [x["path"] for x in gone] == ["article-pdf-0.pdf", "article-xml-1.xml", "supplement-2.csv",
+                                         "supplement-3/figures/Figure4.pdf", "supplement-3/t.csv"]
     assert run.earlier_paths(work([f("article-xml"), member]))[member["sha256"]] == "supplement-1.csv"
 
 

@@ -468,6 +468,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
               "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
+    # What became of each value, for a person reading a run: written (as which result, with the metric
+    # and the system label and which rule gave each) or dropped, and why.
+    fates: list[dict] = []
+
+    def fate(pred: dict, what: str, **more) -> None:
+        fates.append({"pred_id": pred["pred_id"], "fate": what, **more})
 
     def put(rec: dict) -> str:
         out.setdefault(rec["id"], rec)
@@ -501,11 +507,13 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         counts["values"] += 1
         if spread_of(pred):
             counts["spread"] += 1  # an uncertainty of a neighbouring value, attached to it when that is written
+            fate(pred, "spread")
             continue
         printed = pred["value"].strip()
         number, percent = numeric(printed)
         if number is None:
             counts["not_numeric"] += 1
+            fate(pred, "not_numeric")
             continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
@@ -524,6 +532,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             printed_metric = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or "").strip()
             if not printed_metric or numeric(printed_metric)[0] is not None:
                 counts["no_metric"] += 1
+                fate(pred, "no_metric", metric_label=printed_metric)
                 continue
             unknown_metrics[printed_metric] = unknown_metrics.get(printed_metric, 0) + 1
             metric, metric_label = SOURCE_DEFINED, printed_metric
@@ -533,16 +542,17 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         label = chosen.get("system_label") or ""
         if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()):
             label = ""  # the extractor read which label is the system; the link stage decides only where it did not
+        label_from = "link"
         if label and label != metric_label and not vocab.heading(label):
             counts["system_label_from_link"] += 1
         else:
-            label = system_label(pred, vocab, coded)
+            label, label_from = system_label(pred, vocab, coded), "first label"
             # The first label is where most tables name the system, but not all: a sheet that repeats
             # the data set in its first column and names the method in its second. Where the link stage
             # read the system's name and one of the value's own labels states it, that label is written.
             stated = read_label(pred, matches[pred["pred_id"]].get("system_name") or "")
             if stated and stated != label and not vocab.heading(stated) and not (pred.get("system") or "").strip():
-                label = stated
+                label, label_from = stated, "reading"
                 counts["system_label_from_reading"] += 1
         label = CITATION.sub("", label)
         if not label:
@@ -550,14 +560,19 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             # ("RhoMax" in the caption of a table whose rows are splits)
             label = (matches[pred["pred_id"]].get("system_name") or "").strip()
             counts["system_label_from_name"] += bool(label)
+            label_from = "name read by the link stage"
+        chose = {"metric": metric, "metric_from": read_from, "metric_label": metric_label, "label": label,
+                 "label_from": label_from}
         if not label:
             counts["no_system_label"] += 1
+            fate(pred, "no_system_label", **chose)
             continue
         same = (re.sub(r"[\W_]+", "", label.casefold()), metric, re.sub(r"[\W_]+", "", printed_metric.casefold()))
         if pred.get("file") in origins:
             in_repository.setdefault(same, []).append(Decimal(number))
         elif any(rounds_to(n, number, percent) for n in in_repository.get(same, [])):
             counts["also_in_repository"] += 1
+            fate(pred, "also_in_repository", **chose)
             continue
         loc = where(pred)
         match = matches[pred["pred_id"]]
@@ -668,6 +683,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if key in seen:
             # Two values the store could not tell apart: same evaluation, metric and qualifier.
             counts["duplicate"] += 1
+            fate(pred, "duplicate", **chose, evaluation=eval_id, of="same evaluation, metric and qualifier")
             continue
         seen.add(key)
         place = locate(pred)
@@ -678,6 +694,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             place["address"] = pred["printed_at"]  # the exact place in the archived file; not part of the id either
         if res_id in out:
             counts["duplicate"] += 1
+            fate(pred, "duplicate", **chose, evaluation=eval_id, of=res_id)
             continue
         put({"id": res_id, "kind": "result", "name": f"{label}: {metric} on {name}"[:500],
              "description": f"Extracted value {printed} for {metric}.",
@@ -696,6 +713,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                                                  "eligible_count": {"reason": "unextracted"},
                                                  "scored_count": {"reason": "unextracted"}}}})
         counts["written"] += 1
+        fate(pred, "written", **chose, result=res_id, evaluation=eval_id, system=parent or None)
         counts["with_uncertainty"] += pred["pred_id"] in spread
         for value in spread.get(pred["pred_id"], {}).get("_values", []):
             attached[value] = res_id
@@ -747,6 +765,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             for k in group["keys"]:
                 del requests[k]
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
+            "fates": fates,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
             "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside", "named", "quote", "second")} for r in {r["name"].casefold(): r for r in reversed(list(requests.values()))}.values()),

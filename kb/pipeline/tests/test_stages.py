@@ -95,6 +95,7 @@ def test_extract_runs_the_pinned_extractor_and_charges_the_budget(ctx):
     assert sorted(r.value for r in out.records if r.pred_id.startswith("column-roles:")) == ["0.80", "0.91"]
     assert ctx.budget.spent_usd > 0 and stage.cost(out) == out.cost_usd > 0 and stage.ready() is None
     assert extract.__file__ in map(str, stage.code_files()) and stage.needs == ("archive", "structure")
+    assert stage.of_work(make_work()) == [[SHA, "article-xml-0.xml"]]  # the files read, as placed
     ev = stage.evaluate(make_work(), out, STORED, ctx)
     assert ev.status == "measured" and ev.metrics["values"] == len(out.records) and ev.metrics["with_file"] == 1.0
     cells = [r for r in out.records if r.kind == "table"]
@@ -380,6 +381,34 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     assert stage.ready() is None and len(stage.code_files()) == 6
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
+
+    # a paper the store has never cited brings its own source record, which its records then cite
+    seen: list[tuple] = []
+
+    def build(doc, source_id, title, *args, **kwargs):
+        seen.append((source_id, title))
+        return {"records": GOOD, "entity_requests": [], "metric_requests": [], "counts": {}}
+
+    linked.settings["writer"] = lambda: types.SimpleNamespace(build=build, Vocab=lambda: "V")
+    for work_id, known in (
+        ("doi:10.1/new", {"url": "https://doi.org/10.1/new", "doi": "10.1/new"}),
+        ("arxiv:2501.00001", {"url": "https://arxiv.org/abs/2501.00001"}),
+        ("isbn:1", {}),
+    ):
+        fresh = make_work(work_id)
+        fresh.title = "A new paper" if known else ""
+        for f in fresh.files:
+            f.source_ids = []
+        batch = stage.run(fresh, {"extract": EXTRACTION}, linked)
+        source = batch.records[0]
+        assert source.kind == "source" and source.status == "needs_review" and len(batch.records) == 3
+        assert source.id.startswith("intake-") and seen[-1] == (source.id, "A new paper" if known else work_id)
+        assert {k: source.attributes[k] for k in known} == known and source.attributes["source_locator"] == work_id
+        assert source.attributes["artifact_sha256"] == fresh.files[0].sha256
+        assert ("url" in source.attributes["missing_metadata"]) is (not known)
+    bare = make_work("doi:10.1/bare", roles=("supplement",))
+    assert "artifact_sha256" not in records.new_source(bare)["attributes"]
+    linked.settings["writer"] = lambda: writer_module(GOOD)
     llm = legacy.module("llm")
 
     def over(candidates, title, asked):
@@ -554,9 +583,7 @@ def test_records_is_a_stub_until_the_writer_is_merged(monkeypatch, linked):
     assert "PR 688" in records.RecordsStage().ready() and records.RecordsStage().code_files() == []
     unsourced = make_work()
     unsourced.files[0].source_ids = []
-    with pytest.raises(Skip):
-        records.RecordsStage().run(unsourced, {"extract": EXTRACTION}, linked)
-    assert records.source_of(make_work()) == "src-x"
+    assert records.source_of(unsourced) is None and records.source_of(make_work()) == "src-x"
     late = make_work(roles=("article-pdf", "landing-page"))
     late.files[0].source_ids = []
     late.files[1].source_ids = ["src-b", "src-a"]
@@ -1213,6 +1240,27 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     fuller = {"system": None, "named": "Fast-BWA", "quote": ""}
     assert systems({"a"}, {"a": {**fuller, "new": False}})["a"] == "model-a"
     assert systems({"a"}, {"a": {**fuller, "new": True}})["a"] is None
+
+    # each decision says which rule or answer gave it
+    def why(doubt, answer):
+        monkeypatch.setattr(link, "doubted", lambda items, out, cat: set(doubt))
+        monkeypatch.setattr(stage, "paid", lambda ctx, work: {"a": answer, "gone": answer} if answer else {})
+        decisions = stage.run(make_work(), {"extract": EXTRACTION, **STORED}, linked).decisions
+        return next(d.why for d in decisions if d.pred_id == "a")
+
+    assert why(set(), None) == "free match"
+    assert why({"a"}, None) == "free match, doubted"
+    assert why({"a"}, out["other"]) == "free match, doubted; the model read only another row's names: link dropped"
+    assert why(set(), out["other"]) == "free match; the model read only another row's names"
+    assert why({"a"}, {**fuller, "new": False}).endswith(
+        "the model read 'Fast-BWA', which holds the record's name: link stands"
+    )
+    assert why({"a"}, {**fuller, "new": True}).endswith("the model read 'Fast-BWA' and step two answered new")
+    assert why(set(), {**fuller, "new": False}).endswith("the model read 'Fast-BWA' and no record matched")
+    assert why(set(), {**fuller, "system": "model-b"}).endswith(
+        "the model read 'Fast-BWA' and step two matched a record"
+    )
+    assert why(set(), {"system": None, "named": "", "new": False}) == "free match; the model read no name"
 
 
 UNDER = (

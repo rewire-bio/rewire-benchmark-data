@@ -1,0 +1,70 @@
+name: Repository links from archived papers
+
+# Reads the archived article of every paper and names the code repositories in it
+# (kb/archive_agent/backfill_repos.py). A link a work does not record yet goes into an inbox upload that
+# holds no files, and the next archive build adds it to the work's metadata (specification, section 4.5).
+# No model is asked: a repository in an availability statement or after "our code" is the paper's own.
+# Reads only, unless dry_run is false; then it writes the uploads under inbox/ and nothing else.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "List the links and write nothing"
+        type: boolean
+        default: true
+      limit:
+        description: "Read only this many papers (empty: all)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: archive-repo-links
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+
+jobs:
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pdfplumber==0.11.4
+      - name: Download the index and the article files
+        env:
+          ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          aws s3 sync "s3://$R2_BUCKET/index" "$RUNNER_TEMP/index" --endpoint-url "$ENDPOINT" --only-show-errors
+          python -m kb.archive_agent.backfill_repos --index "$RUNNER_TEMP/index" --keys > "$RUNNER_TEMP/keys.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") article files to read"
+          while IFS= read -r key; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/store/$key" --endpoint-url "$ENDPOINT" --only-show-errors
+          done < "$RUNNER_TEMP/keys.txt"
+      - name: Find the links
+        env:
+          LIMIT: ${{ inputs.limit }}
+        run: |
+          set -o pipefail
+          python -m kb.archive_agent.backfill_repos --index "$RUNNER_TEMP/index" --archive "$RUNNER_TEMP/store" \
+            --out "$RUNNER_TEMP/out" ${LIMIT:+--limit "$LIMIT"} | tee "$RUNNER_TEMP/links.txt"
+          tail -1 "$RUNNER_TEMP/links.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Put the uploads in the inbox
+        if: ${{ !inputs.dry_run }}
+        env:
+          ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          [ -d "$RUNNER_TEMP/out/inbox" ] || { echo "no new links"; exit 0; }
+          aws s3 cp "$RUNNER_TEMP/out/inbox" "s3://$R2_BUCKET/inbox" --recursive --endpoint-url "$ENDPOINT" --only-show-errors
+          echo "$(find "$RUNNER_TEMP/out/inbox" -name upload.json | wc -l) uploads put in the inbox" | tee -a "$GITHUB_STEP_SUMMARY"

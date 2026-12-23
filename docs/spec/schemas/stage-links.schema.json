@@ -74,6 +74,18 @@
      ],
      "default": null,
      "title": "Quote"
+    },
+    "why": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Why"
     }
    },
    "required": [
