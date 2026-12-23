@@ -99,6 +99,8 @@ class Task:
     transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
     empty_ok: bool = False  # a run that ends normally without answers has answered (stored, not asked again)
     answer_tool: str = ""  # the only tool offered in the nudge pass, so the agent answers instead of reading on
+    servers: dict[str, Any] = field(default_factory=dict)  # other MCP servers the agent may call, by name
+    server_tools: list[str] = field(default_factory=list)  # their tools the agent is allowed, by full name
 
 
 def env_for(provider: str, model: str, environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -220,8 +222,8 @@ async def _drive(
     options = ClaudeAgentOptions(
         system_prompt=task.system,
         tools=[],
-        mcp_servers={SERVER: server},
-        allowed_tools=[f"mcp__{SERVER}__{t.name}" for t in task.tools],
+        mcp_servers={SERVER: server, **task.servers},
+        allowed_tools=[*(f"mcp__{SERVER}__{t.name}" for t in task.tools), *task.server_tools],
         strict_mcp_config=True,
         setting_sources=[],
         permission_mode="bypassPermissions",

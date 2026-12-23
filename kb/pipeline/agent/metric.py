@@ -15,6 +15,7 @@ rules decide where the agent named none. `decide` has the interface of link_metr
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import tempfile
 from collections import Counter, defaultdict
@@ -309,6 +310,25 @@ def paper_task(
     return task, asked, concepts
 
 
+KG_SERVER = "kg"
+KG_TOOLS = ("find_entity", "search", "describe_resource")
+KG_NOTE = """
+
+You can also read the knowledge graph these results go into, with find_entity (a record by its name),
+search (records by topic) and describe_resource (everything stated about one record). Use it to read a
+metric concept's definition, or to see how the database names a measure of this kind. Answer from the
+paper: the graph may already hold results of this paper, and those are not evidence for a label."""
+
+
+def knowledge_graph(environ: dict[str, str] | None = None) -> dict[str, Any] | None:
+    """The knowledge graph's MCP server (rdf-kg-mcp over stdio) when PIPELINE_KG_BUNDLE names a bundle."""
+    environ = os.environ if environ is None else environ
+    bundle = environ.get("PIPELINE_KG_BUNDLE", "").strip()
+    if not bundle:
+        return None
+    return {"type": "stdio", "command": environ.get("KG_MCP_COMMAND", "rdf-kg-mcp"), "args": ["serve", bundle]}
+
+
 def sessions(headings: list[dict], depth: int | None = None) -> list[list[str]]:
     """The labels of one paper split into agent sessions: one per table caption where captions are
     known, at most SESSION_LABELS labels each. With `depth`, only each heading's `depth` labels
@@ -381,6 +401,11 @@ def workspace_task(
     task = Task(
         system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True, answer_tool="record"
     )
+    graph = knowledge_graph()
+    if graph:
+        task.system += KG_NOTE
+        task.servers, task.server_tools = {KG_SERVER: graph}, [f"mcp__{KG_SERVER}__{t}" for t in KG_TOOLS]
+        task.extra["kg"] = [Path(graph["args"][-1]).name, *KG_TOOLS]
     return task, labels, concepts
 
 
