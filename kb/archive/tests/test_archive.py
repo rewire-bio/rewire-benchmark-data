@@ -1040,3 +1040,22 @@ def test_a_purge_that_stopped_part_of_the_way_is_finished_by_the_next_run(tmp_pa
                                       "--approved", str(tmp_path / "approved.tsv"), "--date", "2026-12-23"])
     (tmp_path / "approved.tsv").write_text(f"doi:10.1000/x\t{zip_sha}\n")
     assert withdraw.main() == 0 and (tmp_path / "r4/delete.txt").read_text() == ""
+
+
+def test_an_upload_of_links_alone_is_filed(tmp_path):
+    """What kb/archive_agent/backfill_repos.py writes: no files, the work's id and title, and its links."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    import ingest
+
+    from kb.archive_agent import backfill_repos
+
+    (tmp_path / "index").mkdir()
+    (tmp_path / "index/works.jsonl").write_text(json.dumps({"work_id": "doi:10.1/y", "kind": "paper", "title": "A tool"}) + "\n")
+    (tmp_path / "index/files.jsonl").write_text(json.dumps({"work_id": "doi:10.1/y", "path": "archive/a.xml", "role": "article-xml"}) + "\n")
+    (tmp_path / "archive").mkdir()
+    (tmp_path / "archive/a.xml").write_bytes(b"<p>Code availability: our code is at https://github.com/Lab/MyTool.</p>")
+    backfill_repos.run(tmp_path / "index", tmp_path, tmp_path, "2026-12-23", lambda url, **kw: (200, "text/html", b"ok", url))
+    up = tmp_path / "inbox/2026-12-23/repo-links-0001"
+    filed, report = ingest.ingest_upload(up, "2026-12-23/repo-links-0001", tmp_path / "objects-in", CREATED)
+    assert report["status"] == "filed" and filed["files"] == [] and filed["title"] == "A tool"
+    assert filed["code_repositories"] == [{"url": "https://github.com/lab/mytool", "relation": "own"}]
