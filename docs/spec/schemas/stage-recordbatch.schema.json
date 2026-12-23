@@ -111,6 +111,15 @@
    "default": {},
    "title": "Counts",
    "type": "object"
+  },
+  "fates": {
+   "default": [],
+   "items": {
+    "additionalProperties": true,
+    "type": "object"
+   },
+   "title": "Fates",
+   "type": "array"
   }
  },
  "required": [

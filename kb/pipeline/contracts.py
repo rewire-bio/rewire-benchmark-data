@@ -126,6 +126,7 @@ class LinkDecision(Closed):
     # what the paper calls the system, where the linker read it and no record matched: a new entity's name
     named: str | None = None
     quote: str | None = None  # the paper's words the linker gave for that name
+    why: str | None = None  # which rule or answer decided the system, for a person reading a run
 
 
 class Links(Closed):
@@ -167,6 +168,9 @@ class RecordBatch(Closed):
     entity_requests: list[dict[str, Any]] = []
     metric_requests: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
+    # one row per extracted value: written (as which result, the metric and system label and which
+    # rule gave each) or dropped, and why
+    fates: list[dict[str, Any]] = []
 
 
 # ------------------------------------------------------------------------------------------- compare

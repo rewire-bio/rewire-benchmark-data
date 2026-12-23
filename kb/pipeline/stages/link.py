@@ -299,6 +299,9 @@ class LinkStage(Stage):
         # about the links it made on thin grounds, which stand unless the model reads another system.
         out = {item["id"]: ranked(item, cat) for item in items}
         unsure = doubted(items, out, cat)
+        for pred_id, found in out.items():
+            free = "no record matched by the free matcher" if not found.get("system") else "free match"
+            out[pred_id] = {**found, "why": f"{free}, doubted" if pred_id in unsure else free}
         left = [
             rec for rec in extraction.records if rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system")
         ]
@@ -313,6 +316,9 @@ class LinkStage(Stage):
                 # thin grounds does not stand on that (a CNN's rows matched to "DELFI")
                 if pred_id in unsure:
                     out[pred_id] = {**out[pred_id], "system": None}
+                    out[pred_id]["why"] += "; the model read only another row's names: link dropped"
+                elif pred_id in out:
+                    out[pred_id]["why"] += "; the model read only another row's names"
                 continue
             if (
                 pred_id in unsure
@@ -320,16 +326,25 @@ class LinkStage(Stage):
                 and not found.get("new")
                 and says(found["named"], cat.store.records[out[pred_id]["system"]])
             ):
+                out[pred_id]["why"] += (
+                    f"; the model read {found['named']!r}, which holds the record's name: link stands"
+                )
                 continue  # the model read the same system under the paper's fuller name: the record stands
                 # (not when step two looked and answered "new": "Fast-BWA" beside the row "BWA" is a
                 # system of its own, and "deep forest" is not a record named "Forest")
             if pred_id in out and found["system"]:
-                out[pred_id] = {**out[pred_id], "system": found["system"]}
+                read = f"; the model read {found['named']!r} and step two matched a record"
+                out[pred_id] = {**out[pred_id], "system": found["system"], "why": out[pred_id]["why"] + read}
             elif pred_id in out and found["named"]:
-                out[pred_id] = {**out[pred_id], "system": None}
+                read = f"; the model read {found['named']!r} and " + (
+                    "step two answered new" if found.get("new") else "no record matched"
+                )
+                out[pred_id] = {**out[pred_id], "system": None, "why": out[pred_id]["why"] + read}
                 # no record matched: the name the paper gives the system goes to the writer, which
                 # would otherwise name a new system after the value's first label ("TF", "100M")
                 out[pred_id] = {**out[pred_id], "named": found["named"], "quote": found.get("quote") or None}
+            elif pred_id in out:
+                out[pred_id]["why"] += "; the model read no name"
         return out
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
@@ -377,7 +392,7 @@ class LinkStage(Stage):
             LinkDecision(
                 pred_id=item["id"],
                 labels=item["labels"],
-                **{k: found[item["id"]].get(k) for k in ("system", "benchmark", "dataset", "named", "quote")},
+                **{k: found[item["id"]].get(k) for k in ("system", "benchmark", "dataset", "named", "quote", "why")},
             )
             for item in items
         ]
