@@ -123,9 +123,7 @@ def run(ctx: AuditContext) -> AuditResult:
     )
     ds_names = dict(ctx.db.execute("SELECT id, name FROM record WHERE kind IN ('dataset', 'dataset_subset')").fetchall())
 
-    def top_bm(rid: str | None) -> str | None:
-        if not rid:
-            return None
+    def top_bm(rid: str) -> str | None:
         seen = set()
         cur = rid
         while cur in part_of and cur not in seen:
@@ -238,8 +236,6 @@ def run(ctx: AuditContext) -> AuditResult:
             if src_b in oa["sources"]:
                 continue
             for ob in idx_b.get((oa["metric"], oa["qualifier"], oa["aggregation"]), ()):
-                if oa["id"] == ob["id"]:
-                    continue
                 same_sys = (oa["eval_system_id"] == ob["eval_system_id"]) or (
                     oa["cfg_norm"] and oa["cfg_norm"] == ob["cfg_norm"]
                 )

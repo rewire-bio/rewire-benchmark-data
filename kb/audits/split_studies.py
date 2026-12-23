@@ -159,8 +159,6 @@ def find_paper_version_pairs(db: sqlite3.Connection) -> dict[tuple[str, str], li
             if target_doi == info["doi"]:
                 continue
             for other in by_doi.get(target_doi, ()):
-                if other == sid:
-                    continue
                 pair = (min(sid, other), max(sid, other))
                 reasons[pair].add(f"named-doi:{target_doi}")
         for key in info["named_preprint_keys"]:
