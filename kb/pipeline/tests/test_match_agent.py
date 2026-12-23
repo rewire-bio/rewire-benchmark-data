@@ -233,7 +233,7 @@ def test_a_record_without_the_names_number_is_held_once() -> None:
 
 
 def test_the_agent_answers_names_and_the_one_call_step_gets_what_it_leaves(tmp_path: Path, monkeypatch) -> None:
-    offered = {"random": [("m-rand", "", "")], "assayformer (genept-pca)": [], "bpmf": [("zz", "", "")]}
+    offered = {"random": [("m-rand", "", "")], "assayformer (genept-pca)": [], "bpmf": [("zz", "", "")], "1985": []}
     monkeypatch.setattr(
         legacy.module("link_model"),
         "offered",
@@ -255,7 +255,13 @@ def test_the_agent_answers_names_and_the_one_call_step_gets_what_it_leaves(tmp_p
     ]
     seen: list = []
     runner = Runner(tmp_path, 0.0, "local", "qwen3.5:9b", query=scripted(script, result(cost=0.0), seen))
-    graph = Graph([hit("m-rand"), hit("m-sel")])
+
+    class Named(Graph):  # the graph holds nothing under two of the names
+        def __call__(self, tool: str, args: dict) -> dict:
+            reply = super().__call__(tool, args)
+            return {"results": []} if tool == "find_entity" and args["text"] in ("BPMF", "1985") else reply
+
+    graph = Named([hit("m-rand"), hit("m-sel")])
 
     def answers() -> dict[int, dict]:
         return {
@@ -264,19 +270,24 @@ def test_the_agent_answers_names_and_the_one_call_step_gets_what_it_leaves(tmp_p
             2: {"system": "random", "quote": "again"},
             3: {"system": "BPMF", "quote": "BPMF [41]"},
             4: {"system": "", "quote": ""},
+            5: {"system": "1985", "quote": "screen 1985"},
         }
 
     first = answers()
     run = dict(runner=runner, graph=graph, version="2026-12-16-abc")
     assert match_agent.match_names(first, "paper-x", "A paper", catalogue(), RECORDS, None, ("m-assay", "gone"), **run)
-    assert [a["choice"] for a in first.values()] == ["m-sel", "m-assay", "m-sel", "new", None]
-    assert left == [["BPMF"]] and [c[0] for c in graph.calls] == ["search"]
+    assert [a["choice"] for a in first.values()] == ["m-sel", "m-assay", "m-sel", "new", None, "new"]
+    # a name with no record to weigh is not put to the agent: it goes to the one-call step
+    assert left == [["1985", "BPMF"]]
+    assert [c[0] for c in graph.calls] == ["find_entity"] * 3 + ["search"]
     prompt = seen[0].system_prompt, [t.name for t in seen[0].mcp_servers["task"]["tools"]]
     assert prompt[1] == ["find", "search", "describe", "match"] and "knowledge graph" in prompt[0]
     again = answers()
     assert match_agent.match_names(again, "paper-x", "A paper", catalogue(), RECORDS, None, ("m-assay",), **run)
-    assert [a["choice"] for a in again.values()] == ["m-sel", "m-assay", "m-sel", "new", None]
-    assert len(seen) == 1 and len(graph.calls) == 1  # the session is replayed from its stored answer
+    assert [a["choice"] for a in again.values()] == ["m-sel", "m-assay", "m-sel", "new", None, "new"]
+    assert (
+        len(seen) == 1 and [c[0] for c in graph.calls].count("search") == 1
+    )  # the session is replayed from its stored answer
     other = answers()
     match_agent.match_names(
         other, "paper-x", "A paper", catalogue(), RECORDS, None, ("m-assay",), **{**run, "version": "later"}

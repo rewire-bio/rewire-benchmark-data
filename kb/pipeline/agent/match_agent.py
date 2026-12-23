@@ -42,7 +42,7 @@ from kb.pipeline.agent import harness
 from kb.pipeline.agent.harness import Task
 
 ENV, BUNDLE, COMMAND = "PIPELINE_LINK_AGENT", "PIPELINE_KG_BUNDLE", "KG_MCP_COMMAND"
-VERSION = "match-agent-3"  # part of every session's key: raise it when the tools or the rules change
+VERSION = "match-agent-4"  # part of every session's key: raise it when the tools or the rules change
 NAMES_PER_SESSION = 6  # a small model keeps track of a few names; each takes two or three lookups
 MAX_TURNS = 30
 EFFORT = "low"
@@ -449,7 +449,12 @@ def match_names(
     version: str,
 ) -> bool:
     """`context_probe.match_names` with the agent first: every answer gets "choice", a record id,
-    "new" or None. Names the agent did not settle go to the one-call step."""
+    "new" or None. Names the agent did not settle go to the one-call step.
+
+    The agent is asked only about names that have something to weigh: a record the name search
+    found, or one the graph holds under the name. The rest (a paper's own new systems, and the screen
+    ids and cell lines step one lets through) go straight to the one-call step, which answers a
+    dozen in one call where the agent spends a session on six."""
     named: dict[str, dict] = {}
     for a in answers.values():
         if a["system"]:
@@ -457,12 +462,21 @@ def match_names(
     visible = Visible(catalogue, paper)
     known = [e for e in also if e in records]
     chosen_for: dict[str, str] = {}
-    names = list(named)
+    every = [{"id": name, "labels": [a["system"]], "locator": "", "paper": paper, "paper_title": title}
+             for name, a in named.items()]  # fmt: skip
+    by_name = probe.legacy.module("link_model").offered(every, catalogue) if every else {}
+
+    def held(name: str) -> bool:
+        if any(e in records for e, _, _ in by_name[name]):
+            return True
+        reply = graph("find_entity", {"text": named[name]["system"], "type": SYSTEM_TYPE, "limit": 30})
+        return "error" not in reply and bool(hits(reply, visible))
+
+    names = [name for name in named if held(name)]
     for start in range(0, len(names), NAMES_PER_SESSION):
         some = names[start : start + NAMES_PER_SESSION]
-        items = [{"id": n, "labels": [named[name]["system"]], "locator": "", "paper": paper, "paper_title": title}
-                 for n, name in enumerate(some, 1)]  # fmt: skip
-        found = probe.legacy.module("link_model").offered(items, catalogue)
+        items = [{"id": n} for n in range(1, len(some) + 1)]
+        found = {n: by_name[name] for n, name in enumerate(some, 1)}
         offered = list(dict.fromkeys(e for item in items for e, _, _ in found[item["id"]] if e in records))
         task = task_for([named[name] for name in some], title, offered, known, visible, graph, version)
         for answer in runner.run(task).get("answers") or []:
