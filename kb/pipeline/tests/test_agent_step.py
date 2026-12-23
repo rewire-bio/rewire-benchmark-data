@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import types
 from pathlib import Path
 
 import pytest
@@ -43,7 +44,11 @@ def test_files_of_keeps_readable_article_and_data_files() -> None:
 
 def test_metrics_builds_the_workspace_once_and_asks_strictly(monkeypatch: pytest.MonkeyPatch) -> None:
     built, seen = [], {}
-    monkeypatch.setattr(step.Workspace, "build", classmethod(lambda cls, files: built.append(files) or "space"))
+    monkeypatch.setattr(
+        step.Workspace,
+        "build",
+        classmethod(lambda cls, files, get, repos: built.append(files) or seen.update(get=get, repos=repos) or "space"),
+    )
 
     def decide(
         headings, vocab, runner, texts, titles, spaces=None, tweaks=frozenset(), strict=False, workers=1, ceiling=None
@@ -55,11 +60,12 @@ def test_metrics_builds_the_workspace_once_and_asks_strictly(monkeypatch: pytest
         return {h["id"]: {"metric": "auroc", "by": "agent", "direction": "higher"} for h in headings}, []
 
     monkeypatch.setattr(metric, "decide", decide)
-    name = step.metrics(work(), {SHEET: b"x,y\n"}.get, "runner", "V", {"src": "Title"})
+    name = step.metrics(work(), {SHEET: b"x,y\n"}.get, "runner", "V", {"src": "Title"}, get="github")
     assert built == []  # nothing is read until the writer asks
     assert name([{"id": "h1", "paper": "src"}])["h1"]["metric"] == "auroc"
     name([{"id": "h2", "paper": "src"}])
     assert len(built) == 1 and built[0] == [("supplement", SHEET[:12] + ".csv", b"x,y\n")]
+    assert (seen.pop("get"), seen.pop("repos")) == ("github", ())  # the work records no repository
     assert seen == {
         "vocab": "V",
         "runner": "runner",
@@ -87,3 +93,17 @@ def test_the_step_reads_which_stored_answers_a_run_may_use(tmp_path, monkeypatch
     for bad in ("deepseek", "other:model", "openrouter:"):
         with pytest.raises(ValueError, match="PIPELINE_AGENT_STORED"):
             step.stored_as({"PIPELINE_AGENT_STORED": bad})
+
+
+def test_the_agent_reads_the_papers_repositories_unless_switched_off() -> None:
+    assert step.repositories({}) and step.repositories({step.REPOS: "1"})
+    assert not step.repositories({step.REPOS: "0"}) and not step.repositories({step.REPOS: " Off "})
+    listed = [
+        {"url": "https://github.com/other/tool", "relation": "mentioned"},
+        {"url": "https://github.com/lab/paper-code", "relation": "own"},
+        {"relation": "own"},
+        "odd",
+    ]
+    made = types.SimpleNamespace(code_repositories=listed)
+    assert step.recorded(made) == ("https://github.com/lab/paper-code", "https://github.com/other/tool")
+    assert step.recorded(types.SimpleNamespace()) == ()

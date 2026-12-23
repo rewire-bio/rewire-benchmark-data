@@ -94,6 +94,8 @@ class IndexWork(Closed):
     roles: list[Role]
     licences: list[str]
     flags: list[Flag]
+    # the links the work's metadata records to its code, so a reader of the index need not open each manifest
+    code_repositories: list[CodeRepository] = []
 
 
 class IndexFile(Closed):

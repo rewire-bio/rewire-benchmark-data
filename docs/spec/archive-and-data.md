@@ -201,7 +201,7 @@ then `upload.json` ([schema](schemas/upload.schema.json)), written last to mark 
 
 | File | One line per | Schema |
 | --- | --- | --- |
-| `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags` | [index-work](schemas/index-work.schema.json) |
+| `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags`, and `code_repositories` (links only, as in the work metadata) when the work has any | [index-work](schemas/index-work.schema.json) |
 | `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence` | [index-file](schemas/index-file.schema.json) |
 | `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
 | `report.json` | Counts and what the last build did | |

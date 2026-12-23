@@ -53,6 +53,15 @@
      },
      "title": "Files",
      "type": "array"
+    },
+    "code_repositories": {
+     "default": [],
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "title": "Code Repositories",
+     "type": "array"
     }
    },
    "required": [

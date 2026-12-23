@@ -17,11 +17,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from kb.pipeline import legacy
 from kb.pipeline.agent import harness, metric, store_space
 from kb.pipeline.agent.workspace import Workspace
 
 ENV = "PIPELINE_METRIC_AGENT"
 STORED = "PIPELINE_AGENT_STORED"
+REPOS = "PIPELINE_METRIC_REPOS"
 TOOLSET = "PIPELINE_METRIC_TOOLSET"
 EFFORT = "medium"
 MAX_TURNS = 30
@@ -79,6 +81,22 @@ def files_of(work: Any, read: Callable[[str], bytes | None]) -> list[tuple[str, 
     return out
 
 
+def repositories(environ: dict[str, str] | None = None) -> bool:
+    """Whether the agent reads the paper's GitHub repositories: yes, unless PIPELINE_METRIC_REPOS is
+    0, off or false. A metric a table abbreviates ("Frac. hits", "EF") is often defined only in the code."""
+    return ((os.environ if environ is None else environ).get(REPOS) or "1").strip().lower() not in ("0", "off", "false")
+
+
+def recorded(work: Any) -> tuple[str, ...]:
+    """The repository addresses the work's metadata records, the paper's own first."""
+    listed = [r for r in getattr(work, "code_repositories", None) or [] if isinstance(r, dict) and r.get("url")]
+    return tuple(r["url"] for r in sorted(listed, key=lambda r: r.get("relation") != "own"))
+
+
+def github() -> Any:  # pragma: no cover - network
+    return legacy.file("extractor/repo.py", "extractor_repo").github_get
+
+
 def metrics(
     work: Any,
     read: Callable[[str], bytes | None],
@@ -86,6 +104,7 @@ def metrics(
     vocab: Any,
     titles: dict[str, str],
     document: Any = None,
+    get: Any = None,
 ) -> Callable[[list[dict]], dict[str, dict]]:
     """The records writer's `metrics(headings)` callable, run by the agent in the work's workspace,
     which is read only when the writer has headings to ask about. With `document` (the structure
@@ -97,7 +116,7 @@ def metrics(
             article = [(role, data) for role, _, data in files_of(work, read) if role in metric.ARTICLE_SUFFIX]
             built.append(store_space.space(document, article))
         if not built:
-            built.append(Workspace.build(files_of(work, read)))
+            built.append(Workspace.build(files_of(work, read), get, recorded(work)))
         papers = {h["paper"] for h in headings}
         out, _ = metric.decide(
             headings,

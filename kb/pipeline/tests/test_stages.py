@@ -410,7 +410,11 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     plain = stage.version()
     assert stage.settings() == {}
     monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
+    with_code = {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash", "metric_repositories": "github"}
+    assert stage.settings() == with_code  # the agent reads the paper's repositories unless that is switched off
+    monkeypatch.setenv(step.REPOS, "0")
     assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
+    monkeypatch.delenv(step.REPOS)
     assert stage.version() != plain and len(stage.code_files()) == 6 + len(step.CODE)
     session = types.SimpleNamespace(spent=0.25)
     runner = types.SimpleNamespace(spent=0.5)
@@ -426,16 +430,25 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setattr(
         step,
         "metrics",
-        lambda work, read, r, vocab, titles, doc: (
-            lambda headings: handed.append(doc) or {h["id"]: ("model", vocab, titles) for h in headings}
+        lambda work, read, r, vocab, titles, doc, get: (
+            lambda headings: (
+                handed.append(doc) or got.append(get) or {h["id"]: ("model", vocab, titles) for h in headings}
+            )
         ),
     )
     handed: list = []
+    got: list = []
+    linked.settings["github_get"] = "github"
     linked.settings["writer"] = lambda: writer_module(GOOD)
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
     assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
     assert set(handed) == {None} and stage.needs == ("extract", "link", "structure")
+    assert set(got) == {"github"}  # the agent is handed the way to read the paper's repositories
+    monkeypatch.setenv(step.REPOS, "0")
+    stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert got[-1] is None
+    monkeypatch.delenv(step.REPOS)
     # the store toolset: the stage needs the structure stage and hands its document to the agent
     monkeypatch.setenv(step.TOOLSET, "store")
     assert stage.needs == ("extract", "link", "structure") and stage.settings()["metric_toolset"] == "store"
@@ -445,7 +458,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     assert handed[-1] == document
     monkeypatch.delenv(step.TOOLSET)
 
-    def capped(work, read, r, vocab, titles, doc):
+    def capped(work, read, r, vocab, titles, doc, get):
         def name(headings):
             raise harness.BudgetExceeded("cap")
 

@@ -48,6 +48,8 @@ class Work(Open):
     kind: str
     title: str = ""
     files: list[WorkFile]
+    # Links to the work's code, never the code: {"url", "relation": "own" or "mentioned"} (spec, work metadata)
+    code_repositories: list[dict[str, Any]] = []
 
 
 class FileCheck(Closed):

@@ -207,6 +207,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             "files": len(w["files"]), "roles": sorted({f["role"] for f in w["files"]}),
             "licences": licences,
             "flags": w.get("flags") or [],
+            **({"code_repositories": w["code_repositories"]} if w.get("code_repositories") else {}),
         })
         for f in w["files"]:
             file_rows.append({
