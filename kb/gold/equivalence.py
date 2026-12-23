@@ -122,9 +122,3 @@ def canonical(printed: str | None, marker: str | None = None) -> Value:
 def equal(a: Value, b: Value) -> bool:
     """Point decides a match; both points must be present and identical."""
     return a.point is not None and a.point == b.point
-
-
-def components(v: Value) -> list[tuple[str, str]]:
-    """Every numeric component, for the split-component rule of the scorer."""
-    return [(k, x) for k, x in (("point", v.point), ("error", v.error), ("low", v.low), ("high", v.high),
-                                ("secondary", v.secondary)) if x is not None]
