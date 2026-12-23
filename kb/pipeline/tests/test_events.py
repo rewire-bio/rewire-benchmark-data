@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from kb.pipeline import cli, events, runner
+from kb.pipeline import cli, events, runner, trace
 from kb.pipeline.agent import harness, table_reader
 from kb.pipeline.agent.harness import Runner, Task
 from kb.pipeline.contracts import StageRun
@@ -333,3 +333,185 @@ def test_the_cli_watches_what_the_stages_pay_for(tmp_path, monkeypatch):
     reader = made["table_reader"](0.5)
     assert isinstance(reader, table_reader.Reader) and reader.cap_usd == 0.5 and reader.post.__name__ == "watched"
     assert set(Context(workdir=tmp_path, settings=made).settings) == {"session", "agent_runner", "table_reader"}
+
+
+# --------------------------------------------------------------------------------------------- trace
+
+
+def traced(tmp_path: Path, **kwargs: Any) -> tuple[events.Trail, Path]:
+    path = tmp_path / "derived/runs/r1.trace.jsonl"
+    kept = trace.Trace(path, lambda: "2026-12-23T21:00:00Z")
+    return events.Trail(tmp_path / "derived/runs/r1.events.jsonl", stream=io.StringIO(), trace=kept, **kwargs), path
+
+
+def test_a_trace_keeps_each_question_with_its_answer_and_long_texts_once(tmp_path):
+    clock = Clock()
+    trail, path = traced(tmp_path, clock=clock)
+    trail.stage_start("doi:10.1/x", "extract", "v1")
+    paper = "the paper's text " * 40
+    image = "A" * 5000
+    content = [{"type": "text", "text": paper}, {"type": "image", "data": image, "raw": b"png"}]
+    answer = {"data": {"values": [1]}, "cached": True, "cost_usd": 0.0, "stop_reason": "end_turn", "model": "m-1"}
+    session = events.watch_session(Session(clock, [answer, dict(answer), RuntimeError("402")]), trail)
+    session.ask("m", "system", content=content, schema={}, repeat=0)
+    session.ask("m", "system", content=content, schema={}, repeat=1)
+    with pytest.raises(RuntimeError):
+        session.ask("m", "system", content=content)
+    trail.run_end()
+    rows = trace.read(path)
+    assert [r["kind"] for r in rows] == ["stage_start", "text", "model_call", "model_call", "model_call"]
+    assert rows[1]["text"] == paper  # written once, named by its hash in both calls
+    first = rows[2]
+    assert (first["n"], first["work"], first["stage"], first["system"]) == (2, "doi:10.1/x", "extract", "system")
+    assert first["content"][0]["text"] == {"text": rows[1]["sha"], "chars": len(paper)}
+    assert first["content"][1]["data"] == {"blob": first["content"][1]["data"]["blob"], "chars": 5000}
+    assert first["content"][1]["raw"]["bytes"] == 3 and image not in path.read_text()
+    assert first["data"] == {"values": [1]} and first["cached"] is True and rows[3]["repeat"] == 1
+    assert rows[4]["error"] == "RuntimeError: 402" and "data" not in rows[4]
+    assert trail.trace._file is None  # closed with the run
+    trail.trace.close()
+
+    printed = trace.render(rows, "DOI:10.1/X")
+    assert "2 2026-12-23T21:00:00Z extract model_call model=m-1 cached=True" in printed
+    assert "the paper's text the paper's text" in printed and f"({len(paper)} characters, text " in printed
+    assert paper not in printed and paper in trace.render(rows, "doi:10.1/x", full=True)
+    assert trace.render(rows, "doi:10.1/x", stage="link") == "" and trace.render(rows, "doi:10.1/other") == ""
+    assert trace.latest(tmp_path) == path and trace.latest(tmp_path / "none") is None
+    path.write_text(path.read_text() + '{"n": 9')
+    assert len(trace.read(path)) == len(rows)
+
+
+def test_a_trace_keeps_every_message_of_an_agent_session(tmp_path):
+    from claude_agent_sdk import AssistantMessage, ThinkingBlock, ToolResultBlock, ToolUseBlock, UserMessage
+
+    trail, path = traced(tmp_path)
+    trail.stage_start("doi:10.1/x", "records", "v1")
+    seen: list[Any] = []
+
+    async def query(prompt: str, options: Any):
+        seen.append(prompt)
+        tools = {t.name: t for t in options.mcp_servers[harness.SERVER]["tools"]}
+        yield AssistantMessage(
+            content=[
+                ThinkingBlock(thinking="which metric", signature="s"),
+                ToolUseBlock(id="t0", name="mcp__task__open", input={"at": "T1"}),
+                object(),
+            ],
+            model="m",
+        )
+        yield UserMessage(content=[ToolResultBlock(tool_use_id="t0", content="denied: not allowed", is_error=True)])
+        yield UserMessage(content="a plain turn")
+        yield AssistantMessage(
+            content=[ToolUseBlock(id="t1", name="mcp__task__submit", input={"x": "auroc"})], model="m"
+        )
+        await tools["submit"].handler({"x": "auroc"})
+        yield result(cost=0.03)
+
+    watched = events.watch_runner(agent(tmp_path, query), trail)
+    assert watched.run(task([]))["answers"] == ["auroc"]
+    assert watched.run(task([]))["cached"] is True
+    rows = [r for r in trace.read(path) if r["kind"] != "stage_start"]
+    assert [r["kind"] for r in rows] == [
+        "agent_task", "agent_pass", "agent_message", "agent_message", "agent_message", "agent_message",
+        "agent_result", "agent_task", "agent_result",
+    ]  # fmt: skip
+    start = rows[0]
+    assert start["system"] == "s" and start["prompt"] == "the paper's text" and start["tools"] == ["submit"]
+    assert (tmp_path / "cache/llm" / f"{start['key']}.json").is_file()
+    assert rows[1]["prompt"] == "the paper's text" and rows[1]["allowed"] == ["submit"] and rows[1]["resumed"] is False
+    assert rows[2]["blocks"] == [
+        {"thinking": "which metric"},
+        {"tool_use": "open", "id": "t0", "input": {"at": "T1"}},
+    ]
+    assert rows[3]["blocks"] == [{"tool_result": "t0", "is_error": True, "content": "denied: not allowed"}]
+    assert (rows[5]["result"], rows[5]["turns"], rows[5]["is_error"]) == ("success", 3, False)
+    assert rows[6]["answers"] == ["auroc"] and rows[6]["cached"] is False and rows[6]["transcript"] is None
+    assert rows[8]["cached"] is True and rows[8]["transcript"] == [] and rows[8]["agent"] == 2
+    assert trace.blocks("text") == []
+
+    def broken(task: Task) -> dict:
+        raise RuntimeError("exit 1")
+
+    class Plain:
+        run = staticmethod(broken)
+
+    with pytest.raises(RuntimeError):
+        events.watch_runner(Plain(), trail).run(task([]))
+    last = trace.read(path)[-2:]
+    assert last[0]["key"] is None and last[1]["error"] == "RuntimeError: exit 1"
+
+
+def test_a_trace_keeps_each_page_the_table_reader_was_sent(tmp_path):
+    trail, path = traced(tmp_path)
+    trail.stage_start("doi:10.1/x", "structure", "v1")
+    model = next(iter(table_reader.PRICES))
+    replies: list[Any] = [
+        {"choices": [{"message": {"content": '{"tables": []}'}}]},
+        {"choices": [{"message": {"content": "I cannot read this page"}}]},
+        OSError("connection reset"),
+    ]
+
+    def post(payload: dict) -> dict:
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    reader = events.watch_reader(table_reader.Reader(tmp_path, 100.0, model, arm="text", post=post), trail)
+    assert isinstance(reader, table_reader.Reader) and type(reader).__name__ == "Reader"
+    assert reader(b"%PDF one", 3, []) == []
+    assert reader.ask("", b"", "page two", "p2") is None  # a reply that is no JSON
+    assert reader.ask("", b"", "page three", "p3") is None
+    rows = [r for r in trace.read(path) if r["kind"] not in ("stage_start", "text")]
+    assert [r["kind"] for r in rows] == ["reader_call", "reader_page"] * 3
+    page = rows[0]["page"]
+    assert page.endswith(":3") and len(page) == 18 and rows[1]["page"] == page and rows[1]["tables"] == []
+    assert rows[0]["reply"] == ['{"tables": []}'] and rows[0]["messages"][0]["role"] == "user"
+    assert rows[2]["reply"] == ["I cannot read this page"] and rows[3]["tables"] is None and rows[3]["name"] == "p2"
+    assert rows[4]["error"] == "OSError: connection reset" and rows[4]["page"] is None
+    said = trail.stream.getvalue()
+    assert "structure: table reader gave no answer for page p2" in said and f"no answer for page {page}" not in said
+    assert [r["name"] for r in events.read(trail.path) if r["event"] == "reader_page"] == ["p2", "p3"]
+
+    class Bare:  # a reader that is no function and has no `ask` is watched at its `post` only
+        pass
+
+    bare = Bare()
+    bare.post = post
+    assert not hasattr(events.watch_reader(bare, trail), "ask") and type(bare) is Bare
+
+
+def test_messages_outside_a_session_are_passed_on_and_not_kept(tmp_path):
+    import asyncio
+
+    trail, path = traced(tmp_path)
+
+    async def query(prompt: str):
+        yield result()
+
+    async def drain() -> list[Any]:
+        return [m async for m in events.watching(query, trail)(prompt="p")]
+
+    assert len(asyncio.run(drain())) == 1 and not path.exists()
+
+
+def test_the_cli_keeps_a_trace_and_prints_one_paper(tmp_path, capsys, monkeypatch):
+    from .conftest import Fake
+
+    works = tmp_path / "works.jsonl"
+    works.write_text(make_work("doi:10.1/a").model_dump_json() + "\n")
+    monkeypatch.setattr(cli, "default", lambda: [Fake("archive")])
+    root = tmp_path / "r"
+    assert cli.main(["trace", "--paper", "doi:10.1/a", "--root", str(root)]) == 1
+    assert "no run trace under" in capsys.readouterr().err
+    run = ["run", "--works", str(works), "--paper", "doi:10.1/a", "--root", str(root), "--beat", "0"]
+    assert cli.main([*run, "--no-trace"]) == 0 and not list((root / "derived/runs").glob("*.trace.jsonl"))
+    assert cli.main([*run, "--force"]) == 0
+    (path,) = (root / "derived/runs").glob("*.trace.jsonl")
+    capsys.readouterr()
+    assert cli.main(["trace", "--paper", "doi:10.1/a", "--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "archive stage_start version=" in out and "archive stage_end status=ok" in out
+    run_id = path.name.removesuffix(trace.SUFFIX)
+    assert cli.main(["trace", "--paper", "doi:10.1/a", "--root", str(root), "--run", run_id, "--stage", "x"]) == 0
+    assert capsys.readouterr().out.strip() == ""
