@@ -353,5 +353,90 @@ class CheckDiscrepancyIdsTests(unittest.TestCase):
         self.assertLess(build_pos, pr_check_pos)
 
 
+class ReleaseLookupAndLedgerEdges(unittest.TestCase):
+    """What gh answers when a release is missing, misnamed or empty, and ledger lines that excuse nothing."""
+
+    setUp = CheckDiscrepancyIdsTests.setUp
+    run_cli = CheckDiscrepancyIdsTests.run_cli
+
+    def gh(self, releases: list | None = None, assets: list[str] | None = None, files: dict[str, bytes] | None = None):
+        def fake_run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            if cmd[:3] == ["gh", "release", "list"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(releases), stderr="")
+            if cmd[:3] == ["gh", "release", "view"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"assets": [{"name": a} for a in assets or []]}), stderr="")
+            for name, data in (files or {}).items():
+                (Path(cmd[cmd.index("--dir") + 1]) / name).write_bytes(data)
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        return mock.patch.object(check_ids.subprocess, "run", side_effect=fake_run)
+
+    def test_latest_is_the_newest_published_serving_release(self) -> None:
+        releases = [
+            {"tagName": f"serving/{REL_A}", "createdAt": "2026-11-27T10:00:00Z", "isDraft": False},
+            {"tagName": f"serving/{REL_B}", "createdAt": "2026-11-29T10:00:00Z", "isDraft": False},
+            {"tagName": f"serving/{REL_D}", "createdAt": "2026-12-01T10:00:00Z", "isDraft": True},
+            {"tagName": f"kg/{REL_D}", "createdAt": "2026-12-01T10:00:00Z", "isDraft": False},
+            {"tagName": "serving/not-a-release", "createdAt": "2026-12-02T10:00:00Z", "isDraft": False},
+            "not an object",
+        ]
+        with self.gh(releases):
+            self.assertEqual(check_ids.latest_published_release("o/r"), REL_B)
+        for nothing in ([], {"message": "not a list"}, releases[2:]):
+            with self.gh(nothing), self.assertRaisesRegex(ValueError, "no published serving/<id> release found in o/r"):
+                check_ids.latest_published_release("o/r")
+
+    def test_a_release_that_cannot_be_used_is_refused_with_its_reason(self) -> None:
+        cur = write_discrepancies_json(self.tmp / "cur.json", REL_B, [{"id": ID_1, "resolved": False}])
+        gz = f"public.omics.discrepancies.{REL_A}.json.gz"
+        empty = gzip.compress(json.dumps({"release_id": REL_A, "discrepancies": []}).encode())
+        cases = [
+            ("not-an-id", self.gh(), "invalid release ID: 'not-an-id'"),
+            (REL_A, self.gh(assets=["notes.txt"]), f"serving/{REL_A} has neither {gz} nor catalogue-{REL_A}.sqlite"),
+            (REL_A, self.gh(assets=[gz]), "downloaded asset not found at"),
+            (REL_A, self.gh(assets=[gz], files={gz: empty}), f"published release {REL_A} has 0 discrepancy IDs"),
+            ("latest", self.gh(releases=[{"tagName": f"serving/{REL_A}", "createdAt": "1"}], assets=[]), "has neither"),
+        ]
+        for previous, gh, message in cases:
+            with gh:
+                code, _, err = self.run_cli("--previous", previous, "--current", str(cur), "--ledger", str(self.empty_ledger))
+            self.assertEqual(code, 1, message)
+            self.assertIn(message, err)
+
+    def test_a_file_that_is_not_a_findings_report_is_refused(self) -> None:
+        wrong = self.tmp / "wrong.json"
+        wrong.write_text("[]")
+        with self.assertRaisesRegex(ValueError, "expected a JSON object with a 'discrepancies' list"):
+            check_ids.load_snapshot(wrong)
+
+    def test_ledger_reading_skips_blank_lines_and_reports_a_file_it_cannot_read(self) -> None:
+        row = {"id": ID_1, "after": REL_A, "reason": "finder defect", "issue": TEST_ISSUE}
+        ledger = self.tmp / "ledger.jsonl"
+        ledger.write_text("\n" + json.dumps(row) + "\n\n" + json.dumps({**row, "id": ID_2, "issue": "https://example.org/a b"}) + "\n")
+        entries, problems = check_ids.load_ledger(ledger)
+        self.assertEqual([e["id"] for e in entries], [ID_1])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("issue must be an http or https URL", problems[0])
+        self.assertFalse(check_ids.is_valid_url(None))
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+            self.assertEqual(check_ids.load_ledger(ledger), ([], [f"{ledger}: denied"]))
+
+    def test_a_ledger_line_covers_only_releases_after_the_one_it_names(self) -> None:
+        entry = {"after": REL_B}
+        self.assertEqual(check_ids.release_sort_key(REL_B, self.tmp), ("2026-11-29", REL_B))
+        self.assertFalse(check_ids.covers(entry, REL_A, REL_B, self.tmp), "the named release itself still reports the ID")
+        self.assertTrue(check_ids.covers(entry, REL_B, REL_D, self.tmp))
+        self.assertFalse(check_ids.covers(entry, REL_B, REL_A, self.tmp), "a candidate older than the named release")
+        self.assertTrue(check_ids.covers(entry, REL_B, None, self.tmp))
+        self.assertTrue(check_ids.covers(entry, REL_A, REL_D, self.tmp), "an older published release, a newer candidate")
+        self.assertFalse(check_ids.covers({"after": REL_A}, REL_B, REL_D, self.tmp), "the published release is already later")
+        self.assertFalse(check_ids.covers(entry, REL_A, None, self.tmp), "the named release has no receipt yet")
+        receipts = self.tmp / "data" / "omics" / "releases"
+        receipts.mkdir(parents=True)
+        (receipts / f"{REL_B}.json").write_text("{}")
+        self.assertTrue(check_ids.covers(entry, REL_A, None, self.tmp))
+        self.assertFalse(check_ids.covers(entry, None, None, self.tmp))
+
+
 if __name__ == "__main__":
     unittest.main()
