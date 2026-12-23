@@ -420,3 +420,20 @@ def test_the_knowledge_graph_joins_the_session_when_a_bundle_is_named(monkeypatc
     assert task.server_tools == ["mcp__kg__find_entity", "mcp__kg__search", "mcp__kg__describe_resource"]
     assert task.extra["kg"][0] == "2026-12-22" and "knowledge graph" in task.system
     assert task.system.startswith(plain.system) and task.extra != plain.extra
+
+
+def test_labels_a_session_skipped_are_asked_again_a_few_at_a_time() -> None:
+    labels = [f"m{n}" for n in range(12)]
+    headings = [{"id": f"h{n}", "labels": [x], "caption": "Table 1"} for n, x in enumerate(labels)]
+    headings += [{"id": "g", "labels": ["gene pair"], "caption": "Table 2"}]
+    asked: list[list[list[str]]] = []
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        if len(asked) == 1:  # the first sessions: two of Table 1's labels answered, Table 2's none
+            return {"m0": "k1", "m1": None}
+        return {x: "k2" for batch in batches for x in batch}
+
+    named = metric.nearest_first(headings, ask_all)
+    assert sorted(map(len, asked[1])) == [2, 8] and {x for b in asked[1] for x in b} == set(labels[2:])
+    assert named["m0"] == "k1" and named["m1"] is None and named["m5"] == "k2" and named["gene pair"] is None
