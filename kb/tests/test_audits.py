@@ -363,6 +363,13 @@ class AuditUnitTests(unittest.TestCase):
         add_result(db, "r2", "e2", "cfg-orphan", "p1", "accuracy", "fraction", 0.8, "0.80")
         add_result(db, "r3", "e3", "cfg-linked", "p1", "auroc", "unitless", 0.9, "0.90")
 
+        # A combined system has no single parent model by design.
+        db.execute(
+            "INSERT INTO record (id, kind, name, status, extra) VALUES ('cfg-combo', 'configuration', 'Combo', 'source_checked', ?)",
+            (json.dumps({"combination_rule": "mean of two models"}),),
+        )
+        add_result(db, "r4", "e4", "cfg-combo", "p1", "auroc", "unitless", 0.9, "0.90")
+
         res = UNPARENTED_CONFIGURATIONS.run(AuditContext(db=db, root=Path(".")))
         self.assertEqual(len(res.findings), 1)
         self.assertEqual(res.findings[0].record_ids, ["cfg-orphan"])
@@ -491,6 +498,12 @@ class AuditUnitTests(unittest.TestCase):
         add_result(db, "r-bad", "e1", "m1", "p1", "auroc", "unitless", 0.9, "0.90", qual="ClinVar Splice variant subset", name="M1 AUROC, ClinVar Splice")
         add_result(db, "r-ok", "e1", "m1", "p1", "auroc", "unitless", 0.85, "0.85", qual="ClinVar missense SNVs", name="M1 AUROC, ClinVar Missense")
 
+        # A result under a setting the setting table does not hold is passed over.
+        db.execute("INSERT INTO record (id, kind, name, status) VALUES ('p2', 'protocol', 'P2', 'source_checked')")
+        db.execute("INSERT INTO assessment (id) VALUES ('p2')")
+        db.execute("INSERT INTO protocol_setting (protocol_id, setting_id, grade) VALUES ('p2', 's-gone', 'near')")
+        add_result(db, "r-gone", "e2", "m1", "p2", "auroc", "unitless", 0.9, "0.90", qual="Splice variants", name="M1 splice")
+
         res = SETTING_CLASS_MISMATCH.run(AuditContext(db=db, root=Path(".")))
         self.assertEqual(len(res.findings), 1)
         self.assertEqual(res.findings[0].record_ids, ["r-bad", "s-mis"])
@@ -532,6 +545,41 @@ class AuditUnitTests(unittest.TestCase):
         rules = {f.rule for f in res.findings}
         self.assertEqual(rules, {"parent-and-part", "listed-exclusion"})
         self.assertEqual(len(res.findings), 2)
+
+    def test_forbidden_use_case_tie_reports_a_pair_once_and_skips_a_withdrawn_use_case(self) -> None:
+        db = self._mem_db()
+        for uc, status in (("uc1", "source_checked"), ("uc-old", "superseded")):
+            db.execute("INSERT INTO record (id, kind, name, status) VALUES (?, 'use_case', ?, ?)", (uc, uc, status))
+            db.execute("INSERT INTO use_case (id) VALUES (?)", (uc,))
+        # A whole and its fold that also name each other as parts: found by the links, then by the names.
+        for pid in ("bench-all", "bench-fold-1"):
+            db.execute("INSERT INTO record (id, kind, name, status) VALUES (?, 'protocol', ?, 'source_checked')", (pid, pid))
+        db.execute("INSERT INTO link (from_id, position, relation, to_id) VALUES ('bench-fold-1', 0, 'part_of', 'bench-all')")
+        db.execute("INSERT INTO link (from_id, position, relation, to_id) VALUES ('bench-all', 0, 'part_of', 'bench-fold-1')")
+        for cid, pid, uc in (("c-all", "bench-all", "uc1"), ("c-fold", "bench-fold-1", "uc1"), ("c-old", "bench-all", "uc-old")):
+            db.execute("INSERT INTO record (id, kind, name, status) VALUES (?, 'claim', ?, 'source_checked')", (cid, cid))
+            db.execute("INSERT INTO claim (id, field, relevance) VALUES (?, ?, 'direct')", (cid, f"links:assessed_by:{pid}"))
+            db.execute("INSERT INTO link (from_id, position, relation, to_id) VALUES (?, 0, 'subject', ?)", (cid, uc))
+        res = FORBIDDEN_USE_CASE_TIE.run(AuditContext(db=db, root=Path(".")))
+        self.assertEqual([(f.rule, sorted(f.record_ids)) for f in res.findings], [("parent-and-part", ["c-all", "c-fold", "uc1"])])
+
+    def test_small_audit_helpers(self) -> None:
+        from kb import discrepancies
+        from kb.audits import AuditResult, non_parameter_size, placeholder_or_contradictory_value, setting_class_mismatch
+
+        def kind(text: str) -> str | None:
+            return non_parameter_size._classify_non_param(text, discrepancies.SIZE.search(text))
+
+        self.assertEqual(kind("conservation from phyloP 100M"), "species-count")
+        self.assertEqual(kind("HyenaDNA 32k"), "context-length")
+        self.assertIsNone(kind("Transformer 32k"))
+        named = "DeltaSplice, splicing-based classification of splice variants"
+        self.assertIsNone(setting_class_mismatch._incompatible_signal(["missense"], named, "", "", ""))
+        self.assertIsNotNone(setting_class_mismatch._incompatible_signal(["missense"], "splice variants", "", "", ""))
+        self.assertTrue(placeholder_or_contradictory_value._rounds_to("12", 0.12, True))
+        self.assertFalse(placeholder_or_contradictory_value._rounds_to("12", 0.12, False))
+        result = AuditResult(audit_id="a", statement="s", status="pass", needs=[], summary={"checked": 3})
+        self.assertEqual(result.to_dict()["summary"], {"checked": 3})
 
     def test_folds_share_identifiers_and_missing_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
