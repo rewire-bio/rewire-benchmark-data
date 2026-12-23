@@ -301,9 +301,12 @@ class LinkStage(Stage):
             if (
                 pred_id in unsure
                 and not found["system"]
+                and not found.get("new")
                 and says(found["named"], cat.store.records[out[pred_id]["system"]])
             ):
                 continue  # the model read the same system under the paper's fuller name: the record stands
+                # (not when step two looked and answered "new": "Fast-BWA" beside the row "BWA" is a
+                # system of its own, and "deep forest" is not a record named "Forest")
             if pred_id in out and found["system"]:
                 out[pred_id] = {**out[pred_id], "system": found["system"]}
             elif pred_id in out and found["named"]:
