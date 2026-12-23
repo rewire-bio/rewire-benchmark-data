@@ -186,5 +186,68 @@ Table 6: Unaligned.
             self.run_main("table", short, "Table 5")
 
 
+BODY = "   A     1.0     2.0     3.0\n   B     3.0     4.0     5.0\n"
+
+
+def header(*placed):
+    """A header line with each text at its character position."""
+    line = [" "] * 60
+    for start, text in placed:
+        line[start : start + len(text)] = text
+    return "".join(line).rstrip() + "\n"
+
+
+class TextTableLayouts(unittest.TestCase):
+    """How a table is cut out of a text layer and how its header lines name the columns. The body
+    rows above put their three values at characters 9, 17 and 25."""
+
+    def parse(self, text, table="Table 1"):
+        parsed, why = batch.parse_text_table(text.splitlines(), table)
+        return why if parsed is None else parsed
+
+    def names(self, *header_lines, body=BODY):
+        return self.parse("Table 1: Caption.\n" + "".join(header_lines) + body)["names"]
+
+    def test_a_table_that_cannot_be_cut_out_says_why(self):
+        prose = "This is a line of ordinary prose words that ends the table here.\n"
+        self.assertEqual(self.parse("Table 1: One.\n   A     1.0     2.0\n" + prose), "fewer than two body rows")
+        twice = "Table 1: First copy.\n" + BODY + "\n" + prose + "\nTable 1: Second copy.\n" + BODY
+        self.assertEqual(self.parse(twice), "more than one table body next to captions for this label")
+        clash = "Table 1: Clash.\n   A     1.0         2.0\n   B     3.0  3.5    4.0\n   C     10000000000000  4.0\n"
+        self.assertEqual(self.parse(clash), "two cells of line 2 fall in one column")
+        self.assertEqual(self.parse("No caption here.\n" + BODY), "no table body found next to the caption")
+
+    def test_a_blank_line_inside_the_body_is_kept_as_an_empty_row_and_not_printed(self):
+        import contextlib, io
+
+        text = "Table 1: Gap.\n" + header((9, "al"), (17, "be"), (25, "ga")) + "   A     1.0     2.0     3.0\n\n   B     3.0     4.0     5.0\n"
+        self.assertEqual([(len(label), cells) for _, label, cells in self.parse(text)["rows"]][1], (0, {}))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "layer.txt"
+            path.write_text(text)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                batch.print_table(path, "Table 1")
+        self.assertEqual(out.getvalue().splitlines(), ["line\trow\tal\tbe\tga", "3\ta\t1.0\t2.0\t3.0", "5\tb\t3.0\t4.0\t5.0"])
+
+    def test_a_header_names_only_the_columns_it_sits_over(self):
+        self.assertEqual(self.names(), [None, None, None], "no header line")
+        self.assertEqual(self.names("\n", "\n"), [None, None, None], "blank lines between caption and rows")
+        self.assertEqual(self.names(header((9, "al"), (25, "ga"))), [["al"], None, ["ga"]])
+        self.assertEqual(self.names(header((9, "al"), (32, "zz"))), [["al"], None, ["zz"]], "four characters off still names it")
+        self.assertEqual(self.names(header((9, "al"), (36, "zz"))), [None, None, None], "a chunk over no column unsettles the header")
+        self.assertEqual(self.names(header((9, "al"), (17, "be"), (25, "ga")), "\n"), [["al"], ["be"], ["ga"]], "one blank line under the header")
+        shifted = "   A        1.0     2.0     3.0\n   B        3.0     4.0     5.0\n"
+        between = self.names(header((6, "al"), (17, "be"), (25, "x")), body=shifted)
+        self.assertEqual(between, [None, None, None], "a chunk between two columns names neither")
+
+    def test_group_labels_and_unit_marks_join_the_names_below_or_beside_them(self):
+        groups = self.names(header((9, "g1"), (25, "g2")), header((9, "al"), (25, "ga")))
+        self.assertEqual(groups, [["g1", "al"], None, ["g2", "ga"]])
+        wide = "   A     1.0         2.0         3.0\n   B     3.0         4.0         5.0\n"
+        marked = self.names(header((9, "alpha (%) beta (%)"), (33, "ga")), body=wide)
+        self.assertEqual(marked, [["alpha (%)"], ["beta (%)"], ["ga"]])
+
+
 if __name__ == "__main__":
     unittest.main()
