@@ -23,6 +23,9 @@ const ranOnce = [
 const migrations = ["scripts/omics/migrate-*.ts", "scripts/omics/fix-amp-mapping-hashes.ts"];
 // The two halves of the paired measurement behind maintenance/reports/extract-vs-store-2026-11-19.md.
 const measuredOnce = ["scripts/omics/extract/measure-store-spans.ts", "scripts/omics/extract/measure-vs-store.ts"];
+// The run recipe generator, which docs/adr/0005-run-recipes.html records can no longer be re-run, and
+// the builder of the 2026-09-19 acquisition batch, which reads that one dated folder.
+const builtOnce = ["scripts/omics/recipes/**", "scripts/omics/acquisition/integrate.ts"];
 
 export default defineConfig({
   test: {
@@ -35,7 +38,7 @@ export default defineConfig({
       provider: "v8",
       all: true,
       include: ["scripts/**", "shared/**", "lib/**"],
-      exclude: ["**/*.test.ts", "**/tests/**", "**/*.d.ts", "**/*.d.mts", ...ranOnce, ...migrations, ...measuredOnce],
+      exclude: ["**/*.test.ts", "**/tests/**", "**/*.d.ts", "**/*.d.mts", ...ranOnce, ...migrations, ...measuredOnce, ...builtOnce],
       reporter: ["text-summary", "json-summary", "json"],
       reportOnFailure: true,
     },
