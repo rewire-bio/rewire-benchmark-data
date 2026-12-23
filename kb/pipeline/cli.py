@@ -28,7 +28,7 @@ from typing import Any
 
 from kb.pipeline import e2e, events, legacy, runner, trace
 from kb.pipeline import works as works_mod
-from kb.pipeline.agent import step, table_reader
+from kb.pipeline.agent import paper, step, table_reader
 from kb.pipeline.contracts import MODELS, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
 from kb.pipeline.stages import default, resolve
@@ -174,6 +174,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--summary", type=Path, help="also write the report table as Markdown here")
     args = ap.parse_args(argv)
 
+    # Papers run in threads, and the PDF renderer cannot be used from two at once: the table reader's
+    # lock becomes the one the other renderers take (set here, so the structure stage's files and
+    # with them its stored outputs stay as they are).
+    table_reader.RENDER = paper.pdfium_lock()
     stages = default()
     if args.command == "stages":
         for s in stages:

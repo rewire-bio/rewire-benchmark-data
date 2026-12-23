@@ -219,3 +219,32 @@ def test_cli_metric_with_the_paper_toolset(tmp_path: Path, monkeypatch: pytest.M
     no_vision = cli.parser().parse_args([*argv, "--toolset", "paper"])
     found, vision = cli.readings(no_vision, {"p1": [("article-pdf", PDF)], "p2": []})
     assert vision is None and list(found) == ["p1"]
+
+
+def test_every_renderer_takes_the_one_pdf_lock(monkeypatch) -> None:
+    import pypdfium2
+
+    from kb.pipeline import cli, legacy
+    from kb.pipeline.agent import paper as paper_mod
+    from kb.pipeline.agent import table_reader
+
+    lock = paper_mod.pdfium_lock()
+    assert lock is paper_mod.pdfium_lock() is pypdfium2._one_at_a_time
+    legacy.module("llm")  # puts kb/experiments on the path, as the extractor does
+    from arms import pages
+
+    assert pages.pdfium_lock() is lock
+    taken: list[bool] = []
+
+    class Seen:
+        def __enter__(self):
+            taken.append(True)
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setitem(vars(pypdfium2), "_one_at_a_time", Seen())
+    assert Paper.from_files([("article-pdf", PDF)]).page_png(1).startswith(b"\x89PNG") and taken == [True]
+    monkeypatch.setattr(table_reader, "RENDER", None)
+    cli.main(["stages"])
+    assert table_reader.RENDER is paper_mod.pdfium_lock()
