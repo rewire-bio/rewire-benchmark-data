@@ -91,6 +91,7 @@ def commit(root: Path) -> str:
         return "unknown"
 
 
+LEARNED = ("packed_kind", "not_unpacked", "unpacked_from")
 VERSION_DIR = re.compile(r"^v\d+$")
 
 
@@ -141,7 +142,10 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
                 merged[w["work_id"]] = {**w, "files": list(w["files"])}
                 continue
             target = merged[w["work_id"]]
-            have = {f["sha256"] for f in target["files"]}
+            have = {f["sha256"]: f for f in target["files"]}
+            for f in w["files"]:  # what was learned by opening a file is kept whichever list names it first
+                if f["sha256"] in have:
+                    have[f["sha256"]].update({k: f[k] for k in LEARNED if k in f and k not in have[f["sha256"]]})
             target["files"] += [f for f in w["files"] if f["sha256"] not in have]
             target["flags"] = sorted(set(target.get("flags") or []) | set(w.get("flags") or []))
             for key in ("title", "year"):
@@ -230,6 +234,8 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
                 "path": f"{base}/{inventory['manifest'][f['sha256']][0]}", "role": f["role"],
                 "media_type": f["media_type"], "bytes": f["bytes"], "origin": f.get("origin"),
                 "licence": f.get("licence"),
+                **{k: f[k] for k in ("unpacked_from", "not_unpacked") if f.get(k)},
+                **({"packed_kind": f["packed_kind"]} if f.get("packed_kind") not in (None, "none") else {}),
             })
     work_rows.sort(key=lambda r: r["work_id"])
     file_rows.sort(key=lambda r: (r["work_id"], r["name"]))
@@ -244,6 +250,10 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "flags": dict(sorted(collections.Counter(f for r in work_rows for f in r["flags"]).items())),
         "missing_bytes": missing,
         "program_source_refused": refused_code,
+        "packed_files": sum(1 for r in file_rows if r.get("packed_kind")),
+        "members_filed": sum(1 for r in file_rows if r.get("unpacked_from")),
+        "left_packed": [{k: r[k] for k in ("work_id", "sha256", "name", "packed_kind", "not_unpacked")}
+                        for r in file_rows if r.get("not_unpacked")],
         "works_with_code_repositories": sum(1 for r in work_rows if r.get("code_repositories")),
         "unindexed": unindexed(objects, {f["sha256"] for w in all_works for f in w["files"]}),
     }

@@ -1,4 +1,28 @@
 {
+ "$defs": {
+  "UnpackedFrom": {
+   "additionalProperties": false,
+   "description": "The packed file of the same work a file was taken out of, and its path inside it.",
+   "properties": {
+    "sha256": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "Sha256",
+     "type": "string"
+    },
+    "member": {
+     "minLength": 1,
+     "title": "Member",
+     "type": "string"
+    }
+   },
+   "required": [
+    "sha256",
+    "member"
+   ],
+   "title": "UnpackedFrom",
+   "type": "object"
+  }
+ },
  "additionalProperties": false,
  "description": "One line of index/files.jsonl.",
  "properties": {
@@ -67,6 +91,51 @@
     }
    ],
    "title": "Licence"
+  },
+  "packed_kind": {
+   "anyOf": [
+    {
+     "enum": [
+      "zip",
+      "gzip",
+      "tar",
+      "bzip2",
+      "xz",
+      "7z",
+      "rar",
+      "zstd"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Packed Kind"
+  },
+  "not_unpacked": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Not Unpacked"
+  },
+  "unpacked_from": {
+   "anyOf": [
+    {
+     "$ref": "#/$defs/UnpackedFrom"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null
   }
  },
  "required": [

@@ -2,7 +2,8 @@
 """List the objects a build must download: only bytes that a new version will have to write.
 
 The archive is the source of every file it already holds. A build needs the bytes of a file only
-when the work it belongs to does not hold that file yet. They come from the archive when another
+when the work it belongs to does not hold that file yet, or when the file could be packed and nobody has
+looked inside it (kb/archive/unpack.py). They come from the archive when another
 work holds them, and otherwise from the flat store, where a fetched file waits to be filed. An
 object that no work lists is needed too, so that kb/archive/ingest.py can file it.
 
@@ -24,6 +25,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import migrate  # noqa: E402
+import unpack  # noqa: E402
 
 FLAT = re.compile(r"^([0-9a-f]{64})\.gz$")
 
@@ -42,6 +44,8 @@ def needed(works: list[dict], archived: dict[str, dict], flat: set[str]) -> list
             out.append((where[sha], sha))
         elif sha in flat:
             out.append((f"{sha}.gz", f"{sha}.gz"))
+    # files that could be packed and have not been looked at (kb/archive/unpack.py)
+    out += [pair for pair in unpack.suspects(archived) if pair not in out]
     return out
 
 
