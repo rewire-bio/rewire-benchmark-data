@@ -196,6 +196,21 @@ def test_reader_asks_once_keeps_the_answer_and_stops_at_the_cap(tmp_path):
     assert len(crop(PDF, 2, lines)) == 1 and len(sent) == 2  # a different picture is a new question
     fresh = table_reader.Reader(tmp_path / "w", 1.0, "google/gemini-3.8-flash", "page", post)
     assert table_reader.warm(fresh, [(SHA, "article-pdf", "a.pdf", PDF)]) == 1 and fresh.counts["paid"] == 1
+    # through the machine's sign-in: no price, the image as an image block, one page at a time
+    seen = []
+
+    def chat(name, system, content, schema, max_tokens):
+        seen.append((name, [b["type"] for b in content], content[1]["source"]["media_type"]))
+        return {"data": {"tables": [GRID]} if len(seen) == 1 else None}
+
+    plan = table_reader.Reader(tmp_path / "plan", 0.0, "subscription:claude-sonnet-5-5", "page",
+                               lambda payload: table_reader.plan_post(payload, chat))  # fmt: skip
+    assert table_reader.warm(plan, [(SHA, "article-pdf", "a.pdf", PDF)]) == 1 and plan.spent == 0.0
+    assert plan.counts["paid"] == 1 and seen == [("claude-sonnet-5-5", ["text", "image", "text"], "image/png")]
+    again = table_reader.Reader(tmp_path / "plan2", 0.0, "subscription:claude-sonnet-5-5", "page",
+                                lambda payload: table_reader.plan_post(payload, chat))  # fmt: skip
+    assert again(PDF, 2, lines) is None and again.counts["no answer"] == 1  # no answer is not kept
+    assert table_reader.Reader(tmp_path, 0.0, "subscription:claude-sonnet-5-5").post is table_reader.plan_post
     poor = table_reader.Reader(tmp_path / "other", 0.0001, "google/gemini-3.8-flash", "page", post)
     assert poor(PDF, 2, lines) is None and poor.counts["over the cap"] == 1 and len(sent) == 3
     broken = table_reader.Reader(tmp_path / "b", 1.0, "google/gemini-3.8-flash", "page", lambda p: {"choices": []})

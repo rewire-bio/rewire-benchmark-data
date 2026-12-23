@@ -337,6 +337,7 @@ def test_a_new_question_goes_to_claude_through_the_machines_sign_in(tmp_path, mo
     monkeypatch.setenv("LLM_PROVIDER", "subscription")
     monkeypatch.setenv("SUBSCRIPTION_MODEL", "claude-sonnet-5-5")
     s = llm.Session(tmp_path, 0.0)
+    assert s.calls["local"] == 0  # there from the start: the extractor subtracts the counters of before
     asked = []
     replies = ['```json\n{"x": 3}\n```', "not json", None]
 
@@ -352,6 +353,9 @@ def test_a_new_question_goes_to_claude_through_the_machines_sign_in(tmp_path, mo
     assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "b"}], SCHEMA, 0)["stop_reason"] == "malformed"
     assert s.ask("claude-haiku-5-5", "sys", [{"type": "text", "text": "c"}], SCHEMA, 0)["stop_reason"] == "empty"
     assert llm.subscription_record("m", "x", "error_max_turns")["data"] is None
-    assert llm.subscription_prompt([{"type": "image", "source": {}}], SCHEMA) is None
+    image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}}
+    assert llm.subscription_message([{"type": "text", "text": "Read it."}], SCHEMA) is None
+    sent = llm.subscription_message([image, {"type": "text", "text": "Read it."}], SCHEMA)
+    assert sent["message"]["content"][0] == image and sent["message"]["content"][1]["text"].startswith("Read it.\n\nAnswer")
     monkeypatch.delenv("LLM_PROVIDER")
     assert llm.subscription_model() is None

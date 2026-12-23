@@ -258,6 +258,15 @@ CONTEXT_CHARS, CONTEXT_SENTENCES = 300, 3
 GENERIC_METRICS = frozenset({"proportion", "count"})
 
 
+def unsettled(metric: str | None, read_from: str | None) -> bool:
+    """Whether the rules' metric for a value is left to the metric step when it names another
+    concept: no metric, a generic one, or one read from the table's caption and not from the value's
+    own heading. A caption names what the table is about ("Improved precision in fusion detection",
+    "Throughput change is computed relative to ...") over columns that print other measures
+    ("fusions identified", "Throughput (tok/s)")."""
+    return not metric or metric in GENERIC_METRICS or read_from == "caption"
+
+
 def defining_text(heading: dict, sentences: list[str]) -> list[str]:
     """Sentences of the paper that hold the label nearest the value as a whole word, one that
     defines it as a short form ("enrichment factor (EF)") first. Each is cut to CONTEXT_CHARS."""
@@ -446,7 +455,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
 
     def put(rec: dict) -> str:
@@ -464,7 +473,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         unnamed = {}
         for pred in doc["records"]:
             caption = pred.get("caption") or (captions(pred) if captions else "")
-            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and (vocab.metric(pred, caption)[0] or "") in {"", *GENERIC_METRICS}:
+            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and unsettled(*vocab.metric(pred, caption)[:2]):
                 heading = heading_of(pred, caption, source_id)
                 unnamed.setdefault(heading["id"], heading)
         sentences = list(dict.fromkeys(p["context"] for p in doc["records"] if p["kind"] == "text" and p.get("context")))
@@ -491,7 +500,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
         direction = None
-        if not metric or metric in GENERIC_METRICS:
+        if unsettled(metric, read_from):
             link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
             if link.get("metric") in vocab.valid and link["metric"] not in (SOURCE_DEFINED, metric):
                 metric, read_from = link["metric"], "link"
@@ -518,6 +527,11 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         else:
             label = system_label(pred, vocab, coded)
         label = CITATION.sub("", label)
+        if not label:
+            # no label of the value names a system, but the link stage read one for it from the paper
+            # ("RhoMax" in the caption of a table whose rows are splits)
+            label = (matches[pred["pred_id"]].get("system_name") or "").strip()
+            counts["system_label_from_name"] += bool(label)
         if not label:
             counts["no_system_label"] += 1
             continue

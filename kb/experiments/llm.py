@@ -136,6 +136,10 @@ class Session:
         self.spent = 0.0  # paid in this run
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.calls = {"cached": 0, "paid": 0, "failed": 0, "refused": 0, "fallback": 0}
+        if local_model() or subscription_model():
+            # counted from the start, so a caller that compares the counters before and after a piece
+            # of work (the extractor) finds the key on both sides
+            self.calls["local"] = 0
         self.local = None  # tests put their own local model here
         self.subscription = None  # and their own Claude Code sign-in here
 
@@ -263,13 +267,21 @@ def subscription_model() -> str | None:
     return os.environ.get("SUBSCRIPTION_MODEL", SUBSCRIPTION_DEFAULT)
 
 
-def subscription_prompt(content: list[dict], schema: dict) -> str | None:
-    """The question as one text, with the schema the answer must follow; None when it has an image."""
-    if any(b.get("type") == "image" for b in content):
-        return None
-    text = "\n\n".join(b.get("text", "") for b in content)
+def subscription_prompt(content: list[dict], schema: dict) -> str:
+    """The question's text as one text, with the schema the answer must follow."""
+    text = "\n\n".join(b.get("text", "") for b in content if b.get("type") != "image")
     return (f"{text}\n\nAnswer with one JSON object that follows this JSON schema, and nothing else:\n"
             f"{json.dumps(schema, ensure_ascii=False)}")
+
+
+def subscription_message(content: list[dict], schema: dict) -> dict | None:
+    """The question as one user message for a question with images (a page of a PDF, a figure): the
+    images as they were given, then the text. None for a question of text alone, which is sent as text."""
+    images = [b for b in content if b.get("type") == "image"]
+    if not images:
+        return None
+    blocks = [*images, {"type": "text", "text": subscription_prompt(content, schema)}]
+    return {"type": "user", "message": {"role": "user", "content": blocks}, "parent_tool_use_id": None}
 
 
 def subscription_record(name: str, text: str | None, stop: str = "end_turn") -> dict:
@@ -291,9 +303,12 @@ def subscription_chat(name: str, system: str, content: list[dict], schema: dict,
 
     from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 
-    prompt = subscription_prompt(content, schema)
-    if prompt is None:
-        return subscription_record(name, None, "image")
+    message = subscription_message(content, schema)
+
+    async def one():
+        yield message
+
+    prompt = one() if message else subscription_prompt(content, schema)
     options = ClaudeAgentOptions(system_prompt=system, tools=[], setting_sources=[], max_turns=1, model=name,
                                  env={"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "",
                                       "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"})

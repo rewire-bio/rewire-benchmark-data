@@ -33,8 +33,11 @@ from kb.pipeline.stage import Context, Skip, Stage, Stop
 from kb.pipeline.structure.locate import Found, Locator
 from kb.pipeline.structure.model import Document
 
-GOLD = legacy.KB / "gold/dev"
-DEV_SOURCES = legacy.KB / "experiments/dev-sources.json"
+# The gold the stages are scored against: the dev gold in the repository, or another folder of the
+# same layout named by PIPELINE_GOLD_DIR, with its file map in PIPELINE_GOLD_SOURCES. Held-back gold
+# is scored that way, from outside the repository; only its total is reported (kb/gold/README.md).
+GOLD = Path(os.environ.get("PIPELINE_GOLD_DIR") or legacy.KB / "gold/dev")
+DEV_SOURCES = Path(os.environ.get("PIPELINE_GOLD_SOURCES") or legacy.KB / "experiments/dev-sources.json")
 
 
 def extractor():

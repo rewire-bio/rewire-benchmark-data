@@ -450,6 +450,40 @@ def test_an_unlinked_label_read_under_two_systems_is_a_configuration_of_each():
     assert out["counts"]["label_under_two_systems"] == 2
 
 
+def test_a_metric_read_from_the_caption_is_left_to_the_metric_step_when_it_names_another():
+    class Captioned(records.Vocab):
+        def metric(self, pred, caption=""):
+            return ("precision", "caption", "") if "identified" in pred["labels"][-1] else super().metric(pred, caption)
+
+    rows = [pred("p1", "13", ["Arriba", "fusions identified"], address="r1c1"),
+            pred("p2", "14", ["STAR", "fusions identified again"], address="r2c1"),
+            pred("p3", "0.9", ["Arriba", "AUROC"], address="r1c2")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    asked = []
+
+    def metrics(headings):
+        asked.extend(h["labels"] for h in headings)
+        return {h["id"]: {"metric": "true-positive-count", "direction": "higher", "by": "model"}
+                for h in headings if h["labels"][-1] == "fusions identified"}
+
+    out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: {}, Captioned(), metrics=metrics)
+    got = {r["attributes"]["extraction_id"]: r["attributes"]["metric"] for r in out["records"] if r["kind"] == "result"}
+    # the step's answer wins; where it gives none the caption's metric stands; a heading's own metric is not asked
+    assert got == {"p1": "true-positive-count", "p2": "precision", "p3": "auroc"}
+    assert sorted(x[-1] for x in asked) == ["fusions identified", "fusions identified again"]
+    assert records.unsettled("", None) and records.unsettled("count", "heading") and not records.unsettled("auroc", "heading")
+
+
+def test_a_value_with_no_system_label_takes_the_system_the_link_stage_read():
+    rows = [pred("p1", "0.4", ["AUROC"], system=None), pred("p2", "0.5", ["AUROC"], system=None, address="r2c1")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "A paper", Catalogue(), lambda q, c: {"system_name": "RhoMax"} if q["id"] == "p1" else {},
+                        records.Vocab(), systems=lambda candidates, title: {c["name"]: "model" for c in candidates})
+    assert out["counts"]["system_label_from_name"] == 1 and out["counts"]["no_system_label"] == 1
+    assert [r["name"] for r in out["records"] if r["kind"] in ("model", "configuration")] == ["RhoMax", "RhoMax"]
+    assert [r["attributes"]["extraction_id"] for r in out["records"] if r["kind"] == "result"] == ["p1"]
+
+
 def test_metric_link_names_a_heading_the_rules_cannot():
     rows = [{**pred("p1", "7.5", ["Net", "EP-B"], address="r1c1"), "column_labels": ["EP-B"], "row_labels": ["Net"], "system": "Net"},
             {**pred("p2", "8.5", ["Net", "Odd"], address="r1c2"), "column_labels": ["Odd"], "row_labels": ["Net"], "system": "Net"},
