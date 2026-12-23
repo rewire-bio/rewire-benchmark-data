@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 2.1, 2026-12-23. Owner: Tim Richardson.
+Version 2.2, 2026-12-23. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -144,7 +144,7 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 
 | Entity | Required | Written when known |
 | --- | --- | --- |
-| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories` |
+| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories`, `rw:describedFrom` (section 4.7) |
 | File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6) |
 | Source record, code repository, licence | `@id`, `@type`, `name` | What the record or licence says about itself; `rw:relation` on a repository |
 
@@ -255,6 +255,29 @@ Empty members and operating system litter (`__MACOSX/`, `.DS_Store`, `Thumbs.db`
 | A24 | A packed file MUST be left packed, with the reason in `not_unpacked` and in `left_packed` of `index/report.json`, when it holds over 5,000 members, a member over 200 MiB, over 2 GiB in all, packed files nested deeper than 5, when it cannot be read, or when it is a repository snapshot from a code host (A20). | `kb/archive/tests/test_archive.py::test_the_limits_leave_a_file_packed`, `kb/archive/tests/test_archive.py::test_what_is_left_packed_says_why` |
 | A25 | The packed file MUST stay in the work under its name (A3, A4), and whether a file is packed MUST be decided from its bytes. | `kb/archive/tests/test_archive.py::test_packed_files_are_unpacked_into_their_work_and_kept`, `kb/archive/tests/test_archive.py::test_a_packed_file_is_told_from_its_bytes` |
 | A26 | A place has one address. A member the source store reads inside its zip is cited as the zip's sha256 and the member path (section 7), and the store MUST NOT read its unpacked copy as well. A member the store cannot read in place (out of a gzip or a tar, inside a packed member, or over the store's member limit) is cited by its own sha256. | `kb/pipeline/tests/test_stage_structure.py::test_a_member_of_a_zip_has_one_address_the_zip_and_its_path` |
+
+A reader that lists a work's files sees a packed file and its members. It reads the members, and cites
+each as A26 says; it does not open the packed file as well.
+
+### 4.7 Title, year and flags
+
+A work's title and year first come from the source record that led to it. That record often describes
+the stored file ("arXiv 2502.09571v2 full text, text layer") and often gives no year. A paper states
+both itself, so `kb/archive/describe.py` reads them in every build for each paper it has not read yet:
+
+| Read from | Title | Year |
+| --- | --- | --- |
+| JATS XML, before the body | `article-title` | The earliest `pub-date` |
+| HTML, before the body | `citation_title`, `dc.title` | The earliest of `citation_publication_date`, `citation_online_date`, `citation_date`, `dc.date` |
+| The work id | | An arXiv id from 2007 (`arxiv:2502.09571` is 2025) and a bioRxiv or medRxiv DOI that carries its date |
+
+`rw:describedFrom` on the work says where they were read: `article`, `identifier` (the year only), or
+`none` when the paper was read and states neither. A work without it has the source record's title and year.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A27 | A title or year a paper's own article states MUST replace the source record's, a year from the work id MUST fill a missing year only, and `rw:describedFrom` MUST say which was used. A later build MUST keep them. | `kb/archive/tests/test_archive.py::test_papers_are_described_once_from_what_they_state`, `kb/archive/tests/test_archive.py::test_a_title_and_year_are_read_from_the_article_and_the_identifier` |
+| A28 | The flags `no-full-text`, `landing-page-stored`, `licence-missing` and `single-copy` MUST be set from the work's files in every build, so that none outlives its cause. | `kb/archive/tests/test_archive.py::test_flags_that_follow_from_the_files_are_set_again` |
 
 ## 5. Layer 2: the bucket index
 

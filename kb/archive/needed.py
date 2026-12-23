@@ -24,6 +24,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import describe  # noqa: E402
 import migrate  # noqa: E402
 import unpack  # noqa: E402
 
@@ -45,7 +46,8 @@ def needed(works: list[dict], archived: dict[str, dict], flat: set[str]) -> list
         elif sha in flat:
             out.append((f"{sha}.gz", f"{sha}.gz"))
     # files that could be packed and have not been looked at (kb/archive/unpack.py)
-    out += [pair for pair in unpack.suspects(archived) if pair not in out]
+    # and the article markup of papers whose title and year have not been read from it (kb/archive/describe.py)
+    out += [pair for pair in [*unpack.suspects(archived), *describe.wanted(archived)] if pair not in out]
     return out
 
 
