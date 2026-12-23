@@ -13,6 +13,9 @@ rm -f .coverage .coverage.* coverage.json
 "${run[@]}" kb/migrate.py --check
 "${run[@]}" kb/curate.py
 "${run[@]}" kb/board.py
+# The discrepancy report and the content audits, as in data.yml; the query tests read the report.
+"${run[@]}" kb/discrepancies.py --release unreleased --out kb/build/discrepancies.json
+"${run[@]}" kb/audit.py
 "${run[@]}" -m pytest -q -p no:cacheprovider kb/pipeline/tests
 "${run[@]}" -m pytest -q -p no:cacheprovider kb/gold/tests kb/experiments/tests kb/works/tests \
   kb/extractor/tests kb/linking/tests kb/compare/tests kb/intake/tests kb/format/tests
