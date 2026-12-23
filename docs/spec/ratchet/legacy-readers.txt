@@ -1,17 +1,12 @@
 .github/workflows/archive-build.yml
 .github/workflows/archive-upload.yml
-.github/workflows/data.yml
-.github/workflows/ingest.yml
 .github/workflows/label-measure.yml
 .github/workflows/omics-evict.yml
 kb/audits/archive.py
 kb/audits/folds_share_identifiers.py
 kb/benchmark/common.py
-kb/benchmark/select_papers.py
 kb/experiments/pdf_vs_xml.py
 kb/format/evict.py
-kb/tools/check_pr_public_records.py
-kb/tools/measure_verify_catch_rate.py
 kb/works/build.py
 scripts/archive/manifest.ts
 scripts/archive/publish.ts

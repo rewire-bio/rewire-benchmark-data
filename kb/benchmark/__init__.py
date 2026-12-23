@@ -1,1 +1,1 @@
-"""Benchmark suite for the paper intake pipeline."""
+"""Store, archive index and paper list helpers kept from the removed intake benchmark (common.py)."""
