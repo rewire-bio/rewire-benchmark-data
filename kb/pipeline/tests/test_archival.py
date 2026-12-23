@@ -342,6 +342,28 @@ def test_workspace_give_up_rules_and_limits() -> None:
     assert limited.give_up("closed", "ran out") == "Accepted. Stop now."
 
 
+def test_every_tool_stops_at_the_action_limit_and_the_same_bytes_are_kept_once() -> None:
+    spent = workspace({}, max_actions=0)
+    spent.set_record(REC)
+    calls = (
+        lambda: spent.find_paper(TITLE),
+        lambda: spent.choose_paper("p1"),
+        lambda: spent.list_copies(),
+        lambda: spent.open_page("c1"),
+        lambda: spent.read_page(),
+        lambda: spent.fetch("c2", "article-pdf"),
+    )
+    assert all("Action limit (0) reached" in call() for call in calls)
+    pdf = article_pdf(TITLE, DOI)
+    ws = workspace({"https://repo/a.pdf": (200, pdf), "https://mirror/a.pdf": (200, pdf)})
+    ws.set_record(REC)
+    ws._known.add("https://mirror/a.pdf")
+    assert "there is no copy c9" in ws.open_page("c9")
+    assert "Kept as article-pdf" in ws.fetch("c2", "article-pdf")
+    assert ws.fetch("https://mirror/a.pdf", "article-pdf").startswith("Not kept: the same bytes are already kept.")
+    assert len(ws.kept) == 1
+
+
 def test_workspace_reading_pages_and_supplement_limit() -> None:
     ws = workspace({"https://pub/landing": (200, b"<p>" + b"word " * 1300 + b"</p><a href='https://a'>A</a>")})
     assert "No page is open" in ws.read_page()
