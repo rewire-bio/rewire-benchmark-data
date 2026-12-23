@@ -15,6 +15,7 @@ source store carries that address in `locator`; and how many extracted values be
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ from pydantic import BaseModel
 from kb.pipeline import arrows, headings, legacy
 from kb.pipeline.agent import harness, step
 from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Structured, Work
-from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
+from kb.pipeline.stage import Context, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue
 
 WRITER = "intake/records.py"
@@ -50,6 +51,45 @@ def source_of(work: Work) -> str | None:
                 return sorted(f.source_ids)[0]
     others = sorted(s for f in work.files for s in f.source_ids or [])
     return others[0] if others else None
+
+
+URLS = {
+    "doi": "https://doi.org/{}",
+    "arxiv": "https://arxiv.org/abs/{}",
+    "pmc": "https://pmc.ncbi.nlm.nih.gov/articles/{}/",
+}
+
+
+def new_source(work: Work) -> dict[str, Any]:
+    """A source record for a paper the store has never cited, so its results have a source to name.
+    It says what the archive knows (the title, the address its id gives, the article file's hash)
+    and is needs_review like every record of the batch."""
+    scheme, _, rest = work.work_id.partition(":")
+    article = next(
+        (f for role in ("article-xml", "article-pdf", "article-html") for f in work.files if f.role == role), None
+    )
+    known = {
+        **({"url": URLS[scheme].format(rest)} if scheme in URLS else {}),
+        **({"doi": rest} if scheme == "doi" else {}),
+        **({"artifact_sha256": article.sha256} if article else {}),
+    }
+    missing = [k for k in ("url", "version", "retrieved_at", "publication_status") if k not in known]
+    return {
+        "id": f"intake-{hashlib.sha256(work.work_id.encode()).hexdigest()[:12]}-source",
+        "kind": "source",
+        "name": (work.title or work.work_id)[:500],
+        "description": f"{work.title or work.work_id}, as held in the archive under {work.work_id}."[:1000],
+        "status": "needs_review",
+        "facets": {},
+        "source_ids": [],
+        "links": [],
+        "attributes": {
+            **known,
+            "source_locator": work.work_id,
+            "promoted_by": "kb/pipeline/stages/records.py from the archive's work metadata",
+            "missing_metadata": {k: {"reason": "unextracted"} for k in missing},
+        },
+    }
 
 
 def matcher_from(links: BaseModel | None, ranked: Any) -> Any:
@@ -128,8 +168,11 @@ class RecordsStage(Stage):
         extraction = inputs["extract"]
         assert isinstance(extraction, Extraction)
         source_id = source_of(work)
+        made = None
         if not source_id:
-            raise Skip("the main article has no source record to cite")
+            # a paper the store has not seen: the batch brings its own source record
+            made = new_source(work)
+            source_id = made["id"]
         structured = inputs.get("structure")
         if isinstance(structured, Structured):
             placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
@@ -139,7 +182,7 @@ class RecordsStage(Stage):
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
-        title = (cat.store.records.get(source_id) or {}).get("name", "")
+        title = made["name"] if made else (cat.store.records.get(source_id) or {}).get("name", "")
         vocab = ctx.settings.get("vocab") or w.Vocab()
         llm = legacy.module("llm")
         make = ctx.settings.get(
@@ -191,7 +234,7 @@ class RecordsStage(Stage):
             ctx.budget.charge(session.spent + (runner.spent if runner else 0.0) - settled)
         return RecordBatch(
             work_id=work.work_id,
-            records=out["records"],
+            records=[*([made] if made else []), *out["records"]],
             entity_requests=out["entity_requests"],
             metric_requests=out["metric_requests"],
             counts=out["counts"],

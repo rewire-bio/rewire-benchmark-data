@@ -381,6 +381,34 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     assert stage.ready() is None and len(stage.code_files()) == 6
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
+
+    # a paper the store has never cited brings its own source record, which its records then cite
+    seen: list[tuple] = []
+
+    def build(doc, source_id, title, *args, **kwargs):
+        seen.append((source_id, title))
+        return {"records": GOOD, "entity_requests": [], "metric_requests": [], "counts": {}}
+
+    linked.settings["writer"] = lambda: types.SimpleNamespace(build=build, Vocab=lambda: "V")
+    for work_id, known in (
+        ("doi:10.1/new", {"url": "https://doi.org/10.1/new", "doi": "10.1/new"}),
+        ("arxiv:2501.00001", {"url": "https://arxiv.org/abs/2501.00001"}),
+        ("isbn:1", {}),
+    ):
+        fresh = make_work(work_id)
+        fresh.title = "A new paper" if known else ""
+        for f in fresh.files:
+            f.source_ids = []
+        batch = stage.run(fresh, {"extract": EXTRACTION}, linked)
+        source = batch.records[0]
+        assert source.kind == "source" and source.status == "needs_review" and len(batch.records) == 3
+        assert source.id.startswith("intake-") and seen[-1] == (source.id, "A new paper" if known else work_id)
+        assert {k: source.attributes[k] for k in known} == known and source.attributes["source_locator"] == work_id
+        assert source.attributes["artifact_sha256"] == fresh.files[0].sha256
+        assert ("url" in source.attributes["missing_metadata"]) is (not known)
+    bare = make_work("doi:10.1/bare", roles=("supplement",))
+    assert "artifact_sha256" not in records.new_source(bare)["attributes"]
+    linked.settings["writer"] = lambda: writer_module(GOOD)
     llm = legacy.module("llm")
 
     def over(candidates, title, asked):
@@ -538,9 +566,7 @@ def test_records_is_a_stub_until_the_writer_is_merged(monkeypatch, linked):
     assert "PR 688" in records.RecordsStage().ready() and records.RecordsStage().code_files() == []
     unsourced = make_work()
     unsourced.files[0].source_ids = []
-    with pytest.raises(Skip):
-        records.RecordsStage().run(unsourced, {"extract": EXTRACTION}, linked)
-    assert records.source_of(make_work()) == "src-x"
+    assert records.source_of(unsourced) is None and records.source_of(make_work()) == "src-x"
     late = make_work(roles=("article-pdf", "landing-page"))
     late.files[0].source_ids = []
     late.files[1].source_ids = ["src-b", "src-a"]

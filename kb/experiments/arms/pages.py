@@ -7,6 +7,7 @@ import io
 import json
 import logging
 import re
+import threading
 from pathlib import Path
 
 from arms import pdf_rules
@@ -34,9 +35,19 @@ def has_figure(lines: list[dict], path: Path, page_count: int) -> bool:
     return page_count == 1 and bool(FIGURE_FILE.search(path.name))
 
 
+def pdfium_lock():
+    """The one lock every use of the PDF renderer in this process takes. PDFium is not safe to call
+    from two threads at once (a run of several papers crashed in FPDF_LoadPage), and the code that
+    renders pages is loaded under more than one module name, so the lock is kept on the library."""
+    import pypdfium2
+
+    return vars(pypdfium2).setdefault("_one_at_a_time", threading.RLock())
+
+
 def png(page, dpi: int) -> bytes:
     buf = io.BytesIO()
-    page.to_image(resolution=dpi).original.convert("RGB").save(buf, format="PNG")
+    with pdfium_lock():
+        page.to_image(resolution=dpi).original.convert("RGB").save(buf, format="PNG")
     return buf.getvalue()
 
 
