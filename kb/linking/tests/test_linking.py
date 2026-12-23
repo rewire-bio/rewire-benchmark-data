@@ -96,7 +96,7 @@ def test_matchers_and_score(tmp_path):
     cat = Catalogue(store, store.reach())
     sets = benchmark.build(store, tmp_path / "no-gold")
     items = [i for s in ("dev", "test") for i in sets[s]]
-    for name in ("exact-label", "phrase", "ranked", "whole-label"):
+    for name in ("exact-label", "phrase", "ranked", "whole-label", "label-start"):
         got = {i["labels"][0] if i["labels"] else "b": match.MATCHERS[name](i, cat) for i in items}
         assert got["DNABERT-2"]["system"] == "m-dnabert2", name
         assert got["NewNet"]["system"] is None, name
@@ -288,8 +288,9 @@ def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeyp
     entry = json.loads((tmp_path / "ledger.jsonl").read_text())
     assert entry["papers"] == 5 and "LEDGER " in capsys.readouterr().out
     monkeypatch.setattr(usecase.link_model.llm, "Session", lambda cache, cap, fallback=None: session)
-    assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1"]) == 0
+    assert usecase.main(["--matcher", "model", "--set", "test", "--papers", "1", "--record", "model"]) == 0
     assert "spend:" in capsys.readouterr().out
+    assert "calls" in json.loads((tmp_path / "ledger.jsonl").read_text().splitlines()[-1])
     class Capped(Session):
         def ask(self, *args, **kwargs):
             if self.calls["paid"] >= 1:
@@ -688,3 +689,28 @@ def test_the_score_command_reports_what_a_model_run_spent(tmp_path, monkeypatch,
     items = score.first_papers(benchmark.load("gold"), 1)
     store = Store()
     assert set(score.run("ranked", items, Catalogue(store, store.reach()))) == {"system", "benchmark", "dataset"}
+
+
+def test_results_without_a_place_a_system_or_any_answer_are_left_out(tmp_path):
+    import link_items
+    import link_usecase as usecase
+    make_store(tmp_path)
+    data = tmp_path / "data"
+    with (data / "evidence/evaluations/x.jsonl").open("a") as fh:
+        fh.write(json.dumps(rec("e-a3", "evaluation", "", ["src-a"])) + "\n")
+    with (data / "evidence/results/x.jsonl").open("a") as fh:
+        fh.write(json.dumps(rec("r-a3", "result", "", ["src-a"], [("evaluation", "e-a3")], printed_value="0.42",
+                                source_locator="Table 4, row 'Unnamed', column 'MCC'")) + "\n")
+        fh.write(json.dumps(rec("r-a4", "result", "", ["src-a"], [("evaluation", "e-a1")])) + "\n")
+    store = Store(tmp_path)
+    support = benchmark.known_elsewhere(store, store.reach())
+    assert "r-a4" not in {i["id"] for i in benchmark.store_items(store, support, set())}
+    assert benchmark.cell_truth(store, [], "src-a", support) == {}
+    doc = {"work_id": "src-a", "records": [{"value": "0.42", "labels": ["Unnamed", "MCC"]}]}
+    items, counts = link_items.items_of(store, doc, support)
+    assert items == [] and counts["no answer in store"] == 1
+    write(data / "evidence/claims/x.jsonl", [
+        rec("cl-1", "claim", "", field="links:assessed_by:p-a", value="p-a", relevance="direct"),
+        rec("cl-2", "claim", "", links=[("subject", "uc-1")], field="links:assessed_by:p-a"),
+        rec("cl-3", "claim", "", links=[("subject", "uc-1")], field="links:assessed_by:p-a", value="p-a", relevance="outside_scope")])
+    assert usecase.judgements(tmp_path) == ({}, {"p-a": {"uc-1"}})
