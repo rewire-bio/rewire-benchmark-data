@@ -221,17 +221,22 @@ COPIED = re.compile(r"\b(taken|copied|adopted|cited|quoted|reproduced|borrowed) 
 
 
 OWN_DATA = (".xlsx", ".xls", ".csv", ".tsv")
+# A file inside an archive the authors deposited: the extractor unpacks a supplement or attached data
+# file of the paper into a folder named after its role (kb/extractor/run.py, paper_files).
+DEPOSITED = re.compile(r"^(?:supplement|other)-\d+/")
 
 
 def origin_of(pred: dict, caption: str) -> str:
     """Who produced a number. A caption or label that says values come from other work makes it a
     compilation. Otherwise it is the authors' own when it has a caption, is in the text or a figure,
-    or is in a data file of the paper (a supplementary spreadsheet, a file of its repository). A
-    table of the article with no caption read is unreported: its caption is where copying is said."""
+    or is in a data file of the paper (a supplementary spreadsheet, a file of its repository, any
+    file of an archive the authors deposited, such as a PDF of extended data tables). A table of
+    the article with no caption read is unreported: its caption is where copying is said."""
     text = " ".join([caption, *(pred.get("labels") or []), pred.get("context") or ""])
     if COPIED.search(text):
         return "paper_compilation"
-    own = caption or pred["kind"] in ("text", "figure") or (pred.get("file") or "").lower().endswith(OWN_DATA)
+    file = pred.get("file") or ""
+    own = caption or pred["kind"] in ("text", "figure") or file.lower().endswith(OWN_DATA) or DEPOSITED.match(file)
     return "author_reported" if own else "unreported"
 
 
