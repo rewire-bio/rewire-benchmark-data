@@ -22,10 +22,13 @@ SCHEMA = {
 
 
 def group_of(pred: dict) -> tuple[str, str] | None:
-    """The table or figure a value was read from, or None for a value that is asked about alone."""
-    if pred.get("kind") not in ASKED or not pred.get("table_ref"):
+    """The table or figure a value was read from, or None for a text result, which is not asked about.
+    A table in markup has a reference; a figure has its number; a table read from a PDF page has
+    neither, and is known by its caption (all of a file's values with no caption are one group)."""
+    if pred.get("kind") not in ASKED:
         return None
-    return (pred.get("file") or "", pred["table_ref"])
+    name = pred.get("table_ref") or pred.get("figure_id") or pred.get("caption") or pred.get("context") or ""
+    return (pred.get("file") or "", " ".join(str(name).split())[:200])
 
 
 def question(title: str, name: str, kind: str, caption: str, preds: list[dict]) -> str:
@@ -48,8 +51,8 @@ def judge(preds: list[dict], title: str, session, model: str = MODEL) -> dict[tu
     system = PROMPT.read_text("utf-8")
     out: dict[tuple[str, str], str] = {}
     for key, members in sorted(groups.items()):
-        caption = next((m["caption"] for m in members if m.get("caption")), "")
-        text = question(title, key[1], members[0]["kind"], caption, members)
+        caption = next((m.get("caption") or m.get("context") for m in members if m.get("caption") or m.get("context")), "")
+        text = question(title, key[1] or "not named", members[0]["kind"], caption, members)
         answer = session.ask(model, system, [{"type": "text", "text": text}], SCHEMA, 0, effort="low", max_tokens=2000)
         data = answer["data"] or {}
         if data.get("results") is False:
