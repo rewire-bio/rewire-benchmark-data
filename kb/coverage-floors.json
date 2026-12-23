@@ -1,8 +1,8 @@
 {
-  "kb/*": 95,
-  "kb/archive": 93,
-  "kb/archive_agent": 96,
-  "kb/audits": 93,
+  "kb/*": 98,
+  "kb/archive": 98,
+  "kb/archive_agent": 97,
+  "kb/audits": 97,
   "kb/benchmark": 100,
   "kb/compare": 98,
   "kb/experiments": 97,
@@ -12,9 +12,9 @@
   "kb/intake": 97,
   "kb/linking": 97,
   "kb/pipeline": 98,
-  "kb/tools": 91,
-  "kb/works": 99,
+  "kb/tools": 100,
+  "kb/works": 100,
   "scripts/*": 100,
   "scripts/omics": 93,
-  "scripts/runs": 99
+  "scripts/runs": 100
 }
