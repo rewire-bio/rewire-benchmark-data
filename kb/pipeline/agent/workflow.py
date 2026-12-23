@@ -54,7 +54,7 @@ from kb.pipeline.structure.store import Index
 
 ENV = "PIPELINE_WORKFLOW"
 SHAPES = ("phases", "gated", "subagents")
-VERSION = "workflow-2"  # part of every run's key: raise it when the prompts, tools or rules change
+VERSION = "workflow-3"  # part of every run's key: raise it when the prompts, tools or rules change
 SERVER = "paper"
 EFFORT = "low"
 MAX_QUESTIONS = 150  # a paper with more labels than this is left to the two-step linker
@@ -465,17 +465,24 @@ class Run:
         if left:
             match_agent.one_call(left, self.paper, self.title, self.catalogue, self.records, ask, tuple(self.known))
         by_question = {}
-        for n, (key, label, _) in enumerate(self.questions, 1):
+        for n, (key, label, held) in enumerate(self.questions, 1):
             answer = answers.get(n)
             if answer and answer["system"]:
                 answer["choice"] = choice.get(answer["system"].lower(), answer.get("choice"))
+                # the example value's other labels: the two-step linker's rules need them (`applies`)
+                answer["beside"] = [x for x in resolve.labels_of(held[0]) if x != label]
                 by_question[key, label] = answer
+        # from here on as `resolve.resolve_paper`, so both are judged by the same rules
         out: dict[str, dict[str, Any]] = {}
         for value in self.values:
-            named = (by_question.get((self.place[value.pred_id], label)) for label in resolve.labels_of(value))
-            answer = next((a for a in named if a), None)
+            named = [by_question.get((self.place[value.pred_id], label)) for label in resolve.labels_of(value)]
+            answer = next((a for a in named if resolve.applies(a, value)), None)
+            if not answer and any(named):
+                out[value.pred_id] = {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
             if answer:
                 picked = answer.get("choice")
+                if picked not in (None, "new") and resolve.bare_code(answer["system"], self.records.get(picked) or {}):
+                    picked = "new"
                 out[value.pred_id] = {
                     "system": picked if picked not in (None, "new") else None,
                     "named": answer["system"],
