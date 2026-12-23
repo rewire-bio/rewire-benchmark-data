@@ -659,7 +659,7 @@ def test_link_asks_the_model_matcher_when_set_and_charges_the_run(linked, monkey
     out = stage.run(make_work(), {"extract": extraction}, linked)
     assert out.matcher == "model" and out.decisions[0].system == "model-b" and linked.budget.spent_usd == 0.5
     assert seen["items"][0]["caption"] == "HS: tool B" and seen["items"][0]["id"] == "a"
-    assert len(stage.code_files()) == 9
+    assert len(stage.code_files()) == 10
     with_model = stage.version()
     monkeypatch.setenv("PIPELINE_LINK_VOTERS", "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5")
     assert stage.settings()["voters"] == ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
@@ -1181,3 +1181,53 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     assert systems({"a"})["a"] is None  # the doubted link stood on nothing the model read for this row
     assert systems(set(), {"a": out["other"], "b": out["other"]})["a"] == "model-a"  # a sure link is left alone
     assert systems({"a"}, {})["a"] == "model-a"  # and a doubted one the model was not asked about stands
+
+
+UNDER = (
+    b'<article><body><sec><title>Results</title><table-wrap id="t1"><label>Table 1</label>'
+    b"<table><thead><tr><th>Method</th><th>EF</th><th>AUC</th></tr></thead><tbody>"
+    b"<tr><td>Base LLMs</td></tr>"
+    b"<tr><td>Model One</td><td>4.00</td><td>16.3</td></tr><tr><td>w/o labels</td><td>3.65</td><td>15.0</td></tr>"
+    b"<tr><td>w/o text</td><td>3.11</td><td>14.1</td></tr>"
+    b"<tr><td>Model Two</td><td>4.71</td><td>20.6</td></tr><tr><td>w/o labels</td><td>4.38</td><td>18.5</td></tr>"
+    b"<tr><td>Ours</td></tr><tr><td>w/o labels</td><td>9.99</td><td>9.98</td></tr>"
+    b"<tr><td>w/o labels</td><td>8.88</td><td>8.87</td></tr>"
+    b"</tbody></table></table-wrap></sec></body></article>"
+)
+
+
+def test_a_row_printed_under_the_row_it_varies_gets_that_rows_name():
+    from kb.pipeline import headings
+
+    sha = hashlib.sha256(UNDER).hexdigest()
+    document = stored((sha, UNDER))["structure"].document
+    at = {c.text: c.address for c in document.tables[0].cells}
+
+    def value(pred_id, text, labels, **more):
+        return {"pred_id": pred_id, "kind": "table", "value": text, "labels": labels, "printed_at": at.get(text)} | more
+
+    rows = {"row_labels": ["Base LLMs", "w/o labels"], "column_labels": ["EF"]}
+    values = [
+        value("one", "4.00", ["Base LLMs", "Model  One", "EF"]),
+        value("a", "3.65", ["Base LLMs", "w/o labels", "EF"], **rows),
+        value("b", "4.38", ["Base LLMs", "w/o labels", "EF"], **rows),
+        value("c", "15.0", ["AUC"]),  # its own row's text is not among its labels: the name goes last
+        value("d", "18.5", ["AUC"]),
+        value("alone", "3.11", ["Base LLMs", "w/o text", "EF"]),  # no other value shares its labels
+        value("e", "9.99", ["Ours", "w/o labels", "EF"]),  # under a group title, not under a row
+        value("f", "8.88", ["Ours", "w/o labels", "EF"]),
+        value("prose", "7", ["Base LLMs", "w/o labels", "EF"]),  # no address
+        value("g", "16.3", ["same"]),  # two values of one row
+        value("h", "16.3", ["same"]),
+    ]
+    doc = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    out = {r.pred_id: r for r in headings.told_apart(doc, document).records}
+    # the name as the extractor wrote it for the row's own values, before the row's own text
+    assert out["a"].labels == ["Base LLMs", "Model  One", "w/o labels", "EF"]
+    assert out["a"].row_labels == ["Base LLMs", "Model  One", "w/o labels"]
+    assert out["b"].labels == ["Base LLMs", "Model Two", "w/o labels", "EF"]  # no value of that row names it: the cell
+    assert (out["c"].labels, out["d"].labels) == (["AUC", "Model  One"], ["AUC", "Model Two"])
+    for same in ("one", "alone", "e", "f", "prose", "g", "h"):
+        assert out[same].labels == next(v["labels"] for v in values if v["pred_id"] == same)
+    untouched = doc.model_copy(update={"records": doc.records[:1]})
+    assert headings.told_apart(untouched, document) is untouched
