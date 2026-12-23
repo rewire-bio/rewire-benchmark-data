@@ -148,12 +148,16 @@ def render_vocabulary(vocab: Any) -> tuple[str, list[str]]:
 
 
 def paper_labels(headings: list[dict]) -> list[str]:
-    """Each label of a paper once, most used first; a label of over 80 characters is a sentence."""
+    """Each label of a paper once, most used first; a label of over 80 characters is a sentence.
+    A label of one character is a row or panel mark ("A", "1"), unless it is a letter in the place
+    nearest the value, where a table prints its measure ("r", "F")."""
     counts: dict[str, int] = defaultdict(int)
     for heading in headings:
-        for label in heading["labels"]:
-            if 1 < len(label.strip()) <= 80:
-                counts[label.strip()] += 1
+        last = len(heading["labels"]) - 1
+        for place, label in enumerate(heading["labels"]):
+            text = label.strip()
+            if 1 < len(text) <= 80 or (place == last and len(text) == 1 and text.isalpha()):
+                counts[text] += 1
     return sorted(counts, key=lambda label: (-counts[label], label))[:MAX_LABELS]
 
 
