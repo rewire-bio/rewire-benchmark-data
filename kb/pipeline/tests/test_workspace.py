@@ -119,6 +119,25 @@ def test_repository_lists_reads_and_greps_lazily() -> None:
     assert ws.Repo.open("https://github.com/acme/gone", lambda url: None) is None
 
 
+def test_a_repository_that_fails_part_way_is_read_as_far_as_it_goes() -> None:
+    get, _ = fake_github(REPO_FILES)
+    no_tree = lambda url: None if "/git/trees/" in url else get(url)  # noqa: E731
+    assert ws.Repo.open("https://github.com/acme/dockbench", no_tree) is None
+    repo = ws.Repo.open("https://github.com/acme/dockbench", get)
+
+    def broken(url: str) -> bytes:
+        raise OSError("connection reset")
+
+    repo.get = broken
+    assert repo.raw("README.md") is None and repo.read("README.md") is None
+    repo = ws.Repo.open("https://github.com/acme/dockbench", get)
+    assert repo.grep("ef1(") == [], "a pattern that is not a regular expression is searched as written"
+    assert repo.grep("frac=0.01):") == ["src/score.py:1: def enrichment_factor(ranked, frac=0.01):"]
+    assert len(repo.grep(".", limit=2)) == 2
+    assert ws.markup_tables(b"") == []
+    assert repo.raw("absent.md") is None
+
+
 @pytest.fixture
 def workspace() -> ws.Workspace:
     get, _ = fake_github(REPO_FILES)

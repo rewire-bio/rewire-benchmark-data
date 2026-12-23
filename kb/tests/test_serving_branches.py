@@ -65,10 +65,11 @@ class SmallHelpers(unittest.TestCase):
         claimed = {**base, "id": "e", "review_claim": "clm-1", "resolution": {"rationale": "Checked."}}
         items = {
             d["id"]: d
-            for d in serving.normalise_discrepancies({"release_id": RELEASE, "discrepancies": [listed, claimed]})[
-                "discrepancies"
-            ]
+            for d in serving.normalise_discrepancies(
+                {"release_id": RELEASE, "discrepancies": [listed, claimed, {**base, "id": "f"}]}
+            )["discrepancies"]
         }
+        self.assertEqual(items["f"]["actions"], [])
         self.assertEqual([a["action"] for a in items["d"]["actions"]], ["a", "b"])
         self.assertEqual(items["d"]["actions"][0]["state"], "explained")
         self.assertEqual([(a["claim_id"], a["rationale"]) for a in items["e"]["actions"]], [("clm-1", "Checked.")])

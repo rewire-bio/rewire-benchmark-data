@@ -385,3 +385,10 @@ def test_agents_find_read_view_and_cite_through_the_store(tmp_path):
     assert call("view", ref="t1")["mimeType"] == "image/png" and call("view", ref="x")["text"].startswith(
         "not a reference"
     )
+
+
+def test_a_run_of_words_is_followed_only_so_far(monkeypatch):
+    line = [{"text": t, "x0": 10.0 * i, "x1": 10.0 * i + 8, "top": 0.0, "bottom": 8.0} for i, t in enumerate("abcd")]
+    assert pdf.runs("a b c d", [line]) == [(0.0, 0.0, 38.0, 8.0)]
+    monkeypatch.setattr(pdf, "MAX_RUN", 3)
+    assert pdf.runs("a b c d", [line]) == []

@@ -7,8 +7,10 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -100,6 +102,25 @@ class DuplicateSearch(unittest.TestCase):
             {"id": "model-b", "name": "Alpha Net v2", "kind": "model"}, {}
         )
         self.assertEqual([(f["id"], f["match"], f["rank"]) for f in found], [("model-a", "search", 1)])
+
+
+class Rebuild(unittest.TestCase):
+    def test_a_build_replaces_the_file_that_was_there(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        out = folder / "kb.sqlite"
+        out.write_text("not a database")
+        with (
+            mock.patch.object(sys, "argv", ["migrate.py", "--out", str(out)]),
+            mock.patch.object(migrate, "load", return_value=0),
+            mock.patch.object(migrate, "derive"),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+            self.assertRaises(SystemExit) as stop,
+        ):
+            migrate.main()
+        self.assertEqual(stop.exception.code, 0)
+        self.assertIn("Loaded 0 records", said.getvalue())
+        self.assertNotEqual(out.read_bytes(), b"not a database")
 
 
 @unittest.skipUnless(DB.exists(), "needs kb/build/kb.sqlite")

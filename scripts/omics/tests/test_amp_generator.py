@@ -60,6 +60,19 @@ class AmpGeneratorRegressionTests(unittest.TestCase):
                     self.generator.bind_artifact("receipt.json.gz", digest(b"unreviewed receipt"), original_hash)
                 self.assertEqual(self.generator.ARTIFACT_BINDINGS, {})
 
+    def test_a_plain_receipt_takes_its_original_hash_from_the_registry_and_a_missing_one_is_refused(self):
+        raw = b'{"printed_value":"73%"}\n'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "receipt.facts.json").write_bytes(raw)
+            registry = {"receipt.facts.json": {"original_artifact_sha256": digest(b"the full source")}}
+            with patch.object(self.generator, "ROOT", root), patch.object(self.generator, "ARTIFACT_BINDINGS", {}), \
+                    patch.object(self.generator, "ARCHIVE_TRANSFORM_REGISTRY", registry):
+                bound = self.generator.bind_artifact("receipt.facts.json", digest(raw))
+                self.assertEqual(bound, (digest(raw), digest(raw), False, digest(b"the full source")))
+                with self.assertRaisesRegex(FileNotFoundError, "does not exist: absent.json.gz"):
+                    self.generator.bind_artifact("absent.json.gz", digest(raw))
+
     def test_changed_or_missing_archive_registry_is_rejected(self):
         verified = self.generator._ARCHIVE_TRANSFORM_PATH.read_bytes()
         with tempfile.TemporaryDirectory() as directory:

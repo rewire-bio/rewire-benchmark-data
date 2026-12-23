@@ -31,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GOLD = HERE.parent / "gold"
 for p in (str(HERE), str(GOLD)):
-    if p not in sys.path:
+    if p not in sys.path:  # pragma: no cover - depends on what was imported before
         sys.path.insert(0, p)
 import llm  # noqa: E402
 import score as gold_score  # noqa: E402

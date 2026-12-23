@@ -27,7 +27,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 for p in (HERE, HERE.parent / "benchmark", HERE.parent / "gold"):
-    if str(p) not in sys.path:
+    if str(p) not in sys.path:  # pragma: no cover - depends on what was imported before
         sys.path.insert(0, str(p))
 
 import score as gold_score  # noqa: E402

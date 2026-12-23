@@ -2,7 +2,8 @@
 
 Reads a coverage.py JSON report (`coverage json`), adds the statements up by folder (the first two
 parts of a path, or the folder itself for a file directly in it) and compares each folder with
-kb/coverage-floors.json. A folder below its floor, or a folder with no floor, fails. The floors
+kb/coverage-floors.json. A folder below its floor, or a folder with no floor, fails, and the lines
+no test ran in it are listed. The floors
 are whole percentages, rounded down, so a run a fraction lower than the last one still passes.
 
     python3 kb/tools/coverage_floors.py coverage.json            # check, and print the table
@@ -52,6 +53,16 @@ def check(folders: dict[str, dict[str, int]], floors: dict[str, int]) -> list[st
     return problems
 
 
+def missed(report: dict, names: set[str]) -> list[str]:
+    """The lines no test ran, for each file in the named folders, so a failed run says where to look."""
+    out = []
+    for path in sorted(report["files"]):
+        lines = report["files"][path].get("missing_lines") or []
+        if lines and folder_of(path) in names:
+            out.append(f"  {path}: lines {', '.join(str(n) for n in lines)}")
+    return out
+
+
 def raised(folders: dict[str, dict[str, int]], floors: dict[str, int]) -> dict[str, int]:
     """The floors after a rewrite: measured folders only, each at the higher of its floor and its measurement."""
     return {name: max(percent(folders[name]), floors.get(name, 0)) for name in sorted(folders)}
@@ -73,14 +84,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--floors", type=Path, default=FLOORS)
     parser.add_argument("--rewrite", action="store_true", help="raise the floors to what was measured")
     args = parser.parse_args(argv)
-    folders = measured(json.loads(args.report.read_text("utf-8")))
+    report = json.loads(args.report.read_text("utf-8"))
+    folders = measured(report)
     floors = json.loads(args.floors.read_text("utf-8")) if args.floors.exists() else {}
     if args.rewrite:
         floors = raised(folders, floors)
         args.floors.write_text(json.dumps(floors, indent=2) + "\n", "utf-8")
     print(table(folders, floors))
     problems = check(folders, floors)
-    for line in problems:
+    for line in problems + missed(report, {line.split(":")[0] for line in problems}):
         print(line, file=sys.stderr)
     return 1 if problems else 0
 

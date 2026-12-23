@@ -191,8 +191,6 @@ def run(ctx: AuditContext) -> AuditResult:
         for agg in aggregates:
             stem_agg = _norm_protocol_stem(agg["test_id"])
             for part in parts:
-                if agg["test_id"] == part["test_id"]:
-                    continue
                 if agg["benchmark_id"] and part["benchmark_id"] and agg["benchmark_id"] != part["benchmark_id"]:
                     continue
                 if _norm_protocol_stem(part["test_id"]) != stem_agg:

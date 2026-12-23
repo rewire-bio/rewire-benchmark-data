@@ -87,6 +87,26 @@ class TestEval(unittest.TestCase):
             self.assertEqual(r.call_args.kwargs["shard"], (0, 2))
         self.assertIn("papers", out.getvalue())
 
+    def test_a_shared_browser_is_closed_after_the_run(self):
+        closed = []
+        shared = mock.Mock(close=lambda: closed.append(True))
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            ev.run(self.papers(), Path(tmp, "r.jsonl"), "dev", 10, 0.1, 0.1, True, archive_one=fake_archive,
+                   browser_factory=shared)
+        self.assertEqual(closed, [True])
+
+    def test_run_can_browse_only_and_split_the_work_between_workers(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            papers = Path(tmp, "p.jsonl")
+            papers.write_text("".join(json.dumps(p) + "\n" for p in self.papers()))
+            args = ["run", "--papers", str(papers), "--results", str(Path(tmp, "r.jsonl")), "--out", str(Path(tmp, "o")),
+                    "--browser-only", "--workers", "2"]
+            with mock.patch.dict(ev.os.environ), mock.patch.object(ev, "run", return_value=[]), \
+                 mock.patch.object(ev, "run_shards") as shards:
+                ev.main(args)
+                self.assertEqual(ev.os.environ["ARCHIVE_AGENT_BROWSER_ONLY"], "1")
+            self.assertEqual(shards.call_args.args[1], args)
+
     def test_run_shards_joins_parts(self):
         with tempfile.TemporaryDirectory() as tmp:
             res = Path(tmp, "r.jsonl")
@@ -126,6 +146,14 @@ class TestBench(unittest.TestCase):
                 self.assertEqual(bench.main(["--works", str(works), "--sample", "3", "--out", tmp, "--no-browser"]), 0)
             rows = [json.loads(x) for x in Path(tmp, "bench.jsonl").read_text().splitlines()]
             self.assertEqual(len(rows), 2)
+            titles = iter(["Paper a", "Paper b", "Paper b"])
+            shared = mock.Mock()
+            with mock.patch.object(bench, "true_title", side_effect=lambda w: next(titles)), \
+                 mock.patch.object(bench.agent, "archive_one", side_effect=fake_archive), \
+                 mock.patch.object(bench, "LLM", return_value=Model()), \
+                 mock.patch.object(bench, "SharedBrowser", return_value=shared):
+                self.assertEqual(bench.main(["--works", str(works), "--sample", "3", "--out", tmp]), 0)
+            shared.close.assert_called_once_with()
             self.assertIn("Archival agent benchmark", Path(tmp, "summary.md").read_text())
 
 

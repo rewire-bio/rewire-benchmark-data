@@ -1002,9 +1002,6 @@ def build_evidence_and_summary(
                     status="catalogued",
                 )
 
-        if not stored_rows:
-            continue
-
         stored_rows.sort(key=lambda item: locale_key_simple(item[0]))
         rows_only = [item[1] for item in stored_rows]
         total_rows += len(rows_only)

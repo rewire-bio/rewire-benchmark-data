@@ -25,7 +25,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
+if str(HERE) not in sys.path:  # pragma: no cover - only when run as a script
     sys.path.insert(0, str(HERE))
 from equivalence import canonical  # noqa: E402
 
