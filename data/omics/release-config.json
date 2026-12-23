@@ -1,11 +1,24 @@
 {
   "schema_version": "1.0",
-  "released_at": "2026-12-22T18:34:06.000Z",
-  "source_revision": "2d7774ca822cbb1f9e019c2088f3f6ac642a539e",
+  "released_at": "2026-12-23T00:41:10.000Z",
+  "source_revision": "fc945c9fae5362c9a64cc19a8d6d3076ab35dcf2",
   "changelog": [
-    "Build the archive from the archive, and read only unfiled objects from the flat store (#788)",
-    "File fetched sources in the archive as soon as they are recorded (#790)",
-    "Read PDF prose into the source store and add the two-step linker behind a switch (#789)",
-    "Say that union and strict intersection are settings of the majority-vote method (#793)"
+    "Write each value's exact source address into its record (#791)",
+    "Log each paper's stage times as the pipeline runs (#792)",
+    "Add the near-labels trial to the metric agent, off, and log its score (#794)",
+    "Report how many stored results can be given an exact address (#796)",
+    "Ask the two-step linker about each label of a table once (#795)",
+    "Ask the metric agent's labels from the value outwards, to cut its cost in the pipeline (#797)",
+    "Send the old locators report's workers a reader they can copy (#798)",
+    "Link with the two-step linker by default and offer it the paper's known systems (#799)",
+    "Read PDF tables with Luna by default in pipeline runs (#800)",
+    "Let the metric agent read the paper through the store, behind a switch (#801)",
+    "Name slow works in the old locators report's log (#802)",
+    "Run papers at once in a pipeline run (#803)",
+    "Give the metric agent a section's passages as one doc and log the store toolset's gold scores (#804)",
+    "Name a new system by what the paper calls it, as the linker read it (#805)",
+    "Ask the linker again in halves when a reply is cut at its length limit (#808)",
+    "Say what a pipeline run is doing while it runs (#807)",
+    "Ask the systems judge again about a label the linker read as a system, with the paper's words (#811)"
   ]
 }
