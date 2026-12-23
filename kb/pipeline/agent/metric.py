@@ -380,7 +380,10 @@ def workspace_task(
         note += CONTEXT_NOTE
     note += GENERIC_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
-    captions = sorted({h.get("caption") or "" for h in headings if set(h["labels"]) & set(labels)} - {""})[:5]
+    asked = set(labels)
+    captions = sorted(
+        {h.get("caption") or "" for h in headings if set(h["labels"]) & asked or whole(h) in asked} - {""}
+    )[:5]
     prompt = "\n".join(
         [
             f"Paper: {title}",
@@ -507,7 +510,7 @@ def name_labels(
             return got
 
         if "nearest-first" in tweaks:
-            out.update(nearest_first(headings, ask_all))
+            out.update(nearest_first(headings, ask_all, lambda heading: not lm.writer(heading, vocab)["metric"]))
         else:
             out.update(ask_all(batches))
         batches = []
@@ -558,7 +561,19 @@ def at_depth(headings: list[dict], named: dict[str, str | None], depth: int, las
     return out
 
 
-def nearest_first(headings: list[dict], ask_all: Any) -> dict[str, str | None]:
+WHOLE_CHARS = 120
+WHOLE_TABLES = 4  # a session shows at most five captions
+
+
+def whole(heading: dict) -> str:
+    """The label that asks what all the numbers of a heading's table measure, or "" for a table
+    with no caption. A table of scores by number of shots prints "1 | 2 | 5 | 10" over its columns
+    and datasets over those: no label names the metric, which the paper gives in its text."""
+    caption = " ".join((heading.get("caption") or "").split())
+    return f'the numbers of the table captioned "{caption[:WHOLE_CHARS]}"' if caption else ""
+
+
+def nearest_first(headings: list[dict], ask_all: Any, lost: Any = None) -> dict[str, str | None]:
     """Name a paper's labels from the value outwards. A heading takes the metric of its nearest
     named label, so a label further out is asked only for the headings no nearer label named: in a
     table of genes by metrics, the metric columns are asked and the gene rows never are. Labels in
@@ -569,7 +584,10 @@ def nearest_first(headings: list[dict], ask_all: Any) -> dict[str, str | None]:
 
     A session that names a metric for some of its labels and says nothing of others has skipped
     them (two answers for 25 labels, "Frac. hits (%)" not among them): those are asked once more,
-    a few at a time. A session that named nothing is left: its labels are not metrics."""
+    a few at a time. A session that named nothing is left: its labels are not metrics.
+
+    Last, for the headings no label named and `lost(heading)` says would be left without a metric,
+    the table itself is asked once (`whole`), a few tables to a session."""
 
     def skipped(batches: list[list[str]], got: dict[str, str | None]) -> list[list[str]]:
         left = [x for batch in batches if any(got.get(y) for y in batch) for x in batch if x not in got]
@@ -593,6 +611,11 @@ def nearest_first(headings: list[dict], ask_all: Any) -> dict[str, str | None]:
         if again := skipped(rest, more):
             got.update(ask_all(again))
         named.update({label: got.get(label) for labels in tables.values() for label in labels})
+    if lost is not None:
+        left = [h for h in headings if not nearest(h, named) and whole(h) and lost(h)]
+        asked = list(dict.fromkeys(whole(h) for h in left))
+        got = ask_all([asked[i : i + WHOLE_TABLES] for i in range(0, len(asked), WHOLE_TABLES)])
+        named.update({label: got.get(label) for label in asked})
     return named
 
 
@@ -697,6 +720,8 @@ def decide(
         for heading in by_paper[paper]:
             hit = nearest(heading, named)
             got = {"metric": named[hit], "by": "agent"} if hit and named[hit] else lm.writer(heading, vocab)
+            if not got["metric"] and named.get(whole(heading)):  # what the paper says the table's numbers measure
+                got = {"metric": named[whole(heading)], "by": "agent"}
             direction = vocab.directions.get(got["metric"]) if got["metric"] else None
             out[heading["id"]] = {**got, "direction": direction if direction in ("higher", "lower") else None}
     return out, records

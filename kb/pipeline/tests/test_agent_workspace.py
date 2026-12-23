@@ -105,6 +105,44 @@ def test_a_session_with_no_answer_does_not_end_the_paper(tmp_path: Path) -> None
     assert metric.decide(headings, Vocab(), broken, {}, {}, spaces={"p1": space()})[0] == {}
 
 
+def test_a_table_no_label_names_is_asked_as_a_whole(tmp_path: Path) -> None:
+    shots = {"id": "s1", "paper": "p1", "labels": ["Marine", "1"], "caption": "Few-shot  results by number of shots."}
+    bare = {"id": "s2", "paper": "p1", "labels": ["Plant", "2"], "caption": ""}
+    table = metric.whole(shots)
+    assert table == 'the numbers of the table captioned "Few-shot results by number of shots."' and not metric.whole(
+        bare
+    )
+    asked: list[list[list[str]]] = []
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: "auroc" if label == table else None for batch in batches for label in batch}
+
+    named = metric.nearest_first([shots, bare], ask_all, lambda heading: True)
+    assert asked[-1] == [[table]] and named[table] == "auroc"
+    assert table not in metric.nearest_first([shots, bare], ask_all, lambda heading: False)
+    prompts: list[str] = []
+
+    async def query(prompt: str, options: Any):
+        prompts.append(prompt)
+        script = [("open", {"locator": "table:Table 1"})]
+        if table in prompt:
+            script.append(
+                ("record", {"answers": [{"label": 1, "concept": "k1", "locator": "table:Table 1", "quote": "AUROC"}]})
+            )
+        async for m in scripted(script, result(cost=0.0))(prompt, options):
+            yield m
+
+    runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=query)
+    decided, _ = metric.decide(
+        [shots, bare, HEADINGS[1]], Vocab(), runner, {}, {}, spaces={"p1": space()}, tweaks=frozenset({"nearest-first"})
+    )
+    assert decided["s1"] == {"metric": "area-under-roc", "by": "agent", "direction": "higher"}
+    assert decided["s2"]["metric"] is None  # no caption, so no table to ask about
+    whole = next(p for p in prompts if table in p)
+    assert "Caption: Few-shot  results" in whole and "AUROC" not in whole.split("Labels:")[1]
+
+
 def test_sessions_in_parallel_give_the_same_answers(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     headings = [*HEADINGS, {"id": "h4", "paper": "p1", "labels": ["Depth"], "caption": "Other table"}]
 

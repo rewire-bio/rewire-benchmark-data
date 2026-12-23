@@ -190,6 +190,7 @@ class RecordsStage(Stage):
             extraction = headings.headed(extraction, structured.document, placed)
             extraction = headings.told_apart(extraction, structured.document)
             extraction = arrows.tied(extraction, structured.document)
+            extraction = headings.captioned(extraction, structured.document)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])

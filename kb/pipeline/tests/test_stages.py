@@ -1279,6 +1279,32 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     assert why(set(), {"system": None, "named": "", "new": False}) == "free match; the model read no name"
 
 
+def test_a_table_value_without_a_caption_takes_the_stored_tables():
+    from kb.pipeline import headings
+
+    xml = UNDER.replace(b"<label>Table 1</label>", b"<label>Table 1</label><caption><p>Scores as ARI.</p></caption>")
+    sha = hashlib.sha256(xml).hexdigest()
+    document = stored((sha, xml))["structure"].document
+    at = {c.text: c.address for c in document.tables[0].cells}
+    values = [
+        {"pred_id": "a", "kind": "table", "value": "4.00", "labels": ["EF"], "printed_at": at["4.00"]},
+        {
+            "pred_id": "b",
+            "kind": "table",
+            "value": "3.65",
+            "labels": ["EF"],
+            "printed_at": at["3.65"],
+            "caption": "Own.",
+        },
+        {"pred_id": "c", "kind": "table", "value": "7", "labels": ["EF"]},
+    ]
+    doc = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    out = {r.pred_id: r.model_dump() for r in headings.captioned(doc, document).records}
+    assert "Scores as ARI." in out["a"]["caption"] and out["b"]["caption"] == "Own." and not out["c"].get("caption")
+    rest = doc.model_copy(update={"records": doc.records[1:]})
+    assert headings.captioned(rest, document) is rest
+
+
 UNDER = (
     b'<article><body><sec><title>Results</title><table-wrap id="t1"><label>Table 1</label>'
     b"<table><thead><tr><th>Method</th><th>EF</th><th>AUC</th></tr></thead><tbody>"
