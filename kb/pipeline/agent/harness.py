@@ -160,12 +160,18 @@ def starved(record: dict[str, Any], task: Task) -> bool:
     """A stored session that could not have answered: it looked nothing up, and its second pass was
     offered only the answer tool (as it was before an agent that read nothing kept its tools)."""
     calls = record.get("calls") or []
+    ran = record.get("transcript") or []  # the tools that ran: a refused call is in `calls` and not here
+    read = (
+        any(e.get("tool") != task.answer_tool for e in ran)
+        if ran
+        else any(c.get("tool") != task.answer_tool for c in calls[:1])
+    )
     return (
         bool(task.answer_tool)
         and not record.get("answers")
         and record.get("passes") == 2
         and not record.get("kept_tools")
-        and all(c.get("tool") == task.answer_tool for c in calls[:1])
+        and not read
     )
 
 
