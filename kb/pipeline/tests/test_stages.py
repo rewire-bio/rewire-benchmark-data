@@ -111,7 +111,7 @@ def test_extract_stops_at_the_cap_and_skips_missing_files(ctx):
         extract.ExtractStage().run(make_work(), STORED, ctx)
 
 
-def test_extract_adopts_only_a_current_document_of_the_same_files():
+def test_extract_adopts_only_a_current_document_of_the_same_files(monkeypatch):
     stage = extract.ExtractStage()
     doc = {"work_id": "doi:10.1/x", "extractor_version": stage.version(), "sources": [SHA], "records": []}
     assert stage.adopt(doc, make_work(), STORED).work_id == "doi:10.1/x"
@@ -120,7 +120,12 @@ def test_extract_adopts_only_a_current_document_of_the_same_files():
     with_repo = make_work().model_copy(
         update={"code_repositories": [{"url": "https://github.com/lab/tool", "relation": "own"}]}
     )
+    assert stage.adopt(doc, with_repo, STORED).work_id == "doi:10.1/x"  # a new link alone does not re-extract
+    monkeypatch.setenv(extract.REREAD, "1")
     assert stage.adopt(doc, with_repo, STORED) is None
+    assert (
+        extract.reread({extract.REREAD: "on"}) and not extract.reread({}) and not extract.reread({extract.REREAD: "0"})
+    )
     read = {
         **doc,
         "repositories": [{"url": "https://github.com/lab/tool", "repository": "x", "commit": "abc", "files": 1}],
@@ -410,7 +415,11 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     plain = stage.version()
     assert stage.settings() == {}
     monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
+    with_code = {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash", "metric_repositories": "github"}
+    assert stage.settings() == with_code  # the agent reads the paper's repositories unless that is switched off
+    monkeypatch.setenv(step.REPOS, "0")
     assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
+    monkeypatch.delenv(step.REPOS)
     assert stage.version() != plain and len(stage.code_files()) == 6 + len(step.CODE)
     session = types.SimpleNamespace(spent=0.25)
     runner = types.SimpleNamespace(spent=0.5)
@@ -426,16 +435,25 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setattr(
         step,
         "metrics",
-        lambda work, read, r, vocab, titles, doc: (
-            lambda headings: handed.append(doc) or {h["id"]: ("model", vocab, titles) for h in headings}
+        lambda work, read, r, vocab, titles, doc, get: (
+            lambda headings: (
+                handed.append(doc) or got.append(get) or {h["id"]: ("model", vocab, titles) for h in headings}
+            )
         ),
     )
     handed: list = []
+    got: list = []
+    linked.settings["github_get"] = "github"
     linked.settings["writer"] = lambda: writer_module(GOOD)
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
     assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
     assert set(handed) == {None} and stage.needs == ("extract", "link", "structure")
+    assert set(got) == {"github"}  # the agent is handed the way to read the paper's repositories
+    monkeypatch.setenv(step.REPOS, "0")
+    stage.run(make_work(), {"extract": EXTRACTION}, linked)
+    assert got[-1] is None
+    monkeypatch.delenv(step.REPOS)
     # the store toolset: the stage needs the structure stage and hands its document to the agent
     monkeypatch.setenv(step.TOOLSET, "store")
     assert stage.needs == ("extract", "link", "structure") and stage.settings()["metric_toolset"] == "store"
@@ -445,7 +463,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     assert handed[-1] == document
     monkeypatch.delenv(step.TOOLSET)
 
-    def capped(work, read, r, vocab, titles, doc):
+    def capped(work, read, r, vocab, titles, doc, get):
         def name(headings):
             raise harness.BudgetExceeded("cap")
 
@@ -1070,3 +1088,23 @@ def test_the_matching_agent_takes_step_two_of_the_linker_when_it_is_switched_on(
     out = stage.run(make_work(), inputs, linked)
     assert [(d.pred_id, d.system) for d in out.decisions] == [("d", "model-b")]
     assert made == [(("local", "qwen3.5:9b", "/data/kg-2026-12-16-abc.tar.gz"), "agent", linked.budget.cap_usd, True)]
+
+
+def test_a_stage_that_asks_models_is_another_version_when_new_answers_come_from_another_model(monkeypatch) -> None:
+    from kb.pipeline.stage import Stage
+
+    assert Stage.model_route({}) == {} and Stage.model_route({"LLM_PROVIDER": "openrouter"}) == {}
+    assert Stage.model_route({"LLM_PROVIDER": "local"}) == {"new_answers": "local:qwen3.5:9b"}
+    route = {"LLM_PROVIDER": "subscription", "SUBSCRIPTION_MODEL": "claude-sonnet-5-5"}
+    assert Stage.model_route(route) == {"new_answers": "subscription:claude-sonnet-5-5"}
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("PIPELINE_METRIC_AGENT", raising=False)
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    linked, written = link.LinkStage().settings(), records.RecordsStage().settings()
+    monkeypatch.setenv("LLM_PROVIDER", "local")
+    assert link.LinkStage().settings() == {**linked, "new_answers": "local:qwen3.5:9b"}
+    assert records.RecordsStage().settings() == {**written, "new_answers": "local:qwen3.5:9b"}
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    assert link.LinkStage().settings()["new_answers"] == "local:qwen3.5:9b"
+    monkeypatch.setenv("PIPELINE_METRIC_AGENT", "local:qwen3.5:9b")
+    assert records.RecordsStage().settings()["new_answers"] == "local:qwen3.5:9b"

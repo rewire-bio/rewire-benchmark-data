@@ -188,3 +188,16 @@ def test_a_pasted_find_line_still_opens(workspace: ws.Workspace) -> None:
     assert "Ours" in workspace.open("table:Table 1 :: Docking results on DUD-E. | row | A |")
     assert workspace.check("table:Table 1 :: anything", "Ours | 25.3") == (True, "")
     assert workspace.open("  section:Methods ").startswith("We report")
+
+
+def test_a_repository_the_works_metadata_records_is_read_though_the_text_does_not_link_it() -> None:
+    get, asked = fake_github(REPO_FILES)
+    recorded = ("https://github.com/lab/paper-code", "not an address")
+    space = ws.Workspace.build([("supplement", "notes.txt", b"hi")], get, recorded)
+    assert space.links["github"] == ["https://github.com/lab/paper-code"] and [r.slug for r in space.repos] == [
+        "lab/paper-code"
+    ]
+    assert any(d.locator == "code:lab/paper-code/src/score.py" for d in space.docs)
+    assert asked[0] == "https://api.github.com/repos/lab/paper-code/commits/HEAD"
+    unread = ws.Workspace.build([("supplement", "notes.txt", b"hi")], None, recorded)
+    assert unread.repos == [] and unread.links["github"] == ["https://github.com/lab/paper-code"]

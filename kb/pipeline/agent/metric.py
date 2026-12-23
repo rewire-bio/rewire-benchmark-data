@@ -82,6 +82,15 @@ GENERIC_NOTE = """
 Generic concepts: a label that gives a share or percentage of items (for example "Ess. (%)",
 "Shortfall (%)", "% of genes") and no more specific concept fits is "proportion"; a number of
 items is "count". Answer those concepts rather than "none" or leaving the label out.
+A more specific concept fits more often than the label shows. The share of the items there are to find
+that a method found (the fraction of all hits, positives or relevant items it recovered) is "recall";
+the share of the items a method picked that are right is "precision". Read how the paper or its code
+computes the value before answering "proportion": when the text gives only a name ("fraction of
+hits"), find its definition, in the methods or in a code file, and cite that.
+A metric taken at an operating point or under a condition (accuracy at 95% specificity as
+"test_acc_95spe", F1 at a threshold, a score on a split or over the top k) is the concept of that
+exact variant when the vocabulary has one, and otherwise its base metric: accuracy, F1 score. The
+condition is recorded elsewhere. Answer "none" only when no base metric fits either.
 """
 CONTEXT_NOTE = """
 Some labels give only a subset, split, category or statistic (for example "Missense", "split 1",
@@ -118,6 +127,7 @@ WORKSPACE_NUDGE = (
     "names a metric, with its concept number, the locator you opened and the exact words there."
 )
 SESSION_LABELS = 25  # labels asked in one agent session
+AGAIN_LABELS = 8  # labels a session skipped are asked again this many at a time
 READING_SHARE = 0.7  # of the context left after the prompt, for tool results and the model's turns
 # (tools.CALL_COST); the rest is headroom for the final record turn and estimate error
 
@@ -549,19 +559,33 @@ def nearest_first(headings: list[dict], ask_all: Any) -> dict[str, str | None]:
     one place of one table are one kind of thing: its most used SESSION_LABELS are asked first, and
     the rest only if one of those names a metric. A summary label ("mean" under "test_auroc") is
     asked last, and only where no other label named the heading: asked on its own, the agent gives
-    it the paper's main metric. `ask_all(batches)` gives {label: concept or None}."""
+    it the paper's main metric. `ask_all(batches)` gives {label: concept or None}.
+
+    A session that names a metric for some of its labels and says nothing of others has skipped
+    them (two answers for 25 labels, "Frac. hits (%)" not among them): those are asked once more,
+    a few at a time. A session that named nothing is left: its labels are not metrics."""
+
+    def skipped(batches: list[list[str]], got: dict[str, str | None]) -> list[list[str]]:
+        left = [x for batch in batches if any(got.get(y) for y in batch) for x in batch if x not in got]
+        return [left[i : i + AGAIN_LABELS] for i in range(0, len(left), AGAIN_LABELS)]
+
     named: dict[str, str | None] = {}
     deepest = max((len(h["labels"]) for h in headings), default=0)
     for depth in range(1, deepest + 2):
         tables = at_depth(headings, named, depth, last=depth > deepest)
         first = {caption: labels[:SESSION_LABELS] for caption, labels in tables.items()}
         got = ask_all(list(first.values()))
+        if again := skipped(list(first.values()), got):
+            got.update(ask_all(again))
         rest: list[list[str]] = []
         for caption, labels in tables.items():
             more = labels[SESSION_LABELS:]
             if any(got.get(label) for label in first[caption]):
                 rest += [more[i : i + SESSION_LABELS] for i in range(0, len(more), SESSION_LABELS)]
-        got.update(ask_all(rest))
+        more = ask_all(rest)
+        got.update(more)
+        if again := skipped(rest, more):
+            got.update(ask_all(again))
         named.update({label: got.get(label) for labels in tables.values() for label in labels})
     return named
 

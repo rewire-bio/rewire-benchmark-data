@@ -443,6 +443,30 @@ def test_metric_link_names_a_heading_the_rules_cannot():
     assert plain["counts"]["metric_from_link"] == 0
 
 
+def test_the_metric_step_is_asked_about_a_heading_the_rules_name_only_a_share_or_a_number():
+    caption = "Metrics evaluate enrichment and the fraction of hits found."
+    rows = [{**pred("p1", "41.0", ["Net", "Frac. hits (%)"], address="r1c1"), "column_labels": ["Frac. hits (%)"], "row_labels": ["Net"], "system": "Net", "caption": caption},
+            {**pred("p2", "12.0", ["Net", "Frac. kept (%)"], address="r1c2"), "column_labels": ["Frac. kept (%)"], "row_labels": ["Net"], "system": "Net", "caption": caption},
+            {**pred("p3", "0.9", ["Net", "AUROC"], address="r1c3"), "column_labels": ["AUROC"], "row_labels": ["Net"], "system": "Net", "caption": caption}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    assert records.Vocab().metric(rows[0], caption)[:2] == ("proportion", "caption")  # what the rules alone say
+    seen = []
+
+    def metrics(headings):
+        seen.extend(tuple(h["labels"]) for h in headings)
+        by = {tuple(h["labels"]): h["id"] for h in headings}
+        return {by[("Frac. hits (%)",)]: {"metric": "recall", "direction": "higher", "by": "agent"},
+                by[("Frac. kept (%)",)]: {"metric": "proportion", "direction": None, "by": "agent"}}
+
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), metrics=metrics)
+    by = {r["attributes"]["extraction_id"]: r["attributes"] for r in out["records"] if r["kind"] == "result"}
+    assert by["p1"]["metric"] == "recall" and by["p1"]["metric_direction"] == "higher"
+    assert by["p2"]["metric"] == "proportion" and by["p3"]["metric"] == "auroc"
+    assert sorted(seen) == [("Frac. hits (%)",), ("Frac. kept (%)",)] and out["counts"]["metric_from_link"] == 1
+    plain = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert sorted(r["attributes"]["metric"] for r in plain["records"] if r["kind"] == "result") == ["auroc", "proportion", "proportion"]
+
+
 def test_heading_context_is_the_caption_and_sentences_holding_the_label():
     long = "We report EF, the enrichment factor, " + "x" * 400
     rows = [{**pred("p1", "7.5", ["Net", "EF"], address="r1c1"), "column_labels": ["EF"], "row_labels": ["Net"], "system": "Net",

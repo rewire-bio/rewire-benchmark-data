@@ -10,6 +10,17 @@ Write the row whether the change is kept or not, so an idea that failed is not t
 run report (artifact of the run) holds the per-paper counts and, since round 9, examples of the
 cells each step lost.
 
+## Closed ideas
+
+Not to be tried again unless the person who closed it reopens it.
+
+- **Majority voting** (several runs of the same question, the answer most runs give). Closed by Tim,
+  23 Dec 2026. Tested on the metric agent (`--votes 3`, PR 768; `kb/pipeline/agent/rounds.md`, "Paid
+  models through OpenRouter" and "Research and candidate changes"): three votes scored 42 of 69 on
+  the hard set against 45, 34 and 42 for single runs, so it is steadier and not higher, at three
+  times the calls. The misses are systematic, the same in every run, which votes cannot fix. A vote
+  of three Claude models in the linker (round 19) was cancelled before it ran, on cost.
+
 | # | Date (UTC) | Run | Change tried | Cells | Extr. | Rec. | Linked | Metric | Ready (e2e) | Kept? |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 19 Dec 00:13 | 50412422737 | first full replay | 11,393 | | | | | 0.0007 | scoring artefact, fixed by PR 707 |
@@ -47,6 +58,9 @@ cells each step lost.
 | 30 | 23 Dec 07:30 | local, a2843169 then 8e2bd561, local model qwen3.5:9b | link: step two as an agent that looks in the knowledge graph (rdf-kg-mcp find, search, describe; PIPELINE_LINK_AGENT, PR 813), on the local model with every other answer stored; 2609.11877 alone | 269 (1 paper) | | | | | 0.584, then 0.632 | no gain: the first version lost 15 cells (Screen-kNN to a kNN record 9, Kimi-K2.6 to Kimi K3 5); with a match held when the record lacks a number of the name, and only names with a record to weigh put to the agent, it scores as without the agent (170 of 269). Link 971 s, then 489 s. It showed that the 8 "Random" cells were linked right all along and lost in the writer |
 | 30b | 23 Dec 07:42 | local, 7eb3a6e6, no agent | writer: a label the link stage puts under two systems is two configurations ("Random" is a baseline in two tables and a random initialisation in a third; the two unlinked values made a new system that took the shared configuration from the linked record) | 574 (2 papers) | | | | | 0.817 | yes: 2609.11877 170 to 176 of 269 (8 Random cells linked, 7 ready, 1 cell that was right only through the bug lost); zenodo.22998005 293 of 305, unchanged. Free |
 | 31 | 23 Dec 09:24 | local, 7eb3a6e6, local model qwen3.5:9b | all 18 one at a time with the matching agent and the writer fix; metric sessions and step one from stored answers | 871 | | | 0.899 | 0.832 | 0.832 | yes for the writer fix: 725 of 871, every paper but 2609.11877 as in round 29. The agent moved no cell on any paper: about 30 names matched to records, mostly right, all on cells the one-call step already got. Link 23 s to 29 min a paper on this model. The agent stays behind its switch, off by default, until scored on a stronger model |
+| 32 | 23 Dec 10:49 | local, ddfb222d, Claude Sonnet 5.5 on the machine's Claude Code sign-in (provider `subscription`, PR 814) | metric agent and matching agent on Sonnet, one-call questions on Sonnet; the paper's GitHub code in the agent's workspace; a heading the writer's rules name only proportion or count is also put to the metric step; labels a session left out are asked again; the reminder pass keeps the tools of an agent that read nothing. 12 scored papers one at a time | 871 | | | 0.899 | 0.855 | 0.855 | yes: 745 of 871. 2609.11877 176 to 203: the 27 "Frac. hits (%)" cells, which the caption rule had named proportion so the agent was never asked. sciadv.ady9432 16 to 9: Sonnet answered none for accuracy and F1 at a fixed specificity. No other paper moved. On Sonnet the matching agent gives the same link decisions as the one-call step. One code file opened in 12 papers (743439) |
+| 33 | 23 Dec 11:26 | local, ee3e8e32, same models | metric agent: the data files packed in a zip supplement are in the workspace; a metric at an operating point is its base metric when the vocabulary has no concept for the variant. Every metric session asked again (new prompt) | 871 | | | 0.899 | 0.863 | 0.863 | yes: 752 of 871, sciadv.ady9432 back to 16 of 16 and no cell lost on any paper. Left of 871: 31 not extracted, 26 not recorded, 31 at link, 31 at metric |
+| 33b | 23 Dec 11:00 | local, 0b7114f1 then ae1dec66, no model | scoring: do not join a store result to a gold cell in another sheet or data file (cell_truth) | 871 | | | | | | no, taken out: it dropped the 29 cells whose truth metric comes from another table that prints the same number (s41598 7, s41436 15, zenodo 7: written right, scored wrong) and with them 167 cells scored right, because a deposit prints one measurement in several files. The fault stays open: 21 of the 31 metric losses of round 33 are of this kind. A fix has to compare the row and column of the result's locator with the cell's headings |
 
 Free fixes found in round 10's examples, for the writer (records stage):
 - table headings taken for the system: "split 4", "mean", "median", "- hit labels", "- screen desc."
