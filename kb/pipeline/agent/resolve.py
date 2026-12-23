@@ -236,7 +236,12 @@ def resolve_paper(
     out: dict[str, dict[str, Any]] = {}
     for value in values:
         named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))
+        named = list(named)
         answer = next((a for a in named if applies(a, value)), None)  # the first label that names a system for it
+        if not answer and any(a and a["system"] for a in named):
+            # every name read for its labels belongs to another row: the model was asked and named
+            # no system for this value, which the link stage needs to know of a link it doubts
+            out[value.pred_id] = {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
         if answer:
             choice = answer.get("choice")
             out[value.pred_id] = {

@@ -1137,3 +1137,37 @@ def test_a_name_read_from_the_examples_row_does_not_name_other_rows():
     assert resolve.lent(caption) == [] and resolve.applies(caption, value("d", "SVD", "After SFT"))
     assert resolve.applies({"system": "X"}, value("e", "Y"))  # an answer stored before `beside` was kept
     assert not resolve.applies(None, value("f", "Y")) and not resolve.applies({"system": ""}, value("g", "Y"))
+
+
+def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_falls(linked, monkeypatch):
+    table = ("extractor", "T1")
+    read = {
+        (table, "C1"): {"system": "", "quote": ""},
+        (table, "AUROC"): {"system": "C1 net", "quote": "C1 net; AUROC", "beside": ["C1 net"], "choice": "new"},
+    }
+    monkeypatch.setattr(resolve, "read_systems", lambda groups, index, title, ask: read)
+    monkeypatch.setattr(resolve, "match_systems", lambda *a, **k: None)
+
+    def value(pred, *labels):
+        return ExtractedValue(pred_id=pred, kind="table", value="1", labels=list(labels), table_ref="T1")
+
+    values = [value("own", "C1 net", "AUROC"), value("other", "C5", "AUROC"), value("bare", "C1")]
+    out = resolve.resolve_paper(values, None, "T", "p", None, {}, None)
+    assert out["own"]["named"] == "C1 net" and out["own"]["new"] and "bare" not in out
+    assert out["other"] == {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
+
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    stage = link.LinkStage()
+
+    def systems(doubt, answers=None):
+        monkeypatch.setattr(link, "doubted", lambda items, out, cat: set(doubt))
+        if answers is not None:
+            monkeypatch.setattr(stage, "paid", lambda ctx, work: answers)
+        return {
+            d.pred_id: d.system for d in stage.run(make_work(), {"extract": EXTRACTION, **STORED}, linked).decisions
+        }
+
+    # through the real two-step path: value "a" (labels A, AUROC) is named only by the AUROC answer of another row
+    assert systems({"a"})["a"] is None  # the doubted link stood on nothing the model read for this row
+    assert systems(set(), {"a": out["other"], "b": out["other"]})["a"] == "model-a"  # a sure link is left alone
+    assert systems({"a"}, {})["a"] == "model-a"  # and a doubted one the model was not asked about stands
