@@ -220,6 +220,18 @@ def test_the_first_new_for_a_name_the_graph_holds_is_held_and_the_second_stands(
     assert call(failing, "match", question=1, record="new", why="") == "Recorded for question 1."
 
 
+def test_a_record_without_the_names_number_is_held_once() -> None:
+    answers: list[dict] = []
+    tools = match_agent.tools_for(
+        Graph([]), match_agent.Visible(catalogue(), "paper-x"), ["m-rand"], ["Random-2.6", "Random"], answers
+    )
+    held = call(tools, "match", question=1, record="c1", why="same family")
+    assert held.startswith("Not recorded yet. The name of question 1 carries 2.6") and answers == []
+    assert call(tools, "match", question=1, record="c1", why="a seed, not a version") == "Recorded for question 1."
+    assert call(tools, "match", question=2, record="c1", why="") == "Recorded for question 2."
+    assert [a["choice"] for a in answers] == ["m-rand", "m-rand"]
+
+
 def test_the_agent_answers_names_and_the_one_call_step_gets_what_it_leaves(tmp_path: Path, monkeypatch) -> None:
     offered = {"random": [("m-rand", "", "")], "assayformer (genept-pca)": [], "bpmf": [("zz", "", "")]}
     monkeypatch.setattr(

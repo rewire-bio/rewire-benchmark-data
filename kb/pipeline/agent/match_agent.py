@@ -42,7 +42,7 @@ from kb.pipeline.agent import harness
 from kb.pipeline.agent.harness import Task
 
 ENV, BUNDLE, COMMAND = "PIPELINE_LINK_AGENT", "PIPELINE_KG_BUNDLE", "KG_MCP_COMMAND"
-VERSION = "match-agent-2"  # part of every session's key: raise it when the tools or the rules change
+VERSION = "match-agent-3"  # part of every session's key: raise it when the tools or the rules change
 NAMES_PER_SESSION = 6  # a small model keeps track of a few names; each takes two or three lookups
 MAX_TURNS = 30
 EFFORT = "low"
@@ -51,6 +51,8 @@ SYSTEM_TYPE = "rb:System"
 RECORD = "id:"  # the graph's prefix for a store record: id:<record id>
 READY_SECONDS, CALL_SECONDS = 300, 120
 LITERAL = re.compile(r'"\^\^\S+$|"@[\w-]+$')  # the datatype or language written after a literal
+
+NUMBER = re.compile(r"\d+(?:\.\d+)*")
 
 GraphCall = Callable[[str, dict[str, Any]], dict[str, Any]]
 
@@ -303,7 +305,9 @@ def tools_for(graph: GraphCall, visible: Visible, shown: list[str], names: list[
 
     "new" is checked once: a small model answers "new" for every name without a lookup. The first
     "new" for a name is held when the graph has a visible record under that name; the agent is shown
-    those records and answers again, and its second "new" stands."""
+    those records and answers again, and its second "new" stands. A record is checked once too:
+    when the name carries a number the record does not ("Kimi-K2.6" for the record "Kimi K3"), the
+    agent is told so and answers again."""
     from claude_agent_sdk import tool
 
     seen = set(shown)
@@ -366,6 +370,17 @@ def tools_for(graph: GraphCall, visible: Visible, shown: list[str], names: list[
         found = None if given.lower() == "new" else visible.entity(picked(given, shown))
         if given.lower() != "new" and not found:
             return said(f'"{cut(given, 80)}" is not a system record. Answer with an id shown to you, or "new".')
+        if found and question not in checked:
+            checked.add(question)
+            record = visible.records[found[0]]
+            stated = " ".join(str(x) for x in (record.get("name"), record.get("description"), found[1]) if x)
+            missing = [n for n in NUMBER.findall(names[question - 1]) if n not in NUMBER.findall(stated)]
+            if missing:
+                return said(
+                    f"Not recorded yet. The name of question {question} carries {', '.join(missing)} and the record "
+                    f'"{record.get("name")}" does not. Another version is another system: answer "new", or this '
+                    "record again when the number is not a version."
+                )
         answers[:] = [a for a in answers if a["question"] != question]
         answers.append(
             {"question": question, "choice": found[0] if found else "new", "why": cut(args.get("why") or "", 200)}
