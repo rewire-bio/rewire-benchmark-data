@@ -192,6 +192,7 @@ class RecordsStage(Stage):
             entity_requests=out["entity_requests"],
             metric_requests=out["metric_requests"],
             counts=out["counts"],
+            fates=out.get("fates", []),
         )
 
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:

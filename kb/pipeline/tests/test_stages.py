@@ -1197,6 +1197,27 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     assert systems({"a"}, {"a": {**fuller, "new": False}})["a"] == "model-a"
     assert systems({"a"}, {"a": {**fuller, "new": True}})["a"] is None
 
+    # each decision says which rule or answer gave it
+    def why(doubt, answer):
+        monkeypatch.setattr(link, "doubted", lambda items, out, cat: set(doubt))
+        monkeypatch.setattr(stage, "paid", lambda ctx, work: {"a": answer, "gone": answer} if answer else {})
+        decisions = stage.run(make_work(), {"extract": EXTRACTION, **STORED}, linked).decisions
+        return next(d.why for d in decisions if d.pred_id == "a")
+
+    assert why(set(), None) == "free match"
+    assert why({"a"}, None) == "free match, doubted"
+    assert why({"a"}, out["other"]) == "free match, doubted; the model read only another row's names: link dropped"
+    assert why(set(), out["other"]) == "free match; the model read only another row's names"
+    assert why({"a"}, {**fuller, "new": False}).endswith(
+        "the model read 'Fast-BWA', which holds the record's name: link stands"
+    )
+    assert why({"a"}, {**fuller, "new": True}).endswith("the model read 'Fast-BWA' and step two answered new")
+    assert why(set(), {**fuller, "new": False}).endswith("the model read 'Fast-BWA' and no record matched")
+    assert why(set(), {**fuller, "system": "model-b"}).endswith(
+        "the model read 'Fast-BWA' and step two matched a record"
+    )
+    assert why(set(), {"system": None, "named": "", "new": False}) == "free match; the model read no name"
+
 
 UNDER = (
     b'<article><body><sec><title>Results</title><table-wrap id="t1"><label>Table 1</label>'
