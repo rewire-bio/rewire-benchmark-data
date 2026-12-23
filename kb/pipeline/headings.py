@@ -8,6 +8,15 @@ wrapper as the one table it is printed as. For each value of a later block, `hea
 that prints it there and gives the value the header cells above it that its labels lack.
 
 Only values of a later block (`...#1`, `...#2`) are touched, and only header cells are added.
+
+A second repair, `told_apart`, is for rows printed under the row they vary. A table prints a model
+in one row and a variant of it in the next, with only the change in the first column ("GLM-5.1",
+then "- hit labels"; "Gemini-3.1-Pro", then "w/o labels"). The extractor gives the variant row its
+own text and the group title, so the same variant under five models is five values with the same
+labels, and all but one are dropped as copies. Where values of one table share their labels but
+are printed in different rows, each gets the first-column text of the row it stands under: the
+nearest row above whose first-column text is printed once in that column. A group is left as it
+is unless every one of its rows has such a row and no two share it.
 """
 
 from __future__ import annotations
@@ -59,6 +68,59 @@ def headed(doc: Extraction, document: Document, placed: list[dict[str, Any]]) ->
         if isinstance(rows, list) and isinstance(columns, list) and [*rows, *columns] == record.labels:
             update = {"labels": [*rows, *new, *columns], "column_labels": [*new, *columns]}
         changed[record.pred_id] = record.model_copy(update=update)
+    if not changed:
+        return doc
+    return doc.model_copy(update={"records": [changed.get(r.pred_id, r) for r in doc.records]})
+
+
+def under(table: Table, row: int, first: dict[int, str], once: set[str]) -> int | None:
+    """The row a row stands under: the nearest one above whose first-column text the column prints
+    once. A row of one cell (a group's title) or a header row ends the search."""
+    width = {r: sum(1 for c in table.cells if c.row == r) for r in range(1, row)}
+    heads = {c.row for c in table.cells if c.header}
+    for above_row in range(row - 1, 0, -1):
+        text = first.get(above_row)
+        if above_row in heads or width[above_row] < 2 or not text:
+            return None
+        if text in once:
+            return above_row
+    return None
+
+
+def told_apart(doc: Extraction, document: Document) -> Extraction:
+    cells = {(c.address.file, c.address.value): (t, c) for t in document.tables for c in t.cells}
+    groups: dict[tuple, list[tuple[ExtractedValue, Table, Cell]]] = {}
+    printed: dict[tuple[str, int], list[str]] = {}  # the labels the extractor gave the values of each row
+    for record in doc.records:
+        found = cells.get((record.printed_at.file, record.printed_at.value)) if record.printed_at else None
+        if not found:
+            continue
+        table, cell = found
+        printed.setdefault((table.id, cell.row), []).extend(record.labels)
+        groups.setdefault((table.id, cell.col, tuple(record.labels)), []).append((record, table, cell))
+    changed: dict[str, ExtractedValue] = {}
+    for (_, _, labels), group in groups.items():
+        table = group[0][1]
+        if len({cell.row for _, _, cell in group}) < 2:
+            continue
+        first = {c.row: squash(c.text) for c in table.cells if c.col == 1}
+        texts = list(first.values())
+        once = {t for t in texts if t and texts.count(t) == 1}
+        rows = {cell.row: under(table, cell.row, first, once) for _, _, cell in group}
+        if None in rows.values() or len(set(rows.values())) < len(rows):
+            continue
+        for record, _, cell in group:
+            parent = first[rows[cell.row]]
+            written = next((x for x in printed.get((table.id, rows[cell.row]), []) if squash(x) == parent), None)
+            name = written or next(c.text for c in table.cells if c.col == 1 and c.row == rows[cell.row])
+            own = first.get(cell.row)
+            at = next((i for i, x in enumerate(labels) if squash(x) == own), len(labels))
+            update: dict[str, Any] = {"labels": [*labels[:at], name, *labels[at:]]}
+            row_labels = (record.model_extra or {}).get("row_labels")
+            if isinstance(row_labels, list) and list(labels[: len(row_labels)]) == row_labels:
+                cut = min(at, len(row_labels))
+                update["row_labels"] = [*row_labels[:cut], name, *row_labels[cut:]]
+            changed[record.pred_id] = record.model_copy(update=update)
     if not changed:
         return doc
     return doc.model_copy(update={"records": [changed.get(r.pred_id, r) for r in doc.records]})

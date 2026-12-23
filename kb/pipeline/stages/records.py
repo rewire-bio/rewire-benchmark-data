@@ -130,6 +130,7 @@ class RecordsStage(Stage):
         if isinstance(structured, Structured):
             placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
             extraction = headings.headed(extraction, structured.document, placed)
+            extraction = headings.told_apart(extraction, structured.document)
             extraction = arrows.tied(extraction, structured.document)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
