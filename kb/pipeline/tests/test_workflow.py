@@ -336,3 +336,19 @@ def test_extractor_tables_show_their_caption_and_sentence(index) -> None:
     )
     assert "Table: Table 9" in run.read_text and "Caption: Nine." in run.read_text
     assert workflow.whole(None) == 0 and workflow.numbers(list(range(50))).endswith("and more")
+
+
+def test_phases_reads_one_batch_of_a_table_per_pass_in_the_same_session(index, tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(workflow, "PER_PASS", 2)
+    seen: list = []
+    # two batches (questions 1 and 2, then 3); the first pass leaves question 2 and is told so
+    out = resolved(index, tmp_path, "phases", [READ_ALL[:2], READ_ALL[2:3], READ_ALL[3:], list(LINK_ALL)], seen)
+    assert out["a"]["system"] == "m-sel" and len(seen) == 4
+    prompts = [prompt for prompt, _ in seen]
+    assert "READ PHASE" in prompts[0] and "Question 2:" in prompts[0] and "Question 3:" not in prompts[0]
+    assert (
+        "no answer yet: 2." in prompts[1] and prompts[2].startswith("The next table.") and "Question 3:" in prompts[2]
+    )
+    assert "Accuracy of callers." in prompts[2] and [o.resume for _, o in seen] == [None, "s", "s", "s"]
+    monkeypatch.setattr(resolve, "resolve_paper", lambda *a: {"fell": "back"})
+    assert resolved(index, tmp_path / "b", "phases", [READ_ALL[:3], []], []) == {"fell": "back"}

@@ -54,10 +54,11 @@ from kb.pipeline.structure.store import Index
 
 ENV = "PIPELINE_WORKFLOW"
 SHAPES = ("phases", "gated", "subagents")
-VERSION = "workflow-1"  # part of every run's key: raise it when the prompts, tools or rules change
+VERSION = "workflow-2"  # part of every run's key: raise it when the prompts, tools or rules change
 SERVER = "paper"
 EFFORT = "low"
 MAX_QUESTIONS = 150  # a paper with more labels than this is left to the two-step linker
+PER_PASS = 25  # labels of one table put to the agent together, as the two-step linker does
 MOST = "PIPELINE_WORKFLOW_MAX_LABELS"  # another limit, to try a large paper in one session
 MAX_NAMES = 60  # distinct names matched by the agent; the rest go to the one-call step
 READ_TURNS, LINK_TURNS, NUDGE_TURNS, LEAD_TURNS = 60, 80, 30, 40
@@ -193,19 +194,24 @@ class Run:
         self.values = values
         self.place = {value.pred_id: resolve.table_of(value, index) for value in values}
         self.questions: list[tuple[tuple[str, str], str, list[ExtractedValue]]] = []
-        lines = [f"Paper: {title}"]
+        # the questions in batches: one table at a time, at most PER_PASS labels of it
+        self.batches: list[tuple[str, list[int]]] = []
         for key, labels in resolve.grouped(values, self.place).items():
             asked = sorted(labels.items(), key=lambda kv: -len(kv[1]))[: resolve.ASKED_PER_TABLE]
-            lines += ["", "-----", *self.table_lines(key, asked), ""]
-            for label, held in asked:
-                self.questions.append((key, label, held))
-                with_it = " | ".join(x for x in resolve.labels_of(held[0]) if x != label)
-                lines += [f"Question {len(self.questions)}: {label}", f"  a value printed there: {held[0].value}"]
-                lines += [f"  its other labels: {with_it}"] if with_it else []
-                context = getattr(held[0], "context", None)
-                if context and key[0] != "store":
-                    lines.append(f"  sentence: {resolve.cut(str(context), resolve.SENTENCE_CHARS)}")
-        self.read_text = "\n".join(lines)
+            about = self.table_lines(key, asked)
+            for start in range(0, len(asked), PER_PASS):
+                lines, held_here = ["-----", *about, ""], []
+                for label, held in asked[start : start + PER_PASS]:
+                    self.questions.append((key, label, held))
+                    held_here.append(len(self.questions))
+                    with_it = " | ".join(x for x in resolve.labels_of(held[0]) if x != label)
+                    lines += [f"Question {len(self.questions)}: {label}", f"  a value printed there: {held[0].value}"]
+                    lines += [f"  its other labels: {with_it}"] if with_it else []
+                    context = getattr(held[0], "context", None)
+                    if context and key[0] != "store":
+                        lines.append(f"  sentence: {resolve.cut(str(context), resolve.SENTENCE_CHARS)}")
+                self.batches.append(("\n".join(lines), held_here))
+        self.read_text = "\n\n".join([f"Paper: {title}", *(text for text, _ in self.batches)])
         self.seen = [squashed(self.read_text)]  # what the agent has been shown: a quote must be in it
         self.read: dict[int, dict[str, str]] = {}  # question number -> system, change, quote
         self.phase = "read"
@@ -574,6 +580,10 @@ def options_for(on: tuple[str, str, str, str], tools: list[Any], turns: int, **m
     )
 
 
+def resumed(options: Any, meter: Meter, turns: int) -> Any:
+    return dataclasses.replace(options, resume=meter.session, max_turns=turns)
+
+
 def read_nudge(run: Run) -> str:
     return f"These read questions have no answer yet: {numbers(run.unread())}. Call name for each of them now."
 
@@ -586,11 +596,17 @@ async def phases(run: Run, on: tuple[str, str, str, str], query: harness.QueryFn
     """Code owns the order: read, gate, link, in one session resumed with the next phase's tools."""
     reading = [*run.store_tools(), run.name_tool()]
     options = options_for(on, reading, run.turns()[0])
-    if not await meter.ask(query, "read", READ_NOTE + "\n" + run.read_text, options):
-        return
-    if run.unread():
-        again = dataclasses.replace(options, resume=meter.session, max_turns=NUDGE_TURNS)
-        await meter.ask(query, "read", read_nudge(run), again)
+    # one table's labels at a time, each pass resuming the session, so every table is read with
+    # the ones before it in mind and no pass holds more than PER_PASS questions
+    for n, (text, asked) in enumerate(run.batches):
+        first = n == 0
+        prompt = f"{READ_NOTE}\nPaper: {run.title}\n\n{text}" if first else f"The next table.\n\n{text}"
+        if not await meter.ask(query, "read", prompt, options if first else resumed(options, meter, READ_TURNS)):
+            return
+        left = [q for q in asked if q not in run.read]
+        if left:
+            nudge = f"These read questions have no answer yet: {numbers(left)}. Call name for each of them now."
+            await meter.ask(query, "read", nudge, resumed(options, meter, NUDGE_TURNS))
     if run.unread():
         return  # the gate holds: nothing is linked from a half-read paper
     run.close_read()
