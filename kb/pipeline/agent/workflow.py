@@ -507,6 +507,7 @@ class Meter:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
         self.usage: dict[str, float] = {}
+        self.usage_all: dict[str, float] = {}  # with the sub-agents' tokens, which `usage` leaves out
         self.turns = 0
         self.passes: list[dict[str, Any]] = []
         self.session = ""
@@ -525,6 +526,10 @@ class Meter:
         for key, value in (result.usage or {}).items():
             if isinstance(value, int | float):
                 self.usage[key] = self.usage.get(key, 0) + value
+        for stats in (getattr(result, "model_usage", None) or {}).values():
+            for key, value in stats.items():
+                if key.endswith("Tokens") and not key.startswith("max") and isinstance(value, int | float):
+                    self.usage_all[key] = self.usage_all.get(key, 0) + value
         self.turns += result.num_turns or 0
         self.session = result.session_id or self.session
         self.passes.append({
@@ -713,6 +718,7 @@ def resolve_paper(
         "turns": meter.turns,
         "tools": dict(Counter(c["tool"] for c in meter.calls)),
         "usage": meter.usage,
+        "usage_all": meter.usage_all,
         "refused": dict(run.refused),
         "unquoted": run.unquoted,
         "passes": meter.passes,
@@ -732,5 +738,5 @@ def ledger(cache: Path, line: dict[str, Any]) -> None:
     cache.mkdir(parents=True, exist_ok=True)
     with (cache / "workflow-ledger.jsonl").open("a") as out:
         out.write(json.dumps(line, ensure_ascii=False) + "\n")
-    short = {k: v for k, v in line.items() if k not in ("usage", "passes", "tools")}
+    short = {k: v for k, v in line.items() if k not in ("usage", "usage_all", "passes", "tools")}
     print(f"WORKFLOW {json.dumps(short, ensure_ascii=False)}")
