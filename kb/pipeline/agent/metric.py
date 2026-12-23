@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from kb.pipeline import legacy
-from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task
+from kb.pipeline.agent.harness import BudgetExceeded, Runner, Task, graph_version
 from kb.pipeline.agent.paper import READING_NOTE, VIEW_NOTE, Paper, Vision, reading_tools
 from kb.pipeline.agent.tools import CALL_COST, RESULT_CHARS, TOKEN_SCALE, Transcript, tokens, workspace_tools
 from kb.pipeline.agent.workspace import Workspace
@@ -321,10 +321,12 @@ paper: the graph may already hold results of this paper, and those are not evide
 
 
 def knowledge_graph(environ: dict[str, str] | None = None) -> dict[str, Any] | None:
-    """The knowledge graph's MCP server (rdf-kg-mcp over stdio) when PIPELINE_KG_BUNDLE names a bundle."""
+    """The knowledge graph's MCP server (rdf-kg-mcp over stdio) when PIPELINE_METRIC_KG=1 and
+    PIPELINE_KG_BUNDLE names a bundle. The bundle alone does not switch it on: the linker's matching
+    agent uses the same bundle, and the metric sessions' stored answers were made without the graph."""
     environ = os.environ if environ is None else environ
     bundle = environ.get("PIPELINE_KG_BUNDLE", "").strip()
-    if not bundle:
+    if not bundle or environ.get("PIPELINE_METRIC_KG", "").strip() not in ("1", "true", "on"):
         return None
     return {"type": "stdio", "command": environ.get("KG_MCP_COMMAND", "rdf-kg-mcp"), "args": ["serve", bundle]}
 
@@ -405,7 +407,7 @@ def workspace_task(
     if graph:
         task.system += KG_NOTE
         task.servers, task.server_tools = {KG_SERVER: graph}, [f"mcp__{KG_SERVER}__{t}" for t in KG_TOOLS]
-        task.extra["kg"] = [Path(graph["args"][-1]).name, *KG_TOOLS]
+        task.extra["kg"] = [graph_version(graph["args"][-1]), *KG_TOOLS]
     return task, labels, concepts
 
 

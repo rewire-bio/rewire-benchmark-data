@@ -410,10 +410,13 @@ def test_the_knowledge_graph_joins_the_session_when_a_bundle_is_named(monkeypatc
     assert plain.servers == {} and "kg" not in plain.extra and metric.knowledge_graph({}) is None
     monkeypatch.setenv("PIPELINE_KG_BUNDLE", "/data/kg-2026-12-22.tar.gz")
     monkeypatch.setenv("KG_MCP_COMMAND", "/opt/bin/rdf-kg-mcp")
+    alone, *_ = metric.workspace_task("DockBench", HEADINGS, Vocab(), space(), ["EF1%"])
+    assert alone.servers == {} and alone.extra == plain.extra  # the bundle is the linker's too: it switches nothing on
+    monkeypatch.setenv("PIPELINE_METRIC_KG", "1")
     task, *_ = metric.workspace_task("DockBench", HEADINGS, Vocab(), space(), ["EF1%"])
     assert task.servers == {
         "kg": {"type": "stdio", "command": "/opt/bin/rdf-kg-mcp", "args": ["serve", "/data/kg-2026-12-22.tar.gz"]}
     }
     assert task.server_tools == ["mcp__kg__find_entity", "mcp__kg__search", "mcp__kg__describe_resource"]
-    assert task.extra["kg"][0] == "kg-2026-12-22.tar.gz" and "knowledge graph" in task.system
+    assert task.extra["kg"][0] == "2026-12-22" and "knowledge graph" in task.system
     assert task.system.startswith(plain.system) and task.extra != plain.extra

@@ -204,7 +204,11 @@ class LinkStage(Stage):
         if matcher == "model":
             return {"matcher": matcher, "voters": legacy.module("link_model").voters(), **context}
         if matcher == "resolve":
-            return {"matcher": matcher, "model": os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL}
+            from kb.pipeline.agent import match_agent  # here, not at the top, as in `resolved`
+
+            model = os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL
+            # The matching agent's part is left out when it is off, so outputs made without it stay current.
+            return {"matcher": matcher, "model": model, **match_agent.setting()}
         return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:
@@ -212,6 +216,8 @@ class LinkStage(Stage):
         if self.settings()["matcher"] == "model":
             files += ["link_model.py", "prompts/pick_system.md"]
         own = [AGENT / "resolve.py", AGENT / "context_probe.py"] if self.settings()["matcher"] == "resolve" else []
+        if "match_agent" in self.settings():
+            own += [AGENT / "match_agent.py", AGENT / "harness.py"]
         # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
@@ -245,7 +251,10 @@ class LinkStage(Stage):
         """The ranked matcher's decision for each value, and the two-step linker's system where it found none."""
         structured = inputs["structure"]
         assert isinstance(structured, Structured)
-        from kb.pipeline.agent import resolve  # here, not at the top: its probe imports e2e, which imports the stages
+        from kb.pipeline.agent import (
+            match_agent,
+            resolve,
+        )  # here, not at the top: the probe imports e2e, which imports the stages
 
         index = store_index(structured, ctx)
         model = self.settings()["model"]
@@ -257,7 +266,18 @@ class LinkStage(Stage):
                 # 12,000 cut DeepSeek's replies short on long tables; a cut reply is paid for and gives nothing
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=RESOLVE_TOKENS)["data"]
 
-            return resolve.resolve_paper(left, index, work.title or "", paper, cat, cat.store.records, ask, known)
+            return resolve.resolve_paper(
+                left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names
+            )
+
+        # With the matching agent on, step two can look in the knowledge graph (match_agent.py); the
+        # agent draws on the run's one budget, as the metric agent does.
+        on, match_names = match_agent.chosen(), None
+        if on:
+            cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
+            match_names = ctx.settings.get("match_agent", match_agent.matcher)(
+                on, cache, ctx.budget.cap_usd, ctx.budget
+            )
 
         # The free matcher's sure links are kept; the model is asked about the values it left unlinked and
         # about the links it made on thin grounds, which stand unless the model reads another system.
