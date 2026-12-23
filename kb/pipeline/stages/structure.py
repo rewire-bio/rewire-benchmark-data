@@ -43,7 +43,7 @@ CACHE = Path(__file__).resolve().parents[2] / "experiments/.cache"  # kept betwe
 
 def chosen_reader() -> str:
     name = os.environ.get("PIPELINE_TABLE_READER") or ""
-    if name and name != RULES and name not in table_reader.PRICES:
+    if name and name != RULES and not table_reader.priced(name):
         raise ValueError(
             f"PIPELINE_TABLE_READER must be {RULES} or one of {', '.join(table_reader.PRICES)}, not {name!r}"
         )

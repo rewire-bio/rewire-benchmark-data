@@ -93,15 +93,46 @@ def http_post(payload: dict) -> dict:  # pragma: no cover - network
         return json.loads(response.read())
 
 
+PLAN = "subscription:"  # Claude through this machine's Claude Code sign-in (kb/experiments/llm.py): no key, no charge
+TABLES_SCHEMA = {"type": "object", "required": ["tables"], "properties": {"tables": {"type": "array"}}}
+
+
+def plan_content(payload: dict) -> list[dict]:
+    """The request's content as the blocks the sign-in route takes: an image sent as a data URL
+    becomes an image block."""
+    out = []
+    for part in payload["messages"][0]["content"]:
+        if part["type"] == "image_url":
+            media, data = part["image_url"]["url"].removeprefix("data:").split(";base64,", 1)
+            out.append({"type": "image", "source": {"type": "base64", "media_type": media, "data": data}})
+        elif part["type"] == "text":
+            out.append(part)
+    return out
+
+
+def plan_post(payload: dict, chat: Any = None) -> dict:
+    """The reader's request answered through the sign-in, in the shape `Reader.ask` reads."""
+    from kb.pipeline import legacy
+
+    chat = chat or legacy.module("llm").subscription_chat
+    record = chat(payload["model"].removeprefix(PLAN), "", plan_content(payload), TABLES_SCHEMA, MAX_TOKENS)
+    return {"choices": [{"message": {"content": json.dumps(record["data"]) if record["data"] else ""}}], "usage": {}}
+
+
+def priced(model: str) -> bool:
+    return model in PRICES or model.startswith(PLAN)
+
+
 class Reader:
     """A `pdf.Transcribe` that asks one model, with stored answers and a spend cap. The arm is what
     the model is shown: the page image and its text layer (`page`), the image alone (`image`), the
     text layer alone (`text`), the page as a PDF file (`pdf`), or cropped bands with the text layer (`crop`)."""
 
     def __init__(self, cache: Path, cap_usd: float, model: str, arm: str = "page", post: Any = None):
-        if model not in PRICES or arm not in PROMPTS:
+        if not priced(model) or arm not in PROMPTS:
             raise ValueError(f"no pinned price for {model}, or no arm {arm}")
-        self.cache, self.cap_usd, self.model, self.arm, self.post = cache, cap_usd, model, arm, post or http_post
+        self.cache, self.cap_usd, self.model, self.arm = cache, cap_usd, model, arm
+        self.post = post or (plan_post if model.startswith(PLAN) else http_post)
         self.spent = 0.0
         self.lock = threading.Lock()
         self.counts = {"stored": 0, "paid": 0, "over the cap": 0, "no answer": 0}
@@ -136,7 +167,7 @@ class Reader:
             with self.lock:
                 self.counts["stored"] += 1
             return json.loads(path.read_text())["tables"]
-        price_in, price_out = PRICES[self.model]
+        price_in, price_out = PRICES.get(self.model, (0.0, 0.0))  # the sign-in is not charged by the call
         worst = ((IMAGE_TOKENS + len(text) / 2.5) * price_in + MAX_TOKENS * price_out) / 1_000_000
         with self.lock:
             if self.spent + worst > self.cap_usd:
@@ -233,7 +264,9 @@ def warm(reader: Reader, files: list[tuple[str, str, str, bytes]], workers: int 
     """Ask for every page that seems to hold a table, several at a time, so the build that follows
     replays stored answers. Returns the pages asked."""
     asks = [page for _, _, _, data in files for page in pages(data) if pdf.has_table(page[2])]
-    with ThreadPoolExecutor(workers) as pool:
+    with ThreadPoolExecutor(
+        1 if str(getattr(reader, "model", "")).startswith(PLAN) else workers
+    ) as pool:  # a sign-in is one person's plan
         list(pool.map(lambda page: reader(*page), asks))
     return len(asks)
 
