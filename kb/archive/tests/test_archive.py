@@ -932,6 +932,35 @@ def test_the_bytes_of_a_withdrawn_file_go_and_the_inventories_say_what_was_there
     if importlib.util.find_spec("ocfl"):
         assert validate.validate(str(existing)) == (True, 2, 2)
 
+    # the copy afterwards proves it: the log is there, the bytes are gone, and an address into the zip
+    # leads to each member's file
+    index = tmp_path / "out3/index"
+    purged = json.loads((out / "purge.json").read_text())["removed"]
+    said, wrong = withdraw.proof(existing, purged, index)
+    assert wrong == [] and said == [
+        "papers/doi/10.1000_x: 5 files under logs/",
+        f"papers/doi/10.1000_x: 3 of 3 addresses into supplements/supplementaryFiles.zip lead to the member's file, "
+        f"for one {zip_sha[:12]} + Table S1.csv -> archive/papers/doi/10.1000_x/v2/content/supplements/supplementaryFiles/Table_S1.csv"]
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "proof", "--root", str(existing), "--purged", str(out / "purge.json"),
+                                      "--index", str(index)])
+    assert withdraw.main() == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"objects_checked": 1, "packed_files_followed": 1, "wrong": 0}
+    broken = tmp_path / "broken"
+    shutil.copytree(existing, broken)
+    shutil.rmtree(broken / rel / "logs")
+    (broken / rel / "v2/content/supplements/supplementaryFiles/Table_S1.csv").write_bytes(b"changed")
+    (broken / rel / "v1/content/supplements").mkdir(parents=True, exist_ok=True)
+    (broken / rel / "v1/content/supplements/supplementaryFiles.zip").write_bytes(b"back")
+    assert withdraw.proof(broken, purged, index)[1] == [
+        f"{rel}: no old root inventory under logs/", f"{rel}: no withdrawn.json names supplements/supplementaryFiles.zip",
+        f"{rel}: v1/content/supplements/supplementaryFiles.zip is still there",
+        f"{rel}: {zip_sha[:12]} + Table S1.csv does not lead to a file with sha256 {ocfl.sha256(made['csv'])[:12]}"]
+    monkeypatch.setattr(sys, "argv", ["withdraw.py", "proof", "--root", str(broken), "--purged", str(out / "purge.json"),
+                                      "--index", str(index)])
+    assert withdraw.main() == 1 and "WRONG: " in capsys.readouterr().out
+    (index / "withdrawn.jsonl").write_text("")
+    assert withdraw.proof(existing, purged, index)[1] == [f"{rel}: supplements/supplementaryFiles.zip is not in index/withdrawn.jsonl"]
+
     # done once: a second run finds nothing, and the next build changes nothing and reads the work back whole
     nothing = {"removed": [], "held_back": []}
     assert withdraw.run(existing, tmp_path / "p3", "2026-12-23", approved, False) == nothing
