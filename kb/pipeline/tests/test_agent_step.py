@@ -42,6 +42,40 @@ def test_files_of_keeps_readable_article_and_data_files() -> None:
     assert files == [("article-pdf", SHA[:12] + ".pdf", b"%PDF"), ("supplement", SHEET[:12] + ".csv", b"a,b\n1,2\n")]
 
 
+def zipped(members: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return buffer.getvalue()
+
+
+def test_files_of_takes_the_data_files_packed_in_a_zip_supplement(monkeypatch: pytest.MonkeyPatch) -> None:
+    pack = zipped(
+        {
+            "s/data_file_s2.xlsx": b"sheet",
+            "s/data_file_s1.csv": b"a,b\n",
+            "s/readme.txt": b"no",
+            "__MACOSX/s/x.csv": b"no",
+            "s/.hidden.csv": b"no",
+            "s/big.tsv": b"0123456789",
+            "s/": b"",
+        }
+    )
+    monkeypatch.setattr(step, "PACKED_BYTES", 5)
+    assert step.packed(pack) == [("data_file_s1.csv", b"a,b\n"), ("data_file_s2.xlsx", b"sheet")]
+    monkeypatch.setattr(step, "PACKED_FILES", 1)
+    assert step.packed(pack) == [("data_file_s1.csv", b"a,b\n")]
+    book = zipped({"xl/workbook.xml": b"<x/>", "[Content_Types].xml": b"<x/>"})
+    assert step.packed(book) == [("workbook.xlsx", book)]  # a workbook under a media type that does not say so
+    assert step.packed(b"png") == [] and step.packed(b"PK\x03\x04 not a zip") == [] and step.packed(b"") == []
+    files = step.files_of(work(), {OTHER: pack}.get)
+    assert files == [("supplement", OTHER[:12] + "-data_file_s1.csv", b"a,b\n")]
+
+
 def test_metrics_builds_the_workspace_once_and_asks_strictly(monkeypatch: pytest.MonkeyPatch) -> None:
     built, seen = [], {}
     monkeypatch.setattr(

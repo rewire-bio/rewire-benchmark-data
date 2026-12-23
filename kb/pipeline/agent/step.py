@@ -12,7 +12,9 @@ locators. Unset or `workspace`, the agent parses the files itself, as before.
 
 from __future__ import annotations
 
+import io
 import os
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,8 @@ DATA_MEDIA = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
     "application/vnd.ms-excel.sheet.macroenabled.12": ".xlsm",
 }
+PACKED_SUFFIXES = frozenset(DATA_MEDIA.values())
+PACKED_FILES, PACKED_BYTES = 20, 50_000_000  # the most data files taken from one zip, and the largest
 HERE = Path(__file__).parent
 CODE = [
     HERE / f for f in ("step.py", "metric.py", "harness.py", "tools.py", "workspace.py", "paper.py", "store_space.py")
@@ -74,11 +78,34 @@ def files_of(work: Any, read: Callable[[str], bytes | None]) -> list[tuple[str, 
         elif f.media_type in DATA_MEDIA:
             name = f.sha256[:12] + DATA_MEDIA[f.media_type]
         else:
+            data = read(f.sha256)
+            out.extend((f.role, f"{f.sha256[:12]}-{name}", inner) for name, inner in packed(data or b""))
             continue
         data = read(f.sha256)
         if data is not None:
             out.append((f.role, name, data))
     return out
+
+
+def packed(data: bytes) -> list[tuple[str, bytes]]:
+    """(name, bytes) of the data files inside a zip archive: a publisher often serves a paper's
+    workbooks as one zip ("data_files_s1_and_s2.zip"), and the tables the values were read from
+    are in there. A workbook served under a media type that does not say so is given whole."""
+    if data[:4] != b"PK\x03\x04" or not zipfile.is_zipfile(io.BytesIO(data)):
+        return []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        infos = [i for i in z.infolist() if not i.is_dir()]
+        if any(i.filename == "xl/workbook.xml" for i in infos):
+            return [("workbook.xlsx", data)]
+        wanted = [
+            i
+            for i in sorted(infos, key=lambda i: i.filename)
+            if Path(i.filename).suffix.lower() in PACKED_SUFFIXES
+            and not Path(i.filename).name.startswith((".", "~"))
+            and "__MACOSX" not in i.filename
+            and i.file_size <= PACKED_BYTES
+        ]
+        return [(Path(i.filename).name, z.read(i)) for i in wanted[:PACKED_FILES]]
 
 
 def repositories(environ: dict[str, str] | None = None) -> bool:
