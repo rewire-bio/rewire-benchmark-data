@@ -670,21 +670,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             out[config_id]["links"] = [{"relation": "configuration_of", "target_id": system_id}]
         counts["system_created"] += 1
 
-    def alone(keys: list[str]) -> None:
-        """Judge these labels on their own; one judged a system becomes a system with its configuration."""
-        kinds = systems([requests[k] for k in keys], title) if systems and keys else {}
-        for key in keys:
-            req = requests[key]
-            if kinds.get(req["name"]):
-                create(req["name"], kinds[req["name"]], [req["configuration"]],
-                       "Created from a result label judged to name a system; no record in the catalogue matched it.")
-                del requests[key]
-
-    # A label the link stage read under another name ("- hit labels" under "GLM-5.1") waits for that
-    # name: judged on its own first, it became a system of its own whenever the judge took an
-    # ablation row for a method, and the same paper linked or lost those values from run to run.
-    waiting = [k for k, r in requests.items() if r.get("named") and r["named"].casefold() != k]
-    alone([k for k in requests if k not in waiting])
+    kinds = systems(list(requests.values()), title) if systems and requests else {}
+    for key, req in list(requests.items()):
+        if kinds.get(req["name"]):
+            create(req["name"], kinds[req["name"]], [req["configuration"]],
+                   "Created from a result label judged to name a system; no record in the catalogue matched it.")
+            del requests[key]
     # Second pass. A label not judged a system ("TF", "100M") may stand under a system the link stage
     # read from the paper ("ichorCNA", "GenomeOcean"): those names are judged, and one that names a
     # system becomes one record with every such label as its configuration. A label the judge refused
@@ -709,7 +700,6 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                    "no record in the catalogue matched it.")
             for k in group["keys"]:
                 del requests[k]
-    alone([k for k in waiting if k in requests])  # the name read for them was not judged a system
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
