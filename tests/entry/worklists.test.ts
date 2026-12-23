@@ -7,7 +7,9 @@ import type { RecordEntry } from "../../scripts/omics/schema";
 import { catalogueText } from "../../lib/catalogue-text";
 import { folderWith, runScript } from "../helpers/run-script";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const record = (id: string, kind: string, name: string, over: Partial<RecordEntry> = {}) =>
   ({ id, kind, name, links: [], attributes: {}, source_ids: [], ...over }) as unknown as RecordEntry;
