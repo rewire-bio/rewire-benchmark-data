@@ -134,11 +134,19 @@ def test_a_table_no_label_names_is_asked_as_a_whole(tmp_path: Path) -> None:
             yield m
 
     runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=query)
+    stat = {**shots, "id": "s3", "labels": ["Marine", "t"]}
     decided, _ = metric.decide(
-        [shots, bare, HEADINGS[1]], Vocab(), runner, {}, {}, spaces={"p1": space()}, tweaks=frozenset({"nearest-first"})
+        [shots, bare, stat, HEADINGS[1]],
+        Vocab(),
+        runner,
+        {},
+        {},
+        spaces={"p1": space()},
+        tweaks=frozenset({"nearest-first"}),
     )
     assert decided["s1"] == {"metric": "area-under-roc", "by": "agent", "direction": "higher"}
     assert decided["s2"]["metric"] is None  # no caption, so no table to ask about
+    assert decided["s3"]["metric"] is None  # a t statistic beside the scores
     whole = next(p for p in prompts if table in p)
     assert "Caption: Few-shot  results" in whole and "AUROC" not in whole.split("Labels:")[1]
 

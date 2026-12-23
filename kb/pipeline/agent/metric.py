@@ -562,6 +562,8 @@ def at_depth(headings: list[dict], named: dict[str, str | None], depth: int, las
 
 
 WHOLE_CHARS = 120
+# a column of a test statistic or a sample size beside the scores is not what the table measures
+STATISTIC = re.compile(r"(?:[tpnzq]|df|se|sd|std|sem|ci|[tpqz][- ]?(?:val(?:ue)?|stat(?:istic)?)s?)$", re.I)
 WHOLE_TABLES = 4  # a session shows at most five captions
 
 
@@ -720,7 +722,9 @@ def decide(
         for heading in by_paper[paper]:
             hit = nearest(heading, named)
             got = {"metric": named[hit], "by": "agent"} if hit and named[hit] else lm.writer(heading, vocab)
-            if not got["metric"] and named.get(whole(heading)):  # what the paper says the table's numbers measure
+            last = heading["labels"][-1].strip() if heading["labels"] else ""
+            # what the paper says the table's numbers measure
+            if not got["metric"] and named.get(whole(heading)) and not STATISTIC.match(last):
                 got = {"metric": named[whole(heading)], "by": "agent"}
             direction = vocab.directions.get(got["metric"]) if got["metric"] else None
             out[heading["id"]] = {**got, "direction": direction if direction in ("higher", "lower") else None}
