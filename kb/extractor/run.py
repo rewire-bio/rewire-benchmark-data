@@ -99,7 +99,9 @@ def paper_files(work: dict) -> list[dict]:
     forms = article_forms(work["files"])
     # Figures exist only as page images, so beside markup the PDF is kept for the figure step alone.
     figures = [f for f in work["files"] if f["role"] == "article-pdf" and f not in forms]
-    chosen = forms + figures + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES]
+    # A file the archive took out of a packed file (unpacked_from) is left out: the packed file is
+    # read here and opened, so the same files are read, under the same names, as before they were filed.
+    chosen = forms + figures + [f for f in work["files"] if f["role"] in SUPPLEMENT_ROLES and not f.get("unpacked_from")]
     before = earlier_paths(work)
     for i, f in enumerate(sorted(chosen, key=lambda f: (f["role"], f["sha256"]))):
         role = "main article" if f in forms else pipeline.pages.FIGURES_ONLY if f in figures else "supplement"

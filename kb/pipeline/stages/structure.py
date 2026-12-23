@@ -86,7 +86,7 @@ class StructureStage(Stage):
         in_place = read_in_place(work)
         for f in sorted(work.files, key=lambda f: (f.role, f.sha256)):
             if f.sha256 in in_place:
-                continue  # read as a member of its zip, which is where its address points (rule A25)
+                continue  # read as a member of its zip, which is where its address points (rule A26)
             data = None if (f.bytes or 0) > MAX_BYTES else read(f.sha256)
             if data is None:
                 unread[f"{f.sha256[:12]}:{f.role}"] = (
