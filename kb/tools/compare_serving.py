@@ -17,7 +17,7 @@ import json
 import re
 import sqlite3
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -203,11 +203,7 @@ class TableReport:
     missing_old: int = 0
     missing_new: int = 0
     ignored: int = 0
-    examples: list[str] = None  # type: ignore[assignment]
-
-    def __post_init__(self) -> None:
-        if self.examples is None:
-            self.examples = []
+    examples: list[str] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
