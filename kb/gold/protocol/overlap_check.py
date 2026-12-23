@@ -2,8 +2,10 @@
 """Check that the annotation protocol shares no rule text or examples with the extraction skill.
 
 Reads the protocol from the working tree and the skill, converter, prompts and harness
-instructions from the frozen tag with `git show`, so the person running the check never has to
-open those files. Prints only counts and the shared word n-grams, and writes the same to
+instructions as they were at the frozen tag, so the person running the check never has to open
+those files. The tag went with the history cut of 23 December 2026, so its six files are kept in
+frozen/harness-freeze-20261207/, each with `.txt` added to its name; another tag is read with
+`git show`. Prints only counts and the shared word n-grams, and writes the same to
 overlap-report.json.
 
 The check fails if any word 8-gram (after lowercasing and dropping punctuation) or any number
@@ -47,6 +49,10 @@ def ngrams(ws: list[str], n: int) -> set[tuple[str, ...]]:
 
 
 def at_tag(tag: str, path: str) -> str:
+    """The file as it was at the tag: from the copy in frozen/<tag>/ when there is one, else from git."""
+    kept = HERE / "frozen" / tag / f"{path}.txt"
+    if kept.exists():
+        return kept.read_text()
     return subprocess.run(["git", "-C", str(REPO), "show", f"{tag}:{path}"], check=True,
                           capture_output=True, text=True).stdout
 

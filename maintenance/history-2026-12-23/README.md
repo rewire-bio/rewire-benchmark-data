@@ -15,6 +15,8 @@ the first commit, because the release checks compare the two.
   its `new` column no longer exist, except through this map.
 - Only the latest release and its two tags, `serving/2026-12-23-ab1cd23b41ad` and
   `kg/2026-12-23-ab1cd23b41ad`, were kept. Older releases and their files were deleted from GitHub.
+- Seven tags without a release were removed too: `gold-protocol-v1`, `gold-protocol-v1.2`, `gold-scorer-v1` to
+  `gold-scorer-v4` and `harness-freeze-20261207`. They are in the backup.
 - A clone that does not hold this file was made before the cut. It must not be merged or pushed: that
   brings the removed history back. Clone again, and carry unfinished work over with `git format-patch`
   and `git am`.
