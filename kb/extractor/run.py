@@ -116,7 +116,8 @@ def earlier_paths(work: dict) -> dict[str, str]:
     """sha256 to the path a file had when every article form was read and types came from the
     media type alone. Answers cached under those names are found through it."""
     out = {}
-    read = sorted((f for f in work["files"] if f["role"] in READ_ROLES), key=lambda f: (f["role"], f["sha256"]))
+    read = sorted((f for f in work["files"] if f["role"] in READ_ROLES and not f.get("unpacked_from")),
+                  key=lambda f: (f["role"], f["sha256"]))
     for i, f in enumerate(read):
         ext = EXTENSIONS.get(f["media_type"].split(";")[0].strip().lower())
         if ext:
