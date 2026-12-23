@@ -499,3 +499,5 @@ def test_a_printed_arrow_gives_a_metric_without_a_direction_its_direction():
     assert by["p1"]["metric"] == "proportion" and by["p1"]["metric_direction"] == "lower"
     assert by["p2"]["metric_direction"] not in ("higher", "lower")
     assert records.directed("higher", {"column_labels": ["x ↓"]}) == "higher"
+    assert records.directed("unknown", {"column_labels": ["Shortfall (%)"], "printed_direction": "lower"}) == "lower"
+    assert records.directed("unknown", {"column_labels": ["x"], "printed_direction": "odd"}) == "unknown"

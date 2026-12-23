@@ -362,7 +362,7 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
         h["id"]: (matcher, vocab, titles) for h in headings
     }
     stage = records.RecordsStage()
-    assert stage.ready() is None and len(stage.code_files()) == 5
+    assert stage.ready() is None and len(stage.code_files()) == 6
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert isinstance(out, RecordBatch) and len(out.records) == 2 and linked.budget.spent_usd == 0.25
     llm = legacy.module("llm")
@@ -401,7 +401,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     assert stage.settings() == {}
     monkeypatch.setenv(step.ENV, "openrouter:deepseek/deepseek-v4.1-flash")
     assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
-    assert stage.version() != plain and len(stage.code_files()) == 5 + len(step.CODE)
+    assert stage.version() != plain and len(stage.code_files()) == 6 + len(step.CODE)
     session = types.SimpleNamespace(spent=0.25)
     runner = types.SimpleNamespace(spent=0.5)
     made = {}

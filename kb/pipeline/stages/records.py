@@ -20,14 +20,14 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import headings, legacy
+from kb.pipeline import arrows, headings, legacy
 from kb.pipeline.agent import harness, step
 from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Skip, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue
 
 WRITER = "intake/records.py"
-WRITER_USD = 0.05  # the most the writer's own calls may cost a paper when the metric agent is on
+WRITER_USD = 0.5  # the most the writer's own calls may cost a paper when the metric agent is on
 METRICS = "linking/link_metric.py"
 SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
 
@@ -112,6 +112,7 @@ class RecordsStage(Stage):
         return [
             Path(__file__),
             Path(headings.__file__),
+            Path(arrows.__file__),
             legacy.KB / WRITER,
             *SYSTEMS,
             *(step.CODE if step.chosen() else []),
@@ -127,6 +128,7 @@ class RecordsStage(Stage):
         if isinstance(structured, Structured):
             placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
             extraction = headings.headed(extraction, structured.document, placed)
+            extraction = arrows.tied(extraction, structured.document)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])

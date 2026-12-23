@@ -270,7 +270,8 @@ def directed(direction: str, pred: dict) -> str:
     if direction in ("higher", "lower"):
         return direction
     heading = " ".join([pred.get("metric") or "", *(pred.get("column_labels") or [])])
-    return printed_direction(heading) or direction
+    elsewhere = pred.get("printed_direction")  # the paper's arrow for the same heading in another table
+    return printed_direction(heading) or (elsewhere if elsewhere in ("higher", "lower") else None) or direction
 
 
 def group_of(pred: dict) -> str:
