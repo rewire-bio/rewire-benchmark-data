@@ -95,6 +95,7 @@ def test_extract_runs_the_pinned_extractor_and_charges_the_budget(ctx):
     assert sorted(r.value for r in out.records if r.pred_id.startswith("column-roles:")) == ["0.80", "0.91"]
     assert ctx.budget.spent_usd > 0 and stage.cost(out) == out.cost_usd > 0 and stage.ready() is None
     assert extract.__file__ in map(str, stage.code_files()) and stage.needs == ("archive", "structure")
+    assert stage.of_work(make_work()) == [[SHA, "article-xml-0.xml"]]  # the files read, as placed
     ev = stage.evaluate(make_work(), out, STORED, ctx)
     assert ev.status == "measured" and ev.metrics["values"] == len(out.records) and ev.metrics["with_file"] == 1.0
     cells = [r for r in out.records if r.kind == "table"]

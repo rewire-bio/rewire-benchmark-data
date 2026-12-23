@@ -121,6 +121,9 @@ class RecordsStage(Stage):
             *([*step.CODE, legacy.KB / "linking/link_metric.py"] if step.chosen() else []),
         ]
 
+    def of_work(self, work: Work) -> Any:
+        return {"source": source_of(work)}
+
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
         extraction = inputs["extract"]
         assert isinstance(extraction, Extraction)
