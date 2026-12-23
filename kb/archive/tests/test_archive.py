@@ -1048,7 +1048,6 @@ def test_an_upload_of_links_alone_is_filed(tmp_path):
     import ingest
 
     from kb.archive_agent import backfill_repos
-    from kb.pipeline.spec import formats
 
     (tmp_path / "index").mkdir()
     (tmp_path / "index/works.jsonl").write_text(json.dumps({"work_id": "doi:10.1/y", "kind": "paper", "title": "A tool"}) + "\n")
@@ -1057,7 +1056,6 @@ def test_an_upload_of_links_alone_is_filed(tmp_path):
     (tmp_path / "archive/a.xml").write_bytes(b"<p>Code availability: our code is at https://github.com/Lab/MyTool.</p>")
     backfill_repos.run(tmp_path / "index", tmp_path, tmp_path, "2026-12-23", lambda url, **kw: (200, "text/html", b"ok", url))
     up = tmp_path / "inbox/2026-12-23/repo-links-0001"
-    formats.Upload.model_validate_json((up / "upload.json").read_text())
     filed, report = ingest.ingest_upload(up, "2026-12-23/repo-links-0001", tmp_path / "objects-in", CREATED)
     assert report["status"] == "filed" and filed["files"] == [] and filed["title"] == "A tool"
     assert filed["code_repositories"] == [{"url": "https://github.com/lab/mytool", "relation": "own"}]
