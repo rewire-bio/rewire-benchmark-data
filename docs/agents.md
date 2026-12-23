@@ -1,6 +1,6 @@
 # The agent team
 
-The agents and pipelines that keep the database, all run from GitHub Actions. Three agents use a model to make choices; everything after a paper is in the bucket is a pipeline with no agent in it.
+The agents and pipelines that keep the database, all run from GitHub Actions. Discovery, archival and intake use a model to make choices. After a paper is in the bucket, the pipeline ([kb/pipeline](../kb/pipeline/README.md)) turns it into records; its link and metric steps can run as agents, set per run.
 
 | Role | What it does | Workflow | Model |
 | --- | --- | --- | --- |
