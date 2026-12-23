@@ -134,3 +134,26 @@ def test_a_result_read_under_two_works_is_counted_once() -> None:
     rows = [{"id": "r1", "work_id": "a", "how": old.NOWHERE, "address": None}, found, {**found, "work_id": "c"}]
     assert old.once(rows) == [found]
     assert old.report(old.once(rows), 2)["outcome"]["the source has no file in the archive"] == 1
+
+
+def test_a_value_no_cell_prints_says_where_else_it_may_be(monkeypatch) -> None:
+    def job(*datas: bytes):
+        files = [
+            {
+                "sha256": sha(d),
+                "role": "supplement",
+                "media_type": "text/csv",
+                "bytes": len(d),
+                "source_ids": ["s"],
+                "path": "p",
+            }
+            for d in datas
+        ]
+        work = Work.model_validate({"work_id": "w", "kind": "paper", "files": files})
+        return work, work.files, {"s": [{"id": "r", "value": "0.123", "text": "Table 9"}]}
+
+    held = {sha(d): d for d in (CSV, PDF)}
+    assert old.one(job(CSV), held.get)[0]["how"] == old.NOWHERE
+    assert old.one(job(CSV, PDF), held.get)[0]["how"] == old.WITH_PDF
+    monkeypatch.setattr(old.read, "MAX_TABLE_CELLS", 4)
+    assert old.one(job(CSV), held.get)[0]["how"] == old.CUT
