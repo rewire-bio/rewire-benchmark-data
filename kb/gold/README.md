@@ -26,6 +26,10 @@ the `qualitative-result` category; `gold-scorer-v3` applies its rule for non-num
 `qualitative-result` in the primary set. Tags never move; a
 change is a new version.
 
+These tags and `harness-freeze-20261207` were removed from GitHub with the history cut of 23 December 2026
+(`maintenance/history-2026-12-23/`). They name commits of the old history, which is kept in the backup that
+record names. `protocol/overlap_check.py` needs the freeze tag restored from that backup to run again.
+
 ## Pre-pass rules
 
 **Formats.** xlsx (openpyxl), xls (xlrd with formatting), csv and tsv, JATS XML and HTML (lxml).
