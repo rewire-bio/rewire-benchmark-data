@@ -1,4 +1,5 @@
-"""Tests for kb/board.py on small synthetic boards. No database is needed:
+"""Tests for kb/board.py on small synthetic boards. No database is needed, except by the one test
+of the command, which is skipped without kb/build/kb.sqlite:
   python3 -m unittest kb/tests/test_board.py
 
 A board's input is a dict of comparison groups, {(study, test, direction): {model: value}}, and the
@@ -6,14 +7,17 @@ models' records, {model: {"name", "kind", "status"}}, as read_groups returns the
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
+import os
 import sqlite3
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import board  # noqa: E402
@@ -573,6 +577,74 @@ class ServedUseCases(unittest.TestCase):
                     db.execute(ddl)
             with self.assertRaisesRegex(ValueError, missing):
                 board.db_public_ids(db)
+
+
+class Edges(unittest.TestCase):
+    def test_nothing_to_compare_gives_nothing(self):
+        self.assertEqual(board.condition_key("\x00[1, 2]"), "\x00[1, 2]")
+        self.assertEqual(board.read_groups(None, "uc", served_evaluations=set(), public=set()), ({}, {}))
+        self.assertEqual(board.fit({}), {})
+
+    def test_a_group_takes_its_label_and_order_from_whichever_use_case_states_them(self):
+        full = {"board_group": "g", "board_group_label": "Group", "board_group_order": 2, "board_order": 1, "short_label": "A"}
+        use_cases = [{"slug": "no-board", "board_group": "g"}, {"slug": "a", **full}, {"slug": "b", **full, "board_order": 0, "short_label": "B"}]
+        groups = board.board_groups([{"use_case": "a"}, {"use_case": "b"}], use_cases)
+        self.assertEqual(groups, [{"id": "g", "label": "Group", "use_cases": [["b", "B"], ["a", "A"]]}])
+        for change, message in (({"board_group_label": "Other"}, "conflicting labels"), ({"board_group_order": 3}, "conflicting orders")):
+            with self.assertRaisesRegex(ValueError, message):
+                board.board_groups([{"use_case": "a"}], [*use_cases, {"slug": "c", **full, **change}])
+
+    def test_use_cases_that_are_not_public_are_left_out(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE record (id TEXT PRIMARY KEY, kind TEXT, name TEXT, status TEXT, extra TEXT);
+            CREATE TABLE use_case (id TEXT PRIMARY KEY, slug TEXT);
+            INSERT INTO record VALUES ('u1', 'use_case', 'Shown', 'source_checked', '{"short_label": "S"}'), ('u2', 'use_case', 'Hidden', 'needs_review', NULL);
+            INSERT INTO use_case VALUES ('u1', 'shown'), ('u2', 'hidden');
+        """)
+        self.assertEqual([(u["slug"], u["short_label"]) for u in board.read_use_cases(db, public={"u1"})], [("shown", "S")])
+        self.assertEqual([u["slug"] for u in board.read_use_cases(db, include_excluded=True)], ["hidden", "shown"])
+
+
+class Command(unittest.TestCase):
+    DB = os.path.join(os.path.dirname(__file__), "..", "build", "kb.sqlite")
+
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["board.py", *argv]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            board.main()
+        return out.getvalue()
+
+    def test_arguments_that_disagree_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest, use_cases = os.path.join(tmp, "manifest.json"), os.path.join(tmp, "use-cases.json")
+            with open(manifest, "w") as handle:
+                json.dump({"release_id": "r1", "released_at": "2026-12-23T00:00:00Z"}, handle)
+            with open(use_cases, "w") as handle:
+                json.dump({"release_id": "r2", "mappings": []}, handle)
+            for argv in (["--use-case", "x", "--manifest", manifest], ["--manifest", manifest, "--use-cases", use_cases]):
+                with self.assertRaises(SystemExit):
+                    self.run_main(*argv)
+
+    @unittest.skipUnless(os.path.exists(DB), "needs kb/build/kb.sqlite")
+    def test_one_use_case_is_printed_row_by_row(self):
+        db = sqlite3.connect(self.DB)
+        self.addCleanup(db.close)
+        most_tests = "SELECT u.slug FROM use_case u JOIN link l ON l.from_id = u.id AND l.relation = 'assessed_by' GROUP BY u.slug ORDER BY count(*) DESC"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "boards.json")
+            for (slug,) in db.execute(most_tests).fetchmany(5):
+                printed = self.run_main("--db", self.DB, "--out", out, "--use-case", slug)
+                with open(out) as handle:
+                    written = json.load(handle)["boards"]
+                if written[0]["rows"]:
+                    break
+        self.assertEqual([b["use_case"] for b in written], [slug])
+        rows = written[0]["rows"]
+        lines = printed.splitlines()
+        self.assertEqual(len(lines), 2 + len(rows))
+        self.assertIn(rows[0]["name"][:40], lines[2])
 
 
 if __name__ == "__main__":
