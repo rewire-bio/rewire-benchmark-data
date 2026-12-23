@@ -547,6 +547,15 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if config_id in out and ([x["target_id"] for x in out[config_id]["links"]] or [None])[0] != (parent or None):
             config_id = f"intake-{work}-config-{short(label.casefold() + '|' + (parent or 'unlinked'))}"
             counts["label_under_two_systems"] += 1
+        # An unlinked label the link stage read under two of the paper's systems ("- hit labels" under
+        # "GLM-5.1" and under "Kimi-K2.6") is a configuration of each, and a request of each.
+        read_as = "" if parent else (match.get("system_name") or "").strip()
+        asked = label.casefold()
+        # A value with no name read keeps the label's one configuration, as does a label never read under a name.
+        if read_as and requests.get(asked, {}).get("named", "").casefold() not in ("", read_as.casefold()):
+            asked = f"{asked}|{read_as.casefold()}"
+            config_id = f"intake-{work}-config-{short(asked)}"
+            counts["label_under_two_systems"] += asked not in requests
         put({"id": config_id, "kind": "configuration", "name": label[:500],
              "description": f"{label}; settings beyond the label are not extracted.",
              "status": "needs_review", "facets": {}, "source_ids": [source_id],
@@ -556,17 +565,21 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                             "missing_metadata": {"checkpoint_revision": {"reason": "unextracted"},
                                                  "parameters": {"reason": "unextracted"}}, **stamp}})
         if not parent:
+            # the label's request is what the judge is asked, whatever names the label was read under
             req = requests.setdefault(label.casefold(), {"name": label, "kind": "model or method",
                                                          "work_id": doc["work_id"], "where": [], "beside": []})
             if len(req["where"]) < 3 and loc not in req["where"]:
                 req["where"].append(loc)
-            req["configuration"] = config_id
-            # what the link stage read as the paper's name for the system ("ichorCNA" for a row "TF")
-            req.setdefault("named", (match.get("system_name") or "").strip())
-            req.setdefault("quote", (match.get("system_quote") or "").strip())
             for other in pred.get("labels") or []:
                 if other and other != label and other not in req["beside"] and len(req["beside"]) < 6:
                     req["beside"].append(other)
+            if asked != label.casefold():
+                req = requests.setdefault(asked, {"name": label, "kind": "model or method", "work_id": doc["work_id"],
+                                                  "where": [loc], "beside": [], "second": True})
+            req["configuration"] = config_id
+            # what the link stage read as the paper's name for the system ("ichorCNA" for a row "TF")
+            req.setdefault("named", read_as)
+            req.setdefault("quote", (match.get("system_quote") or "").strip())
 
         benchmark = match.get("benchmark")
         proto_id = f"intake-{work}-protocol-{short(group)}"
@@ -670,7 +683,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             out[config_id]["links"] = [{"relation": "configuration_of", "target_id": system_id}]
         counts["system_created"] += 1
 
-    kinds = systems(list(requests.values()), title) if systems and requests else {}
+    first = [{k: v for k, v in r.items() if k != "second"} for r in requests.values() if not r.get("second")]
+    kinds = systems(first, title) if systems and requests else {}
     for key, req in list(requests.items()):
         if kinds.get(req["name"]):
             create(req["name"], kinds[req["name"]], [req["configuration"]],
@@ -681,9 +695,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     # system becomes one record with every such label as its configuration. A label the judge refused
     # on its own ("RhoMax", the paper's own model) is asked again with the words the reader took it from.
     under: dict[str, dict] = {}
-    for key, req in requests.items():
+    for key, req in sorted(requests.items(), key=lambda kv: bool(kv[1].get("second"))):  # each label's first request first
         # the name read for a label, or the label itself when the reader gave the paper's words for it
-        if req.get("named") and (req["named"].casefold() != key or req.get("quote")):
+        if req.get("named") and (req["named"].casefold() != req["name"].casefold() or req.get("quote")):
             group = under.setdefault(req["named"].casefold(), {"name": req["named"], "kind": "model or method",
                                                                "work_id": doc["work_id"], "where": [], "beside": [],
                                                                "read": req.get("quote") or "", "keys": []})
@@ -703,7 +717,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
-            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside", "named", "quote")} for r in requests.values()),
+            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside", "named", "quote", "second")} for r in {r["name"].casefold(): r for r in reversed(list(requests.values()))}.values()),
                                       key=lambda r: r["name"].casefold()),
             "metric_requests": sorted(({"printed": k, "values": n} for k, n in unknown_metrics.items()),
                                       key=lambda r: -r["values"])}

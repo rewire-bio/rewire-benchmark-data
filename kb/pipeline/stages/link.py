@@ -40,7 +40,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import legacy, writer_rules
+from kb.pipeline import headings, legacy, writer_rules
 from kb.pipeline.contracts import EvalResult, ExtractedValue, Extraction, LinkDecision, Links, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
 from kb.pipeline.structure import pdf
@@ -227,7 +227,7 @@ class LinkStage(Stage):
         # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
-        return [Path(__file__), *own, *(LINKING / f for f in files), *rules]
+        return [Path(__file__), Path(headings.__file__), *own, *(LINKING / f for f in files), *rules]
 
     def paid(self, ctx: Context, work: Any) -> Any:
         """Run `work(session)` on a model session, charged to the run's budget, stopping at the cap."""
@@ -333,6 +333,10 @@ class LinkStage(Stage):
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
         extraction = inputs["extract"]
         assert isinstance(extraction, Extraction)
+        structured = inputs.get("structure")
+        if isinstance(structured, Structured):
+            # a row printed under the row it varies gets that row's name (kb/pipeline/headings.py)
+            extraction = headings.told_apart(extraction, structured.document)
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher_name = self.settings()["matcher"]
         paper = store_paper(work, cat)

@@ -71,7 +71,9 @@ A system is a model, method, pipeline or service. Each question gives a system's
 words of the paper that settled it. For each question answer:
 - choice: the candidate that is the same system ("c1", "c2", ...), or "new" when no candidate is it. A mode, size, \
 setting or ablation of a system belongs to that system's record. A different version ("3.1" beside "3"), or a related \
-but different system, is not it. A record that \
+but different system, is not it. A system the paper gives a name of its own is not the record of the architecture \
+or family it is built on ("AssayFormer, a transformer trained from scratch" is not a record named "Transformer"). \
+A record that \
 describes a rule with a setting covers every value of that setting.
 - why: a few words.
 
