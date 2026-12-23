@@ -10,8 +10,13 @@ sha256 of the file to withdraw; `#` starts a comment.
 
 | List | What |
 | --- | --- |
-| `trial.tsv` | One small zip and one code file, run end to end before the rest |
+| `trial.tsv` | One small zip and one code file, run end to end before the rest. Done in build 51386170753: 2 files and 121,029 bytes removed, 2,395 of 2,395 objects valid before and after |
+| `rest-without-papers.tsv` | The 43 packed files of unidentified and `url:` works, 244 code files and the repository snapshot: 288 files, 287,888,583 bytes |
 
 The candidates and their checks came from the dry run of 16:10 UTC (run 51377849667): 95 packed
 files, 245 code files and 1 repository snapshot, 341 files and 657,263,828 bytes, none held back.
 The legacy copy of each file in the flat `<sha256>.gz` store is not touched.
+
+Not on a list yet: the 51 packed files of 45 paper works (369,254,216 bytes). The pipeline's stored
+extractions were read from those zips, so they wait until the extractions can be rebuilt from the
+member files. The four release downloads unpacked by the trial build follow after a dry run lists them.
