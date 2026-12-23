@@ -156,6 +156,19 @@ def env_for(provider: str, model: str, environ: dict[str, str] | None = None) ->
     raise ValueError(f"unknown provider {provider}")
 
 
+def starved(record: dict[str, Any], task: Task) -> bool:
+    """A stored session that could not have answered: it looked nothing up, and its second pass was
+    offered only the answer tool (as it was before an agent that read nothing kept its tools)."""
+    calls = record.get("calls") or []
+    return (
+        bool(task.answer_tool)
+        and not record.get("answers")
+        and record.get("passes") == 2
+        and not record.get("kept_tools")
+        and all(c.get("tool") == task.answer_tool for c in calls[:1])
+    )
+
+
 def usage_cost(model: str, usage: dict[str, Any]) -> float:
     price_in, price_out = PRICES.get(model, (0.0, 0.0))  # a local model is free
     read = sum(
@@ -257,6 +270,7 @@ async def _drive(
     calls: list[dict[str, Any]] = []
     usage: dict[str, float] = {}
     cost, turns, passes = 0.0, 0, 0
+    kept_tools = False  # whether a second pass was offered every tool
     stop, said, is_error = "", "", False
     prompt: str | None = task.prompt
     while prompt is not None:
@@ -282,15 +296,24 @@ async def _drive(
             stop, is_error = f"{stop}: no tokens written", True
         elif not task.answers and task.nudge and passes == 1 and result.session_id:
             prompt = task.nudge
-            only = [f"mcp__{SERVER}__{task.answer_tool}"] if task.answer_tool else options.allowed_tools
+            # An agent that read and did not answer is offered only the answer tool, so it answers
+            # instead of reading on. One that looked nothing up (an empty answer as its first call)
+            # has nothing to answer from: it keeps its tools and its turns.
+            read = any(c["tool"] != task.answer_tool for c in calls)
+            kept_tools = not read
+            only = [f"mcp__{SERVER}__{task.answer_tool}"] if task.answer_tool and read else options.allowed_tools
             options = dataclasses.replace(
-                options, resume=result.session_id, max_turns=min(max_turns, 6), allowed_tools=only
+                options,
+                resume=result.session_id,
+                max_turns=min(max_turns, 6) if read else max_turns,
+                allowed_tools=only,
             )
     return {
         "answers": task.answers,
         "calls": calls,
         "turns": turns,
         "passes": passes,
+        "kept_tools": kept_tools,
         "stop": stop,
         "is_error": is_error,
         "said": said,
@@ -362,8 +385,10 @@ class Runner:
             if (self.cache / "llm" / f"agent-{other}.json").exists():
                 path = self.cache / "llm" / f"agent-{other}.json"
                 break
-        if path.exists():
-            stored = json.loads(path.read_text())
+        stored = json.loads(path.read_text()) if path.exists() else None
+        if stored and starved(stored, task) and self.provider in FREE:
+            stored = None  # asked again where that costs nothing: the second pass now keeps the tools
+        if stored:
             with self.lock:
                 self.counts["cached"] += 1
                 self.answers_cost += stored["cost_usd"]
