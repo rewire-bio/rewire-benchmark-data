@@ -104,9 +104,9 @@ class Task:
     transcript: Any = None  # tools.Transcript: every tool call and its output, kept with the answer
     empty_ok: bool = False  # a run that ends normally without answers has answered (stored, not asked again)
     answer_tool: str = ""  # the only tool offered in the nudge pass, so the agent answers instead of reading on
-    # Tools kept beside the answer tool in the nudge pass: an answer that must cite a place the agent
-    # opened ("record" refuses a locator never opened) needs "open", or the agent that found the
-    # place and did not open it can only answer nothing.
+    # Tools kept beside the answer tool in the nudge pass, which is short (6 turns): an answer that
+    # must cite a place the agent opened ("record" refuses a locator never opened) needs the reading
+    # tools, or the agent that found the place and did not open it can only answer nothing.
     nudge_tools: list[str] = field(default_factory=list)
     servers: dict[str, Any] = field(default_factory=dict)  # other MCP servers the agent may call, by name
     server_tools: list[str] = field(default_factory=list)  # their tools the agent is allowed, by full name

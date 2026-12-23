@@ -412,7 +412,9 @@ def workspace_task(
         extra["budget"] = [budget, READING_SHARE, TOKEN_SCALE, CALL_COST, RESULT_CHARS]
     task = Task(
         system, prompt, given, answers, extra, WORKSPACE_NUDGE, side, transcript, empty_ok=True, answer_tool="record",
-        nudge_tools=["open"],
+        # the second pass keeps the reading tools, on its short turn limit: record refuses a place
+        # never opened, and the agent that found one (or has yet to find it) needs find and open
+        nudge_tools=[t.name for t in given if t.name != "record"],
     )  # fmt: skip
     graph = knowledge_graph()
     if graph:
