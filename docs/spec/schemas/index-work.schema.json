@@ -1,4 +1,29 @@
 {
+ "$defs": {
+  "CodeRepository": {
+   "additionalProperties": false,
+   "properties": {
+    "url": {
+     "title": "Url",
+     "type": "string"
+    },
+    "relation": {
+     "default": "mentioned",
+     "enum": [
+      "own",
+      "mentioned"
+     ],
+     "title": "Relation",
+     "type": "string"
+    }
+   },
+   "required": [
+    "url"
+   ],
+   "title": "CodeRepository",
+   "type": "object"
+  }
+ },
  "additionalProperties": false,
  "description": "One line of index/works.jsonl.",
  "properties": {
@@ -101,6 +126,14 @@
     "type": "string"
    },
    "title": "Flags",
+   "type": "array"
+  },
+  "code_repositories": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/CodeRepository"
+   },
+   "title": "Code Repositories",
    "type": "array"
   }
  },

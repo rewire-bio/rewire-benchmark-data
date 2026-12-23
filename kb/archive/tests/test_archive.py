@@ -97,7 +97,7 @@ def test_migrate_builds_objects_index_and_versions(tmp_path):
     works = [work("doi:10.1/x", "paper", [pdf, xml], [("article-pdf", "application/pdf", "https://x.org/x.pdf"),
                                                       ("article-xml", "application/xml", "https://x.org/x.xml")]),
              work("github:o/r", "repository", [py], [("file", "text/plain",
-                                                      "https://raw.githubusercontent.com/o/r/abc/run.py")]),
+                                                      "https://raw.githubusercontent.com/o/r/abc/run.md")]),
              work("doi:10.1/missing", "paper", [b"absent"], [("article-pdf", "application/pdf", "https://x.org/m")])]
     rep = migrate.migrate(works, objects, None, tmp_path / "out", CREATED, "test")
     assert rep["outcome"] == {"new": 2, "skipped-missing-bytes": 1}
@@ -119,7 +119,7 @@ def test_migrate_builds_objects_index_and_versions(tmp_path):
     assert {e["@id"] for e in meta["@graph"] if e["@type"] == "File"} == {"article.pdf", "article.xml"}
     rows = [json.loads(x) for x in (tmp_path / "out/index/files.jsonl").read_text().splitlines()]
     assert {r["path"] for r in rows} >= {"archive/papers/doi/10.1_x/v1/content/article.pdf",
-                                          "archive/repositories/github/o_r/v1/content/files/run.py"}
+                                          "archive/repositories/github/o_r/v1/content/files/run.md"}
     if importlib.util.find_spec("ocfl"):
         assert validate.validate(str(root)) == (True, 2, 2)
 
@@ -357,3 +357,42 @@ def test_a_build_reads_only_what_the_archive_does_not_hold(tmp_path, monkeypatch
     assert needed.main() == 0
     assert json.loads(capsys.readouterr().out) == {"flat_store_objects": 1, "to_download": 1, "from": {"flat store": 1}}
     assert (tmp_path / "copies.tsv").read_text() == f"{ocfl.sha256(stray)}.gz\t{ocfl.sha256(stray)}.gz\n"
+
+
+def test_program_source_is_linked_and_never_taken_in(tmp_path):
+    import ingest
+    import program_source
+    assert program_source.is_program_source("run.PY") and program_source.is_program_source(None, "https://x.org/a/b.ipynb?raw=1")
+    assert not program_source.is_program_source("README.md", "https://github.com/a/b", "results.csv", "config.yaml")
+    # From the inbox: the script is refused with the reason, the table beside it is filed.
+    up = tmp_path / "inbox/2026-12-23/u1"
+    up.mkdir(parents=True)
+    (up / "train.py").write_bytes(b"print(1)\n")
+    (up / "scores.csv").write_bytes(b"model,auc\na,0.9\n")
+    (up / "upload.json").write_text(json.dumps({"work_id": "doi:10.1/y", "files": [{"name": "train.py"}, {"name": "scores.csv"}],
+                                                "code_repositories": [{"url": "https://github.com/a/b", "relation": "own"}]}))  # fmt: skip
+    (tmp_path / "objects-in").mkdir()
+    filed, report = ingest.ingest_upload(up, "2026-12-23/u1", tmp_path / "objects-in", CREATED)
+    assert report["refused_files"] == [{"name": "train.py", "reason": ingest.NO_CODE}] and len(filed["files"]) == 1
+    # From any other route: a build leaves new program source out and says so; what it held stays.
+    script, table, later = b"import x\n", b"a,b\n1,2\n", b"library(y)\n"
+    objects = store(tmp_path, [script, table, later])
+    raw = "https://raw.githubusercontent.com/a/b/abc/"
+    work_of = work("github:a/b", "repository", [script, table], [("file", "text/plain", raw + "eval.py"), ("file", "text/csv", raw + "scores.csv")])
+    kept, refused = migrate.without_new_code([work_of], {})
+    assert [f["origin"] for f in kept[0]["files"]] == [raw + "scores.csv"] and refused[0]["origin"] == raw + "eval.py"
+    only = work("github:c/d", "repository", [script], [("file", "text/plain", raw + "eval.py")])
+    assert migrate.without_new_code([only], {})[0] == []  # a work of nothing but code is not made
+    first = migrate.migrate([work_of], objects, None, tmp_path / "a", CREATED, "first")
+    assert first["files"] == 1 and len(first["program_source_refused"]) == 1
+    held = {"github:a/b": {"inventory": {"manifest": {migrate.ocfl.sha256(script): ["v1/content/files/eval.py"]}}}}
+    more = work("github:a/b", "repository", [script, later], [("file", "text/plain", raw + "eval.py"), ("file", "text/plain", raw + "plot.R")])
+    kept, refused = migrate.without_new_code([more], held)
+    assert [f["origin"] for f in kept[0]["files"]] == [raw + "eval.py"] and [r["origin"] for r in refused] == [raw + "plot.R"]
+    # The index carries the links, so a reader finds a work's code without opening its metadata.
+    linked = {**work("doi:10.1/x", "paper", [table], [("supplement", "text/csv", "https://x.org/s1.csv")]),
+              "code_repositories": [{"url": "https://github.com/a/b", "relation": "own"}]}  # fmt: skip
+    assert migrate.migrate([linked, work_of], objects, None, tmp_path / "b", CREATED, "links")["works_with_code_repositories"] == 1
+    rows = {r["work_id"]: r for r in map(json.loads, (tmp_path / "b/index/works.jsonl").read_text().splitlines())}
+    assert rows["doi:10.1/x"]["code_repositories"] == [{"url": "https://github.com/a/b", "relation": "own"}]
+    assert "code_repositories" not in rows["github:a/b"]
