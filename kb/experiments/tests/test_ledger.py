@@ -331,3 +331,22 @@ def test_pdf_rules_extract_reads_every_pdf_under_the_folder(tmp_path, monkeypatc
     assert [p["pred_id"] for p in preds] == ["p0000000", "p0000001"]
     assert preds[0]["file"] == "supp/s1.pdf" and preds[0]["value"] == "0.91"
     assert preds[0]["row_labels"] == ["DNABERT-2"] and preds[0]["system"] == "DNABERT-2" and preds[0]["column_labels"] == []
+
+
+def test_grid_cells_leaves_other_locators_and_a_table_with_one_heading_alone():
+    assert grid_cells.address_of({"kind": "pdf_table"}) is None and grid_cells.table_key({"kind": "pdf_table"}) is None
+    same = [{"row_labels": ["a"], "column_labels": ["Title", "AUROC"]}, {"row_labels": ["b"], "column_labels": ["Title", "AUROC"]}]
+    grid_cells.title_apart(same)
+    assert all(c["column_labels"] == ["Title", "AUROC"] and "caption" not in c for c in same)
+
+
+def test_pdf_rules_joins_words_into_phrases_and_reads_a_running_header_over_every_column():
+    words = [w("Top", 10, 10), w("1", 30, 10), w("accuracy", 200, 10)]
+    line = pdf_rules.lines_of(words, pdf_rules.DEFAULTS["line_slack"])[0]
+    got = pdf_rules.phrases(line, {**pdf_rules.DEFAULTS, "block_gap": 12})
+    assert [p["words"] for p in got] == [["Top", "1"], ["accuracy"]] and got[0]["cx"] == (10 + 36) / 2
+    table = [w("Held", 10, 60), w("out", 36, 60), w("set", 56, 60),
+             w("Model", 10, 80), w("AUROC", 200, 80),
+             w("DNABERT-2", 10, 100), w("0.91", 200, 100)]
+    cfg = {**pdf_rules.DEFAULTS, "table_headers": False, "header_lines": 2}
+    assert [c["columns"] for c in pdf_rules.page_cells(table, cfg)] == ["AUROC Held out set"]

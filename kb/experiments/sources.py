@@ -19,7 +19,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 for p in (HERE.parent / "benchmark", HERE.parent / "gold"):
-    if str(p) not in sys.path:
+    if str(p) not in sys.path:  # pragma: no cover - depends on what was imported before
         sys.path.insert(0, str(p))
 
 PINNED = HERE / "dev-sources.json"

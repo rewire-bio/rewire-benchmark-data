@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-if str(HERE.parent) not in sys.path:
+if str(HERE.parent) not in sys.path:  # pragma: no cover - only when run as a script
     sys.path.insert(0, str(HERE.parent))
 from equivalence import canonical  # noqa: E402
 
