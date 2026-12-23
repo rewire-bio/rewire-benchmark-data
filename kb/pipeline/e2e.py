@@ -48,8 +48,11 @@ Truths = dict[str, dict[str, Any]]
 
 
 def primary(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The gold cells that are scored. A cell the gold leaves unresolved is not: the gold scorer
+    never scores a match to one (kb/gold/SCORER.md), and a figure the gold holds twice, once
+    resolved and once not, would otherwise count the unresolved copy as not extracted."""
     kept = legacy.module("score").PRIMARY
-    return [r for r in rows if r.get("category") in kept]
+    return [r for r in rows if r.get("category") in kept and not r.get("unresolved")]
 
 
 def linked(view: Any, target: dict[str, Any] | None, truth: dict[str, Any], made: set[str]) -> bool:

@@ -264,3 +264,9 @@ def test_losses_count_every_cell_and_keep_a_few_examples(monkeypatch):
     assert losses == {"metric": {"n": 3, "examples": [{"cell": 0}, {"cell": 1}]}}
     wrong_metric = {**TRUTHS, "a": {**TRUTHS["a"], "metric": "f1"}}
     assert trace(truths=wrong_metric)["losses"]["metric"]["examples"][0]["truth_metric"] == "f1"
+
+
+def test_a_cell_the_gold_leaves_unresolved_is_not_scored():
+    rows = [{"cell_id": "a", "category": "result"}, {"cell_id": "b", "category": "result", "unresolved": True},
+            {"cell_id": "c", "category": "no such category"}]  # fmt: skip
+    assert [r["cell_id"] for r in e2e.primary(rows)] == ["a"]
