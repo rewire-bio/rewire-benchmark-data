@@ -70,6 +70,28 @@ class SubmittedRunReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'identity'):
             review.validate_artifacts(entry, docs)
 
+    def test_a_single_proteingym_assay_is_checked_against_its_audit_run(self):
+        entry, docs = self.fixture()
+        metrics = {'spearman': 0.41, 'ndcg': 0.72}
+        entry |= {'protocol_id': 'proteingym-v1.3-dms-substitutions', 'scope': 'subset', 'completion': 'partial',
+                  'metrics': metrics, 'metric_path': ['assay'], 'audit_run': 'run-2'}
+        for doc in (docs['report'], docs['bundle']):
+            doc |= {'protocol_id': entry['protocol_id'], 'scope': 'subset', 'completion': 'partial'}
+        docs['report']['assay'] = metrics
+        docs['bundle']['metrics'] = {'per_assay': {'AMFR_HUMAN_Tsuboyama_2023_4G3O': {'metrics': metrics}}}
+        run = {'run': 'run-2', 'independent_metric_recomputation': 'passed', **metrics,
+               'prediction_digest_verification': 'passed', 'prepared_and_code_binding': 'passed',
+               'predictions_sha256': entry['predictions_sha256']}
+        docs['audit'] = {'runs': [{'run': 'run-1'}, run], 'prepared_sha256': entry['prepared_sha256'],
+                         'code_hash_start': 'code', 'code_hash_end': 'code'}
+        review.validate_artifacts(entry, docs)
+        for change, message in (({'ndcg': 0.7}, 'Audit metrics mismatch'), ({'independent_metric_recomputation': 'skipped'}, 'Metrics not checked'),
+                                ({'run': 'run-1'}, 'ambiguous')):
+            broken = copy.deepcopy(docs)
+            broken['audit']['runs'][1] |= change
+            with self.assertRaisesRegex(ValueError, message):
+                review.validate_artifacts(entry, broken)
+
 
 class FetchQueueAndCommandTests(unittest.TestCase):
     """Reading the pinned files, by git or by HTTP, the private queue check and the command."""

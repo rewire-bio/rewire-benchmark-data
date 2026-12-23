@@ -225,3 +225,10 @@ def test_match_names_without_a_name_asks_nothing():
     answers = {1: {"system": "", "choice": None}}
     probe.match_names(answers, "p", "", Catalogue(), {}, lambda *a: pytest.fail("asked"))
     assert answers[1]["choice"] is None
+
+
+def test_a_caption_printed_in_the_table_itself_is_used_when_it_is_the_longest():
+    s = Workspace()
+    first = "Table 3. Recall of every caller on the held out chromosomes"
+    s.add(Doc("table:Table 3", "table", "Table 3", first + "\n| Caller | Recall |", [["Caller", "Recall"]]))
+    assert packet(s, "", "x.xml#tbl3", "Table 3", ["Caller"]).caption == first

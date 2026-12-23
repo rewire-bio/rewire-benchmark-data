@@ -462,6 +462,23 @@ def test_records_writes_a_batch_and_its_eval_passes(linked, monkeypatch):
     assert ev.status == "pass" and ev.metrics["kept_share"] == 0.5 and ev.metrics["entity_requests"] == 1
 
 
+def test_records_asks_the_merged_metric_step_when_no_other_is_set(linked, monkeypatch):
+    asked = []
+
+    def build(extraction, *args, metrics=None, **kwargs):
+        asked.append(metrics([{"id": "h1"}]))
+        return {"records": [], "entity_requests": [], "metric_requests": [], "counts": {}}
+
+    def decide(headings, matcher, vocab, session, titles):
+        return {h["id"]: matcher for h in headings}
+
+    monkeypatch.setattr(legacy.module("link_metric"), "decide", decide)
+    linked.settings["writer"] = lambda: types.SimpleNamespace(build=build, Vocab=lambda: None)
+    linked.settings["session"] = lambda cap: types.SimpleNamespace(spent=0.0)
+    records.RecordsStage().run(make_work(), {"extract": EXTRACTION}, linked)
+    assert asked == [{"h1": "model"}]
+
+
 def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     from kb.pipeline.agent import harness, step
 
@@ -1327,3 +1344,27 @@ def test_a_row_printed_under_the_row_it_varies_gets_that_rows_name():
         assert out[same].labels == next(v["labels"] for v in values if v["pred_id"] == same)
     untouched = doc.model_copy(update={"records": doc.records[:1]})
     assert headings.told_apart(untouched, document) is untouched
+
+
+def test_the_tool_server_is_made_by_the_sdk_and_each_stage_loads_its_legacy_file(monkeypatch) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from kb.pipeline.agent import harness
+    from kb.pipeline.stages import compare as compare_stage
+    from kb.pipeline.stages import records as records_stage
+
+    made = SimpleNamespace(create_sdk_mcp_server=lambda name, tools: (name, tools))
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", made)
+    assert harness.server_for(["a tool"]) == (harness.SERVER, ["a tool"])
+    assert callable(records_stage.writer().build) and callable(compare_stage.check().main)
+
+
+def test_a_row_stands_under_nothing_when_no_row_above_prints_its_text_once():
+    from kb.pipeline import headings
+
+    cells = [types.SimpleNamespace(row=row, header=False) for row in (1, 1, 2, 2, 3, 3)]
+    table = types.SimpleNamespace(cells=cells)
+    first = {1: "w/o labels", 2: "w/o labels", 3: "w/o text"}
+    assert headings.under(table, 3, first, {"w/o text"}) is None
+    assert headings.under(table, 3, first | {1: "Model One"}, {"Model One"}) == 1

@@ -71,6 +71,22 @@ class TestRepos(unittest.TestCase):
         self.assertIsNone(repos.normalise("github.com", "a", ".git"))
         self.assertIsNone(repos.normalise("github.com", "a", "issues"))
 
+    def test_a_link_alone_another_spelling_and_a_strict_model_failure(self):
+        from kb.archive_agent import check
+
+        found = repos.candidates("No repository is named in the text.", ["https://github.com/only/link", None])
+        self.assertEqual(found, {"https://github.com/only/link": {"context": "https://github.com/only/link",
+                                                                  "alternatives": [], "rule_own": False}})
+        cands = {"https://github.com/lab/my": {"context": "", "alternatives": ["https://github.com/lab/mytool"],
+                                               "rule_own": True}}
+        self.assertEqual(list(repos.checked(cands, FakeWeb(LIVE).get)), ["https://github.com/lab/mytool"])
+        with self.assertRaises(ValueError):
+            repos.classify("A tool", cands, Model(fail=True), strict=True)
+        live = {"https://github.com/lh3/bwa": {"context": "", "alternatives": ["https://github.com/lh3/bwa2"],
+                                               "rule_own": False}}
+        self.assertEqual(list(repos.checked(live, FakeWeb(LIVE).get)), ["https://github.com/lh3/bwa"])
+        self.assertEqual(check.verdict(b"a,b\n1,2\n", "data"), (True, "data", "other, 8 bytes"))
+
     def test_merge_keeps_own(self):
         cands = {"https://github.com/a/b": {"rule_own": False, "alternatives": []}}
         c2 = {"https://github.com/A/B": {"rule_own": True, "alternatives": []}}

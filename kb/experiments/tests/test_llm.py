@@ -365,3 +365,42 @@ def test_a_new_question_goes_to_claude_through_the_machines_sign_in(tmp_path, mo
     assert sent["message"]["content"][0] == image and sent["message"]["content"][1]["text"].startswith("Read it.\n\nAnswer")
     monkeypatch.delenv("LLM_PROVIDER")
     assert llm.subscription_model() is None
+
+
+def test_a_named_image_is_keyed_by_its_id_and_the_default_client_is_anthropic(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setitem(llm.IMAGE_IDS, hashlib.sha256(b"abc").hexdigest(), "page-3")
+    image = {"type": "image", "source": {"type": "base64", "data": "abc"}}
+    other = {"type": "image", "source": {"type": "base64", "data": "xyz"}}
+    assert llm.keyed_content([image, other]) == [{"type": "image", "image_id": "page-3"}, other]
+    made = []
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.setitem(sys.modules, "anthropic", SimpleNamespace(Anthropic=lambda: made.append(1) or "client"))
+    session = llm.Session(tmp_path, 1.0)
+    assert session._client() == "client" and session._client() == "client" and made == [1]
+    with pytest.raises(ValueError, match="no pinned price"):
+        session._paid("a-model-without-a-price", "s", [{"type": "text", "text": "q"}], {}, "low", 100)
+
+
+def test_a_reworded_sentence_is_grounded_by_its_word_pairs_and_an_empty_article_is_passed_over(tmp_path):
+    folder = make_folder(tmp_path)
+    reworded = result("0.91", "DNABERT-2 reached AUROC of 0.91 on the promoter task.")
+    invented = result("0.91", "A value of 0.91 was seen for another model entirely.")
+    text = text_results.article_text(folder / "a.xml")
+    kept, dropped = text_results.grounded([reworded, invented], text, 0.8)
+    assert (kept, dropped) == ([reworded], 1)
+    assert text_results.grounded([reworded], text, None) == ([], 1)
+    (folder / "a.xml").write_text("<article><body></body></article>")
+    session = llm.Session(tmp_path / "cache", 5.0, FakeClient({"results": []}))
+    assert text_results.extract(folder, folder, {}, session=session, repeat=0) == []
+    assert session.calls["paid"] == 0
+
+
+def test_column_roles_passes_over_a_table_with_no_data_column(tmp_path):
+    from arms import column_roles
+    cells = [grid_cell("header", "Model", 0, 0), grid_cell("stub", "DNABERT", 1, 0)]
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    (tmp_path / "prepass.json").write_text(json.dumps({"floor": []}))
+    session = llm.Session(tmp_path / "cache", 5.0, FakeClient({"columns": []}))
+    assert column_roles.extract(tmp_path, tmp_path, {}, session=session, repeat=0) == []

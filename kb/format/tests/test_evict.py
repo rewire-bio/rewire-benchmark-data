@@ -109,13 +109,13 @@ def test_stage_apply_restore(repo, tmp_path):
 def test_restore_refuses_bad_objects(repo, tmp_path):
     lines = evict.plan(repo, ["data/omics/b1/artifacts/table.xlsx"])
     evict.apply(repo, lines, {lines[0]["sha256"]})
-    (repo / evict.MANIFEST).write_text((repo / evict.MANIFEST).read_text() + "\n")
+    (repo / evict.MANIFEST).write_text("\n" + (repo / evict.MANIFEST).read_text() + "\n")
     objects = tmp_path / "objects"
     objects.mkdir()
     (objects / f"{lines[0]['sha256']}.gz").write_bytes(gzip.compress(b"other bytes"))
     with pytest.raises(ValueError, match="does not hash"):
         evict.restore(repo, objects)
-    row = json.loads((repo / evict.MANIFEST).read_text().splitlines()[0])
+    row = json.loads((repo / evict.MANIFEST).read_text().splitlines()[1])
     row["stored_sha256"] = "0" * 64
     (repo / evict.MANIFEST).write_text(json.dumps(row) + "\n")
     (objects / f"{lines[0]['sha256']}.gz").write_bytes(gzip.compress(b"PK workbook"))
@@ -145,3 +145,12 @@ def test_cli_evict(repo, tmp_path, capsys):
     assert cli.main(["evict", "restore", *root]) == 2
     assert cli.main(["evict", "restore", "--objects", str(objects), *root]) == 0
     assert "restored 1 files" in capsys.readouterr().err
+
+
+def test_the_package_runs_its_command_as_a_module(monkeypatch):
+    import runpy
+
+    monkeypatch.setattr(cli, "main", lambda: 3)
+    with pytest.raises(SystemExit) as stop:
+        runpy.run_module("kb.format", run_name="__main__")
+    assert stop.value.code == 3

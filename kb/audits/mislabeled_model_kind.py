@@ -55,9 +55,7 @@ def _load_top_benchmarks(db: Any) -> tuple[dict[str, str], dict[str, str]]:
     }
     part_of = dict(db.execute("SELECT from_id, to_id FROM link WHERE relation = 'part_of'").fetchall())
 
-    def top_bm(rid: str | None) -> str | None:
-        if not rid:
-            return None
+    def top_bm(rid: str) -> str | None:
         seen = set()
         cur = rid
         while cur in part_of and cur not in seen:

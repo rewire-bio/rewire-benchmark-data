@@ -153,6 +153,15 @@ def test_a_broken_index_is_named(built, change, why):
     assert why in broken(built, change)
 
 
+def test_a_withdrawn_file_of_a_work_the_index_does_not_hold_is_named(built):
+    works, files = (cli.lines(built / f"out/index/{n}.jsonl") for n in ("works", "files"))
+    gone = {"work_id": "doi:10.9999/none", "sha256": "0" * 64, "name": "data.zip", "bytes": 9}
+    gone |= {"reason": "code-host-source", "withdrawn_at": "2026-12-23"}
+    assert "withdrawn.jsonl: the work doi:10.9999/none is not in works.jsonl" in formats.check_index(
+        works, files, [gone]
+    )
+
+
 def test_broken_metadata_is_named(built, tmp_path, capsys):
     path = next((built / "out/archive/papers").rglob("ro-crate-metadata.json"))
     doc = json.loads(path.read_text())
