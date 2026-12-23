@@ -275,6 +275,29 @@ def test_measure_the_vocabulary_lacks_is_kept_as_source_defined_with_its_printed
     assert records.SOURCE_DEFINED in records.Vocab().directions
 
 
+def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column():
+    def cell(pred_id, value, row, column, **more):
+        base = pred(pred_id, value, [row, column], address=pred_id)
+        return {**base, "row_labels": [row], "column_labels": [column], "system": row, **more}
+
+    rows = [cell("p1", "80.6", "Spanish", "Model-X"), cell("p2", "70.1", "Spanish", "Other-Y"),
+            cell("p3", "0.5", "Net", "AUROC"), cell("p4", "3", "Spanish", "Model-X", kind="text")]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+
+    def decide(items, predictions, catalogue):
+        return {"p1": {"system": "model-x", "system_label": "Model-X", "by": "record"},
+                "p2": {"system": None, "system_label": "Other-Y", "by": "position"},
+                "p3": {"system": None, "system_label": "Net", "by": "position"},
+                "p4": {"system": "model-x", "system_label": "Model-X", "by": "record"}}
+    matcher = lambda q, c: {"system": "model-x"} if "Model-X" in q["labels"] else {}  # noqa: E731
+    out = records.build(doc, "src-x", "T", Catalogue(), matcher, records.Vocab(), decide=decide)
+    fates = {f["pred_id"]: f for f in out["fates"]}
+    assert (fates["p1"]["label"], fates["p2"]["label"], fates["p3"]["label"]) == ("Model-X", "Other-Y", "Net")
+    assert fates["p1"]["system"] == "model-x" and fates["p1"]["metric_label"] == "Spanish"  # the row says what is measured
+    assert fates["p4"]["label"] == "Spanish"  # a sentence's system is a reading, kept
+    assert records.column_system(rows[2], {"system_label": "Net"}) == ""
+
+
 def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
     rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"], "system": None},
             {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"], "system": None},

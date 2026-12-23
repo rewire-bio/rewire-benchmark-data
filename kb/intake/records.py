@@ -237,6 +237,16 @@ def origin_of(pred: dict, caption: str) -> str:
     return "author_reported" if own else "unreported"
 
 
+def column_system(pred: dict, chosen: dict) -> str:
+    """The column label that names a table value's system, where the link stage found a record
+    through it or through the same place of the table's other values: a table with its models in the columns and benchmarks in the rows ("Spanish" under
+    "gpt-oss-120b"). The extractor names the row's own label as the system of every table value,
+    which is a default there and not a reading. "" for any other value."""
+    label = chosen.get("system_label") or ""
+    in_column = pred.get("kind") == "table" and label in (pred.get("column_labels") or [])
+    return label if in_column and label != (pred.get("system") or "").strip() else ""
+
+
 def heading_of(pred: dict, caption: str, paper: str) -> dict:
     """The labels that say what a value measures, its system left out, nearest the value last."""
     system = (pred.get("system") or "").strip()
@@ -519,17 +529,21 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
         direction = None
+        chosen = decided.get(pred["pred_id"]) or {}
+        in_column = column_system(pred, chosen)
+        # with the system in the column, what the value measures is named by its other labels
+        measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]
         if unsettled(metric, read_from, metric_label):
             link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
             if link.get("metric") in vocab.valid and link["metric"] not in (SOURCE_DEFINED, metric):
                 metric, read_from = link["metric"], "link"
-                metric_label = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or metric).strip()
+                metric_label = (pred.get("metric") or measured[-1] or metric).strip()
                 direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
                 counts["metric_from_link"] += 1
         if not metric:
             # A measure the vocabulary does not hold is kept under one concept with its printed name,
             # and listed as a request for a concept of its own.
-            printed_metric = (pred.get("metric") or (pred.get("column_labels") or [""])[-1] or "").strip()
+            printed_metric = (pred.get("metric") or measured[-1] or "").strip()
             if not printed_metric or numeric(printed_metric)[0] is not None:
                 counts["no_metric"] += 1
                 fate(pred, "no_metric", metric_label=printed_metric)
@@ -538,9 +552,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             metric, metric_label = SOURCE_DEFINED, printed_metric
             counts["source_defined"] += 1
         counts["metric_from_caption"] += read_from == "caption"
-        chosen = decided.get(pred["pred_id"]) or {}
         label = chosen.get("system_label") or ""
-        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()):
+        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()) and not in_column:
             label = ""  # the extractor read which label is the system; the link stage decides only where it did not
         label_from = "link"
         if label and label != metric_label and not vocab.heading(label):
