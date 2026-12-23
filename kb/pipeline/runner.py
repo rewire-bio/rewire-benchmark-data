@@ -3,7 +3,8 @@
 For each paper, each stage in order:
 
 - A stage before `start` is not rerun: its stored output at the current version is used as it is,
-  even if made from other inputs. If there is none, the stage runs (and spends from the budget).
+  even if made from other inputs; with none at this version, the newest output of an earlier version
+  that still fits the contract. If there is none at all, the stage runs (and spends from the budget).
 - From `start` on, a stored output is reused when it was made at the current version from the same
   inputs (the hash of the upstream outputs). Otherwise the stage runs and its eval scores the output.
   `force` reruns every stage from `start` even when its output is current.
@@ -60,6 +61,17 @@ def stored(stage: Stage, version: str, work: Work, store: Store) -> tuple[Envelo
     if env is None:
         return None, None
     return env, stage.output.model_validate(env.payload) if env.status == "ok" else None
+
+
+def earlier(stage: Stage, work: Work, store: Store) -> tuple[Envelope, BaseModel] | None:
+    """The newest stored output of the stage at any version, when it still fits the stage's contract."""
+    env = store.newest(stage.folder, work.work_id)
+    if env is None:
+        return None
+    try:
+        return env, stage.output.model_validate(env.payload)
+    except ValueError:
+        return None  # made under a contract the stage no longer reads
 
 
 def adopted(stage: Stage, version: str, work: Work, store: Store, inputs: dict[str, BaseModel]) -> BaseModel | None:
@@ -148,8 +160,13 @@ def run_paper(
             )
             store.write(stage.folder, env)
         if i < start:
-            # Before `start`, any stored output at the current version is used as it is; a stage
-            # with none runs, so a paper new to the pipeline can still start from a later stage.
+            # Before `start`, any stored output at the current version is used as it is. With none
+            # at this version, the newest output of an earlier version is used: a change to the
+            # stage's code is no reason to run it when the run was told to start later (structure
+            # would call its paid table reader again). A stage with no stored output at all runs, so
+            # a paper new to the pipeline can still start from a later stage.
+            if env is None and (older := earlier(stage, work, store)) is not None:
+                env, output = older
             reuse = env is not None and env.status == "ok"
         else:
             reuse = (

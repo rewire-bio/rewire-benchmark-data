@@ -24,6 +24,7 @@ probe (context_probe.py), which scored this design on the dev gold: 0.869 with H
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -91,6 +92,60 @@ def labels_of(value: ExtractedValue) -> list[str]:
     return [x for x in ([value.system] if value.system else []) + list(value.labels) if x]
 
 
+def label_of(batch: list, answer: dict) -> str:
+    return batch[answer["question"] - 1][0]
+
+
+def lent(answer: dict) -> list[str]:
+    """The labels beside the question's example value that the answer's system name comes from.
+
+    A question is asked once for a label, with one value that carries it as the example. For a
+    column label ("split 1") the model names the system of the example's row ("RhoMax"), and that
+    answer then stood for every value of the column, the "BLASSO" row included. Such an answer is
+    about the example's row, not about the label."""
+    name = squash(answer.get("system") or "")
+    return [x for x in answer.get("beside") or [] if name and states(x, name)]
+
+
+def states(label: str, name: str) -> bool:
+    """Whether a label holds a (squashed) system name as whole words."""
+    return f" {name} " in f" {squash(label)} "
+
+
+def squash(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9+]+", " ", text.lower()).split())
+
+
+CODE = re.compile(r"[A-Za-z]{0,2}\d{1,3}")
+
+
+def bare_code(name: str, record: dict) -> bool:
+    """Whether a name is a bare code (a letter or two and a number, or a number: "C5", "X5", "12")
+    that the record matched to it carries in none of its names. Step two matches a name to a record
+    the words do not find ("Union" to a majority vote), which is its purpose, but a bare code names
+    a fold, a class or a row, and a record chosen for it is a guess: "C5", the fifth fold of a
+    cross-validation, was matched to DELFI."""
+    if not CODE.fullmatch(name.strip()):
+        return False
+    attributes = record.get("attributes") or {}
+    names = [record.get("name"), attributes.get("reported_name"), *(attributes.get("aliases") or [])]
+    return not any(states(str(x), squash(name)) for x in names if x)
+
+
+def applies(answer: dict | None, value: ExtractedValue) -> bool:
+    """Whether a label's answer names a system for this value: it does, unless the name was read
+    from a label of the example value, and this value neither carries that label nor states the name."""
+    if not answer or not answer["system"]:
+        return False
+    from_row = lent(answer)
+    if not from_row:
+        return True
+    name = squash(answer["system"])
+    # the value is on that row, or its own label states the same name ("ASSAYFORMER with SVD
+    # initialization" under an answer read from "ASSAYFORMER with BPMF initialization")
+    return any(x in from_row or states(x, name) for x in labels_of(value))
+
+
 def table_of(value: ExtractedValue, index: Index) -> tuple[str, str]:
     place = index.at(value.printed_at) if value.printed_at else None
     return ("store", place[0]) if place else ("extractor", value.table_ref or "")
@@ -154,6 +209,9 @@ def read_systems(groups: dict, index: Index, title: str, ask: Ask) -> dict[tuple
                     read[key, batch[answer["question"] - 1][0]] = {
                         **{k: probe.clean(answer.get(k) or "") for k in ("system", "change", "quote")},
                         "where": where_of(index, key, batch),
+                        "beside": [
+                            x for x in labels_of(batch[answer["question"] - 1][1][0]) if x != label_of(batch, answer)
+                        ],
                     }
         calls = again
     return read
@@ -194,9 +252,16 @@ def resolve_paper(
     out: dict[str, dict[str, Any]] = {}
     for value in values:
         named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))
-        answer = next((a for a in named if a and a["system"]), None)  # the first label that names a system
+        named = list(named)
+        answer = next((a for a in named if applies(a, value)), None)  # the first label that names a system for it
+        if not answer and any(a and a["system"] for a in named):
+            # every name read for its labels belongs to another row: the model was asked and named
+            # no system for this value, which the link stage needs to know of a link it doubts
+            out[value.pred_id] = {"system": None, "named": "", "new": False, "quote": "", "other_row": True}
         if answer:
             choice = answer.get("choice")
+            if choice not in (None, "new") and bare_code(answer["system"], records.get(choice) or {}):
+                choice = "new"  # a fold or class code ("C5") matched to a record that nowhere carries it
             out[value.pred_id] = {
                 "system": choice if choice not in (None, "new") else None,
                 "named": answer["system"],

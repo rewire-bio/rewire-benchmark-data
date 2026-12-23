@@ -61,6 +61,19 @@ class Store:
             return None
         return Envelope.model_validate_json(path.read_text())
 
+    def newest(self, folder: str, work_id: str) -> Envelope | None:
+        """The most recently made output of a stage for a work that ended ok, whatever its version."""
+        found: list[Envelope] = []
+        base = self.root / "derived" / folder
+        for path in sorted(base.glob(f"*/{slug(work_id)}.json")) if base.is_dir() else []:
+            try:
+                env = Envelope.model_validate_json(path.read_text())
+            except ValueError:
+                continue  # a file of another shape, or one cut short
+            if env.status == "ok":
+                found.append(env)
+        return max(found, key=lambda e: e.created_at, default=None)
+
     def describe(self, folder: str, version: str, info: dict[str, Any]) -> Path:
         """Write the version folder's _version.json, once."""
         path = self.folder(folder, version) / VERSION_FILE
