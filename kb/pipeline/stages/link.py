@@ -32,7 +32,9 @@ free; the model matcher's own score is kept by the linking-eval workflow in kb/l
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
+import threading
 from collections import Counter
 from functools import cache
 from pathlib import Path
@@ -96,10 +98,24 @@ def with_context(item: dict[str, Any], rec: ExtractedValue, index: Index) -> dic
     return {**item, "labels": item["labels"] + more, "caption": item["caption"] or caption, "from_store": len(more)}
 
 
+MADE = threading.local()  # the index folders this thread's paper made, removed when its run ends
+
+
 def store_index(structured: Structured, ctx: Context) -> Index:
+    """The paper's stored document as an index in a folder of its own, which `cleared` removes."""
     folder = ctx.workdir / "link-store"
     folder.mkdir(parents=True, exist_ok=True)
-    return Index.of(structured.document, Path(tempfile.mkdtemp(dir=folder)))
+    made = Path(tempfile.mkdtemp(dir=folder))
+    MADE.folders = [*getattr(MADE, "folders", []), made]
+    return Index.of(structured.document, made)
+
+
+def cleared() -> None:
+    """Remove the index folders made for the paper just run: each is a copy of its document (some
+    megabytes), and a round of runs left hundreds of them behind."""
+    for made in getattr(MADE, "folders", []):
+        shutil.rmtree(made, ignore_errors=True)
+    MADE.folders = []
 
 
 def out_of_credit(error: Exception) -> bool:
@@ -317,6 +333,12 @@ class LinkStage(Stage):
         return out
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
+        try:
+            return self.linked(work, inputs, ctx)
+        finally:
+            cleared()
+
+    def linked(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Links:
         extraction = inputs["extract"]
         assert isinstance(extraction, Extraction)
         structured = inputs.get("structure")
