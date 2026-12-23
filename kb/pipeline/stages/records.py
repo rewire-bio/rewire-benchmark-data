@@ -102,9 +102,9 @@ class RecordsStage(Stage):
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
         if not agent:
-            return {}
+            return self.model_route()
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
-        return {"metric_agent": ":".join(agent), **store}
+        return {"metric_agent": ":".join(agent), **store, **self.model_route()}
 
     def code_files(self) -> list[Path]:
         if not legacy.exists(WRITER):

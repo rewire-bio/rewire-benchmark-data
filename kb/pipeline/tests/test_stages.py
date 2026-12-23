@@ -1070,3 +1070,23 @@ def test_the_matching_agent_takes_step_two_of_the_linker_when_it_is_switched_on(
     out = stage.run(make_work(), inputs, linked)
     assert [(d.pred_id, d.system) for d in out.decisions] == [("d", "model-b")]
     assert made == [(("local", "qwen3.5:9b", "/data/kg-2026-12-16-abc.tar.gz"), "agent", linked.budget.cap_usd, True)]
+
+
+def test_a_stage_that_asks_models_is_another_version_when_new_answers_come_from_another_model(monkeypatch) -> None:
+    from kb.pipeline.stage import Stage
+
+    assert Stage.model_route({}) == {} and Stage.model_route({"LLM_PROVIDER": "openrouter"}) == {}
+    assert Stage.model_route({"LLM_PROVIDER": "local"}) == {"new_answers": "local:qwen3.5:9b"}
+    route = {"LLM_PROVIDER": "subscription", "SUBSCRIPTION_MODEL": "claude-sonnet-5-5"}
+    assert Stage.model_route(route) == {"new_answers": "subscription:claude-sonnet-5-5"}
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("PIPELINE_METRIC_AGENT", raising=False)
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    linked, written = link.LinkStage().settings(), records.RecordsStage().settings()
+    monkeypatch.setenv("LLM_PROVIDER", "local")
+    assert link.LinkStage().settings() == {**linked, "new_answers": "local:qwen3.5:9b"}
+    assert records.RecordsStage().settings() == {**written, "new_answers": "local:qwen3.5:9b"}
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "model")
+    assert link.LinkStage().settings()["new_answers"] == "local:qwen3.5:9b"
+    monkeypatch.setenv("PIPELINE_METRIC_AGENT", "local:qwen3.5:9b")
+    assert records.RecordsStage().settings()["new_answers"] == "local:qwen3.5:9b"

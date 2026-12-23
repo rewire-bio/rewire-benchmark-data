@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
@@ -159,6 +160,20 @@ class Stage(ABC):
         """The files whose bytes shape this stage's output."""
 
     def settings(self) -> dict[str, Any]:
+        return {}
+
+    @staticmethod
+    def model_route(environ: dict[str, str] | None = None) -> dict[str, str]:
+        """Where a model question with no stored answer goes when it is not the pinned model:
+        {"new_answers": "local:<model>"} or "subscription:<model>", else nothing. Part of the version
+        of a stage that asks models, so an output made with one model's answers is not taken for
+        another's."""
+        environ = os.environ if environ is None else environ
+        route = environ.get("LLM_PROVIDER") or ""
+        if route == "local":
+            return {"new_answers": f"local:{environ.get('LOCAL_MODEL') or 'qwen3.5:9b'}"}
+        if route == "subscription":
+            return {"new_answers": f"subscription:{environ.get('SUBSCRIPTION_MODEL') or 'claude-sonnet-5-5'}"}
         return {}
 
     def version(self) -> str:

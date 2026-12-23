@@ -299,10 +299,11 @@ def subscription_chat(name: str, system: str, content: list[dict], schema: dict,
                                       "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"})
 
     async def ask() -> tuple[str | None, str]:
-        async for message in query(prompt=prompt, options=options):
+        got: tuple[str | None, str] = (None, "no result")
+        async for message in query(prompt=prompt, options=options):  # read to its end: the SDK closes it then
             if isinstance(message, ResultMessage):
-                return message.result, "end_turn" if not message.is_error else str(message.subtype)
-        return None, "no result"
+                got = message.result, "end_turn" if not message.is_error else str(message.subtype)
+        return got
 
     return subscription_record(name, *asyncio.run(ask()))
 
