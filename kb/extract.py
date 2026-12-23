@@ -1,9 +1,9 @@
 """Deterministic markup text layers, table grids, spans, and vocabulary lookups.
 
 Python mirror of shared/archive/layers/{markup,xml,html,grid} and
-shared/omics/extract/{value,labels,decide,grid-pass,build} so `kb/ingest.py`
-produces span-bound, lookup-annotated candidates identically whether Node is
-available (TypeScript pipeline) or absent (CI `kb` job offline fallback).
+shared/omics/extract/{value,labels,decide,grid-pass,build}, so Python code reads
+the same spans and vocabulary lookups as the TypeScript tools
+(kb/tools/check_reader_parity.py compares the two).
 """
 from __future__ import annotations
 
@@ -2411,7 +2411,7 @@ def _detect_sheet_structure(
 
 
 def sheet_grids_of(raw_bytes: bytes, root: Path) -> list[dict[str, Any]]:
-    """Build grid-compatible descriptors for sheets in an XLSX file, for kb/promote.py."""
+    """Build grid-compatible descriptors for sheets in an XLSX file."""
     layer_text = ooxml_sheet_tsv(raw_bytes)
     if not layer_text:
         return []

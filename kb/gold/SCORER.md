@@ -5,10 +5,6 @@ committed and tagged before any annotation and before any arm is scored. Changin
 arm scores have been seen counts as loosening a measure; a change needs a new version and a new tag,
 and scores made under different versions are not compared.
 
-The existing benchmark scorers (`kb/benchmark/stages.py`, `kb/model_extract/score.py`) are not
-used or changed. Nothing here reuses `_sig_match_kind`, which calls two values equal when only their
-leading numbers agree.
-
 ## 1. Inputs
 
 **Gold, per paper.** The expanded per-cell records of protocol 10.4, after adjudication, plus the
