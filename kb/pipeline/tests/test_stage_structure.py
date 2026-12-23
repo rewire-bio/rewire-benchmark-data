@@ -92,3 +92,43 @@ def test_nothing_readable_is_an_empty_store_and_a_bad_address_is_refused(ctx, mo
     with pytest.raises(store.Unfaithful, match="1 addresses do not resolve"):
         stage.run(paper, {}, ctx)
     assert stage.cost(paper) == 0.0
+
+
+def test_a_member_of_a_zip_has_one_address_the_zip_and_its_path(ctx, monkeypatch):
+    """Rule A26: a member the store reads inside its zip is not read again from its unpacked copy."""
+    import gzip
+    import io
+    import zipfile
+
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as z:
+        z.writestr("deep.tsv", TSV)
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as z:
+        z.writestr("Table S1.tsv", TSV)
+        z.writestr("more.zip", inner.getvalue())
+    bundle, ball, other = packed.getvalue(), gzip.compress(TSV + b"x\ty\n"), TSV + b"x\ty\n"
+    files = [
+        {"sha256": sha(bundle), "role": "supplement", "media_type": "application/zip", "bytes": len(bundle),
+         "packed_kind": "zip"},
+        {"sha256": sha(TSV), "role": "supplement", "media_type": "text/tab-separated-values", "bytes": len(TSV),
+         "unpacked_from": {"sha256": sha(bundle), "member": "Table S1.tsv"}},
+        {"sha256": sha(ball), "role": "supplement", "media_type": "application/gzip", "bytes": len(ball),
+         "packed_kind": "gzip"},
+        {"sha256": sha(other), "role": "supplement", "media_type": "text/tab-separated-values", "bytes": len(other),
+         "unpacked_from": {"sha256": sha(ball), "member": "t.tsv"}},
+    ]  # fmt: skip
+    paper = Work(work_id="doi:10.1/x", kind="paper", files=files)
+    assert structure.read_in_place(paper) == {sha(TSV)}
+    held = {sha(bundle): bundle, sha(TSV): TSV, sha(ball): ball, sha(other): other}
+    ctx.settings["read_object"] = held.get
+    doc = structure.StructureStage().run(paper, {}, ctx).document
+    at = {(t.address.file, t.address.member) for t in doc.tables}
+    # the zip's member where it is, and the file out of the gzip, which the store cannot read in place
+    assert at == {(sha(bundle), "Table S1.tsv"), (sha(other), None)}
+    # a copy of a member inside a packed member, or too large to read in place, is read as a file
+    nested = files[1] | {"unpacked_from": {"sha256": sha(bundle), "member": "more.zip!/deep.tsv"}}
+    large = files[1] | {"bytes": structure.readers.MAX_MEMBER_BYTES + 1}
+    for one in (nested, large):
+        assert structure.read_in_place(Work(work_id="doi:10.1/x", kind="paper", files=[files[0], one])) == set()

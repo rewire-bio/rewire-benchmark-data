@@ -112,6 +112,9 @@ jobs:
           python kb/archive/ingest.py --inbox "$RUNNER_TEMP/inbox" --objects "$RUNNER_TEMP/objects" \
             --existing "$RUNNER_TEMP/existing" --extras "$RUNNER_TEMP/extras.jsonl" --reports "$RUNNER_TEMP/reports" \
             | tee "$RUNNER_TEMP/ingest.json"
+          # File what is inside packed files (section 4.6 of the specification); the packed files stay.
+          python kb/archive/unpack.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
+            --extras "$RUNNER_TEMP/extras.jsonl" --report "$RUNNER_TEMP/unpack.json" | tee -a "$GITHUB_STEP_SUMMARY"
           python kb/archive/migrate.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
             --extras "$RUNNER_TEMP/extras.jsonl" --out "$RUNNER_TEMP/out" \
             ${MESSAGE:+--message "$MESSAGE"} $ALLOW_MISSING | tee "$RUNNER_TEMP/summary.json"
