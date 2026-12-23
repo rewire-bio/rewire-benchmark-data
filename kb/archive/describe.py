@@ -59,7 +59,8 @@ def work_id_of(scheme: str, value: str) -> str:
     scheme, value = scheme.lower().replace("pmcid", "pmc"), re.sub(r"^https?://(dx\.)?doi\.org/", "", value.strip(), flags=re.I)
     if scheme == "pmc":
         return "pmc:PMC" + re.sub(r"^pmc", "", value, flags=re.I)
-    return f"{scheme}:{re.sub(r'v[0-9]+$', '', value.lower()) if scheme == 'arxiv' else value.lower()}"
+    # a version at the end of an arXiv id or of a DOI (10.21203/rs.3.rs-4181617/v1) names the same work
+    return f"{scheme}:{re.sub(r'/?v[0-9]+$', '', value.lower())}"
 
 
 def from_markup(data: bytes, latest: int) -> tuple[str | None, int | None, set[str]]:
@@ -133,6 +134,8 @@ def describe_work(work: dict, read: Callable[[str], bytes | None], latest: int) 
     source = ARTICLE if title or year else NOTHING
     if not year and (year := from_identifier(work["work_id"], latest)):
         source = IDENTIFIER if source == NOTHING else source
+    if title and title.casefold() == (work.get("title") or "").casefold():
+        title = work["title"]  # the same words: the capitals of the title already held are kept
     said = {"work_id": work["work_id"], "described_from": source, "title_was": work.get("title"),
             "title": title or work.get("title"), "year_was": work.get("year"), "year": work.get("year") or year,
             **({"markup_of_another_work": another} if another else {})}
