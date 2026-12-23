@@ -33,3 +33,5 @@ def test_judge_keeps_only_asked_labels_that_name_a_system(monkeypatch):
     assert "Paper title: A paper" in text and "printed at: file a.xlsx; row chr1" in text
     assert "other labels of the same values: AUROC" in text
     assert "Paper title: not known" in systems.question("", [])
+    asked = systems.question("T", [{"name": "RhoMax", "read": "RhoMax, our model"}, {"name": "Breast"}])
+    assert asked.count("took this for the system") == 1 and "from the paper's words: RhoMax, our model" in asked

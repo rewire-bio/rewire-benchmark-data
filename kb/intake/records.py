@@ -529,15 +529,14 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                             "missing_metadata": {"checkpoint_revision": {"reason": "unextracted"},
                                                  "parameters": {"reason": "unextracted"}}, **stamp}})
         if not parent:
-            # the link stage may have read what the paper calls the system ("ichorCNA" for a row "TF"):
-            # the new system is then named by that, and every label it stands under is its configuration
-            wanted = (match.get("system_name") or "").strip() or label
-            req = requests.setdefault(wanted.casefold(), {"name": wanted, "kind": "model or method", "work_id": doc["work_id"],
-                                                          "where": [], "beside": [], "configurations": []})
+            req = requests.setdefault(label.casefold(), {"name": label, "kind": "model or method",
+                                                         "work_id": doc["work_id"], "where": [], "beside": []})
             if len(req["where"]) < 3 and loc not in req["where"]:
                 req["where"].append(loc)
-            if config_id not in req["configurations"]:
-                req["configurations"].append(config_id)
+            req["configuration"] = config_id
+            # what the link stage read as the paper's name for the system ("ichorCNA" for a row "TF")
+            req.setdefault("named", (match.get("system_name") or "").strip())
+            req.setdefault("quote", (match.get("system_quote") or "").strip())
             for other in pred.get("labels") or []:
                 if other and other != label and other not in req["beside"] and len(req["beside"]) < 6:
                     req["beside"].append(other)
@@ -632,28 +631,51 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         counts["dataset_linked"] += linked_dataset
 
     counts["evaluation_reused"] = len(reused)
-    kinds = systems(list(requests.values()), title) if systems and requests else {}
-    for key, req in list(requests.items()):
-        kind = kinds.get(req["name"])
-        if not kind:
-            continue
-        label, config = req["name"], out[req["configurations"][0]]
-        system_id = f"intake-{work}-{kind}-{short(label.casefold())}"
-        out[system_id] = {"id": system_id, "kind": kind, "name": label[:500],
-                          "description": f"{label}, as named in {title or source_id}."[:1000],
+    def create(name: str, kind: str, configs: list[str], note: str) -> None:
+        system_id = f"intake-{work}-{kind}-{short(name.casefold())}"
+        out[system_id] = {"id": system_id, "kind": kind, "name": name[:500],
+                          "description": f"{name}, as named in {title or source_id}."[:1000],
                           "status": "needs_review", "facets": {}, "source_ids": [source_id], "links": [],
-                          "attributes": {"reported_name": label, "source_locator": config["attributes"]["source_locator"],
-                                         "provenance_note": "Created from a result label judged to name a system; "
-                                                            "no record in the catalogue matched it.",
-                                         "missing_metadata": {"version": {"reason": "unextracted"}}, **stamp}}
-        for config_id in req["configurations"]:
+                          "attributes": {"reported_name": name, "source_locator": out[configs[0]]["attributes"]["source_locator"],
+                                         "provenance_note": note, "missing_metadata": {"version": {"reason": "unextracted"}}, **stamp}}
+        for config_id in configs:
             out[config_id]["links"] = [{"relation": "configuration_of", "target_id": system_id}]
         counts["system_created"] += 1
-        del requests[key]
+
+    kinds = systems(list(requests.values()), title) if systems and requests else {}
+    for key, req in list(requests.items()):
+        if kinds.get(req["name"]):
+            create(req["name"], kinds[req["name"]], [req["configuration"]],
+                   "Created from a result label judged to name a system; no record in the catalogue matched it.")
+            del requests[key]
+    # Second pass. A label not judged a system ("TF", "100M") may stand under a system the link stage
+    # read from the paper ("ichorCNA", "GenomeOcean"): those names are judged, and one that names a
+    # system becomes one record with every such label as its configuration. A label the judge refused
+    # on its own ("RhoMax", the paper's own model) is asked again with the words the reader took it from.
+    under: dict[str, dict] = {}
+    for key, req in requests.items():
+        # the name read for a label, or the label itself when the reader gave the paper's words for it
+        if req.get("named") and (req["named"].casefold() != key or req.get("quote")):
+            group = under.setdefault(req["named"].casefold(), {"name": req["named"], "kind": "model or method",
+                                                               "work_id": doc["work_id"], "where": [], "beside": [],
+                                                               "read": req.get("quote") or "", "keys": []})
+            group["keys"].append(key)
+            group["where"] += [w for w in req["where"] if w not in group["where"]][:3 - len(group["where"])]
+            group["beside"] += [x for x in [req["name"], *req["beside"]]
+                                if x not in group["beside"] and x.casefold() != group["name"].casefold()][:6 - len(group["beside"])]
+    asked = [{k: v for k, v in g.items() if k != "keys"} for g in under.values()]
+    kinds = systems(asked, title) if systems and asked else {}
+    for group in under.values():
+        if kinds.get(group["name"]):
+            create(group["name"], kinds[group["name"]], [requests[k]["configuration"] for k in group["keys"]],
+                   "Created from the name the paper gives the system of these labels, judged to name a system; "
+                   "no record in the catalogue matched it.")
+            for k in group["keys"]:
+                del requests[k]
     return {"work_id": doc["work_id"], "extractor_version": version, "counts": counts, "dropped_links": dropped,
             "records": sorted(out.values(), key=lambda r: r["id"]),
             "uncertainty_of": attached,
-            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configurations", "beside")} for r in requests.values()),
+            "entity_requests": sorted(({k: v for k, v in r.items() if k not in ("configuration", "beside", "named", "quote")} for r in requests.values()),
                                       key=lambda r: r["name"].casefold()),
             "metric_requests": sorted(({"printed": k, "values": n} for k, n in unknown_metrics.items()),
                                       key=lambda r: -r["values"])}
