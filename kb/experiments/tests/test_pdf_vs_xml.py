@@ -40,3 +40,44 @@ def test_compare_needs_value_and_labels_and_uses_a_pred_once():
     got = pdf_vs_xml.compare(truth, preds, 0.8)
     assert (got["cells"], got["value_in_pdf_reader"], got["value_and_labels"]) == (3, 2, 1)
     assert got["tables"] == {"t1": {"hit": 1, "cells": 2}, "t2": {"hit": 0, "cells": 1}}
+
+
+def work(work_id, copies=("r2", "github-release")):
+    f = lambda role: {"role": role, "copies": list(copies), "sha256": f"{work_id}-{role}", "media_type": "x", "source_ids": ["s-" + role]}
+    return {"work_id": work_id, "kind": "paper", "files": [f("article-pdf"), f("article-xml")]}
+
+
+def test_main_lists_the_sources_to_pull(tmp_path, capsys):
+    import json
+
+    works = tmp_path / "works.jsonl"
+    works.write_text(json.dumps(work("doi:10.1/a")) + "\n\n" + json.dumps(work("doi:10.1/b", copies=["r2"])) + "\n")
+    listed = tmp_path / "sources.txt"
+    assert pdf_vs_xml.main(["--out", str(tmp_path / "out"), "--works", str(works), "--list-sources", str(listed)]) == 0
+    assert listed.read_text() == "s-article-pdf\ns-article-xml\n"
+    assert capsys.readouterr().out == "1 papers\n"
+    assert pdf_vs_xml.main(["--out", str(tmp_path / "out"), "--works", str(works), "--any-copy", "--list-sources", str(listed)]) == 0
+    assert capsys.readouterr().out == "2 papers\n"
+
+
+def test_main_scores_each_paper_whose_files_are_in_the_cache(tmp_path, monkeypatch, capsys):
+    import json
+
+    import grid
+
+    works = tmp_path / "works.jsonl"
+    works.write_text("\n".join(json.dumps(work(w)) for w in ("doi:10.1/a", "doi:10.1/gone", "doi:10.1/no-tables")) + "\n")
+    built = []
+    monkeypatch.setattr(pdf_vs_xml.sources, "release_object", lambda sha: None if "gone" in sha else b"x")
+    monkeypatch.setattr(pdf_vs_xml.sources, "build_folder", lambda folder, paper, read: built.append(folder.name))
+    rows = [cell("0.91", ["Model A"], ["AUROC"]), cell("0.50", ["Model B"], ["AUROC"]), cell("n/a", ["Model C"], ["AUROC"])]
+    monkeypatch.setattr(grid, "run", lambda folder, doi: ({}, [] if "no-tables" in doi else rows))
+    monkeypatch.setattr(pdf_vs_xml.pdf_rules, "extract", lambda folder, prepass, config: [pred("0.91", "Model A", "AUROC")])
+    assert pdf_vs_xml.main(["--out", str(tmp_path / "out"), "--works", str(works)]) == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert built == ["doi_10.1_a", "doi_10.1_no-tables"]
+    assert summary["papers"] == 1
+    assert summary["papers_with_a_file_not_in_the_cache"] == ["doi:10.1/gone"]
+    assert (summary["cells"], summary["value_in_pdf_reader"], summary["value_and_labels"]) == (2, 1, 1)
+    assert summary["micro_recall"] == 0.5 and summary["macro_recall"] == 0.5
+    assert summary["per_paper"]["doi:10.1/a"]["tables"] == {"t1": {"hit": 1, "cells": 2}}
