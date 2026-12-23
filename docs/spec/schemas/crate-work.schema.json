@@ -108,6 +108,23 @@
    },
    "title": "Haspart",
    "type": "array"
+  },
+  "rw:describedFrom": {
+   "anyOf": [
+    {
+     "enum": [
+      "article",
+      "identifier",
+      "none"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Describedfrom"
   }
  },
  "required": [
