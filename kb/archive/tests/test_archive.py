@@ -21,9 +21,6 @@ import unpack  # noqa: E402
 import validate  # noqa: E402
 import ocfl_store as ocfl  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from kb.pipeline.spec import formats  # noqa: E402
-
 CREATED = "2026-12-17T16:00:00Z"
 
 
@@ -554,9 +551,12 @@ def test_packed_files_are_unpacked_into_their_work_and_kept(tmp_path, monkeypatc
     assert by_id["supplements/supplementaryFiles/Table_S1.csv"]["rw:unpackedFrom"] == {"@id": "supplements/supplementaryFiles.zip"}
     assert by_id["supplements/supplementaryFiles/Table_S1.csv"]["rw:member"] == "Table S1.csv"
     assert by_id["supplements/Table_S2.xlsx"]["rw:packedKind"] == "none"
-    assert formats.check_crate(doc, "paper") == []
-    index = [list(map(json.loads, (out2 / f"index/{n}.jsonl").read_text().splitlines())) for n in ("works", "files")]
-    assert formats.check_index(*index) == []
+    if importlib.util.find_spec("pydantic"):  # the formats of the specification, where its checker is installed
+        sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        from kb.pipeline.spec import formats
+
+        index = [list(map(json.loads, (out2 / f"index/{n}.jsonl").read_text().splitlines())) for n in ("works", "files")]
+        assert formats.check_crate(doc, "paper") == [] and formats.check_index(*index) == []
 
     # looked at once: nothing is fetched or filed again, and a build that changes nothing writes no version
     archived = migrate.load_archive(existing)
