@@ -49,7 +49,8 @@ def get(url: str, *, accept: str = "*/*", timeout: int = 30, retries: int = 2,
     """(status, content type, body, final url). Never raises: a failed fetch is (code or None, None, b'', url)."""
     path = _cache_path(url, accept)
     if path and os.path.exists(path):
-        c = json.load(open(path))
+        with open(path) as fh:
+            c = json.load(fh)
         return c["status"], c["type"], base64.b64decode(c["body"]), c["final"]
     out = _get(url, accept=accept, timeout=timeout, retries=retries, delay=delay, headers=headers)
     # Only lasting answers are kept: an outage or rate limit must not be replayed on the next run.

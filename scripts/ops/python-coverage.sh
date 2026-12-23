@@ -6,7 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 export COVERAGE_RCFILE=kb/coverage.ini
-run=(uv run --quiet --with ocfl-py==2.1.0 coverage run)
+# ocfl-py checks the archive layout; pyarrow is needed only by the Parquet export.
+run=(uv run --quiet --with ocfl-py==2.1.0 --with pyarrow==22.0.0 coverage run)
 rm -f .coverage .coverage.* coverage.json
 # The store database the kb tests read, built and checked as in data.yml.
 "${run[@]}" kb/migrate.py --check

@@ -237,3 +237,97 @@ def test_pdf_article_text_is_read_with_a_tight_word_tolerance(tmp_path, monkeypa
     monkeypatch.setitem(sys.modules, "pdfplumber", types.SimpleNamespace(open=lambda path: Pdf()))
     assert text_results.article_text(tmp_path / "a.pdf") == "A lightweight baseline\n\nA lightweight baseline"
     assert asked == [text_results.X_TOLERANCE] * 2
+
+
+def ledger_entry(entry_id, score):
+    paper = {"f1_primary": score, "recall_primary": score, "precision_primary": score}
+    return {"id": entry_id, "date": "2026-12-01", "models": [], "repeats": [{"p1": paper, "p2": paper}], "cost_usd": 0.5,
+            "summary": {"f1_primary_macro": score, "recall_primary_macro": score, "precision_primary_macro": None,
+                        "recall_by_kind": {"text": {"micro": score}}}}
+
+
+def test_main_runs_an_arm_and_appends_unless_it_is_a_dry_run(tmp_path, monkeypatch, capsys):
+    calls, appended = [], []
+    made = {"id": "arm-abc", "summary": {"f1_primary_macro": 0.5}}
+    monkeypatch.setattr(ledger, "run", lambda *a, **kw: calls.append((a, kw)) or made)
+    monkeypatch.setattr(ledger, "append_entry", appended.append)
+    argv = ["run", "--arm", "grid_cells", "--folders", str(tmp_path / "f"), "--prepass", str(tmp_path / "p"),
+            "--config", "n=3", "label=x", "--repeats", "2", "--note", "why", "--cap-usd", "1.5"]
+    assert ledger.main(argv) == 0
+    args, kwargs = calls[0]
+    assert args[0] == "grid_cells" and args[1] == {"n": 3, "label": "x"}
+    assert args[2:4] == (tmp_path / "f", tmp_path / "p") and args[6:] == (2, "why")
+    assert kwargs == {"cap_usd": 1.5}
+    assert appended == [made]
+    assert json.loads(capsys.readouterr().out) == {"id": "arm-abc", "f1_primary_macro": 0.5}
+    assert ledger.main([*argv, "--dry-run"]) == 0
+    assert appended == [made]
+
+
+def test_main_compares_two_entries_and_shows_the_ledger(monkeypatch, capsys):
+    monkeypatch.setattr(ledger, "read_ledger", lambda: [ledger_entry("a", 0.8), ledger_entry("b", 0.6)])
+    assert ledger.main(["compare", "a", "b"]) == 0
+    compared = json.loads(capsys.readouterr().out)
+    assert compared["papers"] == 2 and abs(compared["diff"] - 0.2) < 1e-9
+    assert ledger.main(["show"]) == 0
+    table = capsys.readouterr().out.splitlines()
+    assert table[0].startswith("| Entry | Date | Models | Runs | F1 |")
+    assert table[2] == "| `a` | 2026-12-01 | none | 1 | 0.800 | 0.800 |  |  |  |  | 0.800 |  | $0.50 |"
+
+
+def test_compare_needs_a_shared_paper():
+    other = ledger_entry("b", 0.6)
+    other["repeats"] = [{"p9": other["repeats"][0]["p1"]}]
+    with pytest.raises(SystemExit, match="no shared papers"):
+        ledger.compare(ledger_entry("a", 0.8), other)
+
+
+def test_pdf_rules_joins_a_block_label_and_a_header_spanning_several_columns():
+    words = [w("Table", 10, 50), w("2:", 45, 50), w("Results", 60, 50),
+             w("Zero-shot", 130, 70), w("Fine-tuned", 330, 70),
+             w("Model", 10, 85), w("AUROC", 100, 85), w("F1", 200, 85), w("AUROC", 300, 85), w("F1", 400, 85),
+             w("Human", 10, 100), w("genome", 46, 100),
+             w("DNABERT-2", 10, 115), w("0.91", 100, 115), w("0.85", 200, 115), w("0.95", 300, 115), w("0.90", 400, 115)]
+    cfg = {**pdf_rules.DEFAULTS, "table_headers": True, "spanning_headers": True, "header_lines": 3}
+    got = {c["value"]: c["columns"].split() for c in pdf_rules.page_cells(words, cfg)}
+    assert got["0.91"][:2] == ["Human", "genome"] and "AUROC" in got["0.91"]
+    assert "Zero-shot" in got["0.91"] and "Fine-tuned" not in got["0.91"]
+    assert "Fine-tuned" in got["0.90"] and "F1" in got["0.90"]
+    line = pdf_rules.lines_of([w("Only", 10, 10)], cfg["line_slack"])[0]
+    assert pdf_rules.spanning_header(line, w("0.5", 300, 20), cfg) == []
+
+
+def test_pdf_rules_without_table_headers_takes_the_nearest_lines_above():
+    words = [w("Table", 10, 50), w("1:", 45, 50), w("Results", 60, 50),
+             w("Model", 10, 80), w("AUROC", 100, 80),
+             w("DNABERT-2", 10, 100), w("0.91", 100, 100),
+             w("HyenaDNA", 10, 120), w("0.80", 100, 120)]
+    cfg = {**pdf_rules.DEFAULTS, "table_headers": False, "header_lines": 1}
+    got = {c["row"]: c["columns"] for c in pdf_rules.page_cells(words, cfg)}
+    assert got == {"DNABERT-2": "AUROC", "HyenaDNA": "AUROC"}
+
+
+def test_pdf_rules_extract_reads_every_pdf_under_the_folder(tmp_path, monkeypatch):
+    import pdfplumber
+
+    class Page:
+        def extract_words(self, x_tolerance):
+            return [w("DNABERT-2", 10, 100), w("0.91", 100, 100)]
+
+    class Pdf:
+        pages = [Page(), Page()]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    (tmp_path / "supp").mkdir()
+    (tmp_path / "supp" / "s1.pdf").write_bytes(b"%PDF")
+    (tmp_path / "notes.txt").write_text("not a pdf")
+    monkeypatch.setattr(pdfplumber, "open", lambda path: Pdf())
+    preds = pdf_rules.extract(tmp_path, tmp_path, {})
+    assert [p["pred_id"] for p in preds] == ["p0000000", "p0000001"]
+    assert preds[0]["file"] == "supp/s1.pdf" and preds[0]["value"] == "0.91"
+    assert preds[0]["row_labels"] == ["DNABERT-2"] and preds[0]["system"] == "DNABERT-2" and preds[0]["column_labels"] == []
