@@ -30,6 +30,7 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 
 from kb.pipeline.contracts import Envelope, EvalResult, InputRef, PaperRun, RunReport, StageRun, Work
+from kb.pipeline.events import Trail
 from kb.pipeline.stage import ROOT, Context, Skip, Stage, Stop, sha256
 from kb.pipeline.store import Store
 
@@ -85,14 +86,21 @@ def run_paper(
     start: int,
     stop: int,
     force: bool,
+    trail: Trail | None = None,
 ) -> PaperRun:
     """One paper through the stages."""
+    trail = trail or Trail()
     outputs: dict[str, BaseModel] = {}
     hashes: dict[str, str] = {}
     runs: list[StageRun] = []
     blocked = ""
     lost: dict[str, str] = {}
     clock: list[tuple[str, float]] = []
+
+    def done(run: StageRun) -> None:
+        runs.append(run)
+        trail.stage_end(work.work_id, run)
+
     for i, stage in enumerate(stages[: stop + 1]):
         clock.append((stage.name, time.monotonic()))
         version = versions[stage.name]
@@ -101,11 +109,11 @@ def run_paper(
         waits = blocked or next((lost[n] for n in stage.needs if n in lost), "")
         if waits:
             lost[stage.name] = waits
-            runs.append(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=waits))
+            done(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=waits))
             continue
         not_ready = stage.ready()
         if not_ready:
-            runs.append(StageRun(stage=stage.name, version=version, status="stub", reused=False, reason=not_ready))
+            done(StageRun(stage=stage.name, version=version, status="stub", reused=False, reason=not_ready))
             blocked = f"{stage.name} is a stub"
             continue
         if stage.needs:
@@ -153,7 +161,7 @@ def run_paper(
             )
         if reuse:
             assert env is not None
-            runs.append(
+            done(
                 StageRun(
                     stage=stage.name,
                     version=version,
@@ -166,6 +174,7 @@ def run_paper(
             )
         else:
             spent_before = ctx.budget.mine
+            trail.stage_start(work.work_id, stage.name, version)
             try:
                 try:
                     output = stage.run(work, inputs, ctx)
@@ -180,13 +189,11 @@ def run_paper(
                     created_at=now(),
                 )
                 store.write(stage.folder, env)
-                runs.append(
-                    StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=str(skip))
-                )
+                done(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=str(skip)))
                 lost[stage.name] = f"{stage.name} skipped"
                 continue
             except Stop as cap:
-                runs.append(
+                done(
                     StageRun(
                         stage=stage.name,
                         version=version,
@@ -199,8 +206,9 @@ def run_paper(
                 blocked = f"{stage.name} stopped at the spend cap"
                 continue
             except Exception as exc:
+                trail.stage_error(exc)
                 tail = traceback.format_exception_only(exc)[-1].strip()
-                runs.append(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=tail))
+                done(StageRun(stage=stage.name, version=version, status="error", reused=False, reason=tail))
                 lost[stage.name] = f"{stage.name} failed"
                 continue
             env = Envelope(
@@ -212,7 +220,7 @@ def run_paper(
                 eval=evaluation,
             )
             store.write(stage.folder, env)
-            runs.append(
+            done(
                 StageRun(
                     stage=stage.name, version=version, status="ok", reused=False, cost_usd=env.cost_usd, eval=evaluation
                 )
@@ -224,6 +232,7 @@ def run_paper(
         outputs[stage.name] = output
         hashes[stage.name] = payload_hash(env.payload)
     progress(work.work_id, clock, runs)
+    trail.paper_end(work.work_id)
     return PaperRun(work_id=work.work_id, stages=runs)
 
 
@@ -265,11 +274,14 @@ def run(
     force: bool = False,
     run_id: str | None = None,
     workers: int = 1,
+    trail: Trail | None = None,
 ) -> RunReport:
     stop = len(stages) - 1 if stop is None else stop
     if not 0 <= start <= stop < len(stages):
         raise ValueError("the start stage must come before the stop stage")
     started = now()
+    run_id = run_id or started.replace(":", "").replace("-", "")
+    trail = trail or Trail()
     versions = {s.name: ("stub" if s.ready() else s.version()) for s in stages}
     made_by = {"git_commit": commit(), "created_at": started}
     for s in stages[start : stop + 1]:
@@ -277,10 +289,22 @@ def run(
             store.describe(s.folder, versions[s.name], {**s.describe(), **made_by})
     # Papers wait on model calls, not on this machine, so several run at once; reports keep the order.
     ctx.budget.shares = max(1, min(workers, len(works)))
-    with ThreadPoolExecutor(max_workers=ctx.budget.shares) as pool:
-        papers = list(pool.map(lambda work: run_paper(work, stages, versions, store, ctx, start, stop, force), works))
+    trail.run_start(
+        len(works),
+        run_id=run_id,
+        stages=[s.name for s in stages[start : stop + 1]],
+        versions=versions,
+        cap_usd=ctx.budget.cap_usd,
+        workers=ctx.budget.shares,
+        git_commit=made_by["git_commit"],
+    )
+    with ThreadPoolExecutor(max_workers=ctx.budget.shares) as pool, trail.beating():
+        papers = list(
+            pool.map(lambda work: run_paper(work, stages, versions, store, ctx, start, stop, force, trail), works)
+        )
+    trail.run_end(spent_usd=round(ctx.budget.spent_usd, 4))
     return RunReport(
-        run_id=run_id or started.replace(":", "").replace("-", ""),
+        run_id=run_id,
         started_at=started,
         versions=versions,
         start=stages[start].name,
