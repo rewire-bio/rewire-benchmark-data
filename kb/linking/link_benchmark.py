@@ -178,14 +178,18 @@ def other_place(cell: dict, locator: str) -> bool:
     One number is often printed in several tables of a paper ("0.966" as a recall in one sheet
     and a false discovery rate in another), and a join by printed value then gives the cell the
     system and the metric of a result read somewhere else. A locator that names no sheet or
-    file, or a cell that has none, decides nothing."""
+    file, or a cell that has none or is in the article itself, decides nothing."""
     at = cell.get("locator") or {}
     # Every quoted name of a locator that speaks of sheets: "sheets 'S1' and 'S2'" names two.
     sheets = {squash(x) for x in re.findall(r"'([^']+)'", locator)} if SHEET.search(locator) else set()
     if at.get("sheet") and sheets and squash(at["sheet"]) not in sheets:
         return True
-    files = {x.lower() for x in DATA_FILE.findall(locator)}
-    return bool(at.get("file") and files and str(at["file"]).lower() not in files)
+    # File names without their folders ("tables/Table2.tsv" in a deposit is "Table2.tsv" in a
+    # locator), and only for a cell that is itself in a data file: a number in the article's text
+    # is often the store's result from the table behind it.
+    own = Path(str(at.get("file") or "")).name.lower()
+    files = {Path(x).name.lower() for x in DATA_FILE.findall(locator)}
+    return bool(DATA_FILE.fullmatch(own) and files and own not in files)
 
 
 def other_metric(cell: dict, metric: str | None, close: dict[str, set[str]]) -> bool:
