@@ -27,6 +27,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import time
 import urllib.error
@@ -136,6 +137,7 @@ class Session:
         self.answers_cost = 0.0  # what every answer used cost when it was first paid for
         self.calls = {"cached": 0, "paid": 0, "failed": 0, "refused": 0, "fallback": 0}
         self.local = None  # tests put their own local model here
+        self.subscription = None  # and their own Claude Code sign-in here
 
     def _client(self):
         if self.client is None:
@@ -173,6 +175,9 @@ class Session:
             return {**stored, "cached": True}
         if local_model():
             return self._local(local_model(), effort, system, content, schema, repeat, max_tokens)
+        if subscription_model():
+            return self._local(subscription_model(), effort, system, content, schema, repeat, max_tokens,
+                               SUBSCRIPTION_PREFIX, self.subscription or subscription_chat)
         record = self._paid(model, system, content, schema, effort, max_tokens)
         if record["stop_reason"] == "refusal":
             self.calls["refused"] += 1
@@ -191,13 +196,15 @@ class Session:
         return {**record, "cached": False}
 
     def _local(self, name: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int,
-               max_tokens: int) -> dict:
-        """The local model's answer: stored under its own key, free, and kept only when it is whole."""
-        path = self.cache / "llm" / f"{call_key(LOCAL_PREFIX + name, effort, system, content, schema, repeat)}.json"
+               max_tokens: int, prefix: str | None = None, chat=None) -> dict:
+        """The answer of a model that is not paid by the call (the local model, or Claude through this
+        machine's sign-in): stored under its own key, free, and kept only when it is whole."""
+        prefix = prefix or LOCAL_PREFIX
+        path = self.cache / "llm" / f"{call_key(prefix + name, effort, system, content, schema, repeat)}.json"
         if path.exists():
             self.calls["cached"] += 1
             return {**json.loads(path.read_text()), "cached": True}
-        record = (self.local or local_chat)(name, system, content, schema, min(max_tokens, LOCAL_MAX_TOKENS))
+        record = (chat or self.local or local_chat)(name, system, content, schema, min(max_tokens, LOCAL_MAX_TOKENS))
         self.calls["paid" if record["data"] is not None else "failed"] += 1
         self.calls["local"] = self.calls.get("local", 0) + 1
         if record["data"] is not None:
@@ -241,6 +248,63 @@ LOCAL_STOPS = {"stop": "end_turn", "length": "max_tokens"}
 def local_model() -> str | None:
     """The local model new questions go to, when LLM_PROVIDER=local."""
     return os.environ.get("LOCAL_MODEL", LOCAL_DEFAULT) if os.environ.get("LLM_PROVIDER") == "local" else None
+
+
+SUBSCRIPTION_PREFIX = "subscription:"
+SUBSCRIPTION_DEFAULT = "claude-sonnet-5-5"
+FENCE = re.compile(r"^```(?:json)?\s*|\s*```$")
+
+
+def subscription_model() -> str | None:
+    """The Claude model new questions go to through Claude Code's sign-in on this machine, when
+    LLM_PROVIDER=subscription. For runs on a person's own machine: it draws on their plan."""
+    if os.environ.get("LLM_PROVIDER") != "subscription":
+        return None
+    return os.environ.get("SUBSCRIPTION_MODEL", SUBSCRIPTION_DEFAULT)
+
+
+def subscription_prompt(content: list[dict], schema: dict) -> str | None:
+    """The question as one text, with the schema the answer must follow; None when it has an image."""
+    if any(b.get("type") == "image" for b in content):
+        return None
+    text = "\n\n".join(b.get("text", "") for b in content)
+    return (f"{text}\n\nAnswer with one JSON object that follows this JSON schema, and nothing else:\n"
+            f"{json.dumps(schema, ensure_ascii=False)}")
+
+
+def subscription_record(name: str, text: str | None, stop: str = "end_turn") -> dict:
+    data = None
+    if text and stop == "end_turn":
+        try:
+            data = json.loads(FENCE.sub("", text.strip()))
+        except ValueError:
+            stop = "malformed"
+    elif stop == "end_turn":
+        stop = "empty"
+    return {"data": data if isinstance(data, dict) else None, "stop_reason": stop,
+            "model": SUBSCRIPTION_PREFIX + name, "usage": {}, "cost_usd": 0.0}
+
+
+def subscription_chat(name: str, system: str, content: list[dict], schema: dict, max_tokens: int) -> dict:  # pragma: no cover - Claude Code
+    """One answer from Claude Code with no tools, signed in as this machine is (no key in its environment)."""
+    import asyncio
+
+    from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
+
+    prompt = subscription_prompt(content, schema)
+    if prompt is None:
+        return subscription_record(name, None, "image")
+    options = ClaudeAgentOptions(system_prompt=system, tools=[], setting_sources=[], max_turns=1, model=name,
+                                 env={"ANTHROPIC_API_KEY": "", "ANTHROPIC_AUTH_TOKEN": "",
+                                      "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1"})
+
+    async def ask() -> tuple[str | None, str]:
+        async for message in query(prompt=prompt, options=options):
+            if isinstance(message, ResultMessage):
+                return message.result, "end_turn" if not message.is_error else str(message.subtype)
+        return None, "no result"
+
+    return subscription_record(name, *asyncio.run(ask()))
 
 
 def local_body(name: str, system: str, content: list[dict], schema: dict, max_tokens: int) -> dict:
