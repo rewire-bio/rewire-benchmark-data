@@ -352,3 +352,9 @@ def test_step_two_of_the_linker_can_be_another_matcher() -> None:
 
     resolve.match_systems(read, "paper-x", "T", None, {}, None, ("k",), matcher)
     assert seen == [(["ToolA"], "paper-x", ("k",))] and read[("t", "A")]["choice"] == "model-a"
+
+
+def test_hits_stop_at_the_number_shown(monkeypatch) -> None:
+    monkeypatch.setattr(match_agent, "SHOWN", 2)
+    reply = {"results": [hit("m-sel"), hit("m-rand"), hit("m-assay")]}
+    assert list(match_agent.hits(reply, match_agent.Visible(catalogue(), "p"))) == ["m-sel", "m-rand"]

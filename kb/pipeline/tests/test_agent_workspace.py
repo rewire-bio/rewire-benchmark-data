@@ -461,3 +461,25 @@ def test_labels_a_session_skipped_are_asked_again_a_few_at_a_time() -> None:
     named = metric.nearest_first(headings, ask_all)
     assert sorted(map(len, asked[1])) == [2, 8] and {x for b in asked[1] for x in b} == set(labels[2:])
     assert named["m0"] == "k1" and named["m1"] is None and named["m5"] == "k2" and named["gene pair"] is None
+
+
+def test_labels_a_later_session_skipped_are_asked_once_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(metric, "SESSION_LABELS", 2)
+    monkeypatch.setattr(metric, "AGAIN_LABELS", 2)
+    labels = ["auroc", "auroc", "recall", "recall", "precision", "f1", "mcc"]
+    headings = [{"labels": [label], "caption": "Table 1"} for label in labels]
+    asked: list[list[list[str]]] = []
+    answers = {
+        ("auroc", "recall"): {"auroc": "area-under-roc", "recall": "recall"},
+        ("f1", "mcc"): {"f1": "f1"},  # says nothing of mcc
+        ("precision",): {},  # names nothing: its label is left
+        ("mcc",): {"mcc": "matthews-correlation"},
+    }
+
+    def ask_all(batches: list[list[str]]) -> dict[str, str | None]:
+        asked.append(batches)
+        return {label: concept for batch in batches for label, concept in answers[tuple(batch)].items()}
+
+    named = metric.nearest_first(headings, ask_all)
+    assert named["mcc"] == "matthews-correlation" and named["precision"] is None
+    assert [["mcc"]] in asked

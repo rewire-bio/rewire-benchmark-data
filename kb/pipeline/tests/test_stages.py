@@ -1277,3 +1277,13 @@ def test_the_tool_server_is_made_by_the_sdk_and_each_stage_loads_its_legacy_file
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", made)
     assert harness.server_for(["a tool"]) == (harness.SERVER, ["a tool"])
     assert callable(records_stage.writer().build) and callable(compare_stage.check().main)
+
+
+def test_a_row_stands_under_nothing_when_no_row_above_prints_its_text_once():
+    from kb.pipeline import headings
+
+    cells = [types.SimpleNamespace(row=row, header=False) for row in (1, 1, 2, 2, 3, 3)]
+    table = types.SimpleNamespace(cells=cells)
+    first = {1: "w/o labels", 2: "w/o labels", 3: "w/o text"}
+    assert headings.under(table, 3, first, {"w/o text"}) is None
+    assert headings.under(table, 3, first | {1: "Model One"}, {"Model One"}) == 1
