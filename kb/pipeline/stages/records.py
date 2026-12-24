@@ -306,7 +306,15 @@ class RecordsStage(Stage):
             brought = data_records.used(out["records"], named.records, w.WRITER)
             out["records"] = [*out["records"], *brought]
             # only the records a written evaluation rests on are made
-            out["counts"] = {**out["counts"], **named.summary(), "data_made": len(brought)}
+            copies = named.second_copies(brought)
+            out["counts"] = {
+                **out["counts"],
+                **named.summary(),
+                "data_made": len(brought),
+                "data_made_named_as_stored": len(copies),
+            }
+            # a made record the store may already hold under a longer name: for a person to join
+            out["entity_requests"] = [*out["entity_requests"], *copies]
         held = {r.pred_id: (r.model_extra or {}).get("cast") for r in extraction.records}
         held = {k: v for k, v in held.items() if v}
         return RecordBatch(

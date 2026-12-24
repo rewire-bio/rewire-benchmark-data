@@ -12,6 +12,27 @@ STORE = {
     "ds-held": {"id": "ds-held", "kind": "dataset_subset", "name": "HeldOutSet v2"},
     "bm-other": {"id": "bm-other", "kind": "benchmark", "name": "Held-out set"},
     "m": {"id": "m", "kind": "model", "name": "KIBA"},
+    "ds-own": {
+        "id": "ds-own",
+        "kind": "dataset_subset",
+        "name": "BindingDB, cold split (this paper)",
+        "source_ids": ["src-x"],
+        "attributes": {"source_dataset_label": "BindingDB cold"},
+    },
+    "ds-theirs": {
+        "id": "ds-theirs",
+        "kind": "dataset",
+        "name": "PDBbind, scaffold split (Khoo 2026)",
+        "source_ids": ["src-k"],
+        "attributes": {"reported_name": "PDBbind", "printed_names": ["PDBbind v2020"]},
+    },
+    "bm-own": {
+        "id": "bm-own",
+        "kind": "benchmark",
+        "name": "x",
+        "source_ids": ["src-x"],
+        "attributes": {"printed_names": ["PDBbind"]},
+    },
 }
 
 
@@ -158,6 +179,20 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
         "values_unnamed": 1,
     }
     assert set(data_records.REPORTED) == set(data.summary())
+    copies = data.second_copies(list(data.records.values()), limit=1)
+    assert [(c["name"], c["stored"]) for c in copies] == [
+        ("KIBA", [{"id": "ds-kiba-long", "name": "KIBA, 229 kinases (Tang 2014)"}]),
+        ("Held-out set", [{"id": "ds-held", "name": "HeldOutSet v2"}]),
+    ]
+
+
+def test_a_stored_record_matches_by_its_printed_name_only_for_its_own_paper():
+    listed = [DataSource(name="BindingDB-cold", kind="part", part_of="BindingDB"), DataSource(name="PDBbind")]
+    data = named(listed, {"a": ["BindingDB-cold"], "b": ["PDBbind"]})
+    assert data.of({"pred_id": "a"})["data"] == "ds-own" and data.of({"pred_id": "a"})["subset"] == "BindingDB-cold"
+    # another paper's cut of PDBbind is not the PDBbind this paper names, nor is a benchmark of that name
+    assert data.of({"pred_id": "b"})["data"] == data_records.entry_id("dataset", "PDBbind")
+    assert data.linked == {"BindingDB-cold"}
 
 
 def test_a_record_another_paper_wrote_gains_this_paper_and_its_spellings():

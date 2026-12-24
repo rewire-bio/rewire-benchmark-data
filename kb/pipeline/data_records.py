@@ -25,6 +25,10 @@ from kb.pipeline.contracts import DataSource
 WHOLE_NAME = 3  # link_match's rank of a known name that is the whole of a label
 KINDS = {"benchmark": "benchmark", "dataset": "dataset", "part": "dataset_subset"}
 DATA_KINDS = ("dataset", "dataset_subset")
+PRINTED_AS = (
+    "reported_name",
+    "source_dataset_label",
+)  # stored attributes that hold a record's name as its paper prints it
 # what a run reports of its data list (rule R10)
 REPORTED = (
     "data_entries",
@@ -81,7 +85,7 @@ class Named:
         self.resolved: dict[str, tuple[str, str]] = {}  # entry name to (record id, record kind)
         self.records: dict[str, dict] = {}  # the records made, by id
         self.linked: set[str] = set()  # entries the store already holds
-        self.names: list[tuple[bool, str]] | None = None  # the store's data and benchmark names, read once
+        self.names: list[tuple[bool, str, dict]] | None = None  # the store's data and benchmark names, read once
         self.counts = {"values_on_named_data": 0, "values_on_a_benchmark_only": 0, "values_unnamed": 0}
 
     def stored(self, entry: DataSource) -> str | None:
@@ -95,24 +99,57 @@ class Named:
         for rank, entity, _ in self.candidates(item, self.catalogue, slot):
             if rank[0] >= WHOLE_NAME:
                 return entity
+        # A record this paper is a source of, under the name it holds as printed. Only this paper's:
+        # a stored record of one paper's cut of a dataset is not the dataset another paper names.
+        wanted = {normal(x) for x in item["labels"]}
+        for record_id in sorted(self.known):
+            record = self.known[record_id]
+            if record.get("kind") not in ((slot,) if slot == "benchmark" else DATA_KINDS):
+                continue
+            if self.source_id not in (record.get("source_ids") or ()):
+                continue
+            attributes = record.get("attributes") or {}
+            held = [attributes.get(k) for k in PRINTED_AS if isinstance(attributes.get(k), str)]
+            if wanted & {normal(x) for x in [*held, *(attributes.get("printed_names") or [])]}:
+                return record_id
         return None
 
-    def also_stored(self, record: dict) -> bool:
-        """Whether the store holds a record of the same group whose name holds this made record's
-        name as whole words, or begins with it written together ("CAMEO2022, 183 proteins")."""
+    def also_stored(self, record: dict) -> list[dict]:
+        """The store's records of the same group whose name holds this made record's name as whole
+        words, or begins with it written together ("CAMEO2022, 183 proteins"): likely the same
+        data under a longer name. The writer does not guess; a person joins them."""
         if self.names is None:
             self.names = [
-                (r.get("kind") == "benchmark", f" {normal(r.get('name') or '')} ")
+                (r.get("kind") == "benchmark", f" {normal(r.get('name') or '')} ", r)
                 for r in self.known.values()
                 if r.get("kind") in ("benchmark", *DATA_KINDS)
             ]
         name = normal(record["name"])
         joined = name.replace(" ", "")
-        return any(
-            f" {name} " in stored or (len(joined) >= 4 and stored.replace(" ", "").startswith(joined))
-            for benchmark, stored in self.names
+        return [
+            {"made": record["id"], "name": record["name"], "stored": other["id"], "stored_name": other.get("name")}
+            for benchmark, stored, other in self.names
             if benchmark == (record["kind"] == "benchmark")
-        )
+            and other["id"] != record["id"]
+            and (f" {name} " in stored or (len(joined) >= 4 and stored.replace(" ", "").startswith(joined)))
+        ]
+
+    def second_copies(self, made: list[dict], limit: int = 5) -> list[dict]:
+        """For the run report: each made record the store may already hold, with up to `limit` such records."""
+        out = []
+        for record in made:
+            pairs = self.also_stored(record)
+            if pairs:
+                out.append(
+                    {
+                        "kind": record["kind"],
+                        "name": record["name"],
+                        "made": record["id"],
+                        "why": "the store holds this name inside the name of another record",
+                        "stored": [{"id": p["stored"], "name": p["stored_name"]} for p in pairs[:limit]],
+                    }
+                )
+        return out
 
     def record(self, name: str, seen: frozenset[str] = frozenset()) -> tuple[str, str]:
         """The record of a listed name, as (id, kind): matched in the store first, else made, its
@@ -123,7 +160,7 @@ class Named:
         found = self.stored(entry)
         if found:
             self.linked.add(name)
-            kind = self.catalogue.store.records[found]["kind"]
+            kind = self.known[found]["kind"] if found in self.known else self.catalogue.store.records[found]["kind"]
             self.resolved[name] = (found, kind)
             return self.resolved[name]
         kind = KINDS.get(entry.kind, "dataset")
@@ -204,7 +241,7 @@ class Named:
             "data_linked": len(self.linked),
             "data_made": len(self.records),
             # made records the store holds under the same name inside a longer one: likely second copies
-            "data_made_named_as_stored": sum(self.also_stored(r) for r in self.records.values()),
+            "data_made_named_as_stored": sum(bool(self.also_stored(r)) for r in self.records.values()),
             **self.counts,
         }
 

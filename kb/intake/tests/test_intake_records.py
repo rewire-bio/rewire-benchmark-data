@@ -854,16 +854,15 @@ def test_an_evaluation_links_to_the_data_the_papers_own_list_names():
     protocols = {r["id"]: r["links"] for r in out["records"] if r["kind"] == "protocol"}
     assert sorted(len(v) for v in protocols.values()) == [0, 1, 1]
     assert out["counts"]["dataset_from_the_papers_list"] == 1 and plain["counts"]["dataset_from_the_papers_list"] == 0
-    # a record the link stage found stands, and an evaluation the store holds keeps the data it has
+    # the list outranks a dataset the link stage's free matcher found; a disagreement is counted
     found = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {"dataset": "ds-known", "benchmark": "bm-known"},
                           records.Vocab(), data=lambda p: on.get(p["pred_id"]))
-    assert {x["target_id"] for r in found["records"] if r["kind"] == "evaluation" for x in r["links"] if x["relation"] == "data"} == {"ds-known"}
-    assert all("subset" not in r["attributes"]["comparison"] for r in found["records"] if r["kind"] == "evaluation")
-    assert found["counts"]["dataset_list_disagrees"] == 1 and found["counts"]["dataset_from_the_papers_list"] == 0
-    # unless the list names a part of that very dataset: results on a part are not results on the whole
+    assert {x["target_id"] for r in found["records"] if r["kind"] == "evaluation" for x in r["links"] if x["relation"] == "data"} == {"intake-subset-1", "ds-known"}
+    assert found["counts"]["dataset_list_disagrees"] == 1 and found["counts"]["dataset_from_the_papers_list"] == 1
+    assert all(x["target_id"] == "bm-known" for r in found["records"] if r["kind"] == "protocol" for x in r["links"])
+    # a part of the dataset the link stage found is no disagreement
     part = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {"dataset": "ds-whole"}, records.Vocab(),
                          data=lambda p: on.get(p["pred_id"]))
-    assert {x["target_id"] for r in part["records"] if r["kind"] == "evaluation" for x in r["links"] if x["relation"] == "data"} == {"intake-subset-1", "ds-whole"}
     assert part["counts"]["dataset_from_the_papers_list"] == 1 and part["counts"]["dataset_list_disagrees"] == 0
     before = next(r["id"] for r in plain["records"] if r["kind"] == "evaluation" and r["attributes"]["source_locator"] == first["attributes"]["source_locator"])
     kept = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), reuse={before: "old-eval"},

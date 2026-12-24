@@ -796,12 +796,13 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
 
         dataset = match.get("dataset")
         linked_dataset = bool(dataset)
-        if on.get("data") and (not dataset or dataset in on.get("within", ())):
-            # the list's record, also over a dataset the link stage found when it names a part of that one
+        if on.get("data"):
+            # The list's record outranks the free matcher's: the list is held by what the value's own
+            # table says of its data, the free match by a word of one label. Where the two name
+            # unrelated data the run counts it.
+            counts["dataset_list_disagrees"] += bool(dataset) and dataset != on["data"] and dataset not in on.get("within", ())
             dataset = on["data"]
             counts["dataset_from_the_papers_list"] += 1
-        elif on.get("data") and dataset != on["data"]:
-            counts["dataset_list_disagrees"] += 1
         named_part = on.get("subset") if dataset == on.get("data") else None
         if not dataset:
             dataset = put({"id": subset_id, "kind": "dataset_subset",
