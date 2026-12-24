@@ -32,7 +32,7 @@ vi.mock("../shared/archive/layers/grid/index", async (original) => {
 
 import { layerOf } from "../shared/archive/layers/index";
 
-afterEach(() => Object.assign(fail, { container: "", office: false, grid: "" }));
+afterEach(() => void Object.assign(fail, { container: "", office: false, grid: "" }));
 
 const page = "<html><body><p>Table 1: Scores.</p><table><tr><th>Model</th><th>AUROC</th></tr><tr><td>Alpha</td><td>0.9</td></tr></table></body></html>";
 
