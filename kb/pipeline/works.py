@@ -38,6 +38,13 @@ def from_index(index: Path, known: list[Work] | None = None) -> list[Work]:
 
     The archive version (`head`, `metadata`) is left out: a stage reruns when its input changes, and
     a new version that only rewrites the metadata changes nothing a stage reads.
+
+    A file marked `second_copy` is left out when the work holds another file of its role (rule A39):
+    it is the same full text from a second place, and read as well each of its tables would be
+    stored twice. Left out here and not in a stage, the work a stage is given is the one it was
+    given before the copy arrived, and its stored outputs stand. So is a file of role `preprint`:
+    an earlier version of the paper held beside the article, whose tables are the article's again
+    with other numbers.
     """
     sources = {f.sha256: f.source_ids for w in known or [] for f in w.files if f.source_ids}
     # A packed file the archive withdrew was what the source record cited; its members stand for it.
@@ -50,6 +57,10 @@ def from_index(index: Path, known: list[Work] | None = None) -> list[Work]:
     for f in read_jsonl(index / "files.jsonl"):
         row = {k: v for k, v in f.items() if k != "work_id"}
         files.setdefault(f["work_id"], []).append({**row, "source_ids": sources.get(f["sha256"], [])})
+    for work_id, rows in files.items():
+        first = {r["role"] for r in rows if not r.get("second_copy")}
+        rows = [r for r in rows if r["role"] != "preprint"]
+        files[work_id] = [r for r in rows if not (r.get("second_copy") and r["role"] in first)]
     out = []
     for w in read_jsonl(index / "works.jsonl"):
         out.append(
