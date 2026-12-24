@@ -134,6 +134,25 @@ def test_a_member_of_a_zip_has_one_address_the_zip_and_its_path(ctx, monkeypatch
         assert structure.read_in_place(Work(work_id="doi:10.1/x", kind="paper", files=[files[0], one])) == set()
 
 
+def test_a_second_copy_of_a_full_text_is_not_read(ctx, monkeypatch):
+    """Rule A39: a file marked second_copy is skipped when the work holds another file of its role."""
+    monkeypatch.delenv("PIPELINE_TABLE_READER", raising=False)
+    other = JATS.replace(b"</body>", b"<sec><title>Copy</title><p>The same paper from a second place.</p></sec></body>")
+    first = {"sha256": sha(JATS), "role": "article-xml", "media_type": "application/xml", "bytes": len(JATS)}
+    second = {"sha256": sha(other), "role": "article-xml", "media_type": "application/xml", "bytes": len(other),
+              "second_copy": True}  # fmt: skip
+    paper = Work(work_id="doi:10.1/x", kind="paper", files=[first, second])
+    assert structure.second_copies(paper) == {sha(other)}
+    ctx.settings["read_object"] = {sha(JATS): JATS, sha(other): other}.get
+    doc = structure.StructureStage().run(paper, {}, ctx).document
+    assert {f.sha256 for f in doc.files} == {sha(JATS)}
+    assert doc.unread[f"{sha(other)[:12]}:article-xml"] == "a second copy of a full text the work holds"
+    # the only file of its role is read, marked or not
+    alone = Work(work_id="doi:10.1/x", kind="paper", files=[second])
+    assert structure.second_copies(alone) == set()
+    assert {f.sha256 for f in structure.StructureStage().run(alone, {}, ctx).document.files} == {sha(other)}
+
+
 def test_an_address_into_a_withdrawn_zip_leads_to_the_member_file(ctx, monkeypatch, tmp_path):
     """Rule A31: once a zip is withdrawn its members are read as files, and an address written
     while the zip was held still resolves, through the member map of index/withdrawn.jsonl."""
