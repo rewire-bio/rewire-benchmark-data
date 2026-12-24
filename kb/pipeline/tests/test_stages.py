@@ -1708,3 +1708,41 @@ def test_records_holds_each_value_against_the_cast(linked):
     # no cast, no counts
     plain = records.RecordsStage().run(make_work(), {**inputs, "cast": Cast(work_id="doi:10.1/x")}, linked)
     assert "outside_cast" not in plain.counts
+
+
+def test_link_takes_the_subject_the_cast_moved(linked, monkeypatch):
+    from kb.pipeline.stages import cast
+
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    inputs, _ = read_inputs()
+    records_ = inputs["extract"].records
+    moved = records_[1].model_copy(update={"labels": ["ToolA", "ToolZ", "F1"]})
+    inputs["extract"] = inputs["extract"].model_copy(update={"records": [records_[0], moved, *records_[2:]]})
+
+    class Session:
+        spent = 0.0
+
+        def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
+            names = [x for x in content[0]["text"].splitlines() if x.startswith("Question")]
+            if prompt != resolve.probe.MATCH_PROMPT:
+                return {"data": {"answers": [{"question": n, "system": ""} for n, _ in enumerate(names, 1)]}}
+            return {"data": {"answers": [{"question": n, "choice": "new"} for n, _ in enumerate(names, 1)]}}
+
+    linked.settings["session"] = lambda cap: Session()
+    match = legacy.module("link_match")
+    monkeypatch.setitem(match.MATCHERS, "ranked", lambda item, cat: {"system": "model-a", "dataset": "ds"})
+    monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][0])
+    stage = link.LinkStage()
+    # the record was found in the label the reading calls the subject: it stands
+    plain = {d.pred_id: d for d in stage.run(make_work(), inputs, linked).decisions}
+    assert plain["b"].why == "free match; the table reading said which label names the system"
+    # the cast holds "ToolZ" and not "ToolA": the subject is "ToolZ", and a record found in "ToolA" is asked about
+    held = Cast(work_id="doi:10.1/x", caster="local:m", members=[{"name": "ToolZ"}])
+    swapped = {d.pred_id: d for d in stage.run(make_work(), {**inputs, "cast": held}, linked).decisions}
+    assert swapped["b"].why.startswith("free match, doubted; the table reading said which label names the system")
+    assert stage.needs == ("extract", "structure", "read", "cast")
+    before = stage.version()
+    monkeypatch.setenv(cast.ENV, "local:m")
+    assert stage.settings()["cast"] == "local:m" and stage.version() != before
+    assert "cast.py" in {f.name for f in stage.code_files()}
