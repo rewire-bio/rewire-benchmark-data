@@ -304,6 +304,11 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
     assert (fates["p5"]["label"], fates["p6"]["label"]) == ("Net", "Net2")
     assert fates["p7"]["label"] == "Model-X tiny"
     assert records.column_system(rows[2], {"system_label": "Net"}) == ""
+    key, vote = {records.table_key(rows[1])}, {"system_label": "Other-Y", "by": "position"}
+    assert records.voted(rows[1], vote, "", key) and records.voted(rows[1], vote, "other y", key)
+    assert not records.voted(rows[1], vote, "SpliceAI2", key) and not records.voted(rows[1], vote, "", set())
+    assert not records.voted({**rows[1], "kind": "figure"}, vote, "", key)
+    assert not records.voted({**rows[1], "column_labels": ["Other-Y", "o3"]}, vote, "", key)
 
 
 def test_one_name_for_a_system_the_paper_spells_several_ways():
@@ -378,7 +383,8 @@ def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
                 "p4": {"system": "model-x", "system_label": "test set", "by": "record"}}
     out = records.build(doc, "src-x", "T", Catalogue(), lambda q, c: {}, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
-    assert names == ["Net", "Read", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
+    # a label given by table position is taken only for the innermost column label (not "Net" in a row place)
+    assert names == ["Read", "dev set", "test set", "val set"] and out["counts"]["system_label_from_link"] == 0
     assert out["counts"]["link_through_other_label"] == 1  # p4: not the label the extractor read
     assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
                                    "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3", "p4"}

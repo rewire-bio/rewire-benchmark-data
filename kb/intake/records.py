@@ -265,6 +265,16 @@ def column_system(pred: dict, chosen: dict, tables: set = frozenset(), shared: s
     return label if whole and group and table_key(pred) not in tables and (table_key(pred), own) in shared else ""
 
 
+def voted(pred: dict, chosen: dict, name: str, tables: set) -> bool:
+    """Whether a label the link stage gave a value by its place in the table is taken: only the
+    innermost column label of a table that has a column named by a record, and only where the link
+    stage read no other name for the value. In a chart, in a row position or over a group of
+    columns the place holds a number ("1000"), a setting ("None") or a group ("OpenAI baselines")."""
+    label = chosen.get("system_label") or ""
+    same = not name or spelling(name) == spelling(label)
+    return pred.get("kind") == "table" and (pred.get("column_labels") or [""])[-1] == label and same and table_key(pred) in tables
+
+
 def table_key(pred: dict) -> tuple:
     return (pred.get("file"), pred.get("table_ref") or pred.get("context") or "")
 
@@ -597,6 +607,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}
+        if chosen.get("by") == "position" and not voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column):
+            chosen = {**chosen, "system_label": None, "by": None}
         elsewhere = column_system(pred, chosen, by_column, shared)
         in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
         # with the system in the column, what the value measures is named by its other labels
@@ -605,7 +617,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
             if link.get("metric") in vocab.valid and link["metric"] not in (SOURCE_DEFINED, metric):
                 metric, read_from = link["metric"], "link"
-                metric_label = (pred.get("metric") or measured[-1] or metric).strip()
+                # a data file's column header is given as the value's metric: not where it names the system
+                metric_label = ((pred.get("metric") if pred.get("metric") != in_column else "") or measured[-1] or metric).strip()
                 direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
                 counts["metric_from_link"] += 1
         if not metric:
