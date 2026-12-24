@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { asProcess, runScript } from "./helpers/run-script";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -144,19 +144,13 @@ describe("problems by record", () => {
     expect(problemsByRecord(records, [])).toEqual({ records: { [MODEL]: [], [SOURCE]: [] }, batch: [] });
   });
 
-  it("--json prints them, and the store's IDs refuse a record it already holds", () => {
+  it("--json prints them, and the store's IDs refuse a record it already holds", async () => {
     const dir = mkdtempSync(join(tmpdir(), "intake-check-"));
     roots.push(dir);
     const file = join(dir, "batch.jsonl");
     // The model under an ID the store does not hold; its source as merged, so already stored.
     writeFileSync(file, readFileSync("tests/agents-intake-refresh-fixtures/batch.jsonl", "utf8").replaceAll(`"${MODEL}"`, '"intake-check-test-model"'));
-    let out = "";
-    let status = 0;
-    try {
-      out = execFileSync("npx", ["tsx", "scripts/agents/intake-check.ts", "--json", file], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    } catch (error) {
-      ({ stdout: out, status } = error as { stdout: string; status: number });
-    }
+    const { stdout: out, status } = asProcess(await runScript("scripts/agents/intake-check.ts", { args: ["--json", file] }));
     expect(status).toBe(1);
     expect(JSON.parse(out)).toEqual({
       records: { "intake-check-test-model": [], [SOURCE]: ["already in the store; records add only adds new records"] },
@@ -411,12 +405,8 @@ describe("problems by record", () => {
     // CLI passes with --promoted --root and fails without --promoted.
     const batchFile = join(root, "promoted.jsonl");
     writeFileSync(batchFile, validPromoted().map((r) => JSON.stringify(r)).join("\n") + "\n");
-    expect(() =>
-      execFileSync("npx", ["tsx", "scripts/agents/intake-check.ts", "--promoted", "--root", root, batchFile], { stdio: "pipe" }),
-    ).not.toThrow();
-    expect(() =>
-      execFileSync("npx", ["tsx", "scripts/agents/intake-check.ts", "--root", root, batchFile], { stdio: "pipe" }),
-    ).toThrow();
+    expect(asProcess(await runScript("scripts/agents/intake-check.ts", { args: ["--promoted", "--root", root, batchFile] })).status).toBe(0);
+    expect(asProcess(await runScript("scripts/agents/intake-check.ts", { args: ["--root", root, batchFile] })).status).toBe(1);
 
     // Promoted resource metrics may never carry unit 'unitless'.
     const unitlessResource = validPromoted().map((r) => {

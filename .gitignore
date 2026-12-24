@@ -33,3 +33,4 @@ kb/pipeline/agent/archival/.cache/
 coverage.json
 .coverage
 .coverage.*
+coverage/

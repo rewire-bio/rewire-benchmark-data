@@ -53,7 +53,10 @@ class TestBackfill(unittest.TestCase):
         self.assertEqual(out.getvalue().split(), [f"archive/{n}/article.xml" for n in "abcd"])
 
     def test_a_link_the_work_lacks_goes_into_an_upload_and_a_recorded_one_is_left(self):
-        report = backfill.run(self.root / "index", self.root, self.root / "out", "2026-12-23", FakeWeb(WEB).get)
+        web = FakeWeb(WEB)
+        report = backfill.run(self.root / "index", self.root, self.root / "out", "2026-12-23", web.get, say=lambda *a, **k: None)
+        # each repository is asked for once, and a recorded one not at all for the work that records it
+        self.assertEqual(sorted(web.asked), sorted(WEB))
         self.assertEqual((report["papers_read"], report["not_read"]), (3, ["doi:10.1/gone"]))
         self.assertEqual((report["papers_with_new_links"], report["own"], report["mentioned"]), (2, 1, 2))
         uploads = sorted((self.root / "out/inbox/2026-12-23").glob("*/upload.json"))
@@ -67,7 +70,7 @@ class TestBackfill(unittest.TestCase):
     def test_the_command_writes_the_report_and_needs_the_archive(self):
         out = io.StringIO()
         args = ["--index", str(self.root / "index"), "--archive", str(self.root), "--out", str(self.root / "out")]
-        with mock.patch.object(backfill.run, "__defaults__", (FakeWeb(WEB).get, None)), redirect_stdout(out):
+        with mock.patch.object(backfill.run, "__defaults__", (FakeWeb(WEB).get, None, print)), redirect_stdout(out):
             self.assertEqual(backfill.main(args), 0)
         lines = out.getvalue().splitlines()
         self.assertEqual(lines[0], "doi:10.1/new\town:https://github.com/lab/mytool mentioned:https://github.com/lh3/bwa")
