@@ -62,6 +62,11 @@ On GitHub the `Mentions pass` workflow (`.github/workflows/mentions.yml`) does b
 it is given: it installs the tagger, runs the stages up to `mentions` with no model key and no PDF
 table reader, and stores only the mentions, the count (`derived/entities/<run>/`) and the run report.
 
+`pipeline serve` answers the same questions one name at a time (`kb/pipeline/corpus_db.py`):
+`corpus_names` lists the counted names with or without a record, `corpus_name` gives one name's
+spellings, long forms, papers, printed sentences, records and the names and records spelled nearly
+the same, and `corpus_together` the names printed beside it.
+
 Without `PIPELINE_TAGGER` the mentions hold record names and abbreviations only, so `names.jsonl`
 is empty. The tagger needs `pip install gliner` and takes about 12 seconds a paper on a laptop CPU.
 The verdicts are proposals for review. Nothing in this command writes a record.

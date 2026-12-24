@@ -14,6 +14,9 @@ that tree read-only, so an agent or a program asks for derived data instead of o
     source_cell     one cell with its caption, headings, row labels and address
     source_find     passages of a paper's prose that hold some words, each with its address
     search          a name across every paper: who prints it, as what, and in which stage's output
+    corpus_names    the names counted over every paper's mentions, most papers first, with or without a record
+    corpus_name     one name: its spellings, long forms, papers, printed sentences, records and near names
+    corpus_together the names printed in the same passage, caption or table as a name
 
 The stages are taken from `kb.pipeline.stages.default`, so a stage added to the pipeline is served
 without a change here (specification, rule P12). `Derived` holds the logic and returns plain data;
@@ -37,9 +40,12 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline.contracts import Envelope
+from kb.pipeline import corpus_db
+from kb.pipeline.contracts import Envelope, Mentions
+from kb.pipeline.mentions import Names
 from kb.pipeline.stage import Stage
 from kb.pipeline.stages import default
+from kb.pipeline.stages import mentions as mentions_stage
 from kb.pipeline.store import INDEX_FILE, VERSION_FILE, Store
 from kb.pipeline.structure import store as source_store
 from kb.pipeline.structure.model import Document
@@ -51,6 +57,8 @@ INDEXES_KEPT = 8  # search databases of source stores kept in memory at once
 ENVELOPES_KEPT = 8
 SOURCE = "structure"  # the stage whose output is the text of archived files
 SEARCH_ROWS = 5000  # matching names read before they are grouped
+QUOTE = (160, 120)  # characters of a passage kept before and after a name
+QUOTES = 5  # places of a name quoted in one answer
 
 
 class NotServed(Exception):
@@ -169,8 +177,17 @@ class MemoryIndex(source_store.Index):
 class Derived:
     """Read-only access to the stage outputs stored under one root."""
 
-    def __init__(self, root: Path, stages: list[Stage] | None = None, text: bool = True):
-        """`text` False leaves out the source store, which holds what archived files print."""
+    def __init__(
+        self,
+        root: Path,
+        stages: list[Stage] | None = None,
+        text: bool = True,
+        record_names: Callable[[], Names] = mentions_stage.record_names,
+    ):
+        """`text` False leaves out the source store, which holds what archived files print.
+        `record_names` gives the spellings the store's records hold, for the corpus counts."""
+        self.record_names = record_names
+        self._corpus: tuple[Any, sqlite3.Connection] | None = None
         self.root, self.store, self.text = Path(root), Store(Path(root)), text
         found = stages if stages is not None else default()
         self.stages = {s.name: s for s in found if text or s.name != SOURCE}
@@ -190,10 +207,13 @@ class Derived:
             out += [(name, p) for p in sorted(base.iterdir()) if p.is_dir()] if base.is_dir() else []
         return out
 
-    def _signature(self) -> tuple:
-        """Changes when a run writes an output, so a server over a root that is still being written stays current."""
+    def _signature(self, stage: str = "") -> tuple:
+        """Changes when a run writes an output, so a server over a root that is still being written
+        stays current. With `stage`, only that stage's folders are watched."""
         seen = []
-        for _, folder in self._folders():
+        for name, folder in self._folders():
+            if stage and name != stage:
+                continue
             index = next((p for p in (folder / INDEX_FILE, folder / (INDEX_FILE + ".gz")) if p.is_file()), folder)
             stat = index.stat()
             seen.append((str(folder), stat.st_mtime_ns, stat.st_size, folder.stat().st_mtime_ns))
@@ -524,6 +544,58 @@ class Derived:
             "cut": len(rows) == SEARCH_ROWS,
         }  # fmt: skip
 
+    # ------------------------------------------------------------- the names of the whole archive
+
+    def corpus(self) -> sqlite3.Connection:
+        """Every paper's mentions as one database (kb/pipeline/corpus_db.py). Built on first use and
+        again when a mentions output has been written: the outputs of other stages do not change it."""
+        with self.lock:
+            signature = self._signature("mentions")
+            if self._corpus and self._corpus[0] == signature:
+                return self._corpus[1]
+            papers = []
+            for work_id in sorted(self.listing().get("mentions", {})):
+                papers.append((work_id, Mentions.model_validate(self.needed(work_id, "mentions").payload)))
+            db = corpus_db.build(papers, self.record_names())
+            self._corpus = (signature, db)
+            return db
+
+    def corpus_names(self, text: str = "", kind: str = "", record: str = "", min_papers: int = 2,
+                     limit: int = PAGE, offset: int = 0, proper: bool = False) -> dict[str, Any]:  # fmt: skip
+        if record not in ("", "with", "without"):
+            raise NotServed('record is "with", "without" or empty')
+        limit, offset = min(max(1, limit), MAX_PAGE), max(0, offset)
+        return corpus_db.names(self.corpus(), text, kind, record, max(1, min_papers), limit, offset, proper)
+
+    def printed(self, work_id: str, place: str, text: str) -> str | None:
+        """The words around a name where a paper prints it, when the paper's text is served."""
+        if not self.text or SOURCE not in self.stages:
+            return None
+        env = self.envelope(work_id, SOURCE) if work_id in self.listing().get(SOURCE, {}) else None
+        if env is None:
+            return None
+        passage = next((p["text"] for p in env.payload["document"].get("passages", []) if p.get("id") == place), None)
+        at = passage.find(text) if passage else -1
+        if at < 0:
+            return None
+        return passage[max(0, at - QUOTE[0]) : at + len(text) + QUOTE[1]].strip()
+
+    def corpus_name(self, name: str) -> dict[str, Any]:
+        found = corpus_db.name(self.corpus(), name)
+        if found is None:
+            raise NotServed(f"no paper's mentions print {name!r}; corpus_names lists the names there are")
+        for place in found["places"][:QUOTES]:
+            quote = self.printed(place["work_id"], place["place"], place["text"])
+            if quote:
+                place["printed"] = quote
+        return found
+
+    def corpus_together(self, name: str, kind: str = "", limit: int = 25) -> dict[str, Any]:
+        found = corpus_db.together(self.corpus(), name, kind, min(max(1, limit), MAX_PAGE))
+        if found is None:
+            raise NotServed(f"no paper's mentions print {name!r}; corpus_names lists the names there are")
+        return found
+
 
 INSTRUCTIONS = """Everything the paper-to-database pipeline has stored for each paper: what its source files print
 (tables and prose, each with an address into the archived file), the values extracted, the names
@@ -533,7 +605,8 @@ These are the pipeline's own outputs, as it stored them; a record's `status` say
 
 Suggested order: overview for what is stored; papers to find a paper's id; paper for what each stage
 holds for it; values for its extracted values with their links; output for any stage's stored output
-(walk into it with path); search for a name across all papers. Where the server offers them,
+(walk into it with path); search for a name across all papers; corpus_names, corpus_name and
+corpus_together for the names counted over the whole archive. Where the server offers them,
 source_tables, source_table, source_cell and source_find read what the paper itself prints."""
 
 
@@ -607,6 +680,38 @@ def build_server(derived: Derived) -> Any:
         which. All words must match. stage keeps one stage's names. The first call reads every
         paper's outputs and can take a while on a large root."""
         return served(derived.search, text, stage, limit, offset)
+
+    @server.tool(annotations=read_only)
+    def corpus_names(
+        text: str = "",
+        kind: str = "",
+        record: str = "",
+        min_papers: int = 2,
+        limit: int = PAGE,
+        offset: int = 0,
+        proper: bool = False,
+    ) -> dict[str, Any]:
+        """The names a span tagger marked, counted over every paper, most papers first. Spellings
+        that differ in case, spacing or punctuation are one name, and so are a short form and its
+        long form where papers define one. text keeps names whose spelling holds it; kind is system,
+        dataset, metric or task; record "without" keeps names no stored record holds, "with" the
+        others; proper keeps names printed with a capital or a digit, leaving out common words such as
+        "training set"."""
+        return served(derived.corpus_names, text, kind, record, min_papers, limit, offset, proper)
+
+    @server.tool(annotations=read_only)
+    def corpus_name(name: str) -> dict[str, Any]:
+        """One name across the archive: each spelling and who found it, the long forms papers give
+        it, the kinds it was tagged as, the papers, some places with the words around it, the
+        records that hold it, and the names and records spelled nearly the same. Read this before
+        proposing a record: near_names shows second spellings and near_records what the store has."""
+        return served(derived.corpus_name, name)
+
+    @server.tool(annotations=read_only)
+    def corpus_together(name: str, kind: str = "", limit: int = 25) -> dict[str, Any]:
+        """The names printed in the same passage, caption or table as a name, by how many papers
+        print the two together: for a system, the datasets and metrics it is reported with."""
+        return served(derived.corpus_together, name, kind, limit)
 
     if derived.text:
         _source_tools(server, derived, served, read_only)
