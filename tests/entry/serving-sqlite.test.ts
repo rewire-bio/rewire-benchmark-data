@@ -7,6 +7,7 @@ import { auditTarget, type AuditCheck } from "../../shared/omics/audit";
 import { mappingEvidenceHash, type UseCaseInputs } from "../../shared/omics/use-cases";
 import type { RecordEntry } from "../../scripts/omics/schema";
 import { folderWith, runScript } from "../helpers/run-script";
+import { openPreparedCatalogue } from "../../shared/omics/prepared-catalogue";
 
 /** `npm run serving:build` on a two-record release in a temporary folder: the prepared file and
  * its receipt, with and without the use cases, audit history and discrepancies of the release. */
@@ -110,6 +111,42 @@ describe("npm run serving:build", () => {
     const counts = prepared(cwd, id);
     expect(counts.use_cases).toBe(receipt.counts.use_case_entries);
     expect(counts.audit_checks).toBe(1);
+
+    // npm run serving:parity on the same folder: the prepared file answers as the live engine
+    // does, use cases and discrepancies included.
+    const parity = await runScript(path.join(repo, "scripts/serving/parity.ts"), { cwd });
+    expect(parity.error).toBeNull();
+    expect(parity.out).toMatch(/^Prepared release matches the live query engine: \d+ checks\.\nPrepared discrepancies match the knowledge-graph build: \d+ checks\.$/);
+  });
+
+  it("answers the summaries, kind lists, audit checks and use case results from the prepared file", async () => {
+    const releaseFiles = Object.fromEntries(
+      Object.entries({ "use-cases.json": built.files["use-cases.json"], ...audit() }).map(([name, text]) => [`public/omics/releases/${id}/${name}`, text]),
+    );
+    const cwd = folder(built, releaseFiles);
+    expect((await runScript(script, { cwd })).error).toBeNull();
+    const catalogue = openPreparedCatalogue(path.join(cwd, `public/serving/catalogue-${id}.sqlite`));
+    expect(catalogue.homeSummary()).toMatchObject({ records: 2 });
+    expect(catalogue.baselineAudit()).toBeTruthy();
+    expect(catalogue.evidenceSummary()).toMatchObject({ rows: expect.any(Number) });
+    expect(catalogue.recordsOfKind("protocol").map((record) => record.id)).toEqual(["test-protocol"]);
+    expect(JSON.stringify(catalogue.evidence({ id: "no-such-record" } as never))).toContain("[]");
+    expect(catalogue.verifiedAssociation("test-protocol", "evaluates", "test-source")).toBe(false);
+    const checks = catalogue.auditChecks({ release_id: id, record_id: "test-protocol" });
+    expect(JSON.stringify(checks)).toContain("check-one");
+    expect(JSON.stringify(catalogue.auditChecks({ release_id: id, record_id: "test-source" }))).not.toContain("check-one");
+    const cases = catalogue.useCases();
+    expect(cases.get({ slug: "no-such-case" } as never)).toBeNull();
+    expect(JSON.stringify(cases.evaluationResults({ mapping_id: "test-mapping", evaluation_id: "none" } as never))).not.toContain("result_id");
+    catalogue.close();
+  });
+
+  it("checks a prepared file that has no use cases or discrepancies against the live engine alone", async () => {
+    const cwd = folder(built);
+    expect((await runScript(script, { cwd })).error).toBeNull();
+    const parity = await runScript(path.join(repo, "scripts/serving/parity.ts"), { cwd });
+    expect(parity.error).toBeNull();
+    expect(parity.out).toMatch(/^Prepared release matches the live query engine: \d+ checks\.$/);
   });
 
   it("refuses to build without this release's discrepancies when they are required", async () => {

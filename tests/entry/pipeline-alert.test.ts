@@ -164,10 +164,13 @@ describe("the alert for a site behind the newest release", () => {
     { tag_name: "serving/2026-12-22-new", published_at: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() },
     { tag_name: "v1", published_at: "2026-01-01T00:00:00Z" },
   ];
+  // The release times are set before the command reads its clock: set when GitHub is asked, a
+  // release "30 hours ago" is a few milliseconds short of 30 hours by the command's clock.
+  const listed = (found: ReturnType<typeof releases>) => () => found;
   const site = (id: unknown, status = 200) => ({ "GET https://site.example/deployment.json": () => reply({ release_id: id }, status) });
 
   it("opens the issue when the site lags by more than the limit", async () => {
-    routes = { ...site("2026-12-20-old"), "GET /issues?": () => [], "GET /releases": () => releases(30), "POST /labels": () => ({}), "POST /issues": () => ({ number: 3 }) };
+    routes = { ...site("2026-12-20-old"), "GET /issues?": () => [], "GET /releases": listed(releases(30)), "POST /labels": () => ({}), "POST /issues": () => ({ number: 3 }) };
     await main(["stale", "--site", "https://site.example/", "--repo", "rewire-bio/data"], {});
     expect(writes()[1].body.body).toMatch(/- `live-release`: the site serves 2026-12-20-old, but serving\/2026-12-22-new was published 30 hours ago \(\[run\]\(https:\/\/site\.example\/deployment\.json\)/);
     expect(said[0]).toMatch(/^Live 2026-12-20-old; newest serving 2026-12-22-new, published 30\.0 h ago\.$/);
@@ -175,11 +178,11 @@ describe("the alert for a site behind the newest release", () => {
 
   it("waits while the lag is inside the limit, and clears the alert once the site catches up", async () => {
     const open = failing({ "live-release": { url: "u", summary: "s", since: "s" }, "release.yml": { url: "u", summary: "s", since: "s" } });
-    routes = { ...site("2026-12-20-old"), "GET /issues?": () => [open], "GET /releases": () => releases(30) };
+    routes = { ...site("2026-12-20-old"), "GET /issues?": () => [open], "GET /releases": listed(releases(30)) };
     await main(["stale", "--site", "https://site.example", "--max-age-hours", "48"], env);
     expect(writes()).toEqual([]);
 
-    routes = { ...site("2026-12-22-new"), "GET /issues?": () => [open], "GET /releases": () => releases(30), "PATCH /issues/7": () => ({}), "POST /issues/7/comments": () => ({}) };
+    routes = { ...site("2026-12-22-new"), "GET /issues?": () => [open], "GET /releases": listed(releases(30)), "PATCH /issues/7": () => ({}), "POST /issues/7/comments": () => ({}) };
     await main(["stale", "--site", "https://site.example"], env);
     expect(writes()[0].body.state).toBeUndefined();
     expect(writes()[1].body.body).toBe("**live-release** succeeded: https://site.example/deployment.json\n\nStill failing: `release.yml`.");
