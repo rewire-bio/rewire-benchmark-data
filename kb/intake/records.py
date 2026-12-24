@@ -353,7 +353,6 @@ RANKED = re.compile(r"^\d+(?:st|nd|rd|th):\s+(?=\S)")
 CITED = re.compile(r"\s*;\s*(?:[A-Z][\w'’.-]+(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][\w'’.-]+)?,?\s*\(?\d{4}[a-z]?\)?)?\s*$")
 
 
-<<<<<<< HEAD
 # Folders of a paper's repository that do not hold what the paper reports: another project's code
 # kept beside it (its README prints that project's own benchmarks) and the raw output of runs.
 NOT_THE_PAPERS = frozenset({"env", "envs", "third_party", "third-party", "thirdparty", "vendor", "vendored", "external",
@@ -367,8 +366,6 @@ def beside_the_paper(file: str | None) -> bool:
     return parts[0].startswith("repository") and bool(NOT_THE_PAPERS & set(parts[1:-1]))
 
 
-=======
->>>>>>> 5df0fb7b80790f815eaef4e07dfe3e3469741d56
 MARKED = re.compile(r"^\([a-z]\)\s+(?=\S)|\s*[†‡§¶*]+$")  # a panel letter before a name, a footnote mark after it
 def bare_name(label: str) -> str:
     """A system label without a citation, a trailing semicolon, a rank prefix, a panel letter or a
