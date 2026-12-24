@@ -304,9 +304,11 @@ def heading_of(pred: dict, caption: str, paper: str) -> dict:
     """The labels that say what a value measures, its system left out, nearest the value last.
     A table read as a whole said where the quantity and the conditions are named: the labels its
     reading did not use tell the value from its neighbours (a file name, a panel) and are left out,
-    or a sheet of thousands of file names is all the metric step gets asked about."""
+    or a sheet of thousands of file names is all the metric step gets asked about. Where the
+    reading named no quantity they stay: one of them is then the only label that can name it
+    ("mean R S" over a column the reading took for a condition)."""
     system = (pred.get("system") or "").strip()
-    spare = set((pred.get("reading") or {}).get("spare") or [])
+    spare = set((pred.get("reading") or {}).get("spare") or []) if pred.get("column_labels") else set()
     labels = [x for x in [*(pred.get("row_labels") or []), *(pred.get("column_labels") or [])] or pred.get("labels") or []
               if x and x.strip() != system and x not in spare]
     if pred.get("metric") and pred["metric"] not in labels:
