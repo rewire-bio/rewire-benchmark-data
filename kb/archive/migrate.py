@@ -132,11 +132,23 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
     """One list of works: the index's works, then files filed from the inbox or the flat store
     (extras), then everything the archive already holds. Nothing the archive holds is dropped."""
     merged: dict[str, dict] = {}
+    # A work merged into another (section 4.9) is that other work from then on: whichever list still
+    # names it, its files, records and withdrawals are the staying work's. The staying work's own
+    # entries are read first, so its title, roles and names are the ones kept.
+    held_works = [a["work"] for a in archived.values()]
+    into = merged_into([*works, *extras, *held_works])
+
+    def split(source: list[dict]) -> tuple[list[dict], list[dict]]:
+        return ([w for w in source if w["work_id"] not in into],
+                [{**w, "work_id": into[w["work_id"]]} for w in source if w["work_id"] in into])
+
+    (works, works_in), (extras, extras_in), (held_works, held_in) = split(works), split(list(extras)), split(held_works)
     for w in works:
         merged[w["work_id"]] = {**w, "files": list(w["files"])}
     later: list[dict] = []
     settled: set[tuple[str, str]] = set()  # files whose role this build corrects
-    for fresh, source in ((True, extras), (False, [a["work"] for a in archived.values()])):
+    for fresh, arrives, source in ((True, False, extras), (False, False, held_works),
+                                   (False, True, works_in), (True, True, extras_in), (False, True, held_in)):
         for w in source:
             if not w["files"] and w.get("code_repositories"):
                 later.append(w)  # repositories only: attached once every work holding files is in
@@ -146,6 +158,21 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
                 continue
             target = merged[w["work_id"]]
             have = {f["sha256"]: f for f in target["files"]}
+            if arrives:
+                # a file both works held keeps one entry, with the source records and copies of both
+                for f in w["files"]:
+                    if f["sha256"] in have:
+                        for key in ("source_ids", "copies"):
+                            have[f["sha256"]][key] = sorted({*(have[f["sha256"]].get(key) or []), *(f.get(key) or [])})
+                # a second full text of a role the staying work already holds is marked, so a reader takes one
+                full = {f["role"] for f in target["files"] if f["role"] in FULL_TEXT}
+                w = {**w, "files": [{**f, "second_copy": True} if f["sha256"] not in have and f["role"] in full else f
+                                    for f in w["files"]]}
+                known = {r["source_id"] for r in target.get("versions") or []}
+                target["versions"] = [*(target.get("versions") or []), *(r for r in w.get("versions") or [] if r["source_id"] not in known)]
+            if w.get("merged_from"):
+                was = {m["work_id"]: m for m in [*w["merged_from"], *(target.get("merged_from") or [])]}
+                target["merged_from"] = [was[k] for k in sorted(was)]
             # What was learned by opening a file is kept whichever list names it first, and what this
             # build learned (extras) replaces what an earlier one did.
             for f in w["files"]:
@@ -172,7 +199,7 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
             target["code_repositories"] = merge_repos(target.get("code_repositories") or [], w["code_repositories"])
     # A withdrawn file (section 4.8) is no file of its work, whichever list still names it.
     gone: dict[str, dict[str, dict]] = {}
-    for w in [*works, *extras, *(a["work"] for a in archived.values())]:
+    for w in [*works, *extras, *held_works, *works_in, *extras_in, *held_in]:
         for entry in w.get("withdrawn") or []:
             gone.setdefault(w["work_id"], {}).setdefault(entry["sha256"], entry)
     for work_id, entries in gone.items():
@@ -180,6 +207,19 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
         target["files"] = [f for f in target["files"] if f["sha256"] not in entries]
         target["withdrawn"] = [entries[sha] for sha in sorted(entries)]
     return [merged[k] for k in sorted(merged)]
+
+
+def merged_into(works: list[dict]) -> dict[str, str]:
+    """The work each merged work id now leads to, followed to the end of a chain."""
+    step = {m["work_id"]: w["work_id"] for w in works for m in w.get("merged_from") or []}
+    out = {}
+    for gone in step:
+        stays, seen = step[gone], {gone}
+        while stays in step and stays not in seen:
+            seen.add(stays)
+            stays = step[stays]
+        out[gone] = stays
+    return out
 
 
 def withdrawn_shas(works: list[dict]) -> set[str]:
@@ -233,7 +273,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     index.mkdir(parents=True, exist_ok=True)
     outcome = collections.Counter()
     missing: dict[str, list[str]] = {}
-    work_rows, file_rows, gone_rows = [], [], []
+    work_rows, file_rows, gone_rows, merged_rows = [], [], [], []
     for w in all_works:
         held = archived.get(w["work_id"])
         previous = held["inventory"] if held else None
@@ -275,7 +315,9 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             "licences": licences,
             "flags": w.get("flags") or [],
             **({"code_repositories": w["code_repositories"]} if w.get("code_repositories") else {}),
+            **({"also_known_as": sorted(m["work_id"] for m in w["merged_from"])} if w.get("merged_from") else {}),
         })
+        merged_rows += [{**m, "into": w["work_id"]} for m in w.get("merged_from") or []]
         gone_rows += [{"work_id": w["work_id"], **entry} for entry in w.get("withdrawn") or []]
         for f in w["files"]:
             file_rows.append({
@@ -283,7 +325,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
                 "path": f"{base}/{inventory['manifest'][f['sha256']][0]}", "role": f["role"],
                 "media_type": f["media_type"], "bytes": f["bytes"], "origin": f.get("origin"),
                 "licence": f.get("licence"),
-                **{k: f[k] for k in ("unpacked_from", "not_unpacked", "role_was") if f.get(k)},
+                **{k: f[k] for k in ("unpacked_from", "not_unpacked", "role_was", "second_copy") if f.get(k)},
                 **({"packed_kind": f["packed_kind"]} if f.get("packed_kind") not in (None, "none") else {}),
             })
     work_rows.sort(key=lambda r: r["work_id"])
@@ -292,6 +334,8 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     (index / "files.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in file_rows))
     gone_rows.sort(key=lambda r: (r["work_id"], r["name"]))
     (index / "withdrawn.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in gone_rows))
+    merged_rows.sort(key=lambda r: r["work_id"])
+    (index / "merged.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in merged_rows))
     report = {
         "built_at": created, "message": message, "first_run": first,
         "works": len(all_works), "indexed_works": len(work_rows), "outcome": dict(sorted(outcome.items())),
@@ -306,6 +350,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "left_packed": [{k: r[k] for k in ("work_id", "sha256", "name", "packed_kind", "not_unpacked")}
                         for r in file_rows if r.get("not_unpacked")],
         "withdrawn": dict(sorted(collections.Counter(r["reason"] for r in gone_rows).items())),
+        "merged": dict(sorted(collections.Counter(r["reason"] for r in merged_rows).items())),
         "roles_corrected": sum(1 for r in file_rows if r.get("role_was")),
         # What the byte check said of each file held as an article (rule A33); "none" was never checked.
         "article_checks": dict(sorted(collections.Counter(

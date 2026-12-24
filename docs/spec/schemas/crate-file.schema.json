@@ -120,6 +120,19 @@
    "default": null,
    "title": "Rw:Member"
   },
+  "rw:secondCopy": {
+   "anyOf": [
+    {
+     "const": true,
+     "type": "boolean"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Secondcopy"
+  },
   "rw:roleWas": {
    "anyOf": [
     {

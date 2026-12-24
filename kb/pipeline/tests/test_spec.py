@@ -162,6 +162,26 @@ def test_a_withdrawn_file_of_a_work_the_index_does_not_hold_is_named(built):
     )
 
 
+def test_a_merged_work_that_the_index_still_lists_or_does_not_lead_anywhere_is_named(built, capsys):
+    works, files = (cli.lines(built / f"out/index/{n}.jsonl") for n in ("works", "files"))
+    stays = works[0]["work_id"]
+    row = {"work_id": "pmc:PMC1", "into": stays, "reason": "same-paper", "merged_at": "2026-12-24"}
+    row |= {"versions": ["v1"], "files": ["0" * 64]}
+    assert formats.check_index(works, files, [], [row]) == [
+        f"merged.jsonl: {stays} does not list pmc:PMC1 in also_known_as"
+    ]
+    works[0]["also_known_as"] = ["pmc:PMC1"]
+    assert formats.check_index(works, files, [], [row]) == []
+    assert formats.check_index(works, files, [], [{**row, "work_id": works[1]["work_id"]}])[0].endswith(
+        "and is still in works.jsonl"
+    )
+    assert "reason" in formats.check_index(works, files, [], [{**row, "reason": "tidy"}])[0]
+    (built / "out/index/merged.jsonl").write_text(json.dumps(row) + "\n")
+    assert cli.main(["index", str(built / "out/index")]) == 1
+    assert "1 merged" in capsys.readouterr().out
+    (built / "out/index/merged.jsonl").write_text("")
+
+
 def test_broken_metadata_is_named(built, tmp_path, capsys):
     path = next((built / "out/archive/papers").rglob("ro-crate-metadata.json"))
     doc = json.loads(path.read_text())

@@ -1,0 +1,55 @@
+{
+ "additionalProperties": false,
+ "description": "One line of index/merged.jsonl: a work that was merged into another (section 4.9).",
+ "properties": {
+  "work_id": {
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "title": "Work Id",
+   "type": "string"
+  },
+  "into": {
+   "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+   "title": "Into",
+   "type": "string"
+  },
+  "reason": {
+   "enum": [
+    "same-paper",
+    "copy-of-a-file"
+   ],
+   "title": "Reason",
+   "type": "string"
+  },
+  "merged_at": {
+   "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+   "title": "Merged At",
+   "type": "string"
+  },
+  "versions": {
+   "items": {
+    "pattern": "^v[1-9]\\d*$",
+    "type": "string"
+   },
+   "title": "Versions",
+   "type": "array"
+  },
+  "files": {
+   "items": {
+    "pattern": "^[0-9a-f]{64}$",
+    "type": "string"
+   },
+   "title": "Files",
+   "type": "array"
+  }
+ },
+ "required": [
+  "work_id",
+  "into",
+  "reason",
+  "merged_at",
+  "versions",
+  "files"
+ ],
+ "title": "IndexMerged",
+ "type": "object"
+}

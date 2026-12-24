@@ -187,6 +187,22 @@ def withdrawn_from(e: dict) -> dict:
     return w
 
 
+# A work merged into this one (section 4.9 of the specification), and the terms it is written with.
+MERGED_TERMS = {"work_id": "identifier", "reason": "rw:mergedBecause", "merged_at": "rw:mergedAt",
+                "versions": "rw:versions", "files": "rw:files"}
+
+
+def merged_id(work_id: str) -> str:
+    return f"#merged-{quote(work_id, safe='')}"
+
+
+def merged_entity(m: dict) -> dict:
+    """The entity that stands for a work that was merged into this one: its id, why and when it
+    went, the versions it had and the sha256 of every file it held."""
+    return {"@id": merged_id(m["work_id"]), "@type": "CreativeWork", "name": m["work_id"],
+            **{term: m[key] for key, term in MERGED_TERMS.items()}}
+
+
 def crate(work: dict, names: dict[str, str]) -> dict:
     """The RO-Crate metadata document for one work: flat, every link leading to an entity in it."""
     files = sorted(work["files"], key=lambda f: names[f["sha256"]])
@@ -205,6 +221,7 @@ def crate(work: dict, names: dict[str, str]) -> dict:
              "rw:checkWords": check.get("words"), "rw:packedKind": f.get("packed_kind"),
              "rw:notUnpacked": f.get("not_unpacked"),
              # a corrected role (section 4.2): the role the file had first, and why it changed
+             "rw:secondCopy": f.get("second_copy"),
              "rw:roleWas": f.get("role_was"), "rw:roleChangedBecause": f.get("role_changed_because")}
         if f.get("unpacked_from"):
             packed = f["unpacked_from"]["sha256"]
@@ -232,6 +249,9 @@ def crate(work: dict, names: dict[str, str]) -> dict:
         root["rw:withdrawn"] = [{"@id": withdrawn_id(sha)} for sha in sorted(gone)]
         for sha in sorted(gone):
             linked[withdrawn_id(sha)] = withdrawn_entity(gone[sha])
+    for m in sorted(work.get("merged_from") or [], key=lambda m: m["work_id"]):
+        root.setdefault("rw:mergedFrom", []).append({"@id": merged_id(m["work_id"])})
+        linked[merged_id(m["work_id"])] = merged_entity(m)
     date, dated = published(work)
     if date:
         root["datePublished"], root["rw:datePublishedFrom"] = date, dated
@@ -275,7 +295,7 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
             "source_ids": e.get("rw:sourceIds", []), "identified_by": e.get("rw:identifiedBy"),
             "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult") or check or None,
             "packed_kind": e.get("rw:packedKind"), "not_unpacked": e.get("rw:notUnpacked"),
-            "role_was": e.get("rw:roleWas"), "role_changed_because": e.get("rw:roleChangedBecause"),
+            "second_copy": e.get("rw:secondCopy"), "role_was": e.get("rw:roleWas"), "role_changed_because": e.get("rw:roleChangedBecause"),
             "unpacked_from": packed}.items() if v is not None})
     records = []
     for r in root.get("rw:sourceRecords", []):
@@ -290,6 +310,8 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
         work["described_from"] = root["rw:describedFrom"]
     if root.get("rw:withdrawn"):
         work["withdrawn"] = [withdrawn_from(entity[r["@id"]]) for r in root["rw:withdrawn"]]
+    if root.get("rw:mergedFrom"):
+        work["merged_from"] = [{key: entity[r["@id"]][term] for key, term in MERGED_TERMS.items()} for r in root["rw:mergedFrom"]]
     if root.get("rw:codeRepositories"):
         work["code_repositories"] = [
             {"url": entity[r["@id"]]["url"], "relation": entity[r["@id"]]["rw:relation"]} if "@id" in r else r

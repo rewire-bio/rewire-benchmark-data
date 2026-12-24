@@ -42,6 +42,11 @@ on:
         required: false
         type: string
         default: ""
+      merge:
+        description: "Merge works (specification 4.9): empty for none, or the path of an approved list in this repository. Deletes the merged works' folders unless dry_run"
+        required: false
+        type: string
+        default: ""
       roles:
         description: "Role corrections (specification 4.2): empty for none, or the path of an approved list in this repository"
         required: false
@@ -102,17 +107,19 @@ jobs:
         if: steps.waiting.outputs.run == 'true'
         env:
           WITHDRAW: ${{ inputs.withdraw }}
+          MERGE: ${{ inputs.merge }}
         run: |
           set -o pipefail
           endpoint="$ENDPOINT"
           mkdir -p "$RUNNER_TEMP/objects"
+          if [ -n "$MERGE" ] && [ ! -f "$MERGE" ]; then echo "no approved list at $MERGE"; exit 1; fi
           aws s3 sync "s3://$R2_BUCKET/inbox" "$RUNNER_TEMP/inbox" --endpoint-url "$endpoint" --only-show-errors
           aws s3 sync "s3://$R2_BUCKET/archive" "$RUNNER_TEMP/existing" --endpoint-url "$endpoint" --only-show-errors \
             --exclude "*" --include "0=ocfl_1.1" --include "*/inventory.json" --include "*/ro-crate-metadata.json"
           echo "archive: $(find "$RUNNER_TEMP/existing" -name inventory.json -not -path '*/v[0-9]*' | wc -l) inventories"
           aws s3 ls "s3://$R2_BUCKET/" --endpoint-url "$endpoint" | awk '{print $4}' > "$RUNNER_TEMP/flat.txt"
           python kb/archive/needed.py --flat "$RUNNER_TEMP/flat.txt" --existing "$RUNNER_TEMP/existing" \
-            --out "$RUNNER_TEMP/copies.tsv" ${WITHDRAW:+--withdrawing} | tee -a "$GITHUB_STEP_SUMMARY"
+            --out "$RUNNER_TEMP/copies.tsv" ${WITHDRAW:+--withdrawing} ${MERGE:+--merging "$MERGE"} | tee -a "$GITHUB_STEP_SUMMARY"
           while IFS=$'\t' read -r key name; do
             aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/objects/$name" --endpoint-url "$endpoint" --only-show-errors < /dev/null
           done < "$RUNNER_TEMP/copies.tsv"
@@ -123,6 +130,7 @@ jobs:
           ALLOW_MISSING: ${{ inputs.allow_missing && '--allow-missing' || '' }}
           WITHDRAW: ${{ inputs.withdraw }}
           ROLES: ${{ inputs.roles }}
+          MERGE: ${{ inputs.merge }}
         run: |
           set -o pipefail
           python kb/archive/ingest.py --inbox "$RUNNER_TEMP/inbox" --objects "$RUNNER_TEMP/objects" \
@@ -147,6 +155,18 @@ jobs:
               ${approved:+--approved "$approved"} --extras "$RUNNER_TEMP/extras.jsonl" \
               --report "$RUNNER_TEMP/withdraw.json" --date "$(date -u +%F)" | tee "$RUNNER_TEMP/withdraw.txt"
             { echo '### Withdrawal plan'; tail -n 1 "$RUNNER_TEMP/withdraw.txt"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # The unidentified works that are byte copies of a file an identified work holds, as lines for
+          # a merge list (section 4.9). Printed only: a list is committed and approved before it is used.
+          python kb/archive/merge_works.py copies --existing "$RUNNER_TEMP/existing" > "$RUNNER_TEMP/copies.txt"
+          tail -n 1 "$RUNNER_TEMP/copies.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/copies.txt"
+          # Record each approved merge on the work that stays (section 4.9). The build then writes a
+          # version of it that holds the going work's files; the going work's folder goes in the last step.
+          if [ -n "$MERGE" ]; then
+            python kb/archive/merge_works.py plan --existing "$RUNNER_TEMP/existing" --approved "$MERGE" \
+              --extras "$RUNNER_TEMP/extras.jsonl" --date "$(date -u +%F)" | tee "$RUNNER_TEMP/merge.txt"
+            { echo '### Merges (goes, stays, reason, files, files the staying work gains)'; echo '```'; cat "$RUNNER_TEMP/merge.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           # Give the files on an approved list the role they have (section 4.2). No bytes change. A file
           # that gains an article role is read from the bucket first: it must pass the byte check.
@@ -284,5 +304,30 @@ jobs:
           rows = [json.loads(x) for x in open(sys.argv[2])]
           missing = [r["path"] for r in rows if not (root / r["path"].removeprefix("archive/")).is_file()]
           print(f"{len(rows) - len(missing)} of {len(rows)} indexed files present in the bucket after the withdrawal")
+          sys.exit(1 if missing else 0)
+          PY
+      - name: Remove the folders of merged works (specification 4.9), checked against the copy just validated
+        if: ${{ steps.waiting.outputs.run == 'true' && !inputs.dry_run && inputs.merge != '' }}
+        env:
+          MERGE: ${{ inputs.merge }}
+        run: |
+          set -o pipefail
+          root="$RUNNER_TEMP/verify"
+          aws s3 sync "s3://$R2_BUCKET/archive" "$root" --delete --endpoint-url "$ENDPOINT" --only-show-errors
+          # Each staying object must hold every file of the going object with the same bytes. One merge
+          # held back stops the step before anything is uploaded or deleted.
+          python kb/archive/merge_works.py purge --root "$root" --out "$RUNNER_TEMP/merge-purge" --approved "$MERGE" \
+            --date "$(date -u +%F)" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash kb/archive/merge-upload.sh "$RUNNER_TEMP/merge-purge" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The bucket as it is now, again: validated whole, and each merge proved from its bytes.
+          aws s3 sync "s3://$R2_BUCKET/archive" "$root" --delete --endpoint-url "$ENDPOINT" --only-show-errors
+          python kb/archive/validate.py "$root" | tee -a "$GITHUB_STEP_SUMMARY"
+          python kb/archive/merge_works.py proof --root "$root" --purged "$RUNNER_TEMP/merge-purge/purge.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          python - "$root" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          rows = [json.loads(x) for x in open(sys.argv[2])]
+          missing = [r["path"] for r in rows if not (root / r["path"].removeprefix("archive/")).is_file()]
+          print(f"{len(rows) - len(missing)} of {len(rows)} indexed files present in the bucket after the merge")
           sys.exit(1 if missing else 0)
           PY
