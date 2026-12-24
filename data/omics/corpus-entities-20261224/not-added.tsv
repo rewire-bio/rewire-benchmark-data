@@ -57,7 +57,7 @@ system	Ensembl VEP	14	a system: needs a kind (model, method, baseline or pipelin
 dataset	GEO	14	one resource with another proposal, added as a printed name
 system	SAMtools	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
 dataset	BRCA1	14	not a named dataset
-dataset	ImageNet	14	not a named dataset
+dataset	ImageNet	14	a named dataset outside the store's subject (images)
 metric	ROC curve	14	a metric: belongs in the metric vocabulary, not the record store
 dataset	Genome Aggregation Database	14	one resource with another proposal, added as a printed name
 system	SPOT-RNA	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
@@ -79,7 +79,7 @@ system	Leiden clustering	12	a system: needs a kind (model, method, baseline or p
 metric	average AUC	12	a metric: belongs in the metric vocabulary, not the record store
 system	CD-HIT-EST	12	a system: needs a kind (model, method, baseline or pipeline) and a description first
 dataset	ClinVar data	12	same resource as another proposal, spelling not kept
-metric	ipTM score	12	one resource with another proposal, added as a printed name
+metric	ipTM score	12	a metric: belongs in the metric vocabulary, not the record store
 system	FlashAttention-2	12	a system: needs a kind (model, method, baseline or pipeline) and a description first
 system	Caduceus-Ph	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
 dataset	bpRNA-1m	11	one resource with another proposal, added as a printed name
@@ -114,6 +114,6 @@ dataset	Muscle	10	not a named dataset
 system	PyRosetta	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
 dataset	ClinVar variants	10	same resource as another proposal, spelling not kept
 dataset	GRCh38 reference genome	10	one resource with another proposal, added as a printed name
-dataset	Pfam	10	the store holds it
+dataset	Pfam	10	a model record holds this name (paper-model-4797577fdd8f8284a6); the database itself has no record
 dataset	hg19	10	one resource with another proposal, added as a printed name
 system	GPT-3.5	9	a system: needs a kind (model, method, baseline or pipeline) and a description first
