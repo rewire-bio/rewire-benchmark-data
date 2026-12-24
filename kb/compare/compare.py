@@ -104,6 +104,8 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
 
     `repin` maps an old pinned evaluation to the one new evaluation that all of its results moved to.
     `moved_to` lists, for each old pinned evaluation, the new results its moved results were found as.
+    Where a value is found under several new evaluations, the one that holds most of the old
+    evaluation's results is taken.
     """
     have: dict[tuple, set[str]] = defaultdict(set)
     by_content: dict[tuple, list[dict]] = defaultdict(list)
@@ -115,6 +117,7 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     total: Counter = Counter()
     papers: dict[str, Counter] = defaultdict(Counter)
     went: dict[str, list[str | None]] = defaultdict(list)
+    candidates: dict[str, list] = defaultdict(list)
     moved_to: dict[str, list[str]] = defaultdict(list)
     for r in old.results:
         if evaluation_of(r) not in pins or r.get("status") not in REVIEWED:
@@ -136,12 +139,21 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
                          and same_name(names, names_of(new, n))]
             found.sort(key=lambda n: ((n.get("attributes") or {}).get("metric") != metric, n["id"]))  # same metric first
             state = "moved" if found else "changed" if values else "missing"
-            target = evaluation_of(found[0]) if found else None
-            if found:
-                moved_to[evaluation_of(r)].append(found[0]["id"])
-        went[evaluation_of(r)].append(target)
+            target = found or None
+        candidates[evaluation_of(r)].append(target)
         total[state] += 1
         papers[old.paper(r) or "unknown"][state] += 1
+    for e, targets in candidates.items():
+        # A number the paper prints twice is found under two rebuilt evaluations. The results of
+        # one old evaluation belong together, so each takes the candidate under the evaluation
+        # that most of them can be found under (the first found, where that says nothing).
+        votes = Counter(x for t in targets if isinstance(t, list) for x in dict.fromkeys(evaluation_of(n) for n in t))
+        for t in targets:
+            if isinstance(t, list):
+                chosen = max(t, key=lambda n: votes[evaluation_of(n)])  # the first of the best, in the order found
+                moved_to[e].append(chosen["id"])
+                t = evaluation_of(chosen)
+            went[e].append(t)
     repin = {e: targets[0] for e, targets in sorted(went.items()) if targets[0] and targets[0] != e and len(set(targets)) == 1}
     return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in STATES},
             "papers": {p: dict(c) for p, c in sorted(papers.items())}, "repin": repin, "moved_to": dict(sorted(moved_to.items()))}
