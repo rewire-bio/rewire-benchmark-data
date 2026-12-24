@@ -286,6 +286,12 @@ def read_column(pred: dict, chosen: dict, name: str) -> str:
     return next((x for x in reversed(pred.get("column_labels") or []) if spelling(bare_name(x)) == spelling(name)), "")
 
 
+def told(pred: dict) -> bool:
+    """A value from a table that was read as a whole, whose reading named what it measures
+    (kb/pipeline/readings.py)."""
+    return bool(pred.get("reading")) and bool((pred.get("metric") or "").strip())
+
+
 def table_key(pred: dict) -> tuple:
     return (pred.get("file"), pred.get("table_ref") or pred.get("context") or "")
 
@@ -573,7 +579,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         unnamed = {}
         for pred in doc["records"]:
             caption = pred.get("caption") or (captions(pred) if captions else "")
-            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and unsettled(*vocab.metric(pred, caption)):
+            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and not told(pred) and unsettled(*vocab.metric(pred, caption)):
                 heading = heading_of(pred, caption, source_id)
                 unnamed.setdefault(heading["id"], heading)
         sentences = list(dict.fromkeys(p["context"] for p in doc["records"] if p["kind"] == "text" and p.get("context")))
@@ -615,6 +621,11 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
+        if told(pred):
+            # the table was read as a whole: the quantity is the one its reading named, under the
+            # concept the reading gave it, or under its printed name where the vocabulary has none
+            concept = pred["reading"].get("concept")
+            metric, read_from, metric_label = (concept if concept in vocab.valid else None), "reading", (pred.get("metric") or "").strip()
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}

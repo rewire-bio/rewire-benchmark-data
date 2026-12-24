@@ -1,0 +1,209 @@
+"""One reading per table: the session's tools, their checks, and what a reading says of a cell."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any
+
+from kb.pipeline import readings
+from kb.pipeline.agent import blocks, store_space
+from kb.pipeline.agent.harness import Runner
+from kb.pipeline.contracts import Block, Extraction, Reading, TableReading
+from kb.pipeline.tests.test_agent import plain_server, result, scripted
+from kb.pipeline.tests.test_stages import NAMED, stored
+
+__all__ = ["plain_server"]
+
+CONCEPTS = ["f1", "recall"]
+GRID = [
+    ["group", "caller", "F1", "n"],
+    ["Set one", "HS", "0.9", "10"],
+    ["", "ToolA", "0.8", "12"],
+    ["Set two", "HS", "0.7", "9"],
+]
+
+
+def call(**more: Any) -> dict:
+    return {
+        "first_row": 1,
+        "last_row": 3,
+        "first_col": "C",
+        "last_col": "C",
+        "category": "result",
+        "subject": {"from": "row", "column": "B"},
+        "quantity": {"from": "column", "row": 0},
+        "evidence": "caption",
+        **more,
+    }
+
+
+def test_columns_and_the_grid_as_shown() -> None:
+    assert [blocks.column_index(x) for x in ("A", "c", "AA", "", "1", "É", None)] == [0, 2, 26, None, None, None, None]
+    assert blocks.shown([]) == "(empty table)"
+    short = blocks.shown(GRID)
+    assert "| 1 | Set one | HS | 0.9 | 10 |" in short and "more rows" not in short and "rows from" not in short
+    long = blocks.shown([["name", "x", "y", "z", "w"], *([f"m{n}", "a|b", "1", "2", "3"] for n in range(450))])
+    assert "| 44 | m43 | a/b | 1 | 2 | 3 |" in long and "| 45 | m44 | a/b | 1 | ... |" in long
+    assert "(51 more rows, to row 450)" in long and "rows from 45 on show their first 3 cells only" in long
+    assert "| 46 | m45 | a |" in blocks.shown([["n", "v"], *([f"m{n}", "a"] for n in range(50))])  # a narrow table
+
+
+def test_a_reference_is_checked_against_the_grid() -> None:
+    assert blocks.reference(None, GRID) is None and blocks.reference(" ", GRID) is None
+    assert blocks.reference("Ours", GRID) == {"text": "Ours"} and blocks.reference({"text": " "}, GRID) is None
+    assert blocks.reference({"text": "Ours"}, GRID) == {"text": "Ours"}
+    assert blocks.reference({"from": "row", "column": "B"}, GRID) == {"from": "row", "columns": [1]}
+    assert blocks.reference({"from": "row", "columns": ["A", "B"]}, GRID) == {"from": "row", "columns": [0, 1]}
+    assert blocks.reference({"from": "column", "row": 0}, GRID) == {"from": "column", "row": 0}
+    assert "no such label column" in blocks.reference({"from": "row", "column": "Z"}, GRID)
+    assert "no such label column" in blocks.reference({"from": "row", "columns": []}, GRID)
+    assert "no such header row" in blocks.reference({"from": "column", "row": 9}, GRID)
+    assert "no such header row" in blocks.reference({"from": "column", "row": True}, GRID)
+    assert "a reference is" in blocks.reference({"from": "caption"}, GRID)
+    assert "a reference is an object" in blocks.reference(3, GRID)
+    place = {"first_row": 1, "last_row": 3, "first_col": 2, "last_col": 2}
+    assert not blocks.touches(None, place) and not blocks.touches({"text": "x"}, place)
+    assert blocks.touches({"from": "row", "columns": [2]}, place) and blocks.touches(
+        {"from": "column", "row": 2}, place
+    )
+    assert not blocks.touches({"from": "row", "columns": [1]}, place)
+
+
+def test_a_block_is_refused_with_what_is_wrong() -> None:
+    made = blocks.block_of(
+        call(quantity_concepts={"F1": "k1", "other": None}, condition=[{"from": "row", "column": "A"}, None], note="n"),
+        GRID,
+        [],
+        CONCEPTS,
+    )
+    assert isinstance(made, Block) and made.concepts == {"F1": "f1", "other": None}
+    assert made.subject == {"from": "row", "columns": [1]} and made.conditions == [{"from": "row", "columns": [0]}]
+    assert (made.first_row, made.last_row, made.first_col, made.last_col, made.note) == (1, 3, 2, 2, "n")
+    refused = {
+        "are not a range of this table (A to D)": call(first_col="E"),
+        "Rows 3 to 1 are not a range": call(first_row=3, last_row=1),
+        "Rows None to 3": call(first_row=None),
+        "Every cell of that range is empty": call(first_row=2, last_row=2, first_col="A", last_col="A"),
+        "category is one of": call(category="score"),
+        "subject: no such label column": call(subject={"from": "row", "column": "Q"}),
+        "condition: no such header row": call(condition=[{"from": "column", "row": 40}]),
+        "quantity is read from inside the block": call(quantity={"from": "column", "row": 2}),
+        "'nope' is not a concept": call(quantity_concepts={"F1": "nope"}),
+    }
+    for words, args in refused.items():
+        assert words in blocks.block_of(args, GRID, [], CONCEPTS), words
+    overlap = blocks.block_of(call(first_row=3, last_col="D"), GRID, [made], CONCEPTS)
+    assert "overlaps block 1 (rows 1 to 3, columns C to C)" in overlap
+    beside = blocks.block_of(call(first_col="D", last_col="D", category="statistic", subject=None), GRID, [made], [])
+    assert isinstance(beside, Block) and beside.subject is None and beside.conditions == []
+    assert "not a range of this table (A to A)" in blocks.block_of(call(), [], [], [])
+
+
+def test_what_a_reading_says_of_a_cell() -> None:
+    scores = blocks.block_of(
+        call(quantity_concepts={"f1": "f1"}, condition=[{"from": "row", "column": "A"}, {"text": "test split"}]),
+        GRID,
+        [],
+        CONCEPTS,
+    )
+    counts = blocks.block_of(call(first_col="D", last_col="D", category="statistic", subject=None), GRID, [], [])
+    reading = TableReading(table="t", reports_results=True, blocks=[scores, counts])
+    # a group's label is printed once and stands for the rows under it
+    assert blocks.facts(reading, GRID, 2, 2) == {
+        "category": "result",
+        "written": True,
+        "subject": "ToolA",
+        "quantity": "F1",
+        "concept": "f1",
+        "conditions": ["Set one", "test split"],
+        "evidence": "caption",
+    }
+    assert blocks.facts(reading, GRID, 3, 2)["conditions"] == ["Set two", "test split"]
+    assert blocks.facts(reading, GRID, 1, 3)["written"] is False and blocks.facts(reading, GRID, 0, 0) is None
+    assert blocks.facts(reading.model_copy(update={"reports_results": False}), GRID, 1, 2)["written"] is False
+    named = Block(first_row=1, last_row=3, first_col=2, last_col=2, category="result", subject={"text": " Ours "})
+    alone = blocks.facts(TableReading(table="t", blocks=[named]), GRID, 1, 2)
+    assert alone["subject"] == "Ours" and alone["quantity"] == "" and alone["concept"] is None and alone["written"]
+    assert blocks.concept_of(Block(**{**named.model_dump(), "concepts": {"scRMSD": "f1"}}), "scRMSD ( )") == "f1"
+    assert blocks.concept_of(named, "F1") is None
+    assert blocks.label_at([["a"], []], 1, 0, down=False) == "" and blocks.label_at([["a"], []], 1, 0, down=True) == "a"
+    two = blocks.reference({"from": "row", "columns": ["A", "B"]}, GRID)
+    assert blocks.named(two, GRID, 2, 2) == "Set one, ToolA"
+
+
+def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> None:
+    sha = hashlib.sha256(NAMED).hexdigest()
+    document = stored((sha, NAMED))["structure"].document
+    table = document.tables[0]
+    seen: list = []
+    script = [
+        ("find", {"query": "callers"}),
+        ("table", {"reports_results": True, "what": "accuracy of callers"}),
+        ("block", call(first_col="B", last_col="B", subject={"from": "row", "column": "B"})),  # refused
+        ("table", {"reports_results": True, "what": "accuracy of variant callers"}),
+        (
+            "block",
+            call(first_col="B", last_col="B", subject={"from": "row", "column": "A"}, quantity_concepts={"F1": "f1"}),
+        ),
+    ]
+    runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=scripted(script, result(cost=0.0), seen))
+    space = store_space.space(document)
+    read = blocks.read_tables("A paper", [table], space, runner, "k1 | f1 | F1 | higher", CONCEPTS)
+    assert [t.name for t in seen[0].mcp_servers["task"]["tools"]] == [
+        "contents",
+        "find",
+        "open",
+        "rows",
+        "table",
+        "block",
+    ]
+    assert len(read) == 1 and read[0].table == table.id and read[0].what == "accuracy of variant callers"
+    assert read[0].reports_results is True and len(read[0].blocks) == 1 and read[0].stop
+    made = blocks.task("A paper", table, space, "k1 | f1 | F1 | higher", CONCEPTS)
+    assert "Table: Table 1 (locator" in made.prompt and "Caption: Accuracy of callers." in made.prompt
+    assert "| 1 | HS | 0.9 |" in made.prompt and made.system.endswith("k1 | f1 | F1 | higher")
+    # stored with the session: the same reading comes back with no session run
+    again = blocks.read_tables("A paper", [table], space, runner, "k1 | f1 | F1 | higher", CONCEPTS)
+    assert again == read and runner.counts["cached"] == 1
+
+    at = {c.text: c.address for c in table.cells}
+    values = [
+        {"pred_id": "a", "kind": "table", "value": "0.9", "labels": ["HS", "F1"], "printed_at": at["0.9"]},
+        {"pred_id": "b", "kind": "table", "value": "0.8", "labels": ["ToolA", "F1"], "printed_at": at["0.8"]},
+        {"pred_id": "h", "kind": "table", "value": "F1", "labels": [], "printed_at": at["F1"]},  # in no block
+        {"pred_id": "d", "kind": "text", "value": "0.6", "system": "ToolC", "labels": []},
+    ]
+    extraction = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    reading = Reading(work_id="doi:10.1/x", reader="local:m", tables=read)
+    assert readings.tables_with_values(extraction, document) == [table.id]
+    applied, left_out = readings.applied(extraction, reading, document)
+    assert left_out == [] and [r.pred_id for r in applied.records] == ["a", "b", "h", "d"]
+    first = applied.records[0].model_dump()
+    assert (first["system"], first["metric"], first["labels"]) == ("HS", "F1", ["HS", "F1"])
+    assert first["row_labels"] == ["HS"] and first["column_labels"] == ["F1"]
+    assert first["reading"] == {
+        "category": "result",
+        "concept": "f1",
+        "conditions": [],
+        "evidence": "caption",
+        "labels": ["HS", "F1"],
+    }
+    assert readings.told(applied.records[0]) and readings.told(applied.records[2]) is None
+    assert readings.told(applied.records[3]) is None
+    # a block of numbers that are not results, and a table that reports none
+    counts = read[0].blocks[0].model_copy(update={"category": "descriptive"})
+    described = Reading(work_id="w", tables=[read[0].model_copy(update={"blocks": [counts]})])
+    applied, left_out = readings.applied(extraction, described, document)
+    assert [r.pred_id for r in applied.records] == ["h", "d"]
+    assert left_out[0] == {"pred_id": "a", "fate": "not_a_result", "holds": "descriptive"}
+    none = Reading(work_id="w", tables=[TableReading(table=table.id, reports_results=False, what="cohort sizes")])
+    applied, left_out = readings.applied(extraction, none, document)
+    assert [r.pred_id for r in applied.records] == ["d"] and left_out[2]["holds"] == "cohort sizes"
+    # a session that said nothing changes nothing
+    silent = Reading(work_id="w", tables=[TableReading(table=table.id)])
+    assert readings.applied(extraction, silent, document) == (extraction, [])
+    unnamed = read[0].blocks[0].model_copy(update={"subject": None, "quantity": None})
+    bare = Reading(work_id="w", tables=[read[0].model_copy(update={"blocks": [unnamed]})])
+    applied, _ = readings.applied(extraction, bare, document)
+    assert applied.records[0].system is None and applied.records[0].metric is None and applied.records[0].labels == []

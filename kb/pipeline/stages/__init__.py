@@ -7,6 +7,7 @@ from kb.pipeline.stages.archive import ArchiveStage
 from kb.pipeline.stages.compare import CompareStage
 from kb.pipeline.stages.extract import ExtractStage
 from kb.pipeline.stages.link import LinkStage
+from kb.pipeline.stages.read import ReadStage
 from kb.pipeline.stages.records import RecordsStage
 from kb.pipeline.stages.structure import StructureStage
 
@@ -15,7 +16,7 @@ ALIASES = {"intake": "extract", "file": "archive", "write": "records", "build": 
 
 
 def default() -> list[Stage]:
-    return [ArchiveStage(), StructureStage(), ExtractStage(), LinkStage(), RecordsStage(), CompareStage()]
+    return [ArchiveStage(), StructureStage(), ExtractStage(), ReadStage(), LinkStage(), RecordsStage(), CompareStage()]
 
 
 def resolve(name: str, stages: list[Stage]) -> int:

@@ -42,8 +42,17 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import headings, legacy, writer_rules
-from kb.pipeline.contracts import EvalResult, ExtractedValue, Extraction, LinkDecision, Links, Structured, Work
+from kb.pipeline import headings, legacy, readings, writer_rules
+from kb.pipeline.contracts import (
+    EvalResult,
+    ExtractedValue,
+    Extraction,
+    LinkDecision,
+    Links,
+    Reading,
+    Structured,
+    Work,
+)
 from kb.pipeline.stage import Context, Stage, Stop
 from kb.pipeline.structure import pdf
 from kb.pipeline.structure.store import Index
@@ -211,7 +220,7 @@ class LinkStage(Stage):
     name = "link"
     folder = "links"
     output = Links
-    needs = ("extract", "structure")
+    needs = ("extract", "structure", "read")
 
     def settings(self) -> dict[str, Any]:
         matcher = chosen_matcher()
@@ -282,9 +291,14 @@ class LinkStage(Stage):
                 # 12,000 cut DeepSeek's replies short on long tables; a cut reply is paid for and gives nothing
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=RESOLVE_TOKENS)["data"]
 
-            return resolve.resolve_paper(
+            found = resolve.resolve_paper(
                 left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names
             )
+            # a system a table reading named needs no reading here, only its record
+            subjects = resolve.link_subjects(
+                told, work.title or "", paper, cat, cat.store.records, ask, known, match_names
+            )
+            return {**found, **subjects}
 
         # With the matching agent on, step two can look in the knowledge graph (match_agent.py); the
         # agent draws on the run's one budget, as the metric agent does.
@@ -298,18 +312,30 @@ class LinkStage(Stage):
         # The free matcher's sure links are kept; the model is asked about the values it left unlinked and
         # about the links it made on thin grounds, which stand unless the model reads another system.
         out = {item["id"]: ranked(item, cat) for item in items}
-        unsure = doubted(items, out, cat)
+        # The values a table reading gave a subject (kb/pipeline/readings.py) are not the free
+        # matcher's to link: it tries every label of a value, and the reading has said which one
+        # names the system. Their benchmark and dataset are kept; the system is step two's.
+        told = [rec for rec in extraction.records if readings.told(rec) and rec.system]
+        named_by_reading = {rec.pred_id for rec in told}
+        for pred_id in named_by_reading:
+            out[pred_id] = {**out[pred_id], "system": None}
+        unsure = doubted([item for item in items if item["id"] not in named_by_reading], out, cat)
         for pred_id, found in out.items():
             free = "no record matched by the free matcher" if not found.get("system") else "free match"
             out[pred_id] = {**found, "why": f"{free}, doubted" if pred_id in unsure else free}
+            if pred_id in named_by_reading:
+                out[pred_id]["why"] = "the table reading named the system"
         left = [
-            rec for rec in extraction.records if rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system")
+            rec
+            for rec in extraction.records
+            if rec.pred_id not in named_by_reading
+            and (rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system"))
         ]
         linked = Counter(
             found["system"] for pred_id, found in out.items() if found.get("system") and pred_id not in unsure
         )
         known = tuple(system for system, _ in linked.most_common(KNOWN))
-        named = self.paid(ctx, work_on) if left and items else {}
+        named = self.paid(ctx, work_on) if (left or told) and items else {}
         for pred_id, found in named.items():
             if found.get("other_row"):
                 # the only names the model read for its labels are another row's: a link made on
@@ -360,6 +386,9 @@ class LinkStage(Stage):
         if isinstance(structured, Structured):
             # a row printed under the row it varies gets that row's name (kb/pipeline/headings.py)
             extraction = headings.told_apart(extraction, structured.document)
+            reading = inputs.get("read")
+            if isinstance(reading, Reading):
+                extraction, _ = readings.applied(extraction, reading, structured.document)
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher_name = self.settings()["matcher"]
         paper = store_paper(work, cat)

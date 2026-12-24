@@ -269,3 +269,31 @@ def resolve_paper(
                 "quote": answer["quote"],
             }
     return out
+
+
+def link_subjects(
+    values: list[ExtractedValue], title: str, paper: str, catalogue: Any, records: dict, ask: Ask,
+    known: tuple[str, ...] = (), match_names: Any = None,
+) -> dict[str, dict[str, Any]]:  # fmt: skip
+    """The same answer as `resolve_paper` for values whose system a table reading named
+    (kb/pipeline/readings.py): step one is the reading, so only step two is asked, once per name."""
+    read: dict[str, dict] = {}
+    for value in values:
+        said = (value.model_extra or {}).get("reading") or {}
+        read.setdefault(
+            value.system.lower(), {"system": value.system, "change": "", "quote": said.get("evidence") or ""}
+        )
+    match_systems(read, paper, title, catalogue, records, ask, known, match_names)
+    out: dict[str, dict[str, Any]] = {}
+    for value in values:
+        answer = read[value.system.lower()]
+        choice = answer.get("choice")
+        if choice not in (None, "new") and bare_code(answer["system"], records.get(choice) or {}):
+            choice = "new"
+        out[value.pred_id] = {
+            "system": choice if choice not in (None, "new") else None,
+            "named": answer["system"],
+            "new": choice == "new",
+            "quote": answer["quote"],
+        }
+    return out

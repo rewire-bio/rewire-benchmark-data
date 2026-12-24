@@ -773,3 +773,23 @@ def test_a_printed_arrow_gives_a_metric_without_a_direction_its_direction():
 
 def out_ids(out: dict) -> set[str]:
     return {r["id"] for r in out["records"]}
+
+
+def test_a_value_from_a_table_read_as_a_whole_takes_the_reading():
+    read = lambda concept, metric: {"reading": {"category": "result", "concept": concept, "conditions": []}, "metric": metric,  # noqa: E731
+                                     "system": "Net"}
+    rows = [{**pred("p1", "0.93", ["Net", "AUROC"]), **read("recall", "AUROC"), "address": "r1c2"},
+            {**pred("p2", "0.84", ["Net", "Frobnication"]), **read(None, "Frobnication"), "address": "r1c3"},
+            {**pred("p3", "0.5", ["Net", "AUROC"]), "reading": {"category": "result", "concept": None}, "address": "r1c4"}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    asked = []
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(),
+                        metrics=lambda headings: asked.extend(headings) or {})
+    fates = {f["pred_id"]: f for f in out["fates"]}
+    # the reading's concept is written, whatever the label's own rule says
+    assert (fates["p1"]["metric"], fates["p1"]["metric_from"], fates["p1"]["metric_label"]) == ("recall", "reading", "AUROC")
+    # a quantity the vocabulary lacks is kept under its printed name, and the metric step is not asked
+    assert (fates["p2"]["metric"], fates["p2"]["metric_label"]) == (records.SOURCE_DEFINED, "Frobnication")
+    assert asked == [] and out["counts"]["source_defined"] == 1
+    # a reading that named no quantity leaves the value to the rules
+    assert fates["p3"]["metric_from"] != "reading" and not records.told(rows[2])
