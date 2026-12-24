@@ -4,8 +4,9 @@
 Three faults, found by the pipeline's random batches (24 December 2026):
 
 - `consent-page`: an article-html that is a publisher's cookie or consent page. check_bytes.py counts
-  words, and such a page has enough of them; here the page fails when consent wording is dense and the
-  paper's own identifier is not in its text.
+  words, and such a page has enough of them; here the page fails when consent wording is dense. Such a
+  page can name the paper (its address holds the DOI), so naming it does not clear the page. An
+  article under a cookie banner has a few such words among thousands.
 - `thin`: an article in markup with too few words to be the article (check_bytes.py's rule).
 - `article-as-other`: a PDF filed under the role `other` whose first pages name the work's DOI or
   title, so it is the article and is read a second time.
@@ -32,8 +33,8 @@ import check_bytes  # noqa: E402
 MARKUP = ("article-xml", "article-html")
 CONSENT = re.compile(r"cookies?\b|consent|privacy (policy|preferences|choices)|accept all|manage preferences|"
                      r"personali[sz]ed (ads|advertising|content)|legitimate interest|our partners", re.I)
-# Consent wording per thousand words above which a page is a consent page, when it does not name the paper.
-CONSENT_PER_THOUSAND = 8.0
+# Consent wording per thousand words from which a page is a consent page.
+CONSENT_PER_THOUSAND = 4.0
 
 
 def rows(path: Path) -> list[dict]:
@@ -81,19 +82,19 @@ def names_the_work(work: dict, text: str) -> bool:
     return bool(doi and doi.lower() in text.lower()) or (len(title.split()) >= 5 and squeezed(title) in squeezed(text))
 
 
-def check_html(work: dict, raw: bytes) -> tuple[str, dict]:
+def check_html(raw: bytes) -> tuple[str, dict]:
     text = text_of_html(raw)
     n = len(text.split())
     density = 1000 * len(CONSENT.findall(text)) / max(n, 1)
     detail = {"words": n, "consent_per_thousand": round(density, 1)}
-    if density >= CONSENT_PER_THOUSAND and not names_the_work(work, text):
+    if density >= CONSENT_PER_THOUSAND:
         return "consent-page", detail
     return ("ok" if n >= check_bytes.MIN_WORDS else "thin"), detail
 
 
 def check(work: dict, f: dict, raw: bytes, pdf_text=first_pages) -> tuple[str, dict]:
     if f["role"] == "article-html":
-        return check_html(work, raw)
+        return check_html(raw)
     if f["role"] == "article-xml":
         verdict, n = check_bytes.check_xml(raw)
         return verdict, {"words": n}

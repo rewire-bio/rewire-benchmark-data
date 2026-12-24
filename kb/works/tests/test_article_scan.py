@@ -73,11 +73,12 @@ def test_the_three_faults_are_found_and_sound_files_pass(archive):
     assert wall["consent_per_thousand"] >= article_scan.CONSENT_PER_THOUSAND and wall["origin"] == "https://x.org/article.html"
 
 
-def test_a_page_with_consent_wording_that_names_the_paper_is_the_article(archive):
-    work = {"work_id": "doi:10.1/wall", "title": TITLE}
-    banner = (CONSENT + "<p>doi 10.1/WALL " + "result " * 2000 + "</p>").encode()
-    assert article_scan.check_html(work, banner)[0] == "ok"
-    assert article_scan.check_html(work, b"<p>10.1/wall but short</p>")[0] == "thin"
+def test_a_consent_page_that_names_the_paper_still_fails_and_a_banner_on_an_article_passes():
+    # the consent page of doi:10.1038/s41467-024-48018-5 names the DOI in its address
+    assert article_scan.check_html((CONSENT + "<p>doi 10.1/wall</p>").encode())[0] == "consent-page"
+    banner = "<p>We use cookies. Accept all.</p><p>" + "result " * 2000 + "informed consent was given</p>"
+    assert article_scan.check_html(banner.encode())[0] == "ok"
+    assert article_scan.check_html(b"<p>10.1/wall but short</p>")[0] == "thin"
     # a short title is no proof, and a work filed without a DOI is known by its title alone
     assert not article_scan.names_the_work({"work_id": "pmc:PMC1", "title": "Short"}, "Short")
     assert article_scan.names_the_work({"work_id": "pmc:PMC1", "title": TITLE}, "a LONG title, of seven words here.")
