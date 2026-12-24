@@ -18,6 +18,7 @@ import functools
 import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -67,13 +68,17 @@ def names_hash(found: mentions.Names) -> str:
     return hashlib.sha256(json.dumps(listed).encode()).hexdigest()[:12]
 
 
+@functools.cache
 def gliner(model_id: str) -> mentions.Tagger:  # pragma: no cover - loads model weights
+    """The tagger, loaded once for the run. Papers run in threads and share it, one call at a time."""
     from gliner import GLiNER  # type: ignore[import-not-found]
 
     model = GLiNER.from_pretrained(model_id)
+    one_at_a_time = threading.Lock()
 
     def tag(texts: list[str]) -> list[list[tuple[int, int, str, float]]]:
-        found = model.inference(texts, list(LABELS), threshold=THRESHOLD)
+        with one_at_a_time:
+            found = model.inference(texts, list(LABELS), threshold=THRESHOLD)
         return [[(e["start"], e["end"], LABELS[e["label"]], float(e["score"])) for e in spans] for spans in found]
 
     return tag
