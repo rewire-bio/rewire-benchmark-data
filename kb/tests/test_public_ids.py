@@ -38,6 +38,32 @@ def _promoted_batch(result_status: str = "needs_review"):
 
 
 class PublicIdsTests(unittest.TestCase):
+    def test_a_dataset_the_pipeline_wrote_is_public_only_with_a_public_evaluation_or_part(self) -> None:
+        """Rule R11: a needs_review dataset or benchmark with an `intake-` id is gated like a subset."""
+        rows, sources, links = _promoted_batch("source_checked")
+        rows += [
+            ("intake-dataset-a", "dataset", "Davis", "needs_review"),  # the whole of the evaluated part
+            ("intake-benchmark-b", "benchmark", "BindingBench", "needs_review"),  # the whole of that
+            ("intake-dataset-c", "dataset", "KIBA", "needs_review"),  # nothing rests on it
+            ("intake-subset-d", "dataset_subset", "KIBA fold 1", "needs_review"),  # a part no evaluation uses
+            ("dataset-e", "dataset", "ClinVar", "needs_review"),  # written by hand: not gated
+        ]
+        links += [
+            ("sub-1", "part_of", "intake-dataset-a"),
+            ("prot-1", "part_of", "intake-benchmark-b"),
+            ("intake-subset-d", "part_of", "intake-dataset-c"),
+        ]
+        kept = {"src-1", "prot-1", "sub-1", "cfg-1", "eval-1", "res-1"}
+        self.assertEqual(
+            public_ids(rows, sources, links), kept | {"intake-dataset-a", "intake-benchmark-b", "dataset-e"}
+        )
+        # an evaluation's own data link supports it as well
+        direct = [link if link != ("eval-1", "data", "sub-1") else ("eval-1", "data", "intake-dataset-c") for link in links]
+        self.assertIn("intake-dataset-c", public_ids(rows, sources, direct))
+        # and when the result is not checked, the chain goes with the evaluation
+        rows[5] = ("res-1", "result", "Model A AUROC", "needs_review")
+        self.assertEqual(public_ids(rows, sources, links), {"src-1", "dataset-e"})
+
     def test_promoted_shaped_batch_is_not_public_until_result_is_checked(self) -> None:
         rows, sources, links = _promoted_batch("needs_review")
         self.assertEqual(public_ids(rows, sources, links), {"src-1"})

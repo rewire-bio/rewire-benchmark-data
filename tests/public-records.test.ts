@@ -104,6 +104,31 @@ describe("publicRecords", () => {
     ]);
   });
 
+  it("keeps a dataset or benchmark the pipeline wrote only while a public evaluation or part rests on it", () => {
+    // rule R11
+    const written = (resultStatus: RecordEntry["status"]): RecordEntry[] => {
+      const batch = promotedBatch(resultStatus);
+      batch[1].links = [{ relation: "part_of", target_id: "intake-benchmark-b" }];
+      batch[2].links.push({ relation: "part_of", target_id: "intake-dataset-a" });
+      return [
+        ...batch,
+        rec("intake-dataset-a", "dataset", "needs_review"),
+        rec("intake-benchmark-b", "benchmark", "needs_review"),
+        rec("intake-dataset-c", "dataset", "needs_review"),
+        rec("intake-subset-d", "dataset_subset", "needs_review", [{ relation: "part_of", target_id: "intake-dataset-c" }]),
+        rec("dataset-e", "dataset", "needs_review"),
+      ];
+    };
+    const checked = written("source_checked");
+    expect(publicRecords(checked).map((r) => r.id).sort()).toEqual(
+      ["src-1", "prot-1", "sub-1", "cfg-1", "eval-1", "res-1", "intake-dataset-a", "intake-benchmark-b", "dataset-e"].sort(),
+    );
+    expect(publicRecords(checked).map((r) => r.id).sort()).toEqual(pythonPublicIds(checked));
+    const unchecked = written("needs_review");
+    expect(publicRecords(unchecked).map((r) => r.id).sort()).toEqual(["dataset-e", "src-1"]);
+    expect(publicRecords(unchecked).map((r) => r.id).sort()).toEqual(pythonPublicIds(unchecked));
+  });
+
   it("matches kb/queries.py public_ids on the fixture store", () => {
     const baseFixture = currentRecords(fixture().records) as RecordEntry[];
     const tsIds = publicRecords(baseFixture).map((r) => r.id).sort();
