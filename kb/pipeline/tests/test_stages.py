@@ -1338,6 +1338,39 @@ def test_a_table_value_without_a_caption_takes_the_stored_tables():
     out = {r.pred_id: r.model_dump() for r in headings.captioned(doc, document).records}
     assert out["h"]["caption"] == "Table 3: Scores as MCC." and not out["n"].get("caption")
     assert headings.figure_of("/html/body/p") == ""
+    # a chart's values take the passage that starts with the figure's name
+    page = (
+        b"<html><body><p>Figure 2 shows the codon usage.</p><p>Extended Data Fig. 5 | Codon usage heatmap.</p>"
+        b"<p>Figure 2. Accuracy by model.</p><p>Fig. 21: Another.</p></body></html>"
+    )
+    sha = hashlib.sha256(page).hexdigest()
+    document = stored((sha, page))["structure"].document
+    values = [
+        {
+            "pred_id": "e",
+            "kind": "figure",
+            "value": "0.4",
+            "labels": ["UGU"],
+            "figure_id": "Extended Data Fig. 5",
+            "file": "other.pdf",
+        },
+        {"pred_id": "f", "kind": "figure", "value": "0.9", "labels": ["Net"], "figure_id": "Fig. 2"},
+        {"pred_id": "g", "kind": "figure", "value": "0.9", "labels": ["Net"], "figure_id": "Figure 7"},
+        {"pred_id": "k", "kind": "figure", "value": "0.9", "labels": ["Net"], "figure_id": "panel", "caption": "Own."},
+        {"pred_id": "m", "kind": "figure", "value": "0.9", "labels": ["Net"], "figure_id": "panel"},
+    ]
+    doc = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    told = headings.captioned(doc, document).records
+    out = {r.pred_id: r.model_dump().get("figure_caption") for r in told}
+    assert out == {
+        "e": "Extended Data Fig. 5 | Codon usage heatmap.",
+        "f": "Figure 2. Accuracy by model.",
+        "g": None,
+        "k": None,
+        "m": None,
+    }
+    # kept apart from the values' own caption, which the metric rules read
+    assert [r.model_dump().get("caption") for r in told] == [None, None, None, "Own.", None]
 
 
 UNDER = (
