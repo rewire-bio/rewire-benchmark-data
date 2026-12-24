@@ -255,6 +255,7 @@ export const attributeRegistry = {
     variant_count: "integer",
     variants: "integer",
     version: "text",
+    whole_resource: "boolean",
   },
   dataset_subset: {
     assay_count: "integer",

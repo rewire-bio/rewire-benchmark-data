@@ -269,6 +269,20 @@ R12 = {
         "attributes": {"source_dataset_label": "LBA"},
         "links": [{"relation": "used_in", "target_id": "bm-atom"}],
     },
+    "ds-pdb": {
+        "id": "ds-pdb",
+        "kind": "dataset",
+        "name": "Protein Data Bank",
+        "source_ids": ["src-p"],
+        "attributes": {"whole_resource": True, "printed_names": ["PDB"]},
+    },
+    "ds-pdb-cut": {
+        "id": "ds-pdb-cut",
+        "kind": "dataset",
+        "name": "PDB cold split (Khoo)",
+        "source_ids": ["src-p"],
+        "attributes": {"printed_names": ["Cold PDB"]},
+    },
     "ds-kiba-cut": {
         "id": "ds-kiba-cut",
         "kind": "dataset",
@@ -310,6 +324,13 @@ def test_a_printed_name_on_a_stored_record_matches_only_within_what_the_record_b
         [DataSource(name="Other tasks", kind="benchmark"), DataSource(name="MSP", kind="part", part_of="Other tasks")],
         "MSP",
     ) == [data_records.part_id(data_records.entry_id("benchmark", "Other tasks"), "MSP")]
+    # a dataset marked as a whole resource is not a cut: its reviewed spellings stand in any list that
+    # calls it a dataset, and a part listed under it is made as a part of it
+    assert of([DataSource(name="PDB")], "PDB") == ["ds-pdb"]
+    listed = [DataSource(name="PDB"), DataSource(name="PDB 2020 set", kind="part", part_of="PDB")]
+    assert of(listed, "PDB 2020 set") == [data_records.part_id("ds-pdb", "PDB 2020 set")]
+    assert of([DataSource(name="PDB", kind="benchmark")], "PDB") == [None]  # a benchmark of that name is another thing
+    assert of([DataSource(name="Cold PDB")], "Cold PDB") == [data_records.entry_id("dataset", "Cold PDB")]
     # "Kiba" under no benchmark never lands on another paper's cut, though the catalogue knows the cut by that name
     assert of([DataSource(name="Kiba")], "Kiba") == [data_records.entry_id("dataset", "Kiba")]
 

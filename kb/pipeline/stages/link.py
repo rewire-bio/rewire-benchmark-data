@@ -256,6 +256,11 @@ class LinkStage(Stage):
             }
         return {"matcher": matcher, **context}
 
+    def of_work(self, work: Work) -> Any:
+        # the catalogue is built from the store's entity records, not from a stage: a corrected
+        # record must not leave a stored link standing (rule P2)
+        return {"entities": legacy.entities()}
+
     def code_files(self) -> list[Path]:
         files = ["link_match.py", "link_catalogue.py", "link_store.py"]
         if self.settings()["matcher"] == "model":

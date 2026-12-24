@@ -2198,6 +2198,11 @@
       "@id": "rb:weightsSha256",
       "@nest": "attributes"
     },
+    "whole_resource": {
+      "@id": "rb:wholeResource",
+      "@nest": "attributes",
+      "@type": "xsd:boolean"
+    },
     "workbook_number_format": {
       "@id": "rb:workbookNumberFormat",
       "@nest": "attributes"

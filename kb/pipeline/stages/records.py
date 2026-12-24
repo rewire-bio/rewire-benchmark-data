@@ -196,7 +196,8 @@ class RecordsStage(Stage):
         ]
 
     def of_work(self, work: Work) -> Any:
-        return {"source": source_of(work)}
+        # the entity records are read from the store, not from a stage, so they are part of the key (rule P2)
+        return {"source": source_of(work), "entities": legacy.entities()}
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> RecordBatch:
         extraction = inputs["extract"]
