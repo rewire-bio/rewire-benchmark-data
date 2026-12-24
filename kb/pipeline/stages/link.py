@@ -300,14 +300,9 @@ class LinkStage(Stage):
                 # 12,000 cut DeepSeek's replies short on long tables; a cut reply is paid for and gives nothing
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=RESOLVE_TOKENS)["data"]
 
-            found = resolve.resolve_paper(
+            return resolve.resolve_paper(
                 left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names
             )
-            # a system a table reading named needs no reading here, only its record
-            subjects = resolve.link_subjects(
-                told, work.title or "", paper, cat, cat.store.records, ask, known, match_names
-            )
-            return {**found, **subjects}
 
         # With the matching agent on, step two can look in the knowledge graph (match_agent.py); the
         # agent draws on the run's one budget, as the metric agent does.
@@ -323,7 +318,8 @@ class LinkStage(Stage):
         out = {item["id"]: ranked(item, cat) for item in items}
         # The values a table reading gave a subject (kb/pipeline/readings.py) are not the free
         # matcher's to link: it tries every label of a value, and the reading has said which one
-        # names the system. Their benchmark and dataset are kept; the system is step two's.
+        # names the system. Their benchmark and dataset are kept; the system is read for that one
+        # label by the two steps (resolve.asked_of).
         told = [rec for rec in extraction.records if readings.told(rec) and rec.system]
         named_by_reading = {rec.pred_id for rec in told}
         for pred_id in named_by_reading:
@@ -333,12 +329,9 @@ class LinkStage(Stage):
             free = "no record matched by the free matcher" if not found.get("system") else "free match"
             out[pred_id] = {**found, "why": f"{free}, doubted" if pred_id in unsure else free}
             if pred_id in named_by_reading:
-                out[pred_id]["why"] = "the table reading named the system"
+                out[pred_id]["why"] = "the table reading said which label names the system"
         left = [
-            rec
-            for rec in extraction.records
-            if rec.pred_id not in named_by_reading
-            and (rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system"))
+            rec for rec in extraction.records if rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system")
         ]
         linked = Counter(
             found["system"] for pred_id, found in out.items() if found.get("system") and pred_id not in unsure

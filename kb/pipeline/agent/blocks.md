@@ -19,6 +19,7 @@ For each block give:
 - evidence: a short quote that settles the reading, with its place (a locator, "caption" or "grid").
 
 Use only what the table and the paper say for the names: when neither names the quantity or the subject, give null, and do not fill a name in from what is usual elsewhere. A quantity that is named always gets its concept in quantity_concepts when the vocabulary has one that means it.
+The subject is what the rows or the columns tell apart. When a label column or a header row names the things compared, read the subject from there: a text that says how the numbers were averaged, or on which data they were measured, is a condition and not the subject.
 A label printed once for a group of rows stands for every row under it until the next one. When a level of labels mixes kinds (most are subjects but some are not), label by the majority and list the labels that break it in note.
 Call table once, with whether the table as a whole reports results, then block for each block.
 

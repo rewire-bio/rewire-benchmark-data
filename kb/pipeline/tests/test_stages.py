@@ -1582,10 +1582,19 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
         def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
             text = content[0]["text"]
             asked.append((prompt, text))
-            if prompt != resolve.probe.MATCH_PROMPT:
-                return {"data": {"answers": [{"question": 1, "system": "", "change": "", "quote": ""}]}}
             names = [x.split(": ", 1)[1] for x in text.splitlines() if x.startswith("Question")]
-            choice = {"HS": "c1", "ToolA": "new"}
+            if prompt != resolve.probe.MATCH_PROMPT:
+                # step one reads what system each subject label stands for
+                read = {"HS": "ToolB", "ToolA": "ToolA"}
+                return {
+                    "data": {
+                        "answers": [
+                            {"question": n, "system": read.get(x, ""), "change": "", "quote": f"{x} is printed"}
+                            for n, x in enumerate(names, 1)
+                        ]
+                    }
+                }
+            choice = {"ToolB": "c1", "ToolA": "new"}
             return {"data": {"answers": [{"question": n, "choice": choice[x]} for n, x in enumerate(names, 1)]}}
 
     linked.settings["session"] = lambda cap: Session()
@@ -1593,11 +1602,15 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
     decided = {d.pred_id: d for d in out.decisions}
     # the reading named the subject of rows 1 and 2; row 3 is in a block of descriptive numbers
     assert decided["a"].system == "model-b" and decided["a"].labels == ["HS", "HS", "F1"]
-    assert decided["a"].why.startswith("the table reading named the system; the model read 'HS'")
+    assert decided["a"].why.startswith("the table reading said which label names the system; the model read 'ToolB'")
+    # step one was asked about the subject label alone, not the value's other labels
+    read = [text for prompt, text in asked if prompt == resolve.probe.READ_PROMPT]
+    assert all("Question 1: F1" not in text and "Question 2: F1" not in text for text in read)
+    assert any("Question 1: HS" in text or "Question 2: HS" in text for text in read)
     assert decided["b"].system is None and decided["b"].named == "ToolA" and "step two answered new" in decided["b"].why
     assert "c" not in decided and "d" in decided
     matched = [text for prompt, text in asked if prompt == resolve.probe.MATCH_PROMPT]
-    assert "the paper: HS is the high sensitivity setting" in matched[0]
+    assert "HS is printed" in matched[0]
     # with no reading the stage links as before
     plain = link.LinkStage().run(make_work(), {**inputs, "read": Reading(work_id="doi:10.1/x")}, linked)
     assert {d.pred_id for d in plain.decisions} == {"a", "b", "c", "d"}

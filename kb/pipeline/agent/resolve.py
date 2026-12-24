@@ -151,13 +151,22 @@ def table_of(value: ExtractedValue, index: Index) -> tuple[str, str]:
     return ("store", place[0]) if place else ("extractor", value.table_ref or "")
 
 
+def asked_of(value: ExtractedValue) -> list[str]:
+    """The labels step one is asked about for a value: all of them, or only its subject when the
+    reading of its table said which label that is (kb/pipeline/readings.py). The reading settles
+    where the subject is printed; what system that label stands for is still read from the paper,
+    since a row called "TF" or "- hit labels" is a setting of a system named elsewhere."""
+    told = (value.model_extra or {}).get("reading") and value.system
+    return [value.system] if told else labels_of(value)
+
+
 def grouped(values: list[ExtractedValue], tables: dict[str, tuple[str, str]]) -> dict[tuple[str, str], dict]:
     """Values by table, then by each label they carry. A table is the one the store holds the value
     in, or else the table the extractor named, or else none; a label is one question however many
     values carry it, so a table of a thousand rows under five tools asks about five tools."""
     groups: dict[tuple[str, str], dict[str, list[ExtractedValue]]] = defaultdict(lambda: defaultdict(list))
     for value in values:
-        for label in labels_of(value):
+        for label in asked_of(value):
             groups[tables[value.pred_id]][label].append(value)
     return groups
 
@@ -251,7 +260,7 @@ def resolve_paper(
     match_systems(read, paper, title, catalogue, records, ask, known, match_names)
     out: dict[str, dict[str, Any]] = {}
     for value in values:
-        named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))
+        named = (read.get((tables[value.pred_id], label)) for label in asked_of(value))
         named = list(named)
         answer = next((a for a in named if applies(a, value)), None)  # the first label that names a system for it
         if not answer and any(a and a["system"] for a in named):
@@ -268,32 +277,4 @@ def resolve_paper(
                 "new": choice == "new",
                 "quote": answer["quote"],
             }
-    return out
-
-
-def link_subjects(
-    values: list[ExtractedValue], title: str, paper: str, catalogue: Any, records: dict, ask: Ask,
-    known: tuple[str, ...] = (), match_names: Any = None,
-) -> dict[str, dict[str, Any]]:  # fmt: skip
-    """The same answer as `resolve_paper` for values whose system a table reading named
-    (kb/pipeline/readings.py): step one is the reading, so only step two is asked, once per name."""
-    read: dict[str, dict] = {}
-    for value in values:
-        said = (value.model_extra or {}).get("reading") or {}
-        read.setdefault(
-            value.system.lower(), {"system": value.system, "change": "", "quote": said.get("evidence") or ""}
-        )
-    match_systems(read, paper, title, catalogue, records, ask, known, match_names)
-    out: dict[str, dict[str, Any]] = {}
-    for value in values:
-        answer = read[value.system.lower()]
-        choice = answer.get("choice")
-        if choice not in (None, "new") and bare_code(answer["system"], records.get(choice) or {}):
-            choice = "new"
-        out[value.pred_id] = {
-            "system": choice if choice not in (None, "new") else None,
-            "named": answer["system"],
-            "new": choice == "new",
-            "quote": answer["quote"],
-        }
     return out
