@@ -1,6 +1,6 @@
 # Role corrections, 24 December 2026
 
-`articles.tsv` lists 20 files in 16 papers that the archive holds under the wrong role (work id,
+`articles.tsv` lists 19 files in 15 papers that the archive holds under the wrong role (work id,
 sha256, new role, reason; specification rules A33 and A34). They were found by the article scan
 (`archive-article-scan.yml`, run 51540758240). No bytes change.
 
@@ -11,12 +11,14 @@ sha256, new role, reason; specification rules A33 and A34). They were found by t
 | 1 | `article-html`: a cookie consent page (doi:10.1038/s41467-024-48018-5) | `other` | `sign-in-or-consent-page` |
 | 1 | `article-html`: a Zenodo record page | `landing-page` | `landing-page` |
 | 4 | `article-xml`: markup with no body (0 to 182 words) | `other` | `no-body` |
-| 2 | `other`: the article's own PDF | `article-pdf` | `passes-the-byte-check` |
+| 1 | `other`: the article's own PDF (doi:10.1038/s42256-025-01044-4) | `article-pdf` | `passes-the-byte-check` |
 
 Left as they are, for a person to decide:
 
-- doi:10.1088/2632-2153/ac3ffb holds a second PDF of the same size under another sha256
-  (`f3d89238a928...`). It stays `other`; it looks like a second download of the same article.
+- doi:10.1088/2632-2153/ac3ffb holds two PDFs of the same size under `other` (`efd7a6cbe87b...`,
+  `f3d89238a928...`). The scan's first two pages name the paper, but the byte check finds only
+  180 words of text in the first (dry run 51544084036), so it is not given the article role. They
+  look like page images of the article, downloaded twice.
 - The same paper's `article.html` (12,311 words) has many consent words. It is long enough to be
   the article, so it keeps its role.
 
