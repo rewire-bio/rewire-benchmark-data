@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -164,10 +165,6 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
                     if f["sha256"] in have:
                         for key in ("source_ids", "copies"):
                             have[f["sha256"]][key] = sorted({*(have[f["sha256"]].get(key) or []), *(f.get(key) or [])})
-                # a second full text of a role the staying work already holds is marked, so a reader takes one
-                full = {f["role"] for f in target["files"] if f["role"] in FULL_TEXT}
-                w = {**w, "files": [{**f, "second_copy": True} if f["sha256"] not in have and f["role"] in full else f
-                                    for f in w["files"]]}
                 known = {r["source_id"] for r in target.get("versions") or []}
                 target["versions"] = [*(target.get("versions") or []), *(r for r in w.get("versions") or [] if r["source_id"] not in known)]
             if w.get("merged_from"):
@@ -242,6 +239,60 @@ def flagged(work: dict) -> dict:
     return work if set(flags) == set(work.get("flags") or []) else {**work, "flags": flags}
 
 
+# A file fetched from one of these is a repository's copy of an article, not the publisher's own.
+REPOSITORY_COPY = ("europepmc.org", "ncbi.nlm.nih.gov", "pmc.ncbi.nlm.nih.gov", "ftp.ncbi.nlm.nih.gov")
+
+
+def held_since(inventory: dict | None) -> dict[str, int]:
+    """The first version of an object that held each file."""
+    since: dict[str, int] = {}
+    for v in sorted((inventory or {}).get("versions", {}), key=lambda v: int(v[1:])):
+        for sha in inventory["versions"][v]["state"]:
+            since.setdefault(sha, int(v[1:]))
+    return since
+
+
+def one_default(work: dict, inventory: dict | None) -> dict:
+    """The work with exactly one file of each full-text role left without `second_copy` (rule A37):
+    the one the work held first; of those, the publisher's before a repository's copy; then the one
+    fetched first, by its recorded date; then the smaller sha256. The mark says only that a file is
+    not the one a reader takes by default."""
+    since = held_since(inventory)
+    later = max(since.values(), default=0) + 1
+
+    def order(f: dict) -> tuple:
+        host = (urlsplit(f.get("origin") or "").hostname or "").removeprefix("www.")
+        fetched = f.get("first_seen_at")
+        return since.get(f["sha256"], later), host in REPOSITORY_COPY, fetched is None, fetched or "", f["sha256"]
+
+    first = {}
+    for f in sorted((f for f in work["files"] if f["role"] in FULL_TEXT), key=order):
+        first.setdefault(f["role"], f["sha256"])
+    files = []
+    for f in work["files"]:
+        rest = {k: v for k, v in f.items() if k != "second_copy"}
+        files.append({**rest, "second_copy": True} if first.get(f["role"], f["sha256"]) != f["sha256"] else rest)
+    return work if files == work["files"] else {**work, "files": files}
+
+
+def fetched_before_default(work: dict, marked: dict) -> bool:
+    """Whether a marked file was fetched before its work's default of that role."""
+    default = next(f for f in work["files"] if f["role"] == marked["role"] and not f.get("second_copy"))
+    return (marked.get("first_seen_at") or "9") < (default.get("first_seen_at") or "9")
+
+
+def texts_apart(works: list[dict]) -> list[dict]:
+    """Works where two full texts of one role, both counted, differ by more than a fifth in words:
+    listed for a look, since one may be another version of the paper and not a second copy."""
+    out = []
+    for w in works:
+        for role in FULL_TEXT:
+            counted = [(f["check"]["words"], f["sha256"]) for f in w["files"] if f["role"] == role and (f.get("check") or {}).get("words")]
+            if len(counted) > 1 and min(counted)[0] * 5 < max(counted)[0] * 4:
+                out.append({"work_id": w["work_id"], "role": role, "words": {sha: n for n, sha in sorted(counted)}})
+    return out
+
+
 def without_new_code(works: list[dict], archived: dict[str, dict]) -> tuple[list[dict], list[dict]]:
     """The works without code copied from a code host that the archive does not hold yet, and what
     was left out. The archive records where that code is; what it already holds stays."""
@@ -260,7 +311,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
             extras: list[dict] = ()) -> dict:
     archived = load_archive(existing)
     all_works, refused_code = without_new_code(merge(works, list(extras), archived), archived)
-    all_works = [flagged(w) for w in all_works]
+    all_works = [one_default(flagged(w), archived[w["work_id"]]["inventory"] if w["work_id"] in archived else None) for w in all_works]
     paths = {w["work_id"]: archived[w["work_id"]]["path"] if w["work_id"] in archived
              else crate.object_path(w["work_id"], w["kind"]) for w in all_works}
     clash = [p for p, n in collections.Counter(p.lower() for p in paths.values()).items() if n > 1]
@@ -336,6 +387,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     (index / "withdrawn.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in gone_rows))
     merged_rows.sort(key=lambda r: r["work_id"])
     (index / "merged.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in merged_rows))
+    several = {(r["work_id"], r["role"]) for r in file_rows if r.get("second_copy")}
     report = {
         "built_at": created, "message": message, "first_run": first,
         "works": len(all_works), "indexed_works": len(work_rows), "outcome": dict(sorted(outcome.items())),
@@ -352,6 +404,13 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "withdrawn": dict(sorted(collections.Counter(r["reason"] for r in gone_rows).items())),
         "merged": dict(sorted(collections.Counter(r["reason"] for r in merged_rows).items())),
         "roles_corrected": sum(1 for r in file_rows if r.get("role_was")),
+        # Rule A37: files that are not their work's default of a full-text role, and the works to look at.
+        "second_copies": sum(1 for r in file_rows if r.get("second_copy")),
+        "defaults": {f"{r['work_id']} {r['role']}": r["name"] for r in file_rows
+                     if not r.get("second_copy") and (r["work_id"], r["role"]) in several},
+        "defaults_not_fetched_first": sorted(f"{w['work_id']} {f['role']}" for w in all_works for f in w["files"]
+                                             if f.get("second_copy") and fetched_before_default(w, f)),
+        "texts_apart": texts_apart(all_works),
         # What the byte check said of each file held as an article (rule A33); "none" was never checked.
         "article_checks": dict(sorted(collections.Counter(
             (f.get("check") or {}).get("verdict") or "none"
