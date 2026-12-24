@@ -518,6 +518,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | --- | --- | --- | --- | --- |
 | `archive` | Bucket index, article files | [Archived](schemas/stage-archived.schema.json) | Check that an article file is a full text | Change a file |
 | `structure` | Archived files | [Structured](schemas/stage-structured.schema.json): the source store (section 6) | Address everything it stores | Interpret |
+| `mentions` | Source store, record names | [Mentions](schemas/stage-mentions.schema.json) | Say where each record name, defined abbreviation and tagged name is printed, by the store's own passage or table id | Name a record for a value, or decide what the paper evaluated |
 | `extract` | Source store | [Extraction](schemas/stage-extraction.schema.json) | Give each value as printed, with its address | Convert, round or name entities |
 | `read` | Source store, extraction | [Reading](schemas/stage-reading.schema.json) | Say of each table it reads what kind of number each block of cells holds and where its subject, quantity and conditions are named | Change a value or name a record |
 | `cast` | Source store, extraction, readings | [Cast](schemas/stage-cast.schema.json) | List once for the paper the systems whose measured results it reports, each with the spellings the paper prints | Change a value or name a record |
