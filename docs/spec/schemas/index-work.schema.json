@@ -135,6 +135,15 @@
    },
    "title": "Code Repositories",
    "type": "array"
+  },
+  "also_known_as": {
+   "default": [],
+   "items": {
+    "pattern": "^(doi:10\\.\\d{4,9}/[^\\sA-Z]+|arxiv:\\d{4}\\.\\d{4,5}|pmc:PMC\\d+|github:[^\\sA-Z/]+/[^\\sA-Z/]+|huggingface:(datasets/|spaces/)?[^\\sA-Z/]+/[^\\sA-Z/]+|url:[^\\sA-Z]+|sha256:[0-9a-f]{64})$",
+    "type": "string"
+   },
+   "title": "Also Known As",
+   "type": "array"
   }
  },
  "required": [

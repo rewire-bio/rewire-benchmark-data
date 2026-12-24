@@ -133,6 +133,14 @@
    },
    "title": "Rw:Withdrawn",
    "type": "array"
+  },
+  "rw:mergedFrom": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Link"
+   },
+   "title": "Rw:Mergedfrom",
+   "type": "array"
   }
  },
  "required": [

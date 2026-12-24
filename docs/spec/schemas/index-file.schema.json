@@ -161,6 +161,19 @@
    ],
    "default": null,
    "title": "Role Was"
+  },
+  "second_copy": {
+   "anyOf": [
+    {
+     "const": true,
+     "type": "boolean"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Second Copy"
   }
  },
  "required": [

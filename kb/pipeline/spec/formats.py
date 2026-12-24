@@ -99,6 +99,8 @@ class IndexWork(Closed):
     flags: list[Flag]
     # the links the work's metadata records to its code, so a reader of the index need not open each manifest
     code_repositories: list[CodeRepository] = []
+    # section 4.9: the ids of the works merged into this one; each still leads here
+    also_known_as: list[Annotated[str, Field(pattern=WORK_ID)]] = []
 
 
 PackedKind = Literal["zip", "gzip", "tar", "bzip2", "xz", "7z", "rar", "zstd"]
@@ -129,6 +131,22 @@ class IndexFile(Closed):
     unpacked_from: UnpackedFrom | None = None
     # section 4.2: the role the file had before a correction
     role_was: Role | None = None
+    # section 4.9: a second full text of a role the work already held when a merged work brought it
+    second_copy: Literal[True] | None = None
+
+
+MergedBecause = Literal["same-paper", "copy-of-a-file"]
+
+
+class IndexMerged(Closed):
+    """One line of index/merged.jsonl: a work that was merged into another (section 4.9)."""
+
+    work_id: str = Field(pattern=WORK_ID)
+    into: str = Field(pattern=WORK_ID)
+    reason: MergedBecause
+    merged_at: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    versions: list[Annotated[str, Field(pattern=r"^v[1-9]\d*$")]]
+    files: list[Annotated[str, Field(pattern=SHA256)]]
 
 
 WithdrawnBecause = Literal["unpacked", "code-host-source", "code-host-snapshot"]
@@ -183,6 +201,7 @@ class CrateWork(Named):
     hasPart: list[Link]
     describedFrom: Literal["article", "identifier", "none"] | None = Field(default=None, alias="rw:describedFrom")
     withdrawn: list[Link] = Field(default=[], alias="rw:withdrawn")
+    mergedFrom: list[Link] = Field(default=[], alias="rw:mergedFrom")
 
 
 class CrateFile(Named):
@@ -198,6 +217,7 @@ class CrateFile(Named):
     notUnpacked: str | None = Field(default=None, alias="rw:notUnpacked")
     unpackedFrom: Link | None = Field(default=None, alias="rw:unpackedFrom")
     member: str | None = Field(default=None, alias="rw:member")
+    secondCopy: Literal[True] | None = Field(default=None, alias="rw:secondCopy")
     # section 4.2: a corrected role keeps the role the file had and the reason, together
     roleWas: Role | None = Field(default=None, alias="rw:roleWas")
     roleChangedBecause: RoleChangedBecause | None = Field(default=None, alias="rw:roleChangedBecause")
@@ -223,9 +243,11 @@ def faults(model: type[BaseModel], value: Any, where: str) -> list[str]:
     return []
 
 
-def check_index(works: list[dict], files: list[dict], withdrawn: list[dict] = ()) -> list[str]:  # type: ignore[assignment]
+def check_index(works: list[dict], files: list[dict], withdrawn: list[dict] = (), merged: list[dict] = ()) -> list[str]:  # type: ignore[assignment]
     """The index files against their schemas and against each other."""
     out = []
+    for n, row in enumerate(merged, 1):
+        out += faults(IndexMerged, row, f"merged.jsonl line {n}")
     for n, row in enumerate(withdrawn, 1):
         out += faults(IndexWithdrawn, row, f"withdrawn.jsonl line {n}")
     for n, row in enumerate(works, 1):
@@ -262,6 +284,12 @@ def check_index(works: list[dict], files: list[dict], withdrawn: list[dict] = ()
             out.append(f"withdrawn.jsonl: {g['work_id']} still holds {g['name']}")
         out += [f"withdrawn.jsonl: {g['name']} of {g['work_id']}: member {path} is not a file of the work"
                 for path, sha in g.get("members", {}).items() if (g["work_id"], sha) not in holds]  # fmt: skip
+    for m in merged:
+        stays = held.get(m["into"])
+        if m["work_id"] in held:
+            out.append(f"merged.jsonl: {m['work_id']} was merged into {m['into']} and is still in works.jsonl")
+        if stays is None or m["work_id"] not in stays.get("also_known_as", []):
+            out.append(f"merged.jsonl: {m['into']} does not list {m['work_id']} in also_known_as")
     out += [f"{w['work_id']}: says {w['files']} files, lists {count.get(w['work_id'], 0)}"
             for w in works if w["files"] != count.get(w["work_id"], 0)]  # fmt: skip
     return out

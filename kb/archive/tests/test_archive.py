@@ -1203,3 +1203,182 @@ def test_a_correction_that_is_not_allowed_stops_the_list(tmp_path, monkeypatch):
         roles.read_approved(bad_list)
     with pytest.raises(SystemExit):
         roles.main(["apply", "--existing", str(tmp_path / "a/archive"), "--approved", str(approved)])
+
+
+def twins(tmp_path):
+    """A paper filed under a doi: and a pmc: id, and an unidentified copy of its PDF."""
+    import merge_works
+
+    pdf, xml, pmc_pdf, table = b"%PDF publisher copy", b"<article>x</article>", b"%PDF pmc copy", b"a,b\n1,2\n"
+    objects = store(tmp_path, [pdf, xml, pmc_pdf, table])
+    doi = work("doi:10.1/t", "paper", [pdf, xml], [("article-pdf", "application/pdf", "https://x.org/t.pdf"),
+                                                   ("article-xml", "application/xml", "https://x.org/t.xml")])
+    pmc = work("pmc:PMC77", "paper", [pdf, pmc_pdf, table], [("article-pdf", "application/pdf", "https://x.org/t.pdf"),
+                                                            ("article-pdf", "application/pdf", "https://pmc.org/77.pdf"),
+                                                            ("supplement", "text/csv", "https://pmc.org/77.csv")])  # fmt: skip
+    pmc["title"], pmc["versions"] = "77.pdf", [{"source_id": "s2", "url": "https://pmc.org/77", "stored": True}]
+    pmc["files"][0]["source_ids"] = ["s2"]
+    copy = work("sha256:" + ocfl.sha256(pdf), "unidentified", [pdf], [("unidentified", "application/pdf", "")])
+    migrate.migrate([doi, pmc, copy], objects, None, tmp_path / "a", CREATED, "first")
+    approved = tmp_path / "merges.tsv"
+    approved.write_text(f"# goes, stays, reason\n\npmc:PMC77\tdoi:10.1/t\tsame-paper\n{copy['work_id']}\tdoi:10.1/t\tcopy-of-a-file\n")
+    return merge_works, (doi, pmc, copy), objects, approved, (pdf, xml, pmc_pdf, table)
+
+
+def carry_out(out: Path, root: Path) -> None:
+    """What merge-upload.sh does in the bucket, done to a folder: the logs first, then the deletes."""
+    shutil.copytree(out / "stage1", root, dirs_exist_ok=True)
+    folders = (out / "folders.txt").read_text().split()
+    for key in (out / "delete.txt").read_text().split():
+        assert any(key.startswith(folder) for folder in folders)
+        (root.parent / key).unlink()
+
+
+def test_a_work_filed_twice_is_merged_and_its_id_leads_to_the_work_that_stays(tmp_path, capsys):
+    merge_works, (doi, pmc, copy), objects, approved, (pdf, xml, pmc_pdf, table) = twins(tmp_path)
+    existing, extras = tmp_path / "a/archive", tmp_path / "extras.jsonl"
+    # the build reads the two files the staying work lacks from the going work's folder
+    assert merge_works.main(["keys", "--existing", str(existing), "--approved", str(approved)]) == 0
+    keys = dict(line.split("\t")[::-1] for line in capsys.readouterr().out.splitlines())
+    assert keys == {ocfl.sha256(pmc_pdf): "archive/papers/pmc/PMC77/v1/content/article-2.pdf",
+                    ocfl.sha256(table): "archive/papers/pmc/PMC77/v1/content/supplements/77.csv"}
+    archived = migrate.load_archive(existing)
+    assert needed.needed([doi], archived, set(), merging=merge_works.wanted(archived, merge_works.read_approved(approved)))[-2:] == [
+        (key, sha) for sha, key in sorted(keys.items(), key=lambda kv: kv[1])]
+    extras.write_text("")
+    args = ["--existing", str(existing), "--approved", str(approved), "--extras", str(extras), "--date", "2026-12-24"]
+    assert merge_works.main(["plan", *args]) == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert json.loads(printed[-1]) == {"files_gained": 2, "merges": 2, "staying_works": 1}
+    assert printed[0].split("\t") == ["pmc:PMC77", "doi:10.1/t", "same-paper", "3", "2"]
+    fixes = [json.loads(x) for x in extras.read_text().splitlines()]
+    rep = migrate.migrate([doi, pmc, copy], objects, existing, tmp_path / "b", CREATED, "merge", fixes)
+    assert rep["outcome"] == {"new-version": 1} and rep["merged"] == {"copy-of-a-file": 1, "same-paper": 1}
+    index = tmp_path / "b/index"
+    works_now = [json.loads(x) for x in (index / "works.jsonl").read_text().splitlines()]
+    assert [(w["work_id"], w["files"], w["title"]) for w in works_now] == [("doi:10.1/t", 4, "title doi:10.1/t")]
+    assert works_now[0]["also_known_as"] == ["pmc:PMC77", copy["work_id"]]
+    rows = {r["sha256"]: r for r in map(json.loads, (index / "files.jsonl").read_text().splitlines())}
+    # the staying work's names stay; the second full text is marked, so a reader takes one
+    assert {r["name"]: r.get("second_copy") for r in rows.values()} == {
+        "article.pdf": None, "article.xml": None, "article-2.pdf": True, "supplements/77.csv": None}
+    merged = [json.loads(x) for x in (index / "merged.jsonl").read_text().splitlines()]
+    assert [(m["work_id"], m["into"], m["reason"], m["versions"], len(m["files"])) for m in merged] == [
+        ("pmc:PMC77", "doi:10.1/t", "same-paper", ["v1"], 3), (copy["work_id"], "doi:10.1/t", "copy-of-a-file", ["v1"], 1)]
+    doc = json.loads((tmp_path / "b/archive/papers/doi/10.1_t/v2/content/ro-crate-metadata.json").read_text())
+    root = next(e for e in doc["@graph"] if e["@id"] == "./")
+    assert len(root["rw:mergedFrom"]) == 2 and {r["@id"] for r in root["rw:sourceRecords"]} == {"#source-record-s1", "#source-record-s2"}
+    shared = next(e for e in doc["@graph"] if e.get("sha256") == ocfl.sha256(pdf))
+    assert shared["rw:sourceIds"] == ["s1", "s2"]
+
+    # The bucket after the upload: both objects are there. The going ones are removed only now.
+    bucket = tmp_path / "bucket/archive"
+    for src in ("a", "b"):
+        shutil.copytree(tmp_path / src / "archive", bucket, dirs_exist_ok=True)
+    out = tmp_path / "purge"
+    assert merge_works.main(["purge", "--root", str(bucket), "--approved", str(approved), "--out", str(out), "--date", "2026-12-24"]) == 0
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"held_back": 0, "keys_to_delete": 16, "works_removed": 2}
+    assert (out / "folders.txt").read_text().split() == ["archive/papers/pmc/PMC77/", f"archive/unidentified/sha256/{ocfl.sha256(pdf)}/"]
+    listed = (out / "delete.txt").read_text().split()
+    assert [k.rsplit("PMC77/", 1)[1] for k in listed[6:9]] == ["0=ocfl_object_1.1", "inventory.json", "inventory.json.sha256"] and listed[0].endswith("PMC77/v1/content/article-2.pdf")
+    log = out / "stage1/papers/doi/10.1_t/logs/merged-2026-12-24/papers_pmc_PMC77"
+    assert sorted(p.name for p in log.iterdir()) == [
+        "merged.json", "root.inventory.json", "root.inventory.json.sha256", "v1.content.ro-crate-metadata.json",
+        "v1.inventory.json", "v1.inventory.json.sha256"]
+    carry_out(out, bucket)
+    assert not list((bucket / "papers/pmc").rglob("*.*")) and set(merge_works.objects(bucket)) == {"doi:10.1/t"}
+    assert merge_works.main(["proof", "--root", str(bucket), "--purged", str(out / "purge.json")]) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == "pmc:PMC77 -> doi:10.1/t: 3 of 3 files held with their bytes, 5 log files, folder papers/pmc/PMC77 gone"
+    assert json.loads(said[-1]) == {"merges_checked": 2, "wrong": 0}
+    # run again, the purge finds nothing left to do, and the plan passes over what is recorded
+    assert merge_works.purge(bucket, tmp_path / "again", merge_works.read_approved(approved), "2026-12-25")["removed"] == []
+    held = migrate.load_archive(bucket)
+    assert set(held) == {"doi:10.1/t"} and merge_works.plan(held, merge_works.read_approved(approved), "2026-12-25") == ([], {"merged": []})
+
+    # Later builds: the lists still name the works that went, and an upload names the pmc: id.
+    # Each is read as the staying work: nothing comes back, and a new file is filed where the paper is.
+    rep = migrate.migrate([doi, pmc, copy], objects, bucket, tmp_path / "c", CREATED, "later")
+    assert rep["outcome"] == {"unchanged": 1} and rep["works"] == 1
+    late = b"late supplement"
+    store(tmp_path, [late])
+    upload = work("pmc:PMC77", "paper", [late], [("supplement", "text/plain", "https://pmc.org/late.txt")])
+    rep = migrate.migrate([doi], objects, bucket, tmp_path / "d", CREATED, "upload", [upload])
+    assert rep["outcome"] == {"new-version": 1} and rep["works"] == 1 and rep["files"] == 5
+    assert migrate.merged_into([{"work_id": "b", "merged_from": [{"work_id": "a"}]}, {"work_id": "c", "merged_from": [{"work_id": "b"}]}]) == {"a": "c", "b": "c"}
+
+
+def test_a_merge_that_would_lose_a_file_is_refused_and_nothing_is_deleted(tmp_path, capsys):
+    merge_works, (doi, pmc, copy), objects, approved, (pdf, xml, pmc_pdf, table) = twins(tmp_path)
+    archived = migrate.load_archive(tmp_path / "a/archive")
+    refused = {
+        "is not one of": ("pmc:PMC77", "doi:10.1/t", "tidy"),
+        "does not hold both": ("pmc:PMC78", "doi:10.1/t", "same-paper"),
+        "is itself on the list to go": ("pmc:PMC77", "pmc:PMC77", "same-paper"),
+        "so it is not a copy": ("pmc:PMC77", "doi:10.1/t", "copy-of-a-file"),
+        "both works must be papers": (copy["work_id"], "doi:10.1/t", "same-paper"),
+    }
+    for message, (goes, stays, reason) in refused.items():
+        with pytest.raises(SystemExit, match=message):
+            merge_works.plan(archived, [{"goes": goes, "stays": stays, "reason": reason}], "2026-12-24")
+    with pytest.raises(SystemExit, match="on the list twice"):
+        merge_works.plan(archived, [{"goes": "pmc:PMC77", "stays": "doi:10.1/t", "reason": "same-paper"}] * 2, "2026-12-24")
+    # a file the going work withdrew may not be one the staying work holds: the merge would take it away
+    archived["pmc:PMC77"]["work"]["withdrawn"] = [{"sha256": ocfl.sha256(xml)}]
+    with pytest.raises(SystemExit, match="which the staying work holds as a file"):
+        merge_works.plan(archived, [{"goes": "pmc:PMC77", "stays": "doi:10.1/t", "reason": "same-paper"}], "2026-12-24")
+    bad = tmp_path / "bad.tsv"
+    bad.write_text("pmc:PMC77\tdoi:10.1/t\n")
+    with pytest.raises(SystemExit, match="expected the work that goes"):
+        merge_works.read_approved(bad)
+
+    # A purge before the staying work holds the files: held back, and nothing is listed for deletion.
+    bucket = tmp_path / "a/archive"
+    rows = merge_works.read_approved(approved)
+    assert merge_works.wanted(archived, [{"goes": "pmc:PMC78", "stays": "doi:10.1/t", "reason": "same-paper"}]) == []
+    # an object that is not in an object's place is never listed for deletion
+    odd = tmp_path / "odd"
+    shutil.copytree(bucket, odd / "archive")
+    shutil.move(odd / "archive/papers/pmc/PMC77", odd / "archive/PMC77")
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(merge_works, "unsound", lambda goes, stays, work_id: None)
+    with pytest.raises(SystemExit, match="PMC77 is not the folder of pmc:PMC77"):
+        merge_works.purge(odd / "archive", tmp_path / "odd-out", rows[:1], "2026-12-24")
+    monkey.undo()
+    out = tmp_path / "early"
+    assert merge_works.main(["purge", "--root", str(bucket), "--approved", str(approved), "--out", str(out), "--date", "2026-12-24"]) == 1
+    assert "held back: pmc:PMC77 into doi:10.1/t: the staying work's metadata does not record the merge" in capsys.readouterr().out
+    assert (out / "delete.txt").read_text() == "" and not (out / "stage1").exists()
+    # The merge is recorded and built, but a file's bytes did not reach the staying object.
+    fixes, _ = merge_works.plan(migrate.load_archive(bucket), rows, "2026-12-24")
+    migrate.migrate([doi, pmc, copy], objects, bucket, tmp_path / "b", CREATED, "merge", fixes)
+    shutil.copytree(tmp_path / "b/archive", bucket, dirs_exist_ok=True)
+    arrived = bucket / "papers/doi/10.1_t/v2/content/article-2.pdf"
+    kept = arrived.read_bytes()
+    arrived.write_bytes(b"cut short")
+    held_back = merge_works.purge(bucket, tmp_path / "cut", rows, "2026-12-24")["held_back"]
+    assert [h["held_back"] for h in held_back] == [f"the staying object does not hold the bytes of {ocfl.sha256(pmc_pdf)[:12]}"]
+    arrived.unlink()
+    assert "does not hold the bytes" in merge_works.unsound(bucket / "papers/pmc/PMC77", bucket / "papers/doi/10.1_t", "pmc:PMC77")
+    arrived.write_bytes(kept)
+    # a staying work that is missing, and a head version that lacks a file
+    assert merge_works.purge(bucket, tmp_path / "none", [{"goes": "pmc:PMC77", "stays": "doi:10.1/none", "reason": "same-paper"}],
+                             "2026-12-24")["held_back"][0]["held_back"] == "the archive does not hold the work that stays"
+    inv = bucket / "papers/pmc/PMC77/inventory.json"
+    inventory = json.loads(inv.read_text())
+    inventory["manifest"]["f" * 64] = ["v1/content/extra.bin"]
+    inv.write_text(json.dumps(inventory))
+    assert "head version does not hold ffffffffffff" in merge_works.unsound(bucket / "papers/pmc/PMC77", bucket / "papers/doi/10.1_t", "pmc:PMC77")
+    # after a purge, a copy of the bucket that still has the folder, or lacks the log or a file, is named
+    del inventory["manifest"]["f" * 64]
+    inv.write_text(json.dumps(inventory))
+    out = tmp_path / "done"
+    report = merge_works.purge(bucket, out, rows, "2026-12-24")
+    assert len(report["removed"]) == 2
+    lines, wrong = merge_works.proof(bucket, report["removed"])
+    assert lines == [] and sum("files are still there" in w for w in wrong) == 2 and sum("no log of" in w for w in wrong) == 2
+    carry_out(out, bucket)
+    arrived.write_bytes(b"cut short")
+    lines, wrong = merge_works.proof(bucket, report["removed"])
+    assert wrong == [f"papers/doi/10.1_t: does not hold {ocfl.sha256(pmc_pdf)[:12]} of pmc:PMC77"] and "2 of 3 files" in lines[0]
+    assert merge_works.main(["proof", "--root", str(bucket), "--purged", str(out / "purge.json")]) == 1

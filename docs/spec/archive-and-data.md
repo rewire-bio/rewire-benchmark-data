@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.1, 2026-12-24. Owner: Tim Richardson.
+Version 3.2, 2026-12-24. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -51,6 +51,10 @@ A work is one paper, repository or web page. Its id is `<scheme>:<rest>`, compar
 | `sha256` | The hash of a file nobody has identified | `unidentified` | `sha256:<64 hex>` |
 
 A preprint and its published article are two works, joined in layer 3 by `companion_of`.
+
+A paper has one work. When it was filed under two ids, the two are merged (section 4.9): the work
+under the `doi:` id stays, and the other id is kept on it as `also_known_as` and leads to it from
+then on.
 
 ### 3.2 Other identifiers
 
@@ -104,10 +108,10 @@ The slug is the id after its scheme, with each run of characters outside `A-Z a-
 | --- | --- | --- |
 | A1 | The storage root and every object MUST be valid OCFL 1.1 with sha256 digests. | `kb/archive/validate.py::validate`, `.github/workflows/archive-build.yml::validate every object` |
 | A2 | Files MUST be stored exactly as fetched, uncompressed. | `kb/archive/tests/test_archive.py::test_migrate_builds_objects_index_and_versions` |
-| A3 | A stored version MUST NOT be changed or deleted, except by a withdrawal (section 4.8). A correction, a new file or a metadata fix is a new version. | `kb/archive/tests/test_archive.py::test_versions_are_forward_deltas` |
-| A4 | A later version MUST NOT drop or rename a file an earlier one held, except a file withdrawn under section 4.8, and a file whose role is corrected under rule A33, which takes the name of its new role. | `kb/archive/tests/test_archive.py::test_a_build_never_drops_what_the_archive_holds`, `kb/archive/tests/test_archive.py::test_a_role_is_corrected_from_an_approved_list_and_keeps_what_it_was` |
+| A3 | A stored version MUST NOT be changed or deleted, except by a withdrawal (section 4.8) or when its work is merged into another (section 4.9). A correction, a new file or a metadata fix is a new version. | `kb/archive/tests/test_archive.py::test_versions_are_forward_deltas` |
+| A4 | A later version MUST NOT drop or rename a file an earlier one held, except a file withdrawn under section 4.8, a work merged into another under section 4.9, whose files the other work then holds, and a file whose role is corrected under rule A33, which takes the name of its new role. | `kb/archive/tests/test_archive.py::test_a_build_never_drops_what_the_archive_holds`, `kb/archive/tests/test_archive.py::test_a_role_is_corrected_from_an_approved_list_and_keeps_what_it_was` |
 | A5 | A build that changes nothing MUST write no version. | `kb/archive/tests/test_archive.py::test_code_repositories_ride_along_without_new_versions` |
-| A6 | Only `archive-build.yml` MAY write or delete under `archive/`. It uploads content first, version inventories next and root inventories last, and deletes only what section 4.8 allows. | `.github/workflows/archive-build.yml::Upload, contents first and inventories last` |
+| A6 | Only `archive-build.yml` MAY write or delete under `archive/`. It uploads content first, version inventories next and root inventories last, and deletes only what sections 4.8 and 4.9 allow. | `.github/workflows/archive-build.yml::Upload, contents first and inventories last` |
 | A7 | The whole archive MUST be re-hashed at least once a month, whether or not anything was added. | `.github/workflows/archive-fixity.yml::schedule` |
 
 A takedown and a withdrawal (section 4.8) are the exceptions to A3. A takedown is done by hand on Tim's word and recorded in the object's `logs/`.
@@ -146,9 +150,10 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 
 | Entity | Required | Written when known |
 | --- | --- | --- |
-| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories`, `rw:describedFrom` (section 4.7), `rw:withdrawn` (section 4.8) |
-| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6), `rw:roleWas`, `rw:roleChangedBecause` (rule A34) |
+| Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories`, `rw:describedFrom` (section 4.7), `rw:withdrawn` (section 4.8), `rw:mergedFrom` (section 4.9) |
+| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6), `rw:roleWas`, `rw:roleChangedBecause` (rule A34), `rw:secondCopy` (rule A37) |
 | Source record, code repository, licence | `@id`, `@type`, `name` | What the record or licence says about itself; `rw:relation` on a repository |
+| Merged work (section 4.9) | `@id` (`#merged-<work id>`), `@type` `CreativeWork`, `name`, `identifier`, `rw:mergedBecause`, `rw:mergedAt`, `rw:versions`, `rw:files` | |
 | Withdrawn file (section 4.8) | `@id` (`#withdrawn-<sha256>`), `@type` `CreativeWork`, `name`, `sha256`, `contentSize`, `rw:withdrawnBecause`, `rw:withdrawnAt` | `encodingFormat`, `contentUrl`, `sdDatePublished`, `rw:role`, `rw:sourceIds`, `rw:licenceStatement`, `rw:packedKind`, `rw:commit`, `rw:members` |
 
 RO-Crate requires a `datePublished` and a `license` on the root, and we often know neither. The
@@ -331,15 +336,44 @@ filed again. It is the way back until Tim agrees to delete the flat store.
 | A31 | An address that names a withdrawn packed file and a member MUST still lead to the member's bytes, through `members`. A reader MUST follow it with `read.current` before it fetches the file. | `kb/pipeline/tests/test_stage_structure.py::test_an_address_into_a_withdrawn_zip_leads_to_the_member_file` |
 | A32 | Bytes MUST be deleted only after the version without them is uploaded and validated, the check has passed again on the bucket's bytes, and the inventories are rewritten with the old ones kept in `logs/`. The archive MUST be valid OCFL before and after. | `kb/archive/tests/test_archive.py::test_the_bytes_of_a_withdrawn_file_go_and_the_inventories_say_what_was_there`, `.github/workflows/archive-build.yml::Remove the bytes of withdrawn files` |
 
+### 4.9 Merged works
+
+A paper filed under two ids, and an unidentified work whose file is a copy of a file a paper
+already holds, are one work filed twice. The two are merged: one work stays and holds every file of
+both, the other goes, and its id leads to the work that stays. `kb/archive/merge_works.py` does it.
+
+| Reason | What is merged | Which stays |
+| --- | --- | --- |
+| `same-paper` | Two paper works for one paper | The `doi:` work, else the `arxiv:` work |
+| `copy-of-a-file` | A work whose every file the other work already holds, byte for byte | The work that is identified |
+
+The work that stays records each work merged into it: its id, the reason, the date, the versions it
+had and the sha256 of every file it held (`rw:mergedFrom` in its metadata, a line in
+`index/merged.jsonl`, the id in `also_known_as` on its line of `works.jsonl`). The going object's
+inventories and the metadata of each of its versions are kept under the staying object's
+`logs/merged-<date>/<folder>/`, with `merged.json` listing its content files.
+
+The staying work keeps its title, its roles and its file names. A file both works held keeps one
+entry, with the source records and copies of both. A file that arrives takes the next free name.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| A35 | A work MUST be merged only from a list in this repository that Tim approved (`maintenance/merges-<date>/`: the work that goes, the work that stays, the reason). A merge MUST be refused when the works are not both held, when the reason does not fit them, or when it would take a file from the work that stays. | `kb/archive/tests/test_archive.py::test_a_merge_that_would_lose_a_file_is_refused_and_nothing_is_deleted`, `kb/archive/merge_works.py::refuse` |
+| A36 | The id of a merged work MUST lead to the work that stays in every later build: a list, a source record or an upload that names it is filed into the staying work, and the merged work MUST NOT be filed again. A reader MUST follow a work id through `index/merged.jsonl`. | `kb/archive/tests/test_archive.py::test_a_work_filed_twice_is_merged_and_its_id_leads_to_the_work_that_stays`, `kb/pipeline/spec/formats.py::IndexMerged` |
+| A37 | When a merged work brings a full text of a role the staying work already holds, the arriving file MUST be marked `second_copy` (`rw:secondCopy`), so that a reader can tell which copy is the article to read. | `kb/archive/tests/test_archive.py::test_a_work_filed_twice_is_merged_and_its_id_leads_to_the_work_that_stays` |
+| A39 | A reader that wants a work's article MUST skip a file marked `second_copy` when the work holds another file of that role. | Gap G14 |
+| A38 | A merged work's folder MUST be deleted only after the staying work's new version is uploaded and the whole archive validated, and after a check on the bucket's bytes that the staying object's head version holds every content file of the going object with the same sha256. The log MUST be uploaded before the first delete, every deleted key MUST be under the going object's folder, and the archive MUST be valid OCFL after. Run again, the same merge finishes what an earlier run left. | `kb/archive/tests/test_archive.py::test_a_merge_that_would_lose_a_file_is_refused_and_nothing_is_deleted`, `.github/workflows/archive-build.yml::Remove the folders of merged works` |
+
 ## 5. Layer 2: the bucket index
 
 `index/` says what the archive holds. It is rebuilt in full by every build and never edited.
 
 | File | One line per | Schema |
 | --- | --- | --- |
-| `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags`, and `code_repositories` (links only, as in the work metadata) when the work has any | [index-work](schemas/index-work.schema.json) |
-| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, and for a packed file or a member `packed_kind`, `not_unpacked`, `unpacked_from` (section 4.6), and for a file whose role was corrected `role_was` (rule A34) | [index-file](schemas/index-file.schema.json) |
+| `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags`, `code_repositories` (links only, as in the work metadata) when the work has any, and `also_known_as` (the ids of works merged into it, section 4.9) | [index-work](schemas/index-work.schema.json) |
+| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, and for a packed file or a member `packed_kind`, `not_unpacked`, `unpacked_from` (section 4.6), and for a file whose role was corrected `role_was` (rule A34), and `second_copy` on a second full text a merged work brought (rule A37) | [index-file](schemas/index-file.schema.json) |
 | `withdrawn.jsonl` | File a work held and no longer holds (section 4.8), with `members` for a packed file | [index-withdrawn](schemas/index-withdrawn.schema.json) |
+| `merged.jsonl` | Work that was merged into another (section 4.9): `work_id`, `into`, `reason`, `merged_at`, `versions`, `files` | [index-merged](schemas/index-merged.schema.json) |
 | `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
 | `report.json` | Counts and what the last build did | |
 
@@ -347,7 +381,7 @@ filed again. It is the way back until Tim agrees to delete the flat store.
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
-| I1 | `works.jsonl`, `files.jsonl` and `withdrawn.jsonl` MUST follow their schemas, agree with each other, and list only paths that exist. | `kb/pipeline/spec/formats.py::check_index`, `.github/workflows/archive-build.yml::indexed files present in the bucket` |
+| I1 | `works.jsonl`, `files.jsonl`, `withdrawn.jsonl` and `merged.jsonl` MUST follow their schemas, agree with each other, and list only paths that exist. | `kb/pipeline/spec/formats.py::check_index`, `.github/workflows/archive-build.yml::indexed files present in the bucket` |
 | I2 | A reader MUST find files through `files.jsonl`. It MUST NOT list bucket folders. | Gap G10 |
 | I4 | A reader MUST take what a file is from `role`. It MUST NOT take it from the file's name or path: a corrected file (rule A33) keeps its stored path, so a path can end in `article.html` under a file that is a landing page. | `kb/tests/test_archive_rules.py::test_no_reader_takes_a_role_from_a_file_name` |
 | I3 | The flat `<sha256>.gz` store, `data/archive/objects/` and `works/` are legacy. New code MUST NOT read them. | `kb/tests/test_archive_rules.py::test_no_new_code_reads_the_legacy_stores` |
@@ -567,6 +601,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | The report of `kb/pipeline/old_locators.py` (run by `old-locators.yml`), which proposes an address only where the old locator's own words confirm it, then a reviewed change |
 | G13 | The archival agent records repositories for the works it files, and the older works list has none on its 1,543 works. The pipeline's agents find repositories by searching the paper's text (`kb/pipeline/agent/workspace.py`), and `document.json` in the source store does not carry the links. | The agents and the metric step taking the links from the work's line of the index and a `code_repositories` field on `document.json` with the next parser version. `index/report.json` counts the works with links (`works_with_code_repositories`) |
 | G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`, and the history was [rewritten without them](../../maintenance/history-2026-12-22/README.md). GitHub still keeps the old commits behind its pull request refs. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and GitHub Support removing the old pull request refs |
+| G14 | The structure stage reads every file of a work, so a work that holds two full texts of one role (a publisher copy and a PubMed Central copy, after a merge under section 4.9) has each table stored twice. The index marks the second one `second_copy`. | The structure stage skipping a file marked `second_copy`, with a test |
 
 ## 12. Standards
 

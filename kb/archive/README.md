@@ -93,6 +93,16 @@ The bucket also holds `index/` (rebuilt after every change, never edited: `works
 and other outputs, by tool version), and, until it is retired, the old flat store of
 `<sha256>.gz` objects at the bucket root.
 
+## Merged works
+
+A paper filed under two ids, or an unidentified copy of a file a paper already holds, is merged
+into one work (`kb/archive/merge_works.py`; section 4.9 of the specification). The work that stays
+holds every file of both and records the other in `rw:mergedFrom`; the other's folder is removed,
+and its inventories and metadata are kept under the staying object's `logs/merged-<date>/`. The
+id that went is listed in `index/merged.jsonl` and in `also_known_as` on the staying work's line
+of `index/works.jsonl`, and every later build reads it as the staying work. A second full text of
+a role the staying work already held is marked `rw:secondCopy`.
+
 ## Corrected roles
 
 A file held under the wrong role (a sign-in page filed as the article, the article's PDF filed as
