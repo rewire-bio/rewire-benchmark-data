@@ -247,14 +247,20 @@ def column_system(pred: dict, chosen: dict, tables: set = frozenset()) -> str:
     must have such a column (`tables`): beside "CNN" and "ResNet-LM", "HyenaDNA tiny" is a system too.
 
     An earlier row label: the system printed once as the group of its rows ("AbMPNN" over "light"
-    and "heavy"), where the link stage found a record under it as a whole. "" for any other value."""
+    and "heavy"), where the link stage found a record under it as a whole. A later row label is not
+    taken (a harness "Claude Code" after the model's own row label), nor a group in a table with its
+    systems in the columns ("Alignment" over benchmark rows). "" for any other value."""
     label = chosen.get("system_label") or ""
     if pred.get("kind") != "table" or label == (pred.get("system") or "").strip():
         return ""
     whole = chosen.get("by") == "record" and chosen.get("whole")
     if label in (pred.get("column_labels") or []):
         return label if whole or table_key(pred) in tables else ""
-    return label if whole and label in (pred.get("row_labels") or []) else ""
+    rows = pred.get("row_labels") or []
+    own = (pred.get("system") or "").strip()
+    # a group stands before the row's own label; in a table with its systems in the columns it is a category
+    group = label in rows and own in rows and rows.index(label) < rows.index(own)
+    return label if whole and group and table_key(pred) not in tables else ""
 
 
 def table_key(pred: dict) -> tuple:
