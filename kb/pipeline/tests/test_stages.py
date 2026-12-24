@@ -1521,7 +1521,6 @@ def test_read_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
             },
         ),
     ]
-    script.append(script[1])  # two rows are both "HS": the session is asked once, and repeats the call
     made = {}
 
     def make_runner(provider, model, cache, cap):

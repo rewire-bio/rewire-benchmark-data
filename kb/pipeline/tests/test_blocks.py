@@ -149,10 +149,6 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
         (
             "block",
             call(first_col="B", last_col="B", subject={"from": "row", "column": "A"}, quantity_concepts={"F1": "f1"}),
-        ),  # asked once what tells the two HS rows apart
-        (
-            "block",
-            call(first_col="B", last_col="B", subject={"from": "row", "column": "A"}, quantity_concepts={"F1": "f1"}),
         ),
     ]
     runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=scripted(script, result(cost=0.0), seen))
@@ -168,10 +164,6 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     ]
     assert len(read) == 1 and read[0].table == table.id and read[0].what == "accuracy of variant callers"
     assert read[0].reports_results is True and len(read[0].blocks) == 1 and read[0].stop
-    block = read[0].blocks[0]
-    assert blocks.alike(block, sheet.rows) == (1, 3)
-    assert blocks.alike(block.model_copy(update={"last_row": 2}), sheet.rows) is None
-    assert blocks.alike(block, [*sheet.rows[:3], ["HS"]]) is None  # a row with nothing printed in the block
     made = blocks.task("A paper", sheet, space, "k1 | f1 | F1 | higher", CONCEPTS)
     assert "Table: Table 1 (locator" in made.prompt and "Caption: Accuracy of callers." in made.prompt
     assert "| 1 | HS | 0.9 |" in made.prompt and made.system.endswith("k1 | f1 | F1 | higher")
