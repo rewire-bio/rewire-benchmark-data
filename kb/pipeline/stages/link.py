@@ -175,14 +175,16 @@ def says(named: str | None, record: dict) -> bool:
     return any(squashed(name) in squashed(named) for name in names if name and squashed(name))
 
 
-def doubted(items: list[dict], out: dict[str, dict], cat: Any) -> set[str]:
+def doubted(items: list[dict], out: dict[str, dict], cat: Any, heading: Any = None) -> set[str]:
     """The values whose free link rests on thin grounds, so the model is asked about them too.
 
     Two grounds are thin. The record's name was found only as words inside a label or outside the labels
     ("AssayFormer (GenePT-PCA)" is not the method PCA). Or it was found in a label that is not where the
     value's table keeps its systems: when two thirds of a table's linked values take their system from one
     label place, a value linked from another place ("snv" beside the unknown "Union") is doubted. A label
-    that joins known systems counts for its place too, though the value has no link."""
+    that joins known systems counts for its place too, though the value has no link. Or the label is a
+    heading the metric vocabulary knows (`heading`): "MAE" over a column of errors is not a method whose
+    name ends in MAE."""
     match = legacy.module("link_match")
     place: dict[str, int | None] = {}
     votes: dict[tuple, Counter] = {}
@@ -199,7 +201,7 @@ def doubted(items: list[dict], out: dict[str, dict], cat: Any) -> set[str]:
         rank = next((r for r, entity, _ in match.candidates(item, cat, "system") if entity == system), None)
         label = match.system_label(item, cat, system)
         place[item["id"]] = item["labels"].index(label) if label else None
-        if rank is None or rank[0] < SURE_PLACE:
+        if rank is None or rank[0] < SURE_PLACE or (label and heading and heading(label)):
             unsure.add(item["id"])
         elif label:
             votes.setdefault(match.table_of(item), Counter())[place[item["id"]]] += 1
@@ -304,7 +306,8 @@ class LinkStage(Stage):
         # The free matcher's sure links are kept; the model is asked about the values it left unlinked and
         # about the links it made on thin grounds, which stand unless the model reads another system.
         out = {item["id"]: ranked(item, cat) for item in items}
-        unsure = doubted(items, out, cat)
+        vocab = legacy.file("intake/records.py", "kb_intake_records").Vocab()
+        unsure = doubted(items, out, cat, vocab.heading)
         for pred_id, found in out.items():
             free = "no record matched by the free matcher" if not found.get("system") else "free match"
             out[pred_id] = {**found, "why": f"{free}, doubted" if pred_id in unsure else free}

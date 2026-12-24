@@ -1134,6 +1134,10 @@ def test_a_free_link_from_outside_its_tables_system_column_is_doubted(monkeypatc
     linked = {i["id"]: {"system": "m-" + i["sys"] if i["sys"] else None} for i in sheet}
     assert link.doubted(sheet, linked, None) == {"v0", "v1"}
     assert link.doubted(sheet[:4], linked, None) == set()
+    # a label the metric vocabulary knows as a heading is doubted wherever it stands
+    errors = [item("m", ["QM9", "MAE"], "MAE", "T4"), item("k", ["QM9", "Net"], "Net", "T4")]
+    found = {i["id"]: {"system": "m-" + i["sys"]} for i in errors}
+    assert link.doubted(errors, found, None, lambda label: "error" if label == "MAE" else None) == {"m"}
     assert link.says("PolyPhen-2 (HumVar)", {"name": "Polyphen 2"}) and link.says(None, {})
     assert link.says("the SNV caller", {"name": "x", "attributes": {"reported_name": "SNV"}})
     assert not link.says("AssayFormer", {"name": "PCA", "attributes": {}}) and not link.says("x", {"name": "-"})
@@ -1260,7 +1264,7 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
     stage = link.LinkStage()
 
     def systems(doubt, answers=None):
-        monkeypatch.setattr(link, "doubted", lambda items, out, cat: set(doubt))
+        monkeypatch.setattr(link, "doubted", lambda items, out, cat, heading: set(doubt))
         if answers is not None:
             monkeypatch.setattr(stage, "paid", lambda ctx, work: answers)
         return {
@@ -1289,7 +1293,7 @@ def test_a_value_named_only_from_another_row_is_told_apart_and_its_doubted_link_
 
     # each decision says which rule or answer gave it
     def why(doubt, answer):
-        monkeypatch.setattr(link, "doubted", lambda items, out, cat: set(doubt))
+        monkeypatch.setattr(link, "doubted", lambda items, out, cat, heading: set(doubt))
         monkeypatch.setattr(stage, "paid", lambda ctx, work: {"a": answer, "gone": answer} if answer else {})
         decisions = stage.run(make_work(), {"extract": EXTRACTION, **STORED}, linked).decisions
         return next(d.why for d in decisions if d.pred_id == "a")
