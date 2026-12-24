@@ -231,6 +231,16 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
         {"pred_id": "y", "value": "0.8", "labels": ["ToolA"], **loose},
     ])  # fmt: skip
     assert readings.seated(pair.records, {"s": blocks.Sheet("s", "s", "", "", both)}) == {"y": ("s", 3, 1)}
+    # a number printed in two rows: the value that names its row takes it, and the other row is the other value's
+    twice = [["caller", "F1"], ["HS", "0.9"], ["HS (base)", "0.9"]]
+    rows = Extraction(work_id="w", extractor_version="v", records=[
+        {"pred_id": "x", "value": "0.9", "labels": ["HS*"], **loose},
+        {"pred_id": "y", "value": "0.9", "labels": ["HS (base)"], **loose},
+    ])  # fmt: skip
+    assert readings.seated(rows.records, {"s": blocks.Sheet("s", "s", "", "", twice)}) == {
+        "y": ("s", 2, 1),
+        "x": ("s", 1, 1),
+    }
     # fewer than half of the values are printed in any stored table: the values are their own grid
     twin.records[0].value, twin.records[1].value = "1.5", "2.5"
     assert list(readings.Placed(twin, document).sheets) == ["values:article.xml:tbl1"]

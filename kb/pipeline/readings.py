@@ -83,26 +83,28 @@ def seated(values: list[ExtractedValue], sheets: dict[str, blocks.Sheet]) -> dic
                 for token in tokens(cell)[:1]:  # the cell's value comes first, its spread after
                     printed.setdefault(token, []).append((r, c))
         found: dict[str, tuple[str, int, int]] = {}
+        scored: dict[str, list[tuple[int, int, int]]] = {}
         for value in values:
             labels = {blocks.squash(x) for x in value.labels if x}
-            scored = sorted(
+            scored[value.pred_id] = sorted(
                 (
-                    (
-                        -len(
-                            labels
-                            & {
-                                blocks.squash(x)
-                                for x in [*sheet.rows[r], *(row[c] for row in sheet.rows if c < len(row))]
-                            }
-                        ),
-                        r,
-                        c,
-                    )
-                    for r, c in printed.get(value.value.strip(), [])
-                ),
+                    -len(
+                        labels
+                        & {blocks.squash(x) for x in [*sheet.rows[r], *(row[c] for row in sheet.rows if c < len(row))]}
+                    ),
+                    r,
+                    c,
+                )
+                for r, c in printed.get(value.value.strip(), [])
             )
-            if scored and (len(scored) == 1 or scored[0][0] < scored[1][0]):
-                found[value.pred_id] = (sheet.id, scored[0][1], scored[0][2])
+        # A cell holds one value. The values surest of their cell choose first, so a number printed
+        # in two rows goes to each row's own value and not twice to one row.
+        taken: set[tuple[int, int]] = set()
+        for pred_id in sorted((k for k, v in scored.items() if v), key=lambda k: scored[k][0][0]):
+            free = [x for x in scored[pred_id] if (x[1], x[2]) not in taken]
+            if free and (len(free) == 1 or free[0][0] < free[1][0]):
+                found[pred_id] = (sheet.id, free[0][1], free[0][2])
+                taken.add((free[0][1], free[0][2]))
         if len(found) > len(best):
             best = found
     return best if best and 2 * len(best) >= len(values) else {}
