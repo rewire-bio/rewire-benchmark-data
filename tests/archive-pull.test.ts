@@ -309,3 +309,22 @@ it("refuses a removed row on the release path too, whatever a tag still holds", 
     .toEqual({ removed: 1, selected: 0, downloaded: 0, asked: [] });
   expect(fs.existsSync(objectPath(listed.sha256, root))).toBe(false);
 });
+
+it("records a request that never got a reply, and a failed reply whose body cannot be read or runs long", async () => {
+  const root = temporaryRoot();
+  const rows = ["one", "two", "three"].map((text) => row(Buffer.from(text), "t4-private"));
+  for (const listed of rows) await upsertRow(listed, root);
+  const replies: Record<string, () => Promise<{ status: number; arrayBuffer(): Promise<ArrayBuffer>; text(): Promise<string> }>> = {
+    [rows[0].sha256]: async () => {
+      throw new Error("socket hang up");
+    },
+    [rows[1].sha256]: async () => ({ status: 503, arrayBuffer: async () => new ArrayBuffer(0), text: async () => Promise.reject(new Error("stream closed")) }),
+    [rows[2].sha256]: async () => ({ status: 500, arrayBuffer: async () => new ArrayBuffer(0), text: async () => `  ${"x".repeat(400)}\n` }),
+  };
+  const summary = await pullObjects({ root, env: secrets, fetch: (url: string) => replies[url.split("/").pop()!.replace(/\.gz$/, "")]() });
+  const failed = new Map(summary.failed.map((failure) => [failure.key, failure]));
+  expect(failed.get(rows[0].sha256)).toEqual({ key: rows[0].sha256, status: null, message: "socket hang up" });
+  expect(failed.get(rows[1].sha256)).toEqual({ key: rows[1].sha256, status: 503, message: "no body" });
+  expect(failed.get(rows[2].sha256)).toEqual({ key: rows[2].sha256, status: 500, message: `${"x".repeat(300)}...` });
+  expect(summary.downloaded).toBe(0);
+});

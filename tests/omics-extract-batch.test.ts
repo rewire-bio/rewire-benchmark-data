@@ -127,6 +127,20 @@ describe("buildBatch against the declared attributes", () => {
   });
 });
 
+describe("method names that land on one id", () => {
+  it("takes two spellings that differ only by case as one method", () => {
+    const spec = fixture();
+    spec.methods.push({ name: "FIRST", kind: "method", description: "The same method, printed in capitals", locator: "Table 2, column(FIRST)" });
+    expect(buildBatch(spec).filter((entry) => entry.id === "example-method-first").map((entry) => entry.name)).toEqual(["First"]);
+  });
+
+  it("refuses two different names that land on one id", () => {
+    const spec = fixture();
+    spec.methods.push({ name: "First*", kind: "method", description: "Another method", locator: "Table 2, column(First*)" });
+    expect(() => buildBatch(spec)).toThrow('Methods "First" and "First*" collide on example-method-first');
+  });
+});
+
 describe("writeBatch output layout", () => {
   const written = (spec: BatchSpec) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "omics-batch-"));
@@ -159,6 +173,16 @@ describe("writeBatch output layout", () => {
         "example-20261117/batch.jsonl",
         "example-20261117/review.json",
       ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("records how the text was derived from the PDF, when the run derived it", () => {
+    const transformation = { tool: "pdftotext" as const, tool_version: "24.02.0", arguments: ["-layout"], input_sha256: "a".repeat(64), output_sha256: "b".repeat(64) };
+    const { root, folder } = written({ ...fixture(), transformation });
+    try {
+      expect(JSON.parse(fs.readFileSync(path.join(folder, "review.json"), "utf8")).extraction.transformation).toEqual(transformation);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

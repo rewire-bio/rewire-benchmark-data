@@ -1,0 +1,69 @@
+name: TypeScript coverage
+
+# Runs every TypeScript test under one coverage measurement and fails when the lines of scripts/,
+# shared/ and lib/ that a test runs fall below the threshold in vitest.config.ts. The run-once
+# scripts that file lists are left out of the measure.
+
+on:
+  pull_request:
+    paths:
+      - "scripts/**"
+      - "shared/**"
+      - "lib/**"
+      - "tests/**"
+      - "vitest.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/coverage-typescript.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/**"
+      - "shared/**"
+      - "lib/**"
+      - "tests/**"
+      - "vitest.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/coverage-typescript.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-typescript-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+
+jobs:
+  lines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The PDF layer shells out to pdftotext, and its tests skip their PDF cases without it.
+      - name: Install poppler, which the PDF layer needs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils
+      # Release files are not committed. Some tests read the newest published release's.
+      - name: Fetch the newest published release's files
+        run: npm run release:fetch
+      - name: Every test under coverage, lines at the threshold
+        run: npm run test:coverage
+      - name: List the lines no test runs
+        if: failure()
+        run: |
+          node -e '
+            const report = require("./coverage/coverage-final.json");
+            for (const [file, held] of Object.entries(report)) {
+              const lines = [...new Set(Object.entries(held.s).filter(([, count]) => count === 0).map(([id]) => held.statementMap[id].start.line))].sort((a, b) => a - b);
+              if (lines.length) console.log(`${file.replace(process.cwd() + "/", "")}: ${lines.join(", ")}`);
+            }
+          '

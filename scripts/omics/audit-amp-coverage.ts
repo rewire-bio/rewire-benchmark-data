@@ -36,7 +36,7 @@ export type UseCaseAudit = {
   mappings: MappingAudit[];
 };
 
-function auditMapping(mapping: ResolvedMapping, records?: Record<string, CatalogueRecord>): MappingAudit {
+function auditMapping(mapping: ResolvedMapping, records: Record<string, CatalogueRecord>): MappingAudit {
   const evaluation_ids = mapping.evaluations.map((e) => e.evaluation.id);
   const resultIds: string[] = [];
   let numericResults = 0;
@@ -47,11 +47,11 @@ function auditMapping(mapping: ResolvedMapping, records?: Record<string, Catalog
     }
   }
   const live = mapping.lifecycle === "active" && (mapping.relevance === "direct" || mapping.relevance === "proxy");
-  const protocol = mapping.protocol !== undefined ? mapping.protocol : (mapping.protocol_id ? records?.[mapping.protocol_id] ?? null : null);
-  const task = mapping.task !== undefined ? mapping.task : (mapping.task_id ? records?.[mapping.task_id] ?? null : null);
-  const sources = mapping.sources !== undefined
-    ? mapping.sources
-    : [...new Set(mapping.citations.map((c) => c.source_id))].flatMap((id) => (records?.[id] ? [records[id]] : []));
+  // The use-case detail sends each mapping without its protocol, task and sources, and sends those
+  // records once, by id, beside the mappings.
+  const protocol = mapping.protocol_id ? records[mapping.protocol_id] ?? null : null;
+  const task = mapping.task_id ? records[mapping.task_id] ?? null : null;
+  const sources = [...new Set(mapping.citations.map((c) => c.source_id))].flatMap((id) => (records[id] ? [records[id]] : []));
   return {
     mapping_id: mapping.id,
     lifecycle: mapping.lifecycle,
@@ -82,7 +82,7 @@ export function auditUseCaseCoverage(
     for (const entry of page.items) {
       const detail = query.get({ slug: entry.slug });
       if (!detail) continue;
-      const mappings = detail.mappings.map((m) => auditMapping(m, (detail as { records?: Record<string, CatalogueRecord> }).records));
+      const mappings = detail.mappings.map((m) => auditMapping(m, detail.records));
       results.push({
         use_case_id: entry.id,
         slug: entry.slug,
