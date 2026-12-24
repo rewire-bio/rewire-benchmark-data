@@ -54,6 +54,8 @@ jobs:
       - name: Find the links
         env:
           LIMIT: ${{ inputs.limit }}
+          # GitHub repositories are asked for through the API: the web pages turn a runner away.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           python -m kb.archive_agent.backfill_repos --index "$RUNNER_TEMP/index" --archive "$RUNNER_TEMP/store" \

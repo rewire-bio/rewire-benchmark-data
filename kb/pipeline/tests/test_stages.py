@@ -1320,6 +1320,24 @@ def test_a_table_value_without_a_caption_takes_the_stored_tables():
     assert "Scores as ARI." in out["a"]["caption"] and out["b"]["caption"] == "Own." and not out["c"].get("caption")
     rest = doc.model_copy(update={"records": doc.records[1:]})
     assert headings.captioned(rest, document) is rest
+    # an HTML article prints the caption in the figure around the table
+    page = (
+        b"<html><body><figure id='T3'><figcaption>Table 3: Scores as MCC.</figcaption>"
+        b"<table><tr><th>Model</th><th>GUE</th></tr><tr><td>Net</td><td>0.71</td></tr></table></figure>"
+        b"<figure><figcaption>Figure 1: a plot.</figcaption></figure>"
+        b"<table><tr><th>Model</th><th>X</th></tr><tr><td>Net</td><td>0.33</td></tr></table></body></html>"
+    )
+    sha = hashlib.sha256(page).hexdigest()
+    document = stored((sha, page))["structure"].document
+    at = {c.text: c.address for t in document.tables for c in t.cells}
+    values = [
+        {"pred_id": "h", "kind": "table", "value": "0.71", "labels": ["GUE"], "printed_at": at["0.71"]},
+        {"pred_id": "n", "kind": "table", "value": "0.33", "labels": ["X"], "printed_at": at["0.33"]},
+    ]
+    doc = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    out = {r.pred_id: r.model_dump() for r in headings.captioned(doc, document).records}
+    assert out["h"]["caption"] == "Table 3: Scores as MCC." and not out["n"].get("caption")
+    assert headings.figure_of("/html/body/p") == ""
 
 
 UNDER = (

@@ -73,7 +73,7 @@ class TestBackfill(unittest.TestCase):
     def test_the_command_writes_the_report_and_needs_the_archive(self):
         out = io.StringIO()
         args = ["--index", str(self.root / "index"), "--archive", str(self.root), "--out", str(self.root / "out")]
-        with mock.patch.object(backfill.run, "__defaults__", (FakeWeb(WEB).get, None, print)), redirect_stdout(out):
+        with mock.patch.dict(backfill.os.environ, clear=True), mock.patch.object(backfill.run, "__defaults__", (FakeWeb(WEB).get, None, print, None)), redirect_stdout(out):
             self.assertEqual(backfill.main(args), 0)
         lines = out.getvalue().splitlines()
         self.assertEqual(lines[0], "doi:10.1/new\town:https://github.com/lab/mytool mentioned:https://github.com/lh3/bwa")
@@ -82,6 +82,58 @@ class TestBackfill(unittest.TestCase):
         self.assertEqual(json.loads((self.root / "out/repo-links.json").read_text())["papers_read"], 3)
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             backfill.main(["--index", str(self.root / "index")])
+
+    def test_github_repositories_are_asked_for_through_the_api(self):
+        asked = []
+
+        class Answer:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return self.body
+
+        def opener(request, timeout):
+            asked.append((request.full_url, request.get_header("Authorization")))
+            if request.full_url.endswith("/lh3/bwa"):
+                return Answer(json.dumps({"html_url": "https://github.com/lh3/bwa-renamed"}).encode())
+            if request.full_url.endswith("/lab/mytool"):
+                return Answer(b"{}")
+            code = 404 if request.full_url.endswith("/gone/gone") else 403
+            raise backfill.urllib.error.HTTPError(request.full_url, code, "no", {}, None)
+
+        # a renamed repository comes back under its new name, a missing one as 404
+        self.assertEqual(backfill.ask_github("https://github.com/lh3/bwa", "t", opener)[3], "https://github.com/lh3/bwa-renamed")
+        self.assertEqual(backfill.ask_github("https://github.com/lab/mytool", "", opener)[3], "https://github.com/lab/mytool")
+        self.assertEqual(backfill.ask_github("https://github.com/gone/gone", "t", opener)[0], 404)
+        self.assertEqual(asked[0][1], "Bearer t")
+        self.assertIsNone(asked[1][1])
+        # a refusal stops the run: carrying on would read every repository as missing
+        with self.assertRaises(backfill.Refused):
+            backfill.ask_github("https://github.com/any/thing", "t", opener)
+        # an allowance that is used up is waited out once, then the question is asked again
+        waits, calls = [], []
+
+        def limited(request, timeout):
+            calls.append(1)
+            if len(calls) == 1:
+                raise backfill.urllib.error.HTTPError(request.full_url, 403, "limit", {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "160"}, None)
+            return Answer(b"{}")
+
+        self.assertEqual(backfill.ask_github("https://github.com/a/b", "t", limited, waits.append, lambda: 100.0)[0], 200)
+        self.assertEqual(waits, [65.0])
+        # with a token GitHub goes through the API and any other host through the web
+        web = FakeWeb({"https://gitlab.com/a/b": b"ok"})
+        get = backfill.once(web.get, "t", lambda url, token: (200, "text/html", b"", url + "?api"))
+        self.assertEqual(get("https://github.com/lab/mytool")[3], "https://github.com/lab/mytool?api")
+        self.assertEqual(get("https://gitlab.com/a/b")[0], 200)
+        self.assertEqual(web.asked, ["https://gitlab.com/a/b"])
 
 
 if __name__ == "__main__":

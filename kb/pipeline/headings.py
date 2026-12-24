@@ -73,11 +73,38 @@ def headed(doc: Extraction, document: Document, placed: list[dict[str, Any]]) ->
     return doc.model_copy(update={"records": [changed.get(r.pred_id, r) for r in doc.records]})
 
 
+FIGURE = re.compile(r"^(.*/figure(?:\[\d+\])?)/(?!.*/figure(?:\[\d+\])?/)")
+
+
+def figure_of(path: str) -> str:
+    """The path of the innermost figure element a path lies in, or ""."""
+    found = FIGURE.match(path)
+    return found.group(1) if found else ""
+
+
+def figure_captions(document: Document) -> dict[tuple[str, str], str]:
+    """{(file, figure path): caption} for the figures of HTML articles, which print a table inside
+    a figure with its caption beside it, not inside the table element."""
+    out: dict[tuple[str, str], str] = {}
+    for passage in document.passages:
+        at = passage.address
+        if at.kind == "xpath" and re.search(r"/figcaption(?:\[\d+\])?$", at.value):
+            out.setdefault((at.file, figure_of(at.value)), passage.text)
+    return out
+
+
 def captioned(doc: Extraction, document: Document) -> Extraction:
     """The extraction with the stored table's caption on each table value that has none. A value
     read from a table's markup carries no caption, and the caption is often the one place that
-    names the metric ("... measured by Adjusted Rand Index (ARI)" over columns "0 | 1 | 2")."""
-    captions = {(c.address.file, c.address.value): t.caption for t in document.tables if t.caption for c in t.cells}
+    names the metric ("... measured by Adjusted Rand Index (ARI)" over columns "0 | 1 | 2"). A table
+    of an HTML article takes the caption of the figure it is printed in."""
+    figures = figure_captions(document)
+    captions = {
+        (c.address.file, c.address.value): caption
+        for t in document.tables
+        if (caption := t.caption or figures.get((t.address.file, figure_of(t.address.value)), ""))
+        for c in t.cells
+    }
     changed: dict[str, ExtractedValue] = {}
     for record in doc.records:
         at = record.printed_at

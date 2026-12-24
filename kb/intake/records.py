@@ -237,17 +237,53 @@ def origin_of(pred: dict, caption: str) -> str:
     return "author_reported" if own else "unreported"
 
 
-def column_system(pred: dict, chosen: dict, tables: set = frozenset()) -> str:
-    """The column label that names a table value's system: a table with its models in the columns
-    and benchmarks in the rows ("Spanish" under "gpt-oss-120b"). The extractor names the row's own
-    label as the system of every table value, which is a default there and not a reading. The link
-    stage must have found a record under the column label as a whole ("BLAST ρ" over a column of
-    correlations with BLAST is a metric heading), or the value's table must have such a column
-    (`tables`): beside "CNN" and "ResNet-LM", "HyenaDNA tiny" is a system too. "" for any other value."""
+def column_system(pred: dict, chosen: dict, tables: set = frozenset(), shared: set = frozenset()) -> str:
+    """The label that names a table value's system where it is not the row's own label, which the
+    extractor gives as the system of every table value (a default there, not a reading).
+
+    A column label: a table with its models in the columns and benchmarks in the rows ("Spanish"
+    under "gpt-oss-120b"). The link stage must have found a record under the column label as a whole
+    ("BLAST ρ" over a column of correlations with BLAST is a metric heading), or the value's table
+    must have such a column (`tables`): beside "CNN" and "ResNet-LM", "HyenaDNA tiny" is a system too.
+
+    An earlier row label: the system printed once as the group of its rows ("AbMPNN" over "light"
+    and "heavy"), where the link stage found a record under it as a whole and the row's own label
+    stands under another group of the table too (`shared`): a label under one group only is a name
+    of its own ("SPIN" under the method class "MLP"). A later row label is not taken (a harness
+    "Claude Code" after the model's own row label), nor a group in a table with its systems in the
+    columns ("Alignment" over benchmark rows). "" for any other value."""
     label = chosen.get("system_label") or ""
-    if pred.get("kind") != "table" or label not in (pred.get("column_labels") or []) or label == (pred.get("system") or "").strip():
+    if pred.get("kind") != "table" or label == (pred.get("system") or "").strip():
         return ""
-    return label if (chosen.get("by") == "record" and chosen.get("whole")) or table_key(pred) in tables else ""
+    whole = chosen.get("by") == "record" and chosen.get("whole")
+    if label in (pred.get("column_labels") or []):
+        return label if whole or table_key(pred) in tables else ""
+    rows = pred.get("row_labels") or []
+    own = (pred.get("system") or "").strip()
+    # a group stands before the row's own label; in a table with its systems in the columns it is a category
+    group = label in rows and own in rows and rows.index(label) < rows.index(own)
+    return label if whole and group and table_key(pred) not in tables and (table_key(pred), own) in shared else ""
+
+
+def voted(pred: dict, chosen: dict, name: str, tables: set) -> bool:
+    """Whether a label the link stage gave a value by its place in the table is taken: only the
+    innermost column label of a table that has a column named by a record, and only where the link
+    stage read no other name for the value. In a chart, in a row position or over a group of
+    columns the place holds a number ("1000"), a setting ("None") or a group ("OpenAI baselines")."""
+    label = chosen.get("system_label") or ""
+    same = (not name or spelling(name) == spelling(label)) and len(spelling(label)) > 1  # "n" heads a column of counts
+    return pred.get("kind") == "table" and (pred.get("column_labels") or [""])[-1] == label and same and table_key(pred) in tables
+
+
+def read_column(pred: dict, chosen: dict, name: str) -> str:
+    """The column label of a table value, the innermost first, that the link stage read as the
+    value's system by name where it found no record ("GNN" over rows of tasks, in a table none of
+    whose models the database knows; "gpt-oss-20b" over its columns "low" and "medium"), and the
+    extractor's system is only the row label it gives by default. "" otherwise."""
+    own = (pred.get("system") or "").strip()
+    if pred.get("kind") != "table" or not name or chosen.get("system") or own not in (pred.get("row_labels") or []):
+        return ""
+    return next((x for x in reversed(pred.get("column_labels") or []) if spelling(bare_name(x)) == spelling(name)), "")
 
 
 def table_key(pred: dict) -> tuple:
@@ -332,6 +368,36 @@ NOT_A_NAME = re.compile(
 
 # A citation mark after a name: "BPMF [41]", "MAML (w/ BPMF embs.) [12, 41]".
 CITATION = re.compile(r"\s*\[\d+(?:\s*[,–-]\s*\d+)*\]\s*$")
+# What a table cell adds to a system's name: a place in a ranking before it ("3rd: mOTU"), a stray
+# semicolon or the paper it comes from after it ("BART;", "MBART; Chipman et al. (2022)").
+RANKED = re.compile(r"^\d+(?:st|nd|rd|th):\s+(?=\S)")
+CITED = re.compile(r"\s*;\s*(?:[A-Z][\w'’.-]+(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][\w'’.-]+)?,?\s*\(?\d{4}[a-z]?\)?)?\s*$")
+
+
+# Folders of a paper's repository that do not hold what the paper reports: another project's code
+# kept beside it (its README prints that project's own benchmarks) and the raw output of runs.
+NOT_THE_PAPERS = frozenset({"env", "envs", "third_party", "third-party", "thirdparty", "vendor", "vendored", "external",
+                            "extern", "site-packages", "node_modules", "submodules", "outputs", "logs", "wandb",
+                            "checkpoints"})
+
+
+def beside_the_paper(file: str | None) -> bool:
+    """Whether a file of the paper's repository lies in a folder of vendored code or raw run output."""
+    parts = (file or "").casefold().split("/")
+    return parts[0].startswith("repository") and bool(NOT_THE_PAPERS & set(parts[1:-1]))
+
+
+MARKED = re.compile(r"^\([a-z]\)\s+(?=\S)|\s*[†‡§¶*]+$")  # a panel letter before a name, a footnote mark after it
+def bare_name(label: str) -> str:
+    """A system label without a citation, a trailing semicolon, a rank prefix, a panel letter or a
+    footnote mark."""
+    return MARKED.sub("", RANKED.sub("", CITED.sub("", CITATION.sub("", label))))
+
+
+def spelling(label: str) -> str:
+    """What two spellings of one name share: "Cell BLAST", "Cell_BLAST" and "Cell-BLAST". Only
+    spaces, underscores and hyphens inside the name are dropped, so "+ X" is not "- X"."""
+    return re.sub(r"(?<=\w)[\s_-]+(?=\w)", "", label.casefold())
 
 
 def beside_metric(text: str, vocab: "Vocab") -> str:
@@ -482,7 +548,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     out: dict[str, dict] = {}
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
-    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
+    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "beside_the_paper": 0, "no_system_label": 0,
               "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
     # What became of each value, for a person reading a run: written (as which result, with the metric
@@ -521,8 +587,16 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     reused: set[str] = set()
     dropped: list[dict] = []
     # tables where the link stage found a record under a column label that is the record's name
+    spelled: dict[str, str] = {}
     by_column = {table_key(p) for p in doc["records"] if (decided.get(p["pred_id"]) or {}).get("by") == "record"
-                 and column_system(p, decided[p["pred_id"]])}
+                 and (column_system(p, decided[p["pred_id"]]) or None) in (p.get("column_labels") or [])}
+    # row labels that stand under two or more groups of their table: parts of a system, not systems
+    under: dict[tuple, set] = {}
+    for p in doc["records"]:
+        rows, own = p.get("row_labels") or [], (p.get("system") or "").strip()
+        if own in rows:
+            under.setdefault((table_key(p), own), set()).update(rows[:rows.index(own)])
+    shared = {key for key, groups in under.items() if len(groups) > 1}
     for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
@@ -535,19 +609,31 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["not_numeric"] += 1
             fate(pred, "not_numeric")
             continue
+        if beside_the_paper(pred.get("file")):
+            counts["beside_the_paper"] += 1
+            fate(pred, "beside_the_paper")
+            continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}
-        in_column = column_system(pred, chosen, by_column)
+        if chosen.get("by") == "position" and not (
+                voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column)
+                and numeric(chosen["system_label"])[0] is None and not vocab.heading(chosen["system_label"])):  # "1", "n"
+            chosen = {**chosen, "system_label": None, "by": None}
+        if read := read_column(pred, chosen, matches[pred["pred_id"]].get("system_name") or ""):
+            chosen = {**chosen, "system_label": read, "by": "reading", "whole": True}
+        elsewhere = read or column_system(pred, chosen, by_column, shared)
+        in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
         # with the system in the column, what the value measures is named by its other labels
         measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]
         if unsettled(metric, read_from, metric_label):
             link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
             if link.get("metric") in vocab.valid and link["metric"] not in (SOURCE_DEFINED, metric):
                 metric, read_from = link["metric"], "link"
-                metric_label = (pred.get("metric") or measured[-1] or metric).strip()
+                # a data file's column header is given as the value's metric: not where it names the system
+                metric_label = ((pred.get("metric") if pred.get("metric") != in_column else "") or measured[-1] or metric).strip()
                 direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
                 counts["metric_from_link"] += 1
         if not metric:
@@ -563,7 +649,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["source_defined"] += 1
         counts["metric_from_caption"] += read_from == "caption"
         label = chosen.get("system_label") or ""
-        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()) and not in_column:
+        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()) and not elsewhere:
             label = ""  # the extractor read which label is the system; the link stage decides only where it did not
         label_from = "link"
         if label and label != metric_label and not vocab.heading(label):
@@ -577,7 +663,10 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             if stated and stated != label and not vocab.heading(stated) and not (pred.get("system") or "").strip():
                 label, label_from = stated, "reading"
                 counts["system_label_from_reading"] += 1
-        label = CITATION.sub("", label)
+        read = label  # as printed, which is what the link stage's label is compared with
+        # one spelling for a name the paper writes in several: the first one written
+        label = bare_name(label)
+        label = spelled.setdefault(spelling(label), label) if label else label
         if not label:
             # no label of the value names a system, but the link stage read one for it from the paper
             # ("RhoMax" in the caption of a table whose rows are splits)
@@ -604,7 +693,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         parent = match.get("system")
         # A label the link stage took by table position is no evidence of how the record was found
         # (a system named in the table's caption): the link is kept under the label written.
-        if chosen.get("system_label") and chosen["system_label"] != label and chosen.get("by") != "position":
+        if chosen.get("system_label") and chosen["system_label"] not in (label, read) and chosen.get("by") != "position":
             parent_was, parent = parent, None  # the record was found through another label of the value, not the one written as the system
             counts["link_through_other_label"] += 1
             dropped.append({"extraction_id": pred["pred_id"], "written_label": label, "link_label": chosen["system_label"],

@@ -221,3 +221,8 @@ it("holds every threshold below the floor the measurement found for its class", 
   expect(phraseWindows.weak).toBeGreaterThan(1422);
   expect(phraseWindows.weak).toBeLessThan(6555);
 });
+
+it("does not fail a page for an address that cannot be read as a URL", () => {
+  const check = checkArtifact({ bytes: fixture(committedHtml), mediaType: "text/html", finalUrl: "not an address", requestedUrl: "also not one", hasDoi: true });
+  expect(check).toMatchObject({ terminal: true, reason: null, layerClass: "html" });
+});

@@ -93,6 +93,26 @@ describe("use-case coverage audit", () => {
       expect(report.audits[0].missing_numeric_evidence).toBe(true);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
+
+  it("prints one line a use case, and names each live mapping without a numeric result", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "amp-audit-text-"));
+    try {
+      const { snapshot, useCase, draftMapping } = fixture();
+      const inputs = reviewedInputs(snapshot, [useCase], [draftMapping]);
+      const artifactDir = path.join(root, "public/omics/releases", snapshot.release_id);
+      fs.mkdirSync(artifactDir, { recursive: true });
+      fs.writeFileSync(path.join(root, "public/omics/catalogue.json"), JSON.stringify(snapshot));
+      fs.writeFileSync(path.join(root, "public/omics/manifest.json"), JSON.stringify({ release_id: snapshot.release_id, coverage: { use_cases: useCaseDeclaration(inputs) } }));
+      fs.writeFileSync(path.join(artifactDir, "use-cases.json"), JSON.stringify(buildUseCaseArtifact(snapshot, inputs)));
+      const run = asProcess(await runScript("scripts/omics/audit-amp-coverage.ts", { cwd: root }));
+      expect(run.status).toBe(0);
+      const lines = run.stdout.split("\n");
+      expect(lines[0]).toBe(`Release ${snapshot.release_id}: 1 use cases`);
+      expect(lines[1]).toContain(`${useCase.id} (${useCase.slug}): 1 active, 0 needs_review, 0 withdrawn`);
+      expect(lines[2]).toBe(`  missing numeric evidence: ${draftMapping.id} (protocol protocol-1, evaluations eval-1)`);
+      expect(lines[3]).toBe("1 active direct/proxy mappings and 1 use cases without numeric evidence.");
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 function auditFixture(snapshot: any, cases: any[], mappings: any[]) {
