@@ -68,9 +68,17 @@ def names_hash(found: mentions.Names) -> str:
     return hashlib.sha256(json.dumps(listed).encode()).hexdigest()[:12]
 
 
-@functools.cache
+LOADING = threading.Lock()
+
+
 def gliner(model_id: str) -> mentions.Tagger:  # pragma: no cover - loads model weights
     """The tagger, loaded once for the run. Papers run in threads and share it, one call at a time."""
+    with LOADING:  # the first papers of a run ask at the same moment
+        return _gliner(model_id)
+
+
+@functools.cache
+def _gliner(model_id: str) -> mentions.Tagger:  # pragma: no cover - loads model weights
     from gliner import GLiNER  # type: ignore[import-not-found]
 
     model = GLiNER.from_pretrained(model_id)

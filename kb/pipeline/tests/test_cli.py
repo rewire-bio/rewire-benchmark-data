@@ -106,6 +106,20 @@ def test_choose():
         cli.choose(ws, None, False, False, None)
 
 
+def test_parts_hold_each_work_once(capsys, works):
+    ws = [make_work(f"doi:10.1/{i}") for i in range(7)]
+    parts = [cli.part_of(ws, f"{k}/3") for k in (1, 2, 3)]
+    assert [len(p) for p in parts] == [3, 2, 2] and sorted(w.work_id for p in parts for w in p) == [
+        w.work_id for w in ws
+    ]
+    assert cli.part_of(ws, None) == ws and cli.part_of(ws, "1/1") == ws
+    for bad in ("0/3", "4/3", "a/3", "2"):
+        with pytest.raises(SystemExit, match="--part must be K/N"):
+            cli.part_of(ws, bad)
+    assert cli.main(["sources", "--all", "--works", str(works), "--part", "2/2"]) == 0
+    assert capsys.readouterr().out == "src-x\n"
+
+
 def test_run_and_sources_from_the_bucket_index(tmp_path, capsys, fake_stages, works):
     index = tmp_path / "index"
     index.mkdir()

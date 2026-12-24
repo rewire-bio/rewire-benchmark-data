@@ -8,6 +8,9 @@ name: Mentions pass
 # archive and structure outputs it builds on the way stay on the runner, so no run that scores the
 # pipeline ever reads a structure output made here. A second run continues where the first stopped:
 # the stored mentions of this version are pulled first and reused.
+#
+# The papers are split over six jobs that run at once (about a minute a paper on a runner's CPU),
+# and one job counts the names when they have all ended.
 
 on:
   workflow_dispatch:
@@ -41,6 +44,10 @@ concurrency:
   group: mentions-pass
   cancel-in-progress: false
 
+defaults:
+  run:
+    shell: bash
+
 env:
   AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
   AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -61,6 +68,10 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -81,12 +92,13 @@ jobs:
             args+=("--$SET")
             [ "$LIMIT" != "0" ] && args+=(--limit "$LIMIT")
           fi
-          echo "CHOICE=${args[*]} --index $ROOT/index" >> "$GITHUB_ENV"
+          echo "CHOICE=${args[*]} --index $ROOT/index --part ${{ matrix.part }}/6" >> "$GITHUB_ENV"
           echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
       - name: Install the tagger
         if: inputs.tagger != ''
         # Not a project dependency: only this job needs it. --no-sync below keeps it installed.
-        run: uv pip install --torch-backend cpu gliner==0.2.31
+        # sentencepiece, protobuf and tiktoken: the model's tokenizer file needs them to load.
+        run: uv pip install --torch-backend cpu gliner==0.2.31 sentencepiece protobuf tiktoken
       - name: Pull the bucket index, the papers' files and the stored mentions
         run: |
           mkdir -p "$ROOT/index" "$ROOT/objects"
@@ -101,7 +113,6 @@ jobs:
           done < "$RUNNER_TEMP/keys.txt"
           uv run --no-sync pipeline stages | tee "$RUNNER_TEMP/stages.txt"
           version=$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")
-          echo "MENTIONS_VERSION=$version" >> "$GITHUB_ENV"
           aws s3 sync "s3://$R2_BUCKET/derived/mentions/$version/" "$ROOT/derived/mentions/$version/" \
             --endpoint-url "$ENDPOINT" --only-show-errors
           find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored mentions pulled:"
@@ -109,39 +120,49 @@ jobs:
       - name: Run
         # No model key is set in this job, and the cap is 0.
         run: |
+          # A run is named by the second it starts in: the six jobs start a few seconds apart.
+          sleep $(( (${{ matrix.part }} - 1) * 5 ))
           # shellcheck disable=SC2086
           uv run --no-sync pipeline run $CHOICE --objects "$ROOT/objects" --to mentions --cap-usd 0 --workers 2 \
             --root "$ROOT" --summary "$RUNNER_TEMP/summary.md"
-      - name: Count the names over every stored paper
-        if: always()
-        run: |
-          # Every version's stored mentions, so the count covers papers of earlier runs too.
-          aws s3 sync "s3://$R2_BUCKET/derived/mentions/" "$ROOT/derived/mentions/" \
-            --endpoint-url "$ENDPOINT" --only-show-errors
-          uv run --no-sync pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" \
-            | tee "$RUNNER_TEMP/entities.json"
       - name: Report
         if: always()
         run: |
           [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
-          if [ -f "$RUNNER_TEMP/entities.json" ]; then
-            { echo; echo "Names over every stored paper (commit $GITHUB_SHA, mentions version $MENTIONS_VERSION):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
-      - name: Store the mentions, the count and the run report in the bucket
+      - name: Store the mentions and the run report in the bucket
         if: always()
         run: |
           # Only these folders: the archive and structure outputs built here are not stored.
-          for name in mentions entities runs; do
+          for name in mentions runs; do
             [ -d "$ROOT/derived/$name" ] || continue
             aws s3 sync "$ROOT/derived/$name" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
               --endpoint-url "$ENDPOINT" --only-show-errors
           done
-      - name: Keep the count and the run report
-        if: always()
+
+  count:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Count the names over every stored paper
+        run: |
+          ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
+          # Every version's stored mentions, so the count covers papers of earlier runs too.
+          aws s3 sync "s3://$R2_BUCKET/derived/mentions/" "$ROOT/derived/mentions/" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+          uv run pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" | tee "$RUNNER_TEMP/entities.json"
+          { echo "Names over every stored paper (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          aws s3 sync "$ROOT/derived/entities" "s3://$R2_BUCKET/derived/entities/" --exclude "*" --include "*.json" --include "*.jsonl" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+      - name: Keep the count
         uses: actions/upload-artifact@v4
         with:
           name: mentions-pass-${{ github.run_id }}
-          path: |
-            .pipeline/derived/entities/
-            .pipeline/derived/runs/
+          path: .pipeline/derived/entities/
           if-no-files-found: ignore

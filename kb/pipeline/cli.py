@@ -68,6 +68,17 @@ def choose(works: list[Work], papers: list[str] | None, all_: bool, gold: bool, 
     return chosen[:limit] if limit else chosen
 
 
+def part_of(works: list[Work], part: str | None) -> list[Work]:
+    """Every Nth work, for "K/N": part K of N that together hold each work once. Runs that each take
+    one part can go at the same time."""
+    if not part:
+        return works
+    k, _, n = part.partition("/")
+    if not (k.isdigit() and n.isdigit() and 1 <= int(k) <= int(n)):
+        raise SystemExit(f"--part must be K/N with K from 1 to N, not {part}")
+    return works[int(k) - 1 :: int(n)]
+
+
 def observed(trail: events.Trail, settings: dict[str, Any]) -> dict[str, Any]:
     """The makers of what a stage pays for (the model session, the agent runner, the PDF table
     reader), as the stages make them, each watched by the trail."""
@@ -206,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--all", action="store_true", help="every paper with a full text")
         p.add_argument("--gold", action="store_true", help="the dev gold papers")
         p.add_argument("--limit", type=int)
+        p.add_argument("--part", help="K/N: only every Nth of the chosen papers, starting at the Kth")
         p.add_argument("--works", type=Path, default=works_mod.WORKS, help="works list built in this repository")
         p.add_argument("--index", type=Path, help="the bucket's index/ folder; used instead of --works")
     status = sub.add_parser("status", help="what a run has done and is doing now, from its events")
@@ -277,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     repository = works_mod.from_repository(args.works)
     listed = works_mod.from_index(args.index, repository) if args.index else repository
-    works = choose(listed, args.paper, args.all, args.gold, args.limit)
+    works = part_of(choose(listed, args.paper, args.all, args.gold, args.limit), args.part)
     if args.command == "sources":
         if args.keys:
             rows = sorted(
