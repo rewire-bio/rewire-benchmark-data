@@ -285,7 +285,7 @@ def test_outputs_gzipped_to_save_room_are_still_served(tmp_path):
         served.output("doi:10.1/gone", "records")
 
 
-def test_rule_records_are_marked_as_machine_read_and_nothing_is_presented_as_released(derived):
+def test_rule_records_are_marked_as_machine_read_and_every_answer_says_unchecked(derived):
     """Rule P12: what the records stage wrote is unchecked, and every record served says so beside its status."""
     whole = derived.output(PAPER, "records")
     assert [(r["id"], r["status"], r["machine_read"], r["checked"]) for r in whole["value"]["records"]] == [
@@ -301,8 +301,8 @@ def test_rule_records_are_marked_as_machine_read_and_nothing_is_presented_as_rel
         "result": "r1",
     }
     for seen in (whole, derived.output(PAPER, "extract"), derived.values(PAPER), derived.overview()):
-        assert "not checked by a person" in seen["note"] and "not part of any release" in seen["note"]
-    assert "not the released knowledge graph" in serve.INSTRUCTIONS
+        assert "not checked by a person" in seen["note"] and "Not part of any release" in seen["note"]
+    assert "not the released knowledge" in serve.INSTRUCTIONS
 
 
 def test_rule_only_stage_folders_are_read(derived, root):
@@ -360,20 +360,38 @@ def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(der
         call(server, "output", {"work_id": PAPER, "stage": "nope"})
 
 
-def test_rule_the_server_listens_on_this_machine_only(root, monkeypatch):
-    """Rule P13: nothing asks who is calling, so a host other machines can reach is refused."""
+def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, monkeypatch):
+    """Rule P13: extracted data may be served to anyone; what the archived files print may not."""
     assert serve.loopback("localhost") and serve.loopback("127.0.0.1") and serve.loopback("::1")
     assert not serve.loopback("0.0.0.0") and not serve.loopback("example.org") and not serve.loopback("192.168.1.4")
+    public = serve.Derived(root, text=False)
+    names = [s.name for s in default() if s.name != "structure"]
+    assert list(public.stages) == names and [s["stage"] for s in public.overview()["stages"]] == names
+    assert "structure" in public.overview()["folders_not_served"]
+    assert "structure" not in public.paper(PAPER)["stages"] and public.values(PAPER)["total"] == 3
+    assert public.search("model a")["total"] == 5
+    for call in (lambda: public.output(PAPER, "structure"), lambda: public.source_tables(PAPER),
+                 lambda: public.source_find(PAPER, "AUROC")):  # fmt: skip
+        with pytest.raises(serve.NotServed):
+            call()
+    offered = {t.name for t in asyncio.run(serve.build_server(public).list_tools())}
+    assert offered == {"overview", "papers", "paper", "output", "values", "search"}
     ran = []
 
     class Server:
         def run(self, transport, **more):
             ran.append((transport, more))
 
-    monkeypatch.setattr(serve, "build_server", lambda derived: Server())
-    with pytest.raises(SystemExit, match="private outputs"):
-        serve.serve(root, "streamable-http", "0.0.0.0")
-    assert ran == []
+    def build(derived):
+        ran.append(derived.text)
+        return Server()
+
+    monkeypatch.setattr(serve, "build_server", build)
     assert cli.main(["serve", "--root", str(root)]) == 0
     assert cli.main(["serve", "--root", str(root), "--transport", "streamable-http", "--port", "9"]) == 0
-    assert ran == [("stdio", {}), ("streamable-http", {"host": "127.0.0.1", "port": 9})]
+    assert cli.main(["serve", "--root", str(root), "--transport", "streamable-http", "--host", "0.0.0.0"]) == 0
+    assert ran == [
+        True, ("stdio", {}),
+        True, ("streamable-http", {"host": "127.0.0.1", "port": 9}),
+        False, ("streamable-http", {"host": "0.0.0.0", "port": 8765}),
+    ]  # fmt: skip

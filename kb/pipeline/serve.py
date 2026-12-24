@@ -19,9 +19,10 @@ The stages are taken from `kb.pipeline.stages.default`, so a stage added to the 
 without a change here (specification, rule P12). `Derived` holds the logic and returns plain data;
 `build_server` wraps it as MCP tools.
 
-What it serves is private: machine-read outputs that nobody has checked, and the text of archived
-files (specification, rule L3). It is not the released graph, which `rdf-kg-mcp` serves from the
-public records. Over HTTP it listens on this machine only (rule P13).
+Extracted data may be public (Tim, 24 December 2026), so the server may listen on any host. What it
+serves is machine-read and unchecked, and every answer says so (rule P12). The text of archived
+files is the one thing that stays private (rule L3): on a host other machines can reach, the
+source store (the structure stage and the `source_` tools) is left out (rule P13).
 """
 
 from __future__ import annotations
@@ -49,7 +50,8 @@ PAGE = 50
 MAX_PAGE = 500
 INDEXES_KEPT = 8  # search databases of source stores kept in memory at once
 ENVELOPES_KEPT = 8
-UNCHECKED = "Read by the pipeline and not checked by a person. Private, and not part of any release."
+SOURCE = "structure"  # the stage whose output is the text of archived files
+UNCHECKED = "Read by the pipeline and not checked by a person. Not part of any release."
 SEARCH_ROWS = 5000  # matching names read before they are grouped
 
 
@@ -180,9 +182,11 @@ class MemoryIndex(source_store.Index):
 class Derived:
     """Read-only access to the stage outputs stored under one root."""
 
-    def __init__(self, root: Path, stages: list[Stage] | None = None):
-        self.root, self.store = Path(root), Store(Path(root))
-        self.stages = {s.name: s for s in (stages if stages is not None else default())}
+    def __init__(self, root: Path, stages: list[Stage] | None = None, text: bool = True):
+        """`text` False leaves out the source store, which holds what archived files print."""
+        self.root, self.store, self.text = Path(root), Store(Path(root)), text
+        found = stages if stages is not None else default()
+        self.stages = {s.name: s for s in found if text or s.name != SOURCE}
         self.lock = threading.RLock()
         self._listed: tuple[Any, dict[str, dict[str, list[dict]]]] | None = None
         self._titles: tuple[Any, dict[str, str]] | None = None
@@ -428,7 +432,9 @@ class Derived:
     def index(self, work_id: str) -> source_store.Index:
         """The search database of a paper's source store, built from its stored document and kept in
         memory with a few others. One connection serves every call, so callers hold `lock`."""
-        env = self.needed(work_id, "structure")
+        if not self.text:
+            raise NotServed("the text of archived files is not served here; the extracted data is")
+        env = self.needed(work_id, SOURCE)
         key = (env.version, work_id)
         with self.lock:
             if key not in self._indexes:
@@ -537,13 +543,13 @@ INSTRUCTIONS = """Everything the paper-to-database pipeline has stored for each 
 (tables and prose, each with an address into the archived file), the values extracted, the names
 found, the table readings, the paper's systems and data, the link decisions and the records written.
 
-These are machine-read outputs that no person has checked, and they include the text of archived
-files. They are private and are not the released knowledge graph. Say so when you report from them.
+These are machine-read outputs that no person has checked. They are not the released knowledge
+graph of reviewed records. Say so when you report from them.
 
 Suggested order: overview for what is stored; papers to find a paper's id; paper for what each stage
 holds for it; values for its extracted values with their links; output for any stage's stored output
-(walk into it with path); source_tables, source_table, source_cell and source_find to read what the
-paper itself prints; search for a name across all papers."""
+(walk into it with path); search for a name across all papers. Where the server offers them,
+source_tables, source_table, source_cell and source_find read what the paper itself prints."""
 
 
 def loopback(host: str) -> bool:
@@ -610,6 +616,20 @@ def build_server(derived: Derived) -> Any:
         return served(derived.values, work_id, text, table, limit, offset)
 
     @server.tool(annotations=read_only)
+    def search(text: str, stage: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
+        """A name across every paper: the systems, datasets, benchmarks, metrics and labels that the
+        mentions, extract, cast, link and records outputs print, with how many papers print each and
+        which. All words must match. stage keeps one stage's names. The first call reads every
+        paper's outputs and can take a while on a large root."""
+        return served(derived.search, text, stage, limit, offset)
+
+    if derived.text:
+        _source_tools(server, derived, served, read_only)
+    return server
+
+
+def _source_tools(server: Any, derived: Derived, served: Callable[..., dict[str, Any]], read_only: Any) -> None:
+    @server.tool(annotations=read_only)
     def source_tables(work_id: str, query: str = "") -> dict[str, Any]:
         """The tables a paper's files print: id (t3), label, caption, size and how each was read.
         query words must all be in the label, caption or footnotes."""
@@ -638,26 +658,11 @@ def build_server(derived: Derived) -> Any:
         section and its address in the archived file."""
         return served(derived.source_find, work_id, query, limit)
 
-    @server.tool(annotations=read_only)
-    def search(text: str, stage: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
-        """A name across every paper: the systems, datasets, benchmarks, metrics and labels that the
-        mentions, extract, cast, link and records outputs print, with how many papers print each and
-        which. All words must match. stage keeps one stage's names. The first call reads every
-        paper's outputs and can take a while on a large root."""
-        return served(derived.search, text, stage, limit, offset)
-
-    return server
-
 
 def serve(root: Path, transport: str = "stdio", host: str = "127.0.0.1", port: int = 8765) -> int:
-    """Run the server until it is stopped. Over HTTP it refuses a host other people can reach,
-    because nothing here asks who is calling (specification, rule P13)."""
-    if transport != "stdio" and not loopback(host):
-        raise SystemExit(
-            f"--host {host} would serve private outputs to other machines; use 127.0.0.1 and put a "
-            "tunnel or proxy that checks who is calling in front of it"
-        )
-    server = build_server(Derived(root))
+    """Run the server until it is stopped. On a host other machines can reach it serves the
+    extracted data and leaves out the text of archived files (specification, rule P13)."""
+    server = build_server(Derived(root, text=transport == "stdio" or loopback(host)))
     if transport == "stdio":
         server.run("stdio")
     else:

@@ -255,7 +255,9 @@ def main(argv: list[str] | None = None) -> int:
     served = sub.add_parser("serve", help="serve every stored stage output over the Model Context Protocol")
     served.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     served.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
-    served.add_argument("--host", default="127.0.0.1", help="this machine only; another host is refused")
+    served.add_argument(
+        "--host", default="127.0.0.1", help="on a host other machines reach, the text of archived files is left out"
+    )
     served.add_argument("--port", type=int, default=8765)
     args = ap.parse_args(argv)
     if args.command == "serve":
