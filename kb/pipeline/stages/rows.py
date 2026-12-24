@@ -22,14 +22,16 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import legacy
+from kb.pipeline import legacy, readings
 from kb.pipeline import schema as schema_mod
 from kb.pipeline.agent import blocks, fit, harness, step, store_space
-from kb.pipeline.contracts import EvalResult, Rows, Structured, Work
+from kb.pipeline.contracts import EvalResult, Extraction, Rows, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop
 
 ENV = "PIPELINE_ROWS"
 MAX_TABLES = 60  # tables of one paper; the article's own come first
+REBUILT = "values:"  # the id of a sheet kb/pipeline/readings.py rebuilt from extracted values begins with this
+STORED_SHARE = 0.8  # a rebuilt sheet with this share of its values in stored cells is a stored table read twice
 
 
 def chosen(environ: dict[str, str] | None = None) -> tuple[str, str] | None:
@@ -49,16 +51,27 @@ class RowsStage(Stage):
     output = Rows
     needs = ("structure",)
 
-    def __init__(self, schema_file: Path):
+    def __init__(self, schema_file: Path, figures: bool = False):
         self.schema_file = Path(schema_file)
         self.schema, self.schema_sha256 = schema_mod.load(self.schema_file)
+        self.figures = figures
+        if figures:
+            # the values the extraction read from figures and from tables the store holds no cells
+            # of; a paper with no extraction is fitted from its stored tables alone
+            self.needs = ("structure", "extract")  # type: ignore[misc]
+            self.optional = ("extract",)  # type: ignore[misc]
 
     def settings(self) -> dict[str, Any]:
         agent = chosen()
-        return {"schema": self.schema_sha256, **({"reader": ":".join(agent)} if agent else {})}
+        return {
+            "schema": self.schema_sha256,
+            **({"reader": ":".join(agent)} if agent else {}),
+            **({"figures": True} if self.figures else {}),
+        }
 
     def code_files(self) -> list[Path]:
-        return [Path(__file__), Path(schema_mod.__file__), Path(fit.__file__), fit.PROMPT, Path(blocks.__file__)]
+        files = [Path(__file__), Path(schema_mod.__file__), Path(fit.__file__), fit.PROMPT, Path(blocks.__file__)]
+        return [*files, Path(readings.__file__)] if self.figures else files
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Rows:
         structured = inputs["structure"]
@@ -72,16 +85,41 @@ class RowsStage(Stage):
         filled = [t for t in document.tables if any(c.text.strip() for c in t.cells)]
         # sorted keeps the stored order within the article's tables and within the others
         tables = sorted(filled, key=lambda t: not roles.get(t.address.file, "").startswith("article-"))[:MAX_TABLES]
-        if not tables:
+        sheets: list[Any] = list(tables)
+        loose: dict[str, dict[tuple[int, int], Any]] = {}
+        extraction = inputs.get("extract")
+        if isinstance(extraction, Extraction):
+            placed = readings.Placed(extraction, document)
+            by_id = {r.pred_id: r for r in extraction.records}
+            for pred_id, (sheet, r, c) in placed.at.items():
+                if sheet.startswith(REBUILT):
+                    loose.setdefault(sheet, {})[(r, c)] = by_id[pred_id]
+            printed = {fit.flat(c.text) for t in filled for c in t.cells}
+            for sheet, values in list(loose.items()):
+                if sum(fit.flat(v.value) in printed for v in values.values()) >= STORED_SHARE * len(values):
+                    del loose[sheet]
+            rebuilt = [s for s in placed.most(len(placed.sheets)) if s.id in loose]
+            sheets += rebuilt[: max(MAX_TABLES - len(sheets), 0)]
+        if not sheets:
             return Rows(**named, reader=":".join(agent))
         cache = ctx.settings.get("agent_cache", legacy.KB / "experiments/.cache/agent")
         runner = ctx.settings.get("agent_runner", step.runner)(*agent, cache, ctx.budget.cap_usd)
         runner.purse = ctx.budget
-        where = fit.printed_in(document.tables, document.passages)
+        stored_where = fit.printed_in(document.tables, document.passages)
+        own = {
+            s.id: fit.flat(" ".join([s.label, s.caption, *(c for row in s.rows for c in row)]))
+            for s in sheets
+            if s.id in loose
+        }
+
+        def where(text: str, table: str) -> str | None:
+            # a rebuilt sheet's own caption and labels are printed too, in the file it was read from
+            return table if fit.flat(text) and fit.flat(text) in own.get(table, "") else stored_where(text, table)
+
         try:
             fits = fit.fit_tables(
                 work.title or work.work_id,
-                [blocks.Sheet.of(t) for t in tables],
+                [s if s.id in loose else blocks.Sheet.of(s) for s in sheets],
                 store_space.space(document),
                 runner,
                 self.schema,
@@ -95,8 +133,8 @@ class RowsStage(Stage):
             ctx.budget.own(settled)
             ctx.budget.charge(runner.spent - settled)
         rows, dropped = [], {}
-        for made, table in zip(fits, tables, strict=True):
-            more, lost = fit.apply(made, table, self.schema, where)
+        for made, table in zip(fits, sheets, strict=True):
+            more, lost = fit.apply(made, table, self.schema, where, loose.get(table.id))
             rows += more
             for reason, n in lost.items():
                 dropped[reason] = dropped.get(reason, 0) + n
@@ -117,11 +155,18 @@ class RowsStage(Stage):
             for c in t.cells
         }
         values = [v for r in output.rows for v in r.fields.values()]
+        uncelled = [v for v in values if v.origin]
         # an address is astray when it is no stored cell's, or the cell's text is not in the value
         astray = sum(
             stored.get((a.file, a.member, a.kind, a.value), "\x00") not in fit.flat(v.value)
             for v in values
+            if not v.origin
             for a in v.printed_at
+        )
+        unnamed = sum(not v.records for v in uncelled)
+        mixed = sum(
+            any(v.origin for v in r.fields.values()) and any(not v.origin and v.printed_at for v in r.fields.values())
+            for r in output.rows
         )
         given = [v for v in values if v.given]
         silent = sum(not f.regions and f.holds_records is None for f in output.fits)
@@ -143,6 +188,11 @@ class RowsStage(Stage):
             "fields_given_as_text": len(given),
             "given_text_printed_nowhere": sum(v.quoted_in is None for v in given),
             "addresses_astray": astray,
+            "values_not_from_a_cell": len(uncelled),
+            "uncelled_without_an_address": sum(not v.printed_at for v in uncelled),
+            "uncelled_without_a_record": unnamed,
+            "rows_mixing_cells_and_uncelled": mixed,
+            "papers_without_an_extraction": int(self.figures and "extract" not in inputs),
             "sessions_without_a_fit": silent,
         }
         for name in self.schema.tables:
@@ -150,4 +200,8 @@ class RowsStage(Stage):
         notes = [f"{k}: {v}" for k, v in sorted(output.dropped.items())]
         if astray:
             notes.append(f"{astray} addresses do not lead to the cell's text")
-        return EvalResult(status="fail" if astray else "measured", metrics=metrics, notes=notes)
+        if unnamed or mixed:
+            notes.append(f"{unnamed} values off a cell name no extraction record; {mixed} rows mix them with cells")
+        if self.figures and "extract" not in inputs:
+            notes.append("no stored extraction: rows from the stored tables only")
+        return EvalResult(status="fail" if astray or unnamed or mixed else "measured", metrics=metrics, notes=notes)

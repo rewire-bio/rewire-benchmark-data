@@ -146,6 +146,14 @@ refused). The stage then copies the cells, so every field read from the grid car
 cell. Started with `--from rows`, a run holds only `archive`, `structure` and `rows`. The stage is not in the
 default list, and the schema file's hash is part of its version.
 
+`--figures` also fits what the extraction read where the store holds no cells: a table printed as an
+image, a figure, a PDF table with no cell addresses. Those values are laid out as a grid by their labels
+(`kb/pipeline/readings.py`) and fitted the same way. `rows` then reads `extract` as well, and a paper with
+no stored extraction is fitted from its stored tables alone. A value read this way has no cell: it names
+its `origin` and the extraction `records` it came from, carries their address when they have one, and never
+shares a row with an addressed cell (rule P11). A rebuilt grid whose values a stored table already prints
+is left out.
+
 `pipeline database` writes the stored rows of every paper to one SQLite file: a table per schema table, an
 `entity` table with one line per distinct name of each `name` field (names equal without case, spaces and
 punctuation are one entity), and a `source` table with the address of every cell. It is a view that can be

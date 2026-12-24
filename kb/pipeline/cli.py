@@ -246,6 +246,11 @@ def main(argv: list[str] | None = None) -> int:
     base.add_argument("--rows", type=Path, help="also write one JSONL file of rows per paper to this folder")
     run = sub.choices["run"]
     run.add_argument("--schema", type=Path, help="a schema file: adds the rows stage, which fills its tables")
+    run.add_argument(
+        "--figures",
+        action="store_true",
+        help="with --schema: also fit the values the extraction read from figures and from tables with no stored cells",
+    )
     run.add_argument("--from", dest="start", default=None, help="first stage to run; earlier outputs are reused")
     run.add_argument("--to", dest="stop", default=None, help="last stage to run")
     run.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for paid model calls in this run")
@@ -319,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write("".join(f"{s}\n" for s in ids))
         return 0
     if args.schema:
-        stages.append(RowsStage(args.schema))
+        stages.append(RowsStage(args.schema, figures=args.figures))
         if args.start == "rows":
             # a run of the rows stage alone needs only the stages it reads, and theirs
             needed = {"rows"}

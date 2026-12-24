@@ -526,6 +526,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | `cast` | Source store, extraction, readings | [Cast](schemas/stage-cast.schema.json) | List once for the paper the systems whose measured results it reports, each with the spellings the paper prints | Change a value or name a record |
 | `link` | Extraction, `Index`, record store | [Links](schemas/stage-links.schema.json) | Choose a record or say new, from the value's context | Read the paper's own stored records |
 | `records` | Extraction, links, `Index` | [RecordBatch](schemas/stage-recordbatch.schema.json) | Write `needs_review` records that keep each value's address | Write to the record store |
+| `rows` (only with `--schema`) | Source store, a schema file; with `--figures` also the extraction | [Rows](schemas/stage-rows.schema.json) | Write each row of the schema's tables with the address of every cell it was read from | Transcribe a value, or take a text the paper does not print |
 | `compare` | Record batch, record store | [Comparison](schemas/stage-comparison.schema.json) | Report what was reproduced, changed or lost | Change either side |
 
 | Id | Rule | Enforced by |
@@ -533,6 +534,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | P6 | Every extracted value MUST carry an `Address`, and its text MUST equal the address's `exact` or be printed within it. | Gap G2 |
 | P7 | Every value MUST get exactly one link decision per slot. No match is written as null, never as a guess. | `kb/pipeline/tests/test_stages.py::test_link_decides_each_value_against_the_store` |
 | P8 | The records stage MUST write only `needs_review`, with no dangling links. | `kb/pipeline/tests/test_stages.py::test_records_eval_fails_on_dangling_links_and_wrong_status` |
+| P11 | A row value not read from a table cell MUST name its origin (`figure` or `text`) in one field and the extraction record it came from, and MUST carry that record's `Address` (the passage, or the figure) when the extraction has one. It MUST NOT fill or overwrite a field that an addressed cell gave. P6 is unchanged for cells. | Gap G16 for the address; `kb/pipeline/tests/test_rows.py::test_values_off_a_cell_name_their_extraction_record_and_stay_apart` |
 
 ### 8.3 The record store
 
@@ -611,6 +613,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G13 | The archival agent records repositories for the works it files, and the older works list has none on its 1,543 works. The pipeline's agents find repositories by searching the paper's text (`kb/pipeline/agent/workspace.py`), and `document.json` in the source store does not carry the links. | The agents and the metric step taking the links from the work's line of the index and a `code_repositories` field on `document.json` with the next parser version. `index/report.json` counts the works with links (`works_with_code_repositories`) |
 | G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`, and the history was [rewritten without them](../../maintenance/history-2026-12-22/README.md). GitHub still keeps the old commits behind its pull request refs. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and GitHub Support removing the old pull request refs |
 | G15 | The link and records stages read stored evaluations and results that are not in their input hash (rule P2 covers the entity files only); a change to those does not rerun them. | The stages keying their output by the stored evaluations and results they read for the paper, or by a hash of those files where rerunning every paper on each merged batch is acceptable |
+| G16 | A value read from a figure image has no address finer than the figure, and some extraction records from text or figures carry none at all; these are named by extraction record only. The `rows` stage counts them (`uncelled_without_an_address`). | Every extraction record carrying an `Address` |
 
 ## 12. Standards
 

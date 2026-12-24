@@ -10,11 +10,11 @@ from typing import Any
 
 import pytest
 
-from kb.pipeline import cli, database
+from kb.pipeline import cli, database, runner
 from kb.pipeline import schema as schema_mod
 from kb.pipeline.agent import blocks, fit, store_space
 from kb.pipeline.agent.harness import BudgetExceeded, Runner
-from kb.pipeline.contracts import Envelope, FieldValue, Fit, Region, Row, Rows
+from kb.pipeline.contracts import Envelope, ExtractedValue, Extraction, FieldValue, Fit, Region, Row, Rows
 from kb.pipeline.stage import Budget, Stop
 from kb.pipeline.stages import default
 from kb.pipeline.stages import rows as rows_stage
@@ -469,6 +469,9 @@ def test_the_database_gives_each_distinct_name_one_entity(tmp_path: Path, schema
     assert lines[0]["source"] == {"value": f"{table.cells[3].address.file}#{table.cells[3].address.value}"}
     assert database.stored_rows(tmp_path / "none", sha) == []
     # the command writes both
+    plain = ["database", "--root", str(tmp_path), "--schema", str(schema_file), "--out", str(tmp_path / "plain.sqlite")]
+    assert cli.main(plain) == 0 and (tmp_path / "plain.sqlite").is_file()
+    capsys.readouterr()
     code = cli.main(
         [
             "database",
@@ -494,7 +497,7 @@ def test_a_run_given_a_schema_adds_the_rows_stage(tmp_path: Path, monkeypatch) -
         return made
 
     monkeypatch.setattr(cli, "default", stages)
-    monkeypatch.setattr(cli, "RowsStage", lambda path: Fake("rows", ("structure",)))
+    monkeypatch.setattr(cli, "RowsStage", lambda path, figures=False: Fake("rows", ("structure",)))
     works = tmp_path / "works.jsonl"
     works.write_text(make_work("doi:10.1/a").model_dump_json() + "\n")
     args = ["run", "--works", str(works), "--paper", "doi:10.1/a", "--schema", "s.json"]
@@ -504,3 +507,129 @@ def test_a_run_given_a_schema_adds_the_rows_stage(tmp_path: Path, monkeypatch) -
     assert cli.main([*args, "--root", str(tmp_path / "only"), "--from", "rows"]) == 0
     assert [s.calls for s in made] == [1, 1, 0, 1] and (tmp_path / "only/derived/rows/v1").is_dir()
     assert not (tmp_path / "only/derived/extract").exists()
+
+
+def figure_value(n: int, value: str, row: str, column: str, **more: Any) -> ExtractedValue:
+    return ExtractedValue(
+        pred_id=f"fig:{n}",
+        kind="figure",
+        value=value,
+        file="article-pdf-0.pdf",
+        figure_id="Fig 2",
+        labels=[row, column],
+        row_labels=[row],
+        column_labels=[column],
+        **more,
+    )
+
+
+def test_values_off_a_cell_name_their_extraction_record_and_stay_apart(ctx, schema_file, monkeypatch) -> None:
+    inputs = stored((hashlib.sha256(NAMED).hexdigest(), NAMED))
+    document = inputs["structure"].document
+    passage = document.passages[0].address
+    values = [
+        figure_value(1, "0.5", "ToolC", "F1", printed_at=passage),
+        figure_value(2, "0.6", "ToolD", "F1"),
+        figure_value(3, "12", "ToolC", "n"),
+    ]
+    # the stored table read a second time from the PDF: its values are in stored cells already
+    again = [
+        ExtractedValue(
+            pred_id=f"pdf:{n}", kind="table", value=v, file="article-pdf-0.pdf", labels=[r, "F1"], caption="c"
+        )
+        for n, (r, v) in enumerate([("HS", "0.9"), ("ToolA", "0.8"), ("HS2", "0.7")])
+    ]
+    drawn = [
+        figure_value(n, v, "HS", "F1").model_copy(update={"figure_id": "Fig 9"}) for n, v in ((8, "0.9"), (9, "0.7"))
+    ]
+    extraction = Extraction(work_id="doi:10.1/x", extractor_version="v", records=[*values, *again, *drawn])
+    work = make_work()
+    monkeypatch.setenv(rows_stage.ENV, "local:m")
+    plain, stage = rows_stage.RowsStage(schema_file), rows_stage.RowsStage(schema_file, figures=True)
+    assert stage.needs == ("structure", "extract") and stage.optional == ("extract",) and plain.optional == ()
+    assert stage.version() != plain.version() and stage.settings()["figures"] is True
+
+    class ByTable:
+        """Answers the stored table with nothing and the rebuilt sheet with one row-unit region."""
+
+        spent, purse = 0.0, None
+
+        def run(self, task: Any) -> dict[str, Any]:
+            if "Fig 2" not in task.prompt:
+                return {"answers": [{"kind": "table", "holds_records": False, "what": "x"}], "stop": "success"}
+            region = Region(
+                schema_table="score",
+                unit="row",
+                first_row=0,
+                last_row=2,
+                first_col=0,
+                last_col=2,
+                fields={
+                    "tool": [{"from": "row", "columns": [0]}],
+                    "value": [{"from": "row", "columns": [1]}],
+                    "data": [{"text": "Fig 2"}],
+                },
+            )
+            answers = [
+                {"kind": "table", "holds_records": True, "what": "s"},
+                {"kind": "region", "region": region.model_dump()},
+            ]
+            return {"answers": answers, "stop": "success"}
+
+    ctx.budget = Budget(cap_usd=1.0)
+    ctx.settings["agent_runner"] = lambda *args: ByTable()
+    both = {**inputs, "extract": extraction}
+    out = stage.run(work, both, ctx)
+    assert [f.table for f in out.fits] == ["t1", "values:article-pdf-0.pdf:Fig 2"]  # the second reading is left out
+    first, second = out.rows
+    assert out.dropped == {"empty": 1}  # the header row of the rebuilt sheet holds no record
+    assert first.source_table.startswith(rows_stage.REBUILT)
+    # the value names its record and what it was read from, and carries the record's address when it has one
+    assert (first.fields["value"].origin, first.fields["value"].records) == ("figure", ["fig:1"])
+    assert first.fields["value"].printed_at == [passage] and second.fields["value"].printed_at == []
+    assert second.fields["value"].records == ["fig:2"]
+    # a label is no single record's: it names the records of its row
+    assert (first.fields["tool"].value, first.fields["tool"].origin, first.fields["tool"].records) == (
+        "ToolC",
+        "figure",
+        ["fig:1"],
+    )
+    assert first.fields["data"].given and first.fields["data"].origin is None
+    scored = stage.evaluate(work, out, both, ctx)
+    assert scored.status == "measured" and scored.metrics["values_not_from_a_cell"] == 4
+    assert scored.metrics["uncelled_without_an_address"] == 3 and scored.metrics["uncelled_without_a_record"] == 0
+    assert scored.metrics["rows_mixing_cells_and_uncelled"] == 0 and scored.metrics["addresses_astray"] == 0
+    # a value off a cell that names no record, or that shares a row with an addressed cell, fails the eval
+    wrong = out.model_copy(deep=True)
+    wrong.rows[0].fields["value"].records = []
+    wrong.rows[1].fields["tool"] = FieldValue(value="HS", printed_at=[document.tables[0].cells[0].address])
+    failed = stage.evaluate(work, wrong, both, ctx)
+    assert failed.status == "fail" and failed.metrics["uncelled_without_a_record"] == 1
+    assert failed.metrics["rows_mixing_cells_and_uncelled"] == 1
+    # a paper with no stored extraction is fitted from its stored tables, and the eval says so
+    alone = stage.run(work, inputs, ctx)
+    assert [f.table for f in alone.fits] == ["t1"] and alone.rows == []
+    told = stage.evaluate(work, alone, inputs, ctx)
+    assert told.metrics["papers_without_an_extraction"] == 1 and "no stored extraction" in told.notes[-1]
+    assert fit.origin_of([]) == "figure" and fit.origin_of(again) == "table"
+    assert fit.origin_of([again[0].model_copy(update={"kind": "text"})]) == "text"
+    # the database keeps the origin and the records beside the value
+    report = database.write(stage.schema, [out], ctx.workdir / "f.sqlite")
+    assert report["rows"] == 2
+    db = sqlite3.connect(ctx.workdir / "f.sqlite")
+    assert db.execute("select origin, records from source where field = 'value' order by row_id").fetchall() == [
+        ("figure", "fig:1"),
+        ("figure", "fig:2"),
+    ]
+
+
+def test_a_stage_runs_without_an_output_it_can_do_without(tmp_path: Path, ctx) -> None:
+    store = Store(tmp_path)
+    reader = Fake("rows", ("structure", "extract"))
+    reader.optional = ("extract",)  # type: ignore[misc]
+    stages = [Fake("structure"), Fake("extract", ("structure",), behaviour="fail"), reader, Fake("after", ("extract",))]
+    report = runner.run([make_work()], stages, store, ctx)
+    statuses = {r.stage: r.status for r in report.papers[0].stages}
+    assert statuses == {"structure": "ok", "extract": "error", "rows": "ok", "after": "skipped"}
+    env = store.read("rows", "v1", make_work().work_id)
+    assert env is not None and [i.stage for i in env.inputs] == ["structure"]

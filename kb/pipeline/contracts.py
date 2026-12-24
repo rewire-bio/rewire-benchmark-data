@@ -331,12 +331,16 @@ class FieldValue(Closed):
     """One field of a row. `printed_at` holds the address of each cell the value was read from, in
     order; the value is its parts joined by ", ". A part the reader gave as text has no cell:
     `given` is true, and `quoted_in` names the stored passage or table that prints the first such
-    part, when one does."""
+    part, when one does. A value read from a grid rebuilt from extracted values (a figure, or a
+    table the store holds no cells of) has no cell: `origin` says what it was read from, `records`
+    names the extraction records, and `printed_at` holds their addresses where they have one."""
 
     value: str
     printed_at: list[Address] = []
     given: bool = False
     quoted_in: str | None = None
+    origin: Literal["figure", "text", "table"] | None = None
+    records: list[str] = []
 
 
 class Row(Closed):

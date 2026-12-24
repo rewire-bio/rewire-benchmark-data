@@ -51,7 +51,7 @@
   },
   "FieldValue": {
    "additionalProperties": false,
-   "description": "One field of a row. `printed_at` holds the address of each cell the value was read from, in\norder; the value is its parts joined by \", \". A part the reader gave as text has no cell:\n`given` is true, and `quoted_in` names the stored passage or table that prints the first such\npart, when one does.",
+   "description": "One field of a row. `printed_at` holds the address of each cell the value was read from, in\norder; the value is its parts joined by \", \". A part the reader gave as text has no cell:\n`given` is true, and `quoted_in` names the stored passage or table that prints the first such\npart, when one does. A value read from a grid rebuilt from extracted values (a figure, or a\ntable the store holds no cells of) has no cell: `origin` says what it was read from, `records`\nnames the extraction records, and `printed_at` holds their addresses where they have one.",
    "properties": {
     "value": {
      "title": "Value",
@@ -81,6 +81,31 @@
      ],
      "default": null,
      "title": "Quoted In"
+    },
+    "origin": {
+     "anyOf": [
+      {
+       "enum": [
+        "figure",
+        "text",
+        "table"
+       ],
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Origin"
+    },
+    "records": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Records",
+     "type": "array"
     }
    },
    "required": [

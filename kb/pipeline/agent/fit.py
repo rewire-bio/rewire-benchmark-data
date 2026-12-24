@@ -17,13 +17,13 @@ import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from kb.pipeline.agent import blocks
 from kb.pipeline.agent.harness import Runner, Task
 from kb.pipeline.agent.tools import Transcript, workspace_tools
 from kb.pipeline.agent.workspace import Workspace, column_name
-from kb.pipeline.contracts import FieldValue, Fit, Region, Row
+from kb.pipeline.contracts import ExtractedValue, FieldValue, Fit, Region, Row
 from kb.pipeline.schema import Schema
 from kb.pipeline.structure import store
 from kb.pipeline.structure.model import Cell, Table
@@ -337,6 +337,12 @@ def printed_in(document_tables: list[Table], passages: list[Any]) -> Callable[[s
     return where
 
 
+def origin_of(records: list[ExtractedValue]) -> Literal["figure", "text", "table"]:
+    """What the values of a rebuilt grid were read from, by the kind the extraction gives them."""
+    kinds = {r.kind for r in records}
+    return "figure" if "figure" in kinds or not kinds else "text" if kinds == {"text"} else "table"
+
+
 def cells_of(table: Table) -> dict[tuple[int, int], Cell]:
     """The stored cell at each place of the grid, counted from 0; a spanning cell at every place it covers."""
     at: dict[tuple[int, int], Cell] = {}
@@ -348,12 +354,25 @@ def cells_of(table: Table) -> dict[tuple[int, int], Cell]:
 
 
 def apply(
-    fit: Fit, table: Table, schema: Schema, where: Callable[[str, str], str | None] = lambda text, table: None
+    fit: Fit,
+    table: Table | blocks.Sheet,
+    schema: Schema,
+    where: Callable[[str, str], str | None] = lambda text, table: None,
+    loose: dict[tuple[int, int], ExtractedValue] | None = None,
 ) -> tuple[list[Row], dict[str, int]]:
     """The rows a fit gives for its table, and the records it did not write, by reason: a record the
-    grid gives nothing is not written. A row may lack a required field; the stage counts those."""
-    grid = store.grid_of(table)
-    at = cells_of(table)
+    grid gives nothing is not written. A row may lack a required field; the stage counts those.
+
+    A stored table gives each value the address of its cell. A sheet rebuilt from extracted values
+    is given with `loose`, the extraction record at each place: its values name those records and
+    what they were read from, and a label, which no single record prints, names the records of its
+    row."""
+    at: dict[tuple[int, int], Any]
+    if isinstance(table, blocks.Sheet):
+        grid, at = table.rows, dict(loose or {})
+    else:
+        grid, at = store.grid_of(table), cells_of(table)
+    uncelled = isinstance(table, blocks.Sheet)
     rows: list[Row] = []
     dropped: dict[str, int] = {}
     open_end = blocks.LISTED_ROWS - 1 if len(grid) > blocks.LISTED_ROWS else None
@@ -386,6 +405,7 @@ def apply(
                 down = spec[name].type != "number"
                 texts: list[str] = []
                 addresses: list[Any] = []
+                records: list[ExtractedValue] = []
                 given = ""
                 for ref in parts:
                     if "text" in ref:
@@ -401,16 +421,29 @@ def apply(
                     # a number field printed without a digit (a dash, a mark) is empty
                     found = [(t, cell) for t, cell in found if t and (down or any(ch.isdigit() for ch in t))]
                     texts += [t for t, _ in found]
-                    addresses += [cell.address for _, cell in found if cell is not None]
-                if addresses:
+                    if uncelled:
+                        records += [cell for _, cell in found if cell is not None]
+                    else:
+                        addresses += [cell.address for _, cell in found if cell is not None]
+                addresses += [record.printed_at for record in records if record.printed_at]
+                if addresses or records:
                     from_grid += 1
-                if texts and (addresses or given):
+                if texts and (addresses or given or uncelled):
                     fields[name] = FieldValue(
                         value=", ".join(texts),
                         printed_at=addresses,
                         given=bool(given),
                         quoted_in=where(given, table.id) if given else None,
+                        origin=origin_of(records) if uncelled and len(texts) > bool(given) else None,
+                        records=[record.pred_id for record in records],
                     )
+            if uncelled:
+                # a label of a rebuilt grid is the label of the records in its row
+                own = list(dict.fromkeys(i for f in fields.values() for i in f.records))
+                kinds = [at_record for at_record in at.values() if at_record.pred_id in own]
+                for value in fields.values():
+                    if value.origin and not value.records:
+                        value.records, value.origin = own, origin_of(kinds)
             if not from_grid:
                 dropped["empty"] = dropped.get("empty", 0) + 1
             else:

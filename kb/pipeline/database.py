@@ -9,10 +9,11 @@ named by its most printed spelling.
     <schema table>(row_id, work_id, source_table, <field>..., <name field>_entity...)
     entity(entity_id, kind, name, papers, rows)
     entity_name(entity_id, printed, rows)
-    source(row_id, field, value, given, quoted_in, file, member, kind, selector, exact)
+    source(row_id, field, value, given, quoted_in, file, member, kind, selector, exact, origin, records)
 
 `source` has one line per cell a field was read from, or one line with no file for a value the
-reader gave as text.
+reader gave as text. A value read from a figure or another grid the store holds no cells of has
+its `origin` and the ids of the extraction `records` it came from, space-separated.
 """
 
 from __future__ import annotations
@@ -88,7 +89,7 @@ def write(schema: Schema, papers: list[Rows], out: Path) -> dict[str, int]:
     db.execute("create table entity_name (entity_id integer, printed text, rows integer)")
     db.execute(
         "create table source (row_id integer, field text, value text, given integer, quoted_in text, "
-        "file text, member text, kind text, selector text, exact text)"
+        "file text, member text, kind text, selector text, exact text, origin text, records text)"
     )
     columns: dict[str, list[tuple[str, str | None]]] = {}
     for name, table in schema.tables.items():
@@ -124,8 +125,20 @@ def write(schema: Schema, papers: list[Rows], out: Path) -> dict[str, int]:
             for field, value in row.fields.items():
                 lines = [(a.file, a.member, a.kind, a.value, a.exact) for a in value.printed_at] or [(None,) * 5]
                 db.executemany(
-                    "insert into source values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    [(row_id, field, value.value, int(value.given), value.quoted_in, *line) for line in lines],
+                    "insert into source values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            row_id,
+                            field,
+                            value.value,
+                            int(value.given),
+                            value.quoted_in,
+                            *line,
+                            value.origin,
+                            " ".join(value.records) or None,
+                        )
+                        for line in lines
+                    ],
                 )
     db.commit()
     db.close()
