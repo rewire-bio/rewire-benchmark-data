@@ -249,6 +249,34 @@ describe("offline investigation import", () => {
     expect(() => canonicalResearchJson({ a: Infinity })).toThrow(/Nonfinite/);
     expect(() => canonicalResearchJson("\ud800")).toThrow(/Unicode/);
   });
+  it("refuses a value JSON cannot hold", () => {
+    expect(() => canonicalResearchJson({ a: undefined })).toThrow("Research evidence must be finite JSON");
+    expect(() => canonicalResearchJson(() => 1)).toThrow("Research evidence must be finite JSON");
+  });
+  it("takes the protocol of an evaluation from its assessment link when the comparison names none", () => {
+    const { snapshot, manifest } = fixture();
+    const evaluation = snapshot.records.find(record => record.id === "evaluation")!;
+    evaluation.attributes.comparison = {};
+    expect(() => validateResearchManifest(manifest, snapshot)).not.toThrow();
+    evaluation.links = evaluation.links.filter(link => link.target_id !== "protocol");
+    expect(() => validateResearchManifest(manifest, snapshot)).toThrow("Research evaluation protocol differs from manifest");
+  });
+  it("refuses a local recipe receipt that does not carry the pinned runner's code hash", () => {
+    const { snapshot, manifest, report } = reportFixture();
+    const attempt = report.attempts[0], spec = report.specs[0];
+    attempt.operation.kind = "local_recipe";
+    attempt.operation.recipe = "sdk:train-mean-v1";
+    spec.permitted_actions = ["local_recipe"];
+    manifest.local_recipes = ["sdk:train-mean-v1"];
+    manifest.runner_code_sha256 = "f".repeat(64);
+    spec.manifest_sha256 = researchHash(manifest);
+    attempt.receipt!.manifest_sha256 = researchHash(manifest);
+    attempt.receipt!.kind = "local_recipe";
+    attempt.receipt_sha256 = researchHash(attempt.receipt);
+    attempt.plan_sha256 = researchHash(spec);
+    report.plan_sha256 = researchHash([spec]);
+    expect(() => validateInvestigationBundle(report, manifest, snapshot)).toThrow("Local recipe receipt differs from the pinned runner implementation");
+  });
   it("validates plans and numerical receipt lineage and stages only after all artifact bytes match", () => {
     const { snapshot, manifest, report } = reportFixture();
     expect(validateInvestigationBundle(report, manifest, snapshot).id).toBe(report.id);
