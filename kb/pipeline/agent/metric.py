@@ -458,8 +458,9 @@ class Named:
     all the paper's values: drop one figure and the lists move up, so nearly every session of the
     paper is a new question and some answers come back different (24 of 27 sessions on one paper
     when a chart of 20 values was dropped). A label already answered is therefore not asked again
-    when only its neighbours changed. The first answer stands. A label the session passed over has
-    no answer and is asked again."""
+    when only its neighbours changed. The first concept given stands. A label the session passed
+    over or answered "none" has no standing answer and is asked again: "none" is also what a session
+    says when it did not look, and kept, it would leave a heading unnamed for good."""
 
     def __init__(self, runner: Runner, title: str, headings: list[dict]) -> None:
         self.runner, self.title = runner, title
@@ -474,12 +475,13 @@ class Named:
 
     def known(self, task: Task, labels: list[str]) -> dict[str, str | None]:
         paths = {label: self.path(task, label) for label in labels}
-        return {label: json.loads(p.read_text())["concept"] for label, p in paths.items() if p.exists()}
+        held = {label: json.loads(p.read_text())["concept"] for label, p in paths.items() if p.exists()}
+        return {label: concept for label, concept in held.items() if concept}
 
     def keep(self, task: Task, ballot: dict[str, str | None]) -> None:
         for label, concept in ballot.items():
             path = self.path(task, label)
-            if not path.exists():
+            if concept and label not in self.known(task, [label]):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
                 part.write_text(json.dumps({"label": label, "concept": concept}, ensure_ascii=False))

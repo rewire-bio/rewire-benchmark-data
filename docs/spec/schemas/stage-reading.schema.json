@@ -1,0 +1,184 @@
+{
+ "$defs": {
+  "Block": {
+   "additionalProperties": false,
+   "description": "A rectangle of a table's data cells that share one reading. Rows and columns are counted\nfrom 0 in the stored grid, both ends included. A reference says where a cell's subject, quantity\nor condition is named: {\"from\": \"row\", \"columns\": [1]} (those label columns, in the cell's own\nrow), {\"from\": \"column\", \"row\": 0} (that header row, in the cell's own column) or\n{\"text\": \"...\"} (one name for the whole block, as the paper prints it).",
+   "properties": {
+    "first_row": {
+     "title": "First Row",
+     "type": "integer"
+    },
+    "last_row": {
+     "title": "Last Row",
+     "type": "integer"
+    },
+    "first_col": {
+     "title": "First Col",
+     "type": "integer"
+    },
+    "last_col": {
+     "title": "Last Col",
+     "type": "integer"
+    },
+    "category": {
+     "enum": [
+      "result",
+      "aggregate",
+      "difference",
+      "rank",
+      "statistic",
+      "descriptive",
+      "setting",
+      "other"
+     ],
+     "title": "Category",
+     "type": "string"
+    },
+    "subject": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Subject"
+    },
+    "quantity": {
+     "anyOf": [
+      {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Quantity"
+    },
+    "concepts": {
+     "additionalProperties": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "default": {},
+     "title": "Concepts",
+     "type": "object"
+    },
+    "conditions": {
+     "default": [],
+     "items": {
+      "additionalProperties": true,
+      "type": "object"
+     },
+     "title": "Conditions",
+     "type": "array"
+    },
+    "evidence": {
+     "default": "",
+     "title": "Evidence",
+     "type": "string"
+    },
+    "note": {
+     "default": "",
+     "title": "Note",
+     "type": "string"
+    }
+   },
+   "required": [
+    "first_row",
+    "last_row",
+    "first_col",
+    "last_col",
+    "category"
+   ],
+   "title": "Block",
+   "type": "object"
+  },
+  "TableReading": {
+   "additionalProperties": false,
+   "properties": {
+    "table": {
+     "title": "Table",
+     "type": "string"
+    },
+    "reports_results": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Reports Results"
+    },
+    "what": {
+     "default": "",
+     "title": "What",
+     "type": "string"
+    },
+    "blocks": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Block"
+     },
+     "title": "Blocks",
+     "type": "array"
+    },
+    "stop": {
+     "default": "",
+     "title": "Stop",
+     "type": "string"
+    }
+   },
+   "required": [
+    "table"
+   ],
+   "title": "TableReading",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage read: each table of the paper read once, as a whole (kb/pipeline/agent/blocks.py).",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "reader": {
+   "default": "",
+   "title": "Reader",
+   "type": "string"
+  },
+  "tables": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/TableReading"
+   },
+   "title": "Tables",
+   "type": "array"
+  },
+  "cost_usd": {
+   "default": 0.0,
+   "title": "Cost Usd",
+   "type": "number"
+  }
+ },
+ "required": [
+  "work_id"
+ ],
+ "title": "Reading",
+ "type": "object"
+}

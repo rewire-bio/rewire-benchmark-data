@@ -22,11 +22,11 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import arrows, headings, legacy
-from kb.pipeline.agent import harness, step
-from kb.pipeline.contracts import EvalResult, Extraction, Links, RecordBatch, Structured, Work
+from kb.pipeline import arrows, headings, legacy, readings
+from kb.pipeline.agent import blocks, harness, step
+from kb.pipeline.contracts import EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop, out_of_credit
-from kb.pipeline.stages.link import catalogue
+from kb.pipeline.stages.link import catalogue, reader
 
 WRITER = "intake/records.py"
 WRITER_USD = 0.5  # the most the writer's own calls may cost a paper when the metric agent is on
@@ -142,7 +142,7 @@ class RecordsStage(Stage):
     def needs(self) -> tuple[str, ...]:  # type: ignore[override]
         # the structured tables give a split table's later blocks their headings (kb/pipeline/headings.py),
         # and the store toolset hands the agent the same document
-        return ("extract", "link", "structure")
+        return ("extract", "link", "structure", "read")
 
     def ready(self) -> str | None:
         return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
@@ -150,7 +150,7 @@ class RecordsStage(Stage):
     def settings(self) -> dict[str, Any]:
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
-        gate = {} if gated() else {"results_gate": "off"}
+        gate = {**({} if gated() else {"results_gate": "off"}), **reader()}
         if not agent:
             return {**gate, **self.model_route()}
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
@@ -165,6 +165,8 @@ class RecordsStage(Stage):
             Path(__file__),
             Path(headings.__file__),
             Path(arrows.__file__),
+            # how a table reading is applied, and which of its categories are written
+            *([Path(readings.__file__), Path(blocks.__file__)] if reader() else []),
             legacy.KB / WRITER,
             *SYSTEMS,
             *RESULTS,
@@ -185,12 +187,17 @@ class RecordsStage(Stage):
             made = new_source(work)
             source_id = made["id"]
         structured = inputs.get("structure")
+        not_results: list[dict[str, Any]] = []
         if isinstance(structured, Structured):
             placed = getattr(extraction, "files", None) or ctx.settings.get("paper_files", paper_files)(work)
             extraction = headings.headed(extraction, structured.document, placed)
             extraction = headings.told_apart(extraction, structured.document)
             extraction = arrows.tied(extraction, structured.document)
             extraction = headings.captioned(extraction, structured.document)
+            reading = inputs.get("read")
+            if isinstance(reading, Reading):
+                # what each table's reading says of its values; the values it calls no result are left out
+                extraction, not_results = readings.applied(extraction, reading, structured.document)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
@@ -222,17 +229,19 @@ class RecordsStage(Stage):
             tables = structured.document if isinstance(structured, Structured) and document is None else None
             metrics = step.metrics(work, read, runner, vocab, {source_id: title}, document, get, tables)
         doc = extraction.model_dump()
-        left_out: list[dict[str, Any]] = []
+        left_out: list[dict[str, Any]] = not_results
         try:
             if gated():
                 gate = legacy.file("intake/results.py", "kb_intake_results")
-                held = ctx.settings.get("results", gate.judge)(doc["records"], title, session)
-                left_out = [
+                # a table that was read as a whole has had this question answered, block by block
+                asked = [r for r in doc["records"] if not r.get("reading")]
+                held = ctx.settings.get("results", gate.judge)(asked, title, session)
+                left_out = left_out + [
                     {"pred_id": r["pred_id"], "fate": "not_a_result", "holds": held[gate.group_of(r)]}
-                    for r in doc["records"]
+                    for r in asked
                     if gate.group_of(r) in held
                 ]
-                doc["records"] = [r for r in doc["records"] if gate.group_of(r) not in held]
+                doc["records"] = [r for r in doc["records"] if r.get("reading") or gate.group_of(r) not in held]
             out: dict[str, Any] = w.build(
                 doc,
                 source_id,

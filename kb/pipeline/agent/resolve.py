@@ -241,7 +241,7 @@ def match_systems(
 
 def resolve_paper(
     values: list[ExtractedValue], index: Index, title: str, paper: str, catalogue: Any, records: dict, ask: Ask,
-    known: tuple[str, ...] = (), match_names: Any = None,
+    known: tuple[str, ...] = (), match_names: Any = None, subjects: dict[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:  # fmt: skip
     """`known` are the records other values of the paper are already linked to. A name search finds
     a record by its name, and a row called "Union" is not found under "Majority-vote consensus", so
@@ -251,8 +251,10 @@ def resolve_paper(
     match_systems(read, paper, title, catalogue, records, ask, known, match_names)
     out: dict[str, dict[str, Any]] = {}
     for value in values:
-        named = (read.get((tables[value.pred_id], label)) for label in labels_of(value))
-        named = list(named)
+        # the label a table reading calls the subject is tried first (kb/pipeline/readings.py)
+        subject = squash((subjects or {}).get(value.pred_id, ""))
+        ordered = sorted(labels_of(value), key=lambda label: squash(label) != subject) if subject else labels_of(value)
+        named = [read.get((tables[value.pred_id], label)) for label in ordered]
         answer = next((a for a in named if applies(a, value)), None)  # the first label that names a system for it
         if not answer and any(a and a["system"] for a in named):
             # every name read for its labels belongs to another row: the model was asked and named

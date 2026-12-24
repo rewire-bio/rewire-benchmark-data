@@ -42,8 +42,17 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import headings, legacy, writer_rules
-from kb.pipeline.contracts import EvalResult, ExtractedValue, Extraction, LinkDecision, Links, Structured, Work
+from kb.pipeline import headings, legacy, readings, writer_rules
+from kb.pipeline.contracts import (
+    EvalResult,
+    ExtractedValue,
+    Extraction,
+    LinkDecision,
+    Links,
+    Reading,
+    Structured,
+    Work,
+)
 from kb.pipeline.stage import Context, Stage, Stop
 from kb.pipeline.structure import pdf
 from kb.pipeline.structure.store import Index
@@ -152,6 +161,15 @@ def store_paper(work: Work, cat: Any) -> str:
     return work.work_id
 
 
+def reader() -> dict[str, str]:
+    """The agent that reads tables, when the read stage is on: the stages that apply its readings
+    carry it in their version, so an output made with readings is not taken for one made without."""
+    from kb.pipeline.stages import read  # here: that module is imported after this one
+
+    agent = read.chosen()
+    return {"table_reading": ":".join(agent)} if agent else {}
+
+
 def labels_of(rec: dict[str, Any]) -> list[str]:
     """What locates a value: the printed system of a text result, then the table labels."""
     out = [rec["system"]] if rec.get("system") else []
@@ -211,7 +229,7 @@ class LinkStage(Stage):
     name = "link"
     folder = "links"
     output = Links
-    needs = ("extract", "structure")
+    needs = ("extract", "structure", "read")
 
     def settings(self) -> dict[str, Any]:
         matcher = chosen_matcher()
@@ -224,7 +242,7 @@ class LinkStage(Stage):
 
             model = os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL
             # The matching agent's part is left out when it is off, so outputs made without it stay current.
-            return {"matcher": matcher, "model": model, **match_agent.setting(), **self.model_route()}
+            return {"matcher": matcher, "model": model, **match_agent.setting(), **reader(), **self.model_route()}
         return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:
@@ -237,6 +255,7 @@ class LinkStage(Stage):
         # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
+        own += [Path(readings.__file__), AGENT / "blocks.py"] if reader() else []
         return [Path(__file__), Path(headings.__file__), *own, *(LINKING / f for f in files), *rules]
 
     def paid(self, ctx: Context, work: Any) -> Any:
@@ -283,7 +302,7 @@ class LinkStage(Stage):
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=RESOLVE_TOKENS)["data"]
 
             return resolve.resolve_paper(
-                left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names
+                left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names, subjects
             )
 
         # With the matching agent on, step two can look in the knowledge graph (match_agent.py); the
@@ -298,10 +317,32 @@ class LinkStage(Stage):
         # The free matcher's sure links are kept; the model is asked about the values it left unlinked and
         # about the links it made on thin grounds, which stand unless the model reads another system.
         out = {item["id"]: ranked(item, cat) for item in items}
+        # A value a table reading gave a subject (kb/pipeline/readings.py) is linked like any other,
+        # from the labels the extractor gave it, so the questions asked are the ones asked without a
+        # reading. The reading adds two things. A record the free matcher found in a label the reading
+        # does not call the subject (a dataset's name, a setting) is asked about; and of the names
+        # step one read for a value's labels, the one read for the subject label is taken first.
+        reading = inputs.get("read")
+        told = (
+            readings.applied(extraction, reading, structured.document)[0].records
+            if isinstance(reading, Reading)
+            else []
+        )
+        subjects = {rec.pred_id: rec.system for rec in told if readings.told(rec) and rec.system}
+        named_by_reading = {pred_id: resolve.squash(subject) for pred_id, subject in subjects.items()}
         unsure = doubted(items, out, cat)
+        match = legacy.module("link_match")
+        for item in items:
+            system = out[item["id"]].get("system")
+            if system and item["id"] in named_by_reading:
+                found_in = match.system_label(item, cat, system)
+                if resolve.squash(found_in or "") != named_by_reading[item["id"]]:
+                    unsure.add(item["id"])
         for pred_id, found in out.items():
             free = "no record matched by the free matcher" if not found.get("system") else "free match"
             out[pred_id] = {**found, "why": f"{free}, doubted" if pred_id in unsure else free}
+            if pred_id in named_by_reading:
+                out[pred_id]["why"] += "; the table reading said which label names the system"
         left = [
             rec for rec in extraction.records if rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system")
         ]

@@ -1,0 +1,236 @@
+"""A table reading applied to the values extracted from that table (kb/pipeline/agent/blocks.py).
+
+A value printed in a cell that a block holds takes what the block says of the cell: its subject as
+the system, its quantity as the metric, its conditions, and the block's category. The values of a
+figure, or of a table the store holds no cells of (a data file of a repository, a PDF table with no
+cell addresses), are laid out as a grid by their labels and read the same way, unless a stored
+table prints them (`seated`). Values in cells no
+block holds, and text values, are left as extracted.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from kb.pipeline import legacy
+from kb.pipeline.agent import blocks
+from kb.pipeline.contracts import ExtractedValue, Extraction, Reading
+from kb.pipeline.structure.model import Address, Document
+
+Place = tuple[str, str | None, str]
+MARK_CHARS = 2  # a footnote mark is a letter or two
+
+
+def place(address: Address) -> Place:
+    return (address.file, address.member, address.value)
+
+
+def cells(document: Document) -> dict[Place, tuple[str, int, int]]:
+    """Where each stored cell stands: {address: (table id, row, column)}, rows and columns from 0."""
+    return {place(c.address): (t.id, c.row - 1, c.col - 1) for t in document.tables for c in t.cells}
+
+
+def group_of(record: ExtractedValue) -> tuple[str, str] | None:
+    """The table or figure a value was read from, as the results gate names it (kb/intake/results.py)."""
+    return legacy.file("intake/results.py", "kb_intake_results").group_of(record.model_dump())
+
+
+def paths(record: ExtractedValue) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """A value's row labels and column labels. An extractor that gives one list of labels puts the
+    label nearest the value last: that one is taken as the column's."""
+    more = record.model_extra or {}
+    rows, columns = more.get("row_labels"), more.get("column_labels")
+    if rows is None and columns is None:
+        rows, columns = record.labels[:-1], record.labels[-1:]
+    return tuple(str(x) for x in rows or []), tuple(str(x) for x in columns or [])
+
+
+def rebuilt(values: list[ExtractedValue]) -> tuple[list[list[str]], dict[str, tuple[int, int]]]:
+    """A grid from the values of one figure or table whose cells the store does not hold, and where
+    each value stands in it. Rows are the distinct row-label paths and columns the distinct
+    column-label paths, in the order the values give them; the labels fill header rows and label
+    columns, as a printed table has them."""
+    row_paths = list(dict.fromkeys(paths(v)[0] for v in values))
+    column_paths = list(dict.fromkeys(paths(v)[1] for v in values))
+    wide, deep = max(len(p) for p in row_paths), max(len(p) for p in column_paths)
+    grid = [[""] * wide + [(p[level] if level < len(p) else "") for p in column_paths] for level in range(deep)]
+    grid += [[*p, *[""] * (wide - len(p)), *[""] * len(column_paths)] for p in row_paths]
+    at: dict[str, tuple[int, int]] = {}
+    for value in values:
+        row, column = paths(value)
+        r, c = deep + row_paths.index(row), wide + column_paths.index(column)
+        grid[r][c] = grid[r][c] or value.value  # two values under the same labels share the place
+        at[value.pred_id] = (r, c)
+    return grid, at
+
+
+def tokens(text: str) -> list[str]:
+    """The numbers and words of a cell, without the marks around them ("0.71 (0.02)", "0.71*")."""
+    return [t for t in re.split(r"[\s()\[\]±,;*†‡]+", text.strip()) if t]
+
+
+def seated(values: list[ExtractedValue], sheets: dict[str, blocks.Sheet]) -> dict[str, tuple[str, int, int]]:
+    """Where the values of one table stand in a stored table, when the store holds that table and
+    the values only lack its cell addresses (a second file of the same article). The table is the
+    stored one that prints most of the values, at least half of them; a value's cell is the one that
+    prints it and whose row and column carry most of its labels, when one cell does so alone."""
+    best: dict[str, tuple[str, int, int]] = {}
+    for sheet in sheets.values():
+        printed: dict[str, list[tuple[int, int]]] = {}
+        for r, row in enumerate(sheet.rows):
+            for c, cell in enumerate(row):
+                for token in tokens(cell)[:1]:  # the cell's value comes first, its spread after
+                    printed.setdefault(token, []).append((r, c))
+        found: dict[str, tuple[str, int, int]] = {}
+        scored: dict[str, list[tuple[int, int, int]]] = {}
+        for value in values:
+            labels = {blocks.squash(x) for x in value.labels if x}
+            scored[value.pred_id] = sorted(
+                (
+                    -len(
+                        labels
+                        & {blocks.squash(x) for x in [*sheet.rows[r], *(row[c] for row in sheet.rows if c < len(row))]}
+                    ),
+                    r,
+                    c,
+                )
+                for r, c in printed.get(value.value.strip(), [])
+            )
+        # A cell holds one value. The values surest of their cell choose first, so a number printed
+        # in two rows goes to each row's own value and not twice to one row.
+        taken: set[tuple[int, int]] = set()
+        for pred_id in sorted((k for k, v in scored.items() if v), key=lambda k: scored[k][0][0]):
+            free = [x for x in scored[pred_id] if (x[1], x[2]) not in taken]
+            if free and (len(free) == 1 or free[0][0] < free[1][0]):
+                found[pred_id] = (sheet.id, free[0][1], free[0][2])
+                taken.add((free[0][1], free[0][2]))
+        if len(found) > len(best):
+            best = found
+    return best if best and 2 * len(best) >= len(values) else {}
+
+
+class Placed:
+    """Where each extracted value of a paper stands: in a stored table, by its address, or in the
+    grid rebuilt from the values of its figure or table. Text values stand nowhere."""
+
+    def __init__(self, extraction: Extraction, document: Document) -> None:
+        stored = cells(document)
+        tables = {t.id: t for t in document.tables}
+        self.at: dict[str, tuple[str, int, int]] = {}
+        loose: dict[tuple[str, str], list[ExtractedValue]] = {}
+        for record in extraction.records:
+            where = stored.get(place(record.printed_at)) if record.printed_at else None
+            if where:
+                self.at[record.pred_id] = where
+            elif (group := group_of(record)) is not None:
+                loose.setdefault(group, []).append(record)
+        counts: dict[str, int] = {}
+        for table, _, _ in self.at.values():
+            counts[table] = counts.get(table, 0) + 1
+        self.sheets = {table: blocks.Sheet.of(tables[table]) for table in counts}
+        every = {t.id: self.sheets.get(t.id) or blocks.Sheet.of(t) for t in document.tables}
+        for (file, name), values in loose.items():
+            if seats := seated([v for v in values if v.kind == "table"], every):
+                # the store holds this table: its values are read with it, not as a second grid
+                self.at.update(seats)
+                for table, _, _ in seats.values():
+                    self.sheets.setdefault(table, every[table])
+                    counts[table] = counts.get(table, 0) + 1
+                continue
+            sheet = f"values:{file}:{name}"
+            grid, at = rebuilt(values)
+            more = values[0].model_extra or {}
+            caption = next((str(c) for k in ("caption", "figure_caption", "context") if (c := more.get(k))), "")
+            self.sheets[sheet] = blocks.Sheet(sheet, name or file, caption, "", grid)
+            self.at.update({pred_id: (sheet, r, c) for pred_id, (r, c) in at.items()})
+            counts[sheet] = len(values)
+        self.counts = counts
+
+    def most(self, limit: int) -> list[blocks.Sheet]:
+        """The sheets that hold most values, in a fixed order."""
+        return [self.sheets[k] for k in sorted(self.counts, key=lambda k: (-self.counts[k], k))[:limit]]
+
+
+def as_extracted(name: str, labels: list[str]) -> str:
+    """A name read from the grid, in the extractor's spelling where one of the value's own labels is
+    the same text without a trailing mark: the grid keeps a footnote letter the extractor split off
+    ("miRAW" printed with a raised "a")."""
+    key = blocks.squash(name)
+    for label in labels:
+        own = blocks.squash(label)
+        if own and (
+            key == own or (key.startswith(own) and len(key) - len(own) <= MARK_CHARS and len(own) > MARK_CHARS)
+        ):
+            return label.strip()
+    return name
+
+
+def told(record: ExtractedValue) -> dict[str, Any] | None:
+    """What a table reading said of a value, when one did (`applied`)."""
+    return (record.model_extra or {}).get("reading")
+
+
+def applied(extraction: Extraction, reading: Reading, document: Document) -> tuple[Extraction, list[dict[str, Any]]]:
+    """The extraction as the readings have it, and the values they say are not results, as fates.
+
+    A value a block calls a result is rewritten so that the stages after it need no rule of their
+    own: `system` is the subject, `metric` the quantity's printed name, and its labels are the
+    subject, the conditions and the quantity, in that order. What the reading said is kept under
+    `reading`, with the labels as extracted."""
+    read = {t.table: t for t in reading.tables if t.blocks or t.reports_results is False}
+    if not read:
+        return extraction, []
+    placed = Placed(extraction, document)
+    grids = {sheet: placed.sheets[sheet].rows for sheet in read if sheet in placed.sheets}
+    kept: list[ExtractedValue] = []
+    left_out: list[dict[str, Any]] = []
+    for record in extraction.records:
+        where = placed.at.get(record.pred_id)
+        if where is None or where[0] not in read:
+            kept.append(record)
+            continue
+        table, row, col = where
+        if read[table].reports_results is False:
+            left_out.append({"pred_id": record.pred_id, "fate": "not_a_result", "holds": read[table].what})
+            continue
+        said = blocks.facts(read[table], grids[table], row, col)
+        if said is None:
+            kept.append(record)
+            continue
+        if not said["written"]:
+            left_out.append({"pred_id": record.pred_id, "fate": "not_a_result", "holds": said["category"]})
+            continue
+        was = record.model_dump()
+        own = [str(x) for x in was.get("labels") or []]
+        said = {
+            **said,
+            "subject": as_extracted(said["subject"], own),
+            "conditions": [as_extracted(c, own) for c in said["conditions"]],
+            # one spelling of a heading, so the metric step is asked about it once ("Shortfall (%)")
+            "quantity": as_extracted(said["quantity"], own),
+        }
+        if (
+            (varies := was.get("varies"))
+            and said["subject"]
+            and blocks.squash(varies) != blocks.squash(said["subject"])
+        ):
+            # a row printed under the row it varies (kb/pipeline/headings.py): the subject is the row
+            # above, and the row's own label says how it was varied
+            said = {**said, "subject": varies, "conditions": [said["subject"], *said["conditions"]]}
+        note = {**{k: said[k] for k in ("category", "concept", "conditions", "evidence")}, "labels": was.get("labels")}
+        rows = [x for x in [said["subject"], *said["conditions"]] if x]
+        columns = [said["quantity"]] if said["quantity"] else []
+        kept.append(
+            record.model_copy(
+                update={
+                    "system": said["subject"] or None,
+                    "metric": said["quantity"] or None,
+                    "labels": [*rows, *columns],
+                    "row_labels": rows,
+                    "column_labels": columns,
+                    "reading": note,
+                }
+            )
+        )
+    return extraction.model_copy(update={"records": kept}), left_out

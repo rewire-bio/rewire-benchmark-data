@@ -110,6 +110,49 @@ class Extraction(Open):
     records: list[ExtractedValue]
 
 
+# ---------------------------------------------------------------------------------------------- read
+
+# what kind of number a block of cells holds; result, aggregate and difference are written as results
+Category = Literal["result", "aggregate", "difference", "rank", "statistic", "descriptive", "setting", "other"]
+
+
+class Block(Closed):
+    """A rectangle of a table's data cells that share one reading. Rows and columns are counted
+    from 0 in the stored grid, both ends included. A reference says where a cell's subject, quantity
+    or condition is named: {"from": "row", "columns": [1]} (those label columns, in the cell's own
+    row), {"from": "column", "row": 0} (that header row, in the cell's own column) or
+    {"text": "..."} (one name for the whole block, as the paper prints it)."""
+
+    first_row: int
+    last_row: int
+    first_col: int
+    last_col: int
+    category: Category
+    subject: dict[str, Any] | None = None  # the thing whose value this is: a method, model, tool, group
+    quantity: dict[str, Any] | None = None  # what was measured
+    concepts: dict[str, str | None] = {}  # printed quantity name to vocabulary concept, None for none
+    conditions: list[dict[str, Any]] = []  # dataset, task, split or setting
+    evidence: str = ""
+    note: str = ""
+
+
+class TableReading(Closed):
+    table: str  # the stored table's id
+    reports_results: bool | None = None  # None: the session did not say
+    what: str = ""
+    blocks: list[Block] = []
+    stop: str = ""  # how the session ended
+
+
+class Reading(Closed):
+    """Stage read: each table of the paper read once, as a whole (kb/pipeline/agent/blocks.py)."""
+
+    work_id: str
+    reader: str = ""  # "<provider>:<model>", or "" when the stage is off and no table was read
+    tables: list[TableReading] = []
+    cost_usd: float = 0.0
+
+
 # ---------------------------------------------------------------------------------------------- link
 
 Slot = Literal["system", "benchmark", "dataset"]
@@ -262,6 +305,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     Archived,
     Structured,
     Extraction,
+    Reading,
     Links,
     RecordBatch,
     Comparison,

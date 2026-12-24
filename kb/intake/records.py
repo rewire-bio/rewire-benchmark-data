@@ -286,6 +286,16 @@ def read_column(pred: dict, chosen: dict, name: str) -> str:
     return next((x for x in reversed(pred.get("column_labels") or []) if spelling(bare_name(x)) == spelling(name)), "")
 
 
+def told(pred: dict) -> bool:
+    """A value from a table that was read as a whole, whose reading gave what it measures a concept
+    (kb/pipeline/readings.py). Where the reading only read the quantity's printed name, the name is
+    the value's metric label and the rules and the metric step name its concept, as for any value."""
+    concept = (pred.get("reading") or {}).get("concept")
+    # a generic concept ("proportion" for "Frac. hits (%)") is where a reader lands when it does not
+    # know the measure: like the rules' own generic answers, it is left to the metric step
+    return bool(concept) and concept not in GENERIC_METRICS and bool((pred.get("metric") or "").strip())
+
+
 def table_key(pred: dict) -> tuple:
     return (pred.get("file"), pred.get("table_ref") or pred.get("context") or "")
 
@@ -573,7 +583,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         unnamed = {}
         for pred in doc["records"]:
             caption = pred.get("caption") or (captions(pred) if captions else "")
-            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and unsettled(*vocab.metric(pred, caption)):
+            if numeric(pred["value"].strip())[0] is not None and not spread_of(pred) and not told(pred) and unsettled(*vocab.metric(pred, caption)):
                 heading = heading_of(pred, caption, source_id)
                 unnamed.setdefault(heading["id"], heading)
         sentences = list(dict.fromkeys(p["context"] for p in doc["records"] if p["kind"] == "text" and p.get("context")))
@@ -615,16 +625,23 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
+        if told(pred) and pred["reading"]["concept"] in vocab.valid:
+            # the table was read as a whole: the quantity is the one its reading named, under the
+            # concept the reading gave it
+            metric, read_from, metric_label = pred["reading"]["concept"], "reading", pred["metric"].strip()
         printed_metric = ""
         direction = None
-        chosen = decided.get(pred["pred_id"]) or {}
+        # A table read as a whole says which label is the subject: the rules that find the system's
+        # label by position, column or vote are not asked, and the link's record is its parent.
+        by_reading = bool(pred.get("reading")) and bool((pred.get("system") or "").strip())
+        chosen = {} if by_reading else decided.get(pred["pred_id"]) or {}
         if chosen.get("by") == "position" and not (
                 voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column)
                 and numeric(chosen["system_label"])[0] is None and not vocab.heading(chosen["system_label"])):  # "1", "n"
             chosen = {**chosen, "system_label": None, "by": None}
-        if read := read_column(pred, chosen, matches[pred["pred_id"]].get("system_name") or ""):
+        if read := "" if by_reading else read_column(pred, chosen, matches[pred["pred_id"]].get("system_name") or ""):
             chosen = {**chosen, "system_label": read, "by": "reading", "whole": True}
-        elsewhere = read or column_system(pred, chosen, by_column, shared)
+        elsewhere = "" if by_reading else read or column_system(pred, chosen, by_column, shared)
         in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
         # with the system in the column, what the value measures is named by its other labels
         measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]
@@ -636,6 +653,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                 metric_label = ((pred.get("metric") if pred.get("metric") != in_column else "") or measured[-1] or metric).strip()
                 direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
                 counts["metric_from_link"] += 1
+        if not metric and (pred.get("reading") or {}).get("concept") in vocab.valid:
+            # neither the rules nor the metric step named it: the reading's generic concept stands
+            metric, read_from, metric_label = pred["reading"]["concept"], "reading", (pred.get("metric") or "").strip()
         if not metric:
             # A measure the vocabulary does not hold is kept under one concept with its printed name,
             # and listed as a request for a concept of its own.
@@ -655,7 +675,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if label and label != metric_label and not vocab.heading(label):
             counts["system_label_from_link"] += 1
         else:
-            label, label_from = system_label(pred, vocab, coded), "first label"
+            label, label_from = system_label(pred, vocab, coded), "reading of the table" if pred.get("reading") else "first label"
             # The first label is where most tables name the system, but not all: a sheet that repeats
             # the data set in its first column and names the method in its second. Where the link stage
             # read the system's name and one of the value's own labels states it, that label is written.

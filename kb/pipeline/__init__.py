@@ -1,1 +1,1 @@
-"""The paper-to-database pipeline: archive, extract, link, records, compare. See README.md."""
+"""The paper-to-database pipeline: archive, structure, extract, read, link, records, compare. See README.md."""

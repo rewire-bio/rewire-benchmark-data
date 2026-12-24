@@ -196,7 +196,8 @@ def told_apart(doc: Extraction, document: Document) -> Extraction:
             name = written or next(c.text for c in table.cells if c.col == 1 and c.row == rows[cell.row])
             own = first.get(cell.row)
             at = next((i for i, x in enumerate(labels) if squash(x) == own), len(labels))
-            update: dict[str, Any] = {"labels": [*labels[:at], name, *labels[at:]]}
+            # `varies` keeps the name for a table reading, which reads the row's own label from the grid
+            update: dict[str, Any] = {"labels": [*labels[:at], name, *labels[at:]], "varies": name}
             row_labels = (record.model_extra or {}).get("row_labels")
             if isinstance(row_labels, list) and list(labels[: len(row_labels)]) == row_labels:
                 cut = min(at, len(row_labels))

@@ -6,10 +6,10 @@ import types
 import pytest
 
 from kb.pipeline import legacy, stages
-from kb.pipeline.agent import resolve
-from kb.pipeline.contracts import Archived, ExtractedValue, Extraction, Links, RecordBatch, Structured
+from kb.pipeline.agent import harness, resolve
+from kb.pipeline.contracts import Archived, ExtractedValue, Extraction, Links, Reading, RecordBatch, Structured
 from kb.pipeline.stage import Budget, Context, Skip, Stop
-from kb.pipeline.stages import archive, compare, extract, link, records
+from kb.pipeline.stages import archive, compare, extract, link, read, records
 from kb.pipeline.structure import store as structure_store
 from kb.pipeline.structure.model import Document
 
@@ -524,7 +524,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
     assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
-    assert set(handed) == {None} and stage.needs == ("extract", "link", "structure")
+    assert set(handed) == {None} and stage.needs == ("extract", "link", "structure", "read")
     assert set(got) == {"github"}  # the agent is handed the way to read the paper's repositories
     monkeypatch.setenv(step.REPOS, "0")
     stage.run(make_work(), {"extract": EXTRACTION}, linked)
@@ -532,7 +532,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.delenv(step.REPOS)
     # the store toolset: the stage needs the structure stage and hands its document to the agent
     monkeypatch.setenv(step.TOOLSET, "store")
-    assert stage.needs == ("extract", "link", "structure") and stage.settings()["metric_toolset"] == "store"
+    assert stage.needs == ("extract", "link", "structure", "read") and stage.settings()["metric_toolset"] == "store"
     document = Document(work_id="w", parser={"name": "p", "version": "1"}, files=[])
     structured = Structured(document=document, table_reader="", cost_usd=0.0)
     stage.run(make_work(), {"extract": EXTRACTION, "structure": structured}, linked)
@@ -668,8 +668,8 @@ def test_compare_runs_the_check_and_fails_on_lost_pinned_results(ctx, monkeypatc
 
 def test_stage_order_and_aliases():
     order = stages.default()
-    assert [s.name for s in order] == ["archive", "structure", "extract", "link", "records", "compare"]
-    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 5
+    assert [s.name for s in order] == ["archive", "structure", "extract", "read", "link", "records", "compare"]
+    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 6
     with pytest.raises(ValueError, match="no stage named"):
         stages.resolve("nope", order)
     assert all(s.output is not None for s in order) and Archived
@@ -1445,3 +1445,225 @@ def test_a_row_stands_under_nothing_when_no_row_above_prints_its_text_once():
     first = {1: "w/o labels", 2: "w/o labels", 3: "w/o text"}
     assert headings.under(table, 3, first, {"w/o text"}) is None
     assert headings.under(table, 3, first | {1: "Model One"}, {"Model One"}) == 1
+
+
+def read_inputs():
+    """The NAMED paper, its three table values and one text value, and a reading of its table."""
+    sha = hashlib.sha256(NAMED).hexdigest()
+    structured = stored((sha, NAMED))
+    table = structured["structure"].document.tables[0]
+    at = {c.text: c.address for c in table.cells}
+    values = [
+        {"pred_id": "a", "kind": "table", "value": "0.9", "labels": ["HS", "F1"], "printed_at": at["0.9"]},
+        {"pred_id": "b", "kind": "table", "value": "0.8", "labels": ["ToolA", "F1"], "printed_at": at["0.8"]},
+        {"pred_id": "c", "kind": "table", "value": "0.7", "labels": ["HS", "F1"], "printed_at": at["0.7"]},
+        {"pred_id": "d", "kind": "table", "value": "0.6", "labels": ["ToolC"], "table_ref": "T1"},
+    ]
+    extraction = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    block = {
+        "first_row": 1,
+        "last_row": 2,
+        "first_col": 1,
+        "last_col": 1,
+        "category": "result",
+        "subject": {"from": "row", "columns": [0]},
+        "quantity": {"from": "column", "row": 0},
+        "concepts": {"F1": "f1"},
+        "evidence": "HS is the high sensitivity setting",
+    }
+    counts = {**block, "first_row": 3, "last_row": 3, "category": "descriptive"}
+    reading = Reading(
+        work_id="doi:10.1/x",
+        reader="local:m",
+        tables=[{"table": table.id, "reports_results": True, "what": "accuracy", "blocks": [block, counts]}],
+    )
+    return {"extract": extraction, **structured, "read": reading}, table
+
+
+def test_read_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
+    from kb.pipeline.agent.harness import Runner
+    from kb.pipeline.tests.test_agent import result, scripted
+
+    monkeypatch.setattr("kb.pipeline.agent.harness.server_for", lambda tools: {"tools": tools})
+    inputs, table = read_inputs()
+    stage = read.ReadStage()
+    monkeypatch.delenv(read.ENV, raising=False)
+    assert read.chosen() is None and stage.settings() == {} and [f.name for f in stage.code_files()] == ["read.py"]
+    off = stage.run(make_work(), inputs, ctx)
+    assert off == Reading(work_id="doi:10.1/x") and stage.cost(off) == 0.0 and stage.cost(inputs["extract"]) == 0.0
+    assert stage.evaluate(make_work(), off, inputs, ctx).metrics["covered_share"] is None
+    plain = stage.version()
+    monkeypatch.setenv(read.ENV, "claude-sonnet")
+    with pytest.raises(ValueError, match="must be <provider>:<model>"):
+        read.chosen()
+    monkeypatch.setenv(read.ENV, "local:glm-4.7-flash")
+    assert stage.settings() == {"reader": "local:glm-4.7-flash"} and stage.version() != plain
+    # the stages that apply the readings carry the reader in their version
+    assert link.reader() == {"table_reading": "local:glm-4.7-flash"}
+    assert records.RecordsStage().settings()["table_reading"] == "local:glm-4.7-flash"
+    for applies in (records.RecordsStage(), link.LinkStage()):
+        assert {"readings.py", "blocks.py"} <= {f.name for f in applies.code_files()}
+    assert {f.name for f in stage.code_files()} >= {"blocks.py", "blocks.md", "readings.py", "link_metric.py"}
+    script = [
+        ("table", {"reports_results": True, "what": "accuracy of callers"}),
+        (
+            "block",
+            {
+                "first_row": 1,
+                "last_row": 3,
+                "first_col": "B",
+                "last_col": "B",
+                "category": "result",
+                "subject": {"from": "row", "column": "A"},
+                "quantity": {"from": "column", "row": 0},
+                "quantity_concepts": {"F1": "k1"},
+                "evidence": "caption",
+            },
+        ),
+    ]
+    made = {}
+
+    def make_runner(provider, model, cache, cap):
+        made["runner"] = Runner(tmp_path, cap, provider, model, query=scripted(script, result(cost=0.0)))
+        return made["runner"]
+
+    vocab = types.SimpleNamespace(metrics={"F1": ["f1"]}, valid={"f1"}, directions={"f1": "higher"})
+    ctx.settings.update(agent_runner=make_runner, vocab=vocab)
+    ctx.budget = Budget(cap_usd=1.0)
+    out = stage.run(make_work(), inputs, ctx)
+    assert out.reader == "local:glm-4.7-flash" and [t.table for t in out.tables] == [table.id, "values::T1"]
+    assert out.tables[0].blocks[0].concepts == {"F1": "f1"} and made["runner"].purse is ctx.budget
+    evaluation = stage.evaluate(make_work(), out, inputs, ctx)
+    assert evaluation.status == "measured" and evaluation.notes == []
+    assert evaluation.metrics == {
+        "tables_read": 2,  # the table, and the value with no cell address as a grid of its own
+        "blocks": 1,
+        "table_values": 4,
+        "values_in_a_block": 3,
+        "covered_share": 0.75,
+        "not_results": 0,
+        "sessions_without_a_reading": 0,
+    }
+    silent = out.model_copy(
+        update={"tables": [out.tables[0].model_copy(update={"blocks": [], "reports_results": None})]}
+    )
+    assert stage.evaluate(make_work(), silent, inputs, ctx).notes == ["sessions_without_a_reading: 1"]
+    # a paper with no value in a table asks nothing
+    text = ExtractedValue(pred_id="t", kind="text", value="1")
+    text_only = inputs["extract"].model_copy(update={"records": [text]})
+    assert stage.run(make_work(), {**inputs, "extract": text_only}, ctx).tables == []
+
+    def stops(*args):
+        raise harness.BudgetExceeded("the cap is used")
+
+    monkeypatch.setattr(read.blocks, "read_tables", stops)
+    with pytest.raises(Stop, match="the cap is used"):
+        stage.run(make_work(), inputs, ctx)
+
+
+def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    inputs, _ = read_inputs()
+    monkeypatch.setattr(
+        legacy.module("link_model"),
+        "offered",
+        lambda items, cat: {i["id"]: [("model-b", "", "")] for i in items},
+    )
+
+    def catalogue():
+        cat = Cat()
+        cat.store.records["model-b"] = {"name": "ToolB", "description": "a caller"}
+        return cat
+
+    linked.settings["catalogue"] = catalogue
+    asked = []
+
+    class Session:
+        spent = 0.0
+
+        def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
+            text = content[0]["text"]
+            asked.append((prompt, text))
+            names = [x.split(": ", 1)[1] for x in text.splitlines() if x.startswith("Question")]
+            if prompt != resolve.probe.MATCH_PROMPT:
+                # step one reads what system each subject label stands for
+                read = {"HS": "ToolB", "ToolA": "ToolA"}
+                return {
+                    "data": {
+                        "answers": [
+                            {"question": n, "system": read.get(x, ""), "change": "", "quote": f"{x} is printed"}
+                            for n, x in enumerate(names, 1)
+                        ]
+                    }
+                }
+            choice = {"ToolB": "c1", "ToolA": "new"}
+            return {"data": {"answers": [{"question": n, "choice": choice[x]} for n, x in enumerate(names, 1)]}}
+
+    linked.settings["session"] = lambda cap: Session()
+    out = link.LinkStage().run(make_work(), inputs, linked)
+    decided = {d.pred_id: d for d in out.decisions}
+    # the reading named the subject of rows 1 and 2; row 3 is in a block of descriptive numbers
+    assert decided["a"].system == "model-b" and decided["a"].labels == ["HS", "F1"]
+    assert decided["a"].why.startswith(
+        "no record matched by the free matcher; the table reading said which label names the system; "
+        "the model read 'ToolB'"
+    )
+    assert decided["b"].system is None and decided["b"].named == "ToolA" and "step two answered new" in decided["b"].why
+    # the questions are the ones asked with no reading: every value, by the labels the extractor gave
+    assert {"c", "d"} <= set(decided) and "table reading" not in decided["d"].why
+    matched = [text for prompt, text in asked if prompt == resolve.probe.MATCH_PROMPT]
+    assert "HS is printed" in matched[0]
+    # a record the free matcher finds in the subject label stands; one found in another label is asked about
+    match = legacy.module("link_match")
+    monkeypatch.setitem(match.MATCHERS, "ranked", lambda item, cat: {"system": "model-a", "dataset": "ds"})
+    monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
+    free = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
+    assert free["b"].system == "model-a"
+    assert free["b"].why == "free match; the table reading said which label names the system"
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][-1])
+    other = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
+    assert other["b"].why.startswith("free match, doubted; the table reading said which label names the system")
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: None)
+    assert (
+        "doubted"
+        in next(d for d in link.LinkStage().run(make_work(), inputs, linked).decisions if d.pred_id == "b").why
+    )
+    monkeypatch.setitem(match.MATCHERS, "ranked", fake_ranked)
+    monkeypatch.setattr(match, "candidates", fake_candidates)
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][0])
+    # with no reading the stage links as before
+    plain = link.LinkStage().run(make_work(), {**inputs, "read": Reading(work_id="doi:10.1/x")}, linked)
+    assert {d.pred_id for d in plain.decisions} == {"a", "b", "c", "d"}
+    # a fold or class code a record nowhere carries is a system of its own
+    monkeypatch.setattr(resolve, "bare_code", lambda name, record: True)
+    coded = link.LinkStage().run(make_work(), inputs, linked)
+    assert next(d for d in coded.decisions if d.pred_id == "a").system is None
+
+
+def test_records_writes_what_a_table_reading_says(linked):
+    inputs, _ = read_inputs()
+    seen: list[dict] = []
+    gated: list[list[str]] = []
+
+    def build_seen(doc, *args, **kwargs):
+        seen.extend(doc["records"])
+        return {"records": GOOD, "entity_requests": [], "metric_requests": [], "counts": {"written": 1}, "fates": []}
+
+    def results(preds, title, session):
+        gated.append([p["pred_id"] for p in preds])
+        return {("", "T1"): "not asked of a table that was read"}
+
+    linked.settings.update(
+        writer=lambda: types.SimpleNamespace(build=build_seen, Vocab=lambda: "V"),
+        session=lambda cap: types.SimpleNamespace(spent=0.0),
+        results=results,
+        paper_files=lambda work: [],
+    )
+    batch = records.RecordsStage().run(make_work(), inputs, linked)
+    assert gated == [["d"]] and [r["pred_id"] for r in seen] == ["a", "b"]
+    assert seen[0]["system"] == "HS" and seen[0]["metric"] == "F1" and seen[0]["reading"]["concept"] == "f1"
+    assert batch.fates == [
+        {"pred_id": "c", "fate": "not_a_result", "holds": "descriptive"},
+        {"pred_id": "d", "fate": "not_a_result", "holds": "not asked of a table that was read"},
+    ]
+    assert batch.counts["not_a_result"] == 2
