@@ -74,6 +74,7 @@ LISTED = [
     DataSource(name="Loop A", kind="part", part_of="Loop B"),
     DataSource(name="Loop B", kind="part", part_of="Loop A"),
     DataSource(name="External part", kind="part", part_of="ChEMBL 33"),
+    DataSource(name="Davis", kind="benchmark"),
 ]
 
 
@@ -105,6 +106,7 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
             "f": ["Held-out set"],
             "g": ["Loop A"],
             "h": ["External part"],
+            "i": ["Davis"],
         },
     )
     kiba = data_records.entry_id("dataset", "KIBA", "v2")
@@ -196,13 +198,15 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
     outside = data_records.entry_id("dataset", "ChEMBL 33")
     assert data.records[data.of({"pred_id": "h"})["data"]]["links"] == [{"relation": "part_of", "target_id": outside}]
     assert data.records[outside]["description"].startswith("Named in src-x")
+    # the list calls a stored dataset a benchmark: the store's record and its kind stand
+    assert data.of({"pred_id": "i"})["data"] == "ds-davis" and data.of({"pred_id": "i"})["benchmark"] is None
     assert data.of({"pred_id": "z"}) is None
     assert data.summary() == {
-        "data_entries": 13,
-        "data_linked": 2,
+        "data_entries": 14,
+        "data_linked": 3,
         "data_made": len(data.records),
         "data_made_named_as_stored": 2,
-        "values_on_named_data": 9,
+        "values_on_named_data": 11,
         "values_on_a_benchmark_only": 1,
         "values_unnamed": 1,
     }

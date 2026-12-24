@@ -96,9 +96,12 @@ class Named:
         slot = "benchmark" if entry.kind == "benchmark" else "dataset"
         printed = [] if entry.kind == "part" else entry.printed
         item = {"labels": [entry.name, *printed], "locator": "", "paper_title": "", "paper": ""}
-        for rank, entity, _ in self.candidates(item, self.catalogue, slot):
-            if rank[0] >= WHOLE_NAME:
-                return entity
+        # the store's kind stands where the paper's list calls a stored dataset a benchmark, or the reverse
+        other = [] if entry.kind == "part" else ["dataset" if slot == "benchmark" else "benchmark"]
+        for place in [slot, *other]:
+            for rank, entity, _ in self.candidates(item, self.catalogue, place):
+                if rank[0] >= WHOLE_NAME:
+                    return entity
         # A record this paper is a source of, under the name it holds as printed. Only this paper's:
         # a stored record of one paper's cut of a dataset is not the dataset another paper names.
         wanted = {normal(x) for x in item["labels"]}
