@@ -251,7 +251,16 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     unnamed = read[0].blocks[0].model_copy(update={"subject": None, "quantity": None})
     bare = Reading(work_id="w", tables=[read[0].model_copy(update={"blocks": [unnamed]})])
     applied, _ = readings.applied(extraction, bare, document)
-    assert applied.records[0].system is None and applied.records[0].metric is None and applied.records[0].labels == []
+    # what the reading left unnamed stays as extracted, and the labels it did not use are kept
+    assert applied.records[0].system is None and applied.records[0].metric is None
+    assert applied.records[0].labels == ["HS", "F1"]
+    kept = extraction.records[0].model_copy(
+        update={"system": "Ours", "metric": "F1", "labels": ["HS", "F1", "panel b"]}
+    )
+    applied, _ = readings.applied(extraction.model_copy(update={"records": [kept]}), bare, document)
+    assert (applied.records[0].system, applied.records[0].metric) == ("Ours", "F1")
+    applied, _ = readings.applied(extraction.model_copy(update={"records": [kept]}), reading, document)
+    assert applied.records[0].labels == ["HS", "panel b", "F1"] and applied.records[0].system == "HS"
 
 
 def test_values_with_no_stored_cells_are_laid_out_as_a_grid_and_read() -> None:
