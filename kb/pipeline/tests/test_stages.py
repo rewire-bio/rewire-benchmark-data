@@ -483,6 +483,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     from kb.pipeline.agent import harness, step
 
     monkeypatch.setattr(legacy, "exists", lambda rel: True)
+    monkeypatch.setenv(read.ENV, "off")  # the table reading follows the metric agent unless it is switched off
     stage = records.RecordsStage()
     plain = stage.version()
     assert stage.settings() == {}
@@ -1489,6 +1490,11 @@ def test_read_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
     stage = read.ReadStage()
     monkeypatch.delenv(read.ENV, raising=False)
     assert read.chosen() is None and stage.settings() == {} and [f.name for f in stage.code_files()] == ["read.py"]
+    # unset, the stage follows the metric agent; "off" turns it off whatever agent is chosen
+    agents = {"PIPELINE_METRIC_AGENT": "local:glm-4.7-flash"}
+    assert read.chosen(agents) == ("local", "glm-4.7-flash")
+    assert read.chosen({**agents, read.ENV: "local:other"}) == ("local", "other")
+    assert read.chosen({**agents, read.ENV: " Off "}) is None
     off = stage.run(make_work(), inputs, ctx)
     assert off == Reading(work_id="doi:10.1/x") and stage.cost(off) == 0.0 and stage.cost(inputs["extract"]) == 0.0
     assert stage.evaluate(make_work(), off, inputs, ctx).metrics["covered_share"] is None
