@@ -41,7 +41,7 @@ const run = (id: string, checks: AuditCheck[]) => ({
   started_at: "2026-09-19",
   completed_at: "2026-09-19",
   reviewer: "test",
-  review_method: "automated",
+  review_method: "automated" as const,
   verifier_revision: "test",
   scope: "test",
   limitations: [],
@@ -58,7 +58,7 @@ const resolution: AuditResolution = {
 };
 const first = check("check-one");
 const second = check("check-two", { outcome: "supported", checked_at: "2026-09-20", prior_check_ids: ["check-one"] });
-const other = check("check-three", { record_id: "record-two", record_name: "Another Result", record_kind: "evaluation", run_id: "run-two", category: "licence", outcome: "supported", checked_at: "2026-10-01" });
+const other = check("check-three", { record_id: "record-two", record_name: "Another Result", record_kind: "evaluation", run_id: "run-two", category: "metadata", outcome: "supported", checked_at: "2026-10-01" });
 const bundle = (): AuditBundle => ({ schema_version: "1.0", runs: [run("run-one", [first, second])], checks: [first, second], resolutions: [resolution] });
 
 describe("pages of the audit history", () => {
@@ -98,7 +98,7 @@ describe("pages of the audit history", () => {
     expect(ids({})).toEqual(["record-one", "record-two"]);
     expect(ids({ run_id: "run-two" })).toEqual(["record-two"]);
     expect(ids({ outcome: "contradicted" })).toEqual(["record-one"]);
-    expect(ids({ category: "licence" })).toEqual(["record-two"]);
+    expect(ids({ category: "metadata" })).toEqual(["record-two"]);
     expect(ids({ date_from: "2026-09-20" })).toEqual(["record-one", "record-two"]);
     expect(ids({ date_from: "2026-09-21" })).toEqual(["record-two"]);
     expect(ids({ date_to: "2026-09-19" })).toEqual(["record-one"]);

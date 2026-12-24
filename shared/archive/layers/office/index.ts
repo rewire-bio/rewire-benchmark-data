@@ -17,7 +17,7 @@ import { documentLayer } from "./document";
 import { normalisedKinds, officeMediaTypes, readPackage, unsupportedReason, type OfficeKind, type OfficePackage } from "./package";
 import { sheetLayer } from "./sheet";
 
-export { decodeXml, scanXml, textWithin, type XmlHandler } from "./xml";
+export { decodeXml, scanXml, type XmlHandler } from "./xml";
 export {
   detectOffice,
   kindFromNames,
