@@ -199,6 +199,19 @@ class Member(Closed):
     evidence: str = ""
 
 
+class DataSource(Closed):
+    """One benchmark, dataset or named part of one that the paper reports results on."""
+
+    name: str  # the name the paper uses most
+    printed: list[str] = []  # its other spellings in captions, table labels and figure legends
+    kind: str = "dataset"  # benchmark, dataset or part
+    part_of: str = ""  # for a part, the entry it belongs to
+    own: bool = False  # made or assembled by this paper
+    what: str = ""
+    citation: str = ""
+    evidence: str = ""
+
+
 class Cast(Closed):
     """Stage cast: the systems a paper evaluates, listed once for the paper (kb/pipeline/agent/cast.py)."""
 
@@ -206,6 +219,7 @@ class Cast(Closed):
     caster: str = ""  # "<provider>:<model>", or "" when the stage is off and no list was made
     members: list[Member] = []
     not_systems: dict[str, str] = {}  # labels a session took off the readings' subjects, and why
+    data: list[DataSource] = []  # the data the results were measured on, when asked for (PIPELINE_CAST_DATA)
     stops: list[str] = []  # why a session ended early, when one did
     cost_usd: float = 0.0
 
