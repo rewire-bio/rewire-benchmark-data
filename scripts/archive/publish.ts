@@ -143,13 +143,8 @@ export interface PublishPlan {
   by_tag: Record<string, number>;
 }
 
-const compressedBytes = (key: string, root: string): number => {
-  try {
-    return fs.statSync(objectPath(key, root)).size;
-  } catch {
-    return 0;
-  }
-};
+/** The size of the cached file. Called only for a key hasObject() has just read. */
+const compressedBytes = (key: string, root: string): number => fs.statSync(objectPath(key, root)).size;
 
 /** What a run would consider, read off the manifest and the cache. No network
  * and no writes, so the dry run and the real run select identically.

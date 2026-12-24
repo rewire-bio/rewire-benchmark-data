@@ -278,3 +278,13 @@ it("reports an upload that failed and keeps going, and the command exits non-zer
   expect(readManifest(root).get(keys["t0-public"])!.store).toBe("local-cache");
   expect(summary.marked).toBe(3);
 });
+
+it("records the release as a mirror of an object whose home is the bucket", async () => {
+  const root = temporaryRoot();
+  const bytes = Buffer.from("bytes kept in the bucket");
+  const { key } = putObject(bytes, root);
+  await upsertRow(row(key, "t0-public", { bytes: bytes.length, store: "r2" }), root);
+  const summary = await publishObjects({ root, client: fakeClient().client });
+  expect(summary).toMatchObject({ uploaded: 1, marked: 1 });
+  expect(readManifest(root).get(key)).toMatchObject({ store: "r2", mirrors: ["github-release"] });
+});
