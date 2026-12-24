@@ -230,8 +230,18 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
 
 
 R12 = {
-    "bm-atom": {"id": "bm-atom", "kind": "benchmark", "name": "ATOM3D"},
-    "bm-else": {"id": "bm-else", "kind": "benchmark", "name": "OtherBench"},
+    "bm-atom": {
+        "id": "bm-atom",
+        "kind": "benchmark",
+        "name": "ATOM3D",
+        "attributes": {"printed_names": ["ATOM3D tasks"]},
+    },
+    "bm-else": {
+        "id": "bm-else",
+        "kind": "benchmark",
+        "name": "OtherBench",
+        "attributes": {"reported_name": "Other tasks"},
+    },
     "pr-msp": {
         "id": "pr-msp",
         "kind": "protocol",
@@ -293,6 +303,13 @@ def test_a_printed_name_on_a_stored_record_matches_only_within_what_the_record_b
     # under another benchmark, or under none: not that record
     assert of(under("OtherBench"), "MSP") == [data_records.part_id("bm-else", "MSP")]
     assert of([DataSource(name="MSP")], "MSP") == [data_records.entry_id("dataset", "MSP")]
+    # a benchmark's reviewed spellings stand for the benchmark in any paper's list, and its parts follow;
+    # the name one paper reported it under does not
+    assert of(under("ATOM3D tasks"), "MSP") == ["ds-msp"]
+    assert of(
+        [DataSource(name="Other tasks", kind="benchmark"), DataSource(name="MSP", kind="part", part_of="Other tasks")],
+        "MSP",
+    ) == [data_records.part_id(data_records.entry_id("benchmark", "Other tasks"), "MSP")]
     # "Kiba" under no benchmark never lands on another paper's cut, though the catalogue knows the cut by that name
     assert of([DataSource(name="Kiba")], "Kiba") == [data_records.entry_id("dataset", "Kiba")]
 
