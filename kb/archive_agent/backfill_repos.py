@@ -90,9 +90,16 @@ def once(get, token: str | None = None, github=ask_github):
 
     def asked(url, **kw):
         if url not in seen:
-            seen[url] = github(url, token) if token is not None and GITHUB.match(url) else get(url, **kw)
+            try:
+                seen[url] = github(url, token) if token is not None and GITHUB.match(url) else get(url, **kw)
+            except Refused as refusal:
+                # The finder reads any failure as a missing repository, so the refusal is kept for run to raise.
+                asked.refused = refusal
+                raise
+            asked.answers[seen[url][0] == 200] += 1
         return seen[url]
 
+    asked.refused, asked.answers = None, {True: 0, False: 0}
     return asked
 
 
@@ -107,12 +114,12 @@ def new_links(work: dict, raws: list[dict], get) -> list[dict]:
 
 
 def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int | None = None, say=print,
-        token: str | None = None) -> dict:
+        token: str | None = None, github=ask_github) -> dict:
     """Write one upload per paper with a new link under out/inbox/<day>/; return the report. Each paper
     with a new link is said as it is found, so a run that is cut short still shows its work."""
     works, files = rows(index / "works.jsonl"), rows(index / "files.jsonl")
     report = {"papers_read": 0, "papers_with_new_links": 0, "own": 0, "mentioned": 0, "not_read": [], "added": []}
-    get = once(get, token)
+    get = once(get, token, github)
     for work, article_files in papers(works, files)[:limit]:
         raws = [{"role": f["role"], "raw": (archive / f["path"]).read_bytes()} for f in article_files
                 if (archive / f["path"]).is_file()]
@@ -121,6 +128,8 @@ def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int
             continue
         report["papers_read"] += 1
         new = new_links(work, raws, get)
+        if get.refused:
+            raise get.refused
         if not new:
             continue
         report["papers_with_new_links"] += 1
@@ -134,6 +143,7 @@ def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int
         (d / "upload.json").write_text(json.dumps({
             "work_id": work["work_id"], "title": work.get("title"), "requested_by": "repository links from the archived full text",
             "notify_url": None, "files": [], "code_repositories": new}, indent=1) + "\n")
+    report["repositories_found"], report["repositories_not_found"] = get.answers[True], get.answers[False]
     return report
 
 

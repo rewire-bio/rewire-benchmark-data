@@ -73,12 +73,13 @@ class TestBackfill(unittest.TestCase):
     def test_the_command_writes_the_report_and_needs_the_archive(self):
         out = io.StringIO()
         args = ["--index", str(self.root / "index"), "--archive", str(self.root), "--out", str(self.root / "out")]
-        with mock.patch.dict(backfill.os.environ, clear=True), mock.patch.object(backfill.run, "__defaults__", (FakeWeb(WEB).get, None, print, None)), redirect_stdout(out):
+        with mock.patch.dict(backfill.os.environ, clear=True), mock.patch.object(backfill.run, "__defaults__", (FakeWeb(WEB).get, None, print, None, backfill.ask_github)), redirect_stdout(out):
             self.assertEqual(backfill.main(args), 0)
         lines = out.getvalue().splitlines()
         self.assertEqual(lines[0], "doi:10.1/new\town:https://github.com/lab/mytool mentioned:https://github.com/lh3/bwa")
         self.assertEqual(json.loads(lines[-1]), {"added": 2, "mentioned": 2, "not_read": 2, "own": 1, "papers_read": 3,
-                                                 "papers_with_new_links": 2})
+                                                 "papers_with_new_links": 2, "repositories_found": 2,
+                                                 "repositories_not_found": 0})
         self.assertEqual(json.loads((self.root / "out/repo-links.json").read_text())["papers_read"], 3)
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
             backfill.main(["--index", str(self.root / "index")])
@@ -134,6 +135,16 @@ class TestBackfill(unittest.TestCase):
         self.assertEqual(get("https://github.com/lab/mytool")[3], "https://github.com/lab/mytool?api")
         self.assertEqual(get("https://gitlab.com/a/b")[0], 200)
         self.assertEqual(web.asked, ["https://gitlab.com/a/b"])
+        self.assertEqual(get.answers, {True: 2, False: 0})
+
+    def test_a_refusal_stops_the_run_and_is_not_read_as_no_repository(self):
+        def refuse(url, token):
+            raise backfill.Refused("GitHub answered 403 for " + url)
+
+        with self.assertRaises(backfill.Refused):
+            backfill.run(self.root / "index", self.root, self.root / "out", "2026-12-23", FakeWeb(WEB).get, token="t",
+                         github=refuse)
+        self.assertFalse((self.root / "out/inbox").exists())
 
 
 if __name__ == "__main__":
