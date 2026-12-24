@@ -25,6 +25,11 @@ from kb.pipeline.contracts import Cast, EvalResult, Extraction, Reading, Structu
 from kb.pipeline.stage import Context, Stage, Stop
 
 ENV = "PIPELINE_CAST"
+DATA_ENV = "PIPELINE_CAST_DATA"  # set to 1: one more session lists the data the results were measured on
+
+
+def with_data(environ: dict[str, str] | None = None) -> bool:
+    return ((os.environ if environ is None else environ).get(DATA_ENV) or "").strip() not in ("", "0", "off")
 
 
 def chosen(environ: dict[str, str] | None = None) -> tuple[str, str] | None:
@@ -61,11 +66,13 @@ class CastStage(Stage):
 
     def settings(self) -> dict[str, Any]:
         agent = chosen()
-        return {"caster": ":".join(agent)} if agent else {}
+        if not agent:
+            return {}
+        return {"caster": ":".join(agent), **({"data": True} if with_data() else {})}
 
     def code_files(self) -> list[Path]:
         on = [Path(cast.__file__), cast.PROMPT, Path(readings.__file__)] if chosen() else []
-        return [Path(__file__), *on]
+        return [Path(__file__), *on, *([cast.DATA_PROMPT] if on and with_data() else [])]
 
     def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Cast:
         agent = chosen()
@@ -87,6 +94,7 @@ class CastStage(Stage):
                 store_space.space(structured.document),
                 runner,
                 ":".join(agent),
+                with_data(),
             )
         except harness.BudgetExceeded as stop:
             raise Stop(str(stop)) from stop
@@ -115,5 +123,13 @@ class CastStage(Stage):
             "subjects_changed": sum("member" in n for n in notes),
             "sessions_stopped": len(output.stops),
         }
+        if output.data:
+            on = cast.measured_on(as_read(inputs), output)
+            metrics.update(
+                data=len(output.data),
+                data_parts=sum(d.kind == "part" for d in output.data),
+                values_with_data=len(on),
+                data_share=round(len(on) / values, 4) if values else None,
+            )
         notes_out = [f"sessions_stopped: {len(output.stops)}"] if output.stops else []
         return EvalResult(status="measured", metrics=metrics, notes=notes_out)
