@@ -219,6 +219,12 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
         update={"records": [r.model_copy(update={"metric": "f-1"}) for r in named_apart.records]}
     )
     assert [r.metric for r in readings.applied(one_name, reading, document)[0].records] == ["F1", "F1"]
+    # names that are the values' own headings (a tool, a stratum) are not quantities: the block's stands
+    headings = named_apart.model_copy(
+        update={"records": [r.model_copy(update={"metric": r.labels[0]}) for r in named_apart.records]}
+    )
+    assert len({r.metric for r in headings.records}) == 2
+    assert [r.metric for r in readings.applied(headings, reading, document)[0].records] == ["F1", "F1"]
     assert readings.told(applied.records[0]) and readings.told(applied.records[2]) is None
     assert readings.told(applied.records[3]) is None
     spaced = extraction.model_copy(
