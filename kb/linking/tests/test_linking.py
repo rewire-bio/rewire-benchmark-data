@@ -247,6 +247,26 @@ def test_loose_candidates_cover_abbreviations_versions_and_the_title():
     assert catalogue.lookup_short("system", "rf2na", "p-none")
 
 
+def test_a_dataset_name_that_is_a_piece_of_another_name_is_not_the_data():
+    store = Store()
+    catalogue = Catalogue(store, store.reach())
+    base = {"paper": "p-none", "paper_title": "", "locator": ""}
+
+    def data(labels: list[str], locator: str = "") -> set[str]:
+        found = match.candidates({**base, "labels": labels, "locator": locator}, catalogue, "dataset")
+        return {store.records[e]["name"] for _, e, _ in found}
+
+    assert "LipidBlast" in data(["LipidBlast"]) and "LipidBlast" in data(["LipidBlast truth set"])
+    assert "LipidBlast" in data(["AUROC on LipidBlast (missense)"])
+    # a model trained on the data, a feature made from it, a file called after it
+    assert "LipidBlast" not in data(["ProtBERT-LipidBlast"]) and "LipidBlast" not in data(["lipidblast_popEVE"])
+    assert "LipidBlast" not in data(["AUROC"], "results/x_Lipidblast_selection_level.csv; table 1")
+    # printed apart once, the name stands
+    assert "LipidBlast" in data(["ESM-LipidBlast, tested on LipidBlast"])
+    assert match.part_of_a_name("ProtT5-BFD", "bfd") and not match.part_of_a_name("no such name", "bfd")
+    assert match.part_of_a_name("(Smith et al. 2020) Pubchem-Sim", "pubchem")
+
+
 def test_use_case_ties_are_built_scored_and_drafted_by_a_model(tmp_path, monkeypatch, capsys):
     import link_usecase as usecase
     store = Store()
