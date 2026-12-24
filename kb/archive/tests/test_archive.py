@@ -1402,3 +1402,48 @@ def test_a_merge_that_would_lose_a_file_is_refused_and_nothing_is_deleted(tmp_pa
     lines, wrong = merge_works.proof(bucket, report["removed"])
     assert wrong == [f"papers/doi/10.1_t: does not hold {ocfl.sha256(pmc_pdf)[:12]} of pmc:PMC77"] and "2 of 3 files" in lines[0]
     assert merge_works.main(["proof", "--root", str(bucket), "--purged", str(out / "purge.json")]) == 1
+
+
+def test_a_work_with_several_files_of_one_full_text_role_has_exactly_one_default(tmp_path):
+    """Rule A37: the file held first, then the publisher's before a repository's copy, then the
+    smaller sha256; the mark moves when the default is withdrawn or its role corrected."""
+    ours, theirs, late = "b" * 64, "a" * 64, "0" * 64
+    paper = {"work_id": "doi:10.1/d", "kind": "paper", "files": [
+        f(ours, "article-xml", "application/xml", "https://www.publisher.org/a.xml"),
+        f(theirs, "article-xml", "application/xml", "https://europepmc.org/a.xml"),
+        f(late, "article-xml", "application/xml", "https://publisher.org/b.xml"),
+        f("c" * 64, "article-pdf", "application/pdf", "https://publisher.org/a.pdf"),
+        f("d" * 64, "supplement", "text/csv", "https://publisher.org/s.csv")]}
+    held = {"versions": {"v1": {"state": {ours: ["article.xml"], theirs: ["article-2.xml"]}},
+                         "v2": {"state": {ours: ["article.xml"], theirs: ["article-2.xml"], late: ["article-3.xml"]}}}}
+    marked = lambda w: sorted(x["sha256"] for x in w["files"] if x.get("second_copy"))
+    # held first wins over the smallest sha256, and the publisher's copy over Europe PMC's
+    assert marked(migrate.one_default(paper, held)) == sorted([theirs, late])
+    # with nothing held yet, the publisher's copies come first and the smaller sha256 of them is taken
+    assert marked(migrate.one_default(paper, None)) == sorted([theirs, ours])
+    # the default withdrawn or given another role: the mark moves, and a stale mark is taken off
+    once = migrate.one_default(paper, held)
+    gone = {**once, "files": [x for x in once["files"] if x["sha256"] != ours]}
+    assert marked(migrate.one_default(gone, held)) == [late]
+    other = {**once, "files": [{**x, "role": "other"} if x["sha256"] in (ours, theirs) else x for x in once["files"]]}
+    assert marked(migrate.one_default(other, held)) == []
+    alone = {"work_id": "doi:10.1/e", "kind": "paper", "files": [paper["files"][3]]}
+    assert migrate.one_default(alone, None) is alone
+    # two texts of one role that differ by more than a fifth in words are listed for a look
+    counted = {**paper, "files": [{**paper["files"][0], "check": {"words": 1000}}, {**paper["files"][1], "check": {"words": 790}},
+                                  {**paper["files"][2], "check": {"verdict": "ok"}}]}
+    assert migrate.texts_apart([counted, alone]) == [{"work_id": "doi:10.1/d", "role": "article-xml", "words": {theirs: 790, ours: 1000}}]
+    counted["files"][1]["check"]["words"] = 800
+    assert migrate.texts_apart([counted]) == []
+    # a build writes the marks to the index and counts them
+    xml, copy = b"<article>one</article>", b"<article>one, from a repository</article>"
+    objects = store(tmp_path, [xml, copy])
+    w = work("doi:10.1/two", "paper", [xml, copy], [("article-xml", "application/xml", "https://europepmc.org/x.xml"),
+                                                    ("article-xml", "application/xml", "https://publisher.org/x.xml")])
+    report = migrate.migrate([w], objects, None, tmp_path / "out", CREATED, "first")
+    rows = [json.loads(x) for x in (tmp_path / "out/index/files.jsonl").read_text().splitlines()]
+    assert [r["sha256"] for r in rows if r.get("second_copy")] == [ocfl.sha256(xml)]
+    assert report["second_copies"] == 1 and report["texts_apart"] == []
+    # and the next build, reading its own metadata back, changes nothing
+    again = migrate.migrate([w], objects, tmp_path / "out/archive", tmp_path / "out2", CREATED, "again")
+    assert again["outcome"] == {"unchanged": 1} and again["second_copies"] == 1
