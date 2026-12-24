@@ -529,3 +529,48 @@ def test_labels_a_later_session_skipped_are_asked_once_more(monkeypatch: pytest.
     named = metric.nearest_first(headings, ask_all)
     assert named["mcc"] == "matthews-correlation" and named["precision"] is None
     assert [["mcc"]] in asked
+
+
+def test_a_label_answered_in_one_list_is_not_asked_again_in_another(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Dropping one figure moves a paper's labels into other sessions; the answered ones keep their answer."""
+    prompts: list[str] = []
+
+    async def query(prompt: str, options: Any):
+        listed = prompt.split("Labels:")[-1] if "Labels:" in prompt else ""
+        prompts.extend([prompt] if listed else [])
+        asked = [line.split(". ", 1)[1] for line in listed.split("\n") if ". " in line]
+        answers = [
+            {"label": n, "concept": "k2", "locator": "table:Table 1", "quote": "EF1%"}
+            for n, label in enumerate(asked, 1)
+            if label == "EF1%"
+        ]
+        answers += [
+            {"label": n, "concept": "none", "locator": "table:Table 1", "quote": "AUROC"}
+            for n, label in enumerate(asked, 1)
+            if label == "Depth"
+        ]
+        script = [("open", {"locator": "table:Table 1"}), *([("record", {"answers": answers})] if answers else [])]
+        async for m in scripted(script, result(cost=0.0))(prompt, options):
+            yield m
+
+    figure = {"id": "h4", "paper": "p1", "labels": ["Depth"], "caption": HEADINGS[0].get("caption")}
+    runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=query)
+    first, _ = metric.decide([*HEADINGS, figure], Vocab(), runner, {}, {}, spaces={"p1": space()})
+    asked = len(prompts)
+    # the same lists again are the stored sessions, and the first answers stand
+    assert metric.decide([*HEADINGS, figure], Vocab(), runner, {}, {}, spaces={"p1": space()})[0] == first
+    assert len(prompts) == asked
+    assert len(list((tmp_path / "llm").glob("label-*.json"))) == 2  # the two answered; a passed-over label has none
+    # without the figure the list is a new one: only the labels with no answer are asked
+    again, records = metric.decide(HEADINGS, Vocab(), runner, {}, {}, spaces={"p1": space()})
+    assert {k: v for k, v in first.items() if k != "h4"} == again
+    assert len(prompts) == asked + 1 and "EF1%" not in prompts[-1].split("Labels:")[1]
+    assert "1 of " in capsys.readouterr().out
+    # and where every label of a list has its answer, no session is run
+    only = [h for h in HEADINGS if "EF1%" in h["labels"]][:1]
+    only = [{**only[0], "labels": ["EF1%"]}]
+    alone, records = metric.decide(only, Vocab(), runner, {}, {}, spaces={"p1": space()})
+    assert len(prompts) == asked + 1 and alone[only[0]["id"]]["metric"] == first[only[0]["id"]]["metric"]
+    assert records[0]["stop"] == "answered before" and records[0]["cached"]

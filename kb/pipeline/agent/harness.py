@@ -389,14 +389,19 @@ class Runner:
                 print(f"agent did not start ({error}); starting it again")
         raise AssertionError("unreachable")  # pragma: no cover
 
-    def run(self, task: Task) -> dict[str, Any]:
+    def held(self, task: Task) -> Path:
+        """Where the task's session is stored, under this runner's model or one it may reuse; the
+        path under its own model when it is stored under none."""
         key = task_key(self.provider, self.model, self.effort, self.max_turns, task, self.context, self.repeat)
         path = self.cache / "llm" / f"agent-{key}.json"
         for provider, model in () if path.exists() else self.stored_as:
             other = task_key(provider, model, self.effort, self.max_turns, task, None, self.repeat)
             if (self.cache / "llm" / f"agent-{other}.json").exists():
-                path = self.cache / "llm" / f"agent-{other}.json"
-                break
+                return self.cache / "llm" / f"agent-{other}.json"
+        return path
+
+    def run(self, task: Task) -> dict[str, Any]:
+        path = self.held(task)
         stored = json.loads(path.read_text()) if path.exists() else None
         if stored and starved(stored, task) and self.provider in FREE:
             stored = None  # asked again where that costs nothing: the second pass now keeps the tools
