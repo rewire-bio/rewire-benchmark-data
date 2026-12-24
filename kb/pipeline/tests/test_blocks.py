@@ -149,6 +149,10 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
         (
             "block",
             call(first_col="B", last_col="B", subject={"from": "row", "column": "A"}, quantity_concepts={"F1": "f1"}),
+        ),  # asked once what tells the two HS rows apart
+        (
+            "block",
+            call(first_col="B", last_col="B", subject={"from": "row", "column": "A"}, quantity_concepts={"F1": "f1"}),
         ),
     ]
     runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=scripted(script, result(cost=0.0), seen))
@@ -164,6 +168,10 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     ]
     assert len(read) == 1 and read[0].table == table.id and read[0].what == "accuracy of variant callers"
     assert read[0].reports_results is True and len(read[0].blocks) == 1 and read[0].stop
+    block = read[0].blocks[0]
+    assert blocks.alike(block, sheet.rows) == (1, 3)
+    assert blocks.alike(block.model_copy(update={"last_row": 2}), sheet.rows) is None
+    assert blocks.alike(block, [*sheet.rows[:3], ["HS"]]) is None  # a row with nothing printed in the block
     made = blocks.task("A paper", sheet, space, "k1 | f1 | F1 | higher", CONCEPTS)
     assert "Table: Table 1 (locator" in made.prompt and "Caption: Accuracy of callers." in made.prompt
     assert "| 1 | HS | 0.9 |" in made.prompt and made.system.endswith("k1 | f1 | F1 | higher")
@@ -196,6 +204,27 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     }
     assert readings.told(applied.records[0]) and readings.told(applied.records[2]) is None
     assert readings.told(applied.records[3]) is None
+    # values of the same table read from another file, with no cell addresses, are seated in it
+    loose = {"kind": "table", "table_ref": "tbl1", "file": "article.xml"}
+    twin = Extraction(work_id="w", extractor_version="v", records=[
+        {"pred_id": "x", "value": "0.8", "labels": ["ToolA", "F1"], **loose},
+        {"pred_id": "y", "value": "0.7", "labels": ["HS"], **loose},
+        {"pred_id": "z", "value": "0.55", "labels": ["HS"], **loose},  # printed nowhere in it
+    ])  # fmt: skip
+    seats = readings.Placed(twin, document)
+    assert seats.at == {"x": (table.id, 2, 1), "y": (table.id, 3, 1)} and list(seats.sheets) == [table.id]
+    assert readings.applied(twin, reading, document)[0].records[0].system == "ToolA"
+    assert readings.tokens(" 0.71* (0.02) ") == ["0.71", "0.02"]
+    # two cells print the value and carry its labels alike: it is seated in neither
+    both = [["caller", "F1"], ["HS", "0.9"], ["HS", "0.9"], ["ToolA", "0.8"]]
+    pair = Extraction(work_id="w", extractor_version="v", records=[
+        {"pred_id": "x", "value": "0.9", "labels": ["HS"], **loose},
+        {"pred_id": "y", "value": "0.8", "labels": ["ToolA"], **loose},
+    ])  # fmt: skip
+    assert readings.seated(pair.records, {"s": blocks.Sheet("s", "s", "", "", both)}) == {"y": ("s", 3, 1)}
+    # fewer than half of the values are printed in any stored table: the values are their own grid
+    twin.records[0].value, twin.records[1].value = "1.5", "2.5"
+    assert list(readings.Placed(twin, document).sheets) == ["values:article.xml:tbl1"]
     # a block of numbers that are not results, and a table that reports none
     counts = read[0].blocks[0].model_copy(update={"category": "descriptive"})
     described = Reading(work_id="w", tables=[read[0].model_copy(update={"blocks": [counts]})])

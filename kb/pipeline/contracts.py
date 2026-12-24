@@ -112,7 +112,7 @@ class Extraction(Open):
 
 # ---------------------------------------------------------------------------------------------- read
 
-# what kind of number a block of cells holds; the first two are written as results
+# what kind of number a block of cells holds; result, aggregate and difference are written as results
 Category = Literal["result", "aggregate", "difference", "rank", "statistic", "descriptive", "setting", "other"]
 
 

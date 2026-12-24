@@ -31,7 +31,9 @@ from kb.pipeline.structure import store
 from kb.pipeline.structure.model import Table
 
 CATEGORIES = ("result", "aggregate", "difference", "rank", "statistic", "descriptive", "setting", "other")
-WRITTEN = ("result", "aggregate")  # the categories whose cells are written as results
+# The categories whose cells are written as results. A change or difference between two subjects
+# is one: the store and the gold protocol both count it as a result.
+WRITTEN = ("result", "aggregate", "difference")
 SHOWN_ROWS = 45  # rows shown whole; of the rows after them only the first cells, which hold the labels
 LABEL_CELLS = 3
 LISTED_ROWS = 400
@@ -198,6 +200,21 @@ def block_of(args: dict, rows: list[list[str]], before: list[Block], concepts: l
     )
 
 
+def alike(block: Block, rows: list[list[str]]) -> tuple[int, int] | None:
+    """Two rows of a block whose cells in one column the block's labels do not tell apart: the same
+    subject, quantity and conditions. Such cells would be stored as one fact printed twice."""
+    seen: dict[tuple, int] = {}
+    for row in range(block.first_row, min(block.last_row, LISTED_ROWS - 1) + 1):
+        col = block.first_col
+        if not (rows[row][col].strip() if col < len(rows[row]) else ""):
+            continue
+        key = tuple(named(ref, rows, row, col) for ref in (block.subject, block.quantity, *block.conditions))
+        if key in seen:
+            return seen[key], row
+        seen[key] = row
+    return None
+
+
 REF = {"type": ["object", "null"]}
 TABLE_SCHEMA = {
     "type": "object",
@@ -230,6 +247,7 @@ def task(title: str, table: Sheet, space: Workspace, listing: str, concepts: lis
 
     rows = table.rows
     answers: list[dict] = []
+    doubted: list[tuple[int, int]] = []
     transcript = Transcript()
 
     def said(text: str) -> dict:
@@ -251,6 +269,18 @@ def task(title: str, table: Sheet, space: Workspace, listing: str, concepts: lis
         if isinstance(made, str):
             transcript.add("block", args, f"Refused: {made}")
             return said(f"Refused: {made}")
+        same = alike(made, rows) if made.category in WRITTEN and made.subject else None
+        if same and not doubted:
+            # asked once: where the paper does print one fact twice, the same call is taken next time
+            doubted.append(same)
+            text = (
+                f"Refused: rows {same[0]} and {same[1]} get the same subject, quantity and conditions, so their "
+                "cells would be one fact printed twice. If something tells them apart (a group label printed once "
+                "above or beside them, another label column), add it to the subject when it is part of which "
+                "thing was measured, or to condition. If nothing does, call block again unchanged."
+            )
+            transcript.add("block", args, text)
+            return said(text)
         answers.append({"kind": "block", "block": made.model_dump()})  # as stored with the session
         text = f"Recorded block {sum(a['kind'] == 'block' for a in answers)}."
         transcript.add("block", args, text)

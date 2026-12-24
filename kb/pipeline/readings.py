@@ -3,12 +3,14 @@
 A value printed in a cell that a block holds takes what the block says of the cell: its subject as
 the system, its quantity as the metric, its conditions, and the block's category. The values of a
 figure, or of a table the store holds no cells of (a data file of a repository, a PDF table with no
-cell addresses), are laid out as a grid by their labels and read the same way. Values in cells no
+cell addresses), are laid out as a grid by their labels and read the same way, unless a stored
+table prints them (`seated`). Values in cells no
 block holds, and text values, are left as extracted.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from kb.pipeline import legacy
@@ -63,6 +65,49 @@ def rebuilt(values: list[ExtractedValue]) -> tuple[list[list[str]], dict[str, tu
     return grid, at
 
 
+def tokens(text: str) -> list[str]:
+    """The numbers and words of a cell, without the marks around them ("0.71 (0.02)", "0.71*")."""
+    return [t for t in re.split(r"[\s()\[\]±,;*†‡]+", text.strip()) if t]
+
+
+def seated(values: list[ExtractedValue], sheets: dict[str, blocks.Sheet]) -> dict[str, tuple[str, int, int]]:
+    """Where the values of one table stand in a stored table, when the store holds that table and
+    the values only lack its cell addresses (a second file of the same article). The table is the
+    stored one that prints most of the values, at least half of them; a value's cell is the one that
+    prints it and whose row and column carry most of its labels, when one cell does so alone."""
+    best: dict[str, tuple[str, int, int]] = {}
+    for sheet in sheets.values():
+        printed: dict[str, list[tuple[int, int]]] = {}
+        for r, row in enumerate(sheet.rows):
+            for c, cell in enumerate(row):
+                for token in tokens(cell)[:1]:  # the cell's value comes first, its spread after
+                    printed.setdefault(token, []).append((r, c))
+        found: dict[str, tuple[str, int, int]] = {}
+        for value in values:
+            labels = {blocks.squash(x) for x in value.labels if x}
+            scored = sorted(
+                (
+                    (
+                        -len(
+                            labels
+                            & {
+                                blocks.squash(x)
+                                for x in [*sheet.rows[r], *(row[c] for row in sheet.rows if c < len(row))]
+                            }
+                        ),
+                        r,
+                        c,
+                    )
+                    for r, c in printed.get(value.value.strip(), [])
+                ),
+            )
+            if scored and (len(scored) == 1 or scored[0][0] < scored[1][0]):
+                found[value.pred_id] = (sheet.id, scored[0][1], scored[0][2])
+        if len(found) > len(best):
+            best = found
+    return best if best and 2 * len(best) >= len(values) else {}
+
+
 class Placed:
     """Where each extracted value of a paper stands: in a stored table, by its address, or in the
     grid rebuilt from the values of its figure or table. Text values stand nowhere."""
@@ -82,7 +127,15 @@ class Placed:
         for table, _, _ in self.at.values():
             counts[table] = counts.get(table, 0) + 1
         self.sheets = {table: blocks.Sheet.of(tables[table]) for table in counts}
+        every = {t.id: self.sheets.get(t.id) or blocks.Sheet.of(t) for t in document.tables}
         for (file, name), values in loose.items():
+            if seats := seated([v for v in values if v.kind == "table"], every):
+                # the store holds this table: its values are read with it, not as a second grid
+                self.at.update(seats)
+                for table, _, _ in seats.values():
+                    self.sheets.setdefault(table, every[table])
+                    counts[table] = counts.get(table, 0) + 1
+                continue
             sheet = f"values:{file}:{name}"
             grid, at = rebuilt(values)
             more = values[0].model_extra or {}

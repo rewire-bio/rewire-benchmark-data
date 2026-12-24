@@ -6,7 +6,7 @@ For each block give:
 - category: what kind of number the cells hold.
   result: a measured or computed value of some quantity for a subject under study (a method, model, tool, treatment, group) on some data.
   aggregate: an average or total across other printed results.
-  difference: a change, gain, drop or ratio between two subjects or conditions.
+  difference: a change, gain, drop or ratio between two subjects or conditions. Name the quantity as the paper prints it ("Change", "Δ accuracy").
   rank: an ordinal position.
   statistic: a number about another number: the sample count behind a result, a p value, a test statistic, a standard deviation or interval in its own cell.
   descriptive: describes the data, materials or population, not an outcome (sizes, counts, characteristics).
