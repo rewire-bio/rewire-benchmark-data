@@ -22,6 +22,13 @@ What goes in is a list of named fields per stage (`TABLES`), never a copied enve
     made_by    the receipt: for each stage version exported, the commit, settings (which name the
                models used) and output contract it was made with
     name       a search table over the names in the tables above
+    corpus_name   each tagged name counted over every exported paper: its key, the spelling printed
+                  most, kind, papers, mentions, and whether a record holds a spelling of it
+    corpus_holds  the spellings the store's records hold, by key
+    corpus_short  each short form papers define with one long form, and the key it is counted under
+
+The three corpus tables are what `pipeline serve` answers corpus_names from (kb/pipeline/corpus_db.py),
+built here over the exported papers only. A `mention` row's `key` joins it to them.
 
 What stays out: the source store and with it the text of archived files, each stage's `eval` (scored
 against answer keys), run reports, traces and model answers, and papers the bucket index does not
@@ -41,7 +48,11 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+from kb.pipeline import corpus, corpus_db
+from kb.pipeline.contracts import Mentions
+from kb.pipeline.mentions import Names
 from kb.pipeline.serve import NAMES, Derived, read_text
+from kb.pipeline.stages import mentions as mentions_stage
 from kb.pipeline.store import VERSION_FILE
 
 SCHEMA_VERSION = 1
@@ -162,7 +173,7 @@ TABLES: dict[str, tuple[str, ...]] = {
     "output": ("status", "created_at"),
     "value": ("pred_id", "value", "kind", "table_ref", "labels", "unit", "system_printed", "metric_printed",
               "dataset_printed", "address"),
-    "mention": ("text", "kind", "by", "long", "times", "records"),
+    "mention": ("text", "kind", "by", "long", "times", "records", "key"),
     "reading": ("table", "reports_results", "what", "blocks"),
     "member": ("name", "printed", "own", "what", "citation", "variant_of", "evidence"),
     "data": ("name", "printed", "kind", "part_of", "split", "own", "what", "citation", "evidence", "printed_version"),
@@ -172,6 +183,14 @@ TABLES: dict[str, tuple[str, ...]] = {
     "comparison": ("pinned", "comparison_ready", "results", "lacking"),
 }  # fmt: skip
 
+# The tables counted over every exported paper, as kb/pipeline/corpus_db.py names their fields: the
+# export's table, the table it is copied from. Each row also carries the code head.
+CORPUS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "corpus_name": ("name", ("key", "name", "kind", "papers", "mentions", "proper", "held")),
+    "corpus_holds": ("holds", ("key", "record", "kind", "name")),
+    "corpus_short": ("short", ("short", "key")),
+}
+
 
 def listed(index: Path) -> set[str]:
     """The works the bucket index lists. A withdrawn or merged-away work has no line in it."""
@@ -179,8 +198,16 @@ def listed(index: Path) -> set[str]:
         return {json.loads(line)["work_id"] for line in fh if line.strip()}
 
 
-def export(root: Path, out: Path, head: str, index: Path | None = None, created_at: str = "") -> dict[str, Any]:
-    """Write the extracted data under `root` to `out`. Returns what was written, by table."""
+def export(
+    root: Path,
+    out: Path,
+    head: str,
+    index: Path | None = None,
+    created_at: str = "",
+    record_names: Callable[[], Names] = mentions_stage.record_names,
+) -> dict[str, Any]:
+    """Write the extracted data under `root` to `out`. Returns what was written, by table.
+    `record_names` gives the spellings the store's records hold, for the corpus counts."""
     derived = Derived(root, text=False)
     assert set(ROWS) == set(derived.stages), "a stage's output has no rows here: add it to ROWS and TABLES"
     keep = listed(index) if index else None
@@ -193,11 +220,12 @@ def export(root: Path, out: Path, head: str, index: Path | None = None, created_
         columns = ", ".join(f'"{f}"' for f in (*EVERY, *fields))
         db.execute(f'create table "{table}"({columns})')
         db.execute(f'create index "{table}_work" on "{table}"(work_id)')
+    for table, (_, fields) in CORPUS.items():
+        db.execute(f'create table "{table}"({", ".join(f'"{f}"' for f in (*fields, "head"))})')
     db.execute("create table made_by(stage, version, head, git_commit, created_at, contract, settings)")
     db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work_id unindexed)")
     counts: Counter[str] = Counter()
     versions: set[tuple[str, str]] = set()
-    left_out = 0
 
     def put(table: str, work_id: str, stage: str, version: str, row: Row) -> None:
         fields = TABLES[table]
@@ -206,10 +234,20 @@ def export(root: Path, out: Path, head: str, index: Path | None = None, created_
         counts[table] += 1
 
     listing = derived.listing()
-    for work_id in sorted({w for works in listing.values() for w in works}):
-        if keep is not None and work_id not in keep:
-            left_out += 1
-            continue
+    works = sorted({w for works in listing.values() for w in works})
+    left_out = sum(1 for w in works if keep is not None and w not in keep)
+    works = [w for w in works if keep is None or w in keep]
+    # the names counted over the exported papers, and the key each spelling is counted under
+    printed = [(w, derived.envelope(w, "mentions")) for w in works]
+    mentions = [(w, Mentions.model_validate(env.payload)) for w, env in printed if env and env.status == "ok"]
+    key = corpus.joined(mentions)[0]
+    counted = corpus_db.build(mentions, record_names())
+    for table, (source, fields) in CORPUS.items():
+        for row in counted.execute(f'select {", ".join(fields)} from "{source}" order by 1, 2').fetchall():
+            db.execute(f'insert into "{table}" values({", ".join("?" * (len(row) + 1))})', [*map(clip, row), head])
+            counts[table] += 1
+    counted.close()
+    for work_id in works:
         for stage in derived.stages:
             env = derived.envelope(work_id, stage)
             if env is None:
@@ -219,6 +257,8 @@ def export(root: Path, out: Path, head: str, index: Path | None = None, created_
             if env.status != "ok":
                 continue
             for table, row in ROWS[stage](env.payload):
+                if table == "mention":
+                    row["key"] = key(row["text"])
                 put(table, work_id, stage, env.version, row)
             names = {(kind, " ".join(text.split())) for kind, text in NAMES.get(stage, lambda p: ())(env.payload)}
             db.executemany(

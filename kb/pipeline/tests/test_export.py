@@ -49,7 +49,7 @@ def test_rule_the_export_is_its_own_file_and_changes_nothing_else(root, tmp_path
     seen = export.export(root, path, HEAD)
     assert snapshot(root) == before and [p.name for p in path.parent.iterdir()] == ["extracted.sqlite"]
     assert seen["rows"]["value"] == 4 and seen["rows"]["paper"] == 2 and seen["papers_not_in_the_index"] == 0
-    assert tables(path) == sorted(["made_by", "meta", "name", *export.TABLES])
+    assert tables(path) == sorted(["made_by", "meta", "name", *export.TABLES, *export.CORPUS])
 
 
 def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root, tmp_path):  # noqa: F811
@@ -87,7 +87,7 @@ def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root,
         return []
 
     seen = 0
-    for table in [*export.TABLES, "name", "meta", "made_by"]:
+    for table in [*export.TABLES, *export.CORPUS, "name", "meta", "made_by"]:
         for row in rows(path, f'select * from "{table}"'):
             for text in texts(list(row.values())):
                 seen += 1
@@ -212,3 +212,48 @@ def test_every_stage_but_the_source_store_has_rows_and_the_command_writes_the_fi
         {"stage": "cast", "status": "skipped"}
     ]
     assert rows(out, "select count(*) n from member where work_id = 'doi:10.1/skipped'") == [{"n": 0}]
+
+
+def test_the_names_counted_over_the_exported_papers_are_in_the_file(tmp_path):
+    """The corpus tables `pipeline serve` answers from, built over the exported papers only, and the
+    key that joins each mention to them."""
+
+    def tagged(text, **more):
+        return {"text": text, "kind": "dataset", "by": "tagger", "place": "p1", "role": "body", **more}
+
+    put(tmp_path, PAPER, "mentions", {"work_id": PAPER, "mentions": [
+        tagged("Protein Data Bank"), tagged("PDB"), tagged("PDB", by="abbreviation", kind="", long="Protein Data Bank"),
+        tagged("Model A", kind="system"),
+    ]})  # fmt: skip
+    put(
+        tmp_path,
+        OTHER,
+        "mentions",
+        {"work_id": OTHER, "mentions": [tagged("the PDB"), tagged("Model-A", kind="system")]},
+    )
+    put(tmp_path, "doi:10.1/unlisted", "mentions", {"work_id": "doi:10.1/unlisted", "mentions": [tagged("Model A")]})
+    put(tmp_path, "doi:10.1/failed", "mentions", {"work_id": "doi:10.1/failed", "mentions": []}, status="error")
+    index = tmp_path / "index"
+    index.mkdir()
+    (index / "works.jsonl").write_text(
+        "".join(json.dumps({"work_id": w}) + "\n" for w in (PAPER, OTHER, "doi:10.1/failed"))
+    )
+    held = {"modela": {("model-a", "system"): "Model A"}}
+    path = tmp_path / "extracted.sqlite"
+    seen = export.export(tmp_path, path, HEAD, index, record_names=lambda: held)
+    assert seen["papers_not_in_the_index"] == 1
+    assert (seen["rows"]["corpus_name"], seen["rows"]["corpus_holds"], seen["rows"]["corpus_short"]) == (2, 1, 1)
+    counted = rows(path, "select key, name, kind, papers, held, head from corpus_name order by key")
+    assert counted == [
+        {"key": "modela", "name": "Model A", "kind": "system", "papers": 2, "held": 1, "head": HEAD},
+        {"key": "proteindatabank", "name": "PDB", "kind": "dataset", "papers": 2, "held": 0, "head": HEAD},
+    ]
+    assert rows(path, "select key, record, name from corpus_holds") == [
+        {"key": "modela", "record": "model-a", "name": "Model A"}
+    ]
+    assert rows(path, "select short, key from corpus_short") == [{"short": "pdb", "key": "proteindatabank"}]
+    # every spelling of a name carries the one key, so a mention joins to its count
+    joined = rows(
+        path, "select distinct m.text from mention m join corpus_name c on c.key = m.key where c.name = 'PDB'"
+    )
+    assert sorted(r["text"] for r in joined) == ["PDB", "Protein Data Bank", "the PDB"]
