@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from kb.pipeline import runner
+from kb.pipeline import legacy, runner
 from kb.pipeline.contracts import Envelope
 from kb.pipeline.stage import Budget, Context, Stage, fingerprint
+from kb.pipeline.stages import link as link_stage
 from kb.pipeline.stages import records as records_stage
 from kb.pipeline.store import Store, legacy_slug, slug
 
@@ -122,7 +123,22 @@ def test_a_stage_that_reads_the_work_runs_again_when_that_part_changes(tmp_path,
     renamed = make_work().model_copy(update={"title": "Another"})
     stages[0].of_work = lambda work: "unused by a stage that needs nothing"
     assert statuses(runner.run([renamed], [stages[0], Citing("b", ("a",))], store, ctx))[1] == ("b", "ok", False)
-    assert records_stage.RecordsStage().of_work(make_work()) == {"source": "src-x"}
+
+
+def test_a_changed_entity_record_reruns_link_and_records(tmp_path, monkeypatch):
+    """Both stages read the store's entity records, which no stage hands them (rule P2)."""
+    (tmp_path / "datasets.jsonl").write_text('{"id": "d1", "name": "KIBA"}\n')
+    (tmp_path / "notes.txt").write_text("not a record file")
+    monkeypatch.setattr(legacy, "entities", lambda: legacy.entities_sha(tmp_path))
+    before = [link_stage.LinkStage().of_work(make_work()), records_stage.RecordsStage().of_work(make_work())]
+    assert before[1]["source"] == "src-x" and before[0] == {"entities": before[1]["entities"]}
+    (tmp_path / "notes.txt").write_text("still not a record file")
+    assert link_stage.LinkStage().of_work(make_work()) == before[0]
+    (tmp_path / "datasets.jsonl").write_text(
+        '{"id": "d1", "name": "KIBA", "attributes": {"printed_names": ["Kiba"]}}\n'
+    )
+    after = [link_stage.LinkStage().of_work(make_work()), records_stage.RecordsStage().of_work(make_work())]
+    assert after[0] != before[0] and after[1] != before[1]
 
 
 def test_a_lost_stage_blocks_only_the_stages_that_need_it(tmp_path, ctx):

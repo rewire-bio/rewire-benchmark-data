@@ -508,7 +508,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | P1 | A stage MUST validate its payload when writing and its inputs when reading. | `kb/pipeline/tests/test_runner.py::test_a_changed_contract_reruns_the_stage` |
-| P2 | Changed code, settings, contract or inputs MUST give a new output. A stored output of another version MUST NOT be overwritten. | `kb/pipeline/tests/test_runner.py::test_a_new_version_writes_a_new_folder`, `kb/pipeline/tests/test_runner.py::test_a_changed_upstream_output_reruns_the_stages_after_it` |
+| P2 | Changed code, settings, contract or inputs MUST give a new output. A stored output of another version MUST NOT be overwritten. The record store counts as an input of a stage that reads it: the link and records stages key their output by a hash of the store's entity files (`data/entities/*.jsonl`), so a corrected record reruns both. The stored evaluations and results they also read are not in that hash. | `kb/pipeline/tests/test_runner.py::test_a_new_version_writes_a_new_folder`, `kb/pipeline/tests/test_runner.py::test_a_changed_upstream_output_reruns_the_stages_after_it`, `kb/pipeline/tests/test_runner.py::test_a_changed_entity_record_reruns_link_and_records` |
 | P3 | A stage MUST read only the outputs it declares, the store and the record store. | `kb/pipeline/runner.py::needs` |
 | P4 | Every stage MUST have an eval. It SHOULD cost nothing to run. | `kb/pipeline/stage.py::evaluate` |
 | P5 | An error MUST be reported and MUST NOT be stored as an output. | `kb/pipeline/tests/test_runner.py::test_an_error_is_reported_not_stored` |
