@@ -1456,7 +1456,7 @@ describe("a refresh whose comment GitHub refuses", () => {
     };
     f.deps.github.comment = refuse;
     f.deps.github.addLabels = refuse;
-    f.deps.log = (m: string) => void said.push(m);
+    f.deps.log = (m?: string) => void said.push(String(m));
     return said;
   };
 

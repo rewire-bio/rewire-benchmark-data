@@ -440,3 +440,89 @@ describe("knowledge-graph failures after startup", () => {
     expect(line).toContain('"links":[{"relation":"derived_from","target_id":"m1"},{"relation":"used_by","target_id":"a"}]');
   });
 });
+
+describe("the graph at its edges", () => {
+  const fixture = (name: string) => JSON.parse(fs.readFileSync(`${FIXTURES}/${name}`, "utf8"));
+  /** The fixture folder with its proposal and verification changed. */
+  const fixturesWith = (change: (proposal: any, verification: any) => void) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "intake-kg-fixtures-"));
+    const proposal = fixture("proposal.json");
+    const verification = fixture("verification.json");
+    change(proposal, verification);
+    for (const name of ["issue.json", "fetches.json"]) fs.copyFileSync(`${FIXTURES}/${name}`, path.join(dir, name));
+    fs.writeFileSync(path.join(dir, "proposal.json"), JSON.stringify(proposal));
+    fs.writeFileSync(path.join(dir, "verification.json"), JSON.stringify(verification));
+    return dir;
+  };
+
+  it("refuses a tool it does not have, a record linked to itself and an export it cannot read", async () => {
+    const { kg } = fakeKg();
+    await expect(kgTools(kg).handle("kg_delete", {})).rejects.toThrow("unknown tool kg_delete");
+
+    const built = [{ id: "b-model-x", key: "e1", kind: "model", name: "X" }];
+    const verification = { entities: [{ key: "e1", name: "X", links: [{ relation: "variant_of", target: "e1", verdict: "supported", locator: "paper, section 1" }] }] };
+    expect(resolveLinks({ built, verification, entities: [{ key: "e1", name: "X" }], known: new Map() }).rejected.map((r) => r.reason)).toEqual(["a record cannot link to itself"]);
+
+    const garbled = { upsert: async () => ({}), remove: async () => ({}), exportBatch: async () => ({ exported: true, batch: 'not json\n{"id":"m1"}\n' }) };
+    const out = await draftThroughKg(garbled as never, [{ id: "m1", kind: "model", name: "M" }]);
+    expect(out.error).toContain("draft_export did not match the batch; records outside it: ");
+
+    expect(kgStatusLines({ used: true, release: "r", failures: [{ step: "startup_probe", error: "timed out" }] }).join("\n")).toContain("startup_probe failed (timed out).");
+  });
+
+  it("says duplicate when the store holds every entity, by a ruling or for want of one", async () => {
+    const dir = fixturesWith((proposal, verification) => {
+      proposal.entities = proposal.entities.slice(0, 2);
+      verification.entities = verification.entities.slice(0, 2);
+      // The second entity keeps one of its two rulings: the other possible duplicate has none.
+      verification.entities[1].duplicates = verification.entities[1].duplicates.slice(0, 1);
+    });
+    const { kg } = fakeKg({ fails: (name) => name === "draft_export" });
+    const result = await main(["--dry-run", "--fixtures", dir, "--root", tempRoot(), "--no-store-checks"], {}, { now, log: quiet, kg });
+    expect(result.outcome).toBe("skipped: duplicate");
+    expect(result.dropped.map((d: any) => d.duplicate)).toEqual(["cell-type-20261009-model-uce", "discovery-model-evo-2"]);
+    expect(result.dropped[1].reason).toBe('possible duplicate in the store with no ruling: discovery-model-evo-2 ("Evo 2")');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("answers the verifier's store lookups, a failed one and one past the limit, in one message", async () => {
+    const { kg } = fakeKg();
+    const sent: any[] = [];
+    const structured = [fixture("proposal.json"), fixture("verification.json")];
+    const lookups = [
+      { type: "tool_use", id: "t1", name: "kg_search", input: { text: "Evo", kinds: ["model"] } },
+      { type: "tool_use", id: "t2", name: "kg_delete" },
+      ...Array.from({ length: 7 }, (_, i) => ({ type: "tool_use", id: `t${i + 3}`, name: "kg_describe", input: { id: "catalog-model-evo-2" } })),
+    ];
+    let verifyTurns = 0;
+    const anthropic = {
+      beta: { messages: { stream: (req: any) => ({ finalMessage: async () => {
+        const usage = { input_tokens: 100, output_tokens: 10 };
+        if (req.model.startsWith("claude-haiku")) return { model: req.model, stop_reason: "end_turn", content: [{ type: "text", text: "notes" }], usage };
+        verifyTurns += 1;
+        sent.push(structuredClone(req.messages));
+        return verifyTurns === 1
+          ? { model: req.model, stop_reason: "tool_use", content: [{ type: "text", text: "Looking the model up." }, ...lookups], usage }
+          : { model: req.model, stop_reason: "end_turn", content: [{ type: "text", text: "verified" }], usage };
+      } }) } },
+      messages: { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(structured.shift()) }], usage: { input_tokens: 10, output_tokens: 10 } }) },
+    };
+    const fetches = fixture("fetches.json");
+    const github = { getIssue: async () => fixture("issue.json"), pullsFor: async () => [], comment: async () => {} };
+    const logged: string[] = [];
+    const result = await main(["--issue", "9998", "--report-only", "--root", tempRoot(), "--no-store-checks"], { ANTHROPIC_API_KEY: "test" }, {
+      anthropic, github, kg, now, log: (m: string) => void logged.push(m),
+      fetch: async (url: string) => (fetches[url]?.error ? new Response("no", { status: 403 }) : new Response(`bytes of ${url}`, { status: 200, headers: { "content-type": "text/html" } })),
+    });
+    expect(result.outcome).toBe("ready: pull request not opened in this mode");
+    expect(verifyTurns).toBe(2);
+    const [, assistant, answers] = sent[1];
+    expect(assistant.content).toHaveLength(10);
+    expect(answers.content.map((r: any) => r.tool_use_id)).toEqual(lookups.map((l) => l.id));
+    expect(JSON.parse(answers.content[0].content).map((h: any) => h.id)).toEqual(["catalog-model-evo-2", "discovery-model-evo-2"]);
+    expect(answers.content[1]).toEqual({ type: "tool_result", tool_use_id: "t2", content: "The lookup failed: unknown tool kg_delete", is_error: true });
+    expect(answers.content[7].is_error).toBeUndefined();
+    expect(answers.content[8]).toEqual({ type: "tool_result", tool_use_id: "t9", content: "No more store lookups in this run. Finish the verification with what you have.", is_error: true });
+    expect(logged).toContain("verify tool kg_delete {} (error)");
+  });
+});

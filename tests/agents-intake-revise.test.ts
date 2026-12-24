@@ -960,7 +960,7 @@ describe("a revision at its edges", () => {
     again.deps.github.addLabels = refuse;
     again.deps.github.comment = refuse;
     const said: string[] = [];
-    again.deps.log = (m: string) => void said.push(m);
+    again.deps.log = (m?: string) => void said.push(String(m));
     const handed = await revise(again);
     expect(handed.outcome).toMatch(/^needs-tim: /);
     expect(said.join("\n")).toContain("Could not label the pull request (403 Resource not accessible by integration).");
@@ -969,7 +969,7 @@ describe("a revision at its edges", () => {
     const done = fakes();
     done.deps.github.comment = refuse;
     const told: string[] = [];
-    done.deps.log = (m: string) => void told.push(m);
+    done.deps.log = (m?: string) => void told.push(String(m));
     expect((await revise(done)).outcome).toBe("revised");
     expect(told.join("\n")).toContain("Could not comment on the pull request (403 Resource not accessible by integration).");
   });
