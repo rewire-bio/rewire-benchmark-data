@@ -7,6 +7,8 @@ Not benchmark results:
 - biological or clinical measurements that are findings, not scores of a method: expression levels, gene or dependency scores of cell lines, effect sizes of a treatment, survival of patient groups;
 - listings from a database or web portal;
 - hyperparameters, settings and resource tables that describe a method without measuring it;
+- raw outputs of a method, one row per test item: a predicted value and a true label for each mutation, sequence, sample or molecule. A result is a score over a set of items, not the items themselves;
+- comparisons of methods with each other that score neither: pairwise p-values or agreement between two methods;
 - documentation: usage tables, file lists, test lists.
 
 Answer for the table or figure as a whole. When part of it is results, answer that it is results. When you cannot tell, answer that it is results: a result dropped by mistake is worse than a kept value that is not one.
