@@ -1444,6 +1444,7 @@ def test_a_work_with_several_files_of_one_full_text_role_has_exactly_one_default
     rows = [json.loads(x) for x in (tmp_path / "out/index/files.jsonl").read_text().splitlines()]
     assert [r["sha256"] for r in rows if r.get("second_copy")] == [ocfl.sha256(xml)]
     assert report["second_copies"] == 1 and report["texts_apart"] == []
+    assert report["defaults"] == {"doi:10.1/two article-xml": "article.xml"}
     # and the next build, reading its own metadata back, changes nothing
     again = migrate.migrate([w], objects, tmp_path / "out/archive", tmp_path / "out2", CREATED, "again")
     assert again["outcome"] == {"unchanged": 1} and again["second_copies"] == 1

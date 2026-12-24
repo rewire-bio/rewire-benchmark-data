@@ -379,6 +379,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
     (index / "withdrawn.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in gone_rows))
     merged_rows.sort(key=lambda r: r["work_id"])
     (index / "merged.jsonl").write_text("".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in merged_rows))
+    several = {(r["work_id"], r["role"]) for r in file_rows if r.get("second_copy")}
     report = {
         "built_at": created, "message": message, "first_run": first,
         "works": len(all_works), "indexed_works": len(work_rows), "outcome": dict(sorted(outcome.items())),
@@ -397,6 +398,8 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "roles_corrected": sum(1 for r in file_rows if r.get("role_was")),
         # Rule A37: files that are not their work's default of a full-text role, and the works to look at.
         "second_copies": sum(1 for r in file_rows if r.get("second_copy")),
+        "defaults": {f"{r['work_id']} {r['role']}": r["name"] for r in file_rows
+                     if not r.get("second_copy") and (r["work_id"], r["role"]) in several},
         "texts_apart": texts_apart(all_works),
         # What the byte check said of each file held as an article (rule A33); "none" was never checked.
         "article_checks": dict(sorted(collections.Counter(
