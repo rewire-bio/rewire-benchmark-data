@@ -1526,16 +1526,16 @@ def test_read_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
     ctx.settings.update(agent_runner=make_runner, vocab=vocab)
     ctx.budget = Budget(cap_usd=1.0)
     out = stage.run(make_work(), inputs, ctx)
-    assert out.reader == "local:glm-4.7-flash" and [t.table for t in out.tables] == [table.id]
+    assert out.reader == "local:glm-4.7-flash" and [t.table for t in out.tables] == [table.id, "values::T1"]
     assert out.tables[0].blocks[0].concepts == {"F1": "f1"} and made["runner"].purse is ctx.budget
     evaluation = stage.evaluate(make_work(), out, inputs, ctx)
     assert evaluation.status == "measured" and evaluation.notes == []
     assert evaluation.metrics == {
-        "tables_read": 1,
+        "tables_read": 2,  # the table, and the value with no cell address as a grid of its own
         "blocks": 1,
-        "table_values": 3,
+        "table_values": 4,
         "values_in_a_block": 3,
-        "covered_share": 1.0,
+        "covered_share": 0.75,
         "not_results": 0,
         "sessions_without_a_reading": 0,
     }
@@ -1544,7 +1544,8 @@ def test_read_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
     )
     assert stage.evaluate(make_work(), silent, inputs, ctx).notes == ["sessions_without_a_reading: 1"]
     # a paper with no value in a table asks nothing
-    text_only = inputs["extract"].model_copy(update={"records": inputs["extract"].records[3:]})
+    text = ExtractedValue(pred_id="t", kind="text", value="1")
+    text_only = inputs["extract"].model_copy(update={"records": [text]})
     assert stage.run(make_work(), {**inputs, "extract": text_only}, ctx).tables == []
 
     def stops(*args):

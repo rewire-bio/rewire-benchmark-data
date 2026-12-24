@@ -18,6 +18,7 @@ For each block give:
 - condition: where the dataset, task, split or setting of each cell is named, in the same forms, as a list (there may be several: an outer row group and a column header); empty when none.
 - evidence: a short quote that settles the reading, with its place (a locator, "caption" or "grid").
 
+Use only what the table and the paper say. When neither names the quantity or the subject, give null: do not fill it in from what is usual elsewhere.
 A label printed once for a group of rows stands for every row under it until the next one. When a level of labels mixes kinds (most are subjects but some are not), label by the majority and list the labels that break it in note.
 Call table once, with whether the table as a whole reports results, then block for each block.
 

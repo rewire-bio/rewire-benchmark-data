@@ -1,4 +1,4 @@
-"""Stage read: each table that holds an extracted value is read once, as a whole.
+"""Stage read: each table and figure that holds an extracted value is read once, as a whole.
 
 Input: the structured document and the extraction. Output: one reading per table (kb/pipeline/agent/
 blocks.py): whether it reports results, and blocks of cells with their category and where their
@@ -26,7 +26,7 @@ from kb.pipeline.contracts import EvalResult, Extraction, Reading, Structured, W
 from kb.pipeline.stage import Context, Stage, Stop
 
 ENV = "PIPELINE_TABLE_READING"
-MAX_TABLES = 80  # of one paper; the tables with most values are read
+MAX_TABLES = 80  # tables and figures of one paper; those with most values are read
 
 
 def chosen(environ: dict[str, str] | None = None) -> tuple[str, str] | None:
@@ -65,14 +65,7 @@ class ReadStage(Stage):
         if not agent:
             return Reading(work_id=work.work_id)
         document = structured.document
-        at = readings.cells(document)
-        values: dict[str, int] = {}
-        for record in extraction.records:
-            where = at.get(readings.place(record.printed_at)) if record.printed_at else None
-            if where:
-                values[where[0]] = values.get(where[0], 0) + 1
-        most = set(sorted(values, key=lambda table: -values[table])[:MAX_TABLES])
-        tables = [t for t in document.tables if t.id in most]
+        tables = readings.Placed(extraction, document).most(MAX_TABLES)
         if not tables:
             return Reading(work_id=work.work_id, reader=":".join(agent))
         vocab = ctx.settings.get("vocab") or legacy.file("intake/records.py", "kb_intake_records").Vocab()
@@ -100,8 +93,7 @@ class ReadStage(Stage):
         extraction, structured = inputs["extract"], inputs["structure"]
         assert isinstance(extraction, Extraction) and isinstance(structured, Structured)
         applied, left_out = readings.applied(extraction, output, structured.document)
-        at = readings.cells(structured.document)
-        in_tables = sum(bool(r.printed_at and readings.place(r.printed_at) in at) for r in extraction.records)
+        in_tables = len(readings.Placed(extraction, structured.document).at)
         covered = sum(readings.told(r) is not None for r in applied.records) + len(left_out)
         silent = sum(not t.blocks and t.reports_results is None for t in output.tables)
         metrics: dict[str, float | int | None] = {

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,23 @@ READING = ("contents", "find", "open", "rows")
 AT_ONCE = 5  # sessions of one paper asked at once
 
 PROMPT = Path(__file__).with_name("blocks.md")  # the instructions; the vocabulary listing follows them
+
+
+@dataclass
+class Sheet:
+    """What a session is shown of one table: a stored table, or the grid rebuilt from the values
+    extracted from a figure or from a table the store holds no cells of (kb/pipeline/readings.py)."""
+
+    id: str
+    label: str
+    caption: str
+    footnotes: str
+    rows: list[list[str]]
+
+    @classmethod
+    def of(cls, table: Table) -> Sheet:
+        return cls(table.id, table.label or table.id, table.caption, table.footnotes, store.grid_of(table))
+
 
 NUDGE = "You stopped before labelling. Call table, then block for each block of data cells."
 
@@ -73,7 +91,11 @@ def shown(rows: list[list[str]]) -> str:
             f"(rows from {SHOWN_ROWS} on show their first {LABEL_CELLS} cells only; the rows tool gives any row)"
         )
     if len(rows) > LISTED_ROWS:
-        lines.append(f"({len(rows) - LISTED_ROWS} more rows, to row {len(rows) - 1})")
+        last = LISTED_ROWS - 1
+        lines.append(
+            f"({len(rows) - LISTED_ROWS} more rows, to row {len(rows) - 1}; a block that ends on row {last} holds "
+            "the rows after it too)"
+        )
     return "\n".join(line[:LINE_CHARS] for line in lines)
 
 
@@ -201,12 +223,12 @@ BLOCK_SCHEMA = {
 }
 
 
-def task(title: str, table: Table, space: Workspace, listing: str, concepts: list[str]) -> Task:
+def task(title: str, table: Sheet, space: Workspace, listing: str, concepts: list[str]) -> Task:
     """The session that reads one table. Its answers are {"kind": "table", ...} once and one
     {"kind": "block", "block": a Block as a dict} per accepted block."""
     from claude_agent_sdk import tool
 
-    rows = store.grid_of(table)
+    rows = table.rows
     answers: list[dict] = []
     transcript = Transcript()
 
@@ -238,7 +260,7 @@ def task(title: str, table: Table, space: Workspace, listing: str, concepts: lis
     prompt = "\n".join(
         [
             f"Paper: {title}",
-            f"Table: {table.label or table.id} (locator {table.id}, {len(rows)} rows)",
+            f"Table: {table.label} (locator {table.id}, {len(rows)} rows)",
             f"Caption: {(table.caption or '(none stored)')[:CAPTION_CHARS]}",
             f"Footnotes: {(table.footnotes or '(none)')[:FOOTNOTE_CHARS]}",
             "",
@@ -260,11 +282,11 @@ def task(title: str, table: Table, space: Workspace, listing: str, concepts: lis
 
 
 def read_tables(
-    title: str, tables: list[Table], space: Workspace, runner: Runner, listing: str, concepts: list[str]
+    title: str, tables: list[Sheet], space: Workspace, runner: Runner, listing: str, concepts: list[str]
 ) -> list[TableReading]:
     """One session per table, AT_ONCE at a time; the readings come back in the tables' order."""
 
-    def one(table: Table) -> TableReading:
+    def one(table: Sheet) -> TableReading:
         made = task(title, table, space, listing, concepts)
         record = runner.run(made)
         answers = record["answers"]
@@ -322,8 +344,15 @@ def concept_of(block: Block, quantity: str) -> str | None:
 
 def facts(reading: TableReading, rows: list[list[str]], row: int, col: int) -> dict[str, Any] | None:
     """What the reading says of the cell at (row, col), counted from 0: None when no block holds it."""
+    # in a table longer than the rows listed, a block that ends on the last listed row runs to the end
+    open_end = LISTED_ROWS - 1 if len(rows) > LISTED_ROWS else None
     block = next(
-        (b for b in reading.blocks if b.first_row <= row <= b.last_row and b.first_col <= col <= b.last_col), None
+        (
+            b
+            for b in reading.blocks
+            if b.first_row <= row and (row <= b.last_row or b.last_row == open_end) and b.first_col <= col <= b.last_col
+        ),
+        None,
     )
     if block is None:
         return None

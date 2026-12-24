@@ -45,7 +45,10 @@ def test_columns_and_the_grid_as_shown() -> None:
     assert "| 1 | Set one | HS | 0.9 | 10 |" in short and "more rows" not in short and "rows from" not in short
     long = blocks.shown([["name", "x", "y", "z", "w"], *([f"m{n}", "a|b", "1", "2", "3"] for n in range(450))])
     assert "| 44 | m43 | a/b | 1 | 2 | 3 |" in long and "| 45 | m44 | a/b | 1 | ... |" in long
-    assert "(51 more rows, to row 450)" in long and "rows from 45 on show their first 3 cells only" in long
+    assert (
+        "(51 more rows, to row 450; a block that ends on row 399 holds the rows after it too)" in long
+        and "rows from 45 on show their first 3 cells only" in long
+    )
     assert "| 46 | m45 | a |" in blocks.shown([["n", "v"], *([f"m{n}", "a"] for n in range(50))])  # a narrow table
 
 
@@ -136,6 +139,7 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     sha = hashlib.sha256(NAMED).hexdigest()
     document = stored((sha, NAMED))["structure"].document
     table = document.tables[0]
+    sheet = blocks.Sheet.of(table)
     seen: list = []
     script = [
         ("find", {"query": "callers"}),
@@ -149,7 +153,7 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     ]
     runner = Runner(tmp_path, 0.0, "local", "glm-4.7-flash", query=scripted(script, result(cost=0.0), seen))
     space = store_space.space(document)
-    read = blocks.read_tables("A paper", [table], space, runner, "k1 | f1 | F1 | higher", CONCEPTS)
+    read = blocks.read_tables("A paper", [sheet], space, runner, "k1 | f1 | F1 | higher", CONCEPTS)
     assert [t.name for t in seen[0].mcp_servers["task"]["tools"]] == [
         "contents",
         "find",
@@ -160,11 +164,11 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     ]
     assert len(read) == 1 and read[0].table == table.id and read[0].what == "accuracy of variant callers"
     assert read[0].reports_results is True and len(read[0].blocks) == 1 and read[0].stop
-    made = blocks.task("A paper", table, space, "k1 | f1 | F1 | higher", CONCEPTS)
+    made = blocks.task("A paper", sheet, space, "k1 | f1 | F1 | higher", CONCEPTS)
     assert "Table: Table 1 (locator" in made.prompt and "Caption: Accuracy of callers." in made.prompt
     assert "| 1 | HS | 0.9 |" in made.prompt and made.system.endswith("k1 | f1 | F1 | higher")
     # stored with the session: the same reading comes back with no session run
-    again = blocks.read_tables("A paper", [table], space, runner, "k1 | f1 | F1 | higher", CONCEPTS)
+    again = blocks.read_tables("A paper", [sheet], space, runner, "k1 | f1 | F1 | higher", CONCEPTS)
     assert again == read and runner.counts["cached"] == 1
 
     at = {c.text: c.address for c in table.cells}
@@ -176,7 +180,8 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     ]
     extraction = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
     reading = Reading(work_id="doi:10.1/x", reader="local:m", tables=read)
-    assert readings.tables_with_values(extraction, document) == [table.id]
+    placed = readings.Placed(extraction, document)
+    assert [s.id for s in placed.most(5)] == [table.id] and placed.at["a"] == (table.id, 1, 1) and "d" not in placed.at
     applied, left_out = readings.applied(extraction, reading, document)
     assert left_out == [] and [r.pred_id for r in applied.records] == ["a", "b", "h", "d"]
     first = applied.records[0].model_dump()
@@ -207,3 +212,53 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     bare = Reading(work_id="w", tables=[read[0].model_copy(update={"blocks": [unnamed]})])
     applied, _ = readings.applied(extraction, bare, document)
     assert applied.records[0].system is None and applied.records[0].metric is None and applied.records[0].labels == []
+
+
+def test_values_with_no_stored_cells_are_laid_out_as_a_grid_and_read() -> None:
+    document = stored((hashlib.sha256(NAMED).hexdigest(), NAMED))["structure"].document
+    chart = {"kind": "figure", "figure_id": "Figure 2", "file": "p.pdf", "figure_caption": "Recall by caller."}
+    values = [
+        {"pred_id": "f1", "value": "0.5", "labels": ["cohort A", "HS"], **chart},
+        {"pred_id": "f2", "value": "0.6", "labels": ["cohort A", "ToolA"], **chart},
+        {"pred_id": "f3", "value": "0.7", "labels": ["cohort B", "HS"], **chart},
+        {"pred_id": "f4", "value": "0.8", "labels": ["cohort B", "HS"], **chart},  # printed under the same labels
+        # a data file's rows: two label columns and a header of two levels
+        {"pred_id": "g1", "kind": "table", "table_ref": "runs.csv", "file": "runs.csv", "value": "1", "labels": [],
+         "row_labels": ["set 1", "HS"], "column_labels": ["test", "F1"]},
+        {"pred_id": "g2", "kind": "table", "table_ref": "runs.csv", "file": "runs.csv", "value": "2", "labels": [],
+         "row_labels": ["ToolA"], "column_labels": ["n"]},
+        {"pred_id": "t", "kind": "text", "value": "3", "labels": []},
+    ]  # fmt: skip
+    extraction = Extraction(work_id="w", extractor_version="v", records=values)
+    placed = readings.Placed(extraction, document)
+    figure, data = placed.sheets["values:p.pdf:Figure 2"], placed.sheets["values:runs.csv:runs.csv"]
+    assert figure.rows == [["", "HS", "ToolA"], ["cohort A", "0.5", "0.6"], ["cohort B", "0.7", ""]]
+    assert figure.caption == "Recall by caller." and figure.label == "Figure 2"
+    assert data.rows == [["", "", "test", "n"], ["", "", "F1", ""], ["set 1", "HS", "1", ""], ["ToolA", "", "", "2"]]
+    assert placed.at["f4"] == placed.at["f3"] == ("values:p.pdf:Figure 2", 2, 1) and "t" not in placed.at
+    assert [s.id for s in placed.most(1)] == ["values:p.pdf:Figure 2"] and len(placed.most(9)) == 2
+    # the tool is on the other axis of the chart: the reading says so, and the values follow it
+    block = blocks.block_of(
+        {"first_row": 1, "last_row": 2, "first_col": "B", "last_col": "C", "category": "result",
+         "subject": {"from": "column", "row": 0}, "quantity": {"text": "Recall"},
+         "quantity_concepts": {"Recall": "recall"}, "condition": [{"from": "row", "column": "A"}],
+         "evidence": "caption"},
+        figure.rows, [], CONCEPTS,
+    )  # fmt: skip
+    reading = Reading(work_id="w", tables=[TableReading(table=figure.id, reports_results=True, blocks=[block])])
+    applied, left_out = readings.applied(extraction, reading, document)
+    by_id = {r.pred_id: r for r in applied.records}
+    assert left_out == [] and (by_id["f2"].system, by_id["f2"].metric) == ("ToolA", "Recall")
+    assert by_id["f2"].labels == ["ToolA", "cohort A", "Recall"] and by_id["f4"].system == "HS"
+    assert readings.told(by_id["g1"]) is None and by_id["g1"].model_extra["row_labels"] == ["set 1", "HS"]
+    # a table longer than the rows a session is shown: its last block runs to the end
+    long = [["name", "score"], *([f"m{n}", "1"] for n in range(blocks.LISTED_ROWS + 20))]
+    open_ended = Block(
+        first_row=1, last_row=blocks.LISTED_ROWS - 1, first_col=1, last_col=1, category="result",
+        subject={"from": "row", "columns": [0]},
+    )  # fmt: skip
+    told = blocks.facts(TableReading(table="t", blocks=[open_ended]), long, blocks.LISTED_ROWS + 10, 1)
+    assert told["subject"] == f"m{blocks.LISTED_ROWS + 9}"
+    assert blocks.facts(TableReading(table="t", blocks=[open_ended]), long[:50], 49, 1)["subject"] == "m48"
+    closed = open_ended.model_copy(update={"last_row": 5})
+    assert blocks.facts(TableReading(table="t", blocks=[closed]), long, 6, 1) is None

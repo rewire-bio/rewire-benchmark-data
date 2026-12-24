@@ -1,17 +1,19 @@
 """A table reading applied to the values extracted from that table (kb/pipeline/agent/blocks.py).
 
 A value printed in a cell that a block holds takes what the block says of the cell: its subject as
-the system, its quantity as the metric, its conditions, and the block's category. Values in cells no
-block holds, and values of figures and text, are left as extracted.
+the system, its quantity as the metric, its conditions, and the block's category. The values of a
+figure, or of a table the store holds no cells of (a data file of a repository, a PDF table with no
+cell addresses), are laid out as a grid by their labels and read the same way. Values in cells no
+block holds, and text values, are left as extracted.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from kb.pipeline import legacy
 from kb.pipeline.agent import blocks
 from kb.pipeline.contracts import ExtractedValue, Extraction, Reading
-from kb.pipeline.structure import store
 from kb.pipeline.structure.model import Address, Document
 
 Place = tuple[str, str | None, str]
@@ -26,11 +28,72 @@ def cells(document: Document) -> dict[Place, tuple[str, int, int]]:
     return {place(c.address): (t.id, c.row - 1, c.col - 1) for t in document.tables for c in t.cells}
 
 
-def tables_with_values(extraction: Extraction, document: Document) -> list[str]:
-    """The ids of the stored tables that hold an extracted value, in the document's order."""
-    at = cells(document)
-    held = {at[place(r.printed_at)][0] for r in extraction.records if r.printed_at and place(r.printed_at) in at}
-    return [t.id for t in document.tables if t.id in held]
+def group_of(record: ExtractedValue) -> tuple[str, str] | None:
+    """The table or figure a value was read from, as the results gate names it (kb/intake/results.py)."""
+    return legacy.file("intake/results.py", "kb_intake_results").group_of(record.model_dump())
+
+
+def paths(record: ExtractedValue) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """A value's row labels and column labels. An extractor that gives one list of labels puts the
+    label nearest the value last: that one is taken as the column's."""
+    more = record.model_extra or {}
+    rows, columns = more.get("row_labels"), more.get("column_labels")
+    if rows is None and columns is None:
+        rows, columns = record.labels[:-1], record.labels[-1:]
+    return tuple(str(x) for x in rows or []), tuple(str(x) for x in columns or [])
+
+
+def rebuilt(values: list[ExtractedValue]) -> tuple[list[list[str]], dict[str, tuple[int, int]]]:
+    """A grid from the values of one figure or table whose cells the store does not hold, and where
+    each value stands in it. Rows are the distinct row-label paths and columns the distinct
+    column-label paths, in the order the values give them; the labels fill header rows and label
+    columns, as a printed table has them."""
+    row_paths = list(dict.fromkeys(paths(v)[0] for v in values))
+    column_paths = list(dict.fromkeys(paths(v)[1] for v in values))
+    wide, deep = max(len(p) for p in row_paths), max(len(p) for p in column_paths)
+    grid = [[""] * wide + [(p[level] if level < len(p) else "") for p in column_paths] for level in range(deep)]
+    grid += [[*p, *[""] * (wide - len(p)), *[""] * len(column_paths)] for p in row_paths]
+    at: dict[str, tuple[int, int]] = {}
+    for value in values:
+        row, column = paths(value)
+        r, c = deep + row_paths.index(row), wide + column_paths.index(column)
+        grid[r][c] = grid[r][c] or value.value  # two values under the same labels share the place
+        at[value.pred_id] = (r, c)
+    return grid, at
+
+
+class Placed:
+    """Where each extracted value of a paper stands: in a stored table, by its address, or in the
+    grid rebuilt from the values of its figure or table. Text values stand nowhere."""
+
+    def __init__(self, extraction: Extraction, document: Document) -> None:
+        stored = cells(document)
+        tables = {t.id: t for t in document.tables}
+        self.at: dict[str, tuple[str, int, int]] = {}
+        loose: dict[tuple[str, str], list[ExtractedValue]] = {}
+        for record in extraction.records:
+            where = stored.get(place(record.printed_at)) if record.printed_at else None
+            if where:
+                self.at[record.pred_id] = where
+            elif (group := group_of(record)) is not None:
+                loose.setdefault(group, []).append(record)
+        counts: dict[str, int] = {}
+        for table, _, _ in self.at.values():
+            counts[table] = counts.get(table, 0) + 1
+        self.sheets = {table: blocks.Sheet.of(tables[table]) for table in counts}
+        for (file, name), values in loose.items():
+            sheet = f"values:{file}:{name}"
+            grid, at = rebuilt(values)
+            more = values[0].model_extra or {}
+            caption = next((str(c) for k in ("caption", "figure_caption", "context") if (c := more.get(k))), "")
+            self.sheets[sheet] = blocks.Sheet(sheet, name or file, caption, "", grid)
+            self.at.update({pred_id: (sheet, r, c) for pred_id, (r, c) in at.items()})
+            counts[sheet] = len(values)
+        self.counts = counts
+
+    def most(self, limit: int) -> list[blocks.Sheet]:
+        """The sheets that hold most values, in a fixed order."""
+        return [self.sheets[k] for k in sorted(self.counts, key=lambda k: (-self.counts[k], k))[:limit]]
 
 
 def told(record: ExtractedValue) -> dict[str, Any] | None:
@@ -48,12 +111,12 @@ def applied(extraction: Extraction, reading: Reading, document: Document) -> tup
     read = {t.table: t for t in reading.tables if t.blocks or t.reports_results is False}
     if not read:
         return extraction, []
-    at = cells(document)
-    grids = {t.id: store.grid_of(t) for t in document.tables if t.id in read}
+    placed = Placed(extraction, document)
+    grids = {sheet: placed.sheets[sheet].rows for sheet in read if sheet in placed.sheets}
     kept: list[ExtractedValue] = []
     left_out: list[dict[str, Any]] = []
     for record in extraction.records:
-        where = at.get(place(record.printed_at)) if record.printed_at else None
+        where = placed.at.get(record.pred_id)
         if where is None or where[0] not in read:
             kept.append(record)
             continue
