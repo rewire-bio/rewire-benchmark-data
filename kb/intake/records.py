@@ -237,14 +237,22 @@ def origin_of(pred: dict, caption: str) -> str:
     return "author_reported" if own else "unreported"
 
 
-def column_system(pred: dict, chosen: dict) -> str:
-    """The column label that names a table value's system, where the link stage found a record
-    through it or through the same place of the table's other values: a table with its models in the columns and benchmarks in the rows ("Spanish" under
-    "gpt-oss-120b"). The extractor names the row's own label as the system of every table value,
-    which is a default there and not a reading. "" for any other value."""
+def column_system(pred: dict, chosen: dict, tables: set = frozenset()) -> str:
+    """The column label that names a table value's system: a table with its models in the columns
+    and benchmarks in the rows ("Spanish" under "gpt-oss-120b"). The extractor names the row's own
+    label as the system of every table value, which is a default there and not a reading. The link
+    stage must have found a record under the column label as a whole ("BLAST ρ" over a column of
+    correlations with BLAST is a metric heading), or have put the value's system at the place where
+    such values of its table (`tables`) hold theirs. "" for any other value."""
     label = chosen.get("system_label") or ""
-    in_column = pred.get("kind") == "table" and label in (pred.get("column_labels") or [])
-    return label if in_column and label != (pred.get("system") or "").strip() else ""
+    if pred.get("kind") != "table" or label not in (pred.get("column_labels") or []) or label == (pred.get("system") or "").strip():
+        return ""
+    named = chosen.get("whole") if chosen.get("by") == "record" else table_key(pred) in tables
+    return label if named else ""
+
+
+def table_key(pred: dict) -> tuple:
+    return (pred.get("file"), pred.get("table_ref") or pred.get("context") or "")
 
 
 def heading_of(pred: dict, caption: str, paper: str) -> dict:
@@ -513,6 +521,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     in_repository: dict[tuple, list[Decimal]] = {}
     reused: set[str] = set()
     dropped: list[dict] = []
+    # tables where the link stage found a record under a column label that is the record's name
+    by_column = {table_key(p) for p in doc["records"] if (decided.get(p["pred_id"]) or {}).get("by") == "record"
+                 and column_system(p, decided[p["pred_id"]])}
     for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
@@ -530,7 +541,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}
-        in_column = column_system(pred, chosen)
+        in_column = column_system(pred, chosen, by_column)
         # with the system in the column, what the value measures is named by its other labels
         measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]
         if unsettled(metric, read_from, metric_label):

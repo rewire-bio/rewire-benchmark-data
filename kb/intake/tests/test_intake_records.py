@@ -281,20 +281,25 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
         return {**base, "row_labels": [row], "column_labels": [column], "system": row, **more}
 
     rows = [cell("p1", "80.6", "Spanish", "Model-X"), cell("p2", "70.1", "Spanish", "Other-Y"),
-            cell("p3", "0.5", "Net", "AUROC"), cell("p4", "3", "Spanish", "Model-X", kind="text")]
+            cell("p3", "0.5", "Net", "AUROC"), cell("p4", "3", "Spanish", "Model-X", kind="text"),
+            # a metric heading that holds a known system's name, in another table: the row is the system
+            cell("p5", "0.4", "Net", "BLAST rho", context="Table 2"), cell("p6", "0.3", "Net2", "BLAST rho", context="Table 2")]
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
 
     def decide(items, predictions, catalogue):
-        return {"p1": {"system": "model-x", "system_label": "Model-X", "by": "record"},
+        return {"p1": {"system": "model-x", "system_label": "Model-X", "by": "record", "whole": True},
                 "p2": {"system": None, "system_label": "Other-Y", "by": "position"},
                 "p3": {"system": None, "system_label": "Net", "by": "position"},
-                "p4": {"system": "model-x", "system_label": "Model-X", "by": "record"}}
+                "p4": {"system": "model-x", "system_label": "Model-X", "by": "record", "whole": True},
+                "p5": {"system": "blast", "system_label": "BLAST rho", "by": "record", "whole": False},
+                "p6": {"system": None, "system_label": "BLAST rho", "by": "position"}}
     matcher = lambda q, c: {"system": "model-x"} if "Model-X" in q["labels"] else {}  # noqa: E731
     out = records.build(doc, "src-x", "T", Catalogue(), matcher, records.Vocab(), decide=decide)
     fates = {f["pred_id"]: f for f in out["fates"]}
     assert (fates["p1"]["label"], fates["p2"]["label"], fates["p3"]["label"]) == ("Model-X", "Other-Y", "Net")
     assert fates["p1"]["system"] == "model-x" and fates["p1"]["metric_label"] == "Spanish"  # the row says what is measured
     assert fates["p4"]["label"] == "Spanish"  # a sentence's system is a reading, kept
+    assert (fates["p5"]["label"], fates["p6"]["label"]) == ("Net", "Net2")
     assert records.column_system(rows[2], {"system_label": "Net"}) == ""
 
 
