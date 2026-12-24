@@ -1,0 +1,41 @@
+record_id	kind	stored_name	printed_name	within_id	within_name	printed_in
+atom3d-dataset-atom3d-lba	dataset_subset	ATOM3D LBA (ATOM3D split)	LBA	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+atom3d-dataset-atom3d-lep	dataset_subset	ATOM3D LEP (ATOM3D split)	LEP	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+atom3d-dataset-atom3d-msp	dataset_subset	ATOM3D MSP (ATOM3D split)	MSP	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+atom3d-dataset-atom3d-pip	dataset_subset	ATOM3D PIP (ATOM3D split)	PIP	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+atom3d-dataset-atom3d-psr	dataset_subset	ATOM3D PSR (ATOM3D split)	PSR	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+atom3d-dataset-atom3d-res	dataset_subset	ATOM3D RES (ATOM3D split)	RES	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+atom3d-dataset-atom3d-rsr	dataset_subset	ATOM3D RSR (ATOM3D split)	RSR	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+atom3d-dataset-atom3d-smp	dataset_subset	ATOM3D SMP (ATOM3D split)	SMP	discovery-benchmark-atom3d	ATOM3D	arxiv:2012.04035
+bend-dataset-encode-chromatin-accessibility	dataset_subset	ENCODE chromatin accessibility (BEND split)	Chromatin accessibility	discovery-benchmark-bend	BEND	arxiv:2311.12570
+bend-dataset-encode-cpg-methylation	dataset_subset	ENCODE CpG methylation (BEND split)	CpG methylation	discovery-benchmark-bend	BEND	arxiv:2311.12570
+bend-dataset-encode-histone-modification	dataset_subset	ENCODE histone modification (BEND split)	Histone modification	discovery-benchmark-bend	BEND	arxiv:2311.12570
+genomic-benchmarks-dataset-demo-coding-vs-intergenomic-seqs	dataset_subset	demo_coding_vs_intergenomic_seqs (Genomic Benchmarks split)	Coding vs. Intergenomic	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+genomic-benchmarks-dataset-drosophila-enhancers-stark	dataset_subset	drosophila_enhancers_stark (Genomic Benchmarks split)	Drosophila Enhancers Stark	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+genomic-benchmarks-dataset-dummy-mouse-enhancers-ensembl	dataset_subset	dummy_mouse_enhancers_ensembl (Genomic Benchmarks split)	Mouse Enhancers Ensembl	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+genomic-benchmarks-dataset-human-enhancers-cohn	dataset_subset	human_enhancers_cohn (Genomic Benchmarks split)	Human Enhancers Cohn	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+genomic-benchmarks-dataset-human-enhancers-ensembl	dataset_subset	human_enhancers_ensembl (Genomic Benchmarks split)	Human Enhancers Ensembl	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+genomic-benchmarks-dataset-human-ensembl-regulatory	dataset_subset	human_ensembl_regulatory (Genomic Benchmarks split)	Human Ensembl Regulatory	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+genomic-benchmarks-dataset-human-nontata-promoters	dataset_subset	human_nontata_promoters (Genomic Benchmarks split)	Human non-TATA Promoters	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+genomic-benchmarks-dataset-human-ocr-ensembl	dataset_subset	human_ocr_ensembl (Genomic Benchmarks split)	Human OCR Ensembl	discovery-benchmark-genomic-benchmarks	Genomic Benchmarks	arxiv:2502.07272
+lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	benchmark	Nucleotide Transformer benchmark (18 tasks)	Nucleotide Transformer benchmark			entity pass of 24 December (13 papers)
+lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	benchmark	Nucleotide Transformer benchmark (18 tasks)	Nucleotide Transformer tasks			arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-enhancer	dataset	NT benchmark Enhancer	Enhancer	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-enhancer-types	dataset	NT benchmark Enhancer types	Enhancer type	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h2afz	dataset	NT benchmark H2AFZ	H2AFZ	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k27ac	dataset	NT benchmark H3K27ac	H3K27ac	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k27me3	dataset	NT benchmark H3K27me3	H3K27me3	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k36me3	dataset	NT benchmark H3K36me3	H3K36me3	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k4me1	dataset	NT benchmark H3K4me1	H3K4me1	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k4me2	dataset	NT benchmark H3K4me2	H3K4me2	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k4me3	dataset	NT benchmark H3K4me3	H3K4me3	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k9ac	dataset	NT benchmark H3K9ac	H3K9ac	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h3k9me3	dataset	NT benchmark H3K9me3	H3K9me3	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-h4k20me1	dataset	NT benchmark H4K20me1	H4K20me1	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-promoter-all	dataset	NT benchmark Promoter all	Promoter all	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-promoter-non-tata	dataset	NT benchmark Promoter non-TATA	Promoter non-TATA	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-promoter-tata	dataset	NT benchmark Promoter TATA	Promoter TATA	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-splice-acceptor	dataset	NT benchmark Splice acceptor	Splice acceptor	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-splice-donor	dataset	NT benchmark Splice donor	Splice donor	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+lit-genomics-20261011-ntbench-data-splice-site-all	dataset	NT benchmark Splice site all	Splice site all	lit-genomics-20261011-ntbench-benchmark-nucleotide-transformer-benchmark	Nucleotide Transformer benchmark (18 tasks)	arxiv:2502.07272
+reported-dataset-72e837e5b97041	dataset	HumanGut-all strain-level query	HumanGut-all			doi:10.1038/s41467-022-33869-7

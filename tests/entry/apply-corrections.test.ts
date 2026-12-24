@@ -53,6 +53,23 @@ describe("applyCorrection", () => {
     expect(target.attributes).toEqual({ metric: "auprc", review: { note: "second" }, split: "test", tags: ["a"] });
   });
 
+  it("adds, replaces and removes a value of a list attribute", () => {
+    const target = record();
+    applyCorrection(target, row("attributes.tags[]", "", "b"));
+    applyCorrection(target, row("attributes.printed_names[]", "", "MSP"));
+    expect(target.attributes.tags).toEqual(["a", "b"]);
+    expect(target.attributes.printed_names).toEqual(["MSP"]);
+    applyCorrection(target, row("attributes.tags[]", "a", "c"));
+    applyCorrection(target, row("attributes.printed_names[]", "MSP", ""));
+    expect(target.attributes.tags).toEqual(["c", "b"]);
+    expect(target.attributes.printed_names).toBeUndefined();
+    expect(() => applyCorrection(target, row("attributes.tags[]", "", "b"))).toThrow('already has "b"');
+    expect(() => applyCorrection(target, row("attributes.tags[]", "x", "y"))).toThrow('has no value "x"');
+    expect(() => applyCorrection(target, row("attributes.tags[]", "", ""))).toThrow("names no value");
+    expect(() => applyCorrection(target, row("attributes.metric[]", "", "b"))).toThrow("is not a list of texts");
+    expect(() => applyCorrection(target, row("attributes.review[]", "", "b"))).toThrow("is not a list of texts");
+  });
+
   it("refuses a field it cannot correct and a value that is not what the table expects", () => {
     const target = record();
     expect(() => applyCorrection(target, row("name", "a", "b"))).toThrow("result-a name: unsupported field");

@@ -1,0 +1,10 @@
+printed_in	printed_name	record_id	stored_name	why_not
+arxiv:2311.12570	Variant effects (expression)	lit-genomics-20261011-gfmbench-data-bend-variant-effects-expression	Bend Variant Effects Expression test set (GFMBench-API)	another cut of the data: the stored record belongs to GFMBench-API
+arxiv:2311.12570	Variant effects (disease)	lit-genomics-20261011-gfmbench-data-bend-variant-effects-disease	Bend Variant Effects Disease test set (GFMBench-API)	another cut of the data: the stored record belongs to GFMBench-API
+doi:10.1093/bioinformatics/btaa921	Kiba	lit-interactions-20261011-leakctl-data-kiba-cold-drug	KIBA cold-drug test set (PLABench)	another cut of the data: the stored record belongs to PLABench
+doi:10.1093/bioinformatics/btaa921	Kiba	lit-interactions-20261011-leakctl-data-kiba-cold-target	KIBA cold-target test set (PLABench)	another cut of the data: the stored record belongs to PLABench
+doi:10.1093/bioinformatics/btaa921	Kiba	lit-interactions-20261011-leakctl-data-kiba-warm	KIBA warm test set (PLABench)	another cut of the data: the stored record belongs to PLABench
+doi:10.1093/bioinformatics/btaa921	Davis	lit-interactions-20261011-leakctl-data-davis-cold-drug	Davis cold-drug test set (PLABench)	another cut of the data: the stored record belongs to PLABench
+doi:10.1093/bioinformatics/btaa921	Davis	lit-interactions-20261011-leakctl-data-davis-cold-target	Davis cold-target test set (PLABench)	another cut of the data: the stored record belongs to PLABench
+doi:10.1093/bioinformatics/btaa921	Davis	lit-interactions-20261011-leakctl-data-davis-warm	Davis warm test set (PLABench)	another cut of the data: the stored record belongs to PLABench
+arxiv:2410.13782	CAMEO 2022	proteinbench-dataset-cameo2022-183-proteins	CAMEO2022, 183 proteins (ProteinBench split)	another cut of the data: the stored record belongs to ProteinBench, and the paper lists CAMEO 2022 under no benchmark
