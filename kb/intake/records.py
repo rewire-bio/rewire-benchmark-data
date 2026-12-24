@@ -345,9 +345,16 @@ RANKED = re.compile(r"^\d+(?:st|nd|rd|th):\s+(?=\S)")
 CITED = re.compile(r"\s*;\s*(?:[A-Z][\w'’.-]+(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][\w'’.-]+)?,?\s*\(?\d{4}[a-z]?\)?)?\s*$")
 
 
+MARKED = re.compile(r"^\([a-z]\)\s+(?=\S)|\s*[†‡§¶*]+$")  # a panel letter before a name, a footnote mark after it
+# A label that is a row of the table: two or more numbers in a row of cells ("fitted on ...; .674±.09;
+# .521±.11"). The reader took a data row, or a README's header row, for a heading.
+ROW_OF_CELLS = re.compile(r"(?:;\s*[-+]?\d*\.?\d+%?(?:\s*(?:±|\+-|\+/-)\s*\d*\.?\d+%?)?\s*){2,}(?:;|$)")
+
+
 def bare_name(label: str) -> str:
-    """A system label without a citation, a trailing semicolon or a rank prefix."""
-    return RANKED.sub("", CITED.sub("", CITATION.sub("", label)))
+    """A system label without a citation, a trailing semicolon, a rank prefix, a panel letter or a
+    footnote mark."""
+    return MARKED.sub("", RANKED.sub("", CITED.sub("", CITATION.sub("", label))))
 
 
 def spelling(label: str) -> str:
@@ -504,7 +511,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     out: dict[str, dict] = {}
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
-    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
+    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "misread_row": 0, "no_system_label": 0,
               "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
     # What became of each value, for a person reading a run: written (as which result, with the metric
@@ -557,6 +564,10 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if number is None:
             counts["not_numeric"] += 1
             fate(pred, "not_numeric")
+            continue
+        if any(ROW_OF_CELLS.search(x or "") for x in pred.get("labels") or []):
+            counts["misread_row"] += 1
+            fate(pred, "misread_row")
             continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)

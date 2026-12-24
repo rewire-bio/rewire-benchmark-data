@@ -331,6 +331,17 @@ def test_one_name_for_a_system_the_paper_spells_several_ways():
     assert fates["p5"]["system"] == "b"  # the link found the record under the label as printed
     assert fates["g1"]["system"] == "k" and fates["g2"]["system"] is None  # a row group only as a whole name
     assert records.bare_name("ESM-2 (650M)") == "ESM-2 (650M)" and records.spelling("A  b_c") == "abc"
+    assert [records.bare_name(x) for x in ("SPIN †", "(a) RaptorX", "Wang's model*", "(a)")] == ["SPIN", "RaptorX", "Wang's model", "(a)"]
+
+
+def test_a_value_whose_label_is_a_row_of_cells_is_not_written():
+    rows = [{**pred("p1", "1474", ["fitted on the evaluation sections; .674±.09; .521±.11; .432±.20", "Elo"])},
+            {**pred("p2", "0.87", ["CellNet", "Liver; 0.872+-0.0023; 0.614+-0.0349;"])},
+            {**pred("p3", "0.5", ["Net; v2", "AUROC"])}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert {f["pred_id"]: f["fate"] for f in out["fates"]} == {"p1": "misread_row", "p2": "misread_row", "p3": "written"}
+    assert out["counts"]["misread_row"] == 2
 
 
 def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
