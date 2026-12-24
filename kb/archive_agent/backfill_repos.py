@@ -26,12 +26,18 @@ def rows(path: Path) -> list[dict]:
 
 
 def papers(works: list[dict], files: list[dict]) -> list[tuple[dict, list[dict]]]:
-    """(work, its article files) for each paper that has one."""
+    """(work, the article files to read) for each paper that has one."""
     by_work: dict[str, list[dict]] = {}
     for f in files:
         if f["role"] in repos.ARTICLE_ROLES:
             by_work.setdefault(f["work_id"], []).append(f)
-    return [(w, by_work[w["work_id"]]) for w in works if w["kind"] == "paper" and w["work_id"] in by_work]
+    return [(w, marked_up(by_work[w["work_id"]])) for w in works if w["kind"] == "paper" and w["work_id"] in by_work]
+
+
+def marked_up(files: list[dict]) -> list[dict]:
+    """The article in markup when the work has one, else its PDFs: the markup holds the whole text and
+    its links, and reading a PDF's pages takes a hundred times as long."""
+    return [f for f in files if f["role"] in ("article-xml", "article-html")] or files
 
 
 def wanted(works: list[dict], files: list[dict]) -> list[str]:
