@@ -197,3 +197,98 @@ def test_a_paper_with_no_table_reading_is_asked_once(tmp_path, monkeypatch):
         "w", "A paper", extraction, space, Runner(tmp_path, 1.0, "local", "m", query=query), "local:m"
     )
     assert [m.name for m in out.members] == ["ToolC"] and len(asked) == 1 and asked[0] == "Paper: A paper\n\nToolC\nF1"
+
+
+def test_the_data_a_paper_reports_on_is_listed_when_asked_for(ctx, tmp_path, monkeypatch):
+    from kb.pipeline.contracts import DataSource
+
+    monkeypatch.setattr("kb.pipeline.agent.harness.server_for", lambda tools: {"tools": tools})
+    monkeypatch.setenv(cast.ENV, "local:m")
+    stage = cast.CastStage()
+    plain = stage.version()
+    assert not cast.with_data() and "data.md" not in {f.name for f in stage.code_files()}
+    monkeypatch.setenv(cast.DATA_ENV, "1")
+    assert cast.with_data() and stage.settings() == {"caster": "local:m", "data": True} and stage.version() != plain
+    assert "data.md" in {f.name for f in stage.code_files()}
+    inputs, _ = read_inputs()
+    table = inputs["read"].tables[0]
+    stated = table.blocks[0].model_copy(update={"conditions": [{"text": "Davis dataset, fold 2"}]})
+    inputs["read"] = inputs["read"].model_copy(
+        update={"tables": [table.model_copy(update={"blocks": [stated, *table.blocks[1:]]})]}
+    )
+    listing = [
+        ("data", {"name": "BindingBench", "kind": "benchmark", "what": "affinity tasks", "own": False}),
+        ("data", {"name": "Davis", "kind": "part", "part_of": "BindingBench", "what": "first try"}),
+        ("data", {"name": "Davis", "kind": "part", "part_of": "BindingBench", "what": "kinase affinities",
+                  "printed": ["Davis dataset", " "], "citation": "[7]", "evidence": "Table 1"}),
+        ("data", {"name": "KIBA", "kind": "set", "what": "refused: no such kind"}),
+        ("data", {"name": " ", "kind": "dataset", "what": "refused: no name"}),
+    ]  # fmt: skip
+    seen: list[tuple[str, list[str]]] = []
+
+    async def query(prompt, options):
+        of_data = "You list the data" in options.system_prompt
+        seen.append((prompt, sorted(t.name for t in options.mcp_servers[harness.SERVER]["tools"])))
+        script = listing if of_data else [("member", {"name": "ToolA", "own": False, "what": "a caller"})]
+        async for message in scripted(script, result(cost=0.0))(prompt, options):
+            yield message
+
+    ctx.settings.update(
+        agent_runner=lambda provider, model, cache, cap: Runner(tmp_path, cap, provider, model, query=query)
+    )
+    ctx.budget = Budget(cap_usd=1.0)
+    out = stage.run(make_work(), inputs, ctx)
+    assert out.data == [
+        DataSource(name="BindingBench", kind="benchmark", what="affinity tasks"),
+        DataSource(name="Davis", printed=["Davis dataset"], kind="part", part_of="BindingBench",
+                   what="kinase affinities", citation="[7]", evidence="Table 1"),
+    ]  # fmt: skip
+    # the data session is shown the readings' conditions, and has the reading tools and its own
+    assert ("Paper: A paper\n\nDavis dataset, fold 2", ["contents", "data", "find", "open", "rows"]) in [
+        (prompt.replace(make_work().title or "", "A paper"), tools) for prompt, tools in seen
+    ]
+    # a value is measured on the entry its condition holds, and on what that entry is a part of
+    held = casting.measured_on(cast.as_read(inputs), out)
+    assert held == {"a": ["Davis", "BindingBench"], "b": ["Davis", "BindingBench"]}
+    metrics = stage.evaluate(make_work(), out, inputs, ctx).metrics
+    assert (metrics["data"], metrics["data_parts"], metrics["values_with_data"], metrics["data_share"]) == (
+        2,
+        1,
+        2,
+        0.6667,
+    )
+    assert casting.measured_on(cast.as_read(inputs), out.model_copy(update={"data": []})) == {}
+    # a spelling stands in a text as whole words, and a short one only as the whole text
+    names = casting.DataNames(
+        [DataSource(name="MMLU"), DataSource(name="Davis", printed=["Davis set"]), DataSource(name="MS")]
+    )
+    assert names.held("mmlu") == "MMLU" and names.held("MMMLU (Arabic)") is None
+    assert names.held("the Davis set, fold 2") == "Davis" and names.held("ms") == "MS"
+    assert names.held("MS coverage") is None
+    # the file and the caption state the data when no condition or label does
+    filed = value("f", ["ToolA", "MSE"], system="ToolA", file="runs/davis-fold0.csv")
+    captioned = value("g", ["ToolA", "MSE"], system="ToolA", caption="Results on BindingBench.")
+    loose = Extraction(
+        work_id="w", extractor_version="v", records=[filed, captioned, value("h", ["Davis"], system="Davis")]
+    )
+    assert casting.measured_on(loose, out) == {"f": ["Davis", "BindingBench"], "g": ["BindingBench"]}
+    # the nearest statement alone counts: a label before the file, the file before the caption
+    near = value("n", ["ToolA", "Davis"], system="ToolA", file="runs/kiba.csv", caption="BindingBench and KIBA.")
+    kiba = out.model_copy(update={"data": [*out.data, DataSource(name="KIBA", kind="part", part_of="BindingBench")]})
+    by_file = value("o", ["ToolA"], system="ToolA", file="runs/kiba.csv", caption="Results on Davis.")
+    # a caption that names two parts says nothing of one value; one that names a part and its whole does
+    two = value("p", ["ToolA"], system="ToolA", caption="Results on Davis and KIBA of BindingBench.")
+    one = value("q", ["ToolA"], system="ToolA", caption="Results on the Davis part of BindingBench.")
+    mixed = Extraction(work_id="w", extractor_version="v", records=[near, by_file, two, one])
+    assert casting.measured_on(mixed, kiba) == {
+        "n": ["Davis", "BindingBench"],
+        "o": ["KIBA", "BindingBench"],
+        "q": ["Davis", "BindingBench"],
+    }
+    assert names.all_held("Davis set and MMLU") == ["Davis", "MMLU"] and names.all_held("nothing") == []
+    # a paper whose tables were not read is asked with no list
+    assert casting.conditions(inputs["extract"]) == []
+    assert (
+        casting.DATA_HINTED
+        not in casting.data_task("T", [], cast.store_space.space(inputs["structure"].document)).system
+    )

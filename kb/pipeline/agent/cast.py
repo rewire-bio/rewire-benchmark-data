@@ -16,6 +16,7 @@ measurements.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,7 +26,7 @@ from kb.pipeline.agent.blocks import READING, squash
 from kb.pipeline.agent.harness import Runner, Task
 from kb.pipeline.agent.tools import Transcript, workspace_tools
 from kb.pipeline.agent.workspace import Workspace
-from kb.pipeline.contracts import Cast, Extraction, Member
+from kb.pipeline.contracts import Cast, DataSource, Extraction, Member
 
 PROMPT = Path(__file__).with_name("cast.md")
 HINTED = (
@@ -67,6 +68,30 @@ REMOVED_SCHEMA = {
 }
 
 
+DATA_PROMPT = Path(__file__).with_name("data.md")
+DATA_HINTED = (
+    "\nThe list below holds what a reading of the paper's result tables took as the conditions of "
+    "a result (the dataset, task, split or setting it was measured under), most used first. Many "
+    "are settings or strata and not data; use it to not miss an entry and to collect spellings.\n"
+)
+DATA_NUDGE = "You stopped before listing the data. Call data for each benchmark, dataset or named part."
+DATA_KINDS = ("benchmark", "dataset", "part")
+DATA_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string"},
+        "printed": {"type": "array", "items": {"type": "string"}},
+        "kind": {"type": "string", "enum": list(DATA_KINDS)},
+        "part_of": {"type": "string"},
+        "own": {"type": "boolean"},
+        "what": {"type": "string"},
+        "citation": {"type": "string"},
+        "evidence": {"type": "string"},
+    },
+    "required": ["name", "kind", "what"],
+}
+
+
 def listed(labels: list[str]) -> list[str]:
     """Distinct labels of a length a name can have, most used first."""
     counted = Counter(x.strip() for x in labels if LABEL_CHARS[0] <= len(x.strip()) <= LABEL_CHARS[1])
@@ -81,6 +106,62 @@ def hints(extraction: Extraction) -> list[str]:
 def subjects(extraction: Extraction) -> list[str]:
     """The labels the table readings took as subjects (kb/pipeline/readings.py, `applied`)."""
     return listed([r.system or "" for r in extraction.records if (r.model_extra or {}).get("reading")])
+
+
+def conditions(extraction: Extraction) -> list[str]:
+    """What the table readings took as the conditions of a result, most used first."""
+    return listed(
+        [
+            str(c)
+            for r in extraction.records
+            for c in ((r.model_extra or {}).get("reading") or {}).get("conditions") or []
+        ]
+    )
+
+
+def data_task(title: str, hinted: list[str], space: Workspace) -> Task:
+    """One session that lists the data a paper reports results on. Its answers are
+    {"kind": "data", "data": a DataSource as a dict}, one per name."""
+    from claude_agent_sdk import tool
+
+    answers: list[dict] = []
+    transcript = Transcript()
+
+    @tool("data", "Add one benchmark, dataset or named part of one.", DATA_SCHEMA)
+    async def data(args: dict) -> dict:
+        name, kind = str(args.get("name") or "").strip(), str(args.get("kind") or "").strip()
+        if not name or kind not in DATA_KINDS:
+            refusal = f"Refused: an entry needs a name and a kind out of {', '.join(DATA_KINDS)}."
+            transcript.add("data", args, refusal)
+            return {"content": [{"type": "text", "text": refusal}]}
+        made = DataSource(
+            name=name,
+            printed=[str(x).strip() for x in args.get("printed") or [] if str(x).strip()],
+            kind=kind,
+            part_of=str(args.get("part_of") or "").strip(),
+            own=bool(args.get("own")),
+            what=str(args.get("what") or ""),
+            citation=str(args.get("citation") or ""),
+            evidence=str(args.get("evidence") or ""),
+        )
+        answers[:] = [a for a in answers if a["data"]["name"] != name]
+        answers.append({"kind": "data", "data": made.model_dump()})
+        transcript.add("data", args, "Recorded.")
+        return {"content": [{"type": "text", "text": "Recorded."}]}
+
+    reading = [t for t in workspace_tools(space, [], [], "", [], transcript=transcript) if t.name in READING]
+    return Task(
+        DATA_PROMPT.read_text() + (DATA_HINTED if hinted else ""),
+        "\n".join([f"Paper: {title}", "", *hinted]),
+        [*reading, data],
+        answers,
+        {"workspace": space.key()},
+        DATA_NUDGE,
+        [],
+        transcript,
+        answer_tool="data",
+        nudge_tools=[t.name for t in reading],
+    )
 
 
 def task(title: str, labels: list[str], space: Workspace, seeded: bool) -> Task:
@@ -164,17 +245,24 @@ def joined(lists: list[list[Member]]) -> list[Member]:
     return out
 
 
-def cast_of(work_id: str, title: str, extraction: Extraction, space: Workspace, runner: Runner, caster: str) -> Cast:
+def cast_of(
+    work_id: str, title: str, extraction: Extraction, space: Workspace, runner: Runner, caster: str, data: bool = False
+) -> Cast:  # fmt: skip
     """The paper's cast: the session seeded with the readings' subjects (when a table was read) and
     the one that reads the paper with every label as a hint, joined. `extraction` is the extraction
-    as the table readings have it."""
-    asked = [(seed, True) for seed in [subjects(extraction)] if seed] + [(hints(extraction), False)]
+    as the table readings have it. With `data`, one more session lists the data the results were
+    measured on."""
+    asked: list[tuple[list[str], bool | None]] = [(seed, True) for seed in [subjects(extraction)] if seed]
+    asked += [(hints(extraction), False), *([(conditions(extraction), None)] if data else [])]
 
-    def one(ask: tuple[list[str], bool]) -> dict[str, Any]:
+    def one(ask: tuple[list[str], bool | None]) -> dict[str, Any]:
+        if ask[1] is None:
+            return runner.run(data_task(title, ask[0], space))
         return runner.run(task(title, ask[0], space, ask[1]))
 
     with ThreadPoolExecutor(max_workers=len(asked)) as pool:
         records = list(pool.map(one, asked))
+    sources = [DataSource.model_validate(a["data"]) for r in records for a in r["answers"] if a["kind"] == "data"]
     members = [[Member.model_validate(a["member"]) for a in r["answers"] if a["kind"] == "member"] for r in records]
     removed = {a["label"]: a["reason"] for r in records for a in r["answers"] if a["kind"] == "removed"}
     cast = joined(members)
@@ -185,6 +273,7 @@ def cast_of(work_id: str, title: str, extraction: Extraction, space: Workspace, 
         members=cast,
         # a label one session removed and the other listed is a member
         not_systems={label: why for label, why in removed.items() if not names.exact(label)},
+        data=sources,
         stops=[str(r["stop"]) for r in records if r.get("stop") not in (None, "", "success")],
     )
 
@@ -250,3 +339,78 @@ def applied(extraction: Extraction, cast: Cast) -> Extraction:
         else:
             out.append(record.model_copy(update={"cast": {"outside": True}}))
     return extraction.model_copy(update={"records": out})
+
+
+def words(text: str) -> list[str]:
+    """The words and numbers of a text, lower case."""
+    return re.findall(r"[a-z0-9]+", text.casefold())
+
+
+class DataNames:
+    """The spellings of the data list, to hold a text against. A text names an entry when it is one
+    of its spellings, or when a spelling of at least `PART` characters stands in it as whole words
+    ("Davis" in "Davis dataset, fold 2"; "MMLU" not in "MMMLU"). The longest spelling wins."""
+
+    def __init__(self, data: list[DataSource]):
+        self.by: dict[str, str] = {}
+        spelled: dict[tuple[str, ...], str] = {}
+        for entry in data:
+            for text in [entry.name, *entry.printed]:
+                if key := squash(text):
+                    self.by.setdefault(key, entry.name)
+                    if len(key) >= PART:
+                        spelled.setdefault(tuple(words(text)), entry.name)
+        self.parts = sorted(spelled.items(), key=lambda kv: -len("".join(kv[0])))
+
+    def all_held(self, text: str) -> list[str]:
+        """Every entry a text names, the whole text's own first, then by the longest spelling."""
+        if (key := squash(text)) in self.by:
+            return [self.by[key]]
+        inside = words(text)
+        found = []
+        for part, name in self.parts:
+            size = len(part)
+            if any(tuple(inside[i : i + size]) == part for i in range(len(inside) - size + 1)):
+                found.append(name)
+        return list(dict.fromkeys(found))
+
+    def held(self, text: str) -> str | None:
+        return next(iter(self.all_held(text)), None)
+
+
+def measured_on(extraction: Extraction, cast: Cast) -> dict[str, list[str]]:
+    """The data each value was measured on, by the cast's list: {pred_id: names}. A value is held
+    by the nearest thing that states its data, and by that alone: the conditions its table reading
+    gave it and its labels (not the one that names its system); failing those the name of its table
+    and file; failing those its caption, when the caption names one entry only (a caption that
+    names two says nothing of one row). A part comes before the entry it belongs to, which is
+    added after it."""
+    if not cast.data:
+        return {}
+    names = DataNames(cast.data)
+    parent = {d.name: d.part_of for d in cast.data if d.part_of}
+
+    def whole(held: list[str]) -> list[str]:
+        above = [names.held(parent[x]) or parent[x] for x in held if x in parent]
+        return list(dict.fromkeys([*held, *above]))
+
+    out: dict[str, list[str]] = {}
+    for record in extraction.records:
+        more = record.model_extra or {}
+        said = (more.get("reading") or {}).get("conditions") or []
+        system = (record.system or "").strip()
+        stated = [str(x) for x in [*said, *record.labels] if str(x).strip() != system]
+        placed = [str(x) for x in (record.table_ref, record.file) if x]
+        captions = [str(more[k]) for k in ("caption", "figure_caption", "context") if more.get(k)]
+        for texts, alone in ((stated, False), (placed, False), (captions, True)):
+            if alone:
+                every = list(dict.fromkeys(x for text in texts for x in names.all_held(text)))
+                above = {names.held(parent[x]) or parent[x] for x in every if x in parent}
+                leaves = [x for x in every if x not in above]
+                held = whole(leaves) if len(leaves) == 1 else []
+            else:
+                held = whole(list(dict.fromkeys(x for text in texts if (x := names.held(text)))))
+            if held:
+                out[record.pred_id] = held
+                break
+    return out
