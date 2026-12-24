@@ -438,14 +438,14 @@ def workspace_task(
     if "context-labels" in tweaks:
         note += CONTEXT_NOTE
     note += GENERIC_NOTE
-    if "citing" in tweaks:
-        note += CITING_NOTE
-    system = lm.PROMPT.read_text() + note + "\n" + listing
     asked = set(labels)
     captions = sorted(
         {h.get("caption") or "" for h in headings if set(h["labels"]) & asked or whole(h) in asked} - {""}
     )[:5]
     cited = [found for c in captions for found in citing(space, c)] if "citing" in tweaks else []
+    if not cited:  # a session that gains no text is the question it was before, so its stored answer holds
+        tweaks = tweaks - {"citing"}
+    system = lm.PROMPT.read_text() + note + (CITING_NOTE if cited else "") + "\n" + listing
     prompt = "\n".join(
         [
             f"Paper: {title}",

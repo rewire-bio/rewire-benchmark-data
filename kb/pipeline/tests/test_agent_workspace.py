@@ -445,6 +445,10 @@ def test_citing_shows_the_paragraphs_that_cite_the_table() -> None:
     assert metric.CITING_NOTE in task.system and task.extra["tweaks"] == ["citing"]
     plain, *_ = metric.workspace_task("D", headings, Vocab(), held, ["Error"])
     assert "Text that cites" not in plain.prompt and metric.CITING_NOTE not in plain.system
+    none = [{**headings[0], "caption": "Errors of each method."}]
+    same, *_ = metric.workspace_task("D", none, Vocab(), held, ["Error"], tweaks=frozenset({"citing"}))
+    off, *_ = metric.workspace_task("D", none, Vocab(), held, ["Error"])
+    assert (same.system, same.prompt, same.extra) == (off.system, off.prompt, off.extra)
 
 
 def test_context_labels_adds_its_note() -> None:
