@@ -89,6 +89,7 @@ def same_name(a: set[str], b: set[str]) -> bool:
     return any(x in y or y in x for x in a for y in b)
 
 
+TIE = ""  # a value found under several new evaluations with nothing to choose between them
 STATES = ("reproduced", "moved", "changed", "missing")
 
 
@@ -105,8 +106,10 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     `repin` maps an old pinned evaluation to the one new evaluation that all of its results moved to.
     `moved_to` lists, for each old pinned evaluation, the new results its moved results were found as.
     Where a value is found under several new evaluations, the one that holds most of the old
-    evaluation's results is taken. A value found only under another metric counts as moved but
-    chooses no evaluation: a pin moves on the results found with their metric, at least one.
+    evaluation's results is taken, counting results found with their metric before those found by
+    their number alone. A pin does not move where that choice is a tie, where a number found
+    alone lies away from the results found with their metric (it is then left out), or where
+    two pinned evaluations lead to the same new one.
     """
     have: dict[tuple, set[str]] = defaultdict(set)
     by_content: dict[tuple, list[dict]] = defaultdict(list)
@@ -139,12 +142,10 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
                 names = names_of(old, r)
                 found = [n for n in by_paper.get(old.paper(r), []) if same_value(value, (n.get("attributes") or {}).get("printed_value"))
                          and same_name(names, names_of(new, n))]
-            # The same number under another metric shows the value is there, and no more: a bare 0
-            # or 1 is printed all over a paper. Only a match on the metric too says where the
-            # reviewed result went, so only those choose the evaluation a pin moves to.
-            same = [n for n in found if (n.get("attributes") or {}).get("metric") == metric]
-            by_number.update(n["id"] for n in found if not same)
-            found = sorted(same or found, key=lambda n: n["id"])
+            found.sort(key=lambda n: ((n.get("attributes") or {}).get("metric") != metric, n["id"]))  # same metric first
+            # The same number under another metric shows the value is there, and little more: a
+            # bare 0 or 1 is printed all over a paper. Such a match weighs less than one on the metric too.
+            by_number.update(n["id"] for n in found if (n.get("attributes") or {}).get("metric") != metric)
             state = "moved" if found else "changed" if values else "missing"
             target = found or None
         candidates[evaluation_of(r)].append(target)
@@ -154,17 +155,29 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
         # A number the paper prints twice is found under two rebuilt evaluations. The results of
         # one old evaluation belong together, so each takes the candidate under the evaluation
         # that most of them can be found under (the first found, where that says nothing).
-        sure = [t for t in targets if isinstance(t, list) and t[0]["id"] not in by_number]
-        votes = Counter(x for t in sure for x in dict.fromkeys(evaluation_of(n) for n in t))
+        found = [t for t in targets if isinstance(t, list)]
+        votes: dict[str, list[int]] = defaultdict(lambda: [0, 0])  # per evaluation: found with the metric, by number alone
+        for t in found:
+            for x in dict.fromkeys(evaluation_of(n) for n in t if n["id"] not in by_number):
+                votes[x][0] += 1
+            for x in dict.fromkeys(evaluation_of(n) for n in t):
+                votes[x][1] += 1
+        with_metric = any(n["id"] not in by_number for t in found for n in t)
         for t in targets:
             if isinstance(t, list):
-                if t[0]["id"] in by_number:
-                    continue
-                chosen = max(t, key=lambda n: votes[evaluation_of(n)])  # the first of the best, in the order found
+                best = max(tuple(votes[evaluation_of(n)]) for n in t)
+                among = list(dict.fromkeys(evaluation_of(n) for n in t if tuple(votes[evaluation_of(n)]) == best))
+                chosen = next(n for n in t if evaluation_of(n) == among[0])  # the first of the best, in the order found
+                if with_metric and all(n["id"] in by_number for n in t) and best[0] == 0:
+                    continue  # a bare number found away from where the results with their metric are: says nothing
                 moved_to[e].append(chosen["id"])
-                t = evaluation_of(chosen)
+                t = evaluation_of(chosen) if len(among) == 1 else TIE
             went[e].append(t)
-    repin = {e: targets[0] for e, targets in sorted(went.items()) if targets and targets[0] and targets[0] != e and len(set(targets)) == 1}
+    repin = {e: targets[0] for e, targets in sorted(went.items())
+             if targets and targets[0] and targets[0] not in (e, TIE) and len(set(targets)) == 1}
+    # one rebuilt evaluation takes one pin: where two reviewed evaluations lead to the same one, neither is sure
+    taken = Counter(repin.values())
+    repin = {e: target for e, target in repin.items() if taken[target] == 1}
     return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in STATES},
             "papers": {p: dict(c) for p, c in sorted(papers.items())}, "repin": repin, "moved_to": dict(sorted(moved_to.items()))}
 

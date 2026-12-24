@@ -161,6 +161,21 @@ def test_a_number_found_only_under_another_metric_does_not_choose_where_a_pin_mo
     report = compare.compare_paper("doi:10.1/abc", [*new, {**evaluation, "id": "intake-b"}, count], old, pins)
     assert report["pinned"]["moved"] == 2
     assert report["repin"] == {"e1": "intake-e"} and report["moved_to"] == {"e1": ["intake-r"]}
-    # with no result found under its own metric, nothing says where the pin goes
-    only = compare.compare_paper("doi:10.1/abc", [*rebuilt("0.5"), {**evaluation, "id": "intake-b"}, count], old, pins)
-    assert only["pinned"]["moved"] == 1 and only["repin"] == {} and only["moved_to"] == {}
+    # found by its number alone and nothing else to go by, the result still moves there (a metric can be renamed)
+    old.results.pop(0)
+    alone = compare.compare_paper("doi:10.1/abc", [*rebuilt("0.5"), {**evaluation, "id": "intake-b"}, count], old, pins)
+    assert alone["repin"] == {"e1": "intake-b"} and alone["moved_to"] == {"e1": ["intake-b-r"]}
+    # the same number under two rebuilt evaluations with nothing to choose between them: the pin stays
+    twin = {**count, "id": "intake-c-r", "links": [{"relation": "evaluation", "target_id": "intake-c2"}]}
+    tied = [*rebuilt("0.5"), {**evaluation, "id": "intake-b"}, {**evaluation, "id": "intake-c2"}, count, twin]
+    assert compare.compare_paper("doi:10.1/abc", tied, old, pins)["repin"] == {}
+
+
+def test_two_pinned_evaluations_that_lead_to_one_rebuilt_evaluation_do_not_move(tmp_path):
+    from link_store import Store
+    old = Store(store(tmp_path / "old", "0.91"))
+    second = {**old.records["e1"], "id": "e2"}
+    old.records["e2"] = second
+    old.results.append({**old.results[0], "id": "r2", "links": [{"relation": "evaluation", "target_id": "e2"}]})
+    report = compare.compare_paper("doi:10.1/abc", rebuilt("0.91"), old, {"e1", "e2"})
+    assert report["pinned"]["moved"] == 2 and report["repin"] == {}
