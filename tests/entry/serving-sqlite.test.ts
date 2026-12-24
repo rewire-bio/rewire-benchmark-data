@@ -114,7 +114,7 @@ describe("npm run serving:build", () => {
 
   it("refuses to build without this release's discrepancies when they are required", async () => {
     const other = JSON.stringify({ release_id: "2026-01-01-aaaaaaaaaaaa", schema_version: 4, discrepancies: [] });
-    for (const extra of [{}, { "public/kg/discrepancies.json": other }]) {
+    for (const extra of [{}, { "public/kg/discrepancies.json": other }] as Record<string, string>[]) {
       const run = await runScript(script, { cwd: folder(built, extra), args: ["--require-discrepancies"] });
       expect(String(run.error)).toContain(`No discrepancies for ${id} in public/kg/discrepancies.json; run npm run kg:bundle first`);
     }
