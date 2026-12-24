@@ -69,8 +69,8 @@ The verdicts are proposals for review. Nothing in this command writes a record.
 ## Reading what the pipeline stored
 
 Nothing needs to open the files under `derived/`. `pipeline serve` serves every stage's stored
-output, and the source store, over the Model Context Protocol (`serve.py`; specification rules P10
-and P11):
+output, and the source store, over the Model Context Protocol (`serve.py`; specification rules P12
+and P13):
 
 ```sh
 uv run pipeline serve --root .pipeline                               # stdio, for an agent on this machine
@@ -91,8 +91,11 @@ claude mcp add rewire-pipeline -- uv run --project <this repository> pipeline se
 The stages come from `stages/__init__.py`, so a new stage is served by `overview`, `paper` and
 `output` when it is added; give it an entry in `serve.NAMES` if its output prints names `search`
 should find. The server reads the newest output of each stage that ended ok, sees outputs a run
-writes while it is up, and writes nothing under the root (its search databases go to a temporary
-folder).
+writes while it is up, reads version folders whose files were gzipped to save room, and writes
+nothing under the root or anywhere else (its search databases are held in memory). It reads only
+the stage folders of the root it is given: run reports, traces and answer keys are not served.
+Each answer says that the data is machine-read and unchecked, and each record of the records stage
+carries `machine_read` and `checked` beside its status.
 
 What it serves is private: unchecked machine-read outputs and the text of archived files. It is not
 the released graph, which `rdf-kg-mcp` serves from the public records; an agent that needs both is

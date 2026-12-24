@@ -16,20 +16,19 @@ that tree read-only, so an agent or a program asks for derived data instead of o
     search          a name across every paper: who prints it, as what, and in which stage's output
 
 The stages are taken from `kb.pipeline.stages.default`, so a stage added to the pipeline is served
-without a change here (specification, rule P10). `Derived` holds the logic and returns plain data;
+without a change here (specification, rule P12). `Derived` holds the logic and returns plain data;
 `build_server` wraps it as MCP tools.
 
 What it serves is private: machine-read outputs that nobody has checked, and the text of archived
 files (specification, rule L3). It is not the released graph, which `rdf-kg-mcp` serves from the
-public records. Over HTTP it listens on this machine only (rule P11).
+public records. Over HTTP it listens on this machine only (rule P13).
 """
 
 from __future__ import annotations
 
-import hashlib
+import gzip
 import ipaddress
 import json
-import shutil
 import sqlite3
 import tempfile
 import threading
@@ -48,8 +47,9 @@ from kb.pipeline.structure.model import Document
 MAX_CHARS = 40_000  # an answer longer than this as JSON is replaced by its outline
 PAGE = 50
 MAX_PAGE = 500
-INDEXES_KEPT = 32  # search databases of source stores kept on disk at once
+INDEXES_KEPT = 8  # search databases of source stores kept in memory at once
 ENVELOPES_KEPT = 8
+UNCHECKED = "Read by the pipeline and not checked by a person. Private, and not part of any release."
 SEARCH_ROWS = 5000  # matching names read before they are grouped
 
 
@@ -146,24 +146,49 @@ NAMES: dict[str, Callable[[dict], Iterable[tuple[str, str]]]] = {
 }
 
 
+def read_text(path: Path) -> str | None:
+    """A stored file's text, also when it was gzipped to save room (`<name>.gz`). None when it is not held."""
+    if path.is_file():
+        return path.read_text()
+    packed = path.with_name(path.name + ".gz")
+    return gzip.decompress(packed.read_bytes()).decode() if packed.is_file() else None
+
+
+def marked(value: Any) -> Any:
+    """Records of the records stage, each marked as machine-read beside its own status."""
+    if isinstance(value, list):
+        return [marked(v) for v in value]
+    if isinstance(value, dict) and {"id", "kind", "status"} <= set(value):
+        return {**value, "machine_read": True, "checked": False}
+    if isinstance(value, dict) and isinstance(value.get("records"), list):
+        return {**value, "records": marked(value["records"])}
+    return value
+
+
+class MemoryIndex(source_store.Index):
+    """A source store's search database held in memory, so serving many papers fills no disk. It is
+    written to a temporary file once and read back, because the store's own writer writes a file."""
+
+    def __init__(self, doc: Document):
+        with tempfile.TemporaryDirectory(prefix="pipeline-serve-") as folder:
+            data = source_store.write_index(doc, Path(folder) / "index.sqlite").read_bytes()
+        self.db = sqlite3.connect(":memory:", check_same_thread=False)
+        self.db.deserialize(data)
+        self.read = {}
+
+
 class Derived:
     """Read-only access to the stage outputs stored under one root."""
 
-    def __init__(self, root: Path, stages: list[Stage] | None = None, cache: Path | None = None):
+    def __init__(self, root: Path, stages: list[Stage] | None = None):
         self.root, self.store = Path(root), Store(Path(root))
         self.stages = {s.name: s for s in (stages if stages is not None else default())}
-        self._own_cache = cache is None
-        self.cache = Path(cache) if cache else Path(tempfile.mkdtemp(prefix="pipeline-serve-"))
         self.lock = threading.RLock()
         self._listed: tuple[Any, dict[str, dict[str, list[dict]]]] | None = None
         self._titles: tuple[Any, dict[str, str]] | None = None
         self._names: tuple[Any, sqlite3.Connection] | None = None
         self._envelopes: OrderedDict[Path, Envelope] = OrderedDict()
-        self._indexes: OrderedDict[Path, None] = OrderedDict()
-
-    def close(self) -> None:
-        if self._own_cache:
-            shutil.rmtree(self.cache, ignore_errors=True)
+        self._indexes: OrderedDict[tuple[str, str], MemoryIndex] = OrderedDict()
 
     # ------------------------------------------------------------------------------- what is stored
 
@@ -178,8 +203,8 @@ class Derived:
         """Changes when a run writes an output, so a server over a root that is still being written stays current."""
         seen = []
         for _, folder in self._folders():
-            index = folder / INDEX_FILE
-            stat = index.stat() if index.is_file() else folder.stat()
+            index = next((p for p in (folder / INDEX_FILE, folder / (INDEX_FILE + ".gz")) if p.is_file()), folder)
+            stat = index.stat()
             seen.append((str(folder), stat.st_mtime_ns, stat.st_size))
         return tuple(seen)
 
@@ -192,15 +217,16 @@ class Derived:
             out: dict[str, dict[str, list[dict]]] = {name: {} for name in self.stages}
             for name, folder in self._folders():
                 rows: dict[str, dict] = {}
-                index = folder / INDEX_FILE
-                if index.is_file():
-                    for line in index.read_text().splitlines():
+                index = read_text(folder / INDEX_FILE)
+                if index is not None:
+                    for line in index.splitlines():
                         row = json.loads(line)
                         rows[row["work_id"]] = row  # a later line replaces an earlier one
                 else:  # a folder written before the index was kept: read each envelope
-                    for path in sorted(folder.glob("*.json")):
-                        if path.name != VERSION_FILE:
-                            head = json.loads(path.read_text())
+                    names = {p.name.removesuffix(".gz") for p in folder.glob("*.json*")} - {VERSION_FILE}
+                    for file in sorted(n for n in names if n.endswith(".json")):
+                        head = json.loads(read_text(folder / file) or "{}")
+                        if "work_id" in head and "created_at" in head:  # another kind of file is not an output
                             rows[head["work_id"]] = {k: head.get(k, "") for k in ("work_id", "status", "created_at")}
                 for work_id, row in rows.items():
                     kept = {"version": folder.name, "status": row.get("status", ""), "created_at": row["created_at"]}
@@ -235,11 +261,14 @@ class Derived:
         if not found:
             return None
         path = self.store.path(folder, found[0]["version"], work_id)
-        if not path.is_file():
-            path = self.store.legacy_path(folder, found[0]["version"], work_id)
         with self.lock:
             if path not in self._envelopes:
-                self._envelopes[path] = Envelope.model_validate_json(path.read_text())
+                text = read_text(path) or read_text(self.store.legacy_path(folder, found[0]["version"], work_id))
+                if text is None:
+                    raise NotServed(
+                        f"the {stage} output of {work_id} at {found[0]['version']} is listed but its file is gone"
+                    )
+                self._envelopes[path] = Envelope.model_validate_json(text)
                 while len(self._envelopes) > ENVELOPES_KEPT:
                     self._envelopes.popitem(last=False)
             self._envelopes.move_to_end(path)
@@ -286,7 +315,7 @@ class Derived:
             "papers": len({w for works in listing.values() for w in works}),
             "stages": stages,
             "folders_not_served": other,
-            "note": "Machine-read outputs, not checked by a person. Private: do not publish what this returns.",
+            "note": UNCHECKED,
         }
 
     def papers(self, query: str = "", stage: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
@@ -348,7 +377,10 @@ class Derived:
             "created_at": env.created_at,
             "inputs": [i.model_dump() for i in env.inputs],
             "path": "/" + path.strip("/"),
+            "note": UNCHECKED,
         }
+        if stage == "records":
+            value = marked(value)
         if isinstance(value, list):
             value, paging = page_of(value, limit, offset)
             out.update(paging)
@@ -388,24 +420,23 @@ class Derived:
             **paging,
             "linked": links is not None,
             "written": batch is not None,
+            "note": UNCHECKED,
         }
 
     # --------------------------------------------------------------------------------- source store
 
     def index(self, work_id: str) -> source_store.Index:
-        """The search database of a paper's source store, built once from its stored document. A new
-        connection each time, because one connection may not be used from two threads."""
+        """The search database of a paper's source store, built from its stored document and kept in
+        memory with a few others. One connection serves every call, so callers hold `lock`."""
         env = self.needed(work_id, "structure")
-        folder = self.cache / env.version / hashlib.sha256(work_id.encode()).hexdigest()[:16]
-        path = folder / "index.sqlite"
+        key = (env.version, work_id)
         with self.lock:
-            if not path.is_file():
-                source_store.write_index(Document.model_validate(env.payload["document"]), path)
-            self._indexes[folder] = None
-            self._indexes.move_to_end(folder)
-            while len(self._indexes) > INDEXES_KEPT:
-                shutil.rmtree(self._indexes.popitem(last=False)[0], ignore_errors=True)
-        return source_store.Index(path)
+            if key not in self._indexes:
+                self._indexes[key] = MemoryIndex(Document.model_validate(env.payload["document"]))
+                while len(self._indexes) > INDEXES_KEPT:
+                    self._indexes.popitem(last=False)[1].db.close()
+            self._indexes.move_to_end(key)
+            return self._indexes[key]
 
     def source_tables(self, work_id: str, query: str = "") -> dict[str, Any]:
         work_id = self.work_id(work_id)
@@ -538,7 +569,8 @@ def build_server(derived: Derived) -> Any:
 
     def served(call: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
         try:
-            return call(*args)
+            with derived.lock:  # one call at a time: the search databases are single connections
+                return call(*args)
         except NotServed as error:
             raise ToolError(str(error)) from error
 
@@ -619,19 +651,15 @@ def build_server(derived: Derived) -> Any:
 
 def serve(root: Path, transport: str = "stdio", host: str = "127.0.0.1", port: int = 8765) -> int:
     """Run the server until it is stopped. Over HTTP it refuses a host other people can reach,
-    because nothing here asks who is calling (specification, rule P11)."""
+    because nothing here asks who is calling (specification, rule P13)."""
     if transport != "stdio" and not loopback(host):
         raise SystemExit(
             f"--host {host} would serve private outputs to other machines; use 127.0.0.1 and put a "
             "tunnel or proxy that checks who is calling in front of it"
         )
-    derived = Derived(root)
-    try:
-        server = build_server(derived)
-        if transport == "stdio":
-            server.run("stdio")
-        else:
-            server.run("streamable-http", host=host, port=port)
-    finally:
-        derived.close()
+    server = build_server(Derived(root))
+    if transport == "stdio":
+        server.run("stdio")
+    else:
+        server.run("streamable-http", host=host, port=port)
     return 0

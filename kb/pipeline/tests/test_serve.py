@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 
 import pytest
@@ -90,13 +91,11 @@ def root(tmp_path):
 
 @pytest.fixture
 def derived(root):
-    served = serve.Derived(root)
-    yield served
-    served.close()
+    return serve.Derived(root)
 
 
 def test_rule_every_stage_of_the_pipeline_is_served(derived):
-    """Rule P10: the server takes its stages from the pipeline's own list, and serves each one's output."""
+    """Rule P12: the server takes its stages from the pipeline's own list, and serves each one's output."""
     assert list(derived.stages) == [s.name for s in default()]
     seen = derived.overview()
     assert [s["stage"] for s in seen["stages"]] == [s.name for s in default()]
@@ -200,15 +199,18 @@ def test_the_source_store_is_read_with_addresses(derived):
         derived.source_tables(OTHER)
 
 
-def test_only_some_search_databases_are_kept_on_disk(derived, root, monkeypatch):
+def test_search_databases_are_kept_in_memory_and_only_a_few(derived, root, monkeypatch, tmp_path_factory):
+    """The machine that holds the roots has little free disk: serving a paper's store leaves no file behind."""
     monkeypatch.setattr(serve, "INDEXES_KEPT", 1)
+    scratch = tmp_path_factory.mktemp("scratch")
+    monkeypatch.setattr(serve.tempfile, "tempdir", str(scratch))
     put(root, OTHER, "structure", {"document": document(OTHER)})
-    derived.source_tables(PAPER)
-    first = next(derived.cache.glob("v1/*"))
+    first = derived.index(PAPER)
+    assert derived.index(PAPER) is first and derived.source_tables(PAPER)["tables"]
     derived.source_tables(OTHER)
-    assert not first.exists() and len(list(derived.cache.glob("v1/*"))) == 1
-    derived.source_tables(PAPER)  # built again when it is asked for again
-    assert first.exists()
+    assert list(derived._indexes) == [("v1", OTHER)] and list(scratch.iterdir()) == []
+    assert derived.index(PAPER) is not first  # built again when it is asked for again
+    assert derived.source_find(PAPER, "AUROC")["passages"]
 
 
 def test_search_finds_a_name_across_papers_and_stages(derived):
@@ -254,11 +256,73 @@ def test_folders_from_before_the_index_and_older_file_names_are_read(tmp_path):
     (path.parent / INDEX_FILE).unlink()
     path.rename(store.legacy_path("extract", "v1", PAPER))
     (path.parent / "_version.json").write_text("{}")
-    served = serve.Derived(tmp_path, cache=tmp_path / "cache")
+    (path.parent / "notes.json").write_text('{"not": "an output"}')
+    served = serve.Derived(tmp_path)
     assert served.paper(PAPER)["stages"][0]["holds"] == {"records": 0} and served.paper(PAPER)["title"] == ""
     assert serve.Derived(tmp_path / "empty").overview()["papers"] == 0
-    served.close()
-    assert not (tmp_path / "cache").exists() or served.cache == tmp_path / "cache"
+
+
+def gz(path):
+    path.with_name(path.name + ".gz").write_bytes(gzip.compress(path.read_bytes()))
+    path.unlink()
+
+
+def test_outputs_gzipped_to_save_room_are_still_served(tmp_path):
+    """Old version folders are gzipped file by file on the machine that holds the roots."""
+    first = put(tmp_path, PAPER, "records", {"work_id": PAPER, "records": []}, version="v0")
+    gz(first)
+    gz(first.parent / INDEX_FILE)
+    second = put(tmp_path, OTHER, "records", {"work_id": OTHER, "records": []}, version="v1")
+    gz(second)
+    (second.parent / INDEX_FILE).unlink()
+    served = serve.Derived(tmp_path)
+    assert (
+        served.output(PAPER, "records")["version"] == "v0" and served.output(OTHER, "records")["value"]["records"] == []
+    )
+    third = put(tmp_path, "doi:10.1/gone", "records", {"work_id": "doi:10.1/gone", "records": []}, version="v0")
+    third.unlink()
+    with pytest.raises(serve.NotServed, match="listed but its file is gone"):
+        served.output("doi:10.1/gone", "records")
+
+
+def test_rule_records_are_marked_as_machine_read_and_nothing_is_presented_as_released(derived):
+    """Rule P12: what the records stage wrote is unchecked, and every record served says so beside its status."""
+    whole = derived.output(PAPER, "records")
+    assert [(r["id"], r["status"], r["machine_read"], r["checked"]) for r in whole["value"]["records"]] == [
+        ("model-a", "needs_review", True, False),
+        ("r1", "needs_review", True, False),
+    ]
+    assert all(r["machine_read"] and not r["checked"] for r in derived.output(PAPER, "records", "/records")["value"])
+    one = derived.output(PAPER, "records", "/records/0")["value"]
+    assert one["machine_read"] and one["checked"] is False and one["status"] == "needs_review"
+    assert derived.output(PAPER, "records", "/fates")["value"][0] == {
+        "pred_id": "v1",
+        "fate": "written",
+        "result": "r1",
+    }
+    for seen in (whole, derived.output(PAPER, "extract"), derived.values(PAPER), derived.overview()):
+        assert "not checked by a person" in seen["note"] and "not part of any release" in seen["note"]
+    assert "not the released knowledge graph" in serve.INSTRUCTIONS
+
+
+def test_rule_only_stage_folders_are_read(derived, root):
+    """Rule P13: an answer key or a run's trace kept under the root is reached by no tool."""
+    secret = "SECRETKEYVALUE"
+    for folder in ("gold", "derived/gold", "derived/runs", "derived/extract"):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        (root / folder / "key.json").write_text(json.dumps({"work_id": PAPER, "answer": secret}))
+    (root / "derived" / "extract" / "key.jsonl").write_text(json.dumps({"work_id": PAPER, "answer": secret}) + "\n")
+    before = sorted(p for p in root.rglob("*") if p.is_file())
+    seen = [derived.overview(), derived.papers(), derived.paper(PAPER), derived.values(PAPER), derived.search("answer")]
+    seen += [derived.search(secret), derived.source_find(PAPER, "AUROC"), derived.source_tables(PAPER)]
+    seen += [derived.output(PAPER, s.name) for s in default()]
+    assert secret not in json.dumps(seen) and "gold" in derived.overview()["folders_not_served"]
+    for name in ("gold", "runs", "../gold", "key"):
+        with pytest.raises(serve.NotServed):
+            derived.output(PAPER, name)
+    with pytest.raises(serve.NotServed):
+        derived.paper("key")
+    assert sorted(p for p in root.rglob("*") if p.is_file()) == before  # and nothing under the root was written
 
 
 def call(server, name, args):
@@ -297,7 +361,7 @@ def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(der
 
 
 def test_rule_the_server_listens_on_this_machine_only(root, monkeypatch):
-    """Rule P11: nothing asks who is calling, so a host other machines can reach is refused."""
+    """Rule P13: nothing asks who is calling, so a host other machines can reach is refused."""
     assert serve.loopback("localhost") and serve.loopback("127.0.0.1") and serve.loopback("::1")
     assert not serve.loopback("0.0.0.0") and not serve.loopback("example.org") and not serve.loopback("192.168.1.4")
     ran = []
