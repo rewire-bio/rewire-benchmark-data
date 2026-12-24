@@ -9,7 +9,7 @@ import sqlite3
 import pytest
 
 from kb.pipeline import cli, export
-from kb.pipeline.stages import default
+from kb.pipeline.stages import served as default
 
 from .test_serve import OTHER, PAPER, put, root  # noqa: F401 (root is a fixture)
 
@@ -212,3 +212,19 @@ def test_every_stage_but_the_source_store_has_rows_and_the_command_writes_the_fi
         {"stage": "cast", "status": "skipped"}
     ]
     assert rows(out, "select count(*) n from member where work_id = 'doi:10.1/skipped'") == [{"n": 0}]
+
+
+def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # noqa: F811
+    address = {"file": "f" * 64, "member": None, "kind": "xpath", "value": "/a/b", "exact": "0.91"}
+    payload = {"work_id": PAPER, "schema_name": "scores", "rows": [{"table": "score", "source_table": "t1", "fields": {
+        "value": {"value": "0.91", "printed_at": [address]},
+        "data": {"value": "Set F", "origin": "figure", "records": ["v1"]},
+    }}]}  # fmt: skip
+    put(root, PAPER, "rows", payload, at="2026-12-24T03:00:00Z")
+    out = tmp_path / "rows.sqlite"
+    assert export.export(root, out, "c" * 40)["rows"]["row"] == 1
+    (row,) = rows(out, 'select "schema", "table", fields, addresses, not_from_a_cell from row')
+    assert (row["schema"], row["table"]) == ("scores", "score")
+    assert json.loads(row["fields"]) == {"data": "Set F", "value": "0.91"}
+    assert json.loads(row["addresses"]) == {"value": [{k: v for k, v in address.items() if k != "exact"}]}
+    assert json.loads(row["not_from_a_cell"]) == {"data": "figure"}

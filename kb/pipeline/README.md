@@ -214,6 +214,9 @@ punctuation are one entity), and a `source` table with the address of every cell
 written again at any time. `--rows` also writes one JSONL file of rows per paper, the form the outside
 benchmark sets are scored in.
 
+`pipeline serve` reads the stored rows of every schema too: its `rows` tool lists each schema's tables and
+returns a table's rows across papers, and `pipeline export` writes them to the `row` table.
+
 ## Adding or changing a stage
 
 A stage is a subclass of `Stage` (`stage.py`) in `stages/`, listed in `stages/__init__.py`. It

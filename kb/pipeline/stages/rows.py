@@ -26,7 +26,7 @@ from kb.pipeline import legacy, readings
 from kb.pipeline import schema as schema_mod
 from kb.pipeline.agent import blocks, fit, harness, step, store_space
 from kb.pipeline.contracts import EvalResult, Extraction, Rows, Structured, Work
-from kb.pipeline.stage import Context, Stage, Stop
+from kb.pipeline.stage import Context, Skip, Stage, Stop
 
 ENV = "PIPELINE_ROWS"
 MAX_TABLES = 60  # tables of one paper; the article's own come first
@@ -43,6 +43,24 @@ def chosen(environ: dict[str, str] | None = None) -> tuple[str, str] | None:
     if provider not in harness.PROVIDERS or not model:
         raise ValueError(f"{ENV} must be <provider>:<model>, not {value!r}")
     return provider, model
+
+
+class StoredRows(Stage):
+    """The rows stage as `pipeline serve` and `pipeline export` read it: the stored rows of any
+    schema, with no schema file. It writes nothing."""
+
+    name = "rows"
+    folder = "rows"
+    output = Rows
+
+    def code_files(self) -> list[Path]:
+        return []
+
+    def run(self, work: Work, inputs: dict[str, BaseModel], ctx: Context) -> Rows:
+        raise Skip("rows are written by a run given --schema")
+
+    def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
+        return EvalResult(status="measured")
 
 
 class RowsStage(Stage):

@@ -10,7 +10,8 @@ import pytest
 
 from kb.pipeline import cli, serve
 from kb.pipeline.contracts import Envelope
-from kb.pipeline.stages import default
+from kb.pipeline.stage import Skip
+from kb.pipeline.stages import served as default
 from kb.pipeline.store import INDEX_FILE, Store
 from kb.pipeline.structure import store as source_store
 
@@ -77,6 +78,13 @@ def root(tmp_path):
             {"id": "r1", "kind": "result", "name": "A AUROC", "status": "needs_review"},
         ], "fates": [{"pred_id": "v1", "fate": "written", "result": "r1"}, {"fate": "no pred id"}]},
         "compare": {"work_id": PAPER, "pinned": {"reproduced": 1}},
+        "rows": {"work_id": PAPER, "schema_name": "scores", "schema_sha256": "0" * 64, "rows": [
+            {"table": "score", "source_table": "t1", "region": 0, "fields": {
+                "value": {"value": "0.91"}, "tool": {"value": "Tool Q"},
+                "data": {"value": "Set F", "origin": "figure", "records": ["v1"]}}},
+            {"table": "score", "source_table": "t1", "region": 0, "fields": {"value": {"value": "0.80"}}},
+            {"table": "tool", "source_table": "t1", "region": 1, "fields": {"name": {"value": "Tool Q"}}},
+        ]},
     }  # fmt: skip
     for stage, payload in payloads.items():
         put(tmp_path, PAPER, stage, payload)
@@ -348,7 +356,7 @@ def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(der
     server = serve.build_server(derived)
     tools = asyncio.run(server.list_tools())
     assert sorted(t.name for t in tools) == sorted([
-        "overview", "papers", "paper", "output", "values", "source_tables", "source_table", "source_cells",
+        "overview", "papers", "paper", "output", "values", "rows", "source_tables", "source_table", "source_cells",
         "source_cell", "source_find", "search",
     ])  # fmt: skip
     assert all(t.annotations.read_only_hint and t.description for t in tools)
@@ -384,7 +392,7 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
         with pytest.raises(serve.NotServed):
             call()
     offered = {t.name for t in asyncio.run(serve.build_server(public).list_tools())}
-    assert offered == {"overview", "papers", "paper", "output", "values", "search"}
+    assert offered == {"overview", "papers", "paper", "output", "values", "search", "rows"}
     ran = []
 
     class Server:
@@ -404,3 +412,39 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
         True, ("streamable-http", {"host": "127.0.0.1", "port": 9}),
         False, ("streamable-http", {"host": "0.0.0.0", "port": 8765}),
     ]  # fmt: skip
+
+
+def test_rows_of_a_schema_are_served_across_papers(root):
+    """The rows a run given --schema wrote: what there is, one table's rows, and the names in them."""
+    older = {
+        "work_id": OTHER,
+        "schema_name": "scores",
+        "rows": [{"table": "score", "fields": {"value": {"value": "1"}}}],
+    }
+    newer = {"work_id": OTHER, "schema_name": "scores", "rows": [
+        {"table": "score", "source_table": "t2", "fields": {"value": {"value": "0.5"}, "tool": {"value": "Tool R"}}},
+    ]}  # fmt: skip
+    put(root, OTHER, "rows", older, version="v0")
+    put(root, OTHER, "rows", newer, at="2026-12-24T01:00:00Z")
+    put(root, OTHER, "rows", {"work_id": OTHER}, version="v2", at="2026-12-24T02:00:00Z", status="skipped")
+    derived = serve.Derived(root)
+    assert derived.rows() == {"schemas": [{"schema": "scores", "tables": {"score": 3, "tool": 1}, "papers": 2}]}
+    assert derived.rows(schema="other") == {"schemas": []}
+    seen = derived.rows(table="score")
+    assert seen["total"] == 3 and [r["work_id"] for r in seen["rows"]] == [OTHER, PAPER, PAPER]
+    assert seen["rows"][0]["fields"] == {"value": "0.5", "tool": "Tool R"} and seen["rows"][0]["version"] == "v1"
+    assert seen["rows"][1]["not_from_a_cell"] == {"data": "figure"} and seen["rows"][2]["not_from_a_cell"] == {}
+    assert [r["row"] for r in derived.rows(table="score", text="tool q")["rows"]] == [0]
+    assert derived.rows(table="score", work_id=OTHER.upper(), limit=1)["rows"][0]["source_table"] == "t2"
+    assert derived.rows(schema="scores", table="tool")["rows"][0]["fields"] == {"name": "Tool Q"}
+    found = derived.search("tool", stage="rows")["names"]
+    assert {(n["kind"], n["name"]) for n in found} >= {("score.tool", "Tool Q"), ("tool.name", "Tool Q")}
+    assert not derived.search("0.91", stage="rows")["names"]  # a number is not a name
+    # the stage that reads stored rows writes none
+    stored = serve.served_stages()[-1]
+    assert (stored.name, stored.code_files(), stored.version()) == ("rows", [], "stub")
+    with pytest.raises(Skip):
+        stored.run(make_work(), {}, None)
+    assert stored.evaluate(make_work(), None, {}, None).status == "measured"
+    server = serve.build_server(derived)
+    assert text_of(call(server, "rows", {"table": "score", "text": "Tool R"}))["total"] == 1

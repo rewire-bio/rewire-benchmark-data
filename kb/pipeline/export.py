@@ -21,6 +21,7 @@ What goes in is a list of named fields per stage (`TABLES`), never a copied enve
     comparison the rebuilt records against the store
     made_by    the receipt: for each stage version exported, the commit, settings (which name the
                models used) and output contract it was made with
+    row        each row a schema file's tables were filled with (a run given --schema), fields as printed
     name       a search table over the names in the tables above
 
 What stays out: the source store and with it the text of archived files, each stage's `eval` (scored
@@ -145,7 +146,29 @@ def _compare(payload: dict) -> Iterator[tuple[str, Row]]:
     yield "comparison", pick(payload, ("pinned", "comparison_ready", "results", "lacking"))
 
 
+def _rows(payload: dict) -> Iterator[tuple[str, Row]]:
+    for n, row in enumerate(payload.get("rows", [])):
+        fields = row.get("fields", {})
+        yield (
+            "row",
+            {
+                "schema": payload.get("schema_name"),
+                "table": row.get("table"),
+                "row": n,
+                "source_table": row.get("source_table"),
+                "fields": {f: v.get("value") for f, v in fields.items()},
+                "addresses": {
+                    f: [pick(a, ("file", "member", "kind", "value")) for a in v.get("printed_at", [])]
+                    for f, v in fields.items()
+                    if v.get("printed_at")
+                },
+                "not_from_a_cell": {f: v["origin"] for f, v in fields.items() if v.get("origin")},
+            },
+        )
+
+
 ROWS: dict[str, Callable[[dict], Iterator[tuple[str, Row]]]] = {
+    "rows": _rows,
     "archive": _archive,
     "extract": _extract,
     "mentions": _mentions,
@@ -170,6 +193,7 @@ TABLES: dict[str, tuple[str, ...]] = {
     "record": ("id", "kind", "name", "status", "source_ids", "links", "attributes"),
     "fate": ("pred_id", "fate", "result", "evaluation", "system", "of", "metric_label"),
     "comparison": ("pinned", "comparison_ready", "results", "lacking"),
+    "row": ("schema", "table", "row", "source_table", "fields", "addresses", "not_from_a_cell"),
 }  # fmt: skip
 
 
