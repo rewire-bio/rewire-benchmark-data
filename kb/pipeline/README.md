@@ -58,6 +58,10 @@ PIPELINE_TAGGER=gliner:urchade/gliner_medium-v2.1 uv run pipeline run --all --to
 uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
 ```
 
+On GitHub the `Mentions pass` workflow (`.github/workflows/mentions.yml`) does both for the papers
+it is given: it installs the tagger, runs the stages up to `mentions` with no model key and no PDF
+table reader, and stores only the mentions, the count (`derived/entities/<run>/`) and the run report.
+
 Without `PIPELINE_TAGGER` the mentions hold record names and abbreviations only, so `names.jsonl`
 is empty. The tagger needs `pip install gliner` and takes about 12 seconds a paper on a laptop CPU.
 The verdicts are proposals for review. Nothing in this command writes a record.

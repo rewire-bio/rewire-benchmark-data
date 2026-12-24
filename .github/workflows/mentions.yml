@@ -1,0 +1,147 @@
+name: Mentions pass
+
+# Runs the mentions stage with a span tagger over papers of the archive, then counts the names the
+# papers print (pipeline entities). The tagger runs on the runner's CPU and no model is called:
+# the job holds no model key and reads no PDF tables.
+#
+# It stores only derived/mentions/<version>/, the run report and derived/entities/<run>/. The
+# archive and structure outputs it builds on the way stay on the runner, so no run that scores the
+# pipeline ever reads a structure output made here. A second run continues where the first stopped:
+# the stored mentions of this version are pulled first and reused.
+
+on:
+  workflow_dispatch:
+    inputs:
+      papers:
+        description: "Work ids, separated by spaces (leave empty to use gold or all)"
+        required: false
+        type: string
+        default: ""
+      set:
+        description: "When no papers are named: the dev gold papers, or every paper with a full text"
+        required: true
+        type: choice
+        options: [gold, all]
+        default: gold
+      limit:
+        description: "Most papers in this run when none are named (0 for no limit)"
+        required: true
+        type: string
+        default: "5"
+      tagger:
+        description: "Span tagger as gliner:<model id>; empty for record names and abbreviations only"
+        required: false
+        type: string
+        default: "gliner:urchade/gliner_medium-v2.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mentions-pass
+  cancel-in-progress: false
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+  R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+  R2_BUCKET: ${{ secrets.R2_BUCKET }}
+  PAPERS: ${{ inputs.papers }}
+  SET: ${{ inputs.set }}
+  LIMIT: ${{ inputs.limit }}
+  PIPELINE_TAGGER: ${{ inputs.tagger }}
+  PIPELINE_TABLE_READER: ""  # PDF tables are not read: reading them is paid
+  ROOT: ${{ github.workspace }}/.pipeline
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - name: Check the inputs
+        run: |
+          [[ "$LIMIT" =~ ^[0-9]{1,4}$ ]] || { echo "::error::limit must be 0 to 9999"; exit 1; }
+          [[ "$PIPELINE_TAGGER" =~ ^(gliner:[A-Za-z0-9._/-]+)?$ ]] || { echo "::error::tagger must be gliner:<model id> or empty"; exit 1; }
+          for p in $PAPERS; do
+            [[ "$p" =~ ^[A-Za-z]+:[A-Za-z0-9._/:-]+$ ]] || { echo "::error::not a work id: $p"; exit 1; }
+          done
+          args=()
+          if [ -n "$PAPERS" ]; then
+            for p in $PAPERS; do args+=(--paper "$p"); done
+          else
+            args+=("--$SET")
+            [ "$LIMIT" != "0" ] && args+=(--limit "$LIMIT")
+          fi
+          echo "CHOICE=${args[*]} --index $ROOT/index" >> "$GITHUB_ENV"
+          echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
+      - name: Install the tagger
+        if: inputs.tagger != ''
+        # Not a project dependency: only this job needs it. --no-sync below keeps it installed.
+        run: uv pip install --torch-backend cpu gliner==0.2.31
+      - name: Pull the bucket index, the papers' files and the stored mentions
+        run: |
+          mkdir -p "$ROOT/index" "$ROOT/objects"
+          for f in works.jsonl files.jsonl; do
+            aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+          # shellcheck disable=SC2086
+          uv run --no-sync pipeline sources $CHOICE --keys > "$RUNNER_TEMP/keys.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
+          while read -r sha key; do
+            aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
+          done < "$RUNNER_TEMP/keys.txt"
+          uv run --no-sync pipeline stages | tee "$RUNNER_TEMP/stages.txt"
+          version=$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")
+          echo "MENTIONS_VERSION=$version" >> "$GITHUB_ENV"
+          aws s3 sync "s3://$R2_BUCKET/derived/mentions/$version/" "$ROOT/derived/mentions/$version/" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+          find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored mentions pulled:"
+          df -h "$ROOT" | tail -1
+      - name: Run
+        # No model key is set in this job, and the cap is 0.
+        run: |
+          # shellcheck disable=SC2086
+          uv run --no-sync pipeline run $CHOICE --objects "$ROOT/objects" --to mentions --cap-usd 0 --workers 2 \
+            --root "$ROOT" --summary "$RUNNER_TEMP/summary.md"
+      - name: Count the names over every stored paper
+        if: always()
+        run: |
+          # Every version's stored mentions, so the count covers papers of earlier runs too.
+          aws s3 sync "s3://$R2_BUCKET/derived/mentions/" "$ROOT/derived/mentions/" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+          uv run --no-sync pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" \
+            | tee "$RUNNER_TEMP/entities.json"
+      - name: Report
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+          if [ -f "$RUNNER_TEMP/entities.json" ]; then
+            { echo; echo "Names over every stored paper (commit $GITHUB_SHA, mentions version $MENTIONS_VERSION):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Store the mentions, the count and the run report in the bucket
+        if: always()
+        run: |
+          # Only these folders: the archive and structure outputs built here are not stored.
+          for name in mentions entities runs; do
+            [ -d "$ROOT/derived/$name" ] || continue
+            aws s3 sync "$ROOT/derived/$name" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
+              --endpoint-url "$ENDPOINT" --only-show-errors
+          done
+      - name: Keep the count and the run report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mentions-pass-${{ github.run_id }}
+          path: |
+            .pipeline/derived/entities/
+            .pipeline/derived/runs/
+          if-no-files-found: ignore
