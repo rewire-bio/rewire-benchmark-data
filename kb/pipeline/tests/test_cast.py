@@ -258,6 +258,20 @@ def test_the_data_a_paper_reports_on_is_listed_when_asked_for(ctx, tmp_path, mon
         0.6667,
     )
     assert casting.measured_on(cast.as_read(inputs), out.model_copy(update={"data": []})) == {}
+    # a spelling stands in a text as whole words, and a short one only as the whole text
+    names = casting.DataNames(
+        [DataSource(name="MMLU"), DataSource(name="Davis", printed=["Davis set"]), DataSource(name="MS")]
+    )
+    assert names.held("mmlu") == "MMLU" and names.held("MMMLU (Arabic)") is None
+    assert names.held("the Davis set, fold 2") == "Davis" and names.held("ms") == "MS"
+    assert names.held("MS coverage") is None
+    # the file and the caption state the data when no condition or label does
+    filed = value("f", ["ToolA", "MSE"], system="ToolA", file="runs/davis-fold0.csv")
+    captioned = value("g", ["ToolA", "MSE"], system="ToolA", caption="Results on BindingBench.")
+    loose = Extraction(
+        work_id="w", extractor_version="v", records=[filed, captioned, value("h", ["Davis"], system="Davis")]
+    )
+    assert casting.measured_on(loose, out) == {"f": ["Davis", "BindingBench"], "g": ["BindingBench"]}
     # a paper whose tables were not read is asked with no list
     assert casting.conditions(inputs["extract"]) == []
     assert (

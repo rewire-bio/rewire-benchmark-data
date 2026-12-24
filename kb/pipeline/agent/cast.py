@@ -16,6 +16,7 @@ measurements.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -340,21 +341,57 @@ def applied(extraction: Extraction, cast: Cast) -> Extraction:
     return extraction.model_copy(update={"records": out})
 
 
+def words(text: str) -> list[str]:
+    """The words and numbers of a text, lower case."""
+    return re.findall(r"[a-z0-9]+", text.casefold())
+
+
+class DataNames:
+    """The spellings of the data list, to hold a text against. A text names an entry when it is one
+    of its spellings, or when a spelling of at least `PART` characters stands in it as whole words
+    ("Davis" in "Davis dataset, fold 2"; "MMLU" not in "MMMLU"). The longest spelling wins."""
+
+    def __init__(self, data: list[DataSource]):
+        self.by: dict[str, str] = {}
+        spelled: dict[tuple[str, ...], str] = {}
+        for entry in data:
+            for text in [entry.name, *entry.printed]:
+                if key := squash(text):
+                    self.by.setdefault(key, entry.name)
+                    if len(key) >= PART:
+                        spelled.setdefault(tuple(words(text)), entry.name)
+        self.parts = sorted(spelled.items(), key=lambda kv: -len("".join(kv[0])))
+
+    def held(self, text: str) -> str | None:
+        if (key := squash(text)) in self.by:
+            return self.by[key]
+        inside = words(text)
+        for part, name in self.parts:
+            size = len(part)
+            if any(tuple(inside[i : i + size]) == part for i in range(len(inside) - size + 1)):
+                return name
+        return None
+
+
 def measured_on(extraction: Extraction, cast: Cast) -> dict[str, list[str]]:
-    """The data each value was measured on, by the cast's list: {pred_id: names}, for the values one
-    of whose conditions or labels is a spelling of an entry or holds one. A part comes before the
-    entry it belongs to, which is added after it."""
+    """The data each value was measured on, by the cast's list: {pred_id: names}. A value is held
+    by what states its data, nearest first: the conditions its table reading gave it, its labels
+    (not the one that names its system), then the name of its table and file and its caption. A
+    part comes before the entry it belongs to, which is added after it."""
     if not cast.data:
         return {}
-    names = Names(cast.data)
+    names = DataNames(cast.data)
     parent = {d.name: d.part_of for d in cast.data if d.part_of}
     out: dict[str, list[str]] = {}
     for record in extraction.records:
-        said = ((record.model_extra or {}).get("reading") or {}).get("conditions") or []
+        more = record.model_extra or {}
+        said = (more.get("reading") or {}).get("conditions") or []
         system = (record.system or "").strip()
-        found = [names.held(str(x)) for x in [*said, *record.labels] if str(x).strip() != system]
+        around = [record.table_ref, record.file, *(more.get(k) for k in ("caption", "figure_caption", "context"))]
+        stated = [str(x) for x in [*said, *record.labels] if str(x).strip() != system]
+        found = [names.held(x) for x in [*stated, *(str(x) for x in around if x)]]
         held = list(dict.fromkeys(x for x in found if x))
-        whole = [names.exact(parent[x]) or parent[x] for x in held if x in parent]
+        whole = [names.held(parent[x]) or parent[x] for x in held if x in parent]
         if held:
             out[record.pred_id] = list(dict.fromkeys([*held, *whole]))
     return out
