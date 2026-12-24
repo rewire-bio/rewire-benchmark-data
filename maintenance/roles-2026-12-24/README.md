@@ -23,3 +23,14 @@ Left as they are, for a person to decide:
   the article, so it keeps its role.
 
 Run it with `archive-build.yml`, input `roles` set to `maintenance/roles-2026-12-24/articles.tsv`.
+
+## Preprints held as the article
+
+`preprints.tsv`: an article PDF that is the paper's bioRxiv preprint, which has its own DOI, takes
+the role `preprint` (rule A33, reason `preprint-of-the-paper`). The build reads the file and
+refuses the row unless its first pages print a preprint's DOI other than the work's.
+
+- `doi:10.1038/s42256-025-01044-4`: `article.pdf` is the preprint of 14 May 2024
+  (`10.1101/2024.05.10.592927`, by its origin); the journal article is the other PDF.
+- `doi:10.1371/journal.pgen.1010191`: `article-2.pdf` is the bioRxiv preprint of 3 May 2021
+  (`10.1101/2021.05.03.442347`, by its origin); `article.pdf` is the published article.

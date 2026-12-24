@@ -133,6 +133,35 @@
    "default": null,
    "title": "Rw:Secondcopy"
   },
+  "rw:defaultBecause": {
+   "anyOf": [
+    {
+     "enum": [
+      "fuller-text",
+      "later-version",
+      "damaged-file"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Defaultbecause"
+  },
+  "rw:doiSeen": {
+   "anyOf": [
+    {
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Doiseen"
+  },
   "rw:roleWas": {
    "anyOf": [
     {
@@ -166,6 +195,7 @@
       "no-body",
       "sign-in-or-consent-page",
       "landing-page",
+      "preprint-of-the-paper",
       "passes-the-byte-check"
      ],
      "type": "string"

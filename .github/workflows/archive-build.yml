@@ -52,6 +52,11 @@ on:
         required: false
         type: string
         default: ""
+      defaults:
+        description: "Defaults named by hand (specification, rule A40): empty for none, or the path of an approved list in this repository"
+        required: false
+        type: string
+        default: ""
       message:
         description: "Why, for the history of each work that gets a new version (default: the commit it was built from)"
         required: false
@@ -130,6 +135,7 @@ jobs:
           ALLOW_MISSING: ${{ inputs.allow_missing && '--allow-missing' || '' }}
           WITHDRAW: ${{ inputs.withdraw }}
           ROLES: ${{ inputs.roles }}
+          DEFAULTS: ${{ inputs.defaults }}
           MERGE: ${{ inputs.merge }}
         run: |
           set -o pipefail
@@ -180,6 +186,13 @@ jobs:
             python kb/archive/roles.py apply --existing "$RUNNER_TEMP/existing" --approved "$ROLES" \
               --bytes "$RUNNER_TEMP/role-bytes" --extras "$RUNNER_TEMP/extras.jsonl" | tee "$RUNNER_TEMP/roles.txt"
             { echo '### Role corrections (work, file, role before, role after, reason)'; echo '```'; cat "$RUNNER_TEMP/roles.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Name the default file of a role from an approved list where the order picks the poorer one (rule A40).
+          if [ -n "$DEFAULTS" ]; then
+            [ -f "$DEFAULTS" ] || { echo "no approved list at $DEFAULTS"; exit 1; }
+            python kb/archive/defaults.py apply --existing "$RUNNER_TEMP/existing" --approved "$DEFAULTS" \
+              --extras "$RUNNER_TEMP/extras.jsonl" | tee "$RUNNER_TEMP/defaults.txt"
+            { echo '### Defaults named by list (work, role, file, reason, default before)'; echo '```'; cat "$RUNNER_TEMP/defaults.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           python kb/archive/migrate.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
             --extras "$RUNNER_TEMP/extras.jsonl" --out "$RUNNER_TEMP/out" \

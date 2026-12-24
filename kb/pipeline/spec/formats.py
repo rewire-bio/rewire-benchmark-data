@@ -31,8 +31,10 @@ Role = Literal[
     "metadata", "other", "file", "unidentified",
 ]  # fmt: skip
 RoleChangedBecause = Literal[
-    "not-the-papers-text", "no-body", "sign-in-or-consent-page", "landing-page", "passes-the-byte-check",
+    "not-the-papers-text", "no-body", "sign-in-or-consent-page", "landing-page", "preprint-of-the-paper",
+    "passes-the-byte-check",
 ]  # fmt: skip
+DefaultBecause = Literal["fuller-text", "later-version", "damaged-file"]
 Flag = Literal[
     "no-full-text", "landing-page-stored", "licence-missing", "single-copy", "source-record-without-file",
     "origin-unknown",
@@ -134,6 +136,8 @@ class IndexFile(Closed):
     role_was: Role | None = None
     # rule A37: not the file a reader takes by default, when the work holds several of one full-text role
     second_copy: Literal[True] | None = None
+    # rule A40: why an approved list, and not the order, made this file its work's default of its role
+    default_because: DefaultBecause | None = None
 
 
 MergedBecause = Literal["same-paper", "copy-of-a-file"]
@@ -219,6 +223,8 @@ class CrateFile(Named):
     unpackedFrom: Link | None = Field(default=None, alias="rw:unpackedFrom")
     member: str | None = Field(default=None, alias="rw:member")
     secondCopy: Literal[True] | None = Field(default=None, alias="rw:secondCopy")
+    defaultBecause: DefaultBecause | None = Field(default=None, alias="rw:defaultBecause")
+    doiSeen: str | None = Field(default=None, alias="rw:doiSeen")
     # section 4.2: a corrected role keeps the role the file had and the reason, together
     roleWas: Role | None = Field(default=None, alias="rw:roleWas")
     roleChangedBecause: RoleChangedBecause | None = Field(default=None, alias="rw:roleChangedBecause")
@@ -229,6 +235,12 @@ class CrateFile(Named):
             raise ValueError("rw:roleWas and rw:roleChangedBecause go together")
         if self.roleWas is not None and self.roleWas == self.role:
             raise ValueError("rw:roleWas is the role the file has")
+        if (self.roleChangedBecause == "preprint-of-the-paper") and not (self.role == "preprint" and self.doiSeen):
+            raise ValueError(
+                "preprint-of-the-paper is for a file with the role preprint and the preprint's DOI in rw:doiSeen"
+            )
+        if self.defaultBecause is not None and (self.secondCopy or self.role not in FULL_TEXT):
+            raise ValueError("rw:defaultBecause is for the default file of a full-text role")
         return self
 
 
@@ -294,6 +306,8 @@ def check_index(works: list[dict], files: list[dict], withdrawn: list[dict] = ()
     # rule A37: of a work's files of one full-text role, exactly one is the default
     texts: dict[tuple[str, str], list[bool]] = {}
     for f in files:
+        if f.get("default_because") and (f.get("second_copy") or f["role"] not in FULL_TEXT):
+            out.append(f"{f['path']}: default_because is for the default file of a full-text role")
         if f["role"] in FULL_TEXT:
             texts.setdefault((f["work_id"], f["role"]), []).append(bool(f.get("second_copy")))
     for (work_id, role), marks in sorted(texts.items()):

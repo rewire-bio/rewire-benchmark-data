@@ -221,7 +221,7 @@ def crate(work: dict, names: dict[str, str]) -> dict:
              "rw:checkWords": check.get("words"), "rw:packedKind": f.get("packed_kind"),
              "rw:notUnpacked": f.get("not_unpacked"),
              # a corrected role (section 4.2): the role the file had first, and why it changed
-             "rw:secondCopy": f.get("second_copy"),
+             "rw:secondCopy": f.get("second_copy"), "rw:defaultBecause": f.get("default_because"),
              "rw:roleWas": f.get("role_was"), "rw:roleChangedBecause": f.get("role_changed_because")}
         if f.get("unpacked_from"):
             packed = f["unpacked_from"]["sha256"]
@@ -295,7 +295,8 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
             "source_ids": e.get("rw:sourceIds", []), "identified_by": e.get("rw:identifiedBy"),
             "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult") or check or None,
             "packed_kind": e.get("rw:packedKind"), "not_unpacked": e.get("rw:notUnpacked"),
-            "second_copy": e.get("rw:secondCopy"), "role_was": e.get("rw:roleWas"), "role_changed_because": e.get("rw:roleChangedBecause"),
+            "second_copy": e.get("rw:secondCopy"), "default_because": e.get("rw:defaultBecause"),
+            "role_was": e.get("rw:roleWas"), "role_changed_because": e.get("rw:roleChangedBecause"),
             "unpacked_from": packed}.items() if v is not None})
     records = []
     for r in root.get("rw:sourceRecords", []):
