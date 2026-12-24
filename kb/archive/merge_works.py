@@ -180,11 +180,14 @@ def purge(root: Path, out: Path, rows: list[dict], date: str) -> dict:
     `out/stage1` and the keys to delete to `out/delete.txt`, each under a folder named in
     `out/folders.txt`. Nothing is written when any check fails."""
     found = objects(root)
-    todo, held_back = [], []
+    todo, held_back, earlier = [], [], []
     for row in rows:
         goes, stays = found.get(row["goes"]), found.get(row["stays"])
         if goes is None:
-            continue  # removed by an earlier run
+            # removed by an earlier run: its log line is proved again with the rest
+            logs = [json.loads(p.read_text()) for p in sorted(stays.glob("logs/merged-*/*/merged.json"))] if stays else []
+            earlier += [{k: v for k, v in line.items() if k != "content"} for line in logs if line["goes"] == row["goes"]][-1:]
+            continue
         why = "the archive does not hold the work that stays" if stays is None else unsound(goes, stays, row["goes"])
         if why:
             held_back.append({**row, "held_back": why})
@@ -213,7 +216,7 @@ def purge(root: Path, out: Path, rows: list[dict], date: str) -> dict:
         keys += [f"archive/{rel}/{name}" for name in sorted(files, key=lambda name: ("/" not in name, name))]
     (out / "folders.txt").write_text("".join(f"archive/{line['object']}/\n" for line in removed))
     (out / "delete.txt").write_text("".join(key + "\n" for key in keys))
-    report = {"removed": removed, "held_back": held_back}
+    report = {"removed": removed, "held_back": held_back, "earlier": earlier}
     (out / "purge.json").write_text(json.dumps(report, indent=1, sort_keys=True) + "\n")
     return report
 
@@ -254,7 +257,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--date")
     a = ap.parse_args(argv)
     if a.command == "proof":
-        lines, wrong = proof(a.root, json.loads(a.purged.read_text())["removed"])
+        purged = json.loads(a.purged.read_text())
+        lines, wrong = proof(a.root, purged["removed"] + purged["earlier"])
         print("\n".join([*lines, *wrong, json.dumps({"merges_checked": len(lines), "wrong": len(wrong)}, sort_keys=True)]))
         return 1 if wrong else 0
     if a.command == "copies":
@@ -268,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         for line in report["held_back"]:
             print(f"held back: {line['goes']} into {line['stays']}: {line['held_back']}")
         print(json.dumps({"works_removed": len(report["removed"]), "keys_to_delete": sum(r["keys"] for r in report["removed"]),
-                          "held_back": len(report["held_back"])}, sort_keys=True))
+                          "held_back": len(report["held_back"]), "removed_earlier": len(report["earlier"])}, sort_keys=True))
         return 1 if report["held_back"] else 0
     archived = migrate.load_archive(a.existing)
     if a.command == "keys":

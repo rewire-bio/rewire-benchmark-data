@@ -321,6 +321,9 @@ jobs:
           bash kb/archive/merge-upload.sh "$RUNNER_TEMP/merge-purge" | tee -a "$GITHUB_STEP_SUMMARY"
           # The bucket as it is now, again: validated whole, and each merge proved from its bytes.
           aws s3 sync "s3://$R2_BUCKET/archive" "$root" --delete --endpoint-url "$ENDPOINT" --only-show-errors
+          # The sync removes the files of a folder the bucket no longer has and leaves the folder. The
+          # bucket has no empty folders, and the validator refuses one, so they go from the copy.
+          find "$root" -mindepth 1 -type d -empty -delete
           python kb/archive/validate.py "$root" | tee -a "$GITHUB_STEP_SUMMARY"
           python kb/archive/merge_works.py proof --root "$root" --purged "$RUNNER_TEMP/merge-purge/purge.json" | tee -a "$GITHUB_STEP_SUMMARY"
           python - "$root" "$RUNNER_TEMP/out/index/files.jsonl" <<'PY'

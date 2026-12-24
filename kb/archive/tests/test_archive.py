@@ -1277,7 +1277,7 @@ def test_a_work_filed_twice_is_merged_and_its_id_leads_to_the_work_that_stays(tm
         shutil.copytree(tmp_path / src / "archive", bucket, dirs_exist_ok=True)
     out = tmp_path / "purge"
     assert merge_works.main(["purge", "--root", str(bucket), "--approved", str(approved), "--out", str(out), "--date", "2026-12-24"]) == 0
-    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"held_back": 0, "keys_to_delete": 16, "works_removed": 2}
+    assert json.loads(capsys.readouterr().out.splitlines()[-1]) == {"held_back": 0, "keys_to_delete": 16, "removed_earlier": 0, "works_removed": 2}
     assert (out / "folders.txt").read_text().split() == ["archive/papers/pmc/PMC77/", f"archive/unidentified/sha256/{ocfl.sha256(pdf)}/"]
     listed = (out / "delete.txt").read_text().split()
     assert [k.rsplit("PMC77/", 1)[1] for k in listed[6:9]] == ["0=ocfl_object_1.1", "inventory.json", "inventory.json.sha256"] and listed[0].endswith("PMC77/v1/content/article-2.pdf")
@@ -1292,7 +1292,11 @@ def test_a_work_filed_twice_is_merged_and_its_id_leads_to_the_work_that_stays(tm
     assert said[0] == "pmc:PMC77 -> doi:10.1/t: 3 of 3 files held with their bytes, 5 log files, folder papers/pmc/PMC77 gone"
     assert json.loads(said[-1]) == {"merges_checked": 2, "wrong": 0}
     # run again, the purge finds nothing left to do, and the plan passes over what is recorded
-    assert merge_works.purge(bucket, tmp_path / "again", merge_works.read_approved(approved), "2026-12-25")["removed"] == []
+    again = merge_works.purge(bucket, tmp_path / "again", merge_works.read_approved(approved), "2026-12-25")
+    assert again["removed"] == [] and [e["goes"] for e in again["earlier"]] == ["pmc:PMC77", copy["work_id"]]
+    # and the run that finds it gone proves it again from the log the first run left
+    assert merge_works.main(["proof", "--root", str(bucket), "--purged", str(tmp_path / "again/purge.json")]) == 0
+    assert '"merges_checked": 2, "wrong": 0' in capsys.readouterr().out
     held = migrate.load_archive(bucket)
     assert set(held) == {"doi:10.1/t"} and merge_works.plan(held, merge_works.read_approved(approved), "2026-12-25") == ([], {"merged": []})
 
