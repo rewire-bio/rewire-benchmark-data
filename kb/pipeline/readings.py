@@ -218,13 +218,18 @@ def applied(extraction: Extraction, reading: Reading, document: Document) -> tup
             # a row printed under the row it varies (kb/pipeline/headings.py): the subject is the row
             # above, and the row's own label says how it was varied
             said = {**said, "subject": varies, "conditions": [said["subject"], *said["conditions"]]}
-        note = {**{k: said[k] for k in ("category", "concept", "conditions", "evidence")}, "labels": was.get("labels")}
         # The reading says which label is the subject and which the quantity; it takes nothing away.
         # A label of the value it did not use still tells the value from its neighbours (a panel, a
         # level of the header the block did not point at), and what the reading left unnamed stays
         # as the extractor had it.
         used = {blocks.squash(x) for x in [said["subject"], said["quantity"], *said["conditions"]] if x}
         spare = [x for x in own if x.strip() and blocks.squash(x) not in used]
+        note = {
+            **{k: said[k] for k in ("category", "concept", "conditions", "evidence")},
+            "labels": was.get("labels"),
+            # kept among the value's labels, and no part of what it measures (kb/intake/records.py, heading_of)
+            "spare": spare,
+        }
         rows = [x for x in [said["subject"], *said["conditions"], *spare] if x]
         columns = [said["quantity"]] if said["quantity"] else []
         kept.append(
