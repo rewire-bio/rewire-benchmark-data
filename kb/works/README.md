@@ -61,3 +61,10 @@ with the object cache.
   supplements that were never fetched is unknown.
 - The manifest is derived. Once agreed, new intake should write to it, and the source records
   should point at a work.
+
+## Article scan
+
+`article_scan.py` (workflow `archive-article-scan.yml`, by hand, reads only) reads the archive's index and
+bytes and lists three faults: an `article-html` that is a publisher's consent page, an article in markup
+too thin to be the article, and the article's own PDF filed under the role `other`. A paper whose every
+markup file fails and that holds an article PDF is listed as `read-the-pdf`.
