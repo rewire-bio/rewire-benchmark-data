@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.5, 2026-12-24. Owner: Tim Richardson.
+Version 3.6, 2026-12-24. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -513,6 +513,19 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | P4 | Every stage MUST have an eval. It SHOULD cost nothing to run. | `kb/pipeline/stage.py::evaluate` |
 | P5 | An error MUST be reported and MUST NOT be stored as an output. | `kb/pipeline/tests/test_runner.py::test_an_error_is_reported_not_stored` |
 | P9 | A stage that reads the record store MUST key its output by every part of the store it reads. | Gap G15 |
+
+### 8.1.1 Reading stage outputs
+
+`uv run pipeline serve --root <root>` serves every stored stage output and the source store over the
+Model Context Protocol (`kb/pipeline/serve.py`), read-only. An agent or a program that wants derived
+data asks this server; it does not open files under `derived/`. The released graph is a different
+server (`rdf-kg-mcp` over the public records, rule R8): stage outputs are machine-read, unchecked and
+hold the text of archived files, so they are never part of it.
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| P10 | Every stage's stored output MUST be readable through `pipeline serve`. The server takes its stages from the pipeline's own list, so a new stage is served when it is added. | `kb/pipeline/tests/test_serve.py::test_rule_every_stage_of_the_pipeline_is_served` |
+| P11 | `pipeline serve` MUST NOT change anything under the root, and over HTTP it MUST listen on its own machine only, because it holds private content (rule L3) and does not check who is calling. Reaching it from elsewhere needs a tunnel or proxy that does. | `kb/pipeline/tests/test_serve.py::test_rule_the_server_listens_on_this_machine_only`, `kb/pipeline/tests/test_serve.py::test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake` |
 
 ### 8.2 What each stage must do
 

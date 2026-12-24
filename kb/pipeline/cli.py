@@ -15,6 +15,7 @@
     uv run pipeline entities --out entities/                 # the names the archive prints most, by record or none
     uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
                                                              # and an agent's verdict on those without
+    uv run pipeline serve --root .pipeline                   # every stored output, over MCP (serve.py)
 
 Outputs go to <root>/derived/<stage>/<version>/<paper>.json and the run report to
 <root>/derived/runs/<run>.json. A run writes what it is doing, as it does it, to the log and to
@@ -33,6 +34,7 @@ from typing import Any
 
 from kb.pipeline import corpus, e2e, events, legacy, runner, trace
 from kb.pipeline import mentions as mentions_mod
+from kb.pipeline import serve as serve_mod
 from kb.pipeline import works as works_mod
 from kb.pipeline.agent import harness, paper, step, table_reader
 from kb.pipeline.contracts import MODELS, Envelope, Mentions, RunReport, Work
@@ -250,7 +252,14 @@ def main(argv: list[str] | None = None) -> int:
         "--keys", action="store_true", help="print '<sha256> <archive path>' of each file (with --index)"
     )
     run.add_argument("--summary", type=Path, help="also write the report table as Markdown here")
+    served = sub.add_parser("serve", help="serve every stored stage output over the Model Context Protocol")
+    served.add_argument("--root", type=Path, default=ROOT / ".pipeline")
+    served.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
+    served.add_argument("--host", default="127.0.0.1", help="this machine only; another host is refused")
+    served.add_argument("--port", type=int, default=8765)
     args = ap.parse_args(argv)
+    if args.command == "serve":
+        return serve_mod.serve(args.root, args.transport, args.host, args.port)
 
     # Papers run in threads, and the PDF renderer cannot be used from two at once: the table reader's
     # lock becomes the one the other renderers take (set here, so the structure stage's files and

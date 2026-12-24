@@ -1,0 +1,637 @@
+"""`pipeline serve`: everything the pipeline has stored for a paper, served over the Model Context Protocol.
+
+A run stores one envelope per paper and stage under `<root>/derived/<stage>/<version>/`. This serves
+that tree read-only, so an agent or a program asks for derived data instead of opening files:
+
+    overview        each stage, what its output holds and how many papers have one
+    papers          the papers with stored outputs, by id or title, and which stages each has
+    paper           one paper: its files and, per stage, the version, status, eval and what it holds
+    output          the stored output of one stage for one paper, or the part at a path, lists paged
+    values          each value extracted from a paper beside its link decision and what became of it
+    source_tables   the tables of a paper's source store   (the same store the pipeline's agents read)
+    source_table    one table as a numbered grid
+    source_cells    the cells of a table that print some text, each with its address
+    source_cell     one cell with its caption, headings, row labels and address
+    source_find     passages of a paper's prose that hold some words, each with its address
+    search          a name across every paper: who prints it, as what, and in which stage's output
+
+The stages are taken from `kb.pipeline.stages.default`, so a stage added to the pipeline is served
+without a change here (specification, rule P10). `Derived` holds the logic and returns plain data;
+`build_server` wraps it as MCP tools.
+
+What it serves is private: machine-read outputs that nobody has checked, and the text of archived
+files (specification, rule L3). It is not the released graph, which `rdf-kg-mcp` serves from the
+public records. Over HTTP it listens on this machine only (rule P11).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import ipaddress
+import json
+import shutil
+import sqlite3
+import tempfile
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+from typing import Any
+
+from kb.pipeline.contracts import Envelope
+from kb.pipeline.stage import Stage
+from kb.pipeline.stages import default
+from kb.pipeline.store import INDEX_FILE, VERSION_FILE, Store
+from kb.pipeline.structure import store as source_store
+from kb.pipeline.structure.model import Document
+
+MAX_CHARS = 40_000  # an answer longer than this as JSON is replaced by its outline
+PAGE = 50
+MAX_PAGE = 500
+INDEXES_KEPT = 32  # search databases of source stores kept on disk at once
+ENVELOPES_KEPT = 8
+SEARCH_ROWS = 5000  # matching names read before they are grouped
+
+
+class NotServed(Exception):
+    """The caller asked for something the root does not hold; the message says what it does hold."""
+
+
+def holds(model: type) -> str:
+    """What a stage's output holds, in the words of its contract."""
+    return " ".join((model.__doc__ or "").split())
+
+
+def step(value: Any, key: str) -> Any:
+    """One step of a JSON Pointer (RFC 6901) into a value."""
+    key = key.replace("~1", "/").replace("~0", "~")
+    if isinstance(value, dict) and key in value:
+        return value[key]
+    if isinstance(value, list) and key.isdigit() and int(key) < len(value):
+        return value[int(key)]
+    has = f"keys {', '.join(sorted(value))}" if isinstance(value, dict) else f"{len(value)} items"
+    raise NotServed(f"nothing at {key!r}: " + (has if isinstance(value, dict | list) else "it is a single value"))
+
+
+def outline(value: Any, depth: int = 3) -> Any:
+    """The shape of a value too long to send: keys, and for a list its length and its first item's shape."""
+    if isinstance(value, dict):
+        return {k: outline(v, depth - 1) for k, v in value.items()} if depth else f"object, {len(value)} keys"
+    if isinstance(value, list):
+        first = {"first": outline(value[0], depth - 1)} if value and depth else {}
+        return {"items": len(value), **first}
+    if isinstance(value, str) and len(value) > 80:
+        return f"text, {len(value)} characters"
+    return value
+
+
+def page_of(rows: list, limit: int, offset: int) -> tuple[list, dict[str, int]]:
+    limit, offset = min(max(1, limit), MAX_PAGE), max(0, offset)
+    return rows[offset : offset + limit], {"total": len(rows), "offset": offset, "limit": limit}
+
+
+def counts(payload: dict[str, Any]) -> dict[str, int]:
+    """How many items each list of a payload holds, one level down as well (`document.tables`)."""
+    out = {}
+    for key, value in payload.items():
+        if isinstance(value, list):
+            out[key] = len(value)
+        elif isinstance(value, dict):
+            out.update({f"{key}.{k}": len(v) for k, v in value.items() if isinstance(v, list)})
+    return out
+
+
+# ------------------------------------------------------------------------- names, for search across papers
+
+
+def _mentions(payload: dict) -> Iterator[tuple[str, str]]:
+    for m in payload.get("mentions", []):
+        if m.get("role") != "references":
+            yield m.get("kind") or m.get("by") or "name", m.get("text", "")
+
+
+def _extract(payload: dict) -> Iterator[tuple[str, str]]:
+    for record in payload.get("records", []):
+        yield from (("label", label) for label in record.get("labels") or [])
+        yield from ((kind, record.get(kind) or "") for kind in ("system", "metric", "dataset"))
+
+
+def _cast(payload: dict) -> Iterator[tuple[str, str]]:
+    for member in payload.get("members", []):
+        yield from (("system", name) for name in [member.get("name", ""), *member.get("printed", [])])
+    for data in payload.get("data", []):
+        yield from ((data.get("kind") or "dataset", name) for name in [data.get("name", ""), *data.get("printed", [])])
+
+
+def _links(payload: dict) -> Iterator[tuple[str, str]]:
+    for decision in payload.get("decisions", []):
+        yield "named system", decision.get("named") or ""
+        yield from ((f"{slot} record", decision.get(slot) or "") for slot in ("system", "benchmark", "dataset"))
+
+
+def _records(payload: dict) -> Iterator[tuple[str, str]]:
+    for record in payload.get("records", []):
+        if record.get("kind") not in ("result", "evaluation"):  # those are named after the others
+            yield record.get("kind", "record"), record.get("name", "")
+
+
+# The names each stage's output prints, as (kind, text). A stage that is not here adds none to
+# `search`; its output is still served whole by `output`.
+NAMES: dict[str, Callable[[dict], Iterable[tuple[str, str]]]] = {
+    "mentions": _mentions,
+    "extract": _extract,
+    "cast": _cast,
+    "link": _links,
+    "records": _records,
+}
+
+
+class Derived:
+    """Read-only access to the stage outputs stored under one root."""
+
+    def __init__(self, root: Path, stages: list[Stage] | None = None, cache: Path | None = None):
+        self.root, self.store = Path(root), Store(Path(root))
+        self.stages = {s.name: s for s in (stages if stages is not None else default())}
+        self._own_cache = cache is None
+        self.cache = Path(cache) if cache else Path(tempfile.mkdtemp(prefix="pipeline-serve-"))
+        self.lock = threading.RLock()
+        self._listed: tuple[Any, dict[str, dict[str, list[dict]]]] | None = None
+        self._titles: tuple[Any, dict[str, str]] | None = None
+        self._names: tuple[Any, sqlite3.Connection] | None = None
+        self._envelopes: OrderedDict[Path, Envelope] = OrderedDict()
+        self._indexes: OrderedDict[Path, None] = OrderedDict()
+
+    def close(self) -> None:
+        if self._own_cache:
+            shutil.rmtree(self.cache, ignore_errors=True)
+
+    # ------------------------------------------------------------------------------- what is stored
+
+    def _folders(self) -> list[tuple[str, Path]]:
+        out = []
+        for name, stage in self.stages.items():
+            base = self.root / "derived" / stage.folder
+            out += [(name, p) for p in sorted(base.iterdir()) if p.is_dir()] if base.is_dir() else []
+        return out
+
+    def _signature(self) -> tuple:
+        """Changes when a run writes an output, so a server over a root that is still being written stays current."""
+        seen = []
+        for _, folder in self._folders():
+            index = folder / INDEX_FILE
+            stat = index.stat() if index.is_file() else folder.stat()
+            seen.append((str(folder), stat.st_mtime_ns, stat.st_size))
+        return tuple(seen)
+
+    def listing(self) -> dict[str, dict[str, list[dict]]]:
+        """stage -> work id -> its stored outputs (version, status, created_at), newest first."""
+        with self.lock:
+            signature = self._signature()
+            if self._listed and self._listed[0] == signature:
+                return self._listed[1]
+            out: dict[str, dict[str, list[dict]]] = {name: {} for name in self.stages}
+            for name, folder in self._folders():
+                rows: dict[str, dict] = {}
+                index = folder / INDEX_FILE
+                if index.is_file():
+                    for line in index.read_text().splitlines():
+                        row = json.loads(line)
+                        rows[row["work_id"]] = row  # a later line replaces an earlier one
+                else:  # a folder written before the index was kept: read each envelope
+                    for path in sorted(folder.glob("*.json")):
+                        if path.name != VERSION_FILE:
+                            head = json.loads(path.read_text())
+                            rows[head["work_id"]] = {k: head.get(k, "") for k in ("work_id", "status", "created_at")}
+                for work_id, row in rows.items():
+                    kept = {"version": folder.name, "status": row.get("status", ""), "created_at": row["created_at"]}
+                    out[name].setdefault(work_id, []).append(kept)
+            for works in out.values():
+                for found in works.values():
+                    found.sort(key=lambda r: (r["status"] == "ok", r["created_at"]), reverse=True)
+            self._listed = (signature, out)
+            return out
+
+    def work_id(self, given: str) -> str:
+        """The stored id of a paper named in any letter case."""
+        known = {w for works in self.listing().values() for w in works}
+        by_lower = {w.lower(): w for w in known}
+        if given.strip().lower() not in by_lower:
+            raise NotServed(f"no stored output for {given!r}. Call papers to find the id of a paper.")
+        return by_lower[given.strip().lower()]
+
+    def stage(self, name: str) -> Stage:
+        if name not in self.stages:
+            raise NotServed(f"no stage named {name!r}; stages are {', '.join(self.stages)}")
+        return self.stages[name]
+
+    def envelope(self, work_id: str, stage: str, version: str = "") -> Envelope | None:
+        """The stored output of a stage for a paper: the newest that ended ok, or the version asked for."""
+        folder = self.stage(stage).folder
+        found = self.listing()[stage].get(work_id, [])
+        if version:
+            found = [r for r in found if r["version"] == version]
+            if not found:
+                raise NotServed(f"{stage} has no version {version} for {work_id}")
+        if not found:
+            return None
+        path = self.store.path(folder, found[0]["version"], work_id)
+        if not path.is_file():
+            path = self.store.legacy_path(folder, found[0]["version"], work_id)
+        with self.lock:
+            if path not in self._envelopes:
+                self._envelopes[path] = Envelope.model_validate_json(path.read_text())
+                while len(self._envelopes) > ENVELOPES_KEPT:
+                    self._envelopes.popitem(last=False)
+            self._envelopes.move_to_end(path)
+            return self._envelopes[path]
+
+    def needed(self, work_id: str, stage: str, version: str = "") -> Envelope:
+        env = self.envelope(work_id, stage, version)
+        if env is None:
+            have = [s for s, works in self.listing().items() if work_id in works]
+            raise NotServed(f"{work_id} has no stored {stage} output; it has {', '.join(have)}")
+        return env
+
+    def titles(self) -> dict[str, str]:
+        """Each paper's title, from its archive output."""
+        with self.lock:
+            signature = self._signature()
+            if not self._titles or self._titles[0] != signature:
+                found = {}
+                for work_id in self.listing().get("archive", {}):
+                    env = self.envelope(work_id, "archive")
+                    found[work_id] = str(((env.payload if env else {}).get("work") or {}).get("title") or "")
+                self._titles = (signature, found)
+            return self._titles[1]
+
+    # ---------------------------------------------------------------------------------------- tools
+
+    def overview(self) -> dict[str, Any]:
+        listing = self.listing()
+        stages = []
+        for name, stage in self.stages.items():
+            works = listing[name]
+            stages.append({
+                "stage": name,
+                "holds": holds(stage.output),
+                "papers": len(works),
+                "versions": len({r["version"] for found in works.values() for r in found}),
+                "newest": max((found[0]["created_at"] for found in works.values()), default=None),
+            })  # fmt: skip
+        base = self.root / "derived"
+        served = {s.folder for s in self.stages.values()}
+        other = sorted(p.name for p in base.iterdir() if p.is_dir() and p.name not in served) if base.is_dir() else []
+        return {
+            "root": str(self.root),
+            "papers": len({w for works in listing.values() for w in works}),
+            "stages": stages,
+            "folders_not_served": other,
+            "note": "Machine-read outputs, not checked by a person. Private: do not publish what this returns.",
+        }
+
+    def papers(self, query: str = "", stage: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
+        listing, titles = self.listing(), self.titles()
+        if stage:
+            self.stage(stage)
+        words = query.lower().split()
+        rows = []
+        for work_id in sorted({w for works in listing.values() for w in works}):
+            have = [name for name, works in listing.items() if work_id in works]
+            text = f"{work_id} {titles.get(work_id, '')}".lower()
+            if all(w in text for w in words) and (not stage or stage in have):
+                rows.append({"work_id": work_id, "title": titles.get(work_id, ""), "stages": have})
+        shown, paging = page_of(rows, limit, offset)
+        return {"papers": shown, **paging}
+
+    def paper(self, work_id: str) -> dict[str, Any]:
+        work_id = self.work_id(work_id)
+        stages = []
+        for name in self.stages:
+            found = self.listing()[name].get(work_id, [])
+            env = self.envelope(work_id, name)
+            if env is None:
+                continue
+            stages.append({
+                "stage": name,
+                "version": env.version,
+                "status": env.status,
+                "reason": env.reason,
+                "created_at": env.created_at,
+                "cost_usd": env.cost_usd,
+                "eval": env.eval.model_dump() if env.eval else None,
+                "holds": counts(env.payload),
+                "other_versions": [r["version"] for r in found if r["version"] != env.version],
+            })  # fmt: skip
+        archived = self.envelope(work_id, "archive") if "archive" in self.stages else None
+        work = (archived.payload if archived else {}).get("work") or {}
+        return {
+            "work_id": work_id,
+            "title": work.get("title", ""),
+            "kind": work.get("kind", ""),
+            "files": [{k: f.get(k) for k in ("sha256", "role", "media_type", "bytes")} for f in work.get("files", [])],
+            "code_repositories": work.get("code_repositories", []),
+            "stages": stages,
+        }
+
+    def output(self, work_id: str, stage: str, path: str = "", limit: int = PAGE, offset: int = 0,
+               version: str = "") -> dict[str, Any]:  # fmt: skip
+        work_id = self.work_id(work_id)
+        env = self.needed(work_id, stage, version)
+        value: Any = env.payload
+        for key in [k for k in path.strip("/").split("/") if path.strip("/")]:
+            value = step(value, key)
+        out: dict[str, Any] = {
+            "work_id": work_id,
+            "stage": stage,
+            "version": env.version,
+            "status": env.status,
+            "created_at": env.created_at,
+            "inputs": [i.model_dump() for i in env.inputs],
+            "path": "/" + path.strip("/"),
+        }
+        if isinstance(value, list):
+            value, paging = page_of(value, limit, offset)
+            out.update(paging)
+        if len(json.dumps(value)) > MAX_CHARS:
+            out["too_long"] = "Only the shape is shown. Ask for a part with path, or fewer items with limit."
+            out["outline"] = outline(value)
+        else:
+            out["value"] = value
+        return out
+
+    def values(self, work_id: str, text: str = "", table: str = "", limit: int = PAGE, offset: int = 0
+               ) -> dict[str, Any]:  # fmt: skip
+        work_id = self.work_id(work_id)
+        extraction = self.needed(work_id, "extract").payload
+        links, batch = self.envelope(work_id, "link"), self.envelope(work_id, "records")
+        decided = {d["pred_id"]: d for d in (links.payload if links else {}).get("decisions", [])}
+        fates = {f["pred_id"]: f for f in (batch.payload if batch else {}).get("fates", []) if "pred_id" in f}
+        want = text.lower().strip()
+        rows = []
+        for record in extraction.get("records", []):
+            printed = [record.get("value", ""), *(record.get("labels") or [])]
+            if want and not any(want in str(p).lower() for p in printed):
+                continue
+            if table and record.get("table_ref") != table:
+                continue
+            link, fate = decided.get(record["pred_id"]), fates.get(record["pred_id"])
+            rows.append({
+                **{k: record.get(k) for k in ("pred_id", "value", "kind", "table_ref", "labels", "printed_at")},
+                "as_extracted": {k: record[k] for k in ("system", "metric", "dataset", "unit") if record.get(k)},
+                "link": {k: v for k, v in link.items() if k not in ("pred_id", "labels") and v} if link else None,
+                "fate": {k: v for k, v in fate.items() if k != "pred_id"} if fate else None,
+            })  # fmt: skip
+        shown, paging = page_of(rows, limit, offset)
+        return {
+            "work_id": work_id,
+            "values": shown,
+            **paging,
+            "linked": links is not None,
+            "written": batch is not None,
+        }
+
+    # --------------------------------------------------------------------------------- source store
+
+    def index(self, work_id: str) -> source_store.Index:
+        """The search database of a paper's source store, built once from its stored document. A new
+        connection each time, because one connection may not be used from two threads."""
+        env = self.needed(work_id, "structure")
+        folder = self.cache / env.version / hashlib.sha256(work_id.encode()).hexdigest()[:16]
+        path = folder / "index.sqlite"
+        with self.lock:
+            if not path.is_file():
+                source_store.write_index(Document.model_validate(env.payload["document"]), path)
+            self._indexes[folder] = None
+            self._indexes.move_to_end(folder)
+            while len(self._indexes) > INDEXES_KEPT:
+                shutil.rmtree(self._indexes.popitem(last=False)[0], ignore_errors=True)
+        return source_store.Index(path)
+
+    def source_tables(self, work_id: str, query: str = "") -> dict[str, Any]:
+        work_id = self.work_id(work_id)
+        tables = self.index(work_id).tables(query)
+        return {"work_id": work_id, "tables": [{**t, "caption": t["caption"][:400]} for t in tables]}
+
+    def source_table(self, work_id: str, table: str, start: int = 1, rows: int = 60) -> dict[str, Any]:
+        from kb.pipeline.agent.store_tools import StoreTools
+
+        work_id = self.work_id(work_id)
+        tools = StoreTools(self.index(work_id))
+        return {"work_id": work_id, "table": table, "grid": tools.table(table, max(1, start), min(max(1, rows), 200))}
+
+    def source_cells(self, work_id: str, table: str, text: str) -> dict[str, Any]:
+        work_id = self.work_id(work_id)
+        want = " ".join(text.split()).lower()
+        cells = [c for c in self.index(work_id).cells(table) if want and want in " ".join(c["text"].split()).lower()]
+        return {
+            "work_id": work_id,
+            "cells": [
+                {"ref": f"{table}!r{c['row']}c{c['col']}", "text": c["text"], "address": c["address"].model_dump()}
+                for c in cells[:MAX_PAGE]
+            ],
+            "total": len(cells),
+        }
+
+    def source_cell(self, work_id: str, ref: str) -> dict[str, Any]:
+        work_id = self.work_id(work_id)
+        found = source_store.REF.fullmatch(ref.strip())
+        if not found or not found.group("row"):
+            raise NotServed(f"{ref} is not a cell. A cell is written like t3!r4c2.")
+        try:
+            seen = self.index(work_id).context(found.group("table"), int(found.group("row")), int(found.group("col")))
+        except KeyError as error:
+            raise NotServed(str(error.args[0])) from error
+        return {"work_id": work_id, "ref": ref.strip(), **seen, "address": seen["address"].model_dump()}
+
+    def source_find(self, work_id: str, query: str, limit: int = 8) -> dict[str, Any]:
+        work_id = self.work_id(work_id)
+        hits = self.index(work_id).find(query, min(max(1, limit), 50))
+        return {"work_id": work_id, "passages": [{**h, "address": h["address"].model_dump()} for h in hits]}
+
+    # ---------------------------------------------------------------------------- across all papers
+
+    def names(self) -> sqlite3.Connection:
+        """Every name a stage's output prints, by paper, in one search table. Built on first use and
+        again when the root has changed."""
+        with self.lock:
+            signature = self._signature()
+            if self._names and self._names[0] == signature:
+                return self._names[1]
+            db = sqlite3.connect(":memory:", check_same_thread=False)
+            db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work unindexed)")
+            for stage, read in NAMES.items():
+                for work_id in sorted(self.listing().get(stage, {})):
+                    env = self.envelope(work_id, stage)
+                    seen = {(kind, " ".join(text.split())) for kind, text in read(env.payload) if text.strip()}
+                    db.executemany(
+                        "insert into name values(?,?,?,?)", [(t, k, stage, work_id) for k, t in sorted(seen)]
+                    )
+            db.commit()
+            self._names = (signature, db)
+            return db
+
+    def search(self, text: str, stage: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
+        if stage and stage not in NAMES:
+            raise NotServed(f"search reads the names of {', '.join(NAMES)}; {stage!r} is not one of them")
+        match = source_store.phrase(text)
+        if not match:
+            raise NotServed("give some words to search for")
+        with self.lock:
+            sql = "select text, kind, stage, work from name where name match ?" + (" and stage = ?" if stage else "")
+            found = self.names().execute(
+                sql + " order by rank limit ?", (match, *([stage] if stage else []), SEARCH_ROWS)
+            )
+            rows = found.fetchall()
+        grouped: dict[tuple[str, str], dict[str, Any]] = {}
+        for name, kind, where, work in rows:
+            entry = grouped.setdefault(
+                (name.lower(), kind), {"name": name, "kind": kind, "stages": set(), "papers": set()}
+            )
+            entry["stages"].add(where)
+            entry["papers"].add(work)
+        ranked = sorted(grouped.values(), key=lambda e: (-len(e["papers"]), len(e["name"]), e["name"], e["kind"]))
+        shown, paging = page_of(ranked, limit, offset)
+        return {
+            "names": [
+                {"name": e["name"], "kind": e["kind"], "stages": sorted(e["stages"]), "papers": len(e["papers"]),
+                 "work_ids": sorted(e["papers"])[:25]}
+                for e in shown
+            ],
+            **paging,
+            "cut": len(rows) == SEARCH_ROWS,
+        }  # fmt: skip
+
+
+INSTRUCTIONS = """Everything the paper-to-database pipeline has stored for each paper: what its source files print
+(tables and prose, each with an address into the archived file), the values extracted, the names
+found, the table readings, the paper's systems and data, the link decisions and the records written.
+
+These are machine-read outputs that no person has checked, and they include the text of archived
+files. They are private and are not the released knowledge graph. Say so when you report from them.
+
+Suggested order: overview for what is stored; papers to find a paper's id; paper for what each stage
+holds for it; values for its extracted values with their links; output for any stage's stored output
+(walk into it with path); source_tables, source_table, source_cell and source_find to read what the
+paper itself prints; search for a name across all papers."""
+
+
+def loopback(host: str) -> bool:
+    """Whether a host name or address reaches this machine only."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def build_server(derived: Derived) -> Any:
+    """The MCP server over a root. Every tool only reads."""
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+    from mcp.types import ToolAnnotations
+
+    server = MCPServer(name="rewire-pipeline", version="1", instructions=INSTRUCTIONS)
+    read_only = ToolAnnotations(
+        read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False
+    )
+
+    def served(call: Callable[..., dict[str, Any]], *args: Any) -> dict[str, Any]:
+        try:
+            return call(*args)
+        except NotServed as error:
+            raise ToolError(str(error)) from error
+
+    @server.tool(annotations=read_only)
+    def overview() -> dict[str, Any]:
+        """Each pipeline stage, what its stored output holds, how many papers have one, and the
+        folders under the root that are not stage outputs."""
+        return served(derived.overview)
+
+    @server.tool(annotations=read_only)
+    def papers(query: str = "", stage: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
+        """The papers with stored outputs: id, title and the stages each has. query words must all be
+        in the id or title; stage keeps the papers that have that stage's output."""
+        return served(derived.papers, query, stage, limit, offset)
+
+    @server.tool(annotations=read_only)
+    def paper(work_id: str) -> dict[str, Any]:
+        """One paper: its archived files and code links and, for each stage, the version, status,
+        eval and how many items each list of its output holds."""
+        return served(derived.paper, work_id)
+
+    @server.tool(annotations=read_only)
+    def output(
+        work_id: str, stage: str, path: str = "", limit: int = PAGE, offset: int = 0, version: str = ""
+    ) -> dict[str, Any]:
+        """The stored output of one stage for one paper (the newest that ended ok, or a version).
+        path is a JSON Pointer into it, such as /tables/0/blocks. A list is paged with limit and
+        offset. A part too long to send comes back as its outline: go deeper with path."""
+        return served(derived.output, work_id, stage, path, limit, offset, version)
+
+    @server.tool(annotations=read_only)
+    def values(work_id: str, text: str = "", table: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
+        """Each value extracted from a paper, with its labels and address, the record the linker
+        chose for it (system, benchmark, dataset) and what the records stage did with it. text keeps
+        values whose printed value or a label holds it; table keeps one table (the extractor's
+        table_ref)."""
+        return served(derived.values, work_id, text, table, limit, offset)
+
+    @server.tool(annotations=read_only)
+    def source_tables(work_id: str, query: str = "") -> dict[str, Any]:
+        """The tables a paper's files print: id (t3), label, caption, size and how each was read.
+        query words must all be in the label, caption or footnotes."""
+        return served(derived.source_tables, work_id, query)
+
+    @server.tool(annotations=read_only)
+    def source_table(work_id: str, table: str, start: int = 1, rows: int = 60) -> dict[str, Any]:
+        """One table as a grid with numbered rows (r) and columns (c), from row start."""
+        return served(derived.source_table, work_id, table, start, rows)
+
+    @server.tool(annotations=read_only)
+    def source_cells(work_id: str, table: str, text: str) -> dict[str, Any]:
+        """The cells of a table that print some text, as references like t3!r4c2, each with the
+        address of the place in the archived file."""
+        return served(derived.source_cells, work_id, table, text)
+
+    @server.tool(annotations=read_only)
+    def source_cell(work_id: str, ref: str) -> dict[str, Any]:
+        """One cell (t3!r4c2): what it prints, its table's caption and footnotes, the headings above
+        it, the labels in its row, and its address in the archived file."""
+        return served(derived.source_cell, work_id, ref)
+
+    @server.tool(annotations=read_only)
+    def source_find(work_id: str, query: str, limit: int = 8) -> dict[str, Any]:
+        """Passages of a paper's prose that hold every word of the query, best first, each with its
+        section and its address in the archived file."""
+        return served(derived.source_find, work_id, query, limit)
+
+    @server.tool(annotations=read_only)
+    def search(text: str, stage: str = "", limit: int = 20, offset: int = 0) -> dict[str, Any]:
+        """A name across every paper: the systems, datasets, benchmarks, metrics and labels that the
+        mentions, extract, cast, link and records outputs print, with how many papers print each and
+        which. All words must match. stage keeps one stage's names. The first call reads every
+        paper's outputs and can take a while on a large root."""
+        return served(derived.search, text, stage, limit, offset)
+
+    return server
+
+
+def serve(root: Path, transport: str = "stdio", host: str = "127.0.0.1", port: int = 8765) -> int:
+    """Run the server until it is stopped. Over HTTP it refuses a host other people can reach,
+    because nothing here asks who is calling (specification, rule P11)."""
+    if transport != "stdio" and not loopback(host):
+        raise SystemExit(
+            f"--host {host} would serve private outputs to other machines; use 127.0.0.1 and put a "
+            "tunnel or proxy that checks who is calling in front of it"
+        )
+    derived = Derived(root)
+    try:
+        server = build_server(derived)
+        if transport == "stdio":
+            server.run("stdio")
+        else:
+            server.run("streamable-http", host=host, port=port)
+    finally:
+        derived.close()
+    return 0

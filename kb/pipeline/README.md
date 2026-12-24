@@ -66,6 +66,41 @@ Without `PIPELINE_TAGGER` the mentions hold record names and abbreviations only,
 is empty. The tagger needs `pip install gliner` and takes about 12 seconds a paper on a laptop CPU.
 The verdicts are proposals for review. Nothing in this command writes a record.
 
+## Reading what the pipeline stored
+
+Nothing needs to open the files under `derived/`. `pipeline serve` serves every stage's stored
+output, and the source store, over the Model Context Protocol (`serve.py`; specification rules P10
+and P11):
+
+```sh
+uv run pipeline serve --root .pipeline                               # stdio, for an agent on this machine
+uv run pipeline serve --root .pipeline --transport streamable-http   # http://127.0.0.1:8765/mcp
+claude mcp add rewire-pipeline -- uv run --project <this repository> pipeline serve --root <root>
+```
+
+| Tool | Gives |
+|---|---|
+| `overview` | each stage, what its output holds, how many papers have one, and the folders under the root that are not stage outputs |
+| `papers` | the papers with stored outputs, by words of the id or title, and which stages each has |
+| `paper` | one paper: its archived files and code links and, per stage, the version, status, eval and the size of each list it holds |
+| `output` | the stored output of one stage for one paper; `path` (a JSON Pointer) walks into it, lists are paged, and a part too long to send comes back as its outline |
+| `values` | each extracted value with its labels and address, the link decision for it and what the records stage did with it |
+| `source_tables`, `source_table`, `source_cells`, `source_cell`, `source_find` | what the paper's files print, from the same store the pipeline's agents read: tables, one table as a grid, cells by text, a cell with its headings, and passages, each with its address into the archived file |
+| `search` | a name across every paper: the systems, datasets, benchmarks, metrics and labels in the mentions, extract, cast, link and records outputs, with the papers that print each |
+
+The stages come from `stages/__init__.py`, so a new stage is served by `overview`, `paper` and
+`output` when it is added; give it an entry in `serve.NAMES` if its output prints names `search`
+should find. The server reads the newest output of each stage that ended ok, sees outputs a run
+writes while it is up, and writes nothing under the root (its search databases go to a temporary
+folder).
+
+What it serves is private: unchecked machine-read outputs and the text of archived files. It is not
+the released graph, which `rdf-kg-mcp` serves from the public records; an agent that needs both is
+given both servers. Over HTTP it listens on this machine only and refuses another `--host`. The
+root is a local folder: on the machine that ran the pipeline it is the run's root, and anywhere else
+it is `derived/` pulled from the bucket first (`aws s3 sync s3://$R2_BUCKET/derived/ <root>/derived/`,
+as the `Pipeline run` workflow does).
+
 ## How a run decides what to do
 
 Outputs are stored at `<root>/derived/<stage folder>/<version>/` (`.pipeline/` locally, the bucket
