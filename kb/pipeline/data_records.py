@@ -111,14 +111,18 @@ class Named:
         # A stored record under the name it holds as printed (rule R12). A data record is often one
         # paper's or one benchmark's cut of the data, so its printed name matches only for a paper
         # that is a source of the record, or where the list places the name under what the record
-        # belongs to. A benchmark's `printed_names` are reviewed spellings of the benchmark itself.
+        # belongs to. A benchmark's `printed_names`, and those of a dataset marked as a whole
+        # resource, are reviewed spellings of the thing itself and stand in any paper's list.
         for record_id in sorted(self.known):
             record = self.known[record_id]
             if record.get("kind") not in ((slot,) if slot == "benchmark" else DATA_KINDS):
                 continue
             attributes = record.get("attributes") or {}
             reviewed = {normal(x) for x in attributes.get("printed_names") or []}
-            if record["kind"] == "benchmark" and wanted & reviewed:
+            whole = record["kind"] == "benchmark" or (
+                record["kind"] == "dataset" and attributes.get("whole_resource") is True and entry.kind == "dataset"
+            )
+            if whole and wanted & reviewed:
                 return record_id
             held = {normal(attributes[k]) for k in PRINTED_AS if isinstance(attributes.get(k), str)}
             if wanted & (held | reviewed) and self.in_scope(record, within):

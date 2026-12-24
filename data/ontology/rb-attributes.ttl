@@ -2746,6 +2746,12 @@ rb:weightsSha256 a owl:DatatypeProperty ;
     schema:domainIncludes rb:Configuration ;
     schema:rangeIncludes xsd:string .
 
+rb:wholeResource a owl:DatatypeProperty ;
+    rdfs:label "whole resource"@en ;
+    rdfs:comment "The whole_resource attribute of dataset records."@en ;
+    schema:domainIncludes rb:Dataset ;
+    schema:rangeIncludes xsd:boolean .
+
 rb:workbookNumberFormat a owl:DatatypeProperty ;
     rdfs:label "workbook number format"@en ;
     rdfs:comment "The workbook_number_format attribute of result records."@en ;

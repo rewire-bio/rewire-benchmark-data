@@ -81,6 +81,14 @@ describe("compareResults", () => {
     expect(compare([result("r1", "e1"), result("r2", "e2")], [evaluation("e1"), evaluation("e2"), dataset])).toEqual({ compatible: true, reasons: [] });
   });
 
+  it("does not compare two results on one whole resource whose version and split nobody printed", () => {
+    const whole = { ...dataset, attributes: { whole_resource: true, printed_names: ["One"] } };
+    const bare = (id: string) => evaluation(id, { attributes: { origin: "author_reported", comparison: { ...comparison, dataset_version: null, split: null } } });
+    const got = compare([result("r1", "e1"), result("r2", "e2")], [bare("e1"), bare("e2"), whole]);
+    expect(got.compatible).toBe(false);
+    expect(got.reasons).toEqual(["dataset version is not fully reported.", "split is not fully reported."]);
+  });
+
   it("asks for two results, and refuses the same one twice", () => {
     expect(compare([result("r1", "e1")], [evaluation("e1"), dataset]).reasons).toEqual(["Choose at least two results."]);
     const same = result("r1", "e1");
