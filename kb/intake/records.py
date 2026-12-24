@@ -64,7 +64,8 @@ def short(*parts: str) -> str:
 
 def numeric(printed: str) -> tuple[str | None, bool]:
     """The decimal string of a printed value, and whether it is printed as a percentage."""
-    m = NUMBER.match(printed.strip())
+    # a sign set apart from its number ("− 0.002 ± 0.016"), as a typeset table prints it
+    m = NUMBER.match(re.sub(r"^([-+\u2212])\s+(?=[\d.])", r"\1", printed.strip()))
     if not m:
         return None, False
     text = re.sub(r"[,\u2009\u202f ]", "", m.group(1)).replace("\u2212", "-")
