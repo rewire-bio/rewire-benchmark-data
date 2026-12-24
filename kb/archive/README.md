@@ -104,7 +104,8 @@ of `index/works.jsonl`, and every later build reads it as the staying work.
 
 When a work holds several files of one full-text role, merged or not, every build leaves exactly
 one without `rw:secondCopy` (`second_copy` in `index/files.jsonl`): the one the work held first,
-then the publisher's before a repository's copy, then the smaller sha256. The mark means only
+then the publisher's before a repository's copy, then the one fetched first, then the smaller
+sha256. The mark means only
 "not the default"; the file keeps its role and can still be read.
 
 ## Corrected roles

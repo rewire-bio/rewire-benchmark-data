@@ -1421,6 +1421,15 @@ def test_a_work_with_several_files_of_one_full_text_role_has_exactly_one_default
     assert marked(migrate.one_default(paper, held)) == sorted([theirs, late])
     # with nothing held yet, the publisher's copies come first and the smaller sha256 of them is taken
     assert marked(migrate.one_default(paper, None)) == sorted([theirs, ours])
+    # unless one was fetched first; a file with no fetch date comes after one that has it
+    dated = {**paper, "files": [{**x, "first_seen_at": "2026-11-30T00:00:00Z"} if x["sha256"] == ours else x for x in paper["files"]]}
+    assert marked(migrate.one_default(dated, None)) == sorted([theirs, late])
+    undated = {**paper, "files": [{**x, "first_seen_at": None} if x["sha256"] == late else x for x in paper["files"]]}
+    assert marked(migrate.one_default(undated, None)) == sorted([theirs, late])
+    # the default held first although another was fetched before it: named for the pipeline to look at
+    early = migrate.one_default({**paper, "files": [{**x, "first_seen_at": "2026-11-01T00:00:00Z"} if x["sha256"] == late else x
+                                                    for x in paper["files"]]}, held)
+    assert [x["sha256"] for x in early["files"] if x.get("second_copy") and migrate.fetched_before_default(early, x)] == [late]
     # the default withdrawn or given another role: the mark moves, and a stale mark is taken off
     once = migrate.one_default(paper, held)
     gone = {**once, "files": [x for x in once["files"] if x["sha256"] != ours]}
@@ -1444,7 +1453,7 @@ def test_a_work_with_several_files_of_one_full_text_role_has_exactly_one_default
     rows = [json.loads(x) for x in (tmp_path / "out/index/files.jsonl").read_text().splitlines()]
     assert [r["sha256"] for r in rows if r.get("second_copy")] == [ocfl.sha256(xml)]
     assert report["second_copies"] == 1 and report["texts_apart"] == []
-    assert report["defaults"] == {"doi:10.1/two article-xml": "article.xml"}
+    assert report["defaults"] == {"doi:10.1/two article-xml": "article.xml"} and report["defaults_not_fetched_first"] == []
     # and the next build, reading its own metadata back, changes nothing
     again = migrate.migrate([w], objects, tmp_path / "out/archive", tmp_path / "out2", CREATED, "again")
     assert again["outcome"] == {"unchanged": 1} and again["second_copies"] == 1

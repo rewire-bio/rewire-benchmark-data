@@ -254,14 +254,16 @@ def held_since(inventory: dict | None) -> dict[str, int]:
 
 def one_default(work: dict, inventory: dict | None) -> dict:
     """The work with exactly one file of each full-text role left without `second_copy` (rule A37):
-    the one the work held first; of those, the publisher's before a repository's copy; then the
-    smaller sha256. The mark says only that a file is not the one a reader takes by default."""
+    the one the work held first; of those, the publisher's before a repository's copy; then the one
+    fetched first, by its recorded date; then the smaller sha256. The mark says only that a file is
+    not the one a reader takes by default."""
     since = held_since(inventory)
     later = max(since.values(), default=0) + 1
 
     def order(f: dict) -> tuple:
         host = (urlsplit(f.get("origin") or "").hostname or "").removeprefix("www.")
-        return since.get(f["sha256"], later), host in REPOSITORY_COPY, f["sha256"]
+        fetched = f.get("first_seen_at")
+        return since.get(f["sha256"], later), host in REPOSITORY_COPY, fetched is None, fetched or "", f["sha256"]
 
     first = {}
     for f in sorted((f for f in work["files"] if f["role"] in FULL_TEXT), key=order):
@@ -271,6 +273,12 @@ def one_default(work: dict, inventory: dict | None) -> dict:
         rest = {k: v for k, v in f.items() if k != "second_copy"}
         files.append({**rest, "second_copy": True} if first.get(f["role"], f["sha256"]) != f["sha256"] else rest)
     return work if files == work["files"] else {**work, "files": files}
+
+
+def fetched_before_default(work: dict, marked: dict) -> bool:
+    """Whether a marked file was fetched before its work's default of that role."""
+    default = next(f for f in work["files"] if f["role"] == marked["role"] and not f.get("second_copy"))
+    return (marked.get("first_seen_at") or "9") < (default.get("first_seen_at") or "9")
 
 
 def texts_apart(works: list[dict]) -> list[dict]:
@@ -400,6 +408,8 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "second_copies": sum(1 for r in file_rows if r.get("second_copy")),
         "defaults": {f"{r['work_id']} {r['role']}": r["name"] for r in file_rows
                      if not r.get("second_copy") and (r["work_id"], r["role"]) in several},
+        "defaults_not_fetched_first": sorted(f"{w['work_id']} {f['role']}" for w in all_works for f in w["files"]
+                                             if f.get("second_copy") and fetched_before_default(w, f)),
         "texts_apart": texts_apart(all_works),
         # What the byte check said of each file held as an article (rule A33); "none" was never checked.
         "article_checks": dict(sorted(collections.Counter(
