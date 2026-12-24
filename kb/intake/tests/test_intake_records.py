@@ -304,6 +304,14 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
     assert (fates["p5"]["label"], fates["p6"]["label"]) == ("Net", "Net2")
     assert fates["p7"]["label"] == "Model-X tiny"
     assert records.column_system(rows[2], {"system_label": "Net"}) == ""
+    # a table none of whose columns has a record: the column the link stage read as the system's name
+    tasks = [cell("t1", "0.61", "SMP", "GNN", context="Table 9"), cell("t2", "0.55", "SMP", "3DCNN †", context="Table 9"),
+             cell("t3", "0.50", "SMP", "AUROC", context="Table 9")]
+    read = lambda q, c: {"system": None, "system_name": {"GNN": "GNN", "3DCNN †": "3D CNN", "AUROC": "SMP"}[q["labels"][1]]}  # noqa: E731
+    made = records.build({**doc, "records": tasks}, "src-x", "T", Catalogue(), read, records.Vocab())
+    assert [f["label"] for f in made["fates"]] == ["GNN", "3DCNN", "SMP"] and made["fates"][0]["metric_label"] == "SMP"
+    assert records.read_column(tasks[0], {"system": "known"}, "GNN") == "" and records.read_column(tasks[0], {}, "") == ""
+    assert records.read_column({**tasks[0], "system": "Other"}, {}, "GNN") == ""
     key, vote = {records.table_key(rows[1])}, {"system_label": "Other-Y", "by": "position"}
     assert records.voted(rows[1], vote, "", key) and records.voted(rows[1], vote, "other y", key)
     assert not records.voted(rows[1], vote, "SpliceAI2", key) and not records.voted(rows[1], vote, "", set())

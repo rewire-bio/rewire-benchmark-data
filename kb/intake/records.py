@@ -275,6 +275,17 @@ def voted(pred: dict, chosen: dict, name: str, tables: set) -> bool:
     return pred.get("kind") == "table" and (pred.get("column_labels") or [""])[-1] == label and same and table_key(pred) in tables
 
 
+def read_column(pred: dict, chosen: dict, name: str) -> str:
+    """The innermost column label of a table value, where the link stage found no record and read
+    that label as the value's system by name ("GNN" over rows of tasks, in a table none of whose
+    models the database knows), and the extractor's system is only the row label it gives by
+    default. "" otherwise."""
+    last = (pred.get("column_labels") or [""])[-1]
+    own = (pred.get("system") or "").strip()
+    read = pred.get("kind") == "table" and name and not chosen.get("system") and spelling(bare_name(last)) == spelling(name)
+    return last if read and own in (pred.get("row_labels") or []) else ""
+
+
 def table_key(pred: dict) -> tuple:
     return (pred.get("file"), pred.get("table_ref") or pred.get("context") or "")
 
@@ -609,7 +620,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         chosen = decided.get(pred["pred_id"]) or {}
         if chosen.get("by") == "position" and not voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column):
             chosen = {**chosen, "system_label": None, "by": None}
-        elsewhere = column_system(pred, chosen, by_column, shared)
+        if read := read_column(pred, chosen, matches[pred["pred_id"]].get("system_name") or ""):
+            chosen = {**chosen, "system_label": read, "by": "reading", "whole": True}
+        elsewhere = read or column_system(pred, chosen, by_column, shared)
         in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
         # with the system in the column, what the value measures is named by its other labels
         measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]
