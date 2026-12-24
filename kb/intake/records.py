@@ -559,7 +559,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "beside_the_paper": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
     # What became of each value, for a person reading a run: written (as which result, with the metric
     # and the system label and which rule gave each) or dropped, and why.
@@ -634,6 +634,14 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         # A table read as a whole says which label is the subject: the rules that find the system's
         # label by position, column or vote are not asked, and the link's record is its parent.
         by_reading = bool(pred.get("reading")) and bool((pred.get("system") or "").strip())
+        # ... unless another label of the value is the whole name of a record the link stage found
+        # ("CNN" beside a subject read as "Independent test"): a known system named outright
+        # outweighs where the reading placed the subject, and the label is found as for any value.
+        found = decided.get(pred["pred_id"]) or {}
+        overruled = by_reading and found.get("by") == "record" and bool(found.get("whole")) and spelling(found["system_label"]) != spelling(pred["system"])
+        if overruled:
+            by_reading = False
+            counts["reading_subject_overruled"] += 1
         chosen = {} if by_reading else decided.get(pred["pred_id"]) or {}
         if chosen.get("by") == "position" and not (
                 voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column)
@@ -669,7 +677,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["source_defined"] += 1
         counts["metric_from_caption"] += read_from == "caption"
         label = chosen.get("system_label") or ""
-        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()) and not elsewhere:
+        if (pred.get("system") or "").strip() and not NOT_A_SYSTEM.match(pred["system"].strip()) and not elsewhere and not overruled:
             label = ""  # the extractor read which label is the system; the link stage decides only where it did not
         label_from = "link"
         if label and label != metric_label and not vocab.heading(label):
