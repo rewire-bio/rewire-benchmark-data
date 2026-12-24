@@ -1,6 +1,6 @@
 # Role corrections, 24 December 2026
 
-`articles.tsv` lists 19 files in 15 papers that the archive holds under the wrong role (work id,
+`articles.tsv` lists 19 files in 16 papers that the archive holds under the wrong role (work id,
 sha256, new role, reason; specification rules A33 and A34). They were found by the article scan
 (`archive-article-scan.yml`, run 51540758240). No bytes change.
 
