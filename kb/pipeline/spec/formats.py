@@ -18,6 +18,7 @@ WORK_ID = (
     r"^(doi:10\.\d{4,9}/[^\sA-Z]+|arxiv:\d{4}\.\d{4,5}|pmc:PMC\d+|github:[^\sA-Z/]+/[^\sA-Z/]+"
     r"|huggingface:(datasets/|spaces/)?[^\sA-Z/]+/[^\sA-Z/]+|url:[^\sA-Z]+|sha256:[0-9a-f]{64})$"
 )
+FULL_TEXT = ("article-pdf", "article-xml", "article-html")
 KIND_OF_SCHEME = {
     "doi": "paper", "arxiv": "paper", "pmc": "paper", "github": "repository", "huggingface": "repository",
     "url": "other", "sha256": "unidentified",
@@ -131,7 +132,7 @@ class IndexFile(Closed):
     unpacked_from: UnpackedFrom | None = None
     # section 4.2: the role the file had before a correction
     role_was: Role | None = None
-    # section 4.9: a second full text of a role the work already held when a merged work brought it
+    # rule A37: not the file a reader takes by default, when the work holds several of one full-text role
     second_copy: Literal[True] | None = None
 
 
@@ -290,6 +291,15 @@ def check_index(works: list[dict], files: list[dict], withdrawn: list[dict] = ()
             out.append(f"merged.jsonl: {m['work_id']} was merged into {m['into']} and is still in works.jsonl")
         if stays is None or m["work_id"] not in stays.get("also_known_as", []):
             out.append(f"merged.jsonl: {m['into']} does not list {m['work_id']} in also_known_as")
+    # rule A37: of a work's files of one full-text role, exactly one is the default
+    texts: dict[tuple[str, str], list[bool]] = {}
+    for f in files:
+        if f["role"] in FULL_TEXT:
+            texts.setdefault((f["work_id"], f["role"]), []).append(bool(f.get("second_copy")))
+    for (work_id, role), marks in sorted(texts.items()):
+        if len(marks) - sum(marks) != 1:
+            plain = f"{len(marks) - sum(marks)} of its {len(marks)} {role} files"
+            out.append(f"{work_id}: {plain} are without second_copy, and exactly one must be")
     out += [f"{w['work_id']}: says {w['files']} files, lists {count.get(w['work_id'], 0)}"
             for w in works if w["files"] != count.get(w["work_id"], 0)]  # fmt: skip
     return out

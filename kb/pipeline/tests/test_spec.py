@@ -182,6 +182,20 @@ def test_a_merged_work_that_the_index_still_lists_or_does_not_lead_anywhere_is_n
     (built / "out/index/merged.jsonl").write_text("")
 
 
+def test_a_work_with_two_default_files_of_one_full_text_role_or_none_is_named(built):
+    works, files = (cli.lines(built / f"out/index/{n}.jsonl") for n in ("works", "files"))
+    first = next(f for f in files if f["role"] in formats.FULL_TEXT)
+    twin = {**first, "sha256": "f" * 64, "path": first["path"] + "-2", "name": first["name"] + "-2"}
+    held = [{**w, "files": w["files"] + 1} if w["work_id"] == first["work_id"] else w for w in works]
+    said = formats.check_index(held, [*files, twin])
+    assert said == [
+        f"{first['work_id']}: 2 of its 2 {first['role']} files are without second_copy, and exactly one must be"
+    ]
+    assert formats.check_index(held, [*files, {**twin, "second_copy": True}]) == []
+    marked = [{**f, "second_copy": True} if f is first else f for f in files]
+    assert formats.check_index(works, marked)[0].startswith(f"{first['work_id']}: 0 of its 1 {first['role']} files")
+
+
 def test_broken_metadata_is_named(built, tmp_path, capsys):
     path = next((built / "out/archive/papers").rglob("ro-crate-metadata.json"))
     doc = json.loads(path.read_text())
