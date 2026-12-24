@@ -32,6 +32,7 @@ import shutil
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,6 +50,15 @@ PRICES = {
 FALLBACK = "claude-sonnet-5-5"
 # Haiku 5.5 costs five times as much per token on prompts over 100,000 tokens.
 HAIKU_LONG_PROMPT = (100_000, 5.0)
+
+
+def keep(path: Path, record: dict) -> None:
+    """Store an answer whole: written beside its place and moved there in one step, so two papers
+    that get the same answer at once cannot leave a file that is part one and part the other."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    part.write_text(json.dumps(record, ensure_ascii=False))
+    os.replace(part, path)
 
 
 class BudgetExceeded(RuntimeError):
@@ -195,8 +205,7 @@ class Session:
                 return {**record, "cached": False}
             self.calls["fallback"] += 1
         self.calls["paid" if record["data"] is not None else "failed"] += 1
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(record, ensure_ascii=False))
+        keep(path, record)
         return {**record, "cached": False}
 
     def _local(self, name: str, effort: str, system: str, content: list[dict], schema: dict, repeat: int,
@@ -217,8 +226,7 @@ class Session:
         self.calls["paid" if record["data"] is not None else "failed"] += 1
         self.calls["local"] = self.calls.get("local", 0) + 1
         if record["data"] is not None:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(record, ensure_ascii=False))
+            keep(path, record)
         return {**record, "cached": False}
 
     def _worst(self, model: str, system: str, content: list[dict], max_tokens: int) -> float:
