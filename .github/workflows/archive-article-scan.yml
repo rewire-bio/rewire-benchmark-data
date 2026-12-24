@@ -1,0 +1,44 @@
+name: Archive article scan
+
+# Reads every paper's article in markup, and its PDFs filed as `other`, from the bucket and lists the
+# ones that are not what their role says (kb/works/article_scan.py): a cookie or consent page filed as
+# the article, markup too thin to be the article, and the article's own PDF filed as `other`.
+# Started by hand. No model is called. Reads only: the log holds the list and the counts.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION: auto
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pdfplumber==0.11.4
+      - name: Download the index and the files to read
+        env:
+          ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          aws s3 sync "s3://$R2_BUCKET/index" "$RUNNER_TEMP/index" --endpoint-url "$ENDPOINT" --only-show-errors
+          python kb/works/article_scan.py --index "$RUNNER_TEMP/index" --keys > "$RUNNER_TEMP/keys.txt"
+          echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
+          # Eight at a time: one at a time takes over twenty minutes.
+          xargs -P 8 -I{} aws s3 cp "s3://$R2_BUCKET/{}" "$RUNNER_TEMP/store/{}" --endpoint-url "$ENDPOINT" --only-show-errors < "$RUNNER_TEMP/keys.txt"
+      - name: Scan
+        run: |
+          set -o pipefail
+          python kb/works/article_scan.py --index "$RUNNER_TEMP/index" --archive "$RUNNER_TEMP/store" | tee "$RUNNER_TEMP/scan.txt"
+          tail -1 "$RUNNER_TEMP/scan.txt" >> "$GITHUB_STEP_SUMMARY"
