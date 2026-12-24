@@ -77,6 +77,37 @@ class Structured(Closed):
     cost_usd: float = 0.0
 
 
+# ------------------------------------------------------------------------------------------ mentions
+
+MentionKind = Literal["", "system", "dataset", "benchmark", "metric", "task"]
+
+
+class Mention(Closed):
+    """One place a name is printed (kb/pipeline/mentions.py)."""
+
+    by: Literal["record", "tagger", "abbreviation"]
+    place: str  # the source store's id of the passage or table
+    row: int = 0  # the cell, when the text is a table label; 0 for a passage or a caption
+    col: int = 0
+    role: Literal["body", "caption", "label", "references"]
+    start: int | None = None  # the character span in that text; None for an abbreviation
+    end: int | None = None
+    text: str  # the name as printed; an abbreviation's short form
+    kind: MentionKind = ""  # system covers model, method, tool and pipeline
+    records: list[str] = []  # by record: the records that hold this name
+    long: str = ""  # by abbreviation: the long form the paper gives
+    score: float | None = None  # by tagger
+
+
+class Mentions(Closed):
+    """Stage mentions: the names a paper prints and where, as hints for the stages that name things."""
+
+    work_id: str
+    tagger: str = ""  # "<library>:<model>", or "" when only record names and abbreviations were sought
+    names: str = ""  # 12 hex of the record names the paper was searched for
+    mentions: list[Mention] = []
+
+
 # ------------------------------------------------------------------------------------------- extract
 
 
@@ -330,6 +361,7 @@ class RunReport(Closed):
 MODELS: tuple[type[BaseModel], ...] = (
     Archived,
     Structured,
+    Mentions,
     Extraction,
     Reading,
     Cast,
