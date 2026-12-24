@@ -132,6 +132,48 @@ describe("baseline coverage and model evaluation audit", () => {
     expect(audit.suites[0].status).toBe("protocol_inventory_required");
     expect(audit.protocols[0].suite_ids).toEqual([]);
   });
+  it("suggests a reference parameterisation and a solver for a mechanistic protocol", () => {
+    const protocol = record("petab-fit", "protocol");
+    protocol.name = "PEtab parameter estimation";
+    expect(candidateRule(protocol, [])).toEqual([
+      "Protocol-defined reference parameterisation",
+      "Established solver with matched constraints and initialisation",
+    ]);
+  });
+  it("does not follow membership through a record that is not a protocol, task or evaluator", () => {
+    const suite = record("suite", "benchmark");
+    const dataset = record("dataset", "dataset");
+    dataset.links = [{ relation: "part_of", target_id: "suite" }];
+    const protocol = record("protocol", "protocol");
+    protocol.links = [{ relation: "part_of", target_id: "dataset" }, { relation: "part_of", target_id: "absent" }];
+    const audit = buildBaselineAudit(catalogue([suite, dataset, protocol]));
+    expect(audit.protocols[0].suite_ids).toEqual([]);
+    expect(audit.suites[0]).toMatchObject({ protocol_ids: [], status: "protocol_inventory_required" });
+  });
+  it("calls a superseded model historical, and a suite of only superseded protocols incomplete", () => {
+    const suite = record("suite", "benchmark");
+    const protocol = record("old", "protocol");
+    protocol.status = "superseded";
+    protocol.links = [{ relation: "part_of", target_id: "suite" }];
+    const model = record("old-model", "model");
+    model.status = "superseded";
+    const audit = buildBaselineAudit(catalogue([suite, protocol, model]));
+    expect(audit.models[0].decision).toBe("historical");
+    expect(audit.suites[0]).toMatchObject({ required_roles: 0, measured_roles: 0, status: "incomplete" });
+  });
+  it("says both roles are measured for a suite whose every protocol has both runs", () => {
+    const fixture = baselineFixture();
+    const suite = record("suite", "benchmark");
+    fixture.protocol.links = [{ relation: "part_of", target_id: "suite" }];
+    const prior = record("rewire-local-20260921-evaluation-mfass-prior", "evaluation", { origin: "rewire_run" });
+    prior.source_ids = ["source"];
+    prior.links = [{ relation: "benchmark", target_id: fixture.protocol.id }];
+    const priorResult = record("prior-result", "result", { numeric_value: "0.5", printed_value: "0.5" });
+    priorResult.links = [{ relation: "evaluation", target_id: prior.id }];
+    const audit = buildBaselineAudit(catalogue([...fixture.snapshot.records, suite, prior, priorResult]));
+    expect(audit.protocols.map((row) => row.status)).toEqual(["measured", "measured"]);
+    expect(audit.suites[0]).toMatchObject({ measured_roles: 2, required_roles: 2, status: "both_roles_measured" });
+  });
   it("resolves nested explicit membership and terminates cyclic links", () => {
     const suite = record("suite", "benchmark");
     const a = record("a", "protocol");

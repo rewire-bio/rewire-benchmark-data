@@ -110,6 +110,13 @@ describe("results computed from a source's own data", () => {
     expect(() => add(root, record)).toThrow("same doi");
   });
 
+  it("rejects an input that is not a source record", () => {
+    const root = store();
+    const inputs = [{ ...derivation().inputs[0], source_id: "model" }];
+    const record = { ...result({ derivation: derivation({ inputs }) }), source_ids: ["paper", "model"] };
+    expect(() => add(root, record)).toThrow("input model is not a source record");
+  });
+
   it("rejects a derivation method outside its scheme", () => {
     const root = store();
     expect(() => add(root, result({ derivation: derivation({ method: "read-from-figure" }) }))).toThrow("derivation-method vocabulary");

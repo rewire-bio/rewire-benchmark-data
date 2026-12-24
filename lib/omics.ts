@@ -114,18 +114,19 @@ export function displayValue(value: unknown, verbatim = false): string {
       : "None recorded";
   return verbatim ? String(value) : catalogueText(String(value));
 }
+const originLabels: Record<string, string> = {
+  author_reported: "Author-reported evaluation",
+  benchmark_reported: "Benchmark-reported evaluation, scorer not stated",
+  independent_paper: "Independent external evaluation",
+  paper_compilation: "Result quoted from another source",
+  rewire_run: "Rewire evaluation",
+};
 export function originLabel(origin: unknown): string {
-  return (
-    (
-      {
-        author_reported: "Author-reported evaluation",
-        benchmark_reported: "Benchmark-reported evaluation, scorer not stated",
-        independent_paper: "Independent external evaluation",
-        paper_compilation: "Result quoted from another source",
-        rewire_run: "Rewire evaluation",
-      } as Record<string, string>
-    )[String(origin)] || "Evaluation origin not reported"
-  );
+  const key = String(origin);
+  // Own keys only: "toString" is not an origin.
+  return Object.hasOwn(originLabels, key)
+    ? originLabels[key]
+    : "Evaluation origin not reported";
 }
 const comparisonFields = [
   "protocol_id",

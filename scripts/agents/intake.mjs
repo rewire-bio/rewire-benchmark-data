@@ -1718,6 +1718,7 @@ export async function withApiRetry(call, { usage, log = () => {}, sleep = pause,
       await sleep(wait * 1000);
     }
   }
+  /* v8 ignore next -- the loop ends only by a return or a throw */
 }
 
 /**

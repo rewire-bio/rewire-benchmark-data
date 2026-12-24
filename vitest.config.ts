@@ -44,6 +44,11 @@ export default defineConfig({
       exclude: ["**/*.test.ts", "**/tests/**", "**/*.d.ts", "**/*.d.mts", ...ranOnce, ...migrations, ...measuredOnce, ...builtOnce],
       reporter: ["text-summary", "json-summary", "json"],
       reportOnFailure: true,
+      // Every measured line has a test but four in scripts/omics/spans/cli.ts that cannot run and
+      // cannot be removed until the span figures are measured again: that file is one of the inputs
+      // maintenance/reports/span-resolution-figures.json pins. 99.99% leaves room for those four
+      // lines and no more than one other. .github/workflows/coverage-typescript.yml holds it.
+      thresholds: { lines: 99.99 },
     },
   },
 });
