@@ -15,9 +15,11 @@ rules decide where the agent named none. `decide` has the interface of link_metr
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import tempfile
+import uuid
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -126,6 +128,11 @@ WORKSPACE_NUDGE = (
     "You have not recorded any answer: only the record tool records one. Record now every label that "
     "names a metric, with its concept number, the locator you opened and the exact words there."
 )
+# the record of a list of labels that needed no session: every label had its answer
+ANSWERED_BEFORE = {
+    "answers": [], "calls": [], "cost_usd": 0.0, "turns": 0, "stop": "answered before", "cached": True,
+    "is_error": False,
+}  # fmt: skip
 SESSION_LABELS = 25  # labels asked in one agent session
 AGAIN_LABELS = 8  # labels a session skipped are asked again this many at a time
 READING_SHARE = 0.7  # of the context left after the prompt, for tool results and the model's turns
@@ -427,6 +434,58 @@ def workspace_task(
     return task, labels, concepts
 
 
+def label_key(runner: Runner, task: Task, title: str, label: str, captions: list[str]) -> str:
+    """What one label's answer rests on, apart from the labels asked beside it: the model, the
+    instructions, the paper's workspace and settings, and the captions of the tables that print it."""
+    body = {
+        "provider": runner.provider,
+        "model": runner.model,
+        "effort": runner.effort,
+        "system": task.system,
+        # the reading budget follows the length of the list the label was asked in
+        "extra": {k: v for k, v in task.extra.items() if k != "budget"},
+        "title": title,
+        "label": label,
+        "captions": captions,
+    }
+    return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+class Named:
+    """The answers a paper's labels have had, one small file per label, beside the stored sessions.
+
+    A session's key holds every label asked in it, and which labels share a session follows from
+    all the paper's values: drop one figure and the lists move up, so nearly every session of the
+    paper is a new question and some answers come back different (24 of 27 sessions on one paper
+    when a chart of 20 values was dropped). A label already answered is therefore not asked again
+    when only its neighbours changed. The first answer stands. A label the session passed over has
+    no answer and is asked again."""
+
+    def __init__(self, runner: Runner, title: str, headings: list[dict]) -> None:
+        self.runner, self.title = runner, title
+        self.captions: dict[str, set[str]] = defaultdict(set)
+        for heading in headings:
+            for label in [*(x.strip() for x in heading["labels"]), whole(heading)]:
+                self.captions[label].add(heading.get("caption") or "")
+
+    def path(self, task: Task, label: str) -> Path:
+        key = label_key(self.runner, task, self.title, label, sorted(self.captions.get(label, ())))
+        return self.runner.cache / "llm" / f"label-{key}.json"
+
+    def known(self, task: Task, labels: list[str]) -> dict[str, str | None]:
+        paths = {label: self.path(task, label) for label in labels}
+        return {label: json.loads(p.read_text())["concept"] for label, p in paths.items() if p.exists()}
+
+    def keep(self, task: Task, ballot: dict[str, str | None]) -> None:
+        for label, concept in ballot.items():
+            path = self.path(task, label)
+            if not path.exists():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+                part.write_text(json.dumps({"label": label, "concept": concept}, ensure_ascii=False))
+                os.replace(part, path)
+
+
 def merged(records: list[dict]) -> dict:
     """One record for the batches of a paper: costs, turns, calls and usage summed."""
     usage: dict[str, float] = {}
@@ -480,6 +539,7 @@ def name_labels(
     out: dict[str, str | None] = {}
     records: list[dict] = []
     if space is not None:
+        named = Named(runner, title, headings)
 
         def ask(n: int, of: int, batch: list[str]) -> tuple[list[dict], dict[str, str | None]]:
             done, ballots = [], []
@@ -492,9 +552,27 @@ def name_labels(
                 task, asked, concepts = workspace_task(
                     title, headings, vocab, space, batch, vision, runner.context, tweaks, vote
                 )
+                known: dict[str, str | None] = {}
+                if votes == 1 and not runner.held(task).exists():
+                    # a new list of labels: the ones answered in an earlier list keep that answer
+                    known = named.known(task, batch)
+                    left = [label for label in batch if label not in known]
+                    if known:
+                        print(f"session {n}/{of}: {len(known)} of {len(batch)} labels answered before", flush=True)
+                    if not left:
+                        done.append({**ANSWERED_BEFORE})
+                        ballots.append(known)
+                        continue
+                    if known:
+                        task, asked, concepts = workspace_task(
+                            title, headings, vocab, space, left, vision, runner.context, tweaks, vote
+                        )
                 record = runner.run(task)
                 done.append(record)
-                ballots.append(answered(record, asked, concepts))
+                ballot = answered(record, asked, concepts)
+                if votes == 1:
+                    named.keep(task, ballot)
+                ballots.append({**known, **ballot})
                 cost = 0.0 if record.get("cached") else record["cost_usd"]
                 paid.append(cost)
                 print(f"session {n}/{of}: {len(batch)} labels, {record['stop']}, ${cost:.3f}", flush=True)
