@@ -140,7 +140,18 @@ export function validateRecords(input: unknown[]): RecordEntry[] {
   }
   return records;
 }
-export function publicRecords(records: RecordEntry[]): RecordEntry[] {
+/**
+ * The public records. By default the checked set, which boards, use-case claims, reviewed
+ * judgements and discrepancy checks read (rule R15). With `unchecked`, a `needs_review` result is
+ * public too (rule R14), and with it the needs_review records it rests on: the set the release's
+ * record file and the graph hold.
+ */
+export function publicRecords(
+  records: RecordEntry[],
+  options: { unchecked?: boolean } = {},
+): RecordEntry[] {
+  const checked = ["source_checked", "reproduced", "superseded"];
+  if (options.unchecked) checked.push("needs_review");
   const resultsByEval = new Map<string, RecordEntry[]>();
   const evalsByTarget = new Map<string, RecordEntry[]>();
   const partsByWhole = new Map<string, RecordEntry[]>();
@@ -175,7 +186,7 @@ export function publicRecords(records: RecordEntry[]): RecordEntry[] {
           r.status === "excluded" ||
           r.status === "disputed" ||
           (r.kind === "result" &&
-            !["source_checked", "reproduced", "superseded"].includes(r.status)),
+            !checked.includes(r.status)),
       )
       .map((r) => r.id),
   );

@@ -90,8 +90,12 @@ export function buildRelease(
   const releaseKinds = schemaVersion === "1.0" ? legacyKinds : kinds;
   const ordered = [...records].sort((a, b) => a.id.localeCompare(b.id));
   const all = ordered.map((r) => JSON.stringify(r)).join("\n") + "\n";
+  // The catalogue, which the site's pages database is built from, holds the checked set (rule
+  // R15). The record file holds every public record, a needs_review result too (rule R14).
   const visible = publicRecords(ordered);
+  const everyPublic = publicRecords(ordered, { unchecked: true });
   validateRecords(visible);
+  validateRecords(everyPublic);
   if (research) {
     validateResearchData(research, { schema_version: schemaVersion, release_id: "validation", released_at: releasedAt, records: visible, coverage: {} });
     extraCoverage = { ...extraCoverage, research_schema_version: "1.0" };
@@ -137,7 +141,7 @@ export function buildRelease(
   assertNoPrivateFields(snapshot);
   const files: Record<string, string> = {
     "catalogue.json": JSON.stringify(snapshot, null, 2) + "\n",
-    "records.jsonl": visible.map((r) => JSON.stringify(r)).join("\n") + "\n",
+    "records.jsonl": everyPublic.map((r) => JSON.stringify(r)).join("\n") + "\n",
     ...researchFiles(snapshot),
   };
   const streamedHashes: Record<string, string> = {};
