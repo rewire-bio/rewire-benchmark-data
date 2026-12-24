@@ -5,6 +5,7 @@ locator, labels and paper title, never its truth or status. MATCHERS lists them 
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -193,7 +194,9 @@ def decisions(items: list[dict], predictions: dict[str, dict], catalogue: Catalo
         entity = predictions[item["id"]]["system"]
         label = system_label(item, catalogue, entity)
         # whether the label is the record's name and nothing more ("BLAST", not "BLAST ρ")
-        whole = bool(label) and any(e == entity and text == label and rank[0] == 3 for rank, e, text in candidates(item, catalogue, "system"))
+        # (names are compared by their letters and digits, which leaves a Greek letter out: so are the labels here)
+        whole = bool(label) and re.sub(r"[\W_]+", "", label.casefold()) == "".join(tokens(label)) and any(
+            e == entity and text == label and rank[0] == 3 for rank, e, text in candidates(item, catalogue, "system"))
         out[item["id"]] = {"system": entity, "system_label": label, "by": "record" if label else None, **({"whole": True} if whole else {})}
         if label:
             votes = places.setdefault(table_of(item), {})

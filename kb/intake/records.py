@@ -242,13 +242,12 @@ def column_system(pred: dict, chosen: dict, tables: set = frozenset()) -> str:
     and benchmarks in the rows ("Spanish" under "gpt-oss-120b"). The extractor names the row's own
     label as the system of every table value, which is a default there and not a reading. The link
     stage must have found a record under the column label as a whole ("BLAST ρ" over a column of
-    correlations with BLAST is a metric heading), or have put the value's system at the place where
-    such values of its table (`tables`) hold theirs. "" for any other value."""
+    correlations with BLAST is a metric heading), or the value's table must have such a column
+    (`tables`): beside "CNN" and "ResNet-LM", "HyenaDNA tiny" is a system too. "" for any other value."""
     label = chosen.get("system_label") or ""
     if pred.get("kind") != "table" or label not in (pred.get("column_labels") or []) or label == (pred.get("system") or "").strip():
         return ""
-    named = chosen.get("whole") if chosen.get("by") == "record" else table_key(pred) in tables
-    return label if named else ""
+    return label if (chosen.get("by") == "record" and chosen.get("whole")) or table_key(pred) in tables else ""
 
 
 def table_key(pred: dict) -> tuple:
