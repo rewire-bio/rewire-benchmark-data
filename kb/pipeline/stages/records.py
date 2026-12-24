@@ -303,8 +303,10 @@ class RecordsStage(Stage):
             ctx.budget.own(settled)
             ctx.budget.charge(session.spent + (runner.spent if runner else 0.0) - settled)
         if named:
-            out["records"] = [*out["records"], *data_records.used(out["records"], named.records, w.WRITER)]
-            out["counts"] = {**out["counts"], **named.summary()}
+            brought = data_records.used(out["records"], named.records, w.WRITER)
+            out["records"] = [*out["records"], *brought]
+            # only the records a written evaluation rests on are made
+            out["counts"] = {**out["counts"], **named.summary(), "data_made": len(brought)}
         held = {r.pred_id: (r.model_extra or {}).get("cast") for r in extraction.records}
         held = {k: v for k, v in held.items() if v}
         return RecordBatch(

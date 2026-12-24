@@ -17,7 +17,8 @@ STORE = {
 
 def candidates(item, catalogue, slot):
     """The store knows "Davis" as a dataset and "TAPE" as a benchmark, by whole name or inside a longer one."""
-    names = {"dataset": {"davis": "ds-davis"}, "benchmark": {"tape": "bm-tape"}}[slot]
+    assert item["paper"] == ""  # the paper's own records are not hidden
+    names = {"dataset": {"davis": "ds-davis", "stability": "ds-other"}, "benchmark": {"tape": "bm-tape"}}[slot]
     out = []
     for label in item["labels"]:
         for name, entity in names.items():
@@ -45,7 +46,7 @@ LISTED = [
     DataSource(name="KIBA unseen drugs", kind="part", part_of="KIBA"),
     DataSource(name="unseen drugs, fold 1", kind="part", part_of="KIBA unseen drugs"),
     DataSource(name="TAPE", kind="benchmark"),
-    DataSource(name="TAPE stability", kind="part", part_of="TAPE"),
+    DataSource(name="TAPE stability", printed=["Stability"], kind="part", part_of="TAPE"),
     DataSource(name="NewBench", kind="benchmark", own=True),
     DataSource(name="NewBench hard", kind="part", part_of="NewBench"),
     DataSource(name="Held-out set", kind="part"),

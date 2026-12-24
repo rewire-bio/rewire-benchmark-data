@@ -85,9 +85,13 @@ class Named:
         self.counts = {"values_on_named_data": 0, "values_on_a_benchmark_only": 0, "values_unnamed": 0}
 
     def stored(self, entry: DataSource) -> str | None:
-        """The store's record of an entry: one whose name is the whole of a name the paper prints."""
+        """The store's record of an entry: one whose name is the whole of a name the paper prints.
+        A part is matched by its own name only: its short spellings ("Stability", "test") mean
+        that part inside its whole, and something else in the store at large. The paper's own
+        records count, unlike in the link stage: a record it wrote before is the same data."""
         slot = "benchmark" if entry.kind == "benchmark" else "dataset"
-        item = {"labels": [entry.name, *entry.printed], "locator": "", "paper_title": "", "paper": self.source_id}
+        printed = [] if entry.kind == "part" else entry.printed
+        item = {"labels": [entry.name, *printed], "locator": "", "paper_title": "", "paper": ""}
         for rank, entity, _ in self.candidates(item, self.catalogue, slot):
             if rank[0] >= WHOLE_NAME:
                 return entity
