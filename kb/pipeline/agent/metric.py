@@ -118,6 +118,7 @@ locator first.
 """
 CITING_SHOWN = 3  # paragraphs shown for each table or figure
 CITING_CHARS = 600
+CITING_OWN = 20  # characters of a caption that tell the caption itself from a citation of it
 NUMBERED = re.compile(
     r"^\W*((?:supplementary|supplemental|extended data)\s+)?(table|figure|fig)\.?\s*(S?\d+[A-Za-z]?)\b", re.I
 )
@@ -208,7 +209,8 @@ def passages(text: str, phrase: str) -> list[str]:
 def citing(space: Any, caption: str) -> list[tuple[str, str, str]]:
     """The paragraphs of the paper's text that cite the table or figure `caption` belongs to, as
     (the name it is cited by, locator, paragraph), read from how the caption numbers itself
-    ("Table 2.", "Supplementary Figure S3:"). A caption that carries no number has none."""
+    ("Table 2.", "Supplementary Figure S3:"). A caption that carries no number has none. On a PDF
+    page, where the caption is printed too, the caption itself is not a citation."""
     numbered = NUMBERED.match(caption or "")
     if not numbered:
         return []
@@ -217,12 +219,19 @@ def citing(space: Any, caption: str) -> list[tuple[str, str, str]]:
     cited = re.compile(rf"(?<![A-Za-z])({word})s?\s*{re.escape(number)}(?![0-9])(?![A-Za-z]{{2}})", re.I)
     apart = re.compile(r"(supplementary|supplemental|extended data)\s+$", re.I)
     name = f"{(extra or '').strip()} {kind.capitalize()} {number}".strip()
+    own = re.sub(r"\s+", " ", caption[numbered.end() :]).lstrip(" .:|-")[:CITING_OWN]
     out: list[tuple[str, str, str]] = []
     for doc in space.docs:
-        if doc.kind != "section":
+        if doc.kind not in ("section", "page"):
             continue
-        for paragraph in doc.text.splitlines():
-            hits = [h for h in cited.finditer(paragraph) if bool(apart.search(paragraph[: h.start()])) == bool(extra)]
+        # a section holds one paragraph a line; a PDF page has no paragraphs, so it is read whole
+        for paragraph in doc.text.splitlines() if doc.kind == "section" else [re.sub(r"\s+", " ", doc.text)]:
+            hits = [
+                h
+                for h in cited.finditer(paragraph)
+                if bool(apart.search(paragraph[: h.start()])) == bool(extra)
+                and not (own and own in paragraph[h.end() : h.end() + len(own) + CITING_OWN])
+            ]
             if hits and len(out) < CITING_SHOWN:
                 start = max(0, hits[0].start() - CITING_CHARS // 2)
                 out.append((name, doc.locator, re.sub(r"\s+", " ", paragraph[start : start + CITING_CHARS]).strip()))

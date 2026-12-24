@@ -430,6 +430,12 @@ def test_citing_shows_the_paragraphs_that_cite_the_table() -> None:
     ]
     assert [x[:2] for x in metric.citing(held, "Figure 3 | Recall")] == [("Figure 3", "section:Methods")]
     assert metric.citing(held, "Docking results on DUD-E.") == [] and metric.citing(held, "") == []
+    pdf = ws.Workspace()
+    page = "Table 2: Errors of each\nmethod. Lower is better.\nWe report mean absolute\nerror in Table 2 throughout."
+    pdf.add(ws.Doc("page:4", "page", "page 4", page))
+    pdf.add(ws.Doc("page:5", "page", "page 5", "Table 2: Errors of each method. Nothing else."))
+    (cited,) = metric.citing(pdf, "Table 2: Errors of each method. Lower is better.")
+    assert cited[:2] == ("Table 2", "page:4") and "error in Table 2 throughout." in cited[2]
     headings = [{"id": "h", "paper": "p1", "labels": ["Error"], "caption": "Table 2. Errors of each method."}]
     task, *_ = metric.workspace_task("D", headings, Vocab(), held, ["Error"], tweaks=frozenset({"citing"}))
     assert (
