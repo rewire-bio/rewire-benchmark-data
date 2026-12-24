@@ -37,6 +37,23 @@ def test_from_index_joins_works_and_files(tmp_path):
     assert not {"head", "metadata"} & set(got[0].model_dump())
 
 
+def test_a_second_copy_of_a_full_text_is_left_out(tmp_path):
+    """Rule A39: a file marked second_copy is skipped when the work holds another file of its role."""
+    first, copy, alone = "a" * 64, "b" * 64, "c" * 64
+    (tmp_path / "works.jsonl").write_text(json.dumps({"work_id": "doi:10.1/a", "kind": "paper", "title": "P"}) + "\n")
+    rows = [
+        {"sha256": first, "role": "article-xml", "path": "x/article.xml"},
+        {"sha256": copy, "role": "article-xml", "path": "x/article-2.xml", "second_copy": True},
+        # the only file of its role is read, marked or not
+        {"sha256": alone, "role": "article-pdf", "path": "x/article-2.pdf", "second_copy": True},
+    ]
+    (tmp_path / "files.jsonl").write_text(
+        "".join(json.dumps({"work_id": "doi:10.1/a", "media_type": "x", "bytes": 1, **r}) + "\n" for r in rows)
+    )
+    got = works.from_index(tmp_path)[0]
+    assert [f.sha256 for f in got.files] == [first, alone]
+
+
 def test_the_members_of_a_withdrawn_packed_file_take_its_source_ids(tmp_path):
     # the repository's source record cites the zip (SHA); the index now lists its two members only
     member, other = "c" * 64, "d" * 64

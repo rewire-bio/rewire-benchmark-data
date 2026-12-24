@@ -66,14 +66,6 @@ def read_in_place(work: Work) -> set[str]:
     return out
 
 
-def second_copies(work: Work) -> set[str]:
-    """The files of a work marked `second_copy` whose role the work holds another file of: the same
-    full text from a second place (a PubMed Central copy beside the publisher's, after a merge).
-    Read as well, each of its tables would be stored twice (rule A39)."""
-    first = {f.role for f in work.files if not getattr(f, "second_copy", None)}
-    return {f.sha256 for f in work.files if getattr(f, "second_copy", None) and f.role in first}
-
-
 class StructureStage(Stage):
     name = "structure"
     folder = "structure"
@@ -92,13 +84,9 @@ class StructureStage(Stage):
         has_markup = any(f.role in MARKUP for f in work.files)
         files, unread = [], {}
         in_place = read_in_place(work)
-        copies = second_copies(work)
         for f in sorted(work.files, key=lambda f: (f.role, f.sha256)):
             if f.sha256 in in_place:
                 continue  # read as a member of its zip, which is where its address points (rule A26)
-            if f.sha256 in copies:
-                unread[f"{f.sha256[:12]}:{f.role}"] = "a second copy of a full text the work holds"
-                continue
             data = None if (f.bytes or 0) > MAX_BYTES else read(f.sha256)
             if data is None:
                 unread[f"{f.sha256[:12]}:{f.role}"] = (
