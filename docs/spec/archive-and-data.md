@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.5, 2026-12-24. Owner: Tim Richardson.
+Version 3.6, 2026-12-24. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -513,6 +513,19 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | P4 | Every stage MUST have an eval. It SHOULD cost nothing to run. | `kb/pipeline/stage.py::evaluate` |
 | P5 | An error MUST be reported and MUST NOT be stored as an output. | `kb/pipeline/tests/test_runner.py::test_an_error_is_reported_not_stored` |
 | P9 | A stage that reads the record store MUST key its output by every part of the store it reads. | Gap G15 |
+
+### 8.1.1 Reading stage outputs
+
+`uv run pipeline serve --root <root>` serves every stored stage output and the source store over the
+Model Context Protocol (`kb/pipeline/serve.py`), read-only. An agent or a program that wants derived
+data asks this server; it does not open files under `derived/`. Extracted data may be served to
+anyone (Tim, 24 December 2026). The text of archived files stays private (rule L3).
+
+| Id | Rule | Enforced by |
+| --- | --- | --- |
+| P12 | Every stage's stored output MUST be readable through `pipeline serve` (the source store on its own machine only, rule P13). The server takes its stages from the pipeline's own list, so a new stage is served when it is added. A record is returned as it is stored, with its `status`. | `kb/pipeline/tests/test_serve.py::test_rule_every_stage_of_the_pipeline_is_served`, `kb/pipeline/tests/test_serve.py::test_a_record_is_served_as_it_is_stored` |
+| P13 | `pipeline serve` MUST NOT change anything under the root, and MUST read only the folders of the pipeline's stages under `derived/`: run reports, traces and any answer key a root holds are not served. On a host other machines can reach it MUST NOT serve the source store, which holds the text of archived files (rule L3); the rest of the stage outputs MAY be served to anyone, without their evals, which are scored against answer keys. | `kb/pipeline/tests/test_serve.py::test_rule_the_text_of_archived_files_is_served_on_this_machine_only`, `kb/pipeline/tests/test_serve.py::test_rule_only_stage_folders_are_read`, `kb/pipeline/tests/test_serve.py::test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake` |
+| P14 | The extracted data is published as one SQLite file written by `pipeline export` (`kb/pipeline/export.py`), an asset of its own: the pinned release's database, its release id and the provenance lock MUST NOT change with it, and boards, use-case pages, comparisons and discrepancy checks MUST read only the pinned release. The file MUST be built from the named fields of each stage's output (`export.TABLES`), never by copying an envelope. It MUST NOT hold the source store, any text longer than 300 characters, an eval, a run report, a trace, a model answer, an answer key, or a work the bucket index does not list (a withdrawn or merged-away work, or the data of an outside benchmark). Every row MUST carry its work id, stage, stage version and code head, and a new export MUST replace the old one whole. A record is exported as it is stored, with its `status`. | `kb/pipeline/tests/test_export.py::test_rule_the_export_is_its_own_file_and_changes_nothing_else`, `kb/pipeline/tests/test_export.py::test_rule_only_named_fields_are_written_and_none_holds_the_papers_text`, `kb/pipeline/tests/test_export.py::test_rule_nothing_but_extracted_data_is_written`, `kb/pipeline/tests/test_export.py::test_rule_every_row_says_where_it_came_from_and_a_new_export_replaces_the_old`, `kb/pipeline/tests/test_export.py::test_rule_a_record_is_exported_as_stored_with_its_status`. The site's side (its pages are the same with and without the file) is checked in rewire-database when its endpoint reads the file |
 
 ### 8.2 What each stage must do
 

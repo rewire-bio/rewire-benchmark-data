@@ -1,0 +1,394 @@
+"""`pipeline serve`: every stage's stored output reachable through one read-only server."""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+
+import pytest
+
+from kb.pipeline import cli, serve
+from kb.pipeline.contracts import Envelope
+from kb.pipeline.stages import default
+from kb.pipeline.store import INDEX_FILE, Store
+from kb.pipeline.structure import store as source_store
+
+from .conftest import SHA, XML, make_work
+
+PAPER = "doi:10.1/x"
+OTHER = "doi:10.1/Other_Paper"
+
+
+def envelope(work_id, stage, payload, *, version="v1", at="2026-12-24T00:00:00Z", status="ok"):
+    return Envelope(stage=stage, version=version, work_id=work_id, input_sha256="0" * 64, status=status,
+                    created_at=at, payload=payload, eval={"status": "measured", "metrics": {"n": 1}})  # fmt: skip
+
+
+FOLDER = {s.name: s.folder for s in default()}
+
+
+def put(root, work_id, stage, payload, **more):
+    """Store an output where its stage keeps it (a stage's folder is not always its name)."""
+    return Store(root).write(FOLDER[stage], envelope(work_id, stage, payload, **more))
+
+
+def document(work_id=PAPER):
+    return source_store.build(work_id, [(SHA, "article-xml", "article.xml", XML)]).model_dump(mode="json")
+
+
+def value(pred_id, text, labels, table="Table 1"):
+    return {
+        "pred_id": pred_id,
+        "kind": "table",
+        "value": text,
+        "table_ref": table,
+        "labels": labels,
+        "system": labels[0],
+    }
+
+
+@pytest.fixture
+def root(tmp_path):
+    """Two papers. The first has every stage; the second only an archive check and an older and a newer extraction."""
+    work = make_work(PAPER).model_dump()
+    payloads = {
+        "archive": {"work": work, "checks": []},
+        "structure": {"document": document()},
+        "mentions": {"work_id": PAPER, "mentions": [
+            {"by": "tagger", "place": "p1", "role": "body", "text": "Model  A", "kind": "system"},
+            {"by": "tagger", "place": "p9", "role": "references", "text": "Cited Thing", "kind": "system"},
+            {"by": "abbreviation", "place": "p1", "role": "body", "text": "AUROC", "long": "area under the curve"},
+        ]},
+        "extract": {"work_id": PAPER, "extractor_version": "e1", "records": [
+            value("v1", "0.91", ["A", "AUROC"]), value("v2", "0.80", ["B", "AUROC"]),
+            value("v3", "12", ["Samples"], table="Table 2"),
+        ]},
+        "read": {"work_id": PAPER, "tables": [{"table": "t1", "reports_results": True, "what": "x" * 400,
+                                              "blocks": []}]},
+        "cast": {"work_id": PAPER, "members": [{"name": "Model A", "printed": ["A"]}],
+                 "data": [{"name": "ClinVar", "kind": "dataset", "printed": []}, {"name": "BEND", "kind": ""}]},
+        "link": {"work_id": PAPER, "paper": "src-x", "matcher": "ranked", "decisions": [
+            {"pred_id": "v1", "labels": ["A", "AUROC"], "system": "model-a", "named": "Model A", "why": "name"},
+            {"pred_id": "v2", "labels": ["B", "AUROC"]},
+        ]},
+        "records": {"work_id": PAPER, "records": [
+            {"id": "model-a", "kind": "model", "name": "Model A", "status": "needs_review"},
+            {"id": "r1", "kind": "result", "name": "A AUROC", "status": "needs_review"},
+        ], "fates": [{"pred_id": "v1", "fate": "written", "result": "r1"}, {"fate": "no pred id"}]},
+        "compare": {"work_id": PAPER, "pinned": {"reproduced": 1}},
+    }  # fmt: skip
+    for stage, payload in payloads.items():
+        put(tmp_path, PAPER, stage, payload)
+    put(tmp_path, OTHER, "archive", {"work": make_work(OTHER).model_dump() | {"title": "Second"}})
+    put(tmp_path, OTHER, "extract", {"work_id": OTHER, "extractor_version": "e0", "records": []}, version="v0")
+    newer = {"work_id": OTHER, "extractor_version": "e1", "records": [value("o1", "0.5", ["Model A"])]}
+    put(tmp_path, OTHER, "extract", newer, at="2026-12-24T01:00:00Z")
+    put(tmp_path, OTHER, "extract", {"work_id": OTHER}, version="v2", at="2026-12-24T02:00:00Z", status="skipped")
+    (tmp_path / "derived" / "runs").mkdir()
+    return tmp_path
+
+
+@pytest.fixture
+def derived(root):
+    return serve.Derived(root)
+
+
+def test_rule_every_stage_of_the_pipeline_is_served(derived):
+    """Rule P12: the server takes its stages from the pipeline's own list, and serves each one's output."""
+    assert list(derived.stages) == [s.name for s in default()]
+    seen = derived.overview()
+    assert [s["stage"] for s in seen["stages"]] == [s.name for s in default()]
+    assert all(s["holds"] and s["papers"] == (2 if s["stage"] in ("archive", "extract") else 1) for s in seen["stages"])
+    assert seen["papers"] == 2 and seen["folders_not_served"] == ["runs"]
+    for stage in default():
+        out = derived.output(PAPER, stage.name)
+        assert out["version"] == "v1" and ("value" in out or "outline" in out)
+
+
+def test_papers_are_found_by_id_title_and_stage(derived):
+    assert [p["work_id"] for p in derived.papers()["papers"]] == [OTHER, PAPER]
+    assert derived.papers("second")["papers"] == [
+        {"work_id": OTHER, "title": "Second", "stages": ["archive", "extract"]}
+    ]
+    assert [p["work_id"] for p in derived.papers(stage="link")["papers"]] == [PAPER]
+    assert derived.papers(limit=1, offset=1) == {
+        "papers": [{"work_id": PAPER, "title": "A paper", "stages": [s.name for s in default()]}],
+        "total": 2, "offset": 1, "limit": 1,
+    }  # fmt: skip
+    with pytest.raises(serve.NotServed, match="no stage named"):
+        derived.papers(stage="nope")
+
+
+def test_a_paper_shows_each_stage_and_what_it_holds(derived):
+    seen = derived.paper(PAPER.upper())  # an id is found in any letter case
+    assert seen["work_id"] == PAPER and seen["title"] == "A paper" and seen["files"][0]["sha256"] == SHA
+    by = {s["stage"]: s for s in seen["stages"]}
+    assert by["extract"]["holds"] == {"records": 3} and by["structure"]["holds"]["document.tables"] == 1
+    assert by["link"]["eval"]["metrics"] == {"n": 1}
+    other = derived.paper(OTHER)
+    # the newest output that ended ok is the one served; a later skipped one and the older one are listed
+    assert [(s["stage"], s["version"], s["other_versions"]) for s in other["stages"]] == [
+        ("archive", "v1", []),
+        ("extract", "v1", ["v0", "v2"]),
+    ]
+    with pytest.raises(serve.NotServed, match="Call papers"):
+        derived.paper("doi:10.1/unknown")
+
+
+def test_output_walks_into_a_payload_and_pages_lists(derived):
+    out = derived.output(PAPER, "extract", "/records", limit=2, offset=1)
+    assert [v["pred_id"] for v in out["value"]] == ["v2", "v3"] and out["total"] == 3 and out["path"] == "/records"
+    assert derived.output(PAPER, "extract", "records/0/labels/1")["value"] == "AUROC"
+    assert derived.output(OTHER, "extract", version="v0")["value"]["extractor_version"] == "e0"
+    with pytest.raises(serve.NotServed, match="keys extractor_version, records, work_id"):
+        derived.output(PAPER, "extract", "/nope")
+    with pytest.raises(serve.NotServed, match="3 items"):
+        derived.output(PAPER, "extract", "/records/7")
+    with pytest.raises(serve.NotServed, match="single value"):
+        derived.output(PAPER, "extract", "/work_id/x")
+    with pytest.raises(serve.NotServed, match="no version v9"):
+        derived.output(PAPER, "extract", version="v9")
+    with pytest.raises(serve.NotServed, match="it has archive, extract"):
+        derived.output(OTHER, "link")
+    with pytest.raises(serve.NotServed, match="no stage named"):
+        derived.output(PAPER, "nope")
+
+
+def test_a_part_too_long_to_send_comes_back_as_its_outline(derived, monkeypatch):
+    monkeypatch.setattr(serve, "MAX_CHARS", 300)
+    out = derived.output(PAPER, "structure")
+    assert "value" not in out and out["too_long"]
+    assert out["outline"]["document"]["tables"] == {"items": 1, "first": "object, 9 keys"}
+    assert derived.output(PAPER, "read", "/tables/0")["outline"]["what"] == "text, 400 characters"
+    assert serve.outline([]) == {"items": 0} and serve.outline([[1]], 1) == {"items": 1, "first": {"items": 1}}
+    assert serve.step({"a/b": {"~": 1}}, "a~1b") == {"~": 1}
+
+
+def test_values_join_the_extraction_to_its_links_and_fates(derived):
+    seen = derived.values(PAPER)
+    assert seen["total"] == 3 and seen["linked"] and seen["written"]
+    first, second, third = seen["values"]
+    assert first["link"] == {"system": "model-a", "named": "Model A", "why": "name"}
+    assert first["fate"] == {"fate": "written", "result": "r1"} and first["as_extracted"] == {"system": "A"}
+    assert second["link"] == {} and second["fate"] is None and third["link"] is None
+    assert [v["pred_id"] for v in derived.values(PAPER, text="auroc")["values"]] == ["v1", "v2"]
+    assert [v["pred_id"] for v in derived.values(PAPER, table="Table 2")["values"]] == ["v3"]
+    other = derived.values(OTHER)
+    assert other["total"] == 1 and not other["linked"] and not other["written"]
+
+
+def test_the_source_store_is_read_with_addresses(derived):
+    tables = derived.source_tables(PAPER)["tables"]
+    assert [(t["id"], t["label"], t["rows"], t["cols"]) for t in tables] == [("t1", "Table 1", 3, 2)]
+    assert derived.source_tables(PAPER, "nothing")["tables"] == []
+    assert "r2 | A | 0.91" in derived.source_table(PAPER, "t1")["grid"]
+    cells = derived.source_cells(PAPER, "t1", "0.91")
+    assert cells["total"] == 1 and cells["cells"][0]["ref"] == "t1!r2c2"
+    assert cells["cells"][0]["address"]["file"] == SHA and cells["cells"][0]["address"]["exact"] == "0.91"
+    cell = derived.source_cell(PAPER, " t1!r2c2 ")
+    assert cell["text"] == "0.91" and cell["columns"] == ["AUROC"] and cell["rows"] == ["A"]
+    assert cell["address"] == cells["cells"][0]["address"]
+    found = derived.source_find(PAPER, "AUROC reached")["passages"]
+    assert found[0]["text"].startswith("Model A reached") and found[0]["address"]["file"] == SHA
+    with pytest.raises(serve.NotServed, match="not a cell"):
+        derived.source_cell(PAPER, "t1")
+    with pytest.raises(serve.NotServed, match="no cell at row 9"):
+        derived.source_cell(PAPER, "t1!r9c9")
+    with pytest.raises(serve.NotServed, match="no stored structure output"):
+        derived.source_tables(OTHER)
+
+
+def test_search_databases_are_kept_in_memory_and_only_a_few(derived, root, monkeypatch, tmp_path_factory):
+    """The machine that holds the roots has little free disk: serving a paper's store leaves no file behind."""
+    monkeypatch.setattr(serve, "INDEXES_KEPT", 1)
+    scratch = tmp_path_factory.mktemp("scratch")
+    monkeypatch.setattr(serve.tempfile, "tempdir", str(scratch))
+    put(root, OTHER, "structure", {"document": document(OTHER)})
+    first = derived.index(PAPER)
+    assert derived.index(PAPER) is first and derived.source_tables(PAPER)["tables"]
+    derived.source_tables(OTHER)
+    assert list(derived._indexes) == [("v1", OTHER)] and list(scratch.iterdir()) == []
+    assert derived.index(PAPER) is not first  # built again when it is asked for again
+    assert derived.source_find(PAPER, "AUROC")["passages"]
+
+
+def test_search_finds_a_name_across_papers_and_stages(derived):
+    found = derived.search("model a")
+    top = found["names"][0]
+    assert top["name"] == "Model A" and top["papers"] == 2 and top["work_ids"] == [OTHER, PAPER]
+    assert {(n["kind"], tuple(n["stages"])) for n in found["names"]} == {
+        ("system", ("cast", "extract", "mentions")),
+        ("label", ("extract",)),
+        ("named system", ("link",)),
+        ("system record", ("link",)),  # the record id model-a holds both words
+        ("model", ("records",)),
+    }
+    assert not found["cut"] and found["total"] == 5
+    assert [n["kind"] for n in derived.search("model a", stage="link")["names"]] == ["named system", "system record"]
+    assert derived.search("model-a", stage="link", limit=1, offset=1)["names"][0]["kind"] == "system record"
+    assert {n["name"]: n["kind"] for n in derived.search("clinvar")["names"] + derived.search("BEND")["names"]} == {
+        "ClinVar": "dataset",
+        "BEND": "dataset",
+    }
+    assert derived.search("AUROC", stage="mentions")["names"][0]["kind"] == "abbreviation"
+    # reference lists are left out, and a result record is not a name
+    assert derived.search("cited")["names"] == [] and derived.search("A AUROC", stage="records")["names"] == []
+    with pytest.raises(serve.NotServed, match="not one of them"):
+        derived.search("x", stage="structure")
+    with pytest.raises(serve.NotServed, match="some words"):
+        derived.search("  ")
+
+
+def test_a_root_that_is_still_being_written_stays_current(derived, root):
+    assert derived.search("newcomer")["names"] == [] and derived.listing() is derived.listing()
+    third = "doi:10.1/third"
+    put(root, third, "archive", {"work": make_work(third).model_dump() | {"title": "T"}})
+    late = {"work_id": third, "members": [{"name": "Newcomer"}]}
+    put(root, third, "cast", late, at="2026-12-25T00:00:00Z")
+    assert derived.papers("third")["papers"][0]["title"] == "T"
+    assert derived.search("newcomer")["names"][0]["work_ids"] == [third]
+
+
+def test_folders_from_before_the_index_and_older_file_names_are_read(tmp_path):
+    store = Store(tmp_path)
+    path = store.write("extract", envelope(PAPER, "extract", {"work_id": PAPER, "records": []}))
+    (path.parent / INDEX_FILE).unlink()
+    path.rename(store.legacy_path("extract", "v1", PAPER))
+    (path.parent / "_version.json").write_text("{}")
+    (path.parent / "notes.json").write_text('{"not": "an output"}')
+    served = serve.Derived(tmp_path)
+    assert served.paper(PAPER)["stages"][0]["holds"] == {"records": 0} and served.paper(PAPER)["title"] == ""
+    assert serve.Derived(tmp_path / "empty").overview()["papers"] == 0
+
+
+def gz(path):
+    path.with_name(path.name + ".gz").write_bytes(gzip.compress(path.read_bytes()))
+    path.unlink()
+
+
+def test_outputs_gzipped_to_save_room_are_still_served(tmp_path):
+    """Old version folders are gzipped file by file on the machine that holds the roots."""
+    first = put(tmp_path, PAPER, "records", {"work_id": PAPER, "records": []}, version="v0")
+    gz(first)
+    gz(first.parent / INDEX_FILE)
+    second = put(tmp_path, OTHER, "records", {"work_id": OTHER, "records": []}, version="v1")
+    gz(second)
+    (second.parent / INDEX_FILE).unlink()
+    served = serve.Derived(tmp_path)
+    assert (
+        served.output(PAPER, "records")["version"] == "v0" and served.output(OTHER, "records")["value"]["records"] == []
+    )
+    third = put(tmp_path, "doi:10.1/gone", "records", {"work_id": "doi:10.1/gone", "records": []}, version="v0")
+    third.unlink()
+    with pytest.raises(serve.NotServed, match="listed but its file is gone"):
+        served.output("doi:10.1/gone", "records")
+
+
+def test_a_record_is_served_as_it_is_stored(derived):
+    whole = derived.output(PAPER, "records")
+    assert whole["value"]["records"][0] == {
+        "id": "model-a",
+        "kind": "model",
+        "name": "Model A",
+        "status": "needs_review",
+    }
+    assert derived.output(PAPER, "records", "/fates")["value"][0] == {
+        "pred_id": "v1",
+        "fate": "written",
+        "result": "r1",
+    }
+
+
+def test_rule_only_stage_folders_are_read(derived, root):
+    """Rule P13: an answer key or a run's trace kept under the root is reached by no tool."""
+    secret = "SECRETKEYVALUE"
+    for folder in ("gold", "derived/gold", "derived/runs", "derived/extract"):
+        (root / folder).mkdir(parents=True, exist_ok=True)
+        (root / folder / "key.json").write_text(json.dumps({"work_id": PAPER, "answer": secret}))
+    (root / "derived" / "extract" / "key.jsonl").write_text(json.dumps({"work_id": PAPER, "answer": secret}) + "\n")
+    before = sorted(p for p in root.rglob("*") if p.is_file())
+    seen = [derived.overview(), derived.papers(), derived.paper(PAPER), derived.values(PAPER), derived.search("answer")]
+    seen += [derived.search(secret), derived.source_find(PAPER, "AUROC"), derived.source_tables(PAPER)]
+    seen += [derived.output(PAPER, s.name) for s in default()]
+    assert secret not in json.dumps(seen) and "gold" in derived.overview()["folders_not_served"]
+    for name in ("gold", "runs", "../gold", "key"):
+        with pytest.raises(serve.NotServed):
+            derived.output(PAPER, name)
+    with pytest.raises(serve.NotServed):
+        derived.paper("key")
+    assert sorted(p for p in root.rglob("*") if p.is_file()) == before  # and nothing under the root was written
+
+
+def call(server, name, args):
+    async def go():
+        return await server.call_tool(name, args)
+
+    return asyncio.run(go())
+
+
+def text_of(result):
+    content = result[0] if isinstance(result, tuple) else getattr(result, "content", result)
+    return json.loads(content[0].text)
+
+
+def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(derived):
+    server = serve.build_server(derived)
+    tools = asyncio.run(server.list_tools())
+    assert sorted(t.name for t in tools) == sorted([
+        "overview", "papers", "paper", "output", "values", "source_tables", "source_table", "source_cells",
+        "source_cell", "source_find", "search",
+    ])  # fmt: skip
+    assert all(t.annotations.read_only_hint and t.description for t in tools)
+    assert text_of(call(server, "overview", {}))["papers"] == 2
+    assert text_of(call(server, "papers", {"query": "second"}))["total"] == 1
+    assert text_of(call(server, "paper", {"work_id": PAPER}))["title"] == "A paper"
+    assert text_of(call(server, "output", {"work_id": PAPER, "stage": "cast", "path": "/members"}))["total"] == 1
+    assert text_of(call(server, "values", {"work_id": PAPER, "text": "0.91"}))["total"] == 1
+    assert text_of(call(server, "source_tables", {"work_id": PAPER}))["tables"][0]["id"] == "t1"
+    assert "0.80" in text_of(call(server, "source_table", {"work_id": PAPER, "table": "t1"}))["grid"]
+    assert text_of(call(server, "source_cells", {"work_id": PAPER, "table": "t1", "text": "B"}))["total"] == 1
+    assert text_of(call(server, "source_cell", {"work_id": PAPER, "ref": "t1!r3c2"}))["text"] == "0.80"
+    assert text_of(call(server, "source_find", {"work_id": PAPER, "query": "AUROC"}))["passages"]
+    assert text_of(call(server, "search", {"text": "Model A"}))["total"] == 5
+    with pytest.raises(Exception, match="no stage named"):
+        call(server, "output", {"work_id": PAPER, "stage": "nope"})
+
+
+def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, monkeypatch):
+    """Rule P13: extracted data may be served to anyone; what the archived files print may not."""
+    assert serve.loopback("localhost") and serve.loopback("127.0.0.1") and serve.loopback("::1")
+    assert not serve.loopback("0.0.0.0") and not serve.loopback("example.org") and not serve.loopback("192.168.1.4")
+    public = serve.Derived(root, text=False)
+    names = [s.name for s in default() if s.name != "structure"]
+    assert list(public.stages) == names and [s["stage"] for s in public.overview()["stages"]] == names
+    assert "structure" in public.overview()["folders_not_served"]
+    assert "structure" not in public.paper(PAPER)["stages"] and public.values(PAPER)["total"] == 3
+    # an eval is scored against answer keys, so a host others can reach does not show it
+    assert all(s["eval"] is None for s in public.paper(PAPER)["stages"])
+    assert public.search("model a")["total"] == 5
+    for call in (lambda: public.output(PAPER, "structure"), lambda: public.source_tables(PAPER),
+                 lambda: public.source_find(PAPER, "AUROC")):  # fmt: skip
+        with pytest.raises(serve.NotServed):
+            call()
+    offered = {t.name for t in asyncio.run(serve.build_server(public).list_tools())}
+    assert offered == {"overview", "papers", "paper", "output", "values", "search"}
+    ran = []
+
+    class Server:
+        def run(self, transport, **more):
+            ran.append((transport, more))
+
+    def build(derived):
+        ran.append(derived.text)
+        return Server()
+
+    monkeypatch.setattr(serve, "build_server", build)
+    assert cli.main(["serve", "--root", str(root)]) == 0
+    assert cli.main(["serve", "--root", str(root), "--transport", "streamable-http", "--port", "9"]) == 0
+    assert cli.main(["serve", "--root", str(root), "--transport", "streamable-http", "--host", "0.0.0.0"]) == 0
+    assert ran == [
+        True, ("stdio", {}),
+        True, ("streamable-http", {"host": "127.0.0.1", "port": 9}),
+        False, ("streamable-http", {"host": "0.0.0.0", "port": 8765}),
+    ]  # fmt: skip
