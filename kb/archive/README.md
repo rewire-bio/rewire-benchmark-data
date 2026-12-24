@@ -106,7 +106,9 @@ When a work holds several files of one full-text role, merged or not, every buil
 one without `rw:secondCopy` (`second_copy` in `index/files.jsonl`): the one the work held first,
 then the publisher's before a repository's copy, then the one fetched first, then the smaller
 sha256. The mark means only
-"not the default"; the file keeps its role and can still be read.
+"not the default"; the file keeps its role and can still be read. Where the files are not the same
+text and the order picks the poorer one, an approved list (`maintenance/defaults-<date>/`,
+`kb/archive/defaults.py`, rule A40) names the default; the file records why in `rw:defaultBecause`.
 
 ## Corrected roles
 

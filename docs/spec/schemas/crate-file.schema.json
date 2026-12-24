@@ -133,6 +133,23 @@
    "default": null,
    "title": "Rw:Secondcopy"
   },
+  "rw:defaultBecause": {
+   "anyOf": [
+    {
+     "enum": [
+      "fuller-text",
+      "later-version",
+      "damaged-file"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Defaultbecause"
+  },
   "rw:roleWas": {
    "anyOf": [
     {

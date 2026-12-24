@@ -194,6 +194,23 @@ def test_a_work_with_two_default_files_of_one_full_text_role_or_none_is_named(bu
     assert formats.check_index(held, [*files, {**twin, "second_copy": True}]) == []
     marked = [{**f, "second_copy": True} if f is first else f for f in files]
     assert formats.check_index(works, marked)[0].startswith(f"{first['work_id']}: 0 of its 1 {first['role']} files")
+    # a default named by list (rule A40) is the default: never a marked file, never another role
+    assert (
+        formats.check_index(works, [{**f, "default_because": "fuller-text"} if f is first else f for f in files]) == []
+    )
+    named = formats.check_index(held, [*files, {**twin, "second_copy": True, "default_because": "fuller-text"}])
+    assert named == [f"{twin['path']}: default_because is for the default file of a full-text role"]
+    assert (
+        "default_because"
+        in formats.check_index(works, [{**f, "default_because": "nicer"} if f is first else f for f in files])[0]
+    )
+    entity = {"@id": "a.pdf", "@type": "File", "name": "a.pdf", "sha256": "0" * 64, "encodingFormat": "application/pdf"}
+    entity |= {"contentSize": "3", "rw:role": "article-pdf", "rw:copies": [], "rw:sourceIds": []}
+    assert formats.faults(formats.CrateFile, {**entity, "rw:defaultBecause": "later-version"}, "f") == []
+    said = formats.faults(
+        formats.CrateFile, {**entity, "rw:defaultBecause": "later-version", "rw:secondCopy": True}, "f"
+    )
+    assert "rw:defaultBecause is for the default file of a full-text role" in said[0]
 
 
 def test_broken_metadata_is_named(built, tmp_path, capsys):

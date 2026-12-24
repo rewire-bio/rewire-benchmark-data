@@ -1457,3 +1457,59 @@ def test_a_work_with_several_files_of_one_full_text_role_has_exactly_one_default
     # and the next build, reading its own metadata back, changes nothing
     again = migrate.migrate([w], objects, tmp_path / "out/archive", tmp_path / "out2", CREATED, "again")
     assert again["outcome"] == {"unchanged": 1} and again["second_copies"] == 1
+
+
+def test_a_default_named_by_an_approved_list_outranks_the_order_until_the_file_goes(tmp_path, capsys):
+    """Rule A40: the list names the default, the file records why, later builds keep it, another
+    list changes it, and the order applies again when the file loses the role."""
+    import defaults
+
+    thin, full = b"<article>thin</article>", b"<article>the full text of the paper</article>"
+    objects = store(tmp_path, [thin, full])
+    w = work("doi:10.1/pick", "paper", [thin, full], [("article-xml", "application/xml", "https://publisher.org/a.xml"),
+                                                      ("article-xml", "application/xml", "https://europepmc.org/a.xml")])
+    migrate.migrate([w], objects, None, tmp_path / "v1", CREATED, "first")
+    rows = lambda out: {r["sha256"]: r for r in map(json.loads, (tmp_path / out / "index/files.jsonl").read_text().splitlines())}
+    assert rows("v1")[ocfl.sha256(full)].get("second_copy") and "default_because" not in rows("v1")[ocfl.sha256(thin)]
+    listed, extras = tmp_path / "defaults.tsv", tmp_path / "extras.jsonl"
+    listed.write_text(f"# work, role, sha256, reason\n\ndoi:10.1/pick\tarticle-xml\t{ocfl.sha256(full)}\tfuller-text\n")
+    args = ["apply", "--existing", str(tmp_path / "v1/archive"), "--approved", str(listed), "--extras", str(extras)]
+    assert defaults.main(args) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == f"doi:10.1/pick\tarticle-xml\t{ocfl.sha256(full)}\tfuller-text\t{ocfl.sha256(thin)}"
+    assert json.loads(said[1]) == {"already": 0, "chosen": 1, "works": 1}
+    chosen = [json.loads(x) for x in extras.read_text().splitlines()]
+    report = migrate.migrate([w], objects, tmp_path / "v1/archive", tmp_path / "v2", CREATED, "by list", extras=chosen)
+    assert report["outcome"] == {"new-version": 1} and report["defaults_by_list"] == {"fuller-text": 1}
+    assert rows("v2")[ocfl.sha256(full)]["default_because"] == "fuller-text" and "second_copy" not in rows("v2")[ocfl.sha256(full)]
+    assert rows("v2")[ocfl.sha256(thin)].get("second_copy") and "default_because" not in rows("v2")[ocfl.sha256(thin)]
+    # the next build, with no list, keeps the choice; the same list again finds it done
+    shutil.copytree(tmp_path / "v1/archive", tmp_path / "held")
+    shutil.copytree(tmp_path / "v2/archive", tmp_path / "held", dirs_exist_ok=True)
+    again = migrate.migrate([w], objects, tmp_path / "held", tmp_path / "v3", CREATED, "again")
+    assert again["outcome"] == {"unchanged": 1} and rows("v3")[ocfl.sha256(full)]["default_because"] == "fuller-text"
+    archived = migrate.load_archive(tmp_path / "held")
+    assert defaults.apply(archived, defaults.read_approved(listed)) == ([], {"chosen": [], "already": 1})
+    # another list names the other file: the reason moves with the default
+    back, report = defaults.apply(archived, [{"work_id": "doi:10.1/pick", "role": "article-xml", "sha256": ocfl.sha256(thin), "reason": "later-version"}])
+    assert report["chosen"][0]["default_was"] == ocfl.sha256(full)
+    migrate.migrate([w], objects, tmp_path / "held", tmp_path / "v4", CREATED, "back", extras=back)
+    assert rows("v4")[ocfl.sha256(thin)]["default_because"] == "later-version" and "default_because" not in rows("v4")[ocfl.sha256(full)]
+    assert rows("v4")[ocfl.sha256(full)].get("second_copy")
+    # the chosen file loses the role or goes: the order applies again and no reason is left behind
+    held = archived["doi:10.1/pick"]
+    lost = {**held["work"], "files": [{**x, "role": "landing-page"} if x.get("default_because") else x for x in held["work"]["files"]]}
+    assert not any(x.get("default_because") or x.get("second_copy") for x in migrate.one_default(lost, held["inventory"])["files"])
+    # what is refused, each stopping the whole list
+    row = {"work_id": "doi:10.1/pick", "role": "article-xml", "sha256": ocfl.sha256(full), "reason": "fuller-text"}
+    for change, why in (({"role": "supplement"}, "supplement is not a full-text role"), ({"reason": "nicer"}, "nicer is not one of"),
+                        ({"work_id": "doi:10.1/none"}, "the archive does not hold the work"),
+                        ({"sha256": "0" * 64}, "is not a current article-xml file of the work"),
+                        ({"role": "article-pdf"}, "is not a current article-pdf file of the work")):
+        with pytest.raises(SystemExit, match=why):
+            defaults.apply(archived, [{**row, **change}])
+    with pytest.raises(SystemExit, match="on the list twice"):
+        defaults.apply(archived, [row, {**row, "sha256": ocfl.sha256(thin)}])
+    listed.write_text("doi:10.1/pick\tarticle-xml\n")
+    with pytest.raises(SystemExit, match="expected work id, role, sha256 and reason"):
+        defaults.read_approved(listed)
