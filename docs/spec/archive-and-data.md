@@ -512,6 +512,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | P3 | A stage MUST read only the outputs it declares, the store and the record store. | `kb/pipeline/runner.py::needs` |
 | P4 | Every stage MUST have an eval. It SHOULD cost nothing to run. | `kb/pipeline/stage.py::evaluate` |
 | P5 | An error MUST be reported and MUST NOT be stored as an output. | `kb/pipeline/tests/test_runner.py::test_an_error_is_reported_not_stored` |
+| P9 | A stage that reads the record store MUST key its output by every part of the store it reads. | Gap G15 |
 
 ### 8.2 What each stage must do
 
