@@ -226,6 +226,9 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--works", type=Path, default=works_mod.WORKS, help="works list built in this repository")
         p.add_argument("--index", type=Path, help="the bucket's index/ folder; used instead of --works")
         p.add_argument("--without", help="only papers with no stored output of this stage at its current version")
+    again = sub.add_parser("reindex", help="write a stage's indexes again from the outputs stored under the root")
+    again.add_argument("stage")
+    again.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     status = sub.add_parser("status", help="what a run has done and is doing now, from its events")
     status.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     status.add_argument("--run", help="a run id; the run that wrote last when not given")
@@ -290,6 +293,9 @@ def main(argv: list[str] | None = None) -> int:
         for model in MODELS:
             (args.out / f"{model.__name__}.json").write_text(json.dumps(model.model_json_schema(), indent=1) + "\n")
         print(len(MODELS), "schemas")
+        return 0
+    if args.command == "reindex":
+        print(f"{Store(args.root).reindex(stages[resolve(args.stage, stages)].folder)} outputs listed")
         return 0
     if args.command == "status":
         runs = args.root / "derived" / "runs"

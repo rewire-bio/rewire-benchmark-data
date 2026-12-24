@@ -143,11 +143,13 @@ jobs:
       - name: Store the mentions and the run report in the bucket
         if: always()
         run: |
-          # Only these folders: the archive and structure outputs built here are not stored.
+          # Only these folders: the archive and structure outputs built here are not stored. The
+          # index of the mentions folder is not sent: each job has only its own part of it, and the
+          # count job writes the whole one.
           for name in mentions runs; do
             [ -d "$ROOT/derived/$name" ] || continue
             aws s3 sync "$ROOT/derived/$name" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
-              --endpoint-url "$ENDPOINT" --only-show-errors
+              --exclude "*/_index.jsonl" --endpoint-url "$ENDPOINT" --only-show-errors
           done
 
   count:
@@ -166,6 +168,9 @@ jobs:
           ENDPOINT="https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com"
           # Every version's stored mentions, so the count covers papers of earlier runs too.
           aws s3 sync "s3://$R2_BUCKET/derived/mentions/" "$ROOT/derived/mentions/" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+          uv run pipeline reindex mentions --root "$ROOT"
+          aws s3 sync "$ROOT/derived/mentions" "s3://$R2_BUCKET/derived/mentions/" --exclude "*" --include "*/_index.jsonl" \
             --endpoint-url "$ENDPOINT" --only-show-errors
           uv run pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" | tee "$RUNNER_TEMP/entities.json"
           { echo "Names over every stored paper (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

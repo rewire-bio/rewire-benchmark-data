@@ -100,6 +100,32 @@ class Store:
             fh.write(json.dumps(row, sort_keys=True) + "\n")
         return path
 
+    def reindex(self, folder: str) -> int:
+        """Write each version folder's index again from the outputs in it, and return how many
+        outputs were listed. For a folder filled from several machines, each of which kept its own
+        index of what it wrote."""
+        listed = 0
+        for version in sorted(p for p in (self.root / "derived" / folder).glob("*") if p.is_dir()):
+            rows = []
+            for path in sorted(version.glob("*.json")):
+                if path.name.startswith("_"):
+                    continue
+                data = path.read_bytes()
+                env = Envelope.model_validate_json(data)
+                rows.append(
+                    {
+                        "work_id": env.work_id,
+                        "file": path.name,
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "status": env.status,
+                        "created_at": env.created_at,
+                    }
+                )
+            rows.sort(key=lambda r: (r["created_at"], r["work_id"]))
+            (version / INDEX_FILE).write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+            listed += len(rows)
+        return listed
+
     def write_report(self, report: RunReport) -> Path:
         path = self.root / "derived" / "runs" / f"{report.run_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)

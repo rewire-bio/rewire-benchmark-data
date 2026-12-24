@@ -120,6 +120,17 @@ def test_parts_hold_each_work_once(capsys, works):
     assert capsys.readouterr().out == "src-x\n"
 
 
+def test_reindex_lists_every_output_in_a_folder_filled_from_several_machines(tmp_path, capsys, works, fake_stages):
+    assert cli.main(["run", "--all", "--works", str(works), "--root", str(tmp_path), "--to", "archive"]) == 0
+    index = next((tmp_path / "derived").glob("*/*/_index.jsonl"))
+    before = index.read_text()
+    index.write_text("")  # as when another machine's index replaced this one
+    capsys.readouterr()
+    assert cli.main(["reindex", "archive", "--root", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == "2 outputs listed\n"
+    assert sorted(index.read_text().splitlines()) == sorted(before.splitlines())
+
+
 def test_without_leaves_out_papers_whose_stage_output_is_stored(tmp_path, capsys, works, fake_stages):
     chosen = ["sources", "--all", "--works", str(works), "--root", str(tmp_path), "--without", "archive"]
     assert cli.main(chosen) == 0
