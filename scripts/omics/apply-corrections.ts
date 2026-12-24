@@ -1,12 +1,15 @@
 /** Apply a reviewed correction table to the canonical store.
  *
  * The table is a CSV with columns record_id, field, old_value, new_value, evidence, one row per
- * record and field. field is description, attributes.<key>, attributes.review.<key> or
+ * record and field, or one row per value of a list. field is description, attributes.<key>,
+ * attributes.<key>[], attributes.review.<key> or
  * facets.<name>.
  * - Description: old_value must equal the current description; new_value replaces it and cannot
  *   be empty.
  * - Attribute: old_value must equal the current value (empty means absent); new_value replaces
  *   it (empty removes it).
+ * - List attribute: field attributes.<key>[] holds a list of texts. old_value names the value to
+ *   replace (empty adds new_value); new_value is its replacement (empty removes old_value).
  * - Facet: old_value names the value to replace (empty adds new_value); new_value is its
  *   replacement (empty removes old_value).
  * Every row is checked against the store before anything is written, so a table drafted against
@@ -43,6 +46,20 @@ export function applyCorrection(record: StoreRecord, row: Correction): void {
     return;
   }
   if (section !== "attributes" || !path.length || path.length > 2) fail("unsupported field");
+  if (path.length === 1 && path[0].endsWith("[]")) {
+    const key = path[0].slice(0, -2);
+    const current = record.attributes[key] ?? [];
+    if (!Array.isArray(current) || current.some((value) => typeof value !== "string")) fail("is not a list of texts");
+    const values = current as string[];
+    if (!row.old_value && !row.new_value) fail("names no value");
+    if (row.old_value && !values.includes(row.old_value)) fail(`has no value ${JSON.stringify(row.old_value)}`);
+    if (!row.old_value && values.includes(row.new_value)) fail(`already has ${JSON.stringify(row.new_value)}`);
+    const next = values.flatMap((value) => (value === row.old_value ? (row.new_value ? [row.new_value] : []) : [value]));
+    if (!row.old_value) next.push(row.new_value);
+    if (next.length) record.attributes[key] = [...new Set(next)];
+    else delete record.attributes[key];
+    return;
+  }
   let target = record.attributes;
   if (path.length === 2) {
     const nested = target[path[0]];
