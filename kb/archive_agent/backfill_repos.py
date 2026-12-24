@@ -16,6 +16,11 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 from . import net, repos
@@ -49,13 +54,43 @@ def recorded(work: dict) -> set[str]:
     return {r["url"].lower().rstrip("/") for r in work.get("code_repositories") or []}
 
 
-def once(get):
-    """get that asks for each address one time: many papers name the same repositories."""
+GITHUB = re.compile(r"https://github\.com/([^/]+)/([^/]+)$")
+
+
+class Refused(Exception):
+    """GitHub would not answer (no access or too many requests): the run stops, since carrying on
+    would read every repository as missing."""
+
+
+def ask_github(url: str, token: str, opener=urllib.request.urlopen, sleep=time.sleep, now=time.time) -> tuple[int | None, str | None, bytes, str]:
+    """Whether a GitHub repository exists, from GitHub's API: (200, type, b"", its page) or (404, ...).
+    The API follows a renamed repository to its new name, and does not turn a runner away as the
+    web pages do. When the hour's allowance is used up it waits for the next one, once."""
+    owner, name = GITHUB.match(url).groups()
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "archive-repository-links"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    for attempt in (1, 2):
+        try:
+            with opener(urllib.request.Request(f"https://api.github.com/repos/{owner}/{name}", headers=headers), timeout=20) as resp:
+                return 200, "text/html", b"", json.loads(resp.read()).get("html_url") or url
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (401, 403, 429):
+                return exc.code, None, b"", url
+            reset = exc.headers.get("x-ratelimit-reset") if exc.headers.get("x-ratelimit-remaining") == "0" else None
+            if attempt == 2 or not reset:
+                raise Refused(f"GitHub answered {exc.code} for {url}") from exc
+            sleep(max(0.0, float(reset) - now()) + 5)
+
+
+def once(get, token: str | None = None, github=ask_github):
+    """get that asks for each address one time: many papers name the same repositories. With a token
+    (an empty one asks without signing in), GitHub repositories are asked for through GitHub's API."""
     seen: dict[str, tuple] = {}
 
     def asked(url, **kw):
         if url not in seen:
-            seen[url] = get(url, **kw)
+            seen[url] = github(url, token) if token is not None and GITHUB.match(url) else get(url, **kw)
         return seen[url]
 
     return asked
@@ -71,12 +106,13 @@ def new_links(work: dict, raws: list[dict], get) -> list[dict]:
                   key=lambda r: (r["relation"] != "own", r["url"]))
 
 
-def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int | None = None, say=print) -> dict:
+def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int | None = None, say=print,
+        token: str | None = None) -> dict:
     """Write one upload per paper with a new link under out/inbox/<day>/; return the report. Each paper
     with a new link is said as it is found, so a run that is cut short still shows its work."""
     works, files = rows(index / "works.jsonl"), rows(index / "files.jsonl")
     report = {"papers_read": 0, "papers_with_new_links": 0, "own": 0, "mentioned": 0, "not_read": [], "added": []}
-    get = once(get)
+    get = once(get, token)
     for work, article_files in papers(works, files)[:limit]:
         raws = [{"role": f["role"], "raw": (archive / f["path"]).read_bytes()} for f in article_files
                 if (archive / f["path"]).is_file()]
@@ -114,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not (a.archive and a.out):
         ap.error("--archive and --out are needed unless --keys is given")
-    report = run(a.index, a.archive, a.out, dt.date.today().isoformat(), limit=a.limit)
+    report = run(a.index, a.archive, a.out, dt.date.today().isoformat(), limit=a.limit, token=os.environ.get("GH_TOKEN"))
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "repo-links.json").write_text(json.dumps(report, indent=1) + "\n")
     print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in report.items()}, sort_keys=True))
