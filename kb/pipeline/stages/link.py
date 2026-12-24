@@ -43,7 +43,9 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import headings, legacy, readings, writer_rules
+from kb.pipeline.agent import cast as casting
 from kb.pipeline.contracts import (
+    Cast,
     EvalResult,
     ExtractedValue,
     Extraction,
@@ -54,6 +56,7 @@ from kb.pipeline.contracts import (
     Work,
 )
 from kb.pipeline.stage import Context, Stage, Stop
+from kb.pipeline.stages.cast import setting as cast_setting
 from kb.pipeline.structure import pdf
 from kb.pipeline.structure.store import Index
 
@@ -230,7 +233,7 @@ class LinkStage(Stage):
     name = "link"
     folder = "links"
     output = Links
-    needs = ("extract", "structure", "read")
+    needs = ("extract", "structure", "read", "cast")
 
     def settings(self) -> dict[str, Any]:
         matcher = chosen_matcher()
@@ -243,7 +246,14 @@ class LinkStage(Stage):
 
             model = os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL
             # The matching agent's part is left out when it is off, so outputs made without it stay current.
-            return {"matcher": matcher, "model": model, **match_agent.setting(), **reader(), **self.model_route()}
+            return {
+                "matcher": matcher,
+                "model": model,
+                **match_agent.setting(),
+                **reader(),
+                **cast_setting(),
+                **self.model_route(),
+            }
         return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:
@@ -257,6 +267,7 @@ class LinkStage(Stage):
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
         own += [Path(readings.__file__), AGENT / "blocks.py"] if reader() else []
+        own += [AGENT / "cast.py"] if cast_setting() else []
         return [Path(__file__), Path(headings.__file__), *own, *(LINKING / f for f in files), *rules]
 
     def paid(self, ctx: Context, work: Any) -> Any:
@@ -329,7 +340,15 @@ class LinkStage(Stage):
             if isinstance(reading, Reading)
             else []
         )
-        subjects = {rec.pred_id: rec.system for rec in told if readings.told(rec) and rec.system}
+        held = inputs.get("cast")
+        if isinstance(held, Cast) and told:
+            # the paper's cast moved some subjects to another label of the value: that label is the subject here too
+            told = casting.applied(extraction.model_copy(update={"records": told}), held).records
+        subjects = {
+            rec.pred_id: rec.labels[0] if "member" in ((rec.model_extra or {}).get("cast") or {}) else rec.system
+            for rec in told
+            if readings.told(rec) and rec.system
+        }
         named_by_reading = {pred_id: resolve.squash(subject) for pred_id, subject in subjects.items()}
         unsure = doubted(items, out, cat)
         match = legacy.module("link_match")

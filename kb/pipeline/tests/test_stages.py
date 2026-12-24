@@ -7,7 +7,7 @@ import pytest
 
 from kb.pipeline import legacy, stages
 from kb.pipeline.agent import harness, resolve
-from kb.pipeline.contracts import Archived, ExtractedValue, Extraction, Links, Reading, RecordBatch, Structured
+from kb.pipeline.contracts import Archived, Cast, ExtractedValue, Extraction, Links, Reading, RecordBatch, Structured
 from kb.pipeline.stage import Budget, Context, Skip, Stop
 from kb.pipeline.stages import archive, compare, extract, link, read, records
 from kb.pipeline.structure import store as structure_store
@@ -525,7 +525,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
     assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
-    assert set(handed) == {None} and stage.needs == ("extract", "link", "structure", "read")
+    assert set(handed) == {None} and stage.needs == ("extract", "link", "structure", "read", "cast")
     assert set(got) == {"github"}  # the agent is handed the way to read the paper's repositories
     monkeypatch.setenv(step.REPOS, "0")
     stage.run(make_work(), {"extract": EXTRACTION}, linked)
@@ -533,7 +533,10 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.delenv(step.REPOS)
     # the store toolset: the stage needs the structure stage and hands its document to the agent
     monkeypatch.setenv(step.TOOLSET, "store")
-    assert stage.needs == ("extract", "link", "structure", "read") and stage.settings()["metric_toolset"] == "store"
+    assert (
+        stage.needs == ("extract", "link", "structure", "read", "cast")
+        and stage.settings()["metric_toolset"] == "store"
+    )
     document = Document(work_id="w", parser={"name": "p", "version": "1"}, files=[])
     structured = Structured(document=document, table_reader="", cost_usd=0.0)
     stage.run(make_work(), {"extract": EXTRACTION, "structure": structured}, linked)
@@ -669,8 +672,8 @@ def test_compare_runs_the_check_and_fails_on_lost_pinned_results(ctx, monkeypatc
 
 def test_stage_order_and_aliases():
     order = stages.default()
-    assert [s.name for s in order] == ["archive", "structure", "extract", "read", "link", "records", "compare"]
-    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 6
+    assert [s.name for s in order] == ["archive", "structure", "extract", "read", "cast", "link", "records", "compare"]
+    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 7
     with pytest.raises(ValueError, match="no stage named"):
         stages.resolve("nope", order)
     assert all(s.output is not None for s in order) and Archived
@@ -1678,3 +1681,68 @@ def test_records_writes_what_a_table_reading_says(linked):
         {"pred_id": "d", "fate": "not_a_result", "holds": "not asked of a table that was read"},
     ]
     assert batch.counts["not_a_result"] == 2
+
+
+def test_records_holds_each_value_against_the_cast(linked):
+    inputs, _ = read_inputs()
+    seen: list[dict] = []
+
+    def build_seen(doc, *args, **kwargs):
+        seen.extend(doc["records"])
+        fates = [{"pred_id": r["pred_id"], "fate": "written"} for r in doc["records"]]
+        return {"records": GOOD, "entity_requests": [], "metric_requests": [], "counts": {"written": 2}, "fates": fates}
+
+    linked.settings.update(
+        writer=lambda: types.SimpleNamespace(build=build_seen, Vocab=lambda: "V"),
+        session=lambda cap: types.SimpleNamespace(spent=0.0),
+        results=lambda preds, title, session: {},
+        paper_files=lambda work: [],
+    )
+    held = Cast(work_id="doi:10.1/x", caster="local:m", members=[{"name": "ToolA"}])
+    batch = records.RecordsStage().run(make_work(), {**inputs, "cast": held}, linked)
+    assert isinstance(batch, RecordBatch) and [r["pred_id"] for r in seen] == ["a", "b", "d"]
+    assert seen[0]["cast"] == {"outside": True} and "cast" not in seen[1]
+    assert batch.counts["outside_cast"] == 2 and batch.counts["subject_from_cast"] == 0
+    assert {"pred_id": "a", "fate": "written", "cast": {"outside": True}} in batch.fates
+    assert {"pred_id": "b", "fate": "written"} in batch.fates
+    # no cast, no counts
+    plain = records.RecordsStage().run(make_work(), {**inputs, "cast": Cast(work_id="doi:10.1/x")}, linked)
+    assert "outside_cast" not in plain.counts
+
+
+def test_link_takes_the_subject_the_cast_moved(linked, monkeypatch):
+    from kb.pipeline.stages import cast
+
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    inputs, _ = read_inputs()
+    records_ = inputs["extract"].records
+    moved = records_[1].model_copy(update={"labels": ["ToolA", "ToolZ", "F1"]})
+    inputs["extract"] = inputs["extract"].model_copy(update={"records": [records_[0], moved, *records_[2:]]})
+
+    class Session:
+        spent = 0.0
+
+        def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
+            names = [x for x in content[0]["text"].splitlines() if x.startswith("Question")]
+            if prompt != resolve.probe.MATCH_PROMPT:
+                return {"data": {"answers": [{"question": n, "system": ""} for n, _ in enumerate(names, 1)]}}
+            return {"data": {"answers": [{"question": n, "choice": "new"} for n, _ in enumerate(names, 1)]}}
+
+    linked.settings["session"] = lambda cap: Session()
+    match = legacy.module("link_match")
+    monkeypatch.setitem(match.MATCHERS, "ranked", lambda item, cat: {"system": "model-a", "dataset": "ds"})
+    monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][0])
+    stage = link.LinkStage()
+    # the record was found in the label the reading calls the subject: it stands
+    plain = {d.pred_id: d for d in stage.run(make_work(), inputs, linked).decisions}
+    assert plain["b"].why == "free match; the table reading said which label names the system"
+    # the cast holds "ToolZ" and not "ToolA": the subject is "ToolZ", and a record found in "ToolA" is asked about
+    held = Cast(work_id="doi:10.1/x", caster="local:m", members=[{"name": "ToolZ"}])
+    swapped = {d.pred_id: d for d in stage.run(make_work(), {**inputs, "cast": held}, linked).decisions}
+    assert swapped["b"].why.startswith("free match, doubted; the table reading said which label names the system")
+    assert stage.needs == ("extract", "structure", "read", "cast")
+    before = stage.version()
+    monkeypatch.setenv(cast.ENV, "local:m")
+    assert stage.settings()["cast"] == "local:m" and stage.version() != before
+    assert "cast.py" in {f.name for f in stage.code_files()}
