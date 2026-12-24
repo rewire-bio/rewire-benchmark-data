@@ -1,0 +1,214 @@
+"""`pipeline export`: the extracted data of a root as one file that can be published (rule P14)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+
+import pytest
+
+from kb.pipeline import cli, export
+from kb.pipeline.stages import default
+
+from .test_serve import OTHER, PAPER, put, root  # noqa: F401 (root is a fixture)
+
+HEAD = "a" * 40
+LONG = "A page of a paper. " * 40
+
+
+def rows(path, sql, *args):
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in db.execute(sql, args)]
+    finally:
+        db.close()
+
+
+def tables(path):
+    names = rows(path, "select name from sqlite_master where type = 'table' and name not like 'name_%' order by name")
+    return [n["name"] for n in names]
+
+
+def snapshot(folder):
+    return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+@pytest.fixture
+def out(root, tmp_path_factory):  # noqa: F811
+    path = tmp_path_factory.mktemp("export") / "extracted.sqlite"
+    export.export(root, path, HEAD, created_at="2026-12-24T22:00:00Z")
+    return path
+
+
+def test_rule_the_export_is_its_own_file_and_changes_nothing_else(root, tmp_path_factory):  # noqa: F811
+    """Rule P14.1: one SQLite file, written whole; the root, and so the release built from the store, is untouched."""
+    before = snapshot(root)
+    path = tmp_path_factory.mktemp("elsewhere") / "site" / "extracted.sqlite"
+    seen = export.export(root, path, HEAD)
+    assert snapshot(root) == before and [p.name for p in path.parent.iterdir()] == ["extracted.sqlite"]
+    assert seen["rows"]["value"] == 4 and seen["rows"]["paper"] == 2 and seen["papers_not_in_the_index"] == 0
+    assert tables(path) == sorted(["made_by", "meta", "name", *export.TABLES])
+
+
+def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root, tmp_path):  # noqa: F811
+    """Rule P14.2: no source store, and no text longer than a short quote in any column of any table."""
+    put(root, OTHER, "cast", {"work_id": OTHER, "members": [{"name": "M", "what": LONG, "printed": [LONG]}],
+                             "data": [{"name": "D", "evidence": LONG, "version": "v2", "surprise": LONG}]})  # fmt: skip
+    put(root, OTHER, "read", {"work_id": OTHER, "tables": [{"table": "t1", "what": LONG, "blocks": [
+        {"first_row": 1, "last_row": 2, "first_col": 1, "last_col": 2, "category": "result", "evidence": LONG,
+         "subject": {"name": LONG}}]}]})  # fmt: skip
+    put(
+        root,
+        OTHER,
+        "records",
+        {
+            "work_id": OTHER,
+            "records": [
+                {"id": "x", "kind": "model", "name": "X", "status": "needs_review", "attributes": {"description": LONG}}
+            ],
+        },
+    )
+    path = tmp_path / "extracted.sqlite"
+    export.export(root, path, HEAD)
+
+    def texts(value):
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                return [value]
+            return texts(parsed) if isinstance(parsed, list | dict) else [value]
+        if isinstance(value, list):
+            return [t for v in value for t in texts(v)]
+        if isinstance(value, dict):
+            return [t for k, v in value.items() for t in [k, *texts(v)]]
+        return []
+
+    seen = 0
+    for table in [*export.TABLES, "name", "meta", "made_by"]:
+        for row in rows(path, f'select * from "{table}"'):
+            for text in texts(list(row.values())):
+                seen += 1
+                assert len(text) <= export.QUOTE, (table, text[:60])
+    assert seen > 100
+    member = rows(path, "select * from member where work_id = ?", OTHER)[0]
+    assert member["what"].endswith(export.CUT) and len(member["what"]) == export.QUOTE
+    assert "structure" not in {r["stage"] for r in rows(path, "select stage from output")}
+    assert "Model A reached" not in path.read_bytes().decode("latin-1")  # the paper's own sentence
+    # a field the contract does not name is not copied
+    assert "surprise" not in json.dumps(rows(path, "select * from data where work_id = ?", OTHER))
+    assert rows(path, "select printed_version from data where work_id = ?", OTHER) == [{"printed_version": "v2"}]
+
+
+def test_rule_nothing_but_extracted_data_is_written(root, out):  # noqa: F811
+    """Rule P14.3: no eval (scored against answer keys), no run report, trace or model answer."""
+    (root / "derived" / "runs" / "r1.json").write_text('{"e2e": "SECRETSCORE"}')
+    (root / "gold").mkdir()
+    (root / "gold" / "key.json").write_text('{"answer": "SECRETKEY"}')
+    path = out.with_name("again.sqlite")
+    export.export(root, path, HEAD)
+    raw = path.read_bytes().decode("latin-1")
+    assert "SECRET" not in raw and '"metrics"' not in raw and "measured" not in raw
+    columns = {c["name"] for t in export.TABLES for c in rows(path, f'pragma table_info("{t}")')}
+    assert not columns & {"eval", "payload", "cost_usd", "inputs", "document"}
+
+
+def test_rule_every_row_says_where_it_came_from_and_a_new_export_replaces_the_old(root, out, tmp_path):  # noqa: F811
+    """Rule P14.4: work id, stage, stage version and code head on every row; whole replacement; index works only."""
+    for table in export.TABLES:
+        found = rows(out, f'select work_id, stage, version, head from "{table}"')
+        assert found and all(r["work_id"] and r["stage"] and r["version"] and r["head"] == HEAD for r in found), table
+    meta = {r["key"]: r["value"] for r in rows(out, "select * from meta")}
+    assert meta["head"] == HEAD and meta["created_at"] == "2026-12-24T22:00:00Z" and meta["quote_limit"] == "300"
+    assert "Separate from the released records" in meta["what"]
+    # the newest output that ended ok is the one exported
+    assert rows(out, "select version, status from output where work_id = ? and stage = 'extract'", OTHER) == [
+        {"version": "v1", "status": "ok"}
+    ]
+    index = tmp_path / "index"
+    index.mkdir()
+    (index / "works.jsonl").write_text(json.dumps({"work_id": PAPER}) + "\n\n")
+    out.with_name(out.name + ".tmp").write_text("left by a run that was stopped")
+    seen = export.export(root, out, "b" * 40, index)
+    assert seen["papers_not_in_the_index"] == 1 and not out.with_name(out.name + ".tmp").exists()
+    assert {r["work_id"] for r in rows(out, "select work_id from paper")} == {PAPER}
+    assert {r["head"] for r in rows(out, "select head from value")} == {"b" * 40}
+    assert rows(out, "select count(*) n from name where work_id = ?", OTHER) == [{"n": 0}]
+
+
+def test_rule_a_record_is_exported_as_stored_with_its_status(out):
+    """Rule P14.5: no marks are added."""
+    found = rows(out, "select * from record order by id")
+    assert [(r["id"], r["kind"], r["name"], r["status"]) for r in found] == [
+        ("model-a", "model", "Model A", "needs_review"),
+        ("r1", "result", "A AUROC", "needs_review"),
+    ]
+    assert set(found[0]) == {*export.EVERY, *export.TABLES["record"]}
+
+
+def test_the_receipt_says_what_made_each_stage_version(root, tmp_path_factory):  # noqa: F811
+    """What a rerun or a reader needs to know of a run: the commit, settings and contract of each stage version."""
+    made = {"stage": "cast", "version": "v1", "git_commit": "c" * 40, "created_at": "2026-12-24T20:00:00Z",
+            "contract": "abc123abc123", "settings": {"caster": "subscription:claude-sonnet-5-5", "note": LONG},
+            "code_files": [{"path": "kb/pipeline/stages/cast.py", "sha256": "0" * 64}]}  # fmt: skip
+    (root / "derived" / "cast" / "v1" / "_version.json").write_text(json.dumps(made))
+    path = tmp_path_factory.mktemp("receipt") / "extracted.sqlite"
+    seen = export.export(root, path, HEAD)
+    found = {(r["stage"], r["version"]): r for r in rows(path, "select * from made_by")}
+    assert set(found) == {(r["stage"], r["version"]) for r in rows(path, "select distinct stage, version from output")}
+    assert seen["rows"]["made_by"] == len(found) and ("extract", "v0") not in found  # only versions that were exported
+    cast = found[("cast", "v1")]
+    assert cast["git_commit"] == "c" * 40 and cast["contract"] == "abc123abc123" and cast["head"] == HEAD
+    assert json.loads(cast["settings"])["caster"] == "subscription:claude-sonnet-5-5"
+    assert "code_files" not in cast and len(json.loads(cast["settings"])["note"]) == export.QUOTE
+    # a version folder with no description still has its line
+    assert found[("link", "v1")]["git_commit"] is None and found[("link", "v1")]["settings"] == "{}"
+
+
+def test_each_stage_gives_its_rows(out):
+    value = rows(out, "select * from value where pred_id = 'v1'")[0]
+    assert value["value"] == "0.91" and json.loads(value["labels"]) == ["A", "AUROC"] and value["system_printed"] == "A"
+    assert value["address"] is None and value["stage"] == "extract"
+    assert rows(out, "select system, named, why from link where pred_id = 'v1'") == [
+        {"system": "model-a", "named": "Model A", "why": "name"}
+    ]
+    assert rows(out, "select pred_id, fate, result from fate") == [{"pred_id": "v1", "fate": "written", "result": "r1"}]
+    mentions = rows(out, "select text, kind, by, long, times from mention order by text")
+    assert mentions == [
+        {"text": "AUROC", "kind": "", "by": "abbreviation", "long": "area under the curve", "times": 1},
+        {"text": "Model  A", "kind": "system", "by": "tagger", "long": "", "times": 1},
+    ]
+    assert rows(out, "select reports_results, blocks from reading") == [{"reports_results": 1, "blocks": "[]"}]
+    assert [r["name"] for r in rows(out, "select name from data order by name")] == ["BEND", "ClinVar"]
+    assert rows(out, "select name, printed from member") == [{"name": "Model A", "printed": '["A"]'}]
+    assert rows(out, "select pinned from comparison") == [{"pinned": '{"reproduced": 1}'}]
+    assert {r["title"] for r in rows(out, "select title from paper")} == {"A paper", "Second"}
+    found = rows(out, "select distinct work_id from name where name match ? order by work_id", '"model" AND "a"')
+    assert [r["work_id"] for r in found] == [OTHER, PAPER]
+
+
+def test_an_address_is_kept_as_the_place_and_a_short_quote(root, tmp_path):  # noqa: F811
+    at = {"file": "f" * 64, "member": None, "kind": "xpath", "value": "/a/b", "exact": "0.5", "more": "not kept"}
+    record = {"pred_id": "a1", "kind": "table", "value": "0.5", "labels": ["M"], "printed_at": at}
+    put(root, OTHER, "extract", {"work_id": OTHER, "extractor_version": "e2", "records": [record]},
+        at="2026-12-25T00:00:00Z")  # fmt: skip
+    path = tmp_path / "extracted.sqlite"
+    export.export(root, path, HEAD)
+    found = json.loads(rows(path, "select address from value where pred_id = 'a1'")[0]["address"])
+    assert found == {"file": "f" * 64, "member": None, "kind": "xpath", "value": "/a/b", "exact": "0.5"}
+
+
+def test_every_stage_but_the_source_store_has_rows_and_the_command_writes_the_file(root, tmp_path, capsys):  # noqa: F811
+    assert set(export.ROWS) == {s.name for s in default()} - {"structure"}
+    put(root, "doi:10.1/skipped", "cast", {"work_id": "doi:10.1/skipped"}, status="skipped")
+    out = tmp_path / "extracted.sqlite"
+    assert cli.main(["export", "--root", str(root), "--out", str(out)]) == 0
+    seen = json.loads(capsys.readouterr().out)
+    assert seen["rows"]["record"] == 2 and out.is_file() and len(seen["head"]) >= 7
+    # an output that did not end ok is listed and gives no rows
+    assert rows(out, "select stage, status from output where work_id = 'doi:10.1/skipped'") == [
+        {"stage": "cast", "status": "skipped"}
+    ]
+    assert rows(out, "select count(*) n from member where work_id = 'doi:10.1/skipped'") == [{"n": 0}]
