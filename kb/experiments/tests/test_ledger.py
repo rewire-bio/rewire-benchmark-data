@@ -151,6 +151,19 @@ def test_grid_cells_reads_a_sheet_title_as_caption_and_a_later_name_column_as_la
     assert out["r2c1"]["column_labels"] == ["Only"] and "caption" not in out["r2c1"] and out["?"]["row_labels"] == ["a"]
 
 
+def test_grid_cells_labels_a_value_column_from_the_name_columns_after_it(tmp_path):
+    def at(cell, value, header):
+        return {"role": "data", "value": value, "marker": None, "row_labels": [], "column_headers": [header],
+                "locator": {"kind": "spreadsheet", "file": "f.csv", "sheet": "S", "cell": cell}}
+    cells = [at("A2", "0", ""), at("B2", "0.81", "f1-score"), at("C2", "xgboost", "model"), at("D2", "run0", "run"),
+             at("A3", "1", ""), at("B3", "0.79", "f1-score"), at("C3", "scTab", "model"), at("D3", "run1", "run")]
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in cells))
+    (tmp_path / "prepass.json").write_text(json.dumps({"floor": []}))
+    out = {p["address"]: p for p in grid_cells.extract(tmp_path, tmp_path, {})}
+    assert out["B2"]["row_labels"] == ["xgboost", "run0"] and out["B2"]["system"] == "xgboost"
+    assert out["B3"]["labels"] == ["scTab", "run1", "f1-score"] and out["A3"]["system"] == "scTab"
+
+
 def w(text, x0, top):
     return {"text": text, "x0": x0, "x1": x0 + 6 * len(text), "top": top, "bottom": top + 8}
 

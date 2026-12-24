@@ -103,23 +103,33 @@ def title_apart(cells: list[dict]) -> None:
 def label_columns(cells: list[dict], place: dict) -> None:
     """A column of names to the right of a numeric column (dataset, its size, then the tool) is not
     among the leading label columns. Its text labels the numbers to its right in the same row, and
-    is the system when its header says so."""
+    is the system when its header says so. Numbers that have no row label at all take the name
+    columns to their right too."""
     by_col: dict[int, list[dict]] = {}
     for c in cells:
         if place.get(c["pred_id"]):
             by_col.setdefault(place[c["pred_id"]][1], []).append(c)
     names = [col for col, members in sorted(by_col.items())
              if sum(not NUMBER.match(m["value"]) for m in members) > 0.6 * len(members)]
-    for col in names:
+    def name_them(col: int, members: list[dict]) -> None:
         header = (by_col[col][0]["column_labels"] or [""])[-1].strip()
         text = {place[m["pred_id"]][0]: m["value"].strip() for m in by_col[col] if not NUMBER.match(m["value"])}
+        for m in members:
+            name = text.get(place[m["pred_id"]][0])
+            if name:
+                m["row_labels"] = [*m["row_labels"], name]
+                m["labels"] = [*m["row_labels"], *m["column_labels"]]
+                if NAMES_SYSTEM.match(header):
+                    m["system"] = name
+
+    for col in names:
         for other, members in by_col.items():
-            if other <= col or other in names:
-                continue
-            for m in members:
-                name = text.get(place[m["pred_id"]][0])
-                if name:
-                    m["row_labels"] = [*m["row_labels"], name]
-                    m["labels"] = [*m["row_labels"], *m["column_labels"]]
-                    if NAMES_SYSTEM.match(header):
-                        m["system"] = name
+            if other > col and other not in names:
+                name_them(col, members)
+    # A data file written one measurement per row puts the value first and what it was measured on
+    # after it ("f1-score, model, run"): a numeric column that no label names takes the name columns
+    # to its right.
+    bare = [other for other, members in sorted(by_col.items()) if other not in names and not any(m["row_labels"] for m in members)]
+    for other in bare:
+        for col in names:
+            name_them(col, by_col[other])
