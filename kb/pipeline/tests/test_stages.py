@@ -1603,7 +1603,10 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
     decided = {d.pred_id: d for d in out.decisions}
     # the reading named the subject of rows 1 and 2; row 3 is in a block of descriptive numbers
     assert decided["a"].system == "model-b" and decided["a"].labels == ["HS", "HS", "F1"]
-    assert decided["a"].why.startswith("the table reading said which label names the system; the model read 'ToolB'")
+    assert decided["a"].why.startswith(
+        "no record matched by the free matcher on the label the table reading said names the system; "
+        "the model read 'ToolB'"
+    )
     # step one was asked about the subject label alone, not the value's other labels
     read = [text for prompt, text in asked if prompt == resolve.probe.READ_PROMPT]
     assert all("Question 1: F1" not in text and "Question 2: F1" not in text for text in read)
@@ -1612,6 +1615,20 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
     assert "c" not in decided and "d" in decided
     matched = [text for prompt, text in asked if prompt == resolve.probe.MATCH_PROMPT]
     assert "HS is printed" in matched[0]
+    # a record the free matcher finds under the subject label stands, and no other label is tried
+    tried = []
+
+    def by_name(item, cat):
+        tried.append(item["labels"])
+        return {"system": "model-a" if item["labels"][0] == "ToolA" else None, "dataset": "ds"}
+
+    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", by_name)
+    monkeypatch.setattr(legacy.module("link_match"), "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
+    free = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
+    assert free["b"].system == "model-a" and ["ToolA"] in tried
+    assert free["b"].why == "free match on the label the table reading said names the system"
+    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", fake_ranked)
+    monkeypatch.setattr(legacy.module("link_match"), "candidates", fake_candidates)
     # with no reading the stage links as before
     plain = link.LinkStage().run(make_work(), {**inputs, "read": Reading(work_id="doi:10.1/x")}, linked)
     assert {d.pred_id for d in plain.decisions} == {"a", "b", "c", "d"}

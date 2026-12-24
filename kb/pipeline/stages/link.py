@@ -316,20 +316,24 @@ class LinkStage(Stage):
         # The free matcher's sure links are kept; the model is asked about the values it left unlinked and
         # about the links it made on thin grounds, which stand unless the model reads another system.
         out = {item["id"]: ranked(item, cat) for item in items}
-        # The values a table reading gave a subject (kb/pipeline/readings.py) are not the free
-        # matcher's to link: it tries every label of a value, and the reading has said which one
-        # names the system. Their benchmark and dataset are kept; the system is read for that one
-        # label by the two steps (resolve.asked_of).
+        # For a value a table reading gave a subject (kb/pipeline/readings.py), the free matcher looks
+        # for the system in that one label: it otherwise tries every label of a value, and the reading
+        # has said which one names the system. The benchmark and dataset are found as for any value.
         told = [rec for rec in extraction.records if readings.told(rec) and rec.system]
-        named_by_reading = {rec.pred_id for rec in told}
-        for pred_id in named_by_reading:
-            out[pred_id] = {**out[pred_id], "system": None}
-        unsure = doubted([item for item in items if item["id"] not in named_by_reading], out, cat)
+        named_by_reading = {rec.pred_id: rec.system for rec in told}
+        by_subject = [
+            {**item, "labels": [named_by_reading[item["id"]]]} for item in items if item["id"] in named_by_reading
+        ]
+        for item in by_subject:
+            out[item["id"]] = {**out[item["id"]], "system": ranked(item, cat).get("system")}
+        unsure = doubted([item for item in items if item["id"] not in named_by_reading], out, cat) | doubted(
+            by_subject, out, cat
+        )
         for pred_id, found in out.items():
             free = "no record matched by the free matcher" if not found.get("system") else "free match"
             out[pred_id] = {**found, "why": f"{free}, doubted" if pred_id in unsure else free}
             if pred_id in named_by_reading:
-                out[pred_id]["why"] = "the table reading said which label names the system"
+                out[pred_id]["why"] += " on the label the table reading said names the system"
         left = [
             rec for rec in extraction.records if rec.pred_id in unsure or not (out.get(rec.pred_id) or {}).get("system")
         ]
