@@ -262,3 +262,10 @@ def test_values_with_no_stored_cells_are_laid_out_as_a_grid_and_read() -> None:
     assert blocks.facts(TableReading(table="t", blocks=[open_ended]), long[:50], 49, 1)["subject"] == "m48"
     closed = open_ended.model_copy(update={"last_row": 5})
     assert blocks.facts(TableReading(table="t", blocks=[closed]), long, 6, 1) is None
+
+
+def test_a_name_read_from_the_grid_takes_the_extractors_spelling() -> None:
+    assert readings.as_extracted("miRAWRawa", ["miRAWRaw", "F1"]) == "miRAWRaw"
+    assert readings.as_extracted("Net (ours)", [" Net (ours) "]) == "Net (ours)"
+    assert readings.as_extracted("ESM-2 650M", ["ESM-2", ""]) == "ESM-2 650M"  # more than a mark longer
+    assert readings.as_extracted("Aab", ["A"]) == "Aab" and readings.as_extracted("", ["A"]) == ""

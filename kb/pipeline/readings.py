@@ -17,6 +17,7 @@ from kb.pipeline.contracts import ExtractedValue, Extraction, Reading
 from kb.pipeline.structure.model import Address, Document
 
 Place = tuple[str, str | None, str]
+MARK_CHARS = 2  # a footnote mark is a letter or two
 
 
 def place(address: Address) -> Place:
@@ -96,6 +97,20 @@ class Placed:
         return [self.sheets[k] for k in sorted(self.counts, key=lambda k: (-self.counts[k], k))[:limit]]
 
 
+def as_extracted(name: str, labels: list[str]) -> str:
+    """A name read from the grid, in the extractor's spelling where one of the value's own labels is
+    the same text without a trailing mark: the grid keeps a footnote letter the extractor split off
+    ("miRAW" printed with a raised "a")."""
+    key = blocks.squash(name)
+    for label in labels:
+        own = blocks.squash(label)
+        if own and (
+            key == own or (key.startswith(own) and len(key) - len(own) <= MARK_CHARS and len(own) > MARK_CHARS)
+        ):
+            return label.strip()
+    return name
+
+
 def told(record: ExtractedValue) -> dict[str, Any] | None:
     """What a table reading said of a value, when one did (`applied`)."""
     return (record.model_extra or {}).get("reading")
@@ -132,6 +147,12 @@ def applied(extraction: Extraction, reading: Reading, document: Document) -> tup
             left_out.append({"pred_id": record.pred_id, "fate": "not_a_result", "holds": said["category"]})
             continue
         was = record.model_dump()
+        own = [str(x) for x in was.get("labels") or []]
+        said = {
+            **said,
+            "subject": as_extracted(said["subject"], own),
+            "conditions": [as_extracted(c, own) for c in said["conditions"]],
+        }
         note = {**{k: said[k] for k in ("category", "concept", "conditions", "evidence")}, "labels": was.get("labels")}
         rows = [x for x in [said["subject"], *said["conditions"]] if x]
         columns = [said["quantity"]] if said["quantity"] else []

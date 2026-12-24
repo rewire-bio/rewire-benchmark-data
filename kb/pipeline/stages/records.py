@@ -26,7 +26,7 @@ from kb.pipeline import arrows, headings, legacy, readings
 from kb.pipeline.agent import harness, step
 from kb.pipeline.contracts import EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop, out_of_credit
-from kb.pipeline.stages.link import catalogue
+from kb.pipeline.stages.link import catalogue, reader
 
 WRITER = "intake/records.py"
 WRITER_USD = 0.5  # the most the writer's own calls may cost a paper when the metric agent is on
@@ -150,7 +150,7 @@ class RecordsStage(Stage):
     def settings(self) -> dict[str, Any]:
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
-        gate = {} if gated() else {"results_gate": "off"}
+        gate = {**({} if gated() else {"results_gate": "off"}), **reader()}
         if not agent:
             return {**gate, **self.model_route()}
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}

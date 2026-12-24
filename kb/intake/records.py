@@ -287,9 +287,10 @@ def read_column(pred: dict, chosen: dict, name: str) -> str:
 
 
 def told(pred: dict) -> bool:
-    """A value from a table that was read as a whole, whose reading named what it measures
-    (kb/pipeline/readings.py)."""
-    return bool(pred.get("reading")) and bool((pred.get("metric") or "").strip())
+    """A value from a table that was read as a whole, whose reading gave what it measures a concept
+    (kb/pipeline/readings.py). Where the reading only read the quantity's printed name, the name is
+    the value's metric label and the rules and the metric step name its concept, as for any value."""
+    return bool((pred.get("reading") or {}).get("concept")) and bool((pred.get("metric") or "").strip())
 
 
 def table_key(pred: dict) -> tuple:
@@ -621,11 +622,10 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
-        if told(pred):
+        if told(pred) and pred["reading"]["concept"] in vocab.valid:
             # the table was read as a whole: the quantity is the one its reading named, under the
-            # concept the reading gave it, or under its printed name where the vocabulary has none
-            concept = pred["reading"].get("concept")
-            metric, read_from, metric_label = (concept if concept in vocab.valid else None), "reading", (pred.get("metric") or "").strip()
+            # concept the reading gave it
+            metric, read_from, metric_label = pred["reading"]["concept"], "reading", pred["metric"].strip()
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}
@@ -666,7 +666,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         if label and label != metric_label and not vocab.heading(label):
             counts["system_label_from_link"] += 1
         else:
-            label, label_from = system_label(pred, vocab, coded), "first label"
+            label, label_from = system_label(pred, vocab, coded), "reading of the table" if pred.get("reading") else "first label"
             # The first label is where most tables name the system, but not all: a sheet that repeats
             # the data set in its first column and names the method in its second. Where the link stage
             # read the system's name and one of the value's own labels states it, that label is written.

@@ -161,6 +161,15 @@ def store_paper(work: Work, cat: Any) -> str:
     return work.work_id
 
 
+def reader() -> dict[str, str]:
+    """The agent that reads tables, when the read stage is on: the stages that apply its readings
+    carry it in their version, so an output made with readings is not taken for one made without."""
+    from kb.pipeline.stages import read  # here: that module is imported after this one
+
+    agent = read.chosen()
+    return {"table_reading": ":".join(agent)} if agent else {}
+
+
 def labels_of(rec: dict[str, Any]) -> list[str]:
     """What locates a value: the printed system of a text result, then the table labels."""
     out = [rec["system"]] if rec.get("system") else []
@@ -233,7 +242,7 @@ class LinkStage(Stage):
 
             model = os.environ.get("PIPELINE_LINK_RESOLVE_MODEL") or RESOLVE_MODEL
             # The matching agent's part is left out when it is off, so outputs made without it stay current.
-            return {"matcher": matcher, "model": model, **match_agent.setting(), **self.model_route()}
+            return {"matcher": matcher, "model": model, **match_agent.setting(), **reader(), **self.model_route()}
         return {"matcher": matcher, **context}
 
     def code_files(self) -> list[Path]:

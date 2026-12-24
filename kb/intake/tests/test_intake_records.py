@@ -788,8 +788,9 @@ def test_a_value_from_a_table_read_as_a_whole_takes_the_reading():
     fates = {f["pred_id"]: f for f in out["fates"]}
     # the reading's concept is written, whatever the label's own rule says
     assert (fates["p1"]["metric"], fates["p1"]["metric_from"], fates["p1"]["metric_label"]) == ("recall", "reading", "AUROC")
-    # a quantity the vocabulary lacks is kept under its printed name, and the metric step is not asked
+    assert fates["p1"]["label_from"] == "reading of the table"
+    # a quantity the reading gave no concept goes to the rules and the metric step under its printed name
     assert (fates["p2"]["metric"], fates["p2"]["metric_label"]) == (records.SOURCE_DEFINED, "Frobnication")
-    assert asked == [] and out["counts"]["source_defined"] == 1
+    assert [h["labels"] for h in asked] == [["Frobnication"]] and out["counts"]["source_defined"] == 1
     # a reading that named no quantity leaves the value to the rules
-    assert fates["p3"]["metric_from"] != "reading" and not records.told(rows[2])
+    assert fates["p3"]["metric_from"] != "reading" and not records.told(rows[2]) and not records.told(rows[1])
