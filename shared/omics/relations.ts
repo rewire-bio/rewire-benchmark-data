@@ -35,7 +35,7 @@ export const relationRules = {
   configuration_of: { from: ["configuration"], to: systems, meaning: "Configuration to the model, method or pipeline it configures" },
   alias_of: { from: systems, to: systems, meaning: "Same identity under another ID; never merges results" },
   uses_model: { from: systems, to: systems, meaning: "Pipeline, service or configuration to a model it depends on" },
-  part_of: { from: assessments, to: assessments, meaning: "Task or protocol to the benchmark or suite it is part of" },
+  part_of: { from: [...assessments, ...data], to: [...assessments, ...data], meaning: "Task or protocol to the benchmark or suite it is part of; or a named part of a dataset (a subset, split or sample set) to the dataset or part it belongs to. Never between the two groups" },
   parent: { from: assessments, to: assessments, meaning: "Hierarchy within a benchmark" },
   evaluates_task: { from: assessments, to: assessments, meaning: "Benchmark or protocol to the task it evaluates" },
   applicable_to: { from: [...systems, "baseline"], to: [...assessments, "evaluator"], meaning: "Candidate applicability; not evidence of performance" },
@@ -52,7 +52,10 @@ export const relations = Object.keys(relationRules) as Relation[];
 
 export function relationAllows(relation: string, fromKind: string, toKind: string): boolean {
   const rule = (relationRules as Record<string, { from: Kinds; to: Kinds }>)[relation];
-  return !!rule && rule.from.includes(fromKind) && rule.to.includes(toKind);
+  if (!rule || !rule.from.includes(fromKind) || !rule.to.includes(toKind)) return false;
+  // a part belongs to a whole of its own group: an assessment to an assessment, data to data (rule R9)
+  if (relation === "part_of") return data.includes(fromKind) === data.includes(toKind);
+  return true;
 }
 
 /** The current name of a link written before October 2026, given the kind it links from. */

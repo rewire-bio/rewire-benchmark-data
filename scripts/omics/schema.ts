@@ -143,6 +143,7 @@ export function validateRecords(input: unknown[]): RecordEntry[] {
 export function publicRecords(records: RecordEntry[]): RecordEntry[] {
   const resultsByEval = new Map<string, RecordEntry[]>();
   const evalsByTarget = new Map<string, RecordEntry[]>();
+  const partsByWhole = new Map<string, RecordEntry[]>();
   for (const r of records) {
     if (r.kind === "result") {
       for (const l of r.links) {
@@ -157,6 +158,13 @@ export function publicRecords(records: RecordEntry[]): RecordEntry[] {
         const list = evalsByTarget.get(l.target_id);
         if (list) list.push(r);
         else evalsByTarget.set(l.target_id, [r]);
+      }
+    }
+    for (const l of r.links) {
+      if (l.relation === "part_of") {
+        const list = partsByWhole.get(l.target_id);
+        if (list) list.push(r);
+        else partsByWhole.set(l.target_id, [r]);
       }
     }
   }
@@ -184,7 +192,14 @@ export function publicRecords(records: RecordEntry[]): RecordEntry[] {
         ((r.kind === "evaluation" &&
           !(resultsByEval.get(r.id) ?? []).some((res) => !blocked.has(res.id))) ||
           (["configuration", "protocol", "dataset_subset"].includes(r.kind) &&
-            !(evalsByTarget.get(r.id) ?? []).some((ev) => !blocked.has(ev.id))));
+            !(evalsByTarget.get(r.id) ?? []).some((ev) => !blocked.has(ev.id))) ||
+          // a dataset or benchmark the pipeline wrote (rule R11): public only while a public
+          // evaluation or a public part rests on it
+          (["dataset", "benchmark"].includes(r.kind) &&
+            r.id.startsWith("intake-") &&
+            ![...(evalsByTarget.get(r.id) ?? []), ...(partsByWhole.get(r.id) ?? [])].some(
+              (x) => !blocked.has(x.id),
+            )));
       if (hasBlockedRef || missingSupport) {
         blocked.add(r.id);
         changed = true;
