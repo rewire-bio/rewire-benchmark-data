@@ -216,7 +216,7 @@ class Derived:
                 continue
             index = next((p for p in (folder / INDEX_FILE, folder / (INDEX_FILE + ".gz")) if p.is_file()), folder)
             stat = index.stat()
-            seen.append((str(folder), stat.st_mtime_ns, stat.st_size))
+            seen.append((str(folder), stat.st_mtime_ns, stat.st_size, folder.stat().st_mtime_ns))
         return tuple(seen)
 
     def listing(self) -> dict[str, dict[str, list[dict]]]:
@@ -228,17 +228,20 @@ class Derived:
             out: dict[str, dict[str, list[dict]]] = {name: {} for name in self.stages}
             for name, folder in self._folders():
                 rows: dict[str, dict] = {}
-                index = read_text(folder / INDEX_FILE)
-                if index is not None:
-                    for line in index.splitlines():
-                        row = json.loads(line)
-                        rows[row["work_id"]] = row  # a later line replaces an earlier one
-                else:  # a folder written before the index was kept: read each envelope
-                    names = {p.name.removesuffix(".gz") for p in folder.glob("*.json*")} - {VERSION_FILE}
-                    for file in sorted(n for n in names if n.endswith(".json")):
-                        head = json.loads(read_text(folder / file) or "{}")
-                        if "work_id" in head and "created_at" in head:  # another kind of file is not an output
-                            rows[head["work_id"]] = {k: head.get(k, "") for k in ("work_id", "status", "created_at")}
+                listed: set[str] = set()
+                for line in (read_text(folder / INDEX_FILE) or "").splitlines():
+                    row = json.loads(line)
+                    rows[row["work_id"]] = row  # a later line replaces an earlier one
+                    listed.add(row.get("file", ""))
+                # An index can be short: each machine that fills a folder appends to its own copy, and
+                # folders from before the index have none. An output it does not name is read itself.
+                names = {p.name.removesuffix(".gz") for p in folder.glob("*.json*")} - {VERSION_FILE, INDEX_FILE}
+                for file in sorted(n for n in names - listed if n.endswith(".json")):
+                    head = json.loads(read_text(folder / file) or "{}")
+                    if "work_id" in head and "created_at" in head:  # another kind of file is not an output
+                        rows.setdefault(
+                            head["work_id"], {k: head.get(k, "") for k in ("work_id", "status", "created_at")}
+                        )
                 for work_id, row in rows.items():
                     kept = {"version": folder.name, "status": row.get("status", ""), "created_at": row["created_at"]}
                     out[name].setdefault(work_id, []).append(kept)

@@ -119,7 +119,8 @@ uv run pipeline export --root .pipeline --out extracted.sqlite --index index/
 
 It has one table per kind of row (`paper`, `output`, `value`, `link`, `fate`, `record`, `mention`,
 `reading`, `member`, `data`, `comparison`) and a search table `name`. Each row carries its work id,
-stage, stage version and the code head. Only the fields named in `export.TABLES` are written, no
+stage, stage version and the code head, and `made_by` says for each stage version which commit,
+settings (the models used) and contract made it. Only the fields named in `export.TABLES` are written, no
 text is longer than 300 characters, and the source store, evals, run reports and traces stay out.
 With `--index`, only the works the bucket index lists are exported. A new stage needs an entry in
 `export.ROWS` and `export.TABLES`; a test fails until it has one.

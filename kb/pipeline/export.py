@@ -19,6 +19,8 @@ What goes in is a list of named fields per stage (`TABLES`), never a copied enve
     member     each system of a paper's cast
     data       each benchmark, dataset or part a paper reports results on
     comparison the rebuilt records against the store
+    made_by    the receipt: for each stage version exported, the commit, settings (which name the
+               models used) and output contract it was made with
     name       a search table over the names in the tables above
 
 What stays out: the source store and with it the text of archived files, each stage's `eval` (scored
@@ -39,7 +41,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline.serve import NAMES, Derived
+from kb.pipeline.serve import NAMES, Derived, read_text
+from kb.pipeline.store import VERSION_FILE
 
 SCHEMA_VERSION = 1
 QUOTE = 300  # the longest text kept; a longer one is cut and ends with the mark
@@ -190,8 +193,10 @@ def export(root: Path, out: Path, head: str, index: Path | None = None, created_
         columns = ", ".join(f'"{f}"' for f in (*EVERY, *fields))
         db.execute(f'create table "{table}"({columns})')
         db.execute(f'create index "{table}_work" on "{table}"(work_id)')
+    db.execute("create table made_by(stage, version, head, git_commit, created_at, contract, settings)")
     db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work_id unindexed)")
     counts: Counter[str] = Counter()
+    versions: set[tuple[str, str]] = set()
     left_out = 0
 
     def put(table: str, work_id: str, stage: str, version: str, row: Row) -> None:
@@ -210,6 +215,7 @@ def export(root: Path, out: Path, head: str, index: Path | None = None, created_
             if env is None:
                 continue
             put("output", work_id, stage, env.version, {"status": env.status, "created_at": env.created_at})
+            versions.add((stage, env.version))
             if env.status != "ok":
                 continue
             for table, row in ROWS[stage](env.payload):
@@ -219,6 +225,12 @@ def export(root: Path, out: Path, head: str, index: Path | None = None, created_
                 "insert into name values(?,?,?,?)",
                 [(clip(text), kind, stage, work_id) for kind, text in sorted(names) if text],
             )
+    for stage, version in sorted(versions):
+        # what made this version, as the run that first wrote it described it (store.Store.describe)
+        made = json.loads(read_text(derived.store.folder(derived.stages[stage].folder, version) / VERSION_FILE) or "{}")
+        row = [made.get("git_commit"), made.get("created_at"), made.get("contract"), made.get("settings") or {}]
+        db.execute("insert into made_by values(?,?,?,?,?,?,?)", [stage, version, head, *(cell(v) for v in row)])
+        counts["made_by"] += 1
     meta = {
         "schema_version": SCHEMA_VERSION,
         "head": head,
