@@ -93,11 +93,42 @@ def figure_captions(document: Document) -> dict[tuple[str, str], str]:
     return out
 
 
+def named_caption(figure: str) -> re.Pattern | None:
+    """What a caption of the figure called `figure` ("Extended Data Fig. 5") starts with: its name,
+    "Fig." or "Figure" alike, then a mark that ends the name ("Fig. 5 | Codon usage", "Figure 5.
+    Codon usage", "Fig. 5: ..."). A sentence about the figure ("Figure 5 shows ...") has no such mark."""
+    words = re.findall(r"[a-z]+|\d+", figure.casefold())
+    if not words or not any(w.isdigit() for w in words):
+        return None
+    parts = [r"fig(?:ure|s)?" if w in ("fig", "figure", "figs") else re.escape(w) for w in words]
+    return re.compile(r"^\W*" + r"\W*".join(parts) + r"\s*[|.:]", re.IGNORECASE)
+
+
+def captions_by_name(document: Document, names: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """{(file, figure name): caption} for figure names read with a value, from the passage that
+    starts with the name: in the value's own file first, then in any file of the paper (a chart of
+    the PDF whose caption the article's markup prints)."""
+    out = {}
+    for file, name in sorted(names):
+        starts = named_caption(name)
+        found = [p for p in document.passages if starts and starts.match(p.text)]
+        found.sort(key=lambda p: p.address.file != file)
+        if found:
+            out[file, name] = found[0].text
+    return out
+
+
+def extra(record: ExtractedValue, field: str) -> str:
+    return (record.model_extra or {}).get(field) or ""
+
+
 def captioned(doc: Extraction, document: Document) -> Extraction:
     """The extraction with the stored table's caption on each table value that has none. A value
     read from a table's markup carries no caption, and the caption is often the one place that
     names the metric ("... measured by Adjusted Rand Index (ARI)" over columns "0 | 1 | 2"). A table
-    of an HTML article takes the caption of the figure it is printed in."""
+    of an HTML article takes the caption of the figure it is printed in. A value read from a chart
+    takes the passage that starts with its figure's name ("Extended Data Fig. 5 | Codon usage ..."):
+    it says what the chart shows, which the gate and the metric step cannot tell from the labels."""
     figures = figure_captions(document)
     captions = {
         (c.address.file, c.address.value): caption
@@ -106,10 +137,15 @@ def captioned(doc: Extraction, document: Document) -> Extraction:
         for c in t.cells
     }
     changed: dict[str, ExtractedValue] = {}
+    charts = [r for r in doc.records if r.kind == "figure" and not extra(r, "caption") and extra(r, "figure_id")]
+    named = captions_by_name(document, {(r.file or "", extra(r, "figure_id")) for r in charts})
+    for record in charts:
+        if caption := named.get((record.file or "", extra(record, "figure_id"))):
+            changed[record.pred_id] = record.model_copy(update={"caption": caption})
     for record in doc.records:
         at = record.printed_at
         caption = captions.get((at.file, at.value)) if at else None
-        if caption and record.kind == "table" and not (record.model_extra or {}).get("caption"):
+        if caption and record.kind == "table" and not extra(record, "caption"):
             changed[record.pred_id] = record.model_copy(update={"caption": caption})
     if not changed:
         return doc
