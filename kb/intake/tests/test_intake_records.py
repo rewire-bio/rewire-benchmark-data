@@ -806,3 +806,11 @@ def test_a_value_from_a_table_read_as_a_whole_takes_the_reading():
     assert (fates["p4"]["metric"], fates["p4"]["metric_from"]) == ("proportion", "reading")
     # a reading that named no quantity leaves the value to the rules
     assert fates["p3"]["metric_from"] != "reading" and not records.told(rows[2]) and not records.told(rows[1])
+
+
+def test_the_metric_heading_leaves_out_the_labels_a_table_reading_did_not_use():
+    pred = {"system": "HS", "row_labels": ["HS", "fold 2", "run_7.csv"], "column_labels": ["F1"],
+            "reading": {"spare": ["run_7.csv"]}}
+    assert records.heading_of(pred, "", "p")["labels"] == ["fold 2", "F1"]
+    assert records.heading_of({**pred, "reading": {}}, "", "p")["labels"] == ["fold 2", "run_7.csv", "F1"]
+    assert records.heading_of({**pred, "reading": None}, "", "p")["labels"] == ["fold 2", "run_7.csv", "F1"]

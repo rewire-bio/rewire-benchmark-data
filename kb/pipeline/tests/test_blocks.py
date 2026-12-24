@@ -193,7 +193,14 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
         "conditions": [],
         "evidence": "caption",
         "labels": ["HS", "F1"],
+        "spare": [],
     }
+    # a label the reading did not use stays among the value's labels, and is noted as no part of the heading
+    filed = extraction.model_copy(
+        update={"records": [extraction.records[0].model_copy(update={"labels": ["HS", "run_7.csv", "F1"]})]}
+    )
+    kept = readings.applied(filed, reading, document)[0].records[0]
+    assert kept.labels == ["HS", "run_7.csv", "F1"] and kept.model_extra["reading"]["spare"] == ["run_7.csv"]
     assert readings.told(applied.records[0]) and readings.told(applied.records[2]) is None
     assert readings.told(applied.records[3]) is None
     spaced = extraction.model_copy(

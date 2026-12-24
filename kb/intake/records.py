@@ -301,10 +301,14 @@ def table_key(pred: dict) -> tuple:
 
 
 def heading_of(pred: dict, caption: str, paper: str) -> dict:
-    """The labels that say what a value measures, its system left out, nearest the value last."""
+    """The labels that say what a value measures, its system left out, nearest the value last.
+    A table read as a whole said where the quantity and the conditions are named: the labels its
+    reading did not use tell the value from its neighbours (a file name, a panel) and are left out,
+    or a sheet of thousands of file names is all the metric step gets asked about."""
     system = (pred.get("system") or "").strip()
+    spare = set((pred.get("reading") or {}).get("spare") or [])
     labels = [x for x in [*(pred.get("row_labels") or []), *(pred.get("column_labels") or [])] or pred.get("labels") or []
-              if x and x.strip() != system]
+              if x and x.strip() != system and x not in spare]
     if pred.get("metric") and pred["metric"] not in labels:
         labels.append(pred["metric"])
     return {"id": short(json.dumps([labels, caption], ensure_ascii=False)), "paper": paper, "labels": labels, "caption": caption}
