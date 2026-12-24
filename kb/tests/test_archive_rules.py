@@ -26,6 +26,9 @@ CODE = re.compile(r"\.(py|ts|mjs|yml|sh)$")
 TESTS = re.compile(r"(^|/)tests/|\.test\.ts$")
 # The git index of files, the command that reads the flat store by it, and a key of the flat store.
 LEGACY = re.compile(r"data/archive/objects|\barchive (-- )?pull\b|\$R2_BUCKET/\$\{?\w+\}?\.gz|--include \"\*\.gz\"|\$R2_BUCKET/?\" ")
+# Reading what a file is from its name in the object: the role is in `role` (rule I4).
+ROLE_FROM_NAME = re.compile(r"""(startswith|endswith|==|!=|\bin)\s*\(?\s*f?(["'])(article\.|landing-page\.|abstract\.|preprint\.|supplements/|other/)""")
+READERS = re.compile(r"^kb/(pipeline|extractor|intake|works|archive_agent)/.*\.py$")
 # Turning a folder name back into an id: the slug's _ replaced by the id's / or :.
 FROM_PATH = re.compile(r"""\.replace(All)?\(\s*(["'])_\2\s*,\s*(["'])[/:]\3""")
 
@@ -88,6 +91,13 @@ class ArchiveRules(unittest.TestCase):
 
     def test_no_code_reads_an_id_back_out_of_a_path(self):
         self.assertEqual(matching(tracked(), FROM_PATH), [], "take the id from the metadata or the index")
+
+    def test_no_reader_takes_a_role_from_a_file_name(self):
+        readers = [p for p in tracked() if READERS.search(p)]
+        self.assertEqual(matching(readers, ROLE_FROM_NAME), [], "take what a file is from its role, not its name (docs/spec, rule I4)")
+        self.assertTrue(ROLE_FROM_NAME.search('if f["name"].startswith("article."):'))
+        self.assertTrue(ROLE_FROM_NAME.search("name == 'landing-page.html'"))
+        self.assertFalse(ROLE_FROM_NAME.search('f["role"].startswith("article")'))
 
     def test_the_website_package_holds_no_archived_file(self):
         manifest = (ROOT / "website/manifest.json").read_text()

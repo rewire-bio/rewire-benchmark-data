@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 SHA256 = r"^[0-9a-f]{64}$"
 # One form per scheme. A work id is compared as a string, so each work has exactly one spelling.
@@ -28,6 +28,9 @@ WorkKind = Literal["paper", "repository", "other", "unidentified"]
 Role = Literal[
     "article-pdf", "article-xml", "article-html", "preprint", "supplement", "landing-page", "abstract",
     "metadata", "other", "file", "unidentified",
+]  # fmt: skip
+RoleChangedBecause = Literal[
+    "not-the-papers-text", "no-body", "sign-in-or-consent-page", "landing-page", "passes-the-byte-check",
 ]  # fmt: skip
 Flag = Literal[
     "no-full-text", "landing-page-stored", "licence-missing", "single-copy", "source-record-without-file",
@@ -124,6 +127,8 @@ class IndexFile(Closed):
     packed_kind: PackedKind | None = None
     not_unpacked: str | None = None
     unpacked_from: UnpackedFrom | None = None
+    # section 4.2: the role the file had before a correction
+    role_was: Role | None = None
 
 
 WithdrawnBecause = Literal["unpacked", "code-host-source", "code-host-snapshot"]
@@ -193,6 +198,17 @@ class CrateFile(Named):
     notUnpacked: str | None = Field(default=None, alias="rw:notUnpacked")
     unpackedFrom: Link | None = Field(default=None, alias="rw:unpackedFrom")
     member: str | None = Field(default=None, alias="rw:member")
+    # section 4.2: a corrected role keeps the role the file had and the reason, together
+    roleWas: Role | None = Field(default=None, alias="rw:roleWas")
+    roleChangedBecause: RoleChangedBecause | None = Field(default=None, alias="rw:roleChangedBecause")
+
+    @model_validator(mode="after")
+    def a_correction_is_whole(self) -> CrateFile:
+        if (self.roleWas is None) != (self.roleChangedBecause is None):
+            raise ValueError("rw:roleWas and rw:roleChangedBecause go together")
+        if self.roleWas is not None and self.roleWas == self.role:
+            raise ValueError("rw:roleWas is the role the file has")
+        return self
 
 
 # -------------------------------------------------------------------------------------------- checks

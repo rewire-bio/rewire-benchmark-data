@@ -1,6 +1,6 @@
 # Archive and data specification
 
-Version 3.0, 2026-12-23. Owner: Tim Richardson.
+Version 3.1, 2026-12-24. Owner: Tim Richardson.
 
 This is the contract for how a source is kept, indexed and turned into records: the primary sources, the
 data indexes over them, and the structured data built from them. Where another document or a comment
@@ -105,7 +105,7 @@ The slug is the id after its scheme, with each run of characters outside `A-Z a-
 | A1 | The storage root and every object MUST be valid OCFL 1.1 with sha256 digests. | `kb/archive/validate.py::validate`, `.github/workflows/archive-build.yml::validate every object` |
 | A2 | Files MUST be stored exactly as fetched, uncompressed. | `kb/archive/tests/test_archive.py::test_migrate_builds_objects_index_and_versions` |
 | A3 | A stored version MUST NOT be changed or deleted, except by a withdrawal (section 4.8). A correction, a new file or a metadata fix is a new version. | `kb/archive/tests/test_archive.py::test_versions_are_forward_deltas` |
-| A4 | A later version MUST NOT drop or rename a file an earlier one held, except a file withdrawn under section 4.8. | `kb/archive/tests/test_archive.py::test_a_build_never_drops_what_the_archive_holds` |
+| A4 | A later version MUST NOT drop or rename a file an earlier one held, except a file withdrawn under section 4.8, and a file whose role is corrected under rule A33, which takes the name of its new role. | `kb/archive/tests/test_archive.py::test_a_build_never_drops_what_the_archive_holds`, `kb/archive/tests/test_archive.py::test_a_role_is_corrected_from_an_approved_list_and_keeps_what_it_was` |
 | A5 | A build that changes nothing MUST write no version. | `kb/archive/tests/test_archive.py::test_code_repositories_ride_along_without_new_versions` |
 | A6 | Only `archive-build.yml` MAY write or delete under `archive/`. It uploads content first, version inventories next and root inventories last, and deletes only what section 4.8 allows. | `.github/workflows/archive-build.yml::Upload, contents first and inventories last` |
 | A7 | The whole archive MUST be re-hashed at least once a month, whether or not anything was added. | `.github/workflows/archive-fixity.yml::schedule` |
@@ -134,6 +134,8 @@ A second file that would take a used name gets `-2`, `-3` before its extension.
 | A8 | A file MUST have a role from this list, and no two files of a work the same name. | `kb/pipeline/spec/formats.py::Role`, `kb/archive/tests/test_archive.py::test_file_names_by_role_and_unique` |
 | A9 | A file filed from the inbox as an article MUST pass the byte check: a PDF at least 3 pages and 300 words of text, XML or HTML at least 1,500 words. One that fails is filed as `landing-page` or `other`. | `kb/archive/tests/test_archive.py::test_ingest_files_uploads_and_unindexed_objects` |
 | A10 | A reader MUST decide a file's type from its bytes, then its name. The recorded media type is what the host said and is often wrong. | `kb/pipeline/structure/read.py::kind_of`, `kb/pipeline/tests/test_structure.py::test_archive_members_are_read_and_addressed_through_the_archive` |
+| A33 | A file held under the wrong role MUST be corrected, not replaced: a new version gives it the role it has, and its bytes, sha256 and stored path stay. A correction comes only from a list in this repository (`maintenance/roles-<date>/`: work id, sha256, new role, reason). The list is approved by the review of its pull request and does not need Tim, because no bytes change and the old role is kept. A file MAY gain an article role only when its bytes pass the byte check of A9 (reason `passes-the-byte-check`). A file MAY lose an article role only for one of: `not-the-papers-text`, `no-body`, `sign-in-or-consent-page`, `landing-page`. No other change of role is a correction. A packed file and a member keep their role. | `kb/archive/tests/test_archive.py::test_a_correction_that_is_not_allowed_stops_the_list`, `kb/archive/roles.py::refuse` |
+| A34 | A corrected file MUST keep the first role it had in `rw:roleWas` and the reason in `rw:roleChangedBecause`, both or neither, and `role_was` in `files.jsonl`. A later build MUST keep the corrected role whatever a source record says, until a correction back to the first role undoes it. Every build MUST count what the byte check said of the files held as articles (`article_checks` in `index/report.json`), and a scan of their bytes MUST run every week. | `kb/archive/tests/test_archive.py::test_a_role_is_corrected_from_an_approved_list_and_keeps_what_it_was`, `kb/pipeline/spec/formats.py::a_correction_is_whole`, `.github/workflows/archive-article-scan.yml::schedule` |
 
 ### 4.3 Metadata
 
@@ -145,7 +147,7 @@ document: the descriptor, the root entity `./` for the work, and one `File` enti
 | Entity | Required | Written when known |
 | --- | --- | --- |
 | Work | `@id`, `@type`, `identifier`, `name`, `description`, `datePublished`, `rw:datePublishedFrom`, `license`, `hasPart`, `rw:kind`, `rw:flags`, `rw:sourceRecords` | `codeRepository`, `rw:codeRepositories`, `rw:describedFrom` (section 4.7), `rw:withdrawn` (section 4.8) |
-| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6) |
+| File | `@id`, `@type`, `name`, `sha256`, `encodingFormat`, `contentSize`, `rw:role`, `rw:copies`, `rw:sourceIds` | `contentUrl`, `sdDatePublished`, `license`, `rw:licenceStatement`, `rw:licenceEvidence`, `rw:identifiedBy`, `rw:doiSeen`, `rw:checkVerdict`, `rw:checkWords`, `rw:packedKind`, `rw:notUnpacked`, `rw:unpackedFrom`, `rw:member` (section 4.6), `rw:roleWas`, `rw:roleChangedBecause` (rule A34) |
 | Source record, code repository, licence | `@id`, `@type`, `name` | What the record or licence says about itself; `rw:relation` on a repository |
 | Withdrawn file (section 4.8) | `@id` (`#withdrawn-<sha256>`), `@type` `CreativeWork`, `name`, `sha256`, `contentSize`, `rw:withdrawnBecause`, `rw:withdrawnAt` | `encodingFormat`, `contentUrl`, `sdDatePublished`, `rw:role`, `rw:sourceIds`, `rw:licenceStatement`, `rw:packedKind`, `rw:commit`, `rw:members` |
 
@@ -336,7 +338,7 @@ filed again. It is the way back until Tim agrees to delete the flat store.
 | File | One line per | Schema |
 | --- | --- | --- |
 | `works.jsonl` | Work: `work_id`, `kind`, `title`, `year`, `path`, `head`, `metadata`, `files`, `roles`, `licences`, `flags`, and `code_repositories` (links only, as in the work metadata) when the work has any | [index-work](schemas/index-work.schema.json) |
-| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, and for a packed file or a member `packed_kind`, `not_unpacked`, `unpacked_from` (section 4.6) | [index-file](schemas/index-file.schema.json) |
+| `files.jsonl` | File of a work: `sha256`, `work_id`, `name`, `path`, `role`, `media_type`, `bytes`, `origin`, `licence`, and for a packed file or a member `packed_kind`, `not_unpacked`, `unpacked_from` (section 4.6), and for a file whose role was corrected `role_was` (rule A34) | [index-file](schemas/index-file.schema.json) |
 | `withdrawn.jsonl` | File a work held and no longer holds (section 4.8), with `members` for a packed file | [index-withdrawn](schemas/index-withdrawn.schema.json) |
 | `unindexed.jsonl` | Stored object that no work describes. It SHOULD be empty | |
 | `report.json` | Counts and what the last build did | |
@@ -347,6 +349,7 @@ filed again. It is the way back until Tim agrees to delete the flat store.
 | --- | --- | --- |
 | I1 | `works.jsonl`, `files.jsonl` and `withdrawn.jsonl` MUST follow their schemas, agree with each other, and list only paths that exist. | `kb/pipeline/spec/formats.py::check_index`, `.github/workflows/archive-build.yml::indexed files present in the bucket` |
 | I2 | A reader MUST find files through `files.jsonl`. It MUST NOT list bucket folders. | Gap G10 |
+| I4 | A reader MUST take what a file is from `role`. It MUST NOT take it from the file's name or path: a corrected file (rule A33) keeps its stored path, so a path can end in `article.html` under a file that is a landing page. | `kb/tests/test_archive_rules.py::test_no_reader_takes_a_role_from_a_file_name` |
 | I3 | The flat `<sha256>.gz` store, `data/archive/objects/` and `works/` are legacy. New code MUST NOT read them. | `kb/tests/test_archive_rules.py::test_no_new_code_reads_the_legacy_stores` |
 
 ## 6. Layer 2: the source store

@@ -42,6 +42,11 @@ on:
         required: false
         type: string
         default: ""
+      roles:
+        description: "Role corrections (specification 4.2): empty for none, or the path of an approved list in this repository"
+        required: false
+        type: string
+        default: ""
       message:
         description: "Why, for the history of each work that gets a new version (default: the commit it was built from)"
         required: false
@@ -117,6 +122,7 @@ jobs:
           MESSAGE: ${{ inputs.message }}
           ALLOW_MISSING: ${{ inputs.allow_missing && '--allow-missing' || '' }}
           WITHDRAW: ${{ inputs.withdraw }}
+          ROLES: ${{ inputs.roles }}
         run: |
           set -o pipefail
           python kb/archive/ingest.py --inbox "$RUNNER_TEMP/inbox" --objects "$RUNNER_TEMP/objects" \
@@ -141,6 +147,19 @@ jobs:
               ${approved:+--approved "$approved"} --extras "$RUNNER_TEMP/extras.jsonl" \
               --report "$RUNNER_TEMP/withdraw.json" --date "$(date -u +%F)" | tee "$RUNNER_TEMP/withdraw.txt"
             { echo '### Withdrawal plan'; tail -n 1 "$RUNNER_TEMP/withdraw.txt"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # Give the files on an approved list the role they have (section 4.2). No bytes change. A file
+          # that gains an article role is read from the bucket first: it must pass the byte check.
+          if [ -n "$ROLES" ]; then
+            [ -f "$ROLES" ] || { echo "no approved list at $ROLES"; exit 1; }
+            mkdir -p "$RUNNER_TEMP/role-bytes"
+            python kb/archive/roles.py keys --existing "$RUNNER_TEMP/existing" --approved "$ROLES" > "$RUNNER_TEMP/role-keys.tsv"
+            while IFS=$'\t' read -r key sha; do
+              aws s3 cp "s3://$R2_BUCKET/$key" "$RUNNER_TEMP/role-bytes/$sha" --endpoint-url "$ENDPOINT" --only-show-errors < /dev/null
+            done < "$RUNNER_TEMP/role-keys.tsv"
+            python kb/archive/roles.py apply --existing "$RUNNER_TEMP/existing" --approved "$ROLES" \
+              --bytes "$RUNNER_TEMP/role-bytes" --extras "$RUNNER_TEMP/extras.jsonl" | tee "$RUNNER_TEMP/roles.txt"
+            { echo '### Role corrections (work, file, role before, role after, reason)'; echo '```'; cat "$RUNNER_TEMP/roles.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           python kb/archive/migrate.py --objects "$RUNNER_TEMP/objects" --existing "$RUNNER_TEMP/existing" \
             --extras "$RUNNER_TEMP/extras.jsonl" --out "$RUNNER_TEMP/out" \

@@ -203,7 +203,9 @@ def crate(work: dict, names: dict[str, str]) -> dict:
              "rw:licenceEvidence": f.get("licence_evidence"), "rw:identifiedBy": f.get("identified_by"),
              "rw:doiSeen": f.get("doi_seen"), "rw:checkVerdict": check.get("verdict"),
              "rw:checkWords": check.get("words"), "rw:packedKind": f.get("packed_kind"),
-             "rw:notUnpacked": f.get("not_unpacked")}
+             "rw:notUnpacked": f.get("not_unpacked"),
+             # a corrected role (section 4.2): the role the file had first, and why it changed
+             "rw:roleWas": f.get("role_was"), "rw:roleChangedBecause": f.get("role_changed_because")}
         if f.get("unpacked_from"):
             packed = f["unpacked_from"]["sha256"]
             e["rw:unpackedFrom"] = {"@id": withdrawn_id(packed) if packed in gone else names[packed]}
@@ -273,6 +275,7 @@ def files_from_crate(doc: dict) -> tuple[dict, list[dict], dict[str, str]]:
             "source_ids": e.get("rw:sourceIds", []), "identified_by": e.get("rw:identifiedBy"),
             "doi_seen": e.get("rw:doiSeen"), "check": e.get("rw:checkResult") or check or None,
             "packed_kind": e.get("rw:packedKind"), "not_unpacked": e.get("rw:notUnpacked"),
+            "role_was": e.get("rw:roleWas"), "role_changed_because": e.get("rw:roleChangedBecause"),
             "unpacked_from": packed}.items() if v is not None})
     records = []
     for r in root.get("rw:sourceRecords", []):

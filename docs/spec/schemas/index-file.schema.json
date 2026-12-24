@@ -136,6 +136,31 @@
     }
    ],
    "default": null
+  },
+  "role_was": {
+   "anyOf": [
+    {
+     "enum": [
+      "article-pdf",
+      "article-xml",
+      "article-html",
+      "preprint",
+      "supplement",
+      "landing-page",
+      "abstract",
+      "metadata",
+      "other",
+      "file",
+      "unidentified"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Role Was"
   }
  },
  "required": [

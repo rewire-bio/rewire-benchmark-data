@@ -185,6 +185,9 @@ def test_broken_metadata_is_named(built, tmp_path, capsys):
     (lambda root, file: file.update({"rw:tier": "t0-public"}), "rw:tier is no longer written"),
     (lambda root, file: file.update({"rw:check": {"verdict": "ok"}}), "holds a nested entity"),
     (lambda root, file: file.update(license={"@id": "https://x.org/l"}), "which is not in the document"),
+    (lambda root, file: file.update({"rw:roleWas": "other"}), "rw:roleWas and rw:roleChangedBecause go together"),
+    (lambda root, file: file.update({"rw:roleWas": file["rw:role"], "rw:roleChangedBecause": "no-body"}),
+     "rw:roleWas is the role the file has"),
 ])  # fmt: skip
 def test_metadata_that_is_not_flat_and_complete_is_named(built, change, why):
     path = next((built / "out/archive/papers").rglob("ro-crate-metadata.json"))

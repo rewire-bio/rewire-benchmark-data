@@ -1100,3 +1100,106 @@ def test_an_upload_of_links_alone_is_filed(tmp_path):
     filed, report = ingest.ingest_upload(up, "2026-12-23/repo-links-0001", tmp_path / "objects-in", CREATED)
     assert report["status"] == "filed" and filed["files"] == [] and filed["title"] == "A tool"
     assert filed["code_repositories"] == [{"url": "https://github.com/lab/mytool", "relation": "own"}]
+
+
+def corrected_build(tmp_path, monkeypatch):
+    """A paper filed with a sign-in page as its article and its own PDF under `other`, then corrected."""
+    import ingest
+    import roles
+
+    monkeypatch.setattr(ingest, "check", lambda data, media: ("ok", 5000) if b"good" in data else ("thin", 3))
+    page, pdf, table = b"<html>sign in</html>", b"%PDF good article", b"a,b\n1,2\n"
+    objects = store(tmp_path, [page, pdf, table])
+    w = work("doi:10.1/r", "paper", [page, pdf, table], [("article-html", "text/html", "https://x.org/r"),
+                                                         ("other", "application/pdf", "https://x.org/r.pdf"),
+                                                         ("supplement", "text/csv", "https://x.org/t.csv")])  # fmt: skip
+    migrate.migrate([w], objects, None, tmp_path / "a", CREATED, "first")
+    approved = tmp_path / "roles.tsv"
+    approved.write_text("# a list\n\n" + "".join(f"doi:10.1/r\t{ocfl.sha256(b)}\t{role}\t{why}\n" for b, role, why in (
+        (page, "landing-page", "sign-in-or-consent-page"), (pdf, "article-pdf", "passes-the-byte-check"))))  # fmt: skip
+    return roles, w, objects, approved, (page, pdf, table)
+
+
+def test_a_role_is_corrected_from_an_approved_list_and_keeps_what_it_was(tmp_path, monkeypatch, capsys):
+    roles, w, objects, approved, (page, pdf, table) = corrected_build(tmp_path, monkeypatch)
+    existing, extras, held = tmp_path / "a/archive", tmp_path / "extras.jsonl", tmp_path / "bytes"
+    # only the file that gains an article role is read: its bytes must pass the byte check
+    assert roles.main(["keys", "--existing", str(existing), "--approved", str(approved)]) == 0
+    key, sha = capsys.readouterr().out.strip().split("\t")
+    assert sha == ocfl.sha256(pdf) and key == "archive/papers/doi/10.1_r/v1/content/other/r.pdf"
+    held.mkdir()
+    (held / sha).write_bytes(pdf)
+    extras.write_text("")
+    assert roles.main(["apply", "--existing", str(existing), "--approved", str(approved), "--bytes", str(held), "--extras", str(extras)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert json.loads(out[-1]) == {"already": 0, "corrected": 2, "works": 1}
+    assert out[0].split("\t")[2:] == ["article-html", "landing-page", "sign-in-or-consent-page"]
+    fixes = [json.loads(x) for x in extras.read_text().splitlines()]
+    rep = migrate.migrate([w], objects, existing, tmp_path / "b", CREATED, "roles", fixes)
+    assert rep["outcome"] == {"new-version": 1} and rep["roles_corrected"] == 2 and rep["flags"].get("no-full-text") is None
+    assert rep["article_checks"] == {"ok": 1}
+    rows = {r["sha256"]: r for r in map(json.loads, (tmp_path / "b/index/files.jsonl").read_text().splitlines())}
+    # the role, the name and the role it had; the bytes stay where the first version stored them
+    assert (rows[ocfl.sha256(page)]["role"], rows[ocfl.sha256(page)]["name"], rows[ocfl.sha256(page)]["role_was"]) == ("landing-page", "landing-page.html", "article-html")
+    assert (rows[sha]["role"], rows[sha]["name"], rows[sha]["role_was"]) == ("article-pdf", "article.pdf", "other")
+    assert rows[sha]["path"].endswith("/v1/content/other/r.pdf") and "role_was" not in rows[ocfl.sha256(table)]
+    assert rows[ocfl.sha256(table)]["name"] == "supplements/t.csv"
+    doc = json.loads((tmp_path / "b/archive/papers/doi/10.1_r/v2/content/ro-crate-metadata.json").read_text())
+    entity = next(e for e in doc["@graph"] if e.get("sha256") == sha)
+    assert (entity["rw:role"], entity["rw:roleWas"], entity["rw:roleChangedBecause"], entity["rw:checkVerdict"]) == ("article-pdf", "other", "passes-the-byte-check", "ok")
+    # The next build has only the index's works, which still give the old roles: the correction holds,
+    # nothing is renamed again and no version is written.
+    for src, dst in (("a", "ab"), ("b", "ab")):
+        shutil.copytree(tmp_path / src / "archive", tmp_path / dst / "archive", dirs_exist_ok=True)
+    rep = migrate.migrate([w], objects, tmp_path / "ab/archive", tmp_path / "c", CREATED, "later")
+    assert rep["outcome"] == {"unchanged": 1} and rep["roles_corrected"] == 2
+    # the list read again changes nothing
+    again, report = roles.apply(migrate.load_archive(tmp_path / "ab/archive"), roles.read_approved(approved), lambda sha: None)
+    assert again == [] and report["already"] == 2
+    # a second correction keeps the first role the file had
+    held_now = migrate.load_archive(tmp_path / "ab/archive")
+    again = [{"work_id": "doi:10.1/r", "sha256": sha, "role": "supplement", "reason": "not-the-papers-text"}]
+    works, _ = roles.apply(held_now, again, lambda sha: None)
+    assert (works[0]["files"][0]["role"], works[0]["files"][0]["role_was"]) == ("supplement", "other")
+    # and one back to that first role undoes the correction: the file is named as before and records none
+    back = [{"work_id": "doi:10.1/r", "sha256": sha, "role": "other", "reason": "not-the-papers-text"}]
+    works, _ = roles.apply(held_now, back, lambda sha: None)
+    rep = migrate.migrate([w], objects, tmp_path / "ab/archive", tmp_path / "d", CREATED, "undone", works)
+    rows = {r["sha256"]: r for r in map(json.loads, (tmp_path / "d/index/files.jsonl").read_text().splitlines())}
+    assert rep["outcome"] == {"new-version": 1} and rep["roles_corrected"] == 1
+    assert (rows[sha]["role"], rows[sha]["name"], rows[sha].get("role_was")) == ("other", "other/r.pdf", None)
+    doc = json.loads((tmp_path / "d/archive/papers/doi/10.1_r/v3/content/ro-crate-metadata.json").read_text())
+    assert "rw:roleWas" not in next(e for e in doc["@graph"] if e.get("sha256") == sha)
+
+
+def test_a_correction_that_is_not_allowed_stops_the_list(tmp_path, monkeypatch):
+    roles, w, objects, approved, (page, pdf, table) = corrected_build(tmp_path, monkeypatch)
+    archived = migrate.load_archive(tmp_path / "a/archive")
+
+    def row(blob, role, reason, work_id="doi:10.1/r"):
+        return {"work_id": work_id, "sha256": ocfl.sha256(blob), "role": role, "reason": reason}
+
+    refused = {
+        "holds no file": row(b"unknown", "other", "no-body"),
+        "holds no file ": row(page, "other", "no-body", "doi:10.1/unknown"),
+        "is not a role": row(page, "file", "no-body"),
+        "is not one of": row(page, "other", "because"),
+        "gains an article role only": row(pdf, "article-pdf", "landing-page"),
+        "loses an article role": row(table, "other", "no-body"),
+        "do not pass the byte check as article-xml: thin": row(pdf, "article-xml", "passes-the-byte-check"),
+        "not-read": row(pdf, "article-pdf", "passes-the-byte-check"),
+    }
+    for message, bad in refused.items():
+        read = (lambda sha: None) if message == "not-read" else (lambda sha: b"thin")
+        with pytest.raises(SystemExit, match=message.strip()):
+            roles.apply(archived, [bad], read)
+    # a member of a packed file and the packed file keep their role
+    member = {"role": "article-html", "unpacked_from": {"sha256": "0" * 64, "member": "a.html"}}
+    assert "packed file or a member" in roles.refuse(row(page, "other", "no-body"), member)
+    assert "packed file or a member" in roles.refuse(row(page, "other", "no-body"), {"role": "article-html", "packed_kind": "zip"})
+    bad_list = tmp_path / "bad.tsv"
+    bad_list.write_text("doi:10.1/r\tabc\n")
+    with pytest.raises(SystemExit, match="expected work id"):
+        roles.read_approved(bad_list)
+    with pytest.raises(SystemExit):
+        roles.main(["apply", "--existing", str(tmp_path / "a/archive"), "--approved", str(approved)])
