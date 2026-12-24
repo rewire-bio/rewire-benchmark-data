@@ -262,6 +262,18 @@ def test_folders_from_before_the_index_and_older_file_names_are_read(tmp_path):
     assert serve.Derived(tmp_path / "empty").overview()["papers"] == 0
 
 
+def test_an_output_the_index_does_not_name_is_still_served(tmp_path):
+    """Each machine that fills a folder appends to its own copy of the index, so one copy can be short."""
+    put(tmp_path, PAPER, "records", {"work_id": PAPER, "records": []})
+    served = serve.Derived(tmp_path)
+    assert served.overview()["papers"] == 1
+    path = put(tmp_path, OTHER, "records", {"work_id": OTHER, "records": []})
+    index = path.parent / INDEX_FILE
+    index.write_text(index.read_text().splitlines()[0] + "\n")
+    assert sorted(p["work_id"] for p in served.papers()["papers"]) == sorted([PAPER, OTHER])
+    assert served.output(OTHER, "records")["value"]["records"] == []
+
+
 def gz(path):
     path.with_name(path.name + ".gz").write_bytes(gzip.compress(path.read_bytes()))
     path.unlink()

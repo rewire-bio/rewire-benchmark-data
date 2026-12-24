@@ -49,7 +49,7 @@ def test_rule_the_export_is_its_own_file_and_changes_nothing_else(root, tmp_path
     seen = export.export(root, path, HEAD)
     assert snapshot(root) == before and [p.name for p in path.parent.iterdir()] == ["extracted.sqlite"]
     assert seen["rows"]["value"] == 4 and seen["rows"]["paper"] == 2 and seen["papers_not_in_the_index"] == 0
-    assert tables(path) == sorted(["meta", "name", *export.TABLES])
+    assert tables(path) == sorted(["made_by", "meta", "name", *export.TABLES])
 
 
 def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root, tmp_path):  # noqa: F811
@@ -87,7 +87,7 @@ def test_rule_only_named_fields_are_written_and_none_holds_the_papers_text(root,
         return []
 
     seen = 0
-    for table in [*export.TABLES, "name", "meta"]:
+    for table in [*export.TABLES, "name", "meta", "made_by"]:
         for row in rows(path, f'select * from "{table}"'):
             for text in texts(list(row.values())):
                 seen += 1
@@ -146,6 +146,25 @@ def test_rule_a_record_is_exported_as_stored_with_its_status(out):
         ("r1", "result", "A AUROC", "needs_review"),
     ]
     assert set(found[0]) == {*export.EVERY, *export.TABLES["record"]}
+
+
+def test_the_receipt_says_what_made_each_stage_version(root, tmp_path_factory):  # noqa: F811
+    """What a rerun or a reader needs to know of a run: the commit, settings and contract of each stage version."""
+    made = {"stage": "cast", "version": "v1", "git_commit": "c" * 40, "created_at": "2026-12-24T20:00:00Z",
+            "contract": "abc123abc123", "settings": {"caster": "subscription:claude-sonnet-5-5", "note": LONG},
+            "code_files": [{"path": "kb/pipeline/stages/cast.py", "sha256": "0" * 64}]}  # fmt: skip
+    (root / "derived" / "cast" / "v1" / "_version.json").write_text(json.dumps(made))
+    path = tmp_path_factory.mktemp("receipt") / "extracted.sqlite"
+    seen = export.export(root, path, HEAD)
+    found = {(r["stage"], r["version"]): r for r in rows(path, "select * from made_by")}
+    assert set(found) == {(r["stage"], r["version"]) for r in rows(path, "select distinct stage, version from output")}
+    assert seen["rows"]["made_by"] == len(found) and ("extract", "v0") not in found  # only versions that were exported
+    cast = found[("cast", "v1")]
+    assert cast["git_commit"] == "c" * 40 and cast["contract"] == "abc123abc123" and cast["head"] == HEAD
+    assert json.loads(cast["settings"])["caster"] == "subscription:claude-sonnet-5-5"
+    assert "code_files" not in cast and len(json.loads(cast["settings"])["note"]) == export.QUOTE
+    # a version folder with no description still has its line
+    assert found[("link", "v1")]["git_commit"] is None and found[("link", "v1")]["settings"] == "{}"
 
 
 def test_each_stage_gives_its_rows(out):
