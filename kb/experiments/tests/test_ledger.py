@@ -162,6 +162,13 @@ def test_grid_cells_labels_a_value_column_from_the_name_columns_after_it(tmp_pat
     out = {p["address"]: p for p in grid_cells.extract(tmp_path, tmp_path, {})}
     assert out["B2"]["row_labels"] == ["xgboost", "run0"] and out["B2"]["system"] == "xgboost"
     assert out["B3"]["labels"] == ["scTab", "run1", "f1-score"] and out["A3"]["system"] == "scTab"
+    # a flag column is not a name, and with no column headed as the system nothing is taken
+    flagged = [*cells, at("E2", "True", "kept"), at("E3", "False", "kept")]
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in flagged))
+    assert {p["address"]: p for p in grid_cells.extract(tmp_path, tmp_path, {})}["B2"]["row_labels"] == ["xgboost", "run0"]
+    plain = [at("A2", "57.9", "Neutral mass"), at("B2", "M+H", "adduct"), at("A3", "58.1", "Neutral mass"), at("B3", "M+Na", "adduct")]
+    (tmp_path / "grid.jsonl").write_text("".join(json.dumps(c) + "\n" for c in plain))
+    assert {p["address"]: p for p in grid_cells.extract(tmp_path, tmp_path, {})}["A2"]["row_labels"] == []
 
 
 def w(text, x0, top):

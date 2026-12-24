@@ -127,9 +127,17 @@ def label_columns(cells: list[dict], place: dict) -> None:
             if other > col and other not in names:
                 name_them(col, members)
     # A data file written one measurement per row puts the value first and what it was measured on
-    # after it ("f1-score, model, run"): a numeric column that no label names takes the name columns
-    # to its right.
-    bare = [other for other, members in sorted(by_col.items()) if other not in names and not any(m["row_labels"] for m in members)]
-    for other in bare:
-        for col in names:
-            name_them(col, by_col[other])
+    # after it ("f1-score, model, run"): where one of the name columns is headed as the system, a
+    # numeric column that no label names takes the name columns, but not a column of flags.
+    def header(col: int) -> str:
+        return (by_col[col][0]["column_labels"] or [""])[-1].strip()
+
+    telling = [col for col in names if not all(FLAG.match(m["value"].strip()) for m in by_col[col])]
+    if any(NAMES_SYSTEM.match(header(col)) for col in telling):
+        for other, members in sorted(by_col.items()):
+            if other not in names and not any(m["row_labels"] for m in members):
+                for col in telling:
+                    name_them(col, members)
+
+
+FLAG = re.compile(r"^(?:true|false|yes|no|na|nan|none|)$", re.IGNORECASE)
