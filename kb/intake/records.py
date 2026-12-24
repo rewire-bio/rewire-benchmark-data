@@ -237,7 +237,7 @@ def origin_of(pred: dict, caption: str) -> str:
     return "author_reported" if own else "unreported"
 
 
-def column_system(pred: dict, chosen: dict, tables: set = frozenset()) -> str:
+def column_system(pred: dict, chosen: dict, tables: set = frozenset(), shared: set = frozenset()) -> str:
     """The label that names a table value's system where it is not the row's own label, which the
     extractor gives as the system of every table value (a default there, not a reading).
 
@@ -247,9 +247,11 @@ def column_system(pred: dict, chosen: dict, tables: set = frozenset()) -> str:
     must have such a column (`tables`): beside "CNN" and "ResNet-LM", "HyenaDNA tiny" is a system too.
 
     An earlier row label: the system printed once as the group of its rows ("AbMPNN" over "light"
-    and "heavy"), where the link stage found a record under it as a whole. A later row label is not
-    taken (a harness "Claude Code" after the model's own row label), nor a group in a table with its
-    systems in the columns ("Alignment" over benchmark rows). "" for any other value."""
+    and "heavy"), where the link stage found a record under it as a whole and the row's own label
+    stands under another group of the table too (`shared`): a label under one group only is a name
+    of its own ("SPIN" under the method class "MLP"). A later row label is not taken (a harness
+    "Claude Code" after the model's own row label), nor a group in a table with its systems in the
+    columns ("Alignment" over benchmark rows). "" for any other value."""
     label = chosen.get("system_label") or ""
     if pred.get("kind") != "table" or label == (pred.get("system") or "").strip():
         return ""
@@ -260,7 +262,7 @@ def column_system(pred: dict, chosen: dict, tables: set = frozenset()) -> str:
     own = (pred.get("system") or "").strip()
     # a group stands before the row's own label; in a table with its systems in the columns it is a category
     group = label in rows and own in rows and rows.index(label) < rows.index(own)
-    return label if whole and group and table_key(pred) not in tables else ""
+    return label if whole and group and table_key(pred) not in tables and (table_key(pred), own) in shared else ""
 
 
 def table_key(pred: dict) -> tuple:
@@ -352,11 +354,6 @@ CITED = re.compile(r"\s*;\s*(?:[A-Z][\w'’.-]+(?:\s+et\s+al\.?|\s+(?:and|&)\s+[
 
 
 MARKED = re.compile(r"^\([a-z]\)\s+(?=\S)|\s*[†‡§¶*]+$")  # a panel letter before a name, a footnote mark after it
-# A label that is a row of the table: two or more numbers in a row of cells ("fitted on ...; .674±.09;
-# .521±.11"). The reader took a data row, or a README's header row, for a heading.
-ROW_OF_CELLS = re.compile(r"(?:;\s*[-+]?\d*\.?\d+%?(?:\s*(?:±|\+-|\+/-)\s*\d*\.?\d+%?)?\s*){2,}(?:;|$)")
-
-
 def bare_name(label: str) -> str:
     """A system label without a citation, a trailing semicolon, a rank prefix, a panel letter or a
     footnote mark."""
@@ -517,7 +514,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     out: dict[str, dict] = {}
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
-    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "misread_row": 0, "no_system_label": 0,
+    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
               "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
     # What became of each value, for a person reading a run: written (as which result, with the metric
@@ -559,6 +556,13 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     spelled: dict[str, str] = {}
     by_column = {table_key(p) for p in doc["records"] if (decided.get(p["pred_id"]) or {}).get("by") == "record"
                  and (column_system(p, decided[p["pred_id"]]) or None) in (p.get("column_labels") or [])}
+    # row labels that stand under two or more groups of their table: parts of a system, not systems
+    under: dict[tuple, set] = {}
+    for p in doc["records"]:
+        rows, own = p.get("row_labels") or [], (p.get("system") or "").strip()
+        if own in rows:
+            under.setdefault((table_key(p), own), set()).update(rows[:rows.index(own)])
+    shared = {key for key, groups in under.items() if len(groups) > 1}
     for pred in sorted(doc["records"], key=lambda p: p.get("file") not in origins):
         counts["values"] += 1
         if spread_of(pred):
@@ -571,16 +575,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["not_numeric"] += 1
             fate(pred, "not_numeric")
             continue
-        if any(ROW_OF_CELLS.search(x or "") for x in pred.get("labels") or []):
-            counts["misread_row"] += 1
-            fate(pred, "misread_row")
-            continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}
-        elsewhere = column_system(pred, chosen, by_column)
+        elsewhere = column_system(pred, chosen, by_column, shared)
         in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
         # with the system in the column, what the value measures is named by its other labels
         measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]
