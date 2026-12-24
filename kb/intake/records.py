@@ -290,7 +290,10 @@ def told(pred: dict) -> bool:
     """A value from a table that was read as a whole, whose reading gave what it measures a concept
     (kb/pipeline/readings.py). Where the reading only read the quantity's printed name, the name is
     the value's metric label and the rules and the metric step name its concept, as for any value."""
-    return bool((pred.get("reading") or {}).get("concept")) and bool((pred.get("metric") or "").strip())
+    concept = (pred.get("reading") or {}).get("concept")
+    # a generic concept ("proportion" for "Frac. hits (%)") is where a reader lands when it does not
+    # know the measure: like the rules' own generic answers, it is left to the metric step
+    return bool(concept) and concept not in GENERIC_METRICS and bool((pred.get("metric") or "").strip())
 
 
 def table_key(pred: dict) -> tuple:
@@ -647,6 +650,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                 metric_label = ((pred.get("metric") if pred.get("metric") != in_column else "") or measured[-1] or metric).strip()
                 direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
                 counts["metric_from_link"] += 1
+        if not metric and (pred.get("reading") or {}).get("concept") in vocab.valid:
+            # neither the rules nor the metric step named it: the reading's generic concept stands
+            metric, read_from, metric_label = pred["reading"]["concept"], "reading", (pred.get("metric") or "").strip()
         if not metric:
             # A measure the vocabulary does not hold is kept under one concept with its printed name,
             # and listed as a request for a concept of its own.

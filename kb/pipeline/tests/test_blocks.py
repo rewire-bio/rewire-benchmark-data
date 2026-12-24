@@ -204,6 +204,11 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     }
     assert readings.told(applied.records[0]) and readings.told(applied.records[2]) is None
     assert readings.told(applied.records[3]) is None
+    # a row printed under the row it varies keeps that row as its subject, and its own label as a condition
+    under = extraction.model_copy(update={"records": [extraction.records[1].model_copy(update={"varies": "HS"})]})
+    varied = readings.applied(under, reading, document)[0].records[0]
+    assert (varied.system, varied.labels) == ("HS", ["HS", "ToolA", "F1"])
+    assert varied.model_extra["reading"]["conditions"] == ["ToolA"]
     # values of the same table read from another file, with no cell addresses, are seated in it
     loose = {"kind": "table", "table_ref": "tbl1", "file": "article.xml"}
     twin = Extraction(work_id="w", extractor_version="v", records=[

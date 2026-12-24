@@ -780,7 +780,8 @@ def test_a_value_from_a_table_read_as_a_whole_takes_the_reading():
                                      "system": "Net"}
     rows = [{**pred("p1", "0.93", ["Net", "AUROC"]), **read("recall", "AUROC"), "address": "r1c2"},
             {**pred("p2", "0.84", ["Net", "Frobnication"]), **read(None, "Frobnication"), "address": "r1c3"},
-            {**pred("p3", "0.5", ["Net", "AUROC"]), "reading": {"category": "result", "concept": None}, "address": "r1c4"}]
+            {**pred("p3", "0.5", ["Net", "AUROC"]), "reading": {"category": "result", "concept": None}, "address": "r1c4"},
+            {**pred("p4", "12", ["Net", "Frac. hits"]), **read("proportion", "Frac. hits"), "address": "r1c5"}]
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     asked = []
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(),
@@ -791,6 +792,9 @@ def test_a_value_from_a_table_read_as_a_whole_takes_the_reading():
     assert fates["p1"]["label_from"] == "reading of the table"
     # a quantity the reading gave no concept goes to the rules and the metric step under its printed name
     assert (fates["p2"]["metric"], fates["p2"]["metric_label"]) == (records.SOURCE_DEFINED, "Frobnication")
-    assert [h["labels"] for h in asked] == [["Frobnication"]] and out["counts"]["source_defined"] == 1
+    assert [h["labels"] for h in asked] == [["Frobnication"], ["Frac. hits"]] and out["counts"]["source_defined"] == 1
+    # a generic concept is the metric step's to better; when it names nothing, the reading's stands
+    assert not records.told(rows[3])
+    assert (fates["p4"]["metric"], fates["p4"]["metric_from"]) == ("proportion", "reading")
     # a reading that named no quantity leaves the value to the rules
     assert fates["p3"]["metric_from"] != "reading" and not records.told(rows[2]) and not records.told(rows[1])

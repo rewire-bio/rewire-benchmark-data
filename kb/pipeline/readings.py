@@ -206,6 +206,14 @@ def applied(extraction: Extraction, reading: Reading, document: Document) -> tup
             "subject": as_extracted(said["subject"], own),
             "conditions": [as_extracted(c, own) for c in said["conditions"]],
         }
+        if (
+            (varies := was.get("varies"))
+            and said["subject"]
+            and blocks.squash(varies) != blocks.squash(said["subject"])
+        ):
+            # a row printed under the row it varies (kb/pipeline/headings.py): the subject is the row
+            # above, and the row's own label says how it was varied
+            said = {**said, "subject": varies, "conditions": [said["subject"], *said["conditions"]]}
         note = {**{k: said[k] for k in ("category", "concept", "conditions", "evidence")}, "labels": was.get("labels")}
         rows = [x for x in [said["subject"], *said["conditions"]] if x]
         columns = [said["quantity"]] if said["quantity"] else []

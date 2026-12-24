@@ -23,7 +23,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from kb.pipeline import arrows, headings, legacy, readings
-from kb.pipeline.agent import harness, step
+from kb.pipeline.agent import blocks, harness, step
 from kb.pipeline.contracts import EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop, out_of_credit
 from kb.pipeline.stages.link import catalogue, reader
@@ -165,6 +165,8 @@ class RecordsStage(Stage):
             Path(__file__),
             Path(headings.__file__),
             Path(arrows.__file__),
+            # how a table reading is applied, and which of its categories are written
+            *([Path(readings.__file__), Path(blocks.__file__)] if reader() else []),
             legacy.KB / WRITER,
             *SYSTEMS,
             *RESULTS,

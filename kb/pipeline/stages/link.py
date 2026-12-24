@@ -255,6 +255,7 @@ class LinkStage(Stage):
         # The writer's rules are scored in this stage's eval (writer_rules.py), so a change to them
         # runs the stage again; its decisions do not depend on them.
         rules = [Path(writer_rules.__file__), legacy.KB / "intake/records.py", legacy.KB / "intake/eval.py"]
+        own += [Path(readings.__file__), AGENT / "blocks.py"] if reader() else []
         return [Path(__file__), Path(headings.__file__), *own, *(LINKING / f for f in files), *rules]
 
     def paid(self, ctx: Context, work: Any) -> Any:
