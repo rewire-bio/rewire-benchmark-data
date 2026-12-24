@@ -5,9 +5,19 @@ import types
 
 import pytest
 
-from kb.pipeline import legacy, stages
+from kb.pipeline import data_records, legacy, stages
 from kb.pipeline.agent import harness, resolve
-from kb.pipeline.contracts import Archived, Cast, ExtractedValue, Extraction, Links, Reading, RecordBatch, Structured
+from kb.pipeline.contracts import (
+    Archived,
+    Cast,
+    DataSource,
+    ExtractedValue,
+    Extraction,
+    Links,
+    Reading,
+    RecordBatch,
+    Structured,
+)
 from kb.pipeline.stage import Budget, Context, Skip, Stop
 from kb.pipeline.stages import archive, compare, extract, link, read, records
 from kb.pipeline.structure import store as structure_store
@@ -1795,3 +1805,59 @@ def test_link_takes_a_dataset_the_reading_read_from_the_caption(linked, monkeypa
     assert ("dataset", ["Davis dataset"]) in seen and all("F1" not in labels for _, labels in seen if _ != "system")
     assert (decisions["a"].dataset, decisions["a"].benchmark) == ("ds-davis", "bench")
     assert decisions["d"].dataset is None  # a value with no reading keeps what its labels gave
+
+
+def test_records_writes_the_listed_data_only_when_switched_on(linked, monkeypatch):
+    inputs, _ = read_inputs()
+    asked: list = []
+    kiba = data_records.entry_id("dataset", "KIBA")
+
+    def build(doc, *args, data=None, **kwargs):
+        asked.append(data)
+        found = [data(r) for r in doc["records"]] if data else []
+        target = next((f["data"] for f in found if f), "src-x")
+        rows = [
+            {
+                "id": "ev1",
+                "kind": "evaluation",
+                "name": "e",
+                "status": "needs_review",
+                "links": [{"relation": "system", "target_id": "src-x"}, {"relation": "data", "target_id": target}],
+            },
+            {
+                "id": "r1",
+                "kind": "result",
+                "name": "r",
+                "status": "needs_review",
+                "links": [{"relation": "evaluation", "target_id": "ev1"}],
+            },
+        ]
+        return {"records": rows, "entity_requests": [], "metric_requests": [], "counts": {"written": 1}, "fates": []}
+
+    linked.settings.update(
+        writer=lambda: types.SimpleNamespace(build=build, Vocab=lambda: "V", WRITER="kb/intake/records.py"),
+        session=lambda cap: types.SimpleNamespace(spent=0.0),
+        results=lambda preds, title, session: {},
+        paper_files=lambda work: [],
+    )
+    listed = Cast(work_id="doi:10.1/x", caster="local:m", data=[DataSource(name="KIBA", printed=["T1"])])
+    stage = records.RecordsStage()
+    off = stage.run(make_work(), {**inputs, "cast": listed}, linked)
+    assert asked == [None] and "data_made" not in off.counts and "data_records" not in stage.settings()
+    assert data_records.__file__ not in map(str, stage.code_files())
+    monkeypatch.setenv("PIPELINE_DATA_RECORDS", "1")
+    assert records.data_named() and not records.data_named({"PIPELINE_DATA_RECORDS": "off"})
+    assert stage.settings()["data_records"] == "on" and data_records.__file__ in map(str, stage.code_files())
+    on = stage.run(make_work(), {**inputs, "cast": listed}, linked)
+    assert isinstance(on, RecordBatch) and on.counts["data_made"] == 1 and on.counts["values_on_named_data"] >= 1
+    written = {r.id: r for r in on.records}
+    assert written[kiba].kind == "dataset" and written[kiba].attributes["promoted_by"].startswith(
+        "kb/intake/records.py"
+    )
+    scored = stage.evaluate(make_work(), on, inputs, linked)
+    assert scored.metrics["evaluations_without_whole"] == 0 and scored.metrics["data_made"] == 1
+    # no list, nothing asked
+    stage.run(make_work(), {**inputs, "cast": Cast(work_id="doi:10.1/x")}, linked)
+    assert asked[-1] is None
+    lost = RecordBatch(work_id="doi:10.1/x", records=[r for r in on.records if r.id != kiba])
+    assert stage.evaluate(make_work(), lost, inputs, linked).status == "fail"

@@ -543,8 +543,13 @@ def mention(pred: dict, source_id: str, title: str, vocab: "Vocab | None" = None
 
 
 def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Vocab, captions=None, decide=None, reuse=None, systems=None,
-          metrics=None) -> dict:
-    """`metrics(headings)` names the metric of headings the writer's own rules cannot name, as
+          metrics=None, data=None) -> dict:
+    """`data(pred)` says what a value was measured on by the paper's own list of its data
+    (kb/pipeline/data_records.py): {"data": a dataset or part record, "benchmark": a benchmark
+    record, "subset": the part's name}, each or all None. The evaluation then links to that data
+    record, and no subset is made for its protocol. An evaluation the store already holds
+    (`reuse`) keeps the data it has.
+    `metrics(headings)` names the metric of headings the writer's own rules cannot name, as
     {heading id: {"metric", "direction", "by"}} (link_metric.decide, once per paper). A heading is
     {"id", "paper", "labels", "caption", "context"}, context being the sentences of the paper's text
     results that hold the label; where it names no concept the measure stays source-defined.
@@ -565,7 +570,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "beside_the_paper": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "same_labels_other_panel": 0, "duplicate_other_value": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "same_labels_other_panel": 0, "duplicate_other_value": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0, "dataset_from_the_papers_list": 0}
     seen: dict[tuple, str] = {}  # the value first written under each (evaluation, metric, qualifier)
     # What became of each value, for a person reading a run: written (as which result, with the metric
     # and the system label and which rule gave each) or dropped, and why.
@@ -774,8 +779,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             req.setdefault("named", read_as)
             req.setdefault("quote", (match.get("system_quote") or "").strip())
 
-        benchmark = match.get("benchmark")
         proto_id = f"intake-{work}-protocol-{short(group)}"
+        subset_id = f"intake-{work}-subset-{short(group)}"
+        # the evaluation as it is written without the paper's data list: one the store holds stays as it is
+        held_before = f"intake-{work}-eval-{short(config_id, proto_id, match.get('dataset') or subset_id)}" in (reuse or {})
+        on = (data(pred) if data and not held_before else None) or {}
+        benchmark = match.get("benchmark") or on.get("benchmark")
         name = (pred.get("context") if pred["kind"] != "text" else None) or group.split("#", 1)[1]
         put({"id": proto_id, "kind": "protocol", "name": f"{name}"[:500],
              "description": f"Evaluation reported in {group.replace('#', ', ')}."[:180],
@@ -787,8 +796,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
 
         dataset = match.get("dataset")
         linked_dataset = bool(dataset)
+        if not dataset and on.get("data"):
+            dataset = on["data"]
+            counts["dataset_from_the_papers_list"] += 1
+        named_part = on.get("subset") if dataset == on.get("data") else None
         if not dataset:
-            dataset = put({"id": f"intake-{work}-subset-{short(group)}", "kind": "dataset_subset",
+            dataset = put({"id": subset_id, "kind": "dataset_subset",
                            "name": f"Data of {name}"[:500],
                            "description": f"Source-defined evaluation data for {name[:300].rstrip('.')}.",
                            "status": "needs_review", "facets": {}, "source_ids": [source_id],
@@ -807,7 +820,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                  "links": [{"relation": "assessment", "target_id": proto_id},
                            {"relation": "data", "target_id": dataset},
                            {"relation": "system", "target_id": config_id}],
-                 "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON)},
+                 "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON),
+                                               **({"subset": named_part} if named_part else {})},
                                 "origin": origin_of(pred, caption),
                                 "protocol": name[:500], "source_locator": loc, **stamp,
                                 "missing_metadata": {"budget": {"reason": "unreported"},

@@ -370,6 +370,10 @@
       "@nest": "attributes",
       "@type": "@json"
     },
+    "citation": {
+      "@id": "rb:citation",
+      "@nest": "attributes"
+    },
     "citation_locators": {
       "@id": "rb:citationLocators",
       "@nest": "attributes",
@@ -972,6 +976,11 @@
       "@id": "rb:interpretation",
       "@nest": "attributes"
     },
+    "introduced_by_source": {
+      "@id": "rb:introducedBySource",
+      "@nest": "attributes",
+      "@type": "xsd:boolean"
+    },
     "investigation_url": {
       "@id": "rb:investigationUrl",
       "@nest": "attributes",
@@ -1329,6 +1338,10 @@
     },
     "primary_table_member_sha256": {
       "@id": "rb:primaryTableMemberSha256",
+      "@nest": "attributes"
+    },
+    "printed_names": {
+      "@id": "rb:printedNames",
       "@nest": "attributes"
     },
     "printed_source_cell": {

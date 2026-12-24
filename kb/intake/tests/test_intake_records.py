@@ -832,3 +832,34 @@ def test_the_metric_heading_leaves_out_the_labels_a_table_reading_did_not_use():
     unnamed = {"system": "3DCNN", "row_labels": ["3DCNN", "PSR", "mean R S"], "column_labels": [],
                "reading": {"spare": ["mean R S"]}}
     assert records.heading_of(unnamed, "", "p")["labels"] == ["PSR", "mean R S"]
+
+
+def test_an_evaluation_links_to_the_data_the_papers_own_list_names():
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": [
+        pred("p1", "0.9", ["Net", "AUROC"], address="r1c1"), pred("p2", "0.8", ["Net", "AUROC"], address="r2c1", context="Table 2"),
+        pred("p3", "0.7", ["Net", "AUROC"], address="r3c1", context="Table 3")]}
+    on = {"p1": {"data": "intake-subset-1", "benchmark": "intake-benchmark-1", "subset": "test fold"},
+          "p2": {"data": None, "benchmark": "intake-benchmark-1", "subset": None}}
+    plain = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), data=lambda p: on.get(p["pred_id"]))
+    evals = {r["attributes"]["source_locator"]: r for r in out["records"] if r["kind"] == "evaluation"}
+    first, second, third = (evals[k] for k in sorted(evals))
+    assert {"relation": "data", "target_id": "intake-subset-1"} in first["links"]
+    assert first["attributes"]["comparison"]["subset"] == "test fold" and len(first["attributes"]["comparison"]) == 10
+    # a value the list names only a benchmark for, or nothing, keeps the subset made for its protocol
+    subsets = [r for r in out["records"] if r["kind"] == "dataset_subset"]
+    assert len(subsets) == 2 and "subset" not in second["attributes"]["comparison"]
+    assert third in [r for r in plain["records"] if r["kind"] == "evaluation"]
+    protocols = {r["id"]: r["links"] for r in out["records"] if r["kind"] == "protocol"}
+    assert sorted(len(v) for v in protocols.values()) == [0, 1, 1]
+    assert out["counts"]["dataset_from_the_papers_list"] == 1 and plain["counts"]["dataset_from_the_papers_list"] == 0
+    # a record the link stage found stands, and an evaluation the store holds keeps the data it has
+    found = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {"dataset": "ds-known", "benchmark": "bm-known"},
+                          records.Vocab(), data=lambda p: on.get(p["pred_id"]))
+    assert {x["target_id"] for r in found["records"] if r["kind"] == "evaluation" for x in r["links"] if x["relation"] == "data"} == {"ds-known"}
+    assert all("subset" not in r["attributes"]["comparison"] for r in found["records"] if r["kind"] == "evaluation")
+    before = next(r["id"] for r in plain["records"] if r["kind"] == "evaluation" and r["attributes"]["source_locator"] == first["attributes"]["source_locator"])
+    kept = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), reuse={before: "old-eval"},
+                         data=lambda p: on.get(p["pred_id"]))
+    assert kept["counts"]["evaluation_reused"] == 1 and kept["counts"]["dataset_from_the_papers_list"] == 0
+    assert plain["records"] == records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), data=lambda p: None)["records"]

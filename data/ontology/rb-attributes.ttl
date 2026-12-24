@@ -397,6 +397,14 @@ rb:checkpoints a owl:DatatypeProperty ;
     schema:domainIncludes rb:Model ;
     schema:rangeIncludes rdf:JSON .
 
+rb:citation a owl:DatatypeProperty ;
+    rdfs:label "citation"@en ;
+    rdfs:comment "The citation attribute of benchmark, dataset, dataset subset records."@en ;
+    schema:domainIncludes rb:Benchmark ;
+    schema:domainIncludes rb:Dataset ;
+    schema:domainIncludes rb:DatasetSubset ;
+    schema:rangeIncludes xsd:string .
+
 rb:citationLocators a owl:DatatypeProperty ;
     rdfs:label "citation locators"@en ;
     rdfs:comment "The citation_locators attribute of claim, use case records."@en ;
@@ -1109,6 +1117,14 @@ rb:interpretation a owl:DatatypeProperty ;
     schema:domainIncludes rb:Evaluation ;
     schema:rangeIncludes xsd:string .
 
+rb:introducedBySource a owl:DatatypeProperty ;
+    rdfs:label "introduced by source"@en ;
+    rdfs:comment "The introduced_by_source attribute of benchmark, dataset, dataset subset records."@en ;
+    schema:domainIncludes rb:Benchmark ;
+    schema:domainIncludes rb:Dataset ;
+    schema:domainIncludes rb:DatasetSubset ;
+    schema:rangeIncludes xsd:boolean .
+
 rb:investigationUrl a owl:ObjectProperty ;
     rdfs:label "investigation url"@en ;
     rdfs:comment "The investigation_url attribute of claim records."@en ;
@@ -1580,6 +1596,14 @@ rb:primaryTableMemberSha256 a owl:DatatypeProperty ;
     schema:domainIncludes rb:Result ;
     schema:rangeIncludes xsd:string .
 
+rb:printedNames a owl:DatatypeProperty ;
+    rdfs:label "printed names"@en ;
+    rdfs:comment "The printed_names attribute of benchmark, dataset, dataset subset records."@en ;
+    schema:domainIncludes rb:Benchmark ;
+    schema:domainIncludes rb:Dataset ;
+    schema:domainIncludes rb:DatasetSubset ;
+    schema:rangeIncludes xsd:string .
+
 rb:printedSourceCell a owl:DatatypeProperty ;
     rdfs:label "printed source cell"@en ;
     rdfs:comment "The printed_source_cell attribute of result records."@en ;
@@ -1633,8 +1657,10 @@ rb:profileCorrection a owl:DatatypeProperty ;
 
 rb:promotedBy a owl:DatatypeProperty ;
     rdfs:label "promoted by"@en ;
-    rdfs:comment "The promoted_by attribute of configuration, dataset subset, evaluation, protocol, result records."@en ;
+    rdfs:comment "The promoted_by attribute of benchmark, configuration, dataset, dataset subset, evaluation, protocol, result records."@en ;
+    schema:domainIncludes rb:Benchmark ;
     schema:domainIncludes rb:Configuration ;
+    schema:domainIncludes rb:Dataset ;
     schema:domainIncludes rb:DatasetSubset ;
     schema:domainIncludes rb:Evaluation ;
     schema:domainIncludes rb:Protocol ;

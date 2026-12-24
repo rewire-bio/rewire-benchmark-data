@@ -1,0 +1,225 @@
+"""Records for the data a paper reports its results on (rules R9 to R11 of docs/spec/archive-and-data.md).
+
+The cast stage lists a paper's benchmarks, datasets and their named parts once (`Cast.data`), and
+`cast.measured_on` says which of them each value was measured on. Here each listed entry becomes
+one record: the store's own where the store knows the entry by a name the paper prints, a new one
+otherwise. A new record's id comes from what the entry is, never from where a paper printed it,
+so two papers that name the same dataset write the same record:
+
+    benchmark, dataset   intake-<kind>-<hash of kind, normalised name, version>
+    named part           intake-subset-<hash of the parent's record id, normalised part name>
+
+The writer (kb/intake/records.py) asks `Named.of` for each value and links the value's evaluation
+to the most specific data record, in place of the subset it otherwise makes per protocol.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Callable
+from typing import Any
+
+from kb.pipeline.contracts import DataSource
+
+WHOLE_NAME = 3  # link_match's rank of a known name that is the whole of a label
+KINDS = {"benchmark": "benchmark", "dataset": "dataset", "part": "dataset_subset"}
+DATA_KINDS = ("dataset", "dataset_subset")
+# what a run reports of its data list (rule R10)
+REPORTED = (
+    "data_entries",
+    "data_linked",
+    "data_made",
+    "values_on_named_data",
+    "values_on_a_benchmark_only",
+    "values_unnamed",
+)
+
+
+def normal(name: str) -> str:
+    """A name as its lower-case words and numbers: "CAMEO-2022 " and "cameo 2022" are one name."""
+    return " ".join(re.findall(r"[a-z0-9]+", name.casefold()))
+
+
+def short(*parts: str) -> str:
+    return hashlib.sha256("\u0000".join(parts).encode()).hexdigest()[:12]
+
+
+def entry_id(kind: str, name: str, version: str = "") -> str:
+    """The id of a benchmark or dataset the pipeline writes (rule R10)."""
+    return f"intake-{kind}-{short(kind, normal(name), normal(version))}"
+
+
+def part_id(parent: str, name: str) -> str:
+    """The id of a named part: its parent's record and its own name (rule R10)."""
+    return f"intake-subset-{short(parent, normal(name))}"
+
+
+class Named:
+    """The records of one paper's data list, made as values ask for them.
+
+    `candidates(item, catalogue, slot)` is link_match.candidates. `known` holds the store's
+    records by id, so that a record another paper already wrote under the same id is added to
+    and not written over."""
+
+    def __init__(
+        self,
+        data: list[DataSource],
+        on: dict[str, list[str]],
+        catalogue: Any,
+        candidates: Callable[..., list],
+        source_id: str,
+        known: dict[str, dict] | None = None,
+    ):
+        self.entries = {d.name: d for d in data}
+        self.on = on
+        self.catalogue = catalogue
+        self.candidates = candidates
+        self.source_id = source_id
+        self.known = known or {}
+        self.resolved: dict[str, tuple[str, str]] = {}  # entry name to (record id, record kind)
+        self.records: dict[str, dict] = {}  # the records made, by id
+        self.linked: set[str] = set()  # entries the store already holds
+        self.counts = {"values_on_named_data": 0, "values_on_a_benchmark_only": 0, "values_unnamed": 0}
+
+    def stored(self, entry: DataSource) -> str | None:
+        """The store's record of an entry: one whose name is the whole of a name the paper prints."""
+        slot = "benchmark" if entry.kind == "benchmark" else "dataset"
+        item = {"labels": [entry.name, *entry.printed], "locator": "", "paper_title": "", "paper": self.source_id}
+        for rank, entity, _ in self.candidates(item, self.catalogue, slot):
+            if rank[0] >= WHOLE_NAME:
+                return entity
+        return None
+
+    def record(self, name: str, seen: frozenset[str] = frozenset()) -> tuple[str, str]:
+        """The record of a listed name, as (id, kind): matched in the store first, else made, its
+        whole before it. A parent the list does not hold is a dataset of that name."""
+        if name in self.resolved:
+            return self.resolved[name]
+        entry = self.entries.get(name) or DataSource(name=name, kind="dataset")
+        found = self.stored(entry)
+        if found:
+            self.linked.add(name)
+            kind = self.catalogue.store.records[found]["kind"]
+            self.resolved[name] = (found, kind)
+            return self.resolved[name]
+        kind = KINDS.get(entry.kind, "dataset")
+        whole = entry.part_of.strip() if kind == "dataset_subset" else ""
+        links: list[dict] = []
+        if whole and whole != name and whole not in seen:
+            parent, parent_kind = self.record(whole, seen | {name})
+            record_id = part_id(parent, entry.name)
+            # A part belongs to data of its own group (rule R9). Under a benchmark the store holds
+            # it is data used in that benchmark; under a benchmark made here it carries no link,
+            # since only an evaluation assessed under that benchmark keeps the benchmark public.
+            if parent_kind in DATA_KINDS:
+                links = [{"relation": "part_of", "target_id": parent}]
+            elif whole in self.linked:
+                links = [{"relation": "used_in", "target_id": parent}]
+        else:
+            # a part whose whole the paper does not name stands as a dataset of its own
+            kind = "dataset" if kind == "dataset_subset" else kind
+            record_id = entry_id(kind, entry.name)
+        self.records[record_id] = self.written(record_id, kind, entry, links)
+        self.resolved[name] = (record_id, kind)
+        return self.resolved[name]
+
+    def written(self, record_id: str, kind: str, entry: DataSource, links: list[dict]) -> dict:
+        before = self.known.get(record_id)
+        if before:
+            # another paper wrote this record: this paper adds itself and the spellings it prints
+            attributes = dict(before.get("attributes") or {})
+            spelled = list(dict.fromkeys([*(attributes.get("printed_names") or []), *entry.printed]))
+            if spelled:
+                attributes["printed_names"] = spelled
+            sources = list(dict.fromkeys([*(before.get("source_ids") or []), self.source_id]))
+            return {**before, "source_ids": sources, "attributes": attributes}
+        what = entry.what.strip().rstrip(".")
+        described = f"{what}." if what else f"Named in {self.source_id} as data its results were measured on."
+        cited = entry.citation.strip()
+        missing = {} if cited else {"citation": {"reason": "unreported"}}
+        if kind == "dataset":
+            missing["accession"] = {"reason": "unextracted"}
+        return {
+            "id": record_id,
+            "kind": kind,
+            "name": entry.name[:500],
+            "description": described[:500],
+            "status": "needs_review",
+            "facets": {},
+            "source_ids": [self.source_id],
+            "links": links,
+            "attributes": {
+                **({"printed_names": list(dict.fromkeys(entry.printed))} if entry.printed else {}),
+                **({"citation": cited[:500]} if cited else {}),
+                "introduced_by_source": bool(entry.own),
+                "missing_metadata": missing,
+            },
+        }
+
+    def of(self, pred: dict) -> dict | None:
+        """What a value was measured on: {"data": the most specific data record or None,
+        "benchmark": a benchmark it names or None, "subset": the part's name or None}. None when
+        the list names nothing for the value."""
+        names = self.on.get(pred["pred_id"]) or []
+        if not names:
+            self.counts["values_unnamed"] += 1
+            return None
+        found = [(name, *self.record(name)) for name in names]
+        data = next(((name, rid, kind) for name, rid, kind in found if kind in DATA_KINDS), None)
+        benchmark = next((rid for _, rid, kind in found if kind == "benchmark"), None)
+        self.counts["values_on_named_data" if data else "values_on_a_benchmark_only"] += 1
+        return {
+            "data": data[1] if data else None,
+            "benchmark": benchmark,
+            "subset": data[0] if data and data[2] == "dataset_subset" else None,
+        }
+
+    def summary(self) -> dict[str, int]:
+        """What a run reports: entries linked to a store record, records made, values left unnamed."""
+        return {
+            "data_entries": len(self.entries),
+            "data_linked": len(self.linked),
+            "data_made": len(self.records),
+            **self.counts,
+        }
+
+
+def used(records: list[dict], made: dict[str, dict], writer: str) -> list[dict]:
+    """The made records a batch rests on: those its records link to, and the wholes above them."""
+    todo = [x["target_id"] for r in records for x in r.get("links") or []]
+    out: dict[str, dict] = {}
+    while todo:
+        cur = todo.pop()
+        if cur in made and cur not in out:
+            record = made[cur]
+            attributes = {"promoted_by": f"{writer} from the paper's list of its data", **record["attributes"]}
+            out[cur] = {**record, "attributes": attributes}
+            todo += [x["target_id"] for x in record["links"]]
+    return [out[k] for k in sorted(out)]
+
+
+def without_whole(records: list[dict], known: dict[str, dict]) -> list[str]:
+    """Evaluations of a batch whose data rests on a record that is neither in the batch nor in the
+    store: the data record itself, or a whole above it. Such an evaluation would fall out of the
+    public set with the part (rule R11), so a batch must have none."""
+    by_id = {r["id"]: r for r in records}
+    out = []
+    for record in records:
+        if record["kind"] != "evaluation":
+            continue
+        todo = [x["target_id"] for x in record.get("links") or [] if x["relation"] == "data"]
+        seen: set[str] = set()
+        while todo:
+            cur = todo.pop()
+            if cur not in by_id and cur not in known:
+                out.append(record["id"])
+                break
+            if cur not in seen:
+                seen.add(cur)
+                todo += [
+                    x["target_id"]
+                    for x in (by_id.get(cur) or {}).get("links") or []
+                    if x["relation"] in ("part_of", "used_in")
+                ]
+    return out

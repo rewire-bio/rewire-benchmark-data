@@ -22,7 +22,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from kb.pipeline import arrows, headings, legacy, readings
+from kb.pipeline import arrows, data_records, headings, legacy, readings
 from kb.pipeline.agent import blocks, harness, step
 from kb.pipeline.agent import cast as casting
 from kb.pipeline.contracts import Cast, EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
@@ -36,6 +36,20 @@ METRICS = "linking/link_metric.py"
 SYSTEMS = [legacy.KB / "intake/systems.py", legacy.KB / "intake/prompts/systems.md"]
 RESULTS = [legacy.KB / "intake/results.py", legacy.KB / "intake/prompts/results.md"]
 GATE = "PIPELINE_RESULTS_GATE"
+
+
+DATA_RECORDS = "PIPELINE_DATA_RECORDS"  # set to 1: the data the cast lists becomes dataset and benchmark records
+
+
+def data_named(environ: dict[str, str] | None = None) -> bool:
+    """Whether a value's evaluation links to a record of the data the paper's own list names
+    (kb/pipeline/data_records.py): only when PIPELINE_DATA_RECORDS is set, and the cast lists data."""
+    return ((os.environ if environ is None else environ).get(DATA_RECORDS) or "").strip().lower() not in (
+        "",
+        "0",
+        "off",
+        "false",
+    )
 
 
 def gated(environ: dict[str, str] | None = None) -> bool:
@@ -153,6 +167,7 @@ class RecordsStage(Stage):
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
         gate = {**({} if gated() else {"results_gate": "off"}), **reader(), **cast_setting()}
+        gate = {**gate, **({"data_records": "on"} if data_named() else {})}
         if not agent:
             return {**gate, **self.model_route()}
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
@@ -171,6 +186,7 @@ class RecordsStage(Stage):
             *([Path(readings.__file__), Path(blocks.__file__)] if reader() else []),
             # how a value is held against the paper's cast
             *([Path(casting.__file__)] if cast_setting() else []),
+            *([Path(data_records.__file__)] if data_named() else []),
             legacy.KB / WRITER,
             *SYSTEMS,
             *RESULTS,
@@ -208,6 +224,18 @@ class RecordsStage(Stage):
                 extraction = casting.applied(extraction, cast)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
+        named = None
+        listed = inputs.get("cast")
+        if data_named() and isinstance(listed, Cast) and listed.data:
+            # the paper's own list of its data: each value's evaluation links to the record of what it names
+            named = data_records.Named(
+                listed.data,
+                casting.measured_on(extraction, listed),
+                cat,
+                legacy.module("link_match").candidates,
+                source_id,
+                cat.store.records,
+            )
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
         title = made["name"] if made else (cat.store.records.get(source_id) or {}).get("name", "")
         vocab = ctx.settings.get("vocab") or w.Vocab()
@@ -262,6 +290,7 @@ class RecordsStage(Stage):
                 reuse=ctx.settings.get("reuse_evaluations"),
                 systems=lambda candidates, paper: judge(candidates, paper, session),
                 metrics=metrics,
+                **({"data": named.of} if named else {}),
             )
         except (llm.BudgetExceeded, harness.BudgetExceeded) as stop:
             raise Stop(str(stop)) from stop
@@ -273,6 +302,9 @@ class RecordsStage(Stage):
             settled = getattr(runner, "settled", 0.0) if runner else 0.0
             ctx.budget.own(settled)
             ctx.budget.charge(session.spent + (runner.spent if runner else 0.0) - settled)
+        if named:
+            out["records"] = [*out["records"], *data_records.used(out["records"], named.records, w.WRITER)]
+            out["counts"] = {**out["counts"], **named.summary()}
         held = {r.pred_id: (r.model_extra or {}).get("cast") for r in extraction.records}
         held = {k: v for k, v in held.items() if v}
         return RecordBatch(
@@ -325,10 +357,21 @@ class RecordsStage(Stage):
             "entity_requests": len(output.entity_requests),
             "metric_requests": len(output.metric_requests),
             "system_linked": output.counts.get("system_linked"),
+            # an evaluation whose data, or a whole above it, is in neither the batch nor the store
+            "evaluations_without_whole": len(
+                data_records.without_whole([r.model_dump() for r in output.records], known)
+            ),
+            **{k: output.counts[k] for k in data_records.REPORTED if k in output.counts},
         }
         problems = [
             m
-            for m in ("dangling_links", "results_without_evaluation", "not_needs_review", "wrong_address")
+            for m in (
+                "dangling_links",
+                "results_without_evaluation",
+                "not_needs_review",
+                "wrong_address",
+                "evaluations_without_whole",
+            )
             if metrics[m]
         ]
         return EvalResult(
