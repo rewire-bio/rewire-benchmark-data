@@ -814,3 +814,7 @@ def test_the_metric_heading_leaves_out_the_labels_a_table_reading_did_not_use():
     assert records.heading_of(pred, "", "p")["labels"] == ["fold 2", "F1"]
     assert records.heading_of({**pred, "reading": {}}, "", "p")["labels"] == ["fold 2", "run_7.csv", "F1"]
     assert records.heading_of({**pred, "reading": None}, "", "p")["labels"] == ["fold 2", "run_7.csv", "F1"]
+    # the reading named no quantity: an unused label is all that can name it
+    unnamed = {"system": "3DCNN", "row_labels": ["3DCNN", "PSR", "mean R S"], "column_labels": [],
+               "reading": {"spare": ["mean R S"]}}
+    assert records.heading_of(unnamed, "", "p")["labels"] == ["PSR", "mean R S"]
