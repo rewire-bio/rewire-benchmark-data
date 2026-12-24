@@ -51,7 +51,10 @@ def judge(preds: list[dict], title: str, session, model: str = MODEL) -> dict[tu
     system = PROMPT.read_text("utf-8")
     out: dict[tuple[str, str], str] = {}
     for key, members in sorted(groups.items()):
-        caption = next((m.get("caption") or m.get("context") for m in members if m.get("caption") or m.get("context")), "")
+        # a chart's caption is carried apart from the values' own (`figure_caption`): it says what the chart
+        # shows, not what each value measures, so only this question reads it
+        told = [m.get("caption") or m.get("figure_caption") or m.get("context") for m in members]
+        caption = next((c for c in told if c), "")
         text = question(title, key[1] or "not named", members[0]["kind"], caption, members)
         answer = session.ask(model, system, [{"type": "text", "text": text}], SCHEMA, 0, effort="low", max_tokens=2000)
         data = answer["data"] or {}

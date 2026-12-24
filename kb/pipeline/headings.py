@@ -127,8 +127,10 @@ def captioned(doc: Extraction, document: Document) -> Extraction:
     read from a table's markup carries no caption, and the caption is often the one place that
     names the metric ("... measured by Adjusted Rand Index (ARI)" over columns "0 | 1 | 2"). A table
     of an HTML article takes the caption of the figure it is printed in. A value read from a chart
-    takes the passage that starts with its figure's name ("Extended Data Fig. 5 | Codon usage ..."):
-    it says what the chart shows, which the gate and the metric step cannot tell from the labels."""
+    takes the passage that starts with its figure's name ("Extended Data Fig. 5 | Codon usage ...")
+    as `figure_caption`: it says what the chart shows, which the results gate cannot tell from the
+    labels. It is kept apart from `caption` because it names no one value's metric: read as one, a
+    chart of standard deviations took the metric its caption names."""
     figures = figure_captions(document)
     captions = {
         (c.address.file, c.address.value): caption
@@ -141,7 +143,7 @@ def captioned(doc: Extraction, document: Document) -> Extraction:
     named = captions_by_name(document, {(r.file or "", extra(r, "figure_id")) for r in charts})
     for record in charts:
         if caption := named.get((record.file or "", extra(record, "figure_id"))):
-            changed[record.pred_id] = record.model_copy(update={"caption": caption})
+            changed[record.pred_id] = record.model_copy(update={"figure_caption": caption})
     for record in doc.records:
         at = record.printed_at
         caption = captions.get((at.file, at.value)) if at else None

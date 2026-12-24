@@ -1360,14 +1360,17 @@ def test_a_table_value_without_a_caption_takes_the_stored_tables():
         {"pred_id": "m", "kind": "figure", "value": "0.9", "labels": ["Net"], "figure_id": "panel"},
     ]
     doc = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
-    out = {r.pred_id: r.model_dump().get("caption") for r in headings.captioned(doc, document).records}
+    told = headings.captioned(doc, document).records
+    out = {r.pred_id: r.model_dump().get("figure_caption") for r in told}
     assert out == {
         "e": "Extended Data Fig. 5 | Codon usage heatmap.",
         "f": "Figure 2. Accuracy by model.",
         "g": None,
-        "k": "Own.",
+        "k": None,
         "m": None,
     }
+    # kept apart from the values' own caption, which the metric rules read
+    assert [r.model_dump().get("caption") for r in told] == [None, None, None, "Own.", None]
 
 
 UNDER = (
