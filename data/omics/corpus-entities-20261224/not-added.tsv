@@ -1,0 +1,119 @@
+kind	name	papers	reason
+system	BERT	136	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	PDB	108	one resource with another proposal, added as a printed name
+system	AlphaFold	104	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	UMAP	63	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	t-SNE	47	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Scikit-learn	44	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	250 million protein sequences	43	not a named dataset
+system	RDKit	36	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	GPT	34	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	RF	31	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Foldseek	31	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	ESM	31	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	hg38	31	one resource with another proposal, added as a printed name
+system	SVM	30	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	BLAST	28	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	LoRA	28	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	FlashAttention	28	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	PyTorch	28	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Mamba	26	a system: needs a kind (model, method, baseline or pipeline) and a description first
+metric	ipTM	25	a metric: belongs in the metric vocabulary, not the record store
+system	RoPE	25	a system: needs a kind (model, method, baseline or pipeline) and a description first
+task	Disease variant prediction	24	a task: needs a description first
+system	ProteinBERT	22	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Boltz-1	21	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	AF2	21	a system: needs a kind (model, method, baseline or pipeline) and a description first
+metric	top-1	21	a metric: belongs in the metric vocabulary, not the record store
+system	ChatGPT	21	a system: needs a kind (model, method, baseline or pipeline) and a description first
+metric	PR-AUC	20	a metric: belongs in the metric vocabulary, not the record store
+system	GPT-3	20	a system: needs a kind (model, method, baseline or pipeline) and a description first
+task	RNA secondary structure prediction	20	the store holds it
+metric	Tanimoto similarity	19	a metric: belongs in the metric vocabulary, not the record store
+system	DeepSEA	19	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	RoFormer	19	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	ProGen	18	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	scGen	17	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	SIRIUS	17	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	LightGBM	17	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	CD-HIT	17	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Ensembl Variant Effect Predictor	17	a system: needs a kind (model, method, baseline or pipeline) and a description first
+metric	top-10	16	a metric: belongs in the metric vocabulary, not the record store
+metric	MSA depth	16	a metric: belongs in the metric vocabulary, not the record store
+dataset	ATLAS	16	not a named dataset
+dataset	SwissProt	16	one resource with another proposal, added as a printed name
+system	GSEA	15	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	GPT-2	15	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	HHblits	15	a system: needs a kind (model, method, baseline or pipeline) and a description first
+task	MLM task	15	a task: needs a description first
+system	Perturb-seq	15	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	LLaMA	15	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	Human Gene Mutation Database	15	one resource with another proposal, added as a printed name
+dataset	UniRef clusters	15	same resource as another proposal, spelling not kept
+system	DiffDock	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Evo 2 40B	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	U-Net	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Ensembl VEP	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	GEO	14	one resource with another proposal, added as a printed name
+system	SAMtools	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	BRCA1	14	not a named dataset
+dataset	ImageNet	14	not a named dataset
+metric	ROC curve	14	a metric: belongs in the metric vocabulary, not the record store
+dataset	Genome Aggregation Database	14	one resource with another proposal, added as a printed name
+system	SPOT-RNA	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	UFold	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	RNAstructure	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	TCGA	13	one resource with another proposal, added as a printed name
+metric	Jaccard index	13	a metric: belongs in the metric vocabulary, not the record store
+system	Gemini	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Bowtie 2	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
+metric	PAE	13	a metric: belongs in the metric vocabulary, not the record store
+system	PEFT	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	PSI-BLAST	13	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	AIDO	12	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	MXfold2	12	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	CAGE	12	not a named dataset
+dataset	OAS	12	one resource with another proposal, added as a printed name
+metric	pTM	12	a metric: belongs in the metric vocabulary, not the record store
+system	Leiden clustering	12	a system: needs a kind (model, method, baseline or pipeline) and a description first
+metric	average AUC	12	a metric: belongs in the metric vocabulary, not the record store
+system	CD-HIT-EST	12	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	ClinVar data	12	same resource as another proposal, spelling not kept
+metric	ipTM score	12	one resource with another proposal, added as a printed name
+system	FlashAttention-2	12	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Caduceus-Ph	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	bpRNA-1m	11	one resource with another proposal, added as a printed name
+system	ALiBi	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	GRU	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	EquiBind	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	RoseTTAFold	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Claude	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	GVP	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	DESeq2	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+task	RNA structure prediction	11	a task: needs a description first
+metric	Mann-Whitney U test	11	a metric: belongs in the metric vocabulary, not the record store
+system	Extended-connectivity fingerprints	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	Long short-term memory	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+metric	IC50	11	a metric: belongs in the metric vocabulary, not the record store
+system	PyMOL	11	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	GO	10	same resource as another proposal, spelling not kept
+system	TF-MoDISco	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	MIST-CF	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+benchmark	GUE benchmark	10	the store holds it
+dataset	TR0	10	a part of a dataset, which the pipeline writes under its whole
+metric	R2 score	10	a metric: belongs in the metric vocabulary, not the record store
+system	GearNet	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	STAR	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	ESM2-3B	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	MAFFT	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+system	SHAP	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	TS0	10	a part of a dataset, which the pipeline writes under its whole
+dataset	Ensembl database	10	same resource as another proposal, spelling not kept
+dataset	AlphaFoldDB	10	one resource with another proposal, added as a printed name
+dataset	Muscle	10	not a named dataset
+system	PyRosetta	10	a system: needs a kind (model, method, baseline or pipeline) and a description first
+dataset	ClinVar variants	10	same resource as another proposal, spelling not kept
+dataset	GRCh38 reference genome	10	one resource with another proposal, added as a printed name
+dataset	Pfam	10	the store holds it
+dataset	hg19	10	one resource with another proposal, added as a printed name
+system	GPT-3.5	9	a system: needs a kind (model, method, baseline or pipeline) and a description first
