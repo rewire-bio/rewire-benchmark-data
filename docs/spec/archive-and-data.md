@@ -556,6 +556,8 @@ The fields of each record kind, the link relations and the public set are fixed 
 | R6 | A result added from now on MUST hold the `Address` of its value in `locator.address`. `source_locator` is the readable form of `locator`. The address is not part of the record's id. | Gap G4. Results the pipeline writes: `kb/pipeline/tests/test_stages.py::test_records_eval_fails_when_a_value_loses_its_address` |
 | R7 | Results stored before R6 SHOULD be given addresses where their locator can be resolved. Their values and ids MUST NOT change. | Gap G11 |
 | R8 | Only public records MAY enter a release, the graph, a board or a discrepancy check. | `tests/public-records.test.ts::matches kb/queries.py public_ids on the fixture store` |
+| R9 | A named benchmark is a `benchmark` record, a named dataset a `dataset`, and a named part of one (a subset, split or sample set) a `dataset_subset` that is `part_of` the dataset or part it belongs to. `part_of` MUST link data to data or an assessment to an assessment, never across; a benchmark reaches its data through `uses_data`. | `tests/omics-relation-parity.test.ts::lets a part belong to a whole of its own group only` |
+| R11 | A `needs_review` dataset or benchmark the pipeline wrote (id `intake-...`) MUST be public only while a public evaluation links to it or a public record is `part_of` it. | `tests/public-records.test.ts::keeps a dataset or benchmark the pipeline wrote only while a public evaluation or part rests on it`, `kb/tests/test_public_ids.py::test_a_dataset_the_pipeline_wrote_is_public_only_with_a_public_evaluation_or_part` |
 
 ## 9. Folders in the bucket
 

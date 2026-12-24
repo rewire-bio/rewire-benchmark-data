@@ -216,13 +216,17 @@ def load_report(path: str | None, db_path: str) -> dict:
 
 
 NEEDS_REVIEW_EVAL_TARGETS = frozenset({"configuration", "protocol", "dataset_subset"})
+# A dataset or benchmark the pipeline wrote from a paper's own list of its data (rule R11): its id says so.
+PIPELINE_WRITTEN = frozenset({"dataset", "benchmark"})
+PIPELINE_ID = "intake-"
 
 
 def public_ids(rows, sources, links) -> set[str]:
     """The records the graph holds: not excluded or disputed, a result only once checked,
     a needs_review evaluation only with a public result, a needs_review configuration, protocol or
-    dataset_subset only with a public evaluation linking to it, and nothing that cites or links
-    to a record left out. rows are (id, kind, name, status)."""
+    dataset_subset only with a public evaluation linking to it, a needs_review dataset or benchmark
+    the pipeline wrote (id `intake-...`) only with a public evaluation or a public part linking to
+    it, and nothing that cites or links to a record left out. rows are (id, kind, name, status)."""
     kind_of = {r: kind for r, kind, _, _ in rows}
     status_of = {r: status for r, _, _, status in rows}
     refs: dict[str, set[str]] = defaultdict(set)
@@ -230,6 +234,8 @@ def public_ids(rows, sources, links) -> set[str]:
     result_evals: dict[str, set[str]] = defaultdict(set)
     target_evals: dict[str, set[str]] = defaultdict(set)
     eval_targets: dict[str, set[str]] = defaultdict(set)
+    whole_parts: dict[str, set[str]] = defaultdict(set)
+    part_wholes: dict[str, set[str]] = defaultdict(set)
     for record_id, source_id in sources:
         refs[source_id].add(record_id)
     for from_id, relation, to_id in links:
@@ -240,14 +246,34 @@ def public_ids(rows, sources, links) -> set[str]:
         if kind_of.get(from_id) == "evaluation":
             target_evals[to_id].add(from_id)
             eval_targets[from_id].add(to_id)
+        if relation == "part_of":
+            whole_parts[to_id].add(from_id)
+            part_wholes[from_id].add(to_id)
     blocked = {r for r, kind, _, status in rows if status in ("excluded", "disputed")
                or (kind == "result" and status not in ("source_checked", "reproduced", "superseded"))}
-    for r, kind, _, status in rows:
-        if status == "needs_review":
-            if kind == "evaluation" and not any(res not in blocked for res in eval_results.get(r, ())):
-                blocked.add(r)
-            elif kind in NEEDS_REVIEW_EVAL_TARGETS and not any(ev not in blocked for ev in target_evals.get(r, ())):
-                blocked.add(r)
+
+    def unsupported(r: str) -> bool:
+        """A needs_review record of a gated kind that nothing public rests on."""
+        if status_of.get(r) != "needs_review":
+            return False
+        kind = kind_of.get(r)
+        if kind in NEEDS_REVIEW_EVAL_TARGETS:
+            return not any(ev not in blocked for ev in target_evals.get(r, ()))
+        if kind in PIPELINE_WRITTEN and r.startswith(PIPELINE_ID):
+            return not any(x not in blocked for x in (*target_evals.get(r, ()), *whole_parts.get(r, ())))
+        return False
+
+    # a whole is settled after its parts, so that a part no evaluation uses does not keep it
+    for _ in range(len(rows)):
+        before = len(blocked)
+        for r, kind, _, status in rows:
+            if status == "needs_review" and r not in blocked:
+                if kind == "evaluation" and not any(res not in blocked for res in eval_results.get(r, ())):
+                    blocked.add(r)
+                elif unsupported(r):
+                    blocked.add(r)
+        if len(blocked) == before:
+            break
     queue = list(blocked)
     while queue:
         cur = queue.pop()
@@ -262,16 +288,10 @@ def public_ids(rows, sources, links) -> set[str]:
                 ):
                     blocked.add(ev)
                     queue.append(ev)
-        if kind_of.get(cur) == "evaluation":
-            for target in eval_targets.get(cur, ()):
-                if (
-                    target not in blocked
-                    and status_of.get(target) == "needs_review"
-                    and kind_of.get(target) in NEEDS_REVIEW_EVAL_TARGETS
-                    and not any(ev not in blocked for ev in target_evals.get(target, ()))
-                ):
-                    blocked.add(target)
-                    queue.append(target)
+        for target in (*eval_targets.get(cur, ()), *part_wholes.get(cur, ())):
+            if target not in blocked and unsupported(target):
+                blocked.add(target)
+                queue.append(target)
     return {r for r, *_ in rows} - blocked
 
 
