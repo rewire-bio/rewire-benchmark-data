@@ -364,6 +364,8 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
     assert list(public.stages) == names and [s["stage"] for s in public.overview()["stages"]] == names
     assert "structure" in public.overview()["folders_not_served"]
     assert "structure" not in public.paper(PAPER)["stages"] and public.values(PAPER)["total"] == 3
+    # an eval is scored against answer keys, so a host others can reach does not show it
+    assert all(s["eval"] is None for s in public.paper(PAPER)["stages"])
     assert public.search("model a")["total"] == 5
     for call in (lambda: public.output(PAPER, "structure"), lambda: public.source_tables(PAPER),
                  lambda: public.source_find(PAPER, "AUROC")):  # fmt: skip

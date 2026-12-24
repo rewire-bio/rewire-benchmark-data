@@ -103,6 +103,22 @@ root is a local folder: on the machine that ran the pipeline it is the run's roo
 it is `derived/` pulled from the bucket first (`aws s3 sync s3://$R2_BUCKET/derived/ <root>/derived/`,
 as the `Pipeline run` workflow does).
 
+### One file to publish
+
+`pipeline export` writes the same extracted data as one SQLite file, for a place that holds no root:
+the site's public MCP endpoint reads it as a release asset (`export.py`; specification rule P14).
+
+```sh
+uv run pipeline export --root .pipeline --out extracted.sqlite --index index/
+```
+
+It has one table per kind of row (`paper`, `output`, `value`, `link`, `fate`, `record`, `mention`,
+`reading`, `member`, `data`, `comparison`) and a search table `name`. Each row carries its work id,
+stage, stage version and the code head. Only the fields named in `export.TABLES` are written, no
+text is longer than 300 characters, and the source store, evals, run reports and traces stay out.
+With `--index`, only the works the bucket index lists are exported. A new stage needs an entry in
+`export.ROWS` and `export.TABLES`; a test fails until it has one.
+
 ## How a run decides what to do
 
 Outputs are stored at `<root>/derived/<stage folder>/<version>/` (`.pipeline/` locally, the bucket

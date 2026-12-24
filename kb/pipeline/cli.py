@@ -16,6 +16,8 @@
     uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
                                                              # and an agent's verdict on those without
     uv run pipeline serve --root .pipeline                   # every stored output, over MCP (serve.py)
+    uv run pipeline export --root .pipeline --out extracted.sqlite --index index/
+                                                             # the extracted data as one file to publish (export.py)
 
 Outputs go to <root>/derived/<stage>/<version>/<paper>.json and the run report to
 <root>/derived/runs/<run>.json. A run writes what it is doing, as it does it, to the log and to
@@ -33,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from kb.pipeline import corpus, e2e, events, legacy, runner, trace
+from kb.pipeline import export as export_mod
 from kb.pipeline import mentions as mentions_mod
 from kb.pipeline import serve as serve_mod
 from kb.pipeline import works as works_mod
@@ -259,7 +262,14 @@ def main(argv: list[str] | None = None) -> int:
         "--host", default="127.0.0.1", help="on a host other machines reach, the text of archived files is left out"
     )
     served.add_argument("--port", type=int, default=8765)
+    exported = sub.add_parser("export", help="write the extracted data of a root as one SQLite file to publish")
+    exported.add_argument("--root", type=Path, default=ROOT / ".pipeline")
+    exported.add_argument("--out", type=Path, required=True)
+    exported.add_argument("--index", type=Path, help="the bucket index folder; only the works it lists are exported")
     args = ap.parse_args(argv)
+    if args.command == "export":
+        print(json.dumps(export_mod.export(args.root, args.out, runner.commit(), args.index, runner.now()), indent=1))
+        return 0
     if args.command == "serve":
         return serve_mod.serve(args.root, args.transport, args.host, args.port)
 

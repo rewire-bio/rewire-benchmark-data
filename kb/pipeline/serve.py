@@ -337,7 +337,8 @@ class Derived:
                 "reason": env.reason,
                 "created_at": env.created_at,
                 "cost_usd": env.cost_usd,
-                "eval": env.eval.model_dump() if env.eval else None,
+                # an eval is scored against answer keys, so it is shown on this machine only
+                "eval": env.eval.model_dump() if env.eval and self.text else None,
                 "holds": counts(env.payload),
                 "other_versions": [r["version"] for r in found if r["version"] != env.version],
             })  # fmt: skip
