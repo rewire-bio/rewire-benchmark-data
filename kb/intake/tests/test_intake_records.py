@@ -316,6 +316,7 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
     assert [f["label"] for f in made["fates"]] == ["GNN", "3DCNN", "SMP"] and made["fates"][0]["metric_label"] == "SMP"
     assert records.read_column(tasks[0], {"system": "known"}, "GNN") == "" and records.read_column(tasks[0], {}, "") == ""
     assert records.read_column({**tasks[0], "system": "Other"}, {}, "GNN") == ""
+    assert records.read_column({**tasks[0], "column_labels": ["GNN", "low"]}, {}, "gnn") == "GNN"
     key, vote = {records.table_key(rows[1])}, {"system_label": "Other-Y", "by": "position"}
     assert records.voted(rows[1], vote, "", key) and records.voted(rows[1], vote, "other y", key)
     assert not records.voted(rows[1], vote, "SpliceAI2", key) and not records.voted(rows[1], vote, "", set())

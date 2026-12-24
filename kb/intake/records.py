@@ -276,14 +276,14 @@ def voted(pred: dict, chosen: dict, name: str, tables: set) -> bool:
 
 
 def read_column(pred: dict, chosen: dict, name: str) -> str:
-    """The innermost column label of a table value, where the link stage found no record and read
-    that label as the value's system by name ("GNN" over rows of tasks, in a table none of whose
-    models the database knows), and the extractor's system is only the row label it gives by
-    default. "" otherwise."""
-    last = (pred.get("column_labels") or [""])[-1]
+    """The column label of a table value, the innermost first, that the link stage read as the
+    value's system by name where it found no record ("GNN" over rows of tasks, in a table none of
+    whose models the database knows; "gpt-oss-20b" over its columns "low" and "medium"), and the
+    extractor's system is only the row label it gives by default. "" otherwise."""
     own = (pred.get("system") or "").strip()
-    read = pred.get("kind") == "table" and name and not chosen.get("system") and spelling(bare_name(last)) == spelling(name)
-    return last if read and own in (pred.get("row_labels") or []) else ""
+    if pred.get("kind") != "table" or not name or chosen.get("system") or own not in (pred.get("row_labels") or []):
+        return ""
+    return next((x for x in reversed(pred.get("column_labels") or []) if spelling(bare_name(x)) == spelling(name)), "")
 
 
 def table_key(pred: dict) -> tuple:
