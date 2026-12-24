@@ -19,10 +19,9 @@ The stages are taken from `kb.pipeline.stages.default`, so a stage added to the 
 without a change here (specification, rule P12). `Derived` holds the logic and returns plain data;
 `build_server` wraps it as MCP tools.
 
-Extracted data may be public (Tim, 24 December 2026), so the server may listen on any host. What it
-serves is machine-read and unchecked, and every answer says so (rule P12). The text of archived
-files is the one thing that stays private (rule L3): on a host other machines can reach, the
-source store (the structure stage and the `source_` tools) is left out (rule P13).
+Extracted data may be public (Tim, 24 December 2026), so the server may listen on any host. The
+text of archived files is the one thing that stays private (rule L3): on a host other machines can
+reach, the source store (the structure stage and the `source_` tools) is left out (rule P13).
 """
 
 from __future__ import annotations
@@ -51,7 +50,6 @@ MAX_PAGE = 500
 INDEXES_KEPT = 8  # search databases of source stores kept in memory at once
 ENVELOPES_KEPT = 8
 SOURCE = "structure"  # the stage whose output is the text of archived files
-UNCHECKED = "Read by the pipeline and not checked by a person. Not part of any release."
 SEARCH_ROWS = 5000  # matching names read before they are grouped
 
 
@@ -154,17 +152,6 @@ def read_text(path: Path) -> str | None:
         return path.read_text()
     packed = path.with_name(path.name + ".gz")
     return gzip.decompress(packed.read_bytes()).decode() if packed.is_file() else None
-
-
-def marked(value: Any) -> Any:
-    """Records of the records stage, each marked as machine-read beside its own status."""
-    if isinstance(value, list):
-        return [marked(v) for v in value]
-    if isinstance(value, dict) and {"id", "kind", "status"} <= set(value):
-        return {**value, "machine_read": True, "checked": False}
-    if isinstance(value, dict) and isinstance(value.get("records"), list):
-        return {**value, "records": marked(value["records"])}
-    return value
 
 
 class MemoryIndex(source_store.Index):
@@ -319,7 +306,6 @@ class Derived:
             "papers": len({w for works in listing.values() for w in works}),
             "stages": stages,
             "folders_not_served": other,
-            "note": UNCHECKED,
         }
 
     def papers(self, query: str = "", stage: str = "", limit: int = PAGE, offset: int = 0) -> dict[str, Any]:
@@ -381,10 +367,7 @@ class Derived:
             "created_at": env.created_at,
             "inputs": [i.model_dump() for i in env.inputs],
             "path": "/" + path.strip("/"),
-            "note": UNCHECKED,
         }
-        if stage == "records":
-            value = marked(value)
         if isinstance(value, list):
             value, paging = page_of(value, limit, offset)
             out.update(paging)
@@ -424,7 +407,6 @@ class Derived:
             **paging,
             "linked": links is not None,
             "written": batch is not None,
-            "note": UNCHECKED,
         }
 
     # --------------------------------------------------------------------------------- source store
@@ -543,8 +525,7 @@ INSTRUCTIONS = """Everything the paper-to-database pipeline has stored for each 
 (tables and prose, each with an address into the archived file), the values extracted, the names
 found, the table readings, the paper's systems and data, the link decisions and the records written.
 
-These are machine-read outputs that no person has checked. They are not the released knowledge
-graph of reviewed records. Say so when you report from them.
+These are the pipeline's own outputs, as it stored them; a record's `status` says how far it has got.
 
 Suggested order: overview for what is stored; papers to find a paper's id; paper for what each stage
 holds for it; values for its extracted values with their links; output for any stage's stored output

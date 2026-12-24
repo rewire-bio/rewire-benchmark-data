@@ -519,12 +519,11 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 `uv run pipeline serve --root <root>` serves every stored stage output and the source store over the
 Model Context Protocol (`kb/pipeline/serve.py`), read-only. An agent or a program that wants derived
 data asks this server; it does not open files under `derived/`. Extracted data may be served to
-anyone (Tim, 24 December 2026). It is machine-read and unchecked, which every answer says, and it
-is not the release of reviewed records (rule R8). The text of archived files stays private (rule L3).
+anyone (Tim, 24 December 2026). The text of archived files stays private (rule L3).
 
 | Id | Rule | Enforced by |
 | --- | --- | --- |
-| P12 | Every stage's stored output MUST be readable through `pipeline serve` (the source store on its own machine only, rule P13). The server takes its stages from the pipeline's own list, so a new stage is served when it is added. What it returns is machine-read and unchecked: every answer that carries stage output MUST say so and each record of the records stage MUST carry its status and a mark that it is machine-read and not checked, which is how it is told from a reviewed record. | `kb/pipeline/tests/test_serve.py::test_rule_every_stage_of_the_pipeline_is_served`, `kb/pipeline/tests/test_serve.py::test_rule_records_are_marked_as_machine_read_and_every_answer_says_unchecked` |
+| P12 | Every stage's stored output MUST be readable through `pipeline serve` (the source store on its own machine only, rule P13). The server takes its stages from the pipeline's own list, so a new stage is served when it is added. A record is returned as it is stored, with its `status`. | `kb/pipeline/tests/test_serve.py::test_rule_every_stage_of_the_pipeline_is_served`, `kb/pipeline/tests/test_serve.py::test_a_record_is_served_as_it_is_stored` |
 | P13 | `pipeline serve` MUST NOT change anything under the root, and MUST read only the folders of the pipeline's stages under `derived/`: run reports, traces and any answer key a root holds are not served. On a host other machines can reach it MUST NOT serve the source store, which holds the text of archived files (rule L3); the rest of the stage outputs MAY be served to anyone. | `kb/pipeline/tests/test_serve.py::test_rule_the_text_of_archived_files_is_served_on_this_machine_only`, `kb/pipeline/tests/test_serve.py::test_rule_only_stage_folders_are_read`, `kb/pipeline/tests/test_serve.py::test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake` |
 
 ### 8.2 What each stage must do

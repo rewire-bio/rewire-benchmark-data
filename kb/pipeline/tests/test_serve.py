@@ -285,24 +285,19 @@ def test_outputs_gzipped_to_save_room_are_still_served(tmp_path):
         served.output("doi:10.1/gone", "records")
 
 
-def test_rule_records_are_marked_as_machine_read_and_every_answer_says_unchecked(derived):
-    """Rule P12: what the records stage wrote is unchecked, and every record served says so beside its status."""
+def test_a_record_is_served_as_it_is_stored(derived):
     whole = derived.output(PAPER, "records")
-    assert [(r["id"], r["status"], r["machine_read"], r["checked"]) for r in whole["value"]["records"]] == [
-        ("model-a", "needs_review", True, False),
-        ("r1", "needs_review", True, False),
-    ]
-    assert all(r["machine_read"] and not r["checked"] for r in derived.output(PAPER, "records", "/records")["value"])
-    one = derived.output(PAPER, "records", "/records/0")["value"]
-    assert one["machine_read"] and one["checked"] is False and one["status"] == "needs_review"
+    assert whole["value"]["records"][0] == {
+        "id": "model-a",
+        "kind": "model",
+        "name": "Model A",
+        "status": "needs_review",
+    }
     assert derived.output(PAPER, "records", "/fates")["value"][0] == {
         "pred_id": "v1",
         "fate": "written",
         "result": "r1",
     }
-    for seen in (whole, derived.output(PAPER, "extract"), derived.values(PAPER), derived.overview()):
-        assert "not checked by a person" in seen["note"] and "Not part of any release" in seen["note"]
-    assert "not the released knowledge" in serve.INSTRUCTIONS
 
 
 def test_rule_only_stage_folders_are_read(derived, root):

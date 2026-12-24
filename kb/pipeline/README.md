@@ -94,14 +94,11 @@ should find. The server reads the newest output of each stage that ended ok, see
 writes while it is up, reads version folders whose files were gzipped to save room, and writes
 nothing under the root or anywhere else (its search databases are held in memory). It reads only
 the stage folders of the root it is given: run reports, traces and answer keys are not served.
-Each answer says that the data is machine-read and unchecked, and each record of the records stage
-carries `machine_read` and `checked` beside its status.
 
 Extracted data may be public. With `--host 0.0.0.0` (or any host other machines can reach) the
 server offers `overview`, `papers`, `paper`, `output`, `values` and `search` to anyone and leaves
 out the source store, because the text of archived files stays private (specification, rule L3).
-It is not the release of reviewed records, which `rdf-kg-mcp` serves; every answer here says it is
-machine-read and unchecked. The
+The
 root is a local folder: on the machine that ran the pipeline it is the run's root, and anywhere else
 it is `derived/` pulled from the bucket first (`aws s3 sync s3://$R2_BUCKET/derived/ <root>/derived/`,
 as the `Pipeline run` workflow does).
