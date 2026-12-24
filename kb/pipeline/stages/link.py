@@ -64,6 +64,7 @@ AGENT = Path(__file__).resolve().parent.parent / "agent"
 KNOWN = 30  # most of the paper's already linked systems offered to the two-step linker as candidates
 RESOLVE_TOKENS = 32_000  # room for one reply of the two-step linker
 RESOLVE_MODEL = "claude-haiku-5-5"  # the model the context probe scored the two-step linker with
+WHOLE_NAME = 3  # the place a candidate has when a whole label is the record's name (link_match.candidates)
 FREE = "ranked"  # scores the benchmark key when the stage's own matcher costs money
 
 
@@ -336,7 +337,13 @@ class LinkStage(Stage):
             system = out[item["id"]].get("system")
             if system and item["id"] in named_by_reading:
                 found_in = match.system_label(item, cat, system)
-                if resolve.squash(found_in or "") != named_by_reading[item["id"]]:
+                # unless that label is the record's own name and nothing more ("CNN", "ESM-2"): a
+                # known system named outright is surer than where a reading places the subject
+                whole = any(
+                    entity == system and text == found_in and rank[0] == WHOLE_NAME
+                    for rank, entity, text in match.candidates(item, cat, "system")
+                )
+                if resolve.squash(found_in or "") != named_by_reading[item["id"]] and not whole:
                     unsure.add(item["id"])
         for pred_id, found in out.items():
             free = "no record matched by the free matcher" if not found.get("system") else "free match"

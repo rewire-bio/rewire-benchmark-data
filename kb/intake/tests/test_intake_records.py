@@ -793,6 +793,14 @@ def test_a_value_from_a_table_read_as_a_whole_takes_the_reading():
     # a quantity the reading gave no concept goes to the rules and the metric step under its printed name
     assert (fates["p2"]["metric"], fates["p2"]["metric_label"]) == (records.SOURCE_DEFINED, "Frobnication")
     assert [h["labels"] for h in asked] == [["Frobnication"], ["Frac. hits"]] and out["counts"]["source_defined"] == 1
+    # another label that is the whole name of a record the link found outweighs the reading's subject
+    named = {**pred("p5", "0.7", ["Held-out set", "CNN", "AUROC"]), **read("recall", "AUROC"), "system": "Held-out set",
+             "address": "r2c2"}
+    decide = lambda mentions, matches, catalogue: {"p5": {"system": "model-cnn", "system_label": "CNN", "by": "record", "whole": True}}  # noqa: E731
+    over = records.build({**doc, "records": [named]}, "src-x", "", Catalogue(), lambda q, c: {"system": "model-cnn"},
+                         records.Vocab(), decide=decide)
+    assert over["counts"]["reading_subject_overruled"] == 1
+    assert (over["fates"][0]["label"], over["fates"][0]["label_from"], over["fates"][0]["metric"]) == ("CNN", "link", "recall")
     # a generic concept is the metric step's to better; when it names nothing, the reading's stands
     assert not records.told(rows[3])
     assert (fates["p4"]["metric"], fates["p4"]["metric_from"]) == ("proportion", "reading")

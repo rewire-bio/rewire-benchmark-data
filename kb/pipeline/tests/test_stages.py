@@ -1623,6 +1623,11 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
     monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][-1])
     other = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
     assert other["b"].why.startswith("free match, doubted; the table reading said which label names the system")
+    # ... unless that other label is the whole name of the record
+    monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((3, 0), "model-a", item["labels"][-1])])
+    whole = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
+    assert whole["b"].why == "free match; the table reading said which label names the system"
+    monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
     monkeypatch.setattr(match, "system_label", lambda item, cat, entity: None)
     assert (
         "doubted"
