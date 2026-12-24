@@ -1606,7 +1606,7 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
     # the reading named the subject of rows 1 and 2; row 3 is in a block of descriptive numbers
     assert decided["a"].system == "model-b" and decided["a"].labels == ["HS", "HS", "F1"]
     assert decided["a"].why.startswith(
-        "no record matched by the free matcher on the label the table reading said names the system; "
+        "no record matched by the free matcher; the table reading said which label names the system; "
         "the model read 'ToolB'"
     )
     # step one was asked about the subject label alone, not the value's other labels
@@ -1617,20 +1617,24 @@ def test_link_takes_the_system_a_table_reading_named(linked, monkeypatch):
     assert "c" not in decided and "d" in decided
     matched = [text for prompt, text in asked if prompt == resolve.probe.MATCH_PROMPT]
     assert "HS is printed" in matched[0]
-    # a record the free matcher finds under the subject label stands, and no other label is tried
-    tried = []
-
-    def by_name(item, cat):
-        tried.append(item["labels"])
-        return {"system": "model-a" if item["labels"][0] == "ToolA" else None, "dataset": "ds"}
-
-    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", by_name)
-    monkeypatch.setattr(legacy.module("link_match"), "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
+    # a record the free matcher finds in the subject label stands; one found in another label is asked about
+    match = legacy.module("link_match")
+    monkeypatch.setitem(match.MATCHERS, "ranked", lambda item, cat: {"system": "model-a", "dataset": "ds"})
+    monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((9, 0), "model-a", "")])
     free = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
-    assert free["b"].system == "model-a" and ["ToolA"] in tried
-    assert free["b"].why == "free match on the label the table reading said names the system"
-    monkeypatch.setitem(legacy.module("link_match").MATCHERS, "ranked", fake_ranked)
-    monkeypatch.setattr(legacy.module("link_match"), "candidates", fake_candidates)
+    assert free["b"].system == "model-a"
+    assert free["b"].why == "free match; the table reading said which label names the system"
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][-1])
+    other = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
+    assert other["b"].why.startswith("free match, doubted; the table reading said which label names the system")
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: None)
+    assert (
+        "doubted"
+        in next(d for d in link.LinkStage().run(make_work(), inputs, linked).decisions if d.pred_id == "b").why
+    )
+    monkeypatch.setitem(match.MATCHERS, "ranked", fake_ranked)
+    monkeypatch.setattr(match, "candidates", fake_candidates)
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][0])
     # with no reading the stage links as before
     plain = link.LinkStage().run(make_work(), {**inputs, "read": Reading(work_id="doi:10.1/x")}, linked)
     assert {d.pred_id for d in plain.decisions} == {"a", "b", "c", "d"}
