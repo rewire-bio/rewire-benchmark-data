@@ -315,21 +315,32 @@ def test_one_name_for_a_system_the_paper_spells_several_ways():
                  "column_labels": ["AUROC"], "system": "light"})
     rows.append({**pred("g2", "0.96", ["Knownish", "heavy", "AUROC"]), "row_labels": ["Knownish", "heavy"],
                  "column_labels": ["AUROC"], "system": "heavy"})
+    # a known harness after the model's own label, in another table: the model stays the system
+    rows.append({**pred("g3", "0.97", ["1 Model", "Known", "AUROC"], context="Table 2"), "row_labels": ["1 Model", "Known"],
+                 "column_labels": ["AUROC"], "system": "1 Model"})
 
     def decide(items, predictions, catalogue):
         return {"p0": {"system": "m", "system_label": "Cell BLAST", "by": "record", "whole": True},
                 "p5": {"system": "b", "system_label": "BART;", "by": "record", "whole": True},
                 "g1": {"system": "k", "system_label": "Known", "by": "record", "whole": True},
-                "g2": {"system": "k", "system_label": "Knownish", "by": "record"}}
-    matcher = lambda q, c: {"system": {"Cell BLAST": "m", "BART;": "b", "Known": "k", "Knownish": "k"}.get(q["labels"][0])}  # noqa: E731
+                "g2": {"system": "k", "system_label": "Knownish", "by": "record"},
+                "g3": {"system": "k", "system_label": "Known", "by": "record", "whole": True}}
+    matcher = lambda q, c: {"system": {"Cell BLAST": "m", "BART;": "b", "Known": "k", "Knownish": "k"}.get(q["labels"][0])
+                         or ("k" if "1 Model" in q["labels"] else None)}  # noqa: E731
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     out = records.build(doc, "src-x", "T", Catalogue(), matcher, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
     # "BART" and "Cell BLAST" twice: under the record the link found, and for the values it did not link
-    assert names == ["+ X", "- X", "BART", "BART", "Cell BLAST", "Cell BLAST", "Known", "heavy", "mOTU"]
+    assert names == ["+ X", "- X", "1 Model", "BART", "BART", "Cell BLAST", "Cell BLAST", "Known", "heavy", "mOTU"]
     fates = {f["pred_id"]: f for f in out["fates"]}
     assert fates["p5"]["system"] == "b"  # the link found the record under the label as printed
     assert fates["g1"]["system"] == "k" and fates["g2"]["system"] is None  # a row group only as a whole name
+    assert fates["g3"]["label"] == "1 Model"
+    column = {**pred("c1", "0.5", ["Known", "MT-Bench", "Model-X"]), "row_labels": ["Known", "MT-Bench"],
+              "column_labels": ["Model-X"], "system": "MT-Bench"}
+    group = {"system": "k", "system_label": "Known", "by": "record", "whole": True}
+    assert records.column_system(column, group) == "Known"
+    assert records.column_system(column, group, {records.table_key(column)}) == ""  # a category over a table of column systems
     assert records.bare_name("ESM-2 (650M)") == "ESM-2 (650M)" and records.spelling("A  b_c") == "abc"
 
 
