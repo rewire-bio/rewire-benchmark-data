@@ -221,7 +221,7 @@ PIPELINE_WRITTEN = frozenset({"dataset", "benchmark"})
 PIPELINE_ID = "intake-"
 
 
-CHECKED = ("source_checked", "reproduced", "superseded")  # a result some check has passed
+CHECKED_RESULT = ("source_checked", "reproduced", "superseded")  # a result some check has passed
 
 
 def public_ids(rows, sources, links, unchecked: bool = False) -> set[str]:
@@ -258,7 +258,7 @@ def public_ids(rows, sources, links, unchecked: bool = False) -> set[str]:
             whole_parts[to_id].add(from_id)
             part_wholes[from_id].add(to_id)
     blocked = {r for r, kind, _, status in rows if status in ("excluded", "disputed")
-               or (kind == "result" and status not in (*CHECKED, *(("needs_review",) if unchecked else ())))}
+               or (kind == "result" and status not in (*CHECKED_RESULT, *(("needs_review",) if unchecked else ())))}
 
     def unsupported(r: str) -> bool:
         """A needs_review record of a gated kind that nothing public rests on."""
