@@ -134,6 +134,11 @@ class RowsStage(Stage):
                 any(s.required and f not in r.fields for f, s in self.schema.tables[r.table].fields.items())
                 for r in output.rows
             ),
+            "rows_with_one_number_of_several": sum(
+                sum(s.type == "number" for s in self.schema.tables[r.table].fields.values()) > 1
+                and sum(self.schema.tables[r.table].fields[f].type == "number" for f in r.fields) == 1
+                for r in output.rows
+            ),
             "fields": len(values),
             "fields_given_as_text": len(given),
             "given_text_printed_nowhere": sum(v.quoted_in is None for v in given),

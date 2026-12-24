@@ -147,6 +147,9 @@ def test_a_region_is_refused_with_what_is_wrong() -> None:
         "tool is read from inside the region's own data cells": call(
             fields={"value": {"from": "cell"}, "tool": {"from": "row", "columns": ["C"]}}
         ),
+        "value, tool are all read from the cell itself, and one cell prints one field": call(
+            fields={"value": {"from": "cell"}, "tool": {"from": "cell"}}
+        ),
         "kind is one of: own, quoted": call(fields={"value": {"from": "cell"}, "kind": {"text": "theirs"}}),
         "one field is read from the cell itself": call(fields={"tool": {"from": "row", "columns": ["B"]}}),
         "Give where at least one field is printed": {**by_row, "fields": {"tool": None}},

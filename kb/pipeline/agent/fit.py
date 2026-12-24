@@ -138,8 +138,15 @@ def region_of(
             parts.append(made)
         if parts:
             fields[field] = parts
-    if unit == "cell" and not any(ref.get("from") == "cell" for parts in fields.values() for ref in parts):
+    of_the_cell = [f for f, parts in fields.items() if any(ref.get("from") == "cell" for ref in parts)]
+    if unit == "cell" and not of_the_cell:
         return 'With one record per cell, one field is read from the cell itself: {"from": "cell"}.'
+    if len(of_the_cell) > 1:
+        return (
+            f"{', '.join(of_the_cell)} are all read from the cell itself, and one cell prints one field. When the "
+            "fields of one record stand in several cells, the record is the row or the column that holds them: give "
+            "one_record_per row or column and point each field at its column or row."
+        )
     if not fields:
         return "Give where at least one field is printed."
     return Region(
