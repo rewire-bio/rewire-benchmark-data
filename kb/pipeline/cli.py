@@ -11,6 +11,10 @@
     uv run pipeline sources --index index/ --keys --paper X  # '<sha256> <archive path>' of the files to download
     uv run pipeline schema --out schemas/                    # JSON Schema of every contract
     uv run pipeline status                                   # what the latest run has done and is doing now
+    uv run pipeline run --all --to mentions                  # where every paper prints names, then:
+    uv run pipeline entities --out entities/                 # the names the archive prints most, by record or none
+    uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
+                                                             # and an agent's verdict on those without
 
 Outputs go to <root>/derived/<stage>/<version>/<paper>.json and the run report to
 <root>/derived/runs/<run>.json. A run writes what it is doing, as it does it, to the log and to
@@ -23,15 +27,18 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import e2e, events, legacy, runner, trace
+from kb.pipeline import corpus, e2e, events, legacy, runner, trace
+from kb.pipeline import mentions as mentions_mod
 from kb.pipeline import works as works_mod
-from kb.pipeline.agent import paper, step, table_reader
-from kb.pipeline.contracts import MODELS, RunReport, Work
+from kb.pipeline.agent import harness, paper, step, table_reader
+from kb.pipeline.contracts import MODELS, Envelope, Mentions, RunReport, Work
 from kb.pipeline.stage import ROOT, Budget, Context
 from kb.pipeline.stages import default, resolve
+from kb.pipeline.stages import mentions as mentions_stage
 from kb.pipeline.stages import structure as structure_stage
 from kb.pipeline.stages.archive import release_object
 from kb.pipeline.stages.extract import gold_papers
@@ -134,6 +141,59 @@ def table(report: RunReport) -> str:
     return "\n".join(lines)
 
 
+def stored_mentions(root: Path) -> list[tuple[str, Mentions]]:
+    """Each work's newest stored mentions that ended ok, whatever the stage version."""
+    newest: dict[str, Envelope] = {}
+    for path in sorted((root / "derived" / "mentions").glob("*/*.json")):
+        if path.name.startswith("_"):
+            continue
+        env = Envelope.model_validate_json(path.read_text())
+        if env.status == "ok" and (env.work_id not in newest or env.created_at > newest[env.work_id].created_at):
+            newest[env.work_id] = env
+    return [(work_id, Mentions.model_validate(env.payload)) for work_id, env in sorted(newest.items())]
+
+
+def entities(
+    root: Path,
+    out: Path,
+    top: int = 0,
+    curator: str = "",
+    cap_usd: float = 0.0,
+    names: Callable[[], mentions_mod.Names] = mentions_stage.record_names,
+    runner: Callable[..., Any] = harness.Runner,
+) -> dict[str, Any]:
+    """Count the stored mentions of every paper and write the tables to `out`. With `top` and a
+    curator, an agent also judges the most frequent names that no record holds."""
+    found = names()
+    counted = corpus.count(stored_mentions(root), found)
+    out.mkdir(parents=True, exist_ok=True)
+
+    def lines(name: str, rows: list[dict[str, Any]]) -> None:
+        (out / name).write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+
+    lines("records.jsonl", counted["records"])
+    lines("names.jsonl", counted["names"])
+    lines("doubled.jsonl", mentions_mod.doubled(found))
+    summary = dict(counted["summary"])
+    if top and curator:
+        provider, _, model = curator.partition(":")
+        store = Store(root)
+
+        def passage(work_id: str, place: str) -> str | None:
+            env = store.newest("structure", work_id)
+            texts = {p["id"]: p["text"] for p in env.payload["document"]["passages"]} if env else {}
+            return texts.get(place)
+
+        asking = runner(legacy.KB / "experiments/.cache/agent", cap_usd, provider, model, max_turns=6)
+        judged = corpus.curate(corpus.candidates(counted, found, top, passage), asking)
+        lines("curation.jsonl", judged)
+        verdicts = [j["verdict"] or "unanswered" for j in judged]
+        summary["curated"] = {v: verdicts.count(v) for v in sorted(set(verdicts))}
+        summary["curation_cost_usd"] = round(asking.spent, 4)
+    (out / "summary.json").write_text(json.dumps(summary, indent=1) + "\n")
+    return summary
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="pipeline", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="command", required=True)
@@ -157,6 +217,12 @@ def main(argv: list[str] | None = None) -> int:
     traced.add_argument("--run", help="a run id; the run that wrote last when not given")
     traced.add_argument("--stage", help="only this stage")
     traced.add_argument("--full", action="store_true", help="print long texts whole, not their first lines")
+    ents = sub.add_parser("entities", help="the names the stored mentions print across all papers")
+    ents.add_argument("--root", type=Path, default=ROOT / ".pipeline")
+    ents.add_argument("--out", type=Path, required=True, help="folder for records, names, doubled names and summary")
+    ents.add_argument("--top", type=int, default=0, help="judge this many of the most frequent names with no record")
+    ents.add_argument("--curator", default="", help="<provider>:<model> of the agent that judges them")
+    ents.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for the curation sessions")
     run = sub.choices["run"]
     run.add_argument("--from", dest="start", default=None, help="first stage to run; earlier outputs are reused")
     run.add_argument("--to", dest="stop", default=None, help="last stage to run")
@@ -205,6 +271,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"no run trace under {runs}", file=sys.stderr)
             return 1
         print(trace.render(trace.read(path), args.paper, args.stage, args.full))
+        return 0
+    if args.command == "entities":
+        print(json.dumps(entities(args.root, args.out, args.top, args.curator, args.cap_usd), indent=1))
         return 0
     repository = works_mod.from_repository(args.works)
     listed = works_mod.from_index(args.index, repository) if args.index else repository

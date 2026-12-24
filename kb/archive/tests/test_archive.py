@@ -1457,3 +1457,94 @@ def test_a_work_with_several_files_of_one_full_text_role_has_exactly_one_default
     # and the next build, reading its own metadata back, changes nothing
     again = migrate.migrate([w], objects, tmp_path / "out/archive", tmp_path / "out2", CREATED, "again")
     assert again["outcome"] == {"unchanged": 1} and again["second_copies"] == 1
+
+
+def test_a_default_named_by_an_approved_list_outranks_the_order_until_the_file_goes(tmp_path, capsys):
+    """Rule A40: the list names the default, the file records why, later builds keep it, another
+    list changes it, and the order applies again when the file loses the role."""
+    import defaults
+
+    thin, full = b"<article>thin</article>", b"<article>the full text of the paper</article>"
+    objects = store(tmp_path, [thin, full])
+    w = work("doi:10.1/pick", "paper", [thin, full], [("article-xml", "application/xml", "https://publisher.org/a.xml"),
+                                                      ("article-xml", "application/xml", "https://europepmc.org/a.xml")])
+    migrate.migrate([w], objects, None, tmp_path / "v1", CREATED, "first")
+    rows = lambda out: {r["sha256"]: r for r in map(json.loads, (tmp_path / out / "index/files.jsonl").read_text().splitlines())}
+    assert rows("v1")[ocfl.sha256(full)].get("second_copy") and "default_because" not in rows("v1")[ocfl.sha256(thin)]
+    listed, extras = tmp_path / "defaults.tsv", tmp_path / "extras.jsonl"
+    listed.write_text(f"# work, role, sha256, reason\n\ndoi:10.1/pick\tarticle-xml\t{ocfl.sha256(full)}\tfuller-text\n")
+    args = ["apply", "--existing", str(tmp_path / "v1/archive"), "--approved", str(listed), "--extras", str(extras)]
+    assert defaults.main(args) == 0
+    said = capsys.readouterr().out.splitlines()
+    assert said[0] == f"doi:10.1/pick\tarticle-xml\t{ocfl.sha256(full)}\tfuller-text\t{ocfl.sha256(thin)}"
+    assert json.loads(said[1]) == {"already": 0, "chosen": 1, "works": 1}
+    chosen = [json.loads(x) for x in extras.read_text().splitlines()]
+    report = migrate.migrate([w], objects, tmp_path / "v1/archive", tmp_path / "v2", CREATED, "by list", extras=chosen)
+    assert report["outcome"] == {"new-version": 1} and report["defaults_by_list"] == {"fuller-text": 1}
+    assert rows("v2")[ocfl.sha256(full)]["default_because"] == "fuller-text" and "second_copy" not in rows("v2")[ocfl.sha256(full)]
+    assert rows("v2")[ocfl.sha256(thin)].get("second_copy") and "default_because" not in rows("v2")[ocfl.sha256(thin)]
+    # the next build, with no list, keeps the choice; the same list again finds it done
+    shutil.copytree(tmp_path / "v1/archive", tmp_path / "held")
+    shutil.copytree(tmp_path / "v2/archive", tmp_path / "held", dirs_exist_ok=True)
+    again = migrate.migrate([w], objects, tmp_path / "held", tmp_path / "v3", CREATED, "again")
+    assert again["outcome"] == {"unchanged": 1} and rows("v3")[ocfl.sha256(full)]["default_because"] == "fuller-text"
+    archived = migrate.load_archive(tmp_path / "held")
+    assert defaults.apply(archived, defaults.read_approved(listed)) == ([], {"chosen": [], "already": 1})
+    # another list names the other file: the reason moves with the default
+    back, report = defaults.apply(archived, [{"work_id": "doi:10.1/pick", "role": "article-xml", "sha256": ocfl.sha256(thin), "reason": "later-version"}])
+    assert report["chosen"][0]["default_was"] == ocfl.sha256(full)
+    migrate.migrate([w], objects, tmp_path / "held", tmp_path / "v4", CREATED, "back", extras=back)
+    assert rows("v4")[ocfl.sha256(thin)]["default_because"] == "later-version" and "default_because" not in rows("v4")[ocfl.sha256(full)]
+    assert rows("v4")[ocfl.sha256(full)].get("second_copy")
+    # the chosen file loses the role or goes: the order applies again and no reason is left behind
+    held = archived["doi:10.1/pick"]
+    lost = {**held["work"], "files": [{**x, "role": "landing-page"} if x.get("default_because") else x for x in held["work"]["files"]]}
+    assert not any(x.get("default_because") or x.get("second_copy") for x in migrate.one_default(lost, held["inventory"])["files"])
+    # what is refused, each stopping the whole list
+    row = {"work_id": "doi:10.1/pick", "role": "article-xml", "sha256": ocfl.sha256(full), "reason": "fuller-text"}
+    for change, why in (({"role": "supplement"}, "supplement is not a full-text role"), ({"reason": "nicer"}, "nicer is not one of"),
+                        ({"work_id": "doi:10.1/none"}, "the archive does not hold the work"),
+                        ({"sha256": "0" * 64}, "is not a current article-xml file of the work"),
+                        ({"role": "article-pdf"}, "is not a current article-pdf file of the work")):
+        with pytest.raises(SystemExit, match=why):
+            defaults.apply(archived, [{**row, **change}])
+    with pytest.raises(SystemExit, match="on the list twice"):
+        defaults.apply(archived, [row, {**row, "sha256": ocfl.sha256(thin)}])
+    listed.write_text("doi:10.1/pick\tarticle-xml\n")
+    with pytest.raises(SystemExit, match="expected work id, role, sha256 and reason"):
+        defaults.read_approved(listed)
+
+
+def test_a_preprint_held_as_the_article_takes_the_role_preprint_on_the_doi_it_prints(tmp_path):
+    """Rule A33, reason preprint-of-the-paper: the file stays in the work, records the preprint's
+    DOI, and the work is left with one article PDF."""
+    import roles
+
+    journal, preprint = b"%PDF the journal article 10.1038/j1", b"%PDF bioRxiv preprint doi: https://doi.org/10.1101/2024.05.10.592927; this version"
+    objects = store(tmp_path, [journal, preprint])
+    w = work("doi:10.1038/j1", "paper", [preprint, journal], [("article-pdf", "application/pdf", "https://www.biorxiv.org/p.pdf"),
+                                                             ("article-pdf", "application/pdf", "https://nature.com/j1.pdf")])
+    first = migrate.migrate([w], objects, None, tmp_path / "a", CREATED, "first")
+    assert first["second_copies"] == 1
+    archived = migrate.load_archive(tmp_path / "a/archive")
+    row = {"work_id": "doi:10.1038/j1", "sha256": ocfl.sha256(preprint), "role": "preprint", "reason": "preprint-of-the-paper"}
+    read = {ocfl.sha256(preprint): preprint, ocfl.sha256(journal): journal}.get
+    assert [sha for _, sha in roles.keys(archived, [row])] == [ocfl.sha256(preprint)]
+    works, report = roles.apply(archived, [row], read, pdf_text=lambda raw: raw.decode())
+    assert report["corrected"][0]["was"] == "article-pdf" and works[0]["files"][0]["doi_seen"] == "10.1101/2024.05.10.592927"
+    built = migrate.migrate([w], objects, tmp_path / "a/archive", tmp_path / "b", CREATED, "the preprint", works)
+    rows = {r["sha256"]: r for r in map(json.loads, (tmp_path / "b/index/files.jsonl").read_text().splitlines())}
+    assert rows[ocfl.sha256(preprint)]["role"] == "preprint" and rows[ocfl.sha256(preprint)]["role_was"] == "article-pdf"
+    assert built["second_copies"] == 0 and "second_copy" not in rows[ocfl.sha256(journal)]
+    doc = json.loads(next((tmp_path / "b/archive").rglob("v2/content/ro-crate-metadata.json")).read_text())
+    entity = next(e for e in doc["@graph"] if e.get("sha256") == ocfl.sha256(preprint))
+    assert entity["rw:doiSeen"] == "10.1101/2024.05.10.592927" and entity["rw:roleChangedBecause"] == "preprint-of-the-paper"
+    # a DOI the metadata already records is enough, and the bytes are then not read for it
+    recorded = {"role": "article-xml", "doi_seen": "10.1101/2024.05.10.592927"}
+    assert roles.printed_preprint("doi:10.1038/j1", recorded, None, None) == "10.1101/2024.05.10.592927"
+    assert roles.printed_preprint("doi:10.1038/j1", {"role": "article-xml"}, b"<p>doi 10.48550/arXiv.2401.00001</p>", None) == "10.48550/arxiv.2401.00001"
+    # refused: a file that prints no preprint DOI, the reason with another role, the role with another reason
+    for bad, why in (({"sha256": ocfl.sha256(journal)}, "does not print a preprint's DOI"),
+                     ({"role": "other"}, "go together"), ({"reason": "no-body"}, "go together")):
+        with pytest.raises(SystemExit, match=why):
+            roles.apply(archived, [{**row, **bad}], read, pdf_text=lambda raw: raw.decode())

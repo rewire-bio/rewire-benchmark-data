@@ -39,6 +39,33 @@ The paper files come from the object cache (`data/archive/cache`), filled from R
 On GitHub both are filled by the `Pipeline run` workflow (`.github/workflows/pipeline.yml`), which is
 the runner: start it by hand with the papers, the stages and a cap.
 
+### The names the whole archive prints
+
+`pipeline entities` counts the stored outputs of the `mentions` stage over every paper
+(`kb/pipeline/corpus.py`). It reads the newest stored mentions of each work under `--root` and
+writes to `--out`:
+
+| File | Rows |
+|---|---|
+| `records.jsonl` | each record a paper prints, most papers first, with its printed spellings |
+| `names.jsonl` | each name the span tagger marked, with the records that hold a spelling of it; `proper` rows with no record are the candidates for new records |
+| `doubled.jsonl` | names held by two or more records of one kind |
+| `summary.json` | papers, mentions by source, records printed, names with and without a record |
+| `curation.jsonl` | with `--top N --curator <provider>:<model>`: an agent's verdict (entity, generic, other) on the N most frequent names with no record, from one printed sentence each |
+
+```sh
+PIPELINE_TAGGER=gliner:urchade/gliner_medium-v2.1 uv run pipeline run --all --to mentions
+uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
+```
+
+On GitHub the `Mentions pass` workflow (`.github/workflows/mentions.yml`) does both for the papers
+it is given: it installs the tagger, runs the stages up to `mentions` with no model key and no PDF
+table reader, and stores only the mentions, the count (`derived/entities/<run>/`) and the run report.
+
+Without `PIPELINE_TAGGER` the mentions hold record names and abbreviations only, so `names.jsonl`
+is empty. The tagger needs `pip install gliner` and takes about 12 seconds a paper on a laptop CPU.
+The verdicts are proposals for review. Nothing in this command writes a record.
+
 ## How a run decides what to do
 
 Outputs are stored at `<root>/derived/<stage folder>/<version>/` (`.pipeline/` locally, the bucket

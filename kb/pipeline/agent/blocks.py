@@ -348,18 +348,19 @@ def facts(reading: TableReading, rows: list[list[str]], row: int, col: int) -> d
     """What the reading says of the cell at (row, col), counted from 0: None when no block holds it."""
     # in a table longer than the rows listed, a block that ends on the last listed row runs to the end
     open_end = LISTED_ROWS - 1 if len(rows) > LISTED_ROWS else None
-    block = next(
+    at, block = next(
         (
-            b
-            for b in reading.blocks
+            (n, b)
+            for n, b in enumerate(reading.blocks)
             if b.first_row <= row and (row <= b.last_row or b.last_row == open_end) and b.first_col <= col <= b.last_col
         ),
-        None,
+        (None, None),
     )
     if block is None:
         return None
     quantity = named(block.quantity, rows, row, col)
     return {
+        "block": at,
         "category": block.category,
         "written": block.category in WRITTEN and reading.reports_results is not False,
         "subject": named(block.subject, rows, row, col),

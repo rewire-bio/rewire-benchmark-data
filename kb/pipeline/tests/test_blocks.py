@@ -114,6 +114,7 @@ def test_what_a_reading_says_of_a_cell() -> None:
     reading = TableReading(table="t", reports_results=True, blocks=[scores, counts])
     # a group's label is printed once and stands for the rows under it
     assert blocks.facts(reading, GRID, 2, 2) == {
+        "block": 0,
         "category": "result",
         "written": True,
         "subject": "ToolA",
@@ -201,6 +202,29 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     )
     kept = readings.applied(filed, reading, document)[0].records[0]
     assert kept.labels == ["HS", "run_7.csv", "F1"] and kept.model_extra["reading"]["spare"] == ["run_7.csv"]
+    # the block gives its cells one quantity and the extractor read two names: each value keeps its own
+    named_apart = extraction.model_copy(
+        update={
+            "records": [
+                extraction.records[0].model_copy(update={"metric": "r"}),
+                extraction.records[1].model_copy(update={"metric": "P"}),
+            ]
+        }
+    )
+    apart = readings.applied(named_apart, reading, document)[0].records
+    assert [(r.metric, r.model_extra["reading"]["concept"]) for r in apart] == [("r", None), ("P", None)]
+    assert [r.labels for r in apart] == [["HS", "F1", "r"], ["ToolA", "F1", "P"]]
+    # one name for both, however it is spelled beside the block's: the block's quantity stands
+    one_name = named_apart.model_copy(
+        update={"records": [r.model_copy(update={"metric": "f-1"}) for r in named_apart.records]}
+    )
+    assert [r.metric for r in readings.applied(one_name, reading, document)[0].records] == ["F1", "F1"]
+    # names that are the values' own headings (a tool, a stratum) are not quantities: the block's stands
+    headings = named_apart.model_copy(
+        update={"records": [r.model_copy(update={"metric": r.labels[0]}) for r in named_apart.records]}
+    )
+    assert len({r.metric for r in headings.records}) == 2
+    assert [r.metric for r in readings.applied(headings, reading, document)[0].records] == ["F1", "F1"]
     assert readings.told(applied.records[0]) and readings.told(applied.records[2]) is None
     assert readings.told(applied.records[3]) is None
     spaced = extraction.model_copy(

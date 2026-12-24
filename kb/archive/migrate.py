@@ -92,9 +92,9 @@ def commit(root: Path) -> str:
         return "unknown"
 
 
-LEARNED = ("packed_kind", "not_unpacked", "unpacked_from")
+LEARNED = ("packed_kind", "not_unpacked", "unpacked_from", "default_because")
 # A corrected role (section 4.2) travels as one: the role, the role the file had, the reason, and the check.
-CORRECTED = ("role", "role_was", "role_changed_because", "check")
+CORRECTED = ("role", "role_was", "role_changed_because", "check", "doi_seen")
 VERSION_DIR = re.compile(r"^v\d+$")
 
 
@@ -265,12 +265,14 @@ def one_default(work: dict, inventory: dict | None) -> dict:
         fetched = f.get("first_seen_at")
         return since.get(f["sha256"], later), host in REPOSITORY_COPY, fetched is None, fetched or "", f["sha256"]
 
+    # a default named by an approved list (rule A40) outranks the order, while the file has the role
     first = {}
-    for f in sorted((f for f in work["files"] if f["role"] in FULL_TEXT), key=order):
+    for f in sorted((f for f in work["files"] if f["role"] in FULL_TEXT), key=lambda f: (not f.get("default_because"), order(f))):
         first.setdefault(f["role"], f["sha256"])
     files = []
     for f in work["files"]:
-        rest = {k: v for k, v in f.items() if k != "second_copy"}
+        chosen = f.get("default_because") if first.get(f["role"]) == f["sha256"] else None
+        rest = {k: v for k, v in f.items() if k not in ("second_copy", "default_because")} | ({"default_because": chosen} if chosen else {})
         files.append({**rest, "second_copy": True} if first.get(f["role"], f["sha256"]) != f["sha256"] else rest)
     return work if files == work["files"] else {**work, "files": files}
 
@@ -376,7 +378,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
                 "path": f"{base}/{inventory['manifest'][f['sha256']][0]}", "role": f["role"],
                 "media_type": f["media_type"], "bytes": f["bytes"], "origin": f.get("origin"),
                 "licence": f.get("licence"),
-                **{k: f[k] for k in ("unpacked_from", "not_unpacked", "role_was", "second_copy") if f.get(k)},
+                **{k: f[k] for k in ("unpacked_from", "not_unpacked", "role_was", "second_copy", "default_because") if f.get(k)},
                 **({"packed_kind": f["packed_kind"]} if f.get("packed_kind") not in (None, "none") else {}),
             })
     work_rows.sort(key=lambda r: r["work_id"])
@@ -411,6 +413,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "defaults_not_fetched_first": sorted(f"{w['work_id']} {f['role']}" for w in all_works for f in w["files"]
                                              if f.get("second_copy") and fetched_before_default(w, f)),
         "texts_apart": texts_apart(all_works),
+        "defaults_by_list": dict(sorted(collections.Counter(r["default_because"] for r in file_rows if r.get("default_because")).items())),
         # What the byte check said of each file held as an article (rule A33); "none" was never checked.
         "article_checks": dict(sorted(collections.Counter(
             (f.get("check") or {}).get("verdict") or "none"

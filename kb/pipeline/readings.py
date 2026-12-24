@@ -171,6 +171,34 @@ def told(record: ExtractedValue) -> dict[str, Any] | None:
     return (record.model_extra or {}).get("reading")
 
 
+def own_name(record: Any) -> str:
+    """The metric name the extractor read for a value, unless it is one of the value's labels."""
+    name = (record.metric or "").strip()
+    was = record.model_dump()
+    labels = [*(was.get("labels") or []), *(was.get("row_labels") or []), *(was.get("column_labels") or [])]
+    return "" if blocks.squash(name) in {blocks.squash(str(x)) for x in labels} else name
+
+
+def several_names(extraction: Extraction, placed: Placed, told_of: dict[str, Any]) -> set[tuple[str, int]]:
+    """The blocks (table, place in the reading) whose cells the reading gave one quantity while the
+    extractor read them with two or more metric names. One quantity for a block is right when its
+    cells measure one thing; a figure whose bars print "r" and "P", or whose panels plot two scores,
+    is one block to a reader of its rebuilt grid, and written under one name its values collide.
+    A name that is one of the value's own labels is a heading the extractor copied (a stratum, a
+    tool), not a second quantity, and does not count."""
+    quantities: dict[tuple[str, int], set[str]] = {}
+    names: dict[tuple[str, int], set[str]] = {}
+    for record in extraction.records:
+        said = told_of.get(record.pred_id)
+        if said is None:
+            continue
+        key = (placed.at[record.pred_id][0], said["block"])
+        quantities.setdefault(key, set()).add(blocks.squash(said["quantity"]))
+        if name := own_name(record):
+            names.setdefault(key, set()).add(blocks.squash(name))
+    return {key for key, found in names.items() if len(found) > 1 and len(quantities[key]) == 1}
+
+
 def applied(extraction: Extraction, reading: Reading, document: Document) -> tuple[Extraction, list[dict[str, Any]]]:
     """The extraction as the readings have it, and the values they say are not results, as fates.
 
@@ -185,16 +213,26 @@ def applied(extraction: Extraction, reading: Reading, document: Document) -> tup
     grids = {sheet: placed.sheets[sheet].rows for sheet in read if sheet in placed.sheets}
     kept: list[ExtractedValue] = []
     left_out: list[dict[str, Any]] = []
+    told_of = {
+        record.pred_id: blocks.facts(read[where[0]], grids[where[0]], where[1], where[2])
+        for record in extraction.records
+        if (where := placed.at.get(record.pred_id)) and where[0] in read and read[where[0]].reports_results is not False
+    }
+    own_names = several_names(extraction, placed, told_of)
     for record in extraction.records:
         where = placed.at.get(record.pred_id)
         if where is None or where[0] not in read:
             kept.append(record)
             continue
-        table, row, col = where
+        table = where[0]
         if read[table].reports_results is False:
             left_out.append({"pred_id": record.pred_id, "fate": "not_a_result", "holds": read[table].what})
             continue
-        said = blocks.facts(read[table], grids[table], row, col)
+        said = told_of[record.pred_id]
+        if said is not None and (table, said["block"]) in own_names and (name := own_name(record)):
+            # the block gave all its cells one quantity, and the extractor read several: each value
+            # keeps the name it was read with, and the metric step says what that is
+            said = {**said, "quantity": name, "concept": None}
         if said is None:
             kept.append(record)
             continue

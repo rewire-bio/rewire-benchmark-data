@@ -10,8 +10,9 @@ A correction comes from an approved list in the repository, one per line:
 
     <work id> TAB <sha256> TAB <new role> TAB <reason>
 
-A file may lose an article role only for a reason in LOSES, and may gain one only when its bytes
-pass the byte check (rule A9), which this script runs.
+A file may lose an article role only for a reason in LOSES, or as the paper's preprint when it
+prints the preprint's own DOI, and may gain one only when its bytes pass the byte check (rule A9).
+This script reads the bytes for both.
 
     roles.py keys  --existing <archive> --approved <list>                     # bucket keys of the bytes to check
     roles.py apply --existing <archive> --approved <list> --bytes <dir> --extras <extras.jsonl>
@@ -28,13 +29,18 @@ sys.path.insert(0, str(HERE))
 import ingest  # noqa: E402
 import migrate  # noqa: E402
 
+sys.path.insert(0, str(HERE.parent / "works"))
+import article_scan  # noqa: E402
+
 ARTICLE = ("article-pdf", "article-xml", "article-html")
 ROLES = (*ARTICLE, "preprint", "supplement", "landing-page", "abstract", "metadata", "other")
 # Why a file is not the article it was filed as.
 LOSES = ("not-the-papers-text", "no-body", "sign-in-or-consent-page", "landing-page")
+# The file is the paper's preprint, which has its own DOI: it takes the role `preprint` and stays in the work.
+PREPRINT = "preprint-of-the-paper"
 # Why a file is the article after all: its bytes pass the byte check.
 GAINS = "passes-the-byte-check"
-REASONS = (*LOSES, GAINS)
+REASONS = (*LOSES, PREPRINT, GAINS)
 MEDIA = {"article-pdf": "application/pdf", "article-xml": "application/xml", "article-html": "text/html"}
 
 
@@ -70,17 +76,20 @@ def refuse(row: dict, file: dict) -> str | None:
     was, now = file["role"] in ARTICLE, row["role"] in ARTICLE
     if now and row["reason"] != GAINS:
         return f"a file gains an article role only with the reason {GAINS}"
-    if not now and not (was and row["reason"] in LOSES):
+    if (row["reason"] == PREPRINT) != (row["role"] == "preprint"):
+        return f"the role preprint and the reason {PREPRINT} go together"
+    if not now and not (was and row["reason"] in (*LOSES, PREPRINT)):
         return "a file loses an article role with a reason from the list; no other change is a correction"
     return None
 
 
 def gaining(rows: list[dict]) -> list[dict]:
-    return [r for r in rows if r["role"] in ARTICLE]
+    """The rows whose file is read: one that gains an article role, and one said to be the preprint."""
+    return [r for r in rows if r["role"] in ARTICLE or r["reason"] == PREPRINT]
 
 
 def keys(archived: dict[str, dict], rows: list[dict]) -> list[tuple[str, str]]:
-    """(bucket key, sha256) of each file that would gain an article role: its bytes are checked."""
+    """(bucket key, sha256) of each file whose bytes are checked before its role changes."""
     out = []
     for row in gaining(rows):
         held(archived, row)
@@ -89,7 +98,17 @@ def keys(archived: dict[str, dict], rows: list[dict]) -> list[tuple[str, str]]:
     return out
 
 
-def apply(archived: dict[str, dict], rows: list[dict], read) -> tuple[list[dict], dict]:
+def printed_preprint(work_id: str, file: dict, data: bytes | None, pdf_text) -> str | None:
+    """The preprint DOI that shows a file is the preprint: the one its metadata records, or the one
+    its first pages print. Never the work's own DOI."""
+    seen = article_scan.preprint_doi(file.get("doi_seen") or "", work_id)
+    if seen or data is None:
+        return seen
+    text = pdf_text(data) if file["role"] == "article-pdf" else data[:400000].decode("utf-8", "replace")
+    return article_scan.preprint_doi(text, work_id)
+
+
+def apply(archived: dict[str, dict], rows: list[dict], read, pdf_text=None) -> tuple[list[dict], dict]:
     """(works to hand the build, report). Each work names only its corrected files; the build puts
     the correction on the file it holds. A correction that is not allowed stops everything."""
     works: dict[str, dict] = {}
@@ -106,6 +125,10 @@ def apply(archived: dict[str, dict], rows: list[dict], read) -> tuple[list[dict]
             verdict, words = ("not-read", 0) if data is None else ingest.check(data, MEDIA[row["role"]])
             check = {"verdict": verdict, "words": words}
             why = None if verdict == "ok" else f"the bytes do not pass the byte check as {row['role']}: {verdict}, {words} words"
+        seen = None
+        if not why and row["reason"] == PREPRINT:
+            seen = printed_preprint(row["work_id"], file, read(row["sha256"]), pdf_text or article_scan.first_pages)
+            why = None if seen else "the file does not print a preprint's DOI other than the work's own"
         if why:
             raise SystemExit(f"{row['work_id']} {row['sha256'][:12]}: {why}")
         # The first role a file had is the one kept, so a second correction does not hide it. A
@@ -113,7 +136,8 @@ def apply(archived: dict[str, dict], rows: list[dict], read) -> tuple[list[dict]
         first = file.get("role_was") or file["role"]
         undone = first == row["role"]
         changed = {**file, "role": row["role"], "role_was": None if undone else first,
-                   "role_changed_because": None if undone else row["reason"], **({"check": check} if check else {})}
+                   "role_changed_because": None if undone else row["reason"], **({"check": check} if check else {}),
+                   **({"doi_seen": seen} if seen else {})}
         a = archived[row["work_id"]]["work"]
         works.setdefault(row["work_id"], {**{k: a.get(k) for k in ("work_id", "kind", "title", "year")},
                                           "flags": [], "versions": [], "files": []})["files"].append(changed)

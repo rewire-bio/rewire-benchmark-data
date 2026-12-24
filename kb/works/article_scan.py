@@ -10,6 +10,9 @@ Three faults, found by the pipeline's random batches (24 December 2026):
 - `thin`: an article in markup with too few words to be the article (check_bytes.py's rule).
 - `article-as-other`: a PDF filed under the role `other` whose first pages name the work's DOI or
   title, so it is the article and is read a second time.
+- `preprint-as-article`: where a paper holds several article PDFs, one whose first pages print the
+  DOI of a preprint and not the paper's own. It is the preprint, held as the article (rule A33,
+  reason `preprint-of-the-paper`).
 
 A paper whose every markup file fails and that holds an article PDF is listed as `read-the-pdf`: a
 reader that prefers markup gets nothing from it. Reads only, and changes nothing.
@@ -37,6 +40,21 @@ CONSENT = re.compile(r"cookies?\b|consent|privacy (policy|preferences|choices)|a
 CONSENT_PER_THOUSAND = 4.0
 
 
+# DOI prefixes of preprint servers: bioRxiv and medRxiv (old and new), arXiv, Research Square, ChemRxiv, Preprints.org, SSRN.
+PREPRINT_PREFIXES = ("10.1101/", "10.64898/", "10.48550/", "10.21203/", "10.26434/", "10.20944/", "10.2139/")
+DOI = re.compile(r"\b10\.\d{4,9}/[^\s\"'<>)\]]+")
+
+
+def preprint_doi(text: str, work_id: str) -> str | None:
+    """The first DOI of a preprint server the text prints that is not the work's own."""
+    own = work_id.removeprefix("doi:").lower()
+    for found in DOI.findall(text):
+        doi = found.rstrip(".,;").lower()
+        if doi.startswith(PREPRINT_PREFIXES) and doi != own and not own.startswith(doi) and not doi.startswith(own):
+            return doi
+    return None
+
+
 def rows(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
@@ -46,11 +64,16 @@ def is_pdf(f: dict) -> bool:
 
 
 def to_read(works: list[dict], files: list[dict]) -> dict[str, list[dict]]:
-    """work id -> the files to read: a paper's articles in markup, and its PDFs filed as `other`."""
+    """work id -> the files to read: a paper's articles in markup, its PDFs filed as `other`, and
+    its article PDFs when it holds several."""
     papers = {w["work_id"] for w in works if w["kind"] == "paper"}
+    pdfs: dict[str, int] = {}
+    for f in files:
+        pdfs[f["work_id"]] = pdfs.get(f["work_id"], 0) + (f["role"] == "article-pdf")
     out: dict[str, list[dict]] = {}
     for f in files:
-        if f["work_id"] in papers and (f["role"] in MARKUP or (f["role"] == "other" and is_pdf(f))):
+        several = f["role"] == "article-pdf" and pdfs[f["work_id"]] > 1
+        if f["work_id"] in papers and (f["role"] in MARKUP or (f["role"] == "other" and is_pdf(f)) or several):
             out.setdefault(f["work_id"], []).append(f)
     return out
 
@@ -98,6 +121,9 @@ def check(work: dict, f: dict, raw: bytes, pdf_text=first_pages) -> tuple[str, d
     if f["role"] == "article-xml":
         verdict, n = check_bytes.check_xml(raw)
         return verdict, {"words": n}
+    if f["role"] == "article-pdf":
+        seen = preprint_doi(pdf_text(raw), work["work_id"])
+        return ("preprint-as-article", {"doi_seen": seen}) if seen else ("ok", {})
     return ("article-as-other" if names_the_work(work, pdf_text(raw)) else "ok"), {}
 
 
@@ -140,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     report = scan(a.index, a.archive)
     for row in report["faults"]:
         print("\t".join(str(row.get(k, "")) for k in ("verdict", "work_id", "role", "name", "sha256", "bytes", "words",
-                                                      "consent_per_thousand", "origin")))
+                                                      "consent_per_thousand", "origin", "doi_seen")))
     for work_id in report["read_the_pdf"]:
         print("read-the-pdf\t" + work_id)
     counts: dict[str, int] = {}

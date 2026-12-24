@@ -106,7 +106,9 @@ When a work holds several files of one full-text role, merged or not, every buil
 one without `rw:secondCopy` (`second_copy` in `index/files.jsonl`): the one the work held first,
 then the publisher's before a repository's copy, then the one fetched first, then the smaller
 sha256. The mark means only
-"not the default"; the file keeps its role and can still be read.
+"not the default"; the file keeps its role and can still be read. Where the files are not the same
+text and the order picks the poorer one, an approved list (`maintenance/defaults-<date>/`,
+`kb/archive/defaults.py`, rule A40) names the default; the file records why in `rw:defaultBecause`.
 
 ## Corrected roles
 
@@ -117,7 +119,9 @@ A list under `maintenance/roles-<date>/` names each file (work id, sha256, new r
 the name of its new role. Its bytes stay at the path the earlier version stored them under, so that
 path can end in `article.html` under a file that is now a landing page: take what a file is from
 `rw:role` (or `role` in `index/files.jsonl`), never from its name. `rw:roleWas` and
-`rw:roleChangedBecause` on the file say what it was and why it changed.
+`rw:roleChangedBecause` on the file say what it was and why it changed. A paper's preprint held
+as its article (reason `preprint-of-the-paper`) takes the role `preprint` and stays in the work; the
+preprint's own DOI, which the file prints, is recorded in `rw:doiSeen`.
 
 ## Withdrawn files
 

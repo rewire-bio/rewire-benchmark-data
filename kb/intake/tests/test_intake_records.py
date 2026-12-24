@@ -222,6 +222,20 @@ def test_table_cells_with_the_same_labels_are_kept_and_told_apart_by_cell():
     assert [r["attributes"].get("metric_qualifier") for r in results] == [None, "cell r4c2"]
 
 
+def test_figure_values_with_the_same_labels_are_told_apart_by_panel():
+    rows = [{**pred("p1", "4.0", ["Net", "AUROC"]), "panel": "A"}, {**pred("p2", "37.8", ["Net", "AUROC"]), "panel": "B"},
+            {**pred("p3", "37.8", ["Net", "AUROC"]), "panel": "B"}, {**pred("p4", "12.5", ["Net", "AUROC"]), "panel": "B"}]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    results = [r for r in out["records"] if r["kind"] == "result"]
+    told = {r["attributes"]["printed_value"]: r["attributes"].get("metric_qualifier") for r in results}
+    assert told == {"4.0": None, "37.8": "panel B"}
+    assert out["counts"]["same_labels_other_panel"] == 3 and out["counts"]["duplicate"] == 2
+    # one value read twice is a duplicate; another value under the same labels and panel is not, and the fate says so
+    assert out["counts"]["duplicate_other_value"] == 1
+    assert [f.get("other_value") for f in out["fates"] if f["fate"] == "duplicate"] == [None, "37.8"]
+
+
 def test_two_values_at_one_place_under_other_labels_are_written_once():
     cell = {"row_labels": ["Net"], "column_labels": ["AUROC"], "address": "r1c2"}
     rows = [pred("p1", "0.93", ["Net", "AUROC", "test"], **cell), pred("p2", "0.93", ["Net", "AUROC", "held out"], **cell)]
