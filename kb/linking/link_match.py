@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from link_catalogue import SLOT_KINDS, Catalogue, norm, tokens  # noqa: E402
+from link_store import CITATION  # noqa: E402
 
 SIMILAR = 0.6
 
@@ -103,13 +104,28 @@ def combined(label: str, catalogue: Catalogue, paper: str) -> bool:
     return len(known) >= 2
 
 
+def part_of_a_name(text: str, name: str) -> bool:
+    """Whether every place `text` prints the words of `name` has them joined by a hyphen or an
+    underscore to more of a name ("ProtBERT-BFD", "Pubchem-Sim", "x_Uniprot_selection.csv"): the
+    words are then a piece of another name, a model trained on the data or a file called after
+    it, and say nothing of the data a value was measured on. Printed apart at least once
+    ("on the BFD set"), the name stands."""
+    printed = re.compile(r"(?<![a-z0-9])" + r"[^a-z0-9]+".join(map(re.escape, name.split())) + r"(?![a-z0-9])")
+    low = CITATION.sub(" ", text).lower()
+    places = list(printed.finditer(low))
+    return bool(places) and all(
+        re.search(r"[a-z0-9][-_]$", low[: m.start()]) or re.match(r"[-_][a-z0-9]", low[m.end() :]) for m in places
+    )
+
+
 def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple, str, str]]:
     """Every known name found for a slot, best first: (rank, entity, where it was found). Where a
     name is found decides its rank: a whole label (3) beats the start of a label (2), which beats
     words inside a label (1), which beats the locator (0) and, for the benchmark and dataset, the
     paper title (-1). Longer names and entities more papers use break ties. Names are also
     compared with spaces and punctuation removed, so "RNA-ERNIE" finds "RNAErnie". A label that
-    joins several known systems (`combined`) names a system only as a whole."""
+    joins several known systems (`combined`) names a system only as a whole, and a benchmark or
+    dataset whose name is only a piece of another name (`part_of_a_name`) is not found there."""
     places = [(PROSE if len(tokens(l)) > PROSE_WORDS else 3, l) for l in item["labels"]] + [(0, item["locator"])]
     if slot != "system":
         places.append((-1, item["paper_title"]))
@@ -126,6 +142,8 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
                 hits = catalogue.lookup(slot, name, item["paper"]) or catalogue.lookup_squashed(slot, name, item["paper"])
                 place = base if base <= 0 else (3 if size == len(words) else 2 if start == 0 else 1)
                 if whole_only and place < 3:
+                    continue
+                if slot != "system" and place < 3 and hits and part_of_a_name(text, name):
                     continue
                 if base == PROSE:
                     prose.setdefault(text, set()).update(hits)
