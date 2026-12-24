@@ -118,7 +118,8 @@ def run_paper(
         version = versions[stage.name]
         # The spend cap and a stub stop the paper. Any other loss stops only the stages that need
         # the lost output, so a stage nothing reads yet cannot take the paper down with it.
-        waits = blocked or next((lost[n] for n in stage.needs if n in lost), "")
+        waits = blocked or next((lost[n] for n in stage.needs if n in lost and n not in stage.optional), "")
+        needs = [n for n in stage.needs if n in outputs or n not in stage.optional]
         if waits:
             lost[stage.name] = waits
             done(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=waits))
@@ -129,7 +130,7 @@ def run_paper(
             blocked = f"{stage.name} is a stub"
             continue
         if stage.needs:
-            refs = [InputRef(stage=n, version=versions[n], sha256=hashes[n]) for n in stage.needs]
+            refs = [InputRef(stage=n, version=versions[n], sha256=hashes[n]) for n in needs]
         else:
             refs = [InputRef(stage="work", version="", sha256=payload_hash(work.model_dump()))]
         own = stage.of_work(work)
@@ -147,7 +148,7 @@ def run_paper(
             "inputs": refs,
             "input_sha256": input_sha,
         }
-        inputs = {n: outputs[n] for n in stage.needs}
+        inputs = {n: outputs[n] for n in needs}
         env, output = stored(stage, version, work, store)
         # An output written outside the pipeline is taken when nothing current is stored: either
         # nothing at all, or an output made from other inputs or under an older contract.

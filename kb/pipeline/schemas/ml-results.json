@@ -1,0 +1,18 @@
+{
+ "name": "ml-results",
+ "description": "Experimental results of machine learning methods, as a paper reports them: one row per measured score.",
+ "tables": {
+  "result": {
+   "description": "One score of one method on one test dataset under one metric. Scores the paper's own experiments produced and scores it quotes from earlier work both count. Numbers that are not scores (sizes of datasets, counts, settings, training time or cost) are not results.",
+   "fields": {
+    "value": {"type": "number", "required": true, "description": "The score as printed."},
+    "metric": {"type": "name", "required": true, "description": "The evaluation metric the score is measured in, as the paper names it (for example an accuracy, an F-score, an error rate)."},
+    "test_dataset": {"type": "name", "entity": "dataset", "required": true, "description": "The dataset or benchmark the score was measured on, with its named part when the paper gives one (a language pair, a domain, a subset, a split with a name of its own)."},
+    "method": {"type": "name", "description": "The method, model or system that got the score, as the row or column names it."},
+    "task": {"type": "name", "description": "The task the method is evaluated on, as the paper names it."},
+    "train_dataset": {"type": "name", "entity": "dataset", "description": "The dataset the method was trained on for this score, when the paper states it."},
+    "setting": {"type": "text", "description": "Any other condition that tells this score apart from others of the same method, metric and dataset: a configuration, an ablation, an input variant."}
+   }
+  }
+ }
+}

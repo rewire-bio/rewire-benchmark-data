@@ -15,6 +15,8 @@
     uv run pipeline entities --out entities/                 # the names the archive prints most, by record or none
     uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
                                                              # and an agent's verdict on those without
+    uv run pipeline run --all --schema my-schema.json        # also the `rows` stage: tables as rows of that schema
+    uv run pipeline database --schema my-schema.json --out papers.sqlite   # those rows as one database
     uv run pipeline serve --root .pipeline                   # every stored output, over MCP (serve.py)
     uv run pipeline export --root .pipeline --out extracted.sqlite --index index/
                                                              # the extracted data as one file to publish (export.py)
@@ -34,9 +36,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from kb.pipeline import corpus, e2e, events, legacy, runner, trace
+from kb.pipeline import corpus, database, e2e, events, legacy, runner, trace
 from kb.pipeline import export as export_mod
 from kb.pipeline import mentions as mentions_mod
+from kb.pipeline import schema as schema_mod
 from kb.pipeline import serve as serve_mod
 from kb.pipeline import works as works_mod
 from kb.pipeline.agent import harness, paper, step, table_reader
@@ -47,6 +50,7 @@ from kb.pipeline.stages import mentions as mentions_stage
 from kb.pipeline.stages import structure as structure_stage
 from kb.pipeline.stages.archive import release_object
 from kb.pipeline.stages.extract import gold_papers
+from kb.pipeline.stages.rows import RowsStage
 from kb.pipeline.store import Store
 
 ARTICLE = ("article-xml", "article-pdf", "article-html")
@@ -244,7 +248,18 @@ def main(argv: list[str] | None = None) -> int:
     ents.add_argument("--top", type=int, default=0, help="judge this many of the most frequent names with no record")
     ents.add_argument("--curator", default="", help="<provider>:<model> of the agent that judges them")
     ents.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for the curation sessions")
+    base = sub.add_parser("database", help="the stored rows of a schema as one SQLite file")
+    base.add_argument("--root", type=Path, default=ROOT / ".pipeline")
+    base.add_argument("--schema", type=Path, required=True, help="the schema file the rows were made with")
+    base.add_argument("--out", type=Path, required=True, help="the SQLite file to write")
+    base.add_argument("--rows", type=Path, help="also write one JSONL file of rows per paper to this folder")
     run = sub.choices["run"]
+    run.add_argument("--schema", type=Path, help="a schema file: adds the rows stage, which fills its tables")
+    run.add_argument(
+        "--figures",
+        action="store_true",
+        help="with --schema: also fit the values the extraction read from figures and from tables with no stored cells",
+    )
     run.add_argument("--from", dest="start", default=None, help="first stage to run; earlier outputs are reused")
     run.add_argument("--to", dest="stop", default=None, help="last stage to run")
     run.add_argument("--cap-usd", type=float, default=0.0, help="spend cap for paid model calls in this run")
@@ -314,6 +329,14 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(trace.render(trace.read(path), args.paper, args.stage, args.full))
         return 0
+    if args.command == "database":
+        schema, sha = schema_mod.load(args.schema)
+        papers = database.stored_rows(args.root, sha)
+        held = database.write(schema, papers, args.out)
+        if args.rows:
+            database.export(papers, args.rows)
+        print(json.dumps(held))
+        return 0
     if args.command == "entities":
         print(json.dumps(entities(args.root, args.out, args.top, args.curator, args.cap_usd), indent=1))
         return 0
@@ -335,6 +358,15 @@ def main(argv: list[str] | None = None) -> int:
             ids = sorted({s for w in works for f in w.files if f.role in NEEDED for s in f.source_ids})
             sys.stdout.write("".join(f"{s}\n" for s in ids))
         return 0
+    if args.schema:
+        stages.append(RowsStage(args.schema, figures=args.figures))
+        if args.start == "rows":
+            # a run of the rows stage alone needs only the stages it reads, and theirs
+            needed = {"rows"}
+            for stage in reversed(stages):
+                if stage.name in needed:
+                    needed.update(stage.needs)
+            stages = [s for s in stages if s.name in needed]
     start = resolve(args.start, stages) if args.start else 0
     stop = resolve(args.stop, stages) if args.stop else len(stages) - 1
     ctx = Context(

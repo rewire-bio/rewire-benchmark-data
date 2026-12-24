@@ -179,6 +179,41 @@ message cut to 500 characters, a stage's traceback whole. A call refused at the 
 The model session, the agent runner and the PDF table reader are watched from `cli.py`, through the
 makers the stages already take from the run's settings, so watching changes no stage's version.
 
+## Rows of a schema file (`--schema`)
+
+The stages above write the benchmark-result records of this repository. `--schema <file>` adds one more
+stage, `rows`, that writes what a paper's tables print as rows of the tables a schema file declares
+(`kb/pipeline/schema.py`; two examples in `kb/pipeline/schemas/`). The schema is the only thing that
+names a field of science: each table of it is a kind of record, each field has a type (`number`, `name`,
+`text`, `category`) and a description the reader decides by.
+
+```sh
+PIPELINE_ROWS=subscription:claude-sonnet-5-5 uv run pipeline run --all --schema my.json --from rows --cap-usd 5
+uv run pipeline database --schema my.json --out papers.sqlite --rows rows/
+```
+
+`rows` needs only `structure`. One agent session per stored table (`kb/pipeline/agent/fit.py`, prompt
+`fit.md`) says whether the table holds records of the schema and, for each region that does, whether one
+record is a cell, a row or a column and where each field is printed: in the cell, in a column of the
+record's row, in a row of its column, or as a text the paper prints (a text the store prints nowhere is
+refused). The stage then copies the cells, so every field read from the grid carries the `Address` of its
+cell. Started with `--from rows`, a run holds only `archive`, `structure` and `rows`. The stage is not in the
+default list, and the schema file's hash is part of its version.
+
+`--figures` also fits what the extraction read where the store holds no cells: a table printed as an
+image, a figure, a PDF table with no cell addresses. Those values are laid out as a grid by their labels
+(`kb/pipeline/readings.py`) and fitted the same way. `rows` then reads `extract` as well, and a paper with
+no stored extraction is fitted from its stored tables alone. A value read this way has no cell: it names
+its `origin` and the extraction `records` it came from, carries their address when they have one, and never
+shares a row with an addressed cell (rule P11). A rebuilt grid whose values a stored table already prints
+is left out.
+
+`pipeline database` writes the stored rows of every paper to one SQLite file: a table per schema table, an
+`entity` table with one line per distinct name of each `name` field (names equal without case, spaces and
+punctuation are one entity), and a `source` table with the address of every cell. It is a view that can be
+written again at any time. `--rows` also writes one JSONL file of rows per paper, the form the outside
+benchmark sets are scored in.
+
 ## Adding or changing a stage
 
 A stage is a subclass of `Stage` (`stage.py`) in `stages/`, listed in `stages/__init__.py`. It

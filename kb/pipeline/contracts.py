@@ -292,6 +292,77 @@ class RecordBatch(Closed):
     pinned_mixes_data: list[dict[str, Any]] = []  # see Comparison.pinned_mixes_data
 
 
+# ---------------------------------------------------------------------------------------------- rows
+
+RecordUnit = Literal["cell", "row", "column"]
+
+
+class Region(Closed):
+    """A rectangle of a stored table that holds records of one table of the schema, and where each
+    field of a record is printed. Rows and columns are counted from 0 in the stored grid, both ends
+    included. One record is one data cell, one row or one column of the rectangle (`unit`). A field's
+    reference is {"from": "cell"} (the data cell itself), {"from": "row", "columns": [1]} (those
+    columns, in the record's own row), {"from": "column", "row": 0} (that row, in the record's own
+    column) or {"text": "..."} (one value for the whole region, as the paper prints it). A field
+    printed in parts has several references."""
+
+    schema_table: str
+    unit: RecordUnit
+    first_row: int
+    last_row: int
+    first_col: int
+    last_col: int
+    fields: dict[str, list[dict[str, Any]]] = {}  # each field's references, in the order its value is put together
+    evidence: str = ""
+    note: str = ""
+
+
+class Fit(Closed):
+    """One stored table held against the schema (kb/pipeline/agent/fit.py)."""
+
+    table: str  # the stored table's id
+    holds_records: bool | None = None  # None: the session did not say
+    what: str = ""
+    regions: list[Region] = []
+    stop: str = ""  # how the session ended
+
+
+class FieldValue(Closed):
+    """One field of a row. `printed_at` holds the address of each cell the value was read from, in
+    order; the value is its parts joined by ", ". A part the reader gave as text has no cell:
+    `given` is true, and `quoted_in` names the stored passage or table that prints the first such
+    part, when one does. A value read from a grid rebuilt from extracted values (a figure, or a
+    table the store holds no cells of) has no cell: `origin` says what it was read from, `records`
+    names the extraction records, and `printed_at` holds their addresses where they have one."""
+
+    value: str
+    printed_at: list[Address] = []
+    given: bool = False
+    quoted_in: str | None = None
+    origin: Literal["figure", "text", "table"] | None = None
+    records: list[str] = []
+
+
+class Row(Closed):
+    table: str  # the schema's table
+    source_table: str  # the stored table it was read from
+    region: int  # which region of that table's fit, from 0
+    fields: dict[str, FieldValue]
+
+
+class Rows(Closed):
+    """Stage rows: a paper's tables as rows of the tables a schema file declares."""
+
+    work_id: str
+    schema_name: str = ""
+    schema_sha256: str = ""
+    reader: str = ""  # "<provider>:<model>", or "" when no agent was chosen and no table was fitted
+    fits: list[Fit] = []
+    rows: list[Row] = []
+    dropped: dict[str, int] = {}  # records not written, by reason
+    cost_usd: float = 0.0
+
+
 # ------------------------------------------------------------------------------------------- compare
 
 
@@ -390,6 +461,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     Links,
     RecordBatch,
     Comparison,
+    Rows,
     Envelope,
     RunReport,
 )

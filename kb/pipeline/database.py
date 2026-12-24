@@ -1,0 +1,167 @@
+"""The stored rows of every paper as one SQLite database, and as the rows files a scorer reads.
+
+A derived view: it is written from the `rows` stage's stored outputs and can be written again at
+any time. Nothing is decided here except which printed names are the same thing: within one kind
+of entity, names that are equal once case, spaces and punctuation are dropped share an entity,
+named by its most printed spelling.
+
+    paper(work_id)
+    <schema table>(row_id, work_id, source_table, <field>..., <name field>_entity...)
+    entity(entity_id, kind, name, papers, rows)
+    entity_name(entity_id, printed, rows)
+    source(row_id, field, value, given, quoted_in, file, member, kind, selector, exact, origin, records)
+
+`source` has one line per cell a field was read from, or one line with no file for a value the
+reader gave as text. A value read from a figure or another grid the store holds no cells of has
+its `origin` and the ids of the extraction `records` it came from, space-separated.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from kb.pipeline.agent.blocks import squash
+from kb.pipeline.contracts import Envelope, Rows
+from kb.pipeline.schema import Schema
+from kb.pipeline.store import slug
+
+
+def stored_rows(root: Path, schema_sha256: str) -> list[Rows]:
+    """Each work's newest stored rows made with this schema file that ended ok, by work id."""
+    newest: dict[str, Envelope] = {}
+    for path in sorted((Path(root) / "derived" / "rows").glob("*/*.json")):
+        if path.name.startswith("_"):
+            continue
+        env = Envelope.model_validate_json(path.read_text())
+        if (
+            env.status == "ok"
+            and env.payload.get("schema_sha256") == schema_sha256
+            and (env.work_id not in newest or env.created_at > newest[env.work_id].created_at)
+        ):
+            newest[env.work_id] = env
+    return [Rows.model_validate(env.payload) for _, env in sorted(newest.items())]
+
+
+def kind_of(schema: Schema, table: str, field: str) -> str | None:
+    """The kind of entity a field names; None for a field that is not a name."""
+    spec = schema.tables[table].fields[field]
+    return (spec.entity or field) if spec.type == "name" else None
+
+
+def entities(schema: Schema, papers: list[Rows]) -> dict[tuple[str, str], dict[str, Any]]:
+    """{(kind, squashed name): {"id", "name", "printed": Counter, "papers": set}} over every paper."""
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for paper in papers:
+        for row in paper.rows:
+            for field, value in row.fields.items():
+                kind = kind_of(schema, row.table, field)
+                key = squash(value.value)
+                if kind and key:
+                    entry = found.setdefault((kind, key), {"printed": Counter(), "papers": set()})
+                    entry["printed"][value.value] += 1
+                    entry["papers"].add(paper.work_id)
+    for n, (_, entry) in enumerate(sorted(found.items()), 1):
+        entry["id"] = n
+        # the most printed spelling; of equals, the first in order
+        entry["name"] = min(entry["printed"], key=lambda name: (-entry["printed"][name], name))
+    return found
+
+
+def quoted(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def write(schema: Schema, papers: list[Rows], out: Path) -> dict[str, int]:
+    """Write the database to `out`, replacing a file already there. Returns what it holds."""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
+    found = entities(schema, papers)
+    db = sqlite3.connect(out)
+    db.execute("create table paper (work_id text primary key)")
+    db.execute(
+        "create table entity (entity_id integer primary key, kind text, name text, papers integer, rows integer)"
+    )
+    db.execute("create table entity_name (entity_id integer, printed text, rows integer)")
+    db.execute(
+        "create table source (row_id integer, field text, value text, given integer, quoted_in text, "
+        "file text, member text, kind text, selector text, exact text, origin text, records text)"
+    )
+    columns: dict[str, list[tuple[str, str | None]]] = {}
+    for name, table in schema.tables.items():
+        columns[name] = [(field, kind_of(schema, name, field)) for field in table.fields]
+        made = ["row_id integer primary key", "work_id text", "source_table text"]
+        made += [f"{quoted(field)} text" for field, _ in columns[name]]
+        made += [f"{quoted(field + '_entity')} integer" for field, kind in columns[name] if kind]
+        db.execute(f"create table {quoted(name)} ({', '.join(made)})")
+    for (kind, _), entry in sorted(found.items()):
+        total = sum(entry["printed"].values())
+        db.execute(
+            "insert into entity values (?, ?, ?, ?, ?)", (entry["id"], kind, entry["name"], len(entry["papers"]), total)
+        )
+        db.executemany(
+            "insert into entity_name values (?, ?, ?)",
+            [(entry["id"], p, n) for p, n in sorted(entry["printed"].items())],
+        )
+    row_id = 0
+    for paper in papers:
+        db.execute("insert into paper values (?)", (paper.work_id,))
+        for row in paper.rows:
+            row_id += 1
+            values: list[Any] = [row_id, paper.work_id, row.source_table]
+            values += [row.fields[f].value if f in row.fields else None for f, _ in columns[row.table]]
+            values += [
+                found[(kind, squash(row.fields[f].value))]["id"]
+                if f in row.fields and squash(row.fields[f].value)
+                else None
+                for f, kind in columns[row.table]
+                if kind
+            ]
+            db.execute(f"insert into {quoted(row.table)} values ({', '.join('?' * len(values))})", values)
+            for field, value in row.fields.items():
+                lines = [(a.file, a.member, a.kind, a.value, a.exact) for a in value.printed_at] or [(None,) * 5]
+                db.executemany(
+                    "insert into source values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            row_id,
+                            field,
+                            value.value,
+                            int(value.given),
+                            value.quoted_in,
+                            *line,
+                            value.origin,
+                            " ".join(value.records) or None,
+                        )
+                        for line in lines
+                    ],
+                )
+    db.commit()
+    db.close()
+    return {"papers": len(papers), "rows": row_id, "entities": len(found)}
+
+
+def export(papers: list[Rows], folder: Path) -> int:
+    """One JSONL file per paper, one line per row: {"table", "fields": {field: value as printed},
+    "source": {field: "<file sha256>#<selector>" of the first cell the value was read from}}."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    for paper in papers:
+        lines = [
+            {
+                "table": row.table,
+                "fields": {f: v.value for f, v in row.fields.items()},
+                "source": {
+                    f: f"{v.printed_at[0].file}#{v.printed_at[0].value}" for f, v in row.fields.items() if v.printed_at
+                },
+            }
+            for row in paper.rows
+        ]
+        (folder / f"{slug(paper.work_id)}.jsonl").write_text(
+            "".join(json.dumps(line, ensure_ascii=False) + "\n" for line in lines)
+        )
+    return len(papers)

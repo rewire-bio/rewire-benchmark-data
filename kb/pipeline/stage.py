@@ -150,6 +150,9 @@ class Stage(ABC):
     folder: ClassVar[str]  # derived/<folder>/<version>/
     output: ClassVar[type[BaseModel]]
     needs: ClassVar[tuple[str, ...]] = ()
+    # Of `needs`, the outputs the stage can run without: a paper that has none is still run, and
+    # the stage is given only the outputs there are.
+    optional: ClassVar[tuple[str, ...]] = ()
 
     def ready(self) -> str | None:
         """None when the stage can run; else why not (it then runs as a stub)."""
