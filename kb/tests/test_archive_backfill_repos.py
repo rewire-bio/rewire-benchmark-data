@@ -34,11 +34,14 @@ class TestBackfill(unittest.TestCase):
             work("doi:10.1/has", repos=[{"url": "https://github.com/Lab/MyTool/", "relation": "mentioned"}]),
             work("doi:10.1/all", repos=[{"url": "https://github.com/lab/mytool", "relation": "own"},
                                         {"url": "https://github.com/lh3/bwa", "relation": "mentioned"}]),
-            work("doi:10.1/gone"), work("doi:10.1/supplement-only"), work("github:lab/mytool", kind="repository")]
+            work("doi:10.1/gone"), work("doi:10.1/supplement-only"), work("doi:10.1/pdf-only"), work("github:lab/mytool", kind="repository")]
         files = [file("doi:10.1/new", "archive/a/article.xml"), file("doi:10.1/has", "archive/b/article.xml"),
                  file("doi:10.1/all", "archive/c/article.xml"), file("doi:10.1/gone", "archive/d/article.xml"),
                  file("doi:10.1/supplement-only", "archive/e/table.csv", role="supplement"),
-                 file("github:lab/mytool", "archive/f/article.xml")]
+                 file("github:lab/mytool", "archive/f/article.xml"),
+                 # a paper with markup is read from it, not from its PDF as well
+                 file("doi:10.1/new", "archive/a/article.pdf", role="article-pdf"),
+                 file("doi:10.1/pdf-only", "archive/g/article.pdf", role="article-pdf")]
         (root / "index").mkdir()
         (root / "index/works.jsonl").write_text("".join(json.dumps(w) + "\n" for w in works))
         (root / "index/files.jsonl").write_text("".join(json.dumps(f) + "\n" for f in files) + "\n")
@@ -50,14 +53,14 @@ class TestBackfill(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(backfill.main(["--index", str(self.root / "index"), "--keys"]), 0)
-        self.assertEqual(out.getvalue().split(), [f"archive/{n}/article.xml" for n in "abcd"])
+        self.assertEqual(out.getvalue().split(), [f"archive/{n}/article.xml" for n in "abcd"] + ["archive/g/article.pdf"])
 
     def test_a_link_the_work_lacks_goes_into_an_upload_and_a_recorded_one_is_left(self):
         web = FakeWeb(WEB)
         report = backfill.run(self.root / "index", self.root, self.root / "out", "2026-12-23", web.get, say=lambda *a, **k: None)
         # each repository is asked for once, and a recorded one not at all for the work that records it
         self.assertEqual(sorted(web.asked), sorted(WEB))
-        self.assertEqual((report["papers_read"], report["not_read"]), (3, ["doi:10.1/gone"]))
+        self.assertEqual((report["papers_read"], report["not_read"]), (3, ["doi:10.1/gone", "doi:10.1/pdf-only"]))
         self.assertEqual((report["papers_with_new_links"], report["own"], report["mentioned"]), (2, 1, 2))
         uploads = sorted((self.root / "out/inbox/2026-12-23").glob("*/upload.json"))
         first, second = (json.loads(u.read_text()) for u in uploads)
@@ -74,7 +77,7 @@ class TestBackfill(unittest.TestCase):
             self.assertEqual(backfill.main(args), 0)
         lines = out.getvalue().splitlines()
         self.assertEqual(lines[0], "doi:10.1/new\town:https://github.com/lab/mytool mentioned:https://github.com/lh3/bwa")
-        self.assertEqual(json.loads(lines[-1]), {"added": 2, "mentioned": 2, "not_read": 1, "own": 1, "papers_read": 3,
+        self.assertEqual(json.loads(lines[-1]), {"added": 2, "mentioned": 2, "not_read": 2, "own": 1, "papers_read": 3,
                                                  "papers_with_new_links": 2})
         self.assertEqual(json.loads((self.root / "out/repo-links.json").read_text())["papers_read"], 3)
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
