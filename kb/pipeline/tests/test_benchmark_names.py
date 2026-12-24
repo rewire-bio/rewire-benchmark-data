@@ -1,15 +1,14 @@
 """Rule R12: a benchmark's reviewed spellings match any paper's list, which is safe only while they are unique."""
+
 from __future__ import annotations
 
 import json
-import sys
 from collections import defaultdict
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+from kb.pipeline.data_records import normal
 
-from kb.pipeline.data_records import normal  # noqa: E402
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def shared(records: list[dict]) -> dict[str, list[str]]:
