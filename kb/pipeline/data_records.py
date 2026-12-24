@@ -261,6 +261,20 @@ class Named:
         benchmark = next((rid for _, rid, kind in found if kind == "benchmark"), None)
         self.counts["values_on_named_data" if data else "values_on_a_benchmark_only"] += 1
         part = self.entries.get(data[0]) if data and data[2] == "dataset_subset" else None
+        divides = part.name if part and part.split else None
+        if divides:
+            # a value named on a division and on other data is measured on that data, under that
+            # division: "random split" says how the data was cut, the other name says which data
+            above, at = set(), part
+            while at and at.part_of and at.part_of not in above:
+                above.add(at.part_of)
+                at = self.entries.get(at.part_of)
+            other = (
+                (n, r, k)
+                for n, r, k in found
+                if k in DATA_KINDS and n not in above and not getattr(self.entries.get(n), "split", False)
+            )
+            data = next(other, data)
         versions = [
             v for name, _, kind in found if kind in DATA_KINDS and (v := getattr(self.entries.get(name), "version", ""))
         ]
@@ -268,8 +282,8 @@ class Named:
             "data": data[1] if data else None,
             "benchmark": benchmark,
             # a part that divides its whole is the split of the comparison, any other part its subset
-            "subset": data[0] if data and data[2] == "dataset_subset" and not (part and part.split) else None,
-            "split": data[0] if part and part.split else None,
+            "subset": data[0] if data and data[2] == "dataset_subset" and data[0] != divides else None,
+            "split": divides,
             "version": versions[0] if versions else None,
             # the data records the named one lies within: a dataset the link stage found among them agrees
             "within": [rid for _, rid, kind in found if kind in DATA_KINDS and (not data or rid != data[1])],

@@ -95,6 +95,16 @@ def test_the_id_of_a_made_record_comes_from_what_it_is_not_from_how_a_paper_prin
     assert one.of({"pred_id": "a"})["data"] == two.of({"pred_id": "a"})["data"] and set(one.records) == set(two.records)
 
 
+def test_a_value_on_a_division_and_on_other_data_links_the_data_and_keeps_the_division_as_its_split():
+    names = {"a": ["unseen drugs, fold 1", "Davis cold-target split", "KIBA unseen drugs", "KIBA", "DAVIS"]}
+    on = named(LISTED, names).of({"pred_id": "a"})
+    assert on["data"] == data_records.part_id("ds-davis", "Davis cold-target split")
+    assert (on["subset"], on["split"]) == ("Davis cold-target split", "unseen drugs, fold 1")
+    # the wholes of the division itself are not that other data
+    alone = named(LISTED, {"a": names["a"][:1] + names["a"][2:4]}).of({"pred_id": "a"})
+    assert (alone["subset"], alone["split"]) == (None, "unseen drugs, fold 1") and alone["data"] != on["data"]
+
+
 def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
     data = named(
         LISTED,
