@@ -1513,3 +1513,38 @@ def test_a_default_named_by_an_approved_list_outranks_the_order_until_the_file_g
     listed.write_text("doi:10.1/pick\tarticle-xml\n")
     with pytest.raises(SystemExit, match="expected work id, role, sha256 and reason"):
         defaults.read_approved(listed)
+
+
+def test_a_preprint_held_as_the_article_takes_the_role_preprint_on_the_doi_it_prints(tmp_path):
+    """Rule A33, reason preprint-of-the-paper: the file stays in the work, records the preprint's
+    DOI, and the work is left with one article PDF."""
+    import roles
+
+    journal, preprint = b"%PDF the journal article 10.1038/j1", b"%PDF bioRxiv preprint doi: https://doi.org/10.1101/2024.05.10.592927; this version"
+    objects = store(tmp_path, [journal, preprint])
+    w = work("doi:10.1038/j1", "paper", [preprint, journal], [("article-pdf", "application/pdf", "https://www.biorxiv.org/p.pdf"),
+                                                             ("article-pdf", "application/pdf", "https://nature.com/j1.pdf")])
+    first = migrate.migrate([w], objects, None, tmp_path / "a", CREATED, "first")
+    assert first["second_copies"] == 1
+    archived = migrate.load_archive(tmp_path / "a/archive")
+    row = {"work_id": "doi:10.1038/j1", "sha256": ocfl.sha256(preprint), "role": "preprint", "reason": "preprint-of-the-paper"}
+    read = {ocfl.sha256(preprint): preprint, ocfl.sha256(journal): journal}.get
+    assert [sha for _, sha in roles.keys(archived, [row])] == [ocfl.sha256(preprint)]
+    works, report = roles.apply(archived, [row], read, pdf_text=lambda raw: raw.decode())
+    assert report["corrected"][0]["was"] == "article-pdf" and works[0]["files"][0]["doi_seen"] == "10.1101/2024.05.10.592927"
+    built = migrate.migrate([w], objects, tmp_path / "a/archive", tmp_path / "b", CREATED, "the preprint", works)
+    rows = {r["sha256"]: r for r in map(json.loads, (tmp_path / "b/index/files.jsonl").read_text().splitlines())}
+    assert rows[ocfl.sha256(preprint)]["role"] == "preprint" and rows[ocfl.sha256(preprint)]["role_was"] == "article-pdf"
+    assert built["second_copies"] == 0 and "second_copy" not in rows[ocfl.sha256(journal)]
+    doc = json.loads(next((tmp_path / "b/archive").rglob("v2/content/ro-crate-metadata.json")).read_text())
+    entity = next(e for e in doc["@graph"] if e.get("sha256") == ocfl.sha256(preprint))
+    assert entity["rw:doiSeen"] == "10.1101/2024.05.10.592927" and entity["rw:roleChangedBecause"] == "preprint-of-the-paper"
+    # a DOI the metadata already records is enough, and the bytes are then not read for it
+    recorded = {"role": "article-xml", "doi_seen": "10.1101/2024.05.10.592927"}
+    assert roles.printed_preprint("doi:10.1038/j1", recorded, None, None) == "10.1101/2024.05.10.592927"
+    assert roles.printed_preprint("doi:10.1038/j1", {"role": "article-xml"}, b"<p>doi 10.48550/arXiv.2401.00001</p>", None) == "10.48550/arxiv.2401.00001"
+    # refused: a file that prints no preprint DOI, the reason with another role, the role with another reason
+    for bad, why in (({"sha256": ocfl.sha256(journal)}, "does not print a preprint's DOI"),
+                     ({"role": "other"}, "go together"), ({"reason": "no-body"}, "go together")):
+        with pytest.raises(SystemExit, match=why):
+            roles.apply(archived, [{**row, **bad}], read, pdf_text=lambda raw: raw.decode())

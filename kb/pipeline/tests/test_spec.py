@@ -211,6 +211,15 @@ def test_a_work_with_two_default_files_of_one_full_text_role_or_none_is_named(bu
         formats.CrateFile, {**entity, "rw:defaultBecause": "later-version", "rw:secondCopy": True}, "f"
     )
     assert "rw:defaultBecause is for the default file of a full-text role" in said[0]
+    # a file corrected as the paper's preprint has the role preprint and records the preprint's DOI
+    moved = {
+        **entity,
+        "rw:role": "preprint",
+        "rw:roleWas": "article-pdf",
+        "rw:roleChangedBecause": "preprint-of-the-paper",
+    }
+    assert "the preprint's DOI in rw:doiSeen" in formats.faults(formats.CrateFile, moved, "f")[0]
+    assert formats.faults(formats.CrateFile, {**moved, "rw:doiSeen": "10.1101/2024.05.10.592927"}, "f") == []
 
 
 def test_broken_metadata_is_named(built, tmp_path, capsys):

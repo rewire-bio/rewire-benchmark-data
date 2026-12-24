@@ -31,7 +31,8 @@ Role = Literal[
     "metadata", "other", "file", "unidentified",
 ]  # fmt: skip
 RoleChangedBecause = Literal[
-    "not-the-papers-text", "no-body", "sign-in-or-consent-page", "landing-page", "passes-the-byte-check",
+    "not-the-papers-text", "no-body", "sign-in-or-consent-page", "landing-page", "preprint-of-the-paper",
+    "passes-the-byte-check",
 ]  # fmt: skip
 DefaultBecause = Literal["fuller-text", "later-version", "damaged-file"]
 Flag = Literal[
@@ -223,6 +224,7 @@ class CrateFile(Named):
     member: str | None = Field(default=None, alias="rw:member")
     secondCopy: Literal[True] | None = Field(default=None, alias="rw:secondCopy")
     defaultBecause: DefaultBecause | None = Field(default=None, alias="rw:defaultBecause")
+    doiSeen: str | None = Field(default=None, alias="rw:doiSeen")
     # section 4.2: a corrected role keeps the role the file had and the reason, together
     roleWas: Role | None = Field(default=None, alias="rw:roleWas")
     roleChangedBecause: RoleChangedBecause | None = Field(default=None, alias="rw:roleChangedBecause")
@@ -233,6 +235,10 @@ class CrateFile(Named):
             raise ValueError("rw:roleWas and rw:roleChangedBecause go together")
         if self.roleWas is not None and self.roleWas == self.role:
             raise ValueError("rw:roleWas is the role the file has")
+        if (self.roleChangedBecause == "preprint-of-the-paper") and not (self.role == "preprint" and self.doiSeen):
+            raise ValueError(
+                "preprint-of-the-paper is for a file with the role preprint and the preprint's DOI in rw:doiSeen"
+            )
         if self.defaultBecause is not None and (self.secondCopy or self.role not in FULL_TEXT):
             raise ValueError("rw:defaultBecause is for the default file of a full-text role")
         return self

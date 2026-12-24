@@ -119,7 +119,9 @@ A list under `maintenance/roles-<date>/` names each file (work id, sha256, new r
 the name of its new role. Its bytes stay at the path the earlier version stored them under, so that
 path can end in `article.html` under a file that is now a landing page: take what a file is from
 `rw:role` (or `role` in `index/files.jsonl`), never from its name. `rw:roleWas` and
-`rw:roleChangedBecause` on the file say what it was and why it changed.
+`rw:roleChangedBecause` on the file say what it was and why it changed. A paper's preprint held
+as its article (reason `preprint-of-the-paper`) takes the role `preprint` and stays in the work; the
+preprint's own DOI, which the file prints, is recorded in `rw:doiSeen`.
 
 ## Withdrawn files
 

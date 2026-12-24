@@ -96,3 +96,25 @@ def test_the_command_lists_keys_and_faults(archive, capsys, monkeypatch):
     assert json.loads(lines[-1]) == {"article-as-other": 1, "consent-page": 1, "files_read": 8, "not_read": 1, "read-the-pdf": 1, "thin": 2}
     with pytest.raises(SystemExit):
         article_scan.main(["--index", str(archive / "index")])
+
+
+def test_a_preprint_held_as_the_article_is_listed_where_a_paper_holds_several_article_pdfs(tmp_path):
+    works = [{"work_id": "doi:10.1038/j1", "kind": "paper", "title": TITLE}, {"work_id": "doi:10.1101/2024.01.01.1", "kind": "paper", "title": TITLE}]
+    files = [row("doi:10.1038/j1", "article.pdf", "article-pdf", "application/pdf"),
+             row("doi:10.1038/j1", "article-2.pdf", "article-pdf", "application/pdf"),
+             row("doi:10.1101/2024.01.01.1", "article.pdf", "article-pdf", "application/pdf")]  # fmt: skip
+    for f, text in zip(files, ("Nature Thing https://doi.org/10.1038/j1.", "bioRxiv preprint doi: https://doi.org/10.1101/2024.05.10.592927; this version", "")):
+        path = tmp_path / f["path"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    (tmp_path / "index").mkdir()
+    (tmp_path / "index/works.jsonl").write_text("".join(json.dumps(w) + "\n" for w in works))
+    (tmp_path / "index/files.jsonl").write_text("".join(json.dumps(f) + "\n" for f in files))
+    # a single article PDF is not read; of the two, the one that prints a preprint's DOI is listed with it
+    report = article_scan.scan(tmp_path / "index", tmp_path, pdf_text)
+    assert report["files_read"] == 2
+    assert [(r["verdict"], r["name"], r["doi_seen"]) for r in report["faults"]] == [("preprint-as-article", "article-2.pdf", "10.1101/2024.05.10.592927")]
+    # a preprint's own DOI, with or without a version, is not a second paper
+    own = article_scan.preprint_doi
+    assert own("doi 10.1101/2024.01.01.1v2 and 10.1101/2024.01.01.1", "doi:10.1101/2024.01.01.1") is None
+    assert own("see 10.1038/other and 10.48550/arXiv.2401.00001.", "doi:10.1038/j1") == "10.48550/arxiv.2401.00001"

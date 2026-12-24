@@ -94,7 +94,7 @@ def commit(root: Path) -> str:
 
 LEARNED = ("packed_kind", "not_unpacked", "unpacked_from", "default_because")
 # A corrected role (section 4.2) travels as one: the role, the role the file had, the reason, and the check.
-CORRECTED = ("role", "role_was", "role_changed_because", "check")
+CORRECTED = ("role", "role_was", "role_changed_because", "check", "doi_seen")
 VERSION_DIR = re.compile(r"^v\d+$")
 
 
