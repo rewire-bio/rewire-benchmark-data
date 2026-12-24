@@ -633,3 +633,6 @@ def test_a_stage_runs_without_an_output_it_can_do_without(tmp_path: Path, ctx) -
     assert statuses == {"structure": "ok", "extract": "error", "rows": "ok", "after": "skipped"}
     env = store.read("rows", "v1", make_work().work_id)
     assert env is not None and [i.stage for i in env.inputs] == ["structure"]
+    # only an output the stage can do without may be absent: a missing required one still fails loudly
+    with pytest.raises(KeyError):
+        runner.run([make_work()], [Fake("lone", ("structure",))], Store(tmp_path / "lone"), ctx)

@@ -119,7 +119,7 @@ def run_paper(
         # The spend cap and a stub stop the paper. Any other loss stops only the stages that need
         # the lost output, so a stage nothing reads yet cannot take the paper down with it.
         waits = blocked or next((lost[n] for n in stage.needs if n in lost and n not in stage.optional), "")
-        needs = [n for n in stage.needs if n in outputs]
+        needs = [n for n in stage.needs if n in outputs or n not in stage.optional]
         if waits:
             lost[stage.name] = waits
             done(StageRun(stage=stage.name, version=version, status="skipped", reused=False, reason=waits))
