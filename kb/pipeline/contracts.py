@@ -153,6 +153,32 @@ class Reading(Closed):
     cost_usd: float = 0.0
 
 
+# ---------------------------------------------------------------------------------------------- cast
+
+
+class Member(Closed):
+    """One system whose measured results the paper reports."""
+
+    name: str  # the name the paper uses most
+    printed: list[str] = []  # its other spellings in table labels and figure legends
+    own: bool = False  # introduced by this paper; False for prior work it is compared with
+    what: str = ""
+    citation: str = ""
+    variant_of: str = ""  # the member this one is a variant, ablation or re-implementation of
+    evidence: str = ""
+
+
+class Cast(Closed):
+    """Stage cast: the systems a paper evaluates, listed once for the paper (kb/pipeline/agent/cast.py)."""
+
+    work_id: str
+    caster: str = ""  # "<provider>:<model>", or "" when the stage is off and no list was made
+    members: list[Member] = []
+    not_systems: dict[str, str] = {}  # labels a session took off the readings' subjects, and why
+    stops: list[str] = []  # why a session ended early, when one did
+    cost_usd: float = 0.0
+
+
 # ---------------------------------------------------------------------------------------------- link
 
 Slot = Literal["system", "benchmark", "dataset"]
@@ -306,6 +332,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     Structured,
     Extraction,
     Reading,
+    Cast,
     Links,
     RecordBatch,
     Comparison,

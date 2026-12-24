@@ -7,7 +7,7 @@ import pytest
 
 from kb.pipeline import legacy, stages
 from kb.pipeline.agent import harness, resolve
-from kb.pipeline.contracts import Archived, ExtractedValue, Extraction, Links, Reading, RecordBatch, Structured
+from kb.pipeline.contracts import Archived, Cast, ExtractedValue, Extraction, Links, Reading, RecordBatch, Structured
 from kb.pipeline.stage import Budget, Context, Skip, Stop
 from kb.pipeline.stages import archive, compare, extract, link, read, records
 from kb.pipeline.structure import store as structure_store
@@ -524,7 +524,7 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     out = stage.run(make_work(), {"extract": EXTRACTION}, linked)
     assert len(out.records) == 2 and linked.budget.spent_usd == 0.75
     assert made["provider"] == "openrouter" and made["model"] == "deepseek/deepseek-v4.1-flash"
-    assert set(handed) == {None} and stage.needs == ("extract", "link", "structure", "read")
+    assert set(handed) == {None} and stage.needs == ("extract", "link", "structure", "read", "cast")
     assert set(got) == {"github"}  # the agent is handed the way to read the paper's repositories
     monkeypatch.setenv(step.REPOS, "0")
     stage.run(make_work(), {"extract": EXTRACTION}, linked)
@@ -532,7 +532,10 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.delenv(step.REPOS)
     # the store toolset: the stage needs the structure stage and hands its document to the agent
     monkeypatch.setenv(step.TOOLSET, "store")
-    assert stage.needs == ("extract", "link", "structure", "read") and stage.settings()["metric_toolset"] == "store"
+    assert (
+        stage.needs == ("extract", "link", "structure", "read", "cast")
+        and stage.settings()["metric_toolset"] == "store"
+    )
     document = Document(work_id="w", parser={"name": "p", "version": "1"}, files=[])
     structured = Structured(document=document, table_reader="", cost_usd=0.0)
     stage.run(make_work(), {"extract": EXTRACTION, "structure": structured}, linked)
@@ -668,8 +671,8 @@ def test_compare_runs_the_check_and_fails_on_lost_pinned_results(ctx, monkeypatc
 
 def test_stage_order_and_aliases():
     order = stages.default()
-    assert [s.name for s in order] == ["archive", "structure", "extract", "read", "link", "records", "compare"]
-    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 6
+    assert [s.name for s in order] == ["archive", "structure", "extract", "read", "cast", "link", "records", "compare"]
+    assert stages.resolve("intake", order) == 2 and stages.resolve("compare", order) == 7
     with pytest.raises(ValueError, match="no stage named"):
         stages.resolve("nope", order)
     assert all(s.output is not None for s in order) and Archived
@@ -1672,3 +1675,30 @@ def test_records_writes_what_a_table_reading_says(linked):
         {"pred_id": "d", "fate": "not_a_result", "holds": "not asked of a table that was read"},
     ]
     assert batch.counts["not_a_result"] == 2
+
+
+def test_records_holds_each_value_against_the_cast(linked):
+    inputs, _ = read_inputs()
+    seen: list[dict] = []
+
+    def build_seen(doc, *args, **kwargs):
+        seen.extend(doc["records"])
+        fates = [{"pred_id": r["pred_id"], "fate": "written"} for r in doc["records"]]
+        return {"records": GOOD, "entity_requests": [], "metric_requests": [], "counts": {"written": 2}, "fates": fates}
+
+    linked.settings.update(
+        writer=lambda: types.SimpleNamespace(build=build_seen, Vocab=lambda: "V"),
+        session=lambda cap: types.SimpleNamespace(spent=0.0),
+        results=lambda preds, title, session: {},
+        paper_files=lambda work: [],
+    )
+    held = Cast(work_id="doi:10.1/x", caster="local:m", members=[{"name": "ToolA"}])
+    batch = records.RecordsStage().run(make_work(), {**inputs, "cast": held}, linked)
+    assert isinstance(batch, RecordBatch) and [r["pred_id"] for r in seen] == ["a", "b", "d"]
+    assert seen[0]["cast"] == {"outside": True} and "cast" not in seen[1]
+    assert batch.counts["outside_cast"] == 2 and batch.counts["subject_from_cast"] == 0
+    assert {"pred_id": "a", "fate": "written", "cast": {"outside": True}} in batch.fates
+    assert {"pred_id": "b", "fate": "written"} in batch.fates
+    # no cast, no counts
+    plain = records.RecordsStage().run(make_work(), {**inputs, "cast": Cast(work_id="doi:10.1/x")}, linked)
+    assert "outside_cast" not in plain.counts

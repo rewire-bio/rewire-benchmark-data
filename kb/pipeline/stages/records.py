@@ -24,8 +24,10 @@ from pydantic import BaseModel
 
 from kb.pipeline import arrows, headings, legacy, readings
 from kb.pipeline.agent import blocks, harness, step
-from kb.pipeline.contracts import EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
+from kb.pipeline.agent import cast as casting
+from kb.pipeline.contracts import Cast, EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop, out_of_credit
+from kb.pipeline.stages.cast import setting as cast_setting
 from kb.pipeline.stages.link import catalogue, reader
 
 WRITER = "intake/records.py"
@@ -142,7 +144,7 @@ class RecordsStage(Stage):
     def needs(self) -> tuple[str, ...]:  # type: ignore[override]
         # the structured tables give a split table's later blocks their headings (kb/pipeline/headings.py),
         # and the store toolset hands the agent the same document
-        return ("extract", "link", "structure", "read")
+        return ("extract", "link", "structure", "read", "cast")
 
     def ready(self) -> str | None:
         return None if legacy.exists(WRITER) else "the record writer kb/intake/records.py is not merged yet (PR 688)"
@@ -150,7 +152,7 @@ class RecordsStage(Stage):
     def settings(self) -> dict[str, Any]:
         # The metric agent's answers are stored apart from the one-call step's; unset, nothing changes.
         agent = step.chosen()
-        gate = {**({} if gated() else {"results_gate": "off"}), **reader()}
+        gate = {**({} if gated() else {"results_gate": "off"}), **reader(), **cast_setting()}
         if not agent:
             return {**gate, **self.model_route()}
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
@@ -167,6 +169,8 @@ class RecordsStage(Stage):
             Path(arrows.__file__),
             # how a table reading is applied, and which of its categories are written
             *([Path(readings.__file__), Path(blocks.__file__)] if reader() else []),
+            # how a value is held against the paper's cast
+            *([Path(casting.__file__)] if cast_setting() else []),
             legacy.KB / WRITER,
             *SYSTEMS,
             *RESULTS,
@@ -198,6 +202,10 @@ class RecordsStage(Stage):
             if isinstance(reading, Reading):
                 # what each table's reading says of its values; the values it calls no result are left out
                 extraction, not_results = readings.applied(extraction, reading, structured.document)
+            cast = inputs.get("cast")
+            if isinstance(cast, Cast):
+                # the paper's systems, listed once: a read subject that names none gives way to a label that does
+                extraction = casting.applied(extraction, cast)
         w = ctx.settings.get("writer", writer)()
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher = matcher_from(inputs.get("link"), legacy.module("link_match").MATCHERS["ranked"])
@@ -265,13 +273,30 @@ class RecordsStage(Stage):
             settled = getattr(runner, "settled", 0.0) if runner else 0.0
             ctx.budget.own(settled)
             ctx.budget.charge(session.spent + (runner.spent if runner else 0.0) - settled)
+        held = {r.pred_id: (r.model_extra or {}).get("cast") for r in extraction.records}
+        held = {k: v for k, v in held.items() if v}
         return RecordBatch(
             work_id=work.work_id,
             records=[*([made] if made else []), *out["records"]],
             entity_requests=out["entity_requests"],
             metric_requests=out["metric_requests"],
-            counts={**out["counts"], "not_a_result": len(left_out)},
-            fates=[*left_out, *out.get("fates", [])],
+            counts={
+                **out["counts"],
+                "not_a_result": len(left_out),
+                **(
+                    {
+                        "subject_from_cast": sum("member" in v for v in held.values()),
+                        "outside_cast": sum(bool(v.get("outside")) for v in held.values()),
+                    }
+                    if held
+                    else {}
+                ),
+            },
+            # what the cast said of a value goes with its fate, for a person reading a run
+            fates=[
+                {**f, "cast": held[f["pred_id"]]} if f.get("pred_id") in held else f
+                for f in [*left_out, *out.get("fates", [])]
+            ],
         )
 
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:

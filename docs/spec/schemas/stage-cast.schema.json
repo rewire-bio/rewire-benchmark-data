@@ -1,0 +1,99 @@
+{
+ "$defs": {
+  "Member": {
+   "additionalProperties": false,
+   "description": "One system whose measured results the paper reports.",
+   "properties": {
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "printed": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Printed",
+     "type": "array"
+    },
+    "own": {
+     "default": false,
+     "title": "Own",
+     "type": "boolean"
+    },
+    "what": {
+     "default": "",
+     "title": "What",
+     "type": "string"
+    },
+    "citation": {
+     "default": "",
+     "title": "Citation",
+     "type": "string"
+    },
+    "variant_of": {
+     "default": "",
+     "title": "Variant Of",
+     "type": "string"
+    },
+    "evidence": {
+     "default": "",
+     "title": "Evidence",
+     "type": "string"
+    }
+   },
+   "required": [
+    "name"
+   ],
+   "title": "Member",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage cast: the systems a paper evaluates, listed once for the paper (kb/pipeline/agent/cast.py).",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "caster": {
+   "default": "",
+   "title": "Caster",
+   "type": "string"
+  },
+  "members": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Member"
+   },
+   "title": "Members",
+   "type": "array"
+  },
+  "not_systems": {
+   "additionalProperties": {
+    "type": "string"
+   },
+   "default": {},
+   "title": "Not Systems",
+   "type": "object"
+  },
+  "stops": {
+   "default": [],
+   "items": {
+    "type": "string"
+   },
+   "title": "Stops",
+   "type": "array"
+  },
+  "cost_usd": {
+   "default": 0.0,
+   "title": "Cost Usd",
+   "type": "number"
+  }
+ },
+ "required": [
+  "work_id"
+ ],
+ "title": "Cast",
+ "type": "object"
+}

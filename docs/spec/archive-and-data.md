@@ -520,6 +520,7 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | `structure` | Archived files | [Structured](schemas/stage-structured.schema.json): the source store (section 6) | Address everything it stores | Interpret |
 | `extract` | Source store | [Extraction](schemas/stage-extraction.schema.json) | Give each value as printed, with its address | Convert, round or name entities |
 | `read` | Source store, extraction | [Reading](schemas/stage-reading.schema.json) | Say of each table it reads what kind of number each block of cells holds and where its subject, quantity and conditions are named | Change a value or name a record |
+| `cast` | Source store, extraction, readings | [Cast](schemas/stage-cast.schema.json) | List once for the paper the systems whose measured results it reports, each with the spellings the paper prints | Change a value or name a record |
 | `link` | Extraction, `Index`, record store | [Links](schemas/stage-links.schema.json) | Choose a record or say new, from the value's context | Read the paper's own stored records |
 | `records` | Extraction, links, `Index` | [RecordBatch](schemas/stage-recordbatch.schema.json) | Write `needs_review` records that keep each value's address | Write to the record store |
 | `compare` | Record batch, record store | [Comparison](schemas/stage-comparison.schema.json) | Report what was reproduced, changed or lost | Change either side |

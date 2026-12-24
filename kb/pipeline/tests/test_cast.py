@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+import types
+
+import pytest
+
+from kb.pipeline.agent import cast as casting
+from kb.pipeline.agent import harness
+from kb.pipeline.agent.harness import Runner
+from kb.pipeline.contracts import Cast, ExtractedValue, Extraction, Member
+from kb.pipeline.stage import Budget, Stop
+from kb.pipeline.stages import cast, records
+
+from .conftest import make_work
+from .test_agent import result, scripted
+from .test_stages import read_inputs
+
+
+def member(name, *printed, **more):
+    return Member(name=name, printed=list(printed), **more)
+
+
+def value(pred_id, labels, system=None, **more):
+    return ExtractedValue(pred_id=pred_id, kind="table", value="1", labels=labels, system=system, **more)
+
+
+def test_a_label_names_the_member_it_spells_or_holds():
+    names = casting.Names([member("DeepDTA", "DTA", "—"), member("GIN"), member("Graph DTA", "GraphDTA")])
+    assert names.exact("deep-dta") == "DeepDTA" and names.exact("DeepDTA (2018)") is None
+    assert names.held("DeepDTA (Öztürk et al., 2018)") == "DeepDTA"
+    assert names.held("Proposed method: GraphDTA") == "Graph DTA"  # the longest spelling it holds
+    assert names.held("GIN") == "GIN" and names.held("GIN, 1D") is None  # a short spelling only as a whole label
+    assert names.held("Davis") is None and names.held("") is None
+
+
+def test_casts_are_joined_by_any_shared_spelling():
+    seeded = [member("CNN", own=False, what="baseline"), member("PLM-CLA", "DLPLM-CLA", own=True)]
+    read = [
+        member("DLPLM CLA", "EN_FS", own=True, what="the paper's model", evidence="abstract"),
+        member("Sei", citation="Chen 2022"),
+    ]
+    joined = casting.joined([seeded, read])
+    assert [m.name for m in joined] == ["CNN", "PLM-CLA", "Sei"]
+    assert joined[1].printed == ["DLPLM-CLA", "DLPLM CLA", "EN_FS"] and joined[1].what == "the paper's model"
+    assert joined[1].evidence == "abstract" and joined[2].citation == "Chen 2022"
+    assert casting.joined([]) == []
+
+
+def test_a_read_subject_outside_the_cast_gives_way_to_a_label_that_names_a_member():
+    held = Cast(work_id="w", members=[member("ProtT5-BFD"), member("DeepCLA"), member("GIN")])
+    read = {"reading": {"category": "result"}}
+    values = [
+        # the reading took a condition as the subject; the row's own first cell is a member
+        value("swap", ["Cross-validation", "ProtT5-BFD", "ACC"], "Cross-validation", metric="ACC", **read),
+        value("rows", ["CLA-IND1.0", "DeepCLA"], "CLA-IND1.0", row_labels=["CLA-IND1.0", "DeepCLA"], **read),
+        # the subject holds a member: left alone, whatever its other labels are
+        value("kept", ["GIN", "DeepCLA"], "GIN", **read),
+        value("part", ["DeepCLA (ours)", "ProtT5-BFD"], "DeepCLA (ours)", **read),
+        # no reading: nothing is moved, and a label that names a member is enough
+        value("text", ["fold 1", "DeepCLA"], "fold 1"),
+        value("unnamed", ["DeepCLA", "ACC"]),
+        # no label names a member
+        value("outside", ["BA.2.2", "ACC"], "BA.2.2", **read),
+        value("bare", ["Length 400"]),
+        # the quantity is not moved to the subject, even when it is spelled like a member
+        value("quantity", ["Length 400", "GIN"], "Length 400", metric="GIN", **read),
+    ]
+    out = {
+        r.pred_id: r
+        for r in casting.applied(Extraction(work_id="w", extractor_version="v", records=values), held).records
+    }
+    assert out["swap"].system == "ProtT5-BFD" and out["swap"].labels == ["ProtT5-BFD", "Cross-validation", "ACC"]
+    assert out["swap"].model_extra["cast"] == {"member": "ProtT5-BFD", "was": "Cross-validation"}
+    assert out["rows"].system == "DeepCLA" and out["rows"].model_extra["row_labels"] == ["DeepCLA", "CLA-IND1.0"]
+    for same in ("kept", "part", "text", "unnamed", "quantity"):
+        assert out[same] == next(v for v in values if v.pred_id == same)
+    for outside in ("outside", "bare"):
+        assert out[outside].model_extra["cast"] == {"outside": True}
+    assert out["outside"].system == "BA.2.2" and out["quantity"].system == "Length 400"
+    # no cast, nothing said
+    plain = Extraction(work_id="w", extractor_version="v", records=values)
+    assert casting.applied(plain, Cast(work_id="w")) is plain
+
+
+def test_the_lists_a_session_is_shown():
+    inputs, _ = read_inputs()
+    extraction = cast.as_read(inputs)
+    assert casting.subjects(extraction) == ["HS", "ToolA"]
+    assert casting.hints(inputs["extract"]) == ["F1", "HS", "ToolA", "ToolC"]
+    assert casting.listed(["a", "ok", "ok", "x" * 81, " kept "]) == ["ok", "kept"]
+    # without a reading the extraction is as extracted
+    assert cast.as_read({**inputs, "read": None}) is inputs["extract"]
+
+
+def test_cast_is_off_until_an_agent_is_chosen(ctx, monkeypatch, tmp_path):
+    monkeypatch.setattr("kb.pipeline.agent.harness.server_for", lambda tools: {"tools": tools})
+    inputs, _ = read_inputs()
+    stage = cast.CastStage()
+    monkeypatch.delenv(cast.ENV, raising=False)
+    assert cast.chosen() is None and stage.settings() == {} and [f.name for f in stage.code_files()] == ["cast.py"]
+    assert cast.setting() == {} and "cast" not in records.RecordsStage().settings()
+    off = stage.run(make_work(), inputs, ctx)
+    assert off == Cast(work_id="doi:10.1/x") and stage.cost(off) == 0.0 and stage.cost(inputs["extract"]) == 0.0
+    assert stage.evaluate(make_work(), off, inputs, ctx).metrics["named_share"] is None
+    plain, writes = stage.version(), records.RecordsStage().version()
+    monkeypatch.setenv(cast.ENV, "claude-sonnet")
+    with pytest.raises(ValueError, match="must be <provider>:<model>"):
+        cast.chosen()
+    monkeypatch.setenv(cast.ENV, "local:glm-4.7-flash")
+    assert stage.settings() == {"caster": "local:glm-4.7-flash"} and stage.version() != plain
+    assert {f.name for f in stage.code_files()} == {"cast.py", "cast.md", "readings.py"}
+    # the stage that applies the cast carries it in its version
+    assert records.RecordsStage().settings()["cast"] == "local:glm-4.7-flash"
+    assert records.RecordsStage().version() != writes
+    scripts = {
+        True: [
+            ("member", {"name": "ToolA", "own": False, "what": "a caller", "printed": ["Tool A", " "]}),
+            ("member", {"name": " ", "own": False, "what": "nothing"}),
+            ("not_a_system", {"label": "HS", "reason": "a setting of ToolB"}),
+            ("not_a_system", {"label": "ToolA", "reason": "a slip"}),
+        ],
+        False: [
+            ("member", {"name": "ToolB", "own": True, "what": "first try"}),
+            ("member", {"name": "ToolB", "own": True, "what": "the paper's caller", "evidence": "Results"}),
+            ("member", {"name": "ToolC", "own": False, "what": "a caller", "citation": "[3]"}),
+        ],
+    }
+    seen: list[tuple[bool, list[str]]] = []
+
+    async def query(prompt, options):
+        seeded = "Start from that list" in options.system_prompt
+        seen.append((seeded, sorted(t.name for t in options.mcp_servers[harness.SERVER]["tools"])))
+        async for message in scripted(scripts[seeded], result(cost=0.0))(prompt, options):
+            yield message
+
+    made = {}
+
+    def make_runner(provider, model, cache, cap):
+        made["runner"] = Runner(tmp_path, cap, provider, model, query=query)
+        return made["runner"]
+
+    ctx.settings.update(agent_runner=make_runner)
+    ctx.budget = Budget(cap_usd=1.0)
+    out = stage.run(make_work(), inputs, ctx)
+    assert out.caster == "local:glm-4.7-flash" and made["runner"].purse is ctx.budget
+    assert [m.name for m in out.members] == ["ToolA", "ToolB", "ToolC"] and out.members[0].printed == ["Tool A"]
+    assert out.members[1].what == "the paper's caller" and out.members[1].own
+    # a label one session took off and another listed stays a member
+    assert out.not_systems == {"HS": "a setting of ToolB"} and out.stops == []
+    assert sorted(seen) == [
+        (False, ["contents", "find", "member", "open", "rows"]),
+        (True, ["contents", "find", "member", "not_a_system", "open", "rows"]),
+    ]
+    evaluation = stage.evaluate(make_work(), out, inputs, ctx)
+    assert evaluation.status == "measured" and evaluation.notes == []
+    assert evaluation.metrics == {
+        "members": 3,
+        "own": 1,
+        "labels_removed": 1,
+        "values": 3,  # the reading left one of the four out as no result
+        "values_outside": 1,  # "HS", which no member is spelled as
+        "named_share": 0.6667,
+        "subjects_changed": 0,
+        "sessions_stopped": 0,
+    }
+    stopped = out.model_copy(update={"stops": ["max turns"]})
+    assert stage.evaluate(make_work(), stopped, inputs, ctx).notes == ["sessions_stopped: 1"]
+    # a paper with no value asks nothing
+    empty = inputs["extract"].model_copy(update={"records": []})
+    assert stage.run(make_work(), {**inputs, "extract": empty, "read": None}, ctx).members == []
+
+    def stops(*args):
+        raise harness.BudgetExceeded("the cap is used")
+
+    monkeypatch.setattr(cast.cast, "cast_of", stops)
+    with pytest.raises(Stop, match="the cap is used"):
+        stage.run(make_work(), inputs, ctx)
+
+
+def test_a_paper_with_no_table_reading_is_asked_once(tmp_path, monkeypatch):
+    monkeypatch.setattr("kb.pipeline.agent.harness.server_for", lambda tools: {"tools": tools})
+    asked: list[str] = []
+
+    async def query(prompt, options):
+        asked.append(prompt)
+        async for message in scripted([("member", {"name": "ToolC", "own": True, "what": "x"})], result(cost=0.0))(
+            prompt, options
+        ):
+            yield message
+
+    extraction = Extraction(work_id="w", extractor_version="v", records=[value("a", ["ToolC", "F1"])])
+    space = types.SimpleNamespace(key=lambda: "k")
+    monkeypatch.setattr(casting, "workspace_tools", lambda *a, **k: [])
+    out = casting.cast_of(
+        "w", "A paper", extraction, space, Runner(tmp_path, 1.0, "local", "m", query=query), "local:m"
+    )
+    assert [m.name for m in out.members] == ["ToolC"] and len(asked) == 1 and asked[0] == "Paper: A paper\n\nToolC\nF1"
