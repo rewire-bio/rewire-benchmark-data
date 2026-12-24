@@ -105,7 +105,8 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     `repin` maps an old pinned evaluation to the one new evaluation that all of its results moved to.
     `moved_to` lists, for each old pinned evaluation, the new results its moved results were found as.
     Where a value is found under several new evaluations, the one that holds most of the old
-    evaluation's results is taken.
+    evaluation's results is taken. A value found only under another metric counts as moved but
+    chooses no evaluation: a pin moves on the results found with their metric, at least one.
     """
     have: dict[tuple, set[str]] = defaultdict(set)
     by_content: dict[tuple, list[dict]] = defaultdict(list)
@@ -119,6 +120,7 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     went: dict[str, list[str | None]] = defaultdict(list)
     candidates: dict[str, list] = defaultdict(list)
     moved_to: dict[str, list[str]] = defaultdict(list)
+    by_number: set[str] = set()  # rebuilt results an old one was matched to on its number alone
     for r in old.results:
         if evaluation_of(r) not in pins or r.get("status") not in REVIEWED:
             continue
@@ -137,7 +139,12 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
                 names = names_of(old, r)
                 found = [n for n in by_paper.get(old.paper(r), []) if same_value(value, (n.get("attributes") or {}).get("printed_value"))
                          and same_name(names, names_of(new, n))]
-            found.sort(key=lambda n: ((n.get("attributes") or {}).get("metric") != metric, n["id"]))  # same metric first
+            # The same number under another metric shows the value is there, and no more: a bare 0
+            # or 1 is printed all over a paper. Only a match on the metric too says where the
+            # reviewed result went, so only those choose the evaluation a pin moves to.
+            same = [n for n in found if (n.get("attributes") or {}).get("metric") == metric]
+            by_number.update(n["id"] for n in found if not same)
+            found = sorted(same or found, key=lambda n: n["id"])
             state = "moved" if found else "changed" if values else "missing"
             target = found or None
         candidates[evaluation_of(r)].append(target)
@@ -147,14 +154,17 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
         # A number the paper prints twice is found under two rebuilt evaluations. The results of
         # one old evaluation belong together, so each takes the candidate under the evaluation
         # that most of them can be found under (the first found, where that says nothing).
-        votes = Counter(x for t in targets if isinstance(t, list) for x in dict.fromkeys(evaluation_of(n) for n in t))
+        sure = [t for t in targets if isinstance(t, list) and t[0]["id"] not in by_number]
+        votes = Counter(x for t in sure for x in dict.fromkeys(evaluation_of(n) for n in t))
         for t in targets:
             if isinstance(t, list):
+                if t[0]["id"] in by_number:
+                    continue
                 chosen = max(t, key=lambda n: votes[evaluation_of(n)])  # the first of the best, in the order found
                 moved_to[e].append(chosen["id"])
                 t = evaluation_of(chosen)
             went[e].append(t)
-    repin = {e: targets[0] for e, targets in sorted(went.items()) if targets[0] and targets[0] != e and len(set(targets)) == 1}
+    repin = {e: targets[0] for e, targets in sorted(went.items()) if targets and targets[0] and targets[0] != e and len(set(targets)) == 1}
     return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in STATES},
             "papers": {p: dict(c) for p, c in sorted(papers.items())}, "repin": repin, "moved_to": dict(sorted(moved_to.items()))}
 

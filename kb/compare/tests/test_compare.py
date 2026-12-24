@@ -81,7 +81,7 @@ def rebuilt(value: str, parent: str = "m1") -> list[dict]:
         {"id": "intake-e", "kind": "evaluation", "attributes": {"origin": "author_reported"},
          "links": [{"relation": "system", "target_id": "intake-c"}, {"relation": "assessment", "target_id": "intake-p"}]},
         {"id": "intake-r", "kind": "result", "status": "needs_review", "source_ids": ["s1"],
-         "links": [{"relation": "evaluation", "target_id": "intake-e"}], "attributes": {"metric": "AUROC", "printed_value": value}},
+         "links": [{"relation": "evaluation", "target_id": "intake-e"}], "attributes": {"metric": "auroc", "printed_value": value}},
     ]
 
 
@@ -141,8 +141,26 @@ def test_a_number_printed_twice_follows_the_rest_of_its_evaluation(tmp_path):
     evaluation, result = twice[-2], twice[-1]
     # the same value under a second rebuilt evaluation whose id sorts first, and a second pinned result only the first holds
     other = [{**evaluation, "id": "intake-a"}, {**result, "id": "intake-a-r", "links": [{"relation": "evaluation", "target_id": "intake-a"}]}]
-    more = {**result, "id": "intake-r2", "attributes": {"metric": "AUROC", "printed_value": "0.55"}}
+    more = {**result, "id": "intake-r2", "attributes": {"metric": "auroc", "printed_value": "0.55"}}
     old.results.append({**old.results[0], "id": "r2", "attributes": {**old.results[0]["attributes"], "printed_value": "0.55"}})
     report = compare.compare_paper("doi:10.1/abc", [*twice, *other, more], old, pins)
     assert report["pinned"]["moved"] == 2 and report["repin"] == {"e1": "intake-e"}
     assert report["moved_to"] == {"e1": ["intake-r", "intake-r2"]}
+
+
+def test_a_number_found_only_under_another_metric_does_not_choose_where_a_pin_moves(tmp_path):
+    from link_store import Store
+    old = Store(store(tmp_path / "old", "0.91"))
+    pins = compare.pinned_evaluations(tmp_path / "old")
+    old.results.append({**old.results[0], "id": "r2", "attributes": {**old.results[0]["attributes"], "metric": "likelihood-ratio", "printed_value": "1"}})
+    new = rebuilt("0.91")
+    evaluation, result = new[-2], new[-1]
+    # the rebuild holds a 1 only as a count under another evaluation: the value is there, the result is not
+    count = {**result, "id": "intake-b-r", "links": [{"relation": "evaluation", "target_id": "intake-b"}],
+             "attributes": {"metric": "count", "printed_value": "1"}}
+    report = compare.compare_paper("doi:10.1/abc", [*new, {**evaluation, "id": "intake-b"}, count], old, pins)
+    assert report["pinned"]["moved"] == 2
+    assert report["repin"] == {"e1": "intake-e"} and report["moved_to"] == {"e1": ["intake-r"]}
+    # with no result found under its own metric, nothing says where the pin goes
+    only = compare.compare_paper("doi:10.1/abc", [*rebuilt("0.5"), {**evaluation, "id": "intake-b"}, count], old, pins)
+    assert only["pinned"]["moved"] == 1 and only["repin"] == {} and only["moved_to"] == {}
