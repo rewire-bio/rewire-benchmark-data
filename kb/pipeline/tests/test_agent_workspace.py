@@ -562,7 +562,8 @@ def test_a_label_answered_in_one_list_is_not_asked_again_in_another(
     # the same lists again are the stored sessions, and the first answers stand
     assert metric.decide([*HEADINGS, figure], Vocab(), runner, {}, {}, spaces={"p1": space()})[0] == first
     assert len(prompts) == asked
-    assert len(list((tmp_path / "llm").glob("label-*.json"))) == 2  # the two answered; a passed-over label has none
+    # one file, for the label given a concept: a label passed over or answered "none" is asked again
+    assert len(list((tmp_path / "llm").glob("label-*.json"))) == 1
     # without the figure the list is a new one: only the labels with no answer are asked
     again, records = metric.decide(HEADINGS, Vocab(), runner, {}, {}, spaces={"p1": space()})
     assert {k: v for k, v in first.items() if k != "h4"} == again
