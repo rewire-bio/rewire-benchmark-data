@@ -835,6 +835,33 @@ def test_the_writer_takes_the_link_stages_system_when_the_model_chose_it():
     assert matcher({"id": "a"}, None)["system_quote"] == "ichorCNA estimates TF"
 
 
+def test_a_word_inside_a_label_does_not_overrule_the_link_stages_data():
+    def ranked(mention, cat):
+        return {"system": "r", "benchmark": "b-free", "dataset": "d-free"}
+
+    def candidates(mention, cat, slot):
+        place = mention["places"][slot]
+        return (
+            [((place, 1, 0), {"benchmark": "b-free", "dataset": "d-free"}[slot], "label")] if place is not None else []
+        )
+
+    decisions = [
+        {"pred_id": "a", "labels": [], "system": "s", "benchmark": "b-link", "dataset": None},
+        {"pred_id": "b", "labels": [], "system": "s", "benchmark": "b-free", "dataset": "d-link"},
+    ]
+    links = Links(work_id="w", paper="p", matcher="resolve", decisions=decisions)
+    matcher = records.matcher_from(links, ranked, candidates)
+    weak = {"benchmark": 1, "dataset": 0}
+    assert matcher({"id": "a", "places": weak}, None) == {"system": "s", "benchmark": "b-link", "dataset": None}
+    assert matcher({"id": "b", "places": weak}, None) == {"system": "s", "benchmark": "b-free", "dataset": "d-link"}
+    sure = {"benchmark": 2, "dataset": 3}
+    assert matcher({"id": "a", "places": sure}, None) == {"system": "s", "benchmark": "b-free", "dataset": "d-free"}
+    gone = {"benchmark": None, "dataset": None}  # the free matcher no longer lists what it returned
+    assert matcher({"id": "a", "places": gone}, None)["dataset"] is None
+    assert matcher({"id": "z", "places": weak}, None)["dataset"] == "d-free"  # no decision: the free match stands
+    assert records.matcher_from(links, ranked)({"id": "a"}, None)["dataset"] == "d-free"
+
+
 def test_link_eval_reports_the_writers_rules_on_a_gold_paper(linked):
     seen = {}
 
