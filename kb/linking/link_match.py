@@ -214,7 +214,7 @@ def decisions(items: list[dict], predictions: dict[str, dict], catalogue: Catalo
     mention's labels names it, so the writer need not guess the system label from its position.
     A mention with no record chosen (a system new to the database) takes the label at the place
     where most linked mentions of its table hold theirs; `by` says which rule gave the label
-    ("record", "position" or None)."""
+    ("record", "position" or None) and `whole` whether that label is the record's name alone."""
     out = {}
     places: dict[tuple, dict[int, int]] = {}
     for item in items:
@@ -222,7 +222,11 @@ def decisions(items: list[dict], predictions: dict[str, dict], catalogue: Catalo
             continue
         entity = predictions[item["id"]]["system"]
         label = system_label(item, catalogue, entity)
-        out[item["id"]] = {"system": entity, "system_label": label, "by": "record" if label else None}
+        # whether the label is the record's name and nothing more ("BLAST", not "BLAST ρ")
+        # (names are compared by their letters and digits, which leaves a Greek letter out: so are the labels here)
+        whole = bool(label) and re.sub(r"[\W_]+", "", label.casefold()) == "".join(tokens(label)) and any(
+            e == entity and text == label and rank[0] == 3 for rank, e, text in candidates(item, catalogue, "system"))
+        out[item["id"]] = {"system": entity, "system_label": label, "by": "record" if label else None, **({"whole": True} if whole else {})}
         if label:
             votes = places.setdefault(table_of(item), {})
             votes[item["labels"].index(label)] = votes.get(item["labels"].index(label), 0) + 1

@@ -444,7 +444,11 @@ def test_decisions_name_the_label_that_holds_the_system():
     got = match.decisions(rows + [{**base, "id": "3", "labels": []}], predictions, catalogue)
     assert store.records[got["1"]["system"]]["name"] == "AlphaFold 3" and got["1"]["system_label"] == "AlphaFold 3"
     assert got["2"] == {"system": None, "system_label": None, "by": None} and "3" not in got
-    assert got["1"]["by"] == "record"
+    assert got["1"]["by"] == "record" and got["1"]["whole"]
+    for n, label in enumerate(("AlphaFold 3 rho", "AlphaFold 3 ρ"), 5):
+        inside = {**base, "id": str(n), "labels": ["Net", label]}
+        made = match.decisions([inside], {inside["id"]: match.ranked(inside, catalogue)}, catalogue)[inside["id"]]
+        assert made["system_label"] == label and "whole" not in made
     table = [{**base, "id": str(n), "locator": "Table 2, row " + str(n), "labels": [setting, name]}
              for n, (setting, name) in enumerate([("RNA-protein", "AlphaFold 3"), ("RNA-protein", "Qzxv Wkjp"), ("DNA-protein", "AlphaFold 3")], 10)]
     table.append({**base, "id": "20", "locator": "Table 3, row 1", "labels": ["RNA-protein", "Qzxv Wkjp"]})
