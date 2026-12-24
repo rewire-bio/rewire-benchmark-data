@@ -219,13 +219,19 @@ def applied(extraction: Extraction, reading: Reading, document: Document) -> tup
             # above, and the row's own label says how it was varied
             said = {**said, "subject": varies, "conditions": [said["subject"], *said["conditions"]]}
         note = {**{k: said[k] for k in ("category", "concept", "conditions", "evidence")}, "labels": was.get("labels")}
-        rows = [x for x in [said["subject"], *said["conditions"]] if x]
+        # The reading says which label is the subject and which the quantity; it takes nothing away.
+        # A label of the value it did not use still tells the value from its neighbours (a panel, a
+        # level of the header the block did not point at), and what the reading left unnamed stays
+        # as the extractor had it.
+        used = {blocks.squash(x) for x in [said["subject"], said["quantity"], *said["conditions"]] if x}
+        spare = [x for x in own if x.strip() and blocks.squash(x) not in used]
+        rows = [x for x in [said["subject"], *said["conditions"], *spare] if x]
         columns = [said["quantity"]] if said["quantity"] else []
         kept.append(
             record.model_copy(
                 update={
-                    "system": said["subject"] or None,
-                    "metric": said["quantity"] or None,
+                    "system": said["subject"] or record.system,
+                    "metric": said["quantity"] or record.metric,
                     "labels": [*rows, *columns],
                     "row_labels": rows,
                     "column_labels": columns,
