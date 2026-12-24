@@ -271,7 +271,7 @@ def voted(pred: dict, chosen: dict, name: str, tables: set) -> bool:
     stage read no other name for the value. In a chart, in a row position or over a group of
     columns the place holds a number ("1000"), a setting ("None") or a group ("OpenAI baselines")."""
     label = chosen.get("system_label") or ""
-    same = not name or spelling(name) == spelling(label)
+    same = (not name or spelling(name) == spelling(label)) and len(spelling(label)) > 1  # "n" heads a column of counts
     return pred.get("kind") == "table" and (pred.get("column_labels") or [""])[-1] == label and same and table_key(pred) in tables
 
 

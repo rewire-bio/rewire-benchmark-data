@@ -321,6 +321,7 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
     assert records.voted(rows[1], vote, "", key) and records.voted(rows[1], vote, "other y", key)
     assert not records.voted(rows[1], vote, "SpliceAI2", key) and not records.voted(rows[1], vote, "", set())
     assert not records.voted({**rows[1], "kind": "figure"}, vote, "", key)
+    assert not records.voted({**rows[1], "column_labels": ["n"]}, {"system_label": "n", "by": "position"}, "", key)
     assert not records.voted({**rows[1], "column_labels": ["Other-Y", "o3"]}, vote, "", key)
 
 
