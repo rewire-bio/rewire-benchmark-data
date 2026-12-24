@@ -441,6 +441,10 @@ def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_p
     assert "We test on the Protein Data Bank" in one["places"][1]["printed"] and "printed" not in one["places"][0]
     assert served.corpus_name("pdbbind")["near_records"] == []
     assert [r["record"] for r in served.corpus_name("Model A")["records"]] == ["model-a"]
+    # the store holds only the short form: the name counted under the long form still shows the record
+    short = serve.Derived(tmp_path, record_names=lambda: {"pdb": {("d-pdb", "dataset"): "PDB"}})
+    assert short.corpus_names(text="protein")["names"][0]["held_by_a_record"]
+    assert [r["record"] for r in short.corpus_name("Protein Data Bank")["records"]] == ["d-pdb"]
     near = served.corpus_name("PDBbind")
     assert near["near_names"] == [] and near["papers"] == 1
 

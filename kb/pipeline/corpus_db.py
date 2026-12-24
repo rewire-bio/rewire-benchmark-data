@@ -7,6 +7,7 @@
     name    one row for each key: the spelling printed most, its kind, papers and mentions, and
             whether a record holds a spelling of it
     holds   the spellings the store's records hold, by key
+    short   each short form that papers define with one long form, and the key it is counted under
 
 `names`, `name` and `together` answer the questions a curator asks before proposing a record: which
 names are frequent and unheld, how one name is spelled and where, what else is spelled nearly the
@@ -28,6 +29,7 @@ SCHEMA = """
 create table seen(key text, by text, work text, place text, role text, text text, kind text, long text);
 create table name(key text primary key, name text, kind text, papers int, mentions int, proper int, held int);
 create table holds(key text, record text, kind text, name text);
+create table short(short text, key text);
 create index seen_key on seen(key);
 create index seen_place on seen(work, place);
 create index holds_key on holds(key);
@@ -57,6 +59,7 @@ def build(papers: Iterable[tuple[str, Mentions]], names: Names) -> sqlite3.Conne
     joined_to: dict[str, list[str]] = {}
     for short in parent:
         joined_to.setdefault(key(short), []).append(short)
+    db.executemany("insert into short values(?,?)", [(s, k) for k, shorts in joined_to.items() for s in shorts])
     held = set(names)
     for (k,) in db.execute("select distinct key from seen where by = 'tagger'").fetchall():
         spelled = db.execute(
@@ -149,7 +152,12 @@ def name(db: sqlite3.Connection, given: str, most: int = 12) -> dict[str, Any] |
         "(key = ? or text = ? collate nocase) group by long order by 2 desc limit ?",
         (k, given.strip(), most),
     ).fetchall()
-    held = db.execute("select record, kind, name from holds where key = ? order by record", (k,)).fetchall()
+    # a record may hold only the short form of a name the papers also write out
+    held = db.execute(
+        "select distinct record, kind, name from holds where key = ?1 or key in (select short from short where key = ?1) "
+        "order by record",
+        (k,),
+    ).fetchall()
     near_names, near_records = [], []
     if len(k) >= NEAR_MIN:
         near_names = db.execute(
