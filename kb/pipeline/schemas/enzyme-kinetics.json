@@ -1,0 +1,24 @@
+{
+ "name": "enzyme-kinetics",
+ "description": "Kinetic parameters of enzymes that a paper measured: one row per enzyme form, substrate and set of conditions.",
+ "tables": {
+  "enzyme_kinetics": {
+   "description": "One measured set of kinetic parameters (Km, kcat, kcat/Km) of one enzyme or enzyme variant on one substrate under one set of conditions. Values the paper measured itself; a row needs at least one of the three parameters.",
+   "fields": {
+    "enzyme": {"type": "name", "required": true, "description": "The enzyme itself, by the name the paper uses for it, without the name of a variant or mutation."},
+    "organism": {"type": "name", "required": true, "description": "The organism the enzyme comes from. Papers usually state it in the text, not in the table."},
+    "substrate": {"type": "name", "description": "The substrate the parameters were measured with."},
+    "km": {"type": "number", "description": "The Michaelis constant Km, as printed."},
+    "unit_km": {"type": "text", "description": "The unit Km is printed in."},
+    "kcat": {"type": "number", "description": "The turnover number kcat, as printed."},
+    "unit_kcat": {"type": "text", "description": "The unit kcat is printed in."},
+    "km_kcat": {"type": "number", "description": "The catalytic efficiency kcat/Km, as printed."},
+    "unit_km_kcat": {"type": "text", "description": "The unit kcat/Km is printed in."},
+    "commentary_temp": {"type": "text", "description": "The temperature of the assay. Papers usually state it in the methods."},
+    "commentary_ph": {"type": "text", "description": "The pH of the assay. Papers usually state it in the methods."},
+    "commentary_mutant": {"type": "name", "entity": "variant", "description": "The variant of the enzyme measured: the mutation as the paper writes it, or the paper's word for the unmodified enzyme (wild type)."},
+    "commentary_cosubstrate": {"type": "name", "entity": "substrate", "description": "A cosubstrate or cofactor the measurement was made with, when the paper states one."}
+   }
+  }
+ }
+}

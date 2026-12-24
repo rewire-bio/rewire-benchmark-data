@@ -1,0 +1,294 @@
+{
+ "$defs": {
+  "Address": {
+   "additionalProperties": false,
+   "properties": {
+    "file": {
+     "pattern": "^[0-9a-f]{64}$",
+     "title": "File",
+     "type": "string"
+    },
+    "member": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Member"
+    },
+    "kind": {
+     "enum": [
+      "csv-cell",
+      "sheet-cell",
+      "xpath",
+      "text-line",
+      "pdf-rect"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "value": {
+     "title": "Value",
+     "type": "string"
+    },
+    "exact": {
+     "title": "Exact",
+     "type": "string"
+    }
+   },
+   "required": [
+    "file",
+    "kind",
+    "value",
+    "exact"
+   ],
+   "title": "Address",
+   "type": "object"
+  },
+  "FieldValue": {
+   "additionalProperties": false,
+   "description": "One field of a row. `printed_at` holds the address of each cell the value was read from, in\norder; the value is its parts joined by \", \". A part the reader gave as text has no cell:\n`given` is true, and `quoted_in` names the stored passage or table that prints the first such\npart, when one does.",
+   "properties": {
+    "value": {
+     "title": "Value",
+     "type": "string"
+    },
+    "printed_at": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Address"
+     },
+     "title": "Printed At",
+     "type": "array"
+    },
+    "given": {
+     "default": false,
+     "title": "Given",
+     "type": "boolean"
+    },
+    "quoted_in": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Quoted In"
+    }
+   },
+   "required": [
+    "value"
+   ],
+   "title": "FieldValue",
+   "type": "object"
+  },
+  "Fit": {
+   "additionalProperties": false,
+   "description": "One stored table held against the schema (kb/pipeline/agent/fit.py).",
+   "properties": {
+    "table": {
+     "title": "Table",
+     "type": "string"
+    },
+    "holds_records": {
+     "anyOf": [
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Holds Records"
+    },
+    "what": {
+     "default": "",
+     "title": "What",
+     "type": "string"
+    },
+    "regions": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Region"
+     },
+     "title": "Regions",
+     "type": "array"
+    },
+    "stop": {
+     "default": "",
+     "title": "Stop",
+     "type": "string"
+    }
+   },
+   "required": [
+    "table"
+   ],
+   "title": "Fit",
+   "type": "object"
+  },
+  "Region": {
+   "additionalProperties": false,
+   "description": "A rectangle of a stored table that holds records of one table of the schema, and where each\nfield of a record is printed. Rows and columns are counted from 0 in the stored grid, both ends\nincluded. One record is one data cell, one row or one column of the rectangle (`unit`). A field's\nreference is {\"from\": \"cell\"} (the data cell itself), {\"from\": \"row\", \"columns\": [1]} (those\ncolumns, in the record's own row), {\"from\": \"column\", \"row\": 0} (that row, in the record's own\ncolumn) or {\"text\": \"...\"} (one value for the whole region, as the paper prints it). A field\nprinted in parts has several references.",
+   "properties": {
+    "schema_table": {
+     "title": "Schema Table",
+     "type": "string"
+    },
+    "unit": {
+     "enum": [
+      "cell",
+      "row",
+      "column"
+     ],
+     "title": "Unit",
+     "type": "string"
+    },
+    "first_row": {
+     "title": "First Row",
+     "type": "integer"
+    },
+    "last_row": {
+     "title": "Last Row",
+     "type": "integer"
+    },
+    "first_col": {
+     "title": "First Col",
+     "type": "integer"
+    },
+    "last_col": {
+     "title": "Last Col",
+     "type": "integer"
+    },
+    "fields": {
+     "additionalProperties": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "default": {},
+     "title": "Fields",
+     "type": "object"
+    },
+    "evidence": {
+     "default": "",
+     "title": "Evidence",
+     "type": "string"
+    },
+    "note": {
+     "default": "",
+     "title": "Note",
+     "type": "string"
+    }
+   },
+   "required": [
+    "schema_table",
+    "unit",
+    "first_row",
+    "last_row",
+    "first_col",
+    "last_col"
+   ],
+   "title": "Region",
+   "type": "object"
+  },
+  "Row": {
+   "additionalProperties": false,
+   "properties": {
+    "table": {
+     "title": "Table",
+     "type": "string"
+    },
+    "source_table": {
+     "title": "Source Table",
+     "type": "string"
+    },
+    "region": {
+     "title": "Region",
+     "type": "integer"
+    },
+    "fields": {
+     "additionalProperties": {
+      "$ref": "#/$defs/FieldValue"
+     },
+     "title": "Fields",
+     "type": "object"
+    }
+   },
+   "required": [
+    "table",
+    "source_table",
+    "region",
+    "fields"
+   ],
+   "title": "Row",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage rows: a paper's tables as rows of the tables a schema file declares.",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "schema_name": {
+   "default": "",
+   "title": "Schema Name",
+   "type": "string"
+  },
+  "schema_sha256": {
+   "default": "",
+   "title": "Schema Sha256",
+   "type": "string"
+  },
+  "reader": {
+   "default": "",
+   "title": "Reader",
+   "type": "string"
+  },
+  "fits": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Fit"
+   },
+   "title": "Fits",
+   "type": "array"
+  },
+  "rows": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Row"
+   },
+   "title": "Rows",
+   "type": "array"
+  },
+  "dropped": {
+   "additionalProperties": {
+    "type": "integer"
+   },
+   "default": {},
+   "title": "Dropped",
+   "type": "object"
+  },
+  "cost_usd": {
+   "default": 0.0,
+   "title": "Cost Usd",
+   "type": "number"
+  }
+ },
+ "required": [
+  "work_id"
+ ],
+ "title": "Rows",
+ "type": "object"
+}
