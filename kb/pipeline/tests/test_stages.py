@@ -1338,6 +1338,25 @@ def test_a_table_value_without_a_caption_takes_the_stored_tables():
     out = {r.pred_id: r.model_dump() for r in headings.captioned(doc, document).records}
     assert out["h"]["caption"] == "Table 3: Scores as MCC." and not out["n"].get("caption")
     assert headings.figure_of("/html/body/p") == ""
+    # a caption left in the context of a table's values, on one copy of the table only
+    values = [
+        {"pred_id": "x", "kind": "table", "value": "1.3", "labels": ["cos_hid"], "file": "a.pdf", "context": "Table 4"},
+        {
+            "pred_id": "y",
+            "kind": "table",
+            "value": "1.3",
+            "labels": ["cos_hid"],
+            "file": "a.pdf",
+            "context": "Table 4: Early precision ratio of different methods (TF+500).",
+        },
+        {"pred_id": "z", "kind": "table", "value": "2", "labels": ["n"], "file": "a.pdf", "context": "Table 5. Short"},
+        {"pred_id": "w", "kind": "table", "value": "2", "labels": ["n"], "file": "b.pdf", "context": "Table 4"},
+        {"pred_id": "v", "kind": "text", "value": "2", "labels": ["n"], "file": "a.pdf", "context": "Table 4"},
+    ]
+    doc = Extraction(work_id="doi:10.1/x", extractor_version="v", records=values)
+    out = {r.pred_id: r.model_dump().get("caption") for r in headings.captioned(doc, document).records}
+    assert out["x"] == out["y"] == "Table 4: Early precision ratio of different methods (TF+500)."
+    assert (out["z"], out["w"], out["v"]) == (None, None, None)
     # a chart's values take the passage that starts with the figure's name
     page = (
         b"<html><body><p>Figure 2 shows the codon usage.</p><p>Extended Data Fig. 5 | Codon usage heatmap.</p>"

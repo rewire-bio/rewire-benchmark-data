@@ -118,6 +118,13 @@ def captions_by_name(document: Document, names: set[tuple[str, str]]) -> dict[tu
     return out
 
 
+# A context that names a table ("Table 4"), and one that prints its caption after the name: a
+# mark, then a sentence of some length.
+TABLE_NAME = r"^\s*((?:Supplementary |Extended Data )?Table\s+[A-Z]?\d+[a-z]?)"
+CONTEXT_TABLE = re.compile(TABLE_NAME + r"\s*(?:[:.|].*)?$", re.I | re.S)
+CONTEXT_CAPTION = re.compile(TABLE_NAME + r"\s*[:.|]\s*\S.{14,}", re.I | re.S)
+
+
 def extra(record: ExtractedValue, field: str) -> str:
     return (record.model_extra or {}).get(field) or ""
 
@@ -142,6 +149,19 @@ def captioned(doc: Extraction, document: Document) -> Extraction:
     for record in charts:
         if caption := named.get((record.file or "", extra(record, "figure_id"))):
             changed[record.pred_id] = record.model_copy(update={"caption": caption})
+    # a table reader that returns no caption often leaves it in the context of the table's values
+    # ("Table 4: Early precision ratio of different methods"), sometimes on one copy of the table only
+    stated: dict[tuple[str, str], str] = {}
+    for record in doc.records:
+        found = CONTEXT_CAPTION.match(extra(record, "context"))
+        if found:
+            stated.setdefault((record.file or "", found.group(1).casefold()), found.group(0).strip())
+    for record in doc.records:
+        if record.kind == "table" and not extra(record, "caption"):
+            name = CONTEXT_TABLE.match(extra(record, "context"))
+            caption = stated.get((record.file or "", name.group(1).casefold())) if name else None
+            if caption:
+                changed[record.pred_id] = record.model_copy(update={"caption": caption})
     for record in doc.records:
         at = record.printed_at
         caption = captions.get((at.file, at.value)) if at else None
