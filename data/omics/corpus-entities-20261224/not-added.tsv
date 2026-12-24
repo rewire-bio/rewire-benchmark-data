@@ -54,7 +54,7 @@ system	DiffDock	14	a system: needs a kind (model, method, baseline or pipeline) 
 system	Evo 2 40B	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
 system	U-Net	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
 system	Ensembl VEP	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
-dataset	GEO	14	one resource with another proposal, added as a printed name
+dataset	GEO	14	same resource as another proposal, spelling not kept: the short form has more than one meaning
 system	SAMtools	14	a system: needs a kind (model, method, baseline or pipeline) and a description first
 dataset	BRCA1	14	not a named dataset
 dataset	ImageNet	14	a named dataset outside the store's subject (images)
