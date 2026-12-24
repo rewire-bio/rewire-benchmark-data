@@ -254,13 +254,10 @@ export function verifyObjects(root = "."): Verification {
       missing.push(key);
       continue;
     }
-    try {
-      const bytes = readObject(key, root);
-      if (bytes.length !== row.bytes) corrupt.push(key);
-      else verified += 1;
-    } catch {
-      corrupt.push(key);
-    }
+    // hasObject() has just expanded these bytes and checked them against the key, so the read
+    // cannot fail here: a damaged file is counted above, as missing.
+    if (readObject(key, root).length !== row.bytes) corrupt.push(key);
+    else verified += 1;
   }
   const unlisted = cacheContents(root).keys.filter((key) => !manifest.has(key));
   return { objects: manifest.size, verified, removed, missing, corrupt, unlisted, problems };
