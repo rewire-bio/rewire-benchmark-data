@@ -62,10 +62,10 @@ LISTED = [
         kind="dataset",
         citation="Tang et al. 2014",
         what="Kinase bioactivities.",
-        own=False,
+        version="v2",
     ),
     DataSource(name="KIBA unseen drugs", kind="part", part_of="KIBA"),
-    DataSource(name="unseen drugs, fold 1", kind="part", part_of="KIBA unseen drugs"),
+    DataSource(name="unseen drugs, fold 1", kind="part", part_of="KIBA unseen drugs", split=True),
     DataSource(name="TAPE", kind="benchmark"),
     DataSource(name="TAPE stability", printed=["Stability"], kind="part", part_of="TAPE"),
     DataSource(name="NewBench", kind="benchmark", own=True),
@@ -87,7 +87,7 @@ def test_the_id_of_a_made_record_comes_from_what_it_is_not_from_how_a_paper_prin
     # two papers that name the same dataset, and the same part of it, write the same records
     one = named(LISTED, {"a": ["KIBA unseen drugs", "KIBA"]})
     two = named(
-        [DataSource(name="kiba"), DataSource(name="KIBA: unseen drugs", kind="part", part_of="kiba")],
+        [DataSource(name="kiba", version="V2"), DataSource(name="KIBA: unseen drugs", kind="part", part_of="kiba")],
         {"a": ["KIBA: unseen drugs"]},
     )
     assert one.of({"pred_id": "a"})["data"] == two.of({"pred_id": "a"})["data"] and set(one.records) == set(two.records)
@@ -107,7 +107,7 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
             "h": ["External part"],
         },
     )
-    kiba = data_records.entry_id("dataset", "KIBA")
+    kiba = data_records.entry_id("dataset", "KIBA", "v2")
     unseen = data_records.part_id(kiba, "KIBA unseen drugs")
     fold = data_records.part_id(unseen, "unseen drugs, fold 1")
     # a part of a dataset the store holds: the part is made under the store's record, which is not written again
@@ -116,6 +116,8 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
         "data": cold,
         "benchmark": None,
         "subset": "Davis cold-target split",
+        "split": None,
+        "version": None,
         "within": ["ds-davis"],
     }
     assert (
@@ -127,7 +129,9 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
     assert data.of({"pred_id": "b"}) == {
         "data": fold,
         "benchmark": None,
-        "subset": "unseen drugs, fold 1",
+        "subset": None,
+        "split": "unseen drugs, fold 1",
+        "version": "v2",
         "within": [unseen, kiba],
     }
     assert data.records[fold]["links"] == [{"relation": "part_of", "target_id": unseen}]
@@ -138,24 +142,41 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
         "printed_names": ["KIBA set"],
         "citation": "Tang et al. 2014",
         "introduced_by_source": False,
+        "version": "v2",
         "missing_metadata": {"accession": {"reason": "unextracted"}},
     }
     assert made["description"] == "Kinase bioactivities."
     assert data.records[unseen]["attributes"]["missing_metadata"] == {"citation": {"reason": "unreported"}}
     # a benchmark alone is no data; a part of a benchmark the store holds is data used in it
-    assert data.of({"pred_id": "c"}) == {"data": None, "benchmark": "bm-tape", "subset": None, "within": []}
+    assert data.of({"pred_id": "c"}) == {
+        "data": None,
+        "benchmark": "bm-tape",
+        "subset": None,
+        "within": [],
+        "split": None,
+        "version": None,
+    }
     stability = data_records.part_id("bm-tape", "TAPE stability")
     assert data.of({"pred_id": "d"}) == {
         "data": stability,
         "benchmark": "bm-tape",
         "subset": "TAPE stability",
+        "split": None,
+        "version": None,
         "within": [],
     }
     assert data.records[stability]["links"] == [{"relation": "used_in", "target_id": "bm-tape"}]
     # so is a part of a benchmark made here, which stays public as long as the part does (rule R11)
     bench = data_records.entry_id("benchmark", "NewBench")
     hard = data_records.part_id(bench, "NewBench hard")
-    assert data.of({"pred_id": "e"}) == {"data": hard, "benchmark": bench, "subset": "NewBench hard", "within": []}
+    assert data.of({"pred_id": "e"}) == {
+        "data": hard,
+        "benchmark": bench,
+        "subset": "NewBench hard",
+        "within": [],
+        "split": None,
+        "version": None,
+    }
     assert (
         data.records[hard]["links"] == [{"relation": "used_in", "target_id": bench}]
         and data.records[bench]["attributes"]["introduced_by_source"] is True
@@ -163,7 +184,14 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
     assert "accession" not in data.records[bench]["attributes"]["missing_metadata"]
     # a part with no whole is a dataset of its own; a whole the list does not hold is a dataset of that name
     alone = data_records.entry_id("dataset", "Held-out set")
-    assert data.of({"pred_id": "f"}) == {"data": alone, "benchmark": None, "subset": None, "within": []}
+    assert data.of({"pred_id": "f"}) == {
+        "data": alone,
+        "benchmark": None,
+        "subset": None,
+        "within": [],
+        "split": None,
+        "version": None,
+    }
     assert data.of({"pred_id": "g"})["data"] and data.of({"pred_id": "g"}) == data.of({"pred_id": "g"})
     outside = data_records.entry_id("dataset", "ChEMBL 33")
     assert data.records[data.of({"pred_id": "h"})["data"]]["links"] == [{"relation": "part_of", "target_id": outside}]
@@ -196,7 +224,7 @@ def test_a_stored_record_matches_by_its_printed_name_only_for_its_own_paper():
 
 
 def test_a_record_another_paper_wrote_gains_this_paper_and_its_spellings():
-    kiba = data_records.entry_id("dataset", "KIBA")
+    kiba = data_records.entry_id("dataset", "KIBA", "v2")
     before = {
         kiba: {
             "id": kiba,
@@ -324,4 +352,14 @@ def test_a_pinned_evaluation_whose_values_the_list_splits_keeps_one_target_and_i
         next(r for r in out if r["kind"] == "evaluation")["attributes"]["comparison"]["subset"] == "test"
         and len(mixes) == 1
     )
+    apart = [
+        dict(e, attributes={"comparison": {"protocol_id": "p", "split": s, "dataset_version": "v1"}})
+        for e, s in zip(same[:2], ("f1", "f2"), strict=True)
+    ]
+    out, _ = data_records.kept_whole([*apart, *same[2:]], {"old-1": ["r1", "r2"]}, stored)
+    assert next(r for r in out if r["kind"] == "evaluation")["attributes"]["comparison"] == {
+        "protocol_id": "p",
+        "split": None,
+        "dataset_version": "v1",
+    }
     assert data_records.kept_whole(batch, {"old-2": ["r4"]}, stored) == (batch, [])

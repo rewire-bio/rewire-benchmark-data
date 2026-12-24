@@ -846,6 +846,10 @@ def test_an_evaluation_links_to_the_data_the_papers_own_list_names():
     first, second, third = (evals[k] for k in sorted(evals))
     assert {"relation": "data", "target_id": "intake-subset-1"} in first["links"]
     assert first["attributes"]["comparison"]["subset"] == "test fold" and len(first["attributes"]["comparison"]) == 10
+    split = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(),
+                          data=lambda p: {"data": "intake-subset-1", "split": "fold 2", "version": "v3"} if p["pred_id"] == "p1" else None)
+    comparison = next(r for r in split["records"] if r["kind"] == "evaluation" and r["attributes"]["source_locator"] == first["attributes"]["source_locator"])["attributes"]["comparison"]
+    assert comparison["split"] == "fold 2" and comparison["dataset_version"] == "v3" and "subset" not in comparison
     # a value the list names only a benchmark for, or nothing, keeps the subset made for its protocol
     subsets = [r for r in out["records"] if r["kind"] == "dataset_subset"]
     assert len(subsets) == 2 and "subset" not in second["attributes"]["comparison"]

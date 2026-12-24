@@ -5,6 +5,8 @@ The paper is in a workspace (contents, find, open, rows). Read the abstract, the
 - printed: every other spelling or abbreviation the paper prints for it in captions, table labels, figure legends and the names of its data files. Give only spellings that name this entry and nothing else in the paper: not a word the paper also uses in its general sense.
 - kind: benchmark (a named, published suite others also report on), dataset (a named collection of data), or part (a named subset, task, split or sample set of another entry).
 - part_of: for a part, the name of the entry it belongs to.
+- split: for a part, true when it is a division of its whole into the pieces a method is fitted and tested on (a train, validation or test set, a fold, a held-out set), false when it is a subset told apart by what it holds.
+- version: the version, release or edition the paper gives for the entry ("v2", "2022", "release 14.0"), as printed; empty when the paper gives none.
 - own: true when this paper made or assembled it, false when it was taken from prior work.
 - what: one line saying what it holds, in the paper's terms.
 - citation: for prior work, the citation the paper gives; empty for the paper's own.

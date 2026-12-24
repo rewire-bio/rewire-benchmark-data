@@ -175,7 +175,7 @@ class Named:
         else:
             # a part whose whole the paper does not name stands as a dataset of its own
             kind = "dataset" if kind == "dataset_subset" else kind
-            record_id = entry_id(kind, entry.name)
+            record_id = entry_id(kind, entry.name, entry.version)
         self.records[record_id] = self.written(record_id, kind, entry, links)
         self.resolved[name] = (record_id, kind)
         return self.resolved[name]
@@ -209,14 +209,15 @@ class Named:
                 **({"printed_names": list(dict.fromkeys(entry.printed))} if entry.printed else {}),
                 **({"citation": cited[:500]} if cited else {}),
                 "introduced_by_source": bool(entry.own),
+                **({"version": entry.version[:100]} if entry.version else {}),
                 "missing_metadata": missing,
             },
         }
 
     def of(self, pred: dict) -> dict | None:
         """What a value was measured on: {"data": the most specific data record or None,
-        "benchmark": a benchmark it names or None, "subset": the part's name or None, "within": the
-        data records above it}. None when
+        "benchmark": a benchmark it names or None, "subset" or "split": the part's name, "version":
+        the version the paper prints, "within": the data records above it}. None when
         the list names nothing for the value."""
         names = self.on.get(pred["pred_id"]) or []
         if not names:
@@ -226,10 +227,17 @@ class Named:
         data = next(((name, rid, kind) for name, rid, kind in found if kind in DATA_KINDS), None)
         benchmark = next((rid for _, rid, kind in found if kind == "benchmark"), None)
         self.counts["values_on_named_data" if data else "values_on_a_benchmark_only"] += 1
+        part = self.entries.get(data[0]) if data and data[2] == "dataset_subset" else None
+        versions = [
+            v for name, _, kind in found if kind in DATA_KINDS and (v := getattr(self.entries.get(name), "version", ""))
+        ]
         return {
             "data": data[1] if data else None,
             "benchmark": benchmark,
-            "subset": data[0] if data and data[2] == "dataset_subset" else None,
+            # a part that divides its whole is the split of the comparison, any other part its subset
+            "subset": data[0] if data and data[2] == "dataset_subset" and not (part and part.split) else None,
+            "split": data[0] if part and part.split else None,
+            "version": versions[0] if versions else None,
             # the data records the named one lies within: a dataset the link stage found among them agrees
             "within": [rid for _, rid, kind in found if kind in DATA_KINDS and (not data or rid != data[1])],
         }
@@ -257,8 +265,8 @@ def kept_whole(
     pinned evaluation of the paper, the rebuilt results its results were found as
     (kb/compare/compare.py). Where those sit under evaluations of one system and one assessment
     that differ only in the data the paper's list named, they go under one evaluation again, on
-    the data the stored evaluation links; `subset` stays only if all of them had the same. What
-    the list said is not thrown away: each such evaluation is returned as
+    the data the stored evaluation links; `subset`, `split` and `dataset_version` stay only if all
+    of them had the same. What the list said is not thrown away: each such evaluation is returned as
     {"evaluation", "data": {data record: results on it}} for the compare report."""
     by_id = {r["id"]: r for r in records}
     mixes: list[dict] = []
@@ -276,10 +284,14 @@ def kept_whole(
             on[data] = on.get(data, 0) + 1
         first = evaluations[0]
         whole_id = f"{first['id'].rsplit('-', 1)[0]}-{short(*map(str, next(iter(same))), held)}"
-        subsets = {(e.get("attributes") or {}).get("comparison", {}).get("subset") for e in evaluations}
-        comparison = {k: v for k, v in (first.get("attributes") or {}).get("comparison", {}).items() if k != "subset"}
-        if len(subsets) == 1 and None not in subsets:
-            comparison["subset"] = subsets.pop()
+        # what the list printed of the data stays only where every one of them had the same
+        before = [(e.get("attributes") or {}).get("comparison", {}) for e in evaluations]
+        comparison = dict(before[0])
+        for field in ("subset", "split", "dataset_version"):
+            if len({c.get(field) for c in before}) > 1:
+                comparison[field] = None
+        if comparison.get("subset") is None:
+            comparison.pop("subset", None)
         by_id[whole_id] = {
             **first,
             "id": whole_id,

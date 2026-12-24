@@ -206,6 +206,10 @@ class DataSource(Closed):
     printed: list[str] = []  # its other spellings in captions, table labels and figure legends
     kind: str = "dataset"  # benchmark, dataset or part
     part_of: str = ""  # for a part, the entry it belongs to
+    split: bool = (
+        False  # a part that divides its whole for fitting and testing (a fold, a test set), not a subset by content
+    )
+    version: str = ""  # the version or release the paper prints for it, empty when it prints none
     own: bool = False  # made or assembled by this paper
     what: str = ""
     citation: str = ""

@@ -803,7 +803,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["dataset_list_disagrees"] += bool(dataset) and dataset != on["data"] and dataset not in on.get("within", ())
             dataset = on["data"]
             counts["dataset_from_the_papers_list"] += 1
-        named_part = on.get("subset") if dataset == on.get("data") else None
+        # what the list printed of the data fills the comparison: the part as its split or subset, the version
+        of_data = {"subset": on.get("subset"), "split": on.get("split"), "dataset_version": on.get("version")}
+        of_data = {k: v for k, v in of_data.items() if v and dataset == on.get("data")}
         if not dataset:
             dataset = put({"id": subset_id, "kind": "dataset_subset",
                            "name": f"Data of {name}"[:500],
@@ -827,7 +829,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                            {"relation": "data", "target_id": dataset},
                            {"relation": "system", "target_id": config_id}],
                  "attributes": {"comparison": {"protocol_id": proto_id, **dict.fromkeys(UNREAD_COMPARISON),
-                                               **({"subset": named_part} if named_part else {})},
+                                               **of_data},
                                 "origin": origin_of(pred, caption),
                                 "protocol": name[:500], "source_locator": loc, **stamp,
                                 "missing_metadata": {"budget": {"reason": "unreported"},
