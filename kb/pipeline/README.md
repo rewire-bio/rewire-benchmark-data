@@ -215,7 +215,8 @@ written again at any time. `--rows` also writes one JSONL file of rows per paper
 benchmark sets are scored in.
 
 `pipeline serve` reads the stored rows of every schema too: its `rows` tool lists each schema's tables and
-returns a table's rows across papers, and `pipeline export` writes them to the `row` table.
+returns a table's rows across papers, and `pipeline export` writes them to the `row` table. A paper filled
+against several schemas has its newest rows of each in both.
 
 ## Adding or changing a stage
 

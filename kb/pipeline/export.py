@@ -235,20 +235,19 @@ def export(root: Path, out: Path, head: str, index: Path | None = None, created_
             left_out += 1
             continue
         for stage in derived.stages:
-            env = derived.envelope(work_id, stage)
-            if env is None:
-                continue
-            put("output", work_id, stage, env.version, {"status": env.status, "created_at": env.created_at})
-            versions.add((stage, env.version))
-            if env.status != "ok":
-                continue
-            for table, row in ROWS[stage](env.payload):
-                put(table, work_id, stage, env.version, row)
-            names = {(kind, " ".join(text.split())) for kind, text in NAMES.get(stage, lambda p: ())(env.payload)}
-            db.executemany(
-                "insert into name values(?,?,?,?)",
-                [(clip(text), kind, stage, work_id) for kind, text in sorted(names) if text],
-            )
+            # one output for a stage; for `rows`, one of each schema the paper was filled against
+            for env in derived.outputs(work_id, stage) or [e for e in [derived.envelope(work_id, stage)] if e]:
+                put("output", work_id, stage, env.version, {"status": env.status, "created_at": env.created_at})
+                versions.add((stage, env.version))
+                if env.status != "ok":
+                    continue
+                for table, row in ROWS[stage](env.payload):
+                    put(table, work_id, stage, env.version, row)
+                names = {(kind, " ".join(text.split())) for kind, text in NAMES.get(stage, lambda p: ())(env.payload)}
+                db.executemany(
+                    "insert into name values(?,?,?,?)",
+                    [(clip(text), kind, stage, work_id) for kind, text in sorted(names) if text],
+                )
     for stage, version in sorted(versions):
         # what made this version, as the run that first wrote it described it (store.Store.describe)
         made = json.loads(read_text(derived.store.folder(derived.stages[stage].folder, version) / VERSION_FILE) or "{}")

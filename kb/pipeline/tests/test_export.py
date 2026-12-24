@@ -221,9 +221,19 @@ def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # 
         "data": {"value": "Set F", "origin": "figure", "records": ["v1"]},
     }}]}  # fmt: skip
     put(root, PAPER, "rows", payload, at="2026-12-24T03:00:00Z")
+    # the same paper filled against a second schema: both are exported, each under its own version
+    other = {"work_id": PAPER, "schema_name": "kinetics", "rows": [{"table": "k", "fields": {"km": {"value": "2"}}}]}
+    put(root, PAPER, "rows", other, version="v9", at="2026-12-24T04:00:00Z")
     out = tmp_path / "rows.sqlite"
-    assert export.export(root, out, "c" * 40)["rows"]["row"] == 1
-    (row,) = rows(out, 'select "schema", "table", fields, addresses, not_from_a_cell from row')
+    assert export.export(root, out, "c" * 40)["rows"]["row"] == 2
+    assert rows(out, 'select "schema", version from row order by "schema"') == [
+        {"schema": "kinetics", "version": "v9"},
+        {"schema": "scores", "version": "v1"},
+    ]
+    assert len(rows(out, "select version from output where stage = 'rows'")) == 2
+    (row,) = rows(
+        out, """select "schema", "table", fields, addresses, not_from_a_cell from row where "schema" = 'scores'"""
+    )
     assert (row["schema"], row["table"]) == ("scores", "score")
     assert json.loads(row["fields"]) == {"data": "Set F", "value": "0.91"}
     assert json.loads(row["addresses"]) == {"value": [{k: v for k, v in address.items() if k != "exact"}]}

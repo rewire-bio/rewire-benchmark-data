@@ -521,6 +521,10 @@ Model Context Protocol (`kb/pipeline/serve.py`), read-only. An agent or a progra
 data asks this server; it does not open files under `derived/`. Extracted data may be served to
 anyone (Tim, 24 December 2026). The text of archived files stays private (rule L3).
 
+The rows a run given `--schema` wrote (stage `rows`) are served with the rest: the `rows` tool lists each
+schema's tables and returns a table's rows across papers, and `pipeline export` writes them to its `row`
+table, one stored output for each schema a paper was filled against.
+
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | P12 | Every stage's stored output MUST be readable through `pipeline serve` (the source store on its own machine only, rule P13). The server takes its stages from the pipeline's own list, so a new stage is served when it is added. A record is returned as it is stored, with its `status`. | `kb/pipeline/tests/test_serve.py::test_rule_every_stage_of_the_pipeline_is_served`, `kb/pipeline/tests/test_serve.py::test_a_record_is_served_as_it_is_stored` |

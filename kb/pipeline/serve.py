@@ -279,6 +279,19 @@ class Derived:
             self._envelopes.move_to_end(path)
             return self._envelopes[path]
 
+    def outputs(self, work_id: str, stage: str) -> list[Envelope]:
+        """The stored outputs of a stage that stand for a paper now. One for every stage but `rows`,
+        whose versions differ by schema: there, the newest that ended ok of each schema."""
+        if stage != "rows":
+            env = self.envelope(work_id, stage)
+            return [env] if env else []
+        kept: dict[str, Envelope] = {}
+        for stored in self.listing()[stage].get(work_id, []):
+            env = self.envelope(work_id, stage, stored["version"]) if stored["status"] == "ok" else None
+            if env is not None:
+                kept.setdefault(env.payload.get("schema_name", ""), env)
+        return list(kept.values())
+
     def needed(self, work_id: str, stage: str, version: str = "") -> Envelope:
         env = self.envelope(work_id, stage, version)
         if env is None:
@@ -433,13 +446,8 @@ class Derived:
         works = [self.work_id(work_id)] if work_id else sorted(listing)
         found: list[dict[str, Any]] = []
         for work in works:
-            seen: set[str] = set()
-            for stored in listing.get(work, []):
-                env = self.envelope(work, "rows", stored["version"]) if stored["status"] == "ok" else None
-                name = env.payload.get("schema_name", "") if env else ""
-                if env is None or name in seen:
-                    continue
-                seen.add(name)
+            for env in self.outputs(work, "rows"):
+                name = env.payload.get("schema_name", "")
                 for n, row in enumerate(env.payload.get("rows", [])):
                     fields = row.get("fields", {})
                     found.append({
@@ -540,8 +548,12 @@ class Derived:
             db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work unindexed)")
             for stage, read in NAMES.items():
                 for work_id in sorted(self.listing().get(stage, {})):
-                    env = self.envelope(work_id, stage)
-                    seen = {(kind, " ".join(text.split())) for kind, text in read(env.payload) if text.strip()}
+                    seen = {
+                        (kind, " ".join(text.split()))
+                        for env in self.outputs(work_id, stage)
+                        for kind, text in read(env.payload)
+                        if text.strip()
+                    }
                     db.executemany(
                         "insert into name values(?,?,?,?)", [(t, k, stage, work_id) for k, t in sorted(seen)]
                     )
