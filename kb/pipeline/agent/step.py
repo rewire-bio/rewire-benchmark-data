@@ -38,6 +38,13 @@ PAPER_USD = 0.6
 # Labels are asked from the value outwards, so a table's row labels are asked only where its
 # columns name no metric: asking every label cost about $1 a paper (rounds.md, round 22).
 TWEAKS = frozenset({"nearest-first"})
+CITING = "PIPELINE_METRIC_CITING"  # 1: each session is shown the paragraphs that cite its tables and figures
+
+
+def tweaks() -> frozenset[str]:
+    return TWEAKS | ({"citing"} if os.environ.get(CITING) == "1" else frozenset())
+
+
 DATA_MEDIA = {
     "text/csv": ".csv",
     "text/tab-separated-values": ".tsv",
@@ -164,7 +171,7 @@ def metrics(
             {},
             titles,
             spaces={p: built[0] for p in papers},
-            tweaks=TWEAKS,
+            tweaks=tweaks(),
             strict=True,
             workers=WORKERS,
             ceiling=PAPER_USD,

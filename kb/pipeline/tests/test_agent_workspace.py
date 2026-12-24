@@ -407,6 +407,40 @@ def test_candidates_list_the_closest_concepts_under_each_label() -> None:
     assert "1. EF1%\n   candidate: k" in task.prompt
 
 
+def test_citing_shows_the_paragraphs_that_cite_the_table() -> None:
+    held = ws.Workspace()
+    results = "Intro line.\nAs Table 2 shows, we report the median absolute error.\n"
+    results += "See Supplementary Table 2 and Table 21 and Tables 2 and 3."
+    held.add(ws.Doc("section:Results", "section", "Results", results))
+    methods = "Fig. 3a plots recall.\nExtended Data Fig. 3 is apart.\n" + "Tab. 2 again. " * 4
+    held.add(ws.Doc("section:Methods", "section", "Methods", methods))
+    held.add(ws.Doc("caption:t2", "caption", "t2", "Table 2. Errors, as Table 2 says."))
+    got = metric.citing(held, "Table 2. Errors of each method.")
+    assert [(name, at, text[:12]) for name, at, text in got] == [
+        ("Table 2", "section:Results", "As Table 2 s"),
+        (
+            "Table 2",
+            "section:Results",
+            "See Suppleme",
+        ),  # "Tables 2 and 3" cites it; the supplement's and Table 21 do not
+        ("Table 2", "section:Methods", "Tab. 2 again"),
+    ]
+    assert metric.citing(held, "Supplementary Table 2: more") == [
+        ("Supplementary Table 2", "section:Results", got[1][2])
+    ]
+    assert [x[:2] for x in metric.citing(held, "Figure 3 | Recall")] == [("Figure 3", "section:Methods")]
+    assert metric.citing(held, "Docking results on DUD-E.") == [] and metric.citing(held, "") == []
+    headings = [{"id": "h", "paper": "p1", "labels": ["Error"], "caption": "Table 2. Errors of each method."}]
+    task, *_ = metric.workspace_task("D", headings, Vocab(), held, ["Error"], tweaks=frozenset({"citing"}))
+    assert (
+        "Text that cites Table 2 (section:Results): As Table 2 shows, we report the median absolute error."
+        in task.prompt
+    )
+    assert metric.CITING_NOTE in task.system and task.extra["tweaks"] == ["citing"]
+    plain, *_ = metric.workspace_task("D", headings, Vocab(), held, ["Error"])
+    assert "Text that cites" not in plain.prompt and metric.CITING_NOTE not in plain.system
+
+
 def test_context_labels_adds_its_note() -> None:
     task, *_ = metric.workspace_task("D", HEADINGS, Vocab(), space(), ["EF1%"], tweaks=frozenset({"context-labels"}))
     assert metric.CONTEXT_NOTE in task.system

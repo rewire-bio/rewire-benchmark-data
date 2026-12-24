@@ -77,7 +77,16 @@ When a tool says the context is full, call record at once: nothing else works af
 NONE_NOTE = """
    Before "none", call find_concepts for the label by its words and by what it means (a "median (eV)"
    column of errors is a median absolute error); record refuses "none" until you have."""
-TWEAKS = ("page-tables", "none-check", "quote-moves", "candidates", "context-labels", "near-labels", "nearest-first")
+TWEAKS = (
+    "page-tables",
+    "none-check",
+    "quote-moves",
+    "candidates",
+    "context-labels",
+    "near-labels",
+    "nearest-first",
+    "citing",
+)
 NEAR_LABELS = 2  # with the near-labels tweak, only each heading's two labels nearest its value are asked
 # Always on since 22 Dec: 39 wins, 0 losses on the gold set (rounds.md).
 GENERIC_NOTE = """
@@ -102,6 +111,16 @@ one metric, record that metric, quoting where it is printed. If its values are i
 leave it out.
 """
 CANDIDATES = 5  # vocabulary concepts shown under each label with the candidates tweak
+CITING_NOTE = """
+Under the captions you may be shown paragraphs of the paper's text that cite the table or figure.
+The text that discusses a table often says what its numbers measure. To quote from one, open its
+locator first.
+"""
+CITING_SHOWN = 3  # paragraphs shown for each table or figure
+CITING_CHARS = 600
+NUMBERED = re.compile(
+    r"^\W*((?:supplementary|supplemental|extended data)\s+)?(table|figure|fig)\.?\s*(S?\d+[A-Za-z]?)\b", re.I
+)
 
 
 def _grams(text: str) -> set[str]:
@@ -183,6 +202,30 @@ def passages(text: str, phrase: str) -> list[str]:
         out.append(re.sub(r"\s+", " ", text[start : hit.end() + PASSAGE // 2]).strip())
         if len(out) == MAX_HITS:
             break
+    return out
+
+
+def citing(space: Any, caption: str) -> list[tuple[str, str, str]]:
+    """The paragraphs of the paper's text that cite the table or figure `caption` belongs to, as
+    (the name it is cited by, locator, paragraph), read from how the caption numbers itself
+    ("Table 2.", "Supplementary Figure S3:"). A caption that carries no number has none."""
+    numbered = NUMBERED.match(caption or "")
+    if not numbered:
+        return []
+    extra, kind, number = numbered.groups()
+    word = r"tab(?:le|\.)" if kind.lower() == "table" else r"fig(?:ure|\.)?"
+    cited = re.compile(rf"(?<![A-Za-z])({word})s?\s*{re.escape(number)}(?![0-9])(?![A-Za-z]{{2}})", re.I)
+    apart = re.compile(r"(supplementary|supplemental|extended data)\s+$", re.I)
+    name = f"{(extra or '').strip()} {kind.capitalize()} {number}".strip()
+    out: list[tuple[str, str, str]] = []
+    for doc in space.docs:
+        if doc.kind != "section":
+            continue
+        for paragraph in doc.text.splitlines():
+            hits = [h for h in cited.finditer(paragraph) if bool(apart.search(paragraph[: h.start()])) == bool(extra)]
+            if hits and len(out) < CITING_SHOWN:
+                start = max(0, hits[0].start() - CITING_CHARS // 2)
+                out.append((name, doc.locator, re.sub(r"\s+", " ", paragraph[start : start + CITING_CHARS]).strip()))
     return out
 
 
@@ -386,15 +429,19 @@ def workspace_task(
     if "context-labels" in tweaks:
         note += CONTEXT_NOTE
     note += GENERIC_NOTE
+    if "citing" in tweaks:
+        note += CITING_NOTE
     system = lm.PROMPT.read_text() + note + "\n" + listing
     asked = set(labels)
     captions = sorted(
         {h.get("caption") or "" for h in headings if set(h["labels"]) & asked or whole(h) in asked} - {""}
     )[:5]
+    cited = [found for c in captions for found in citing(space, c)] if "citing" in tweaks else []
     prompt = "\n".join(
         [
             f"Paper: {title}",
             *(f"Caption: {c[:400]}" for c in captions),
+            *(f"Text that cites {name} ({locator}): {paragraph}" for name, locator, paragraph in cited),
             "",
             "Labels:",
             *(

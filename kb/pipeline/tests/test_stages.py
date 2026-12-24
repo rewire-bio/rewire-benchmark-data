@@ -503,6 +503,10 @@ def test_records_names_metrics_with_the_agent_when_chosen(linked, monkeypatch):
     monkeypatch.setenv(step.REPOS, "0")
     assert stage.settings() == {"metric_agent": "openrouter:deepseek/deepseek-v4.1-flash"}
     monkeypatch.delenv(step.REPOS)
+    monkeypatch.setenv(step.CITING, "1")  # the paragraphs that cite a table are shown only when switched on
+    assert stage.settings() == {**with_code, "metric_citing": "on"} and step.tweaks() == step.TWEAKS | {"citing"}
+    monkeypatch.delenv(step.CITING)
+    assert step.tweaks() == step.TWEAKS
     assert stage.version() != plain and len(stage.code_files()) == 9 + len(step.CODE)
     session = types.SimpleNamespace(spent=0.25)
     runner = types.SimpleNamespace(spent=0.5)

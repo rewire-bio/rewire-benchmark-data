@@ -174,7 +174,8 @@ class RecordsStage(Stage):
         store = {"metric_toolset": "store"} if step.toolset() == "store" else {}
         # The paper's code is read live from GitHub by the links the work's metadata and text give.
         code = {"metric_repositories": "github"} if step.repositories() else {}
-        return {"metric_agent": ":".join(agent), **store, **code, **gate, **self.model_route()}
+        citing = {"metric_citing": "on"} if "citing" in step.tweaks() else {}
+        return {"metric_agent": ":".join(agent), **store, **code, **citing, **gate, **self.model_route()}
 
     def code_files(self) -> list[Path]:
         if not legacy.exists(WRITER):
