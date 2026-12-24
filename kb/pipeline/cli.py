@@ -220,6 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--part", help="K/N: only every Nth of the chosen papers, starting at the Kth")
         p.add_argument("--works", type=Path, default=works_mod.WORKS, help="works list built in this repository")
         p.add_argument("--index", type=Path, help="the bucket's index/ folder; used instead of --works")
+        p.add_argument("--without", help="only papers with no stored output of this stage at its current version")
     status = sub.add_parser("status", help="what a run has done and is doing now, from its events")
     status.add_argument("--root", type=Path, default=ROOT / ".pipeline")
     status.add_argument("--run", help="a run id; the run that wrote last when not given")
@@ -246,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--no-trace", action="store_true", help="do not keep the questions and answers of the run")
     run.add_argument("--strict", action="store_true", help="exit 1 when any eval fails, not only on errors")
     run.add_argument("--objects", type=Path, help="folder of downloaded archive files named by sha256")
+    sub.choices["sources"].add_argument("--root", type=Path, default=ROOT / ".pipeline")
     sub.choices["sources"].add_argument(
         "--keys", action="store_true", help="print '<sha256> <archive path>' of each file (with --index)"
     )
@@ -290,6 +292,11 @@ def main(argv: list[str] | None = None) -> int:
     repository = works_mod.from_repository(args.works)
     listed = works_mod.from_index(args.index, repository) if args.index else repository
     works = part_of(choose(listed, args.paper, args.all, args.gold, args.limit), args.part)
+    if args.without:
+        # After the part is taken, so a run that continues an earlier one keeps that run's parts.
+        done = stages[resolve(args.without, stages)]
+        held = Store(args.root)
+        works = [w for w in works if not held.path(done.folder, done.version(), w.work_id).is_file()]
     if args.command == "sources":
         if args.keys:
             rows = sorted(

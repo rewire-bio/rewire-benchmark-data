@@ -99,32 +99,43 @@ jobs:
         # Not a project dependency: only this job needs it. --no-sync below keeps it installed.
         # sentencepiece, protobuf and tiktoken: the model's tokenizer file needs them to load.
         run: uv pip install --torch-backend cpu gliner==0.2.31 sentencepiece protobuf tiktoken
-      - name: Pull the bucket index, the papers' files and the stored mentions
+      - name: Pull the bucket index, the stored mentions and the files of the papers still to do
         run: |
           mkdir -p "$ROOT/index" "$ROOT/objects"
           for f in works.jsonl files.jsonl; do
             aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
           done
+          uv run --no-sync pipeline stages | tee "$RUNNER_TEMP/stages.txt"
+          version=$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")
+          echo "MENTIONS=derived/mentions/$version" >> "$GITHUB_ENV"
+          aws s3 sync "s3://$R2_BUCKET/derived/mentions/$version/" "$ROOT/derived/mentions/$version/" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+          find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored mentions pulled:"
+          # Papers whose mentions are stored at this version are left out: a run continues the last.
+          echo "CHOICE=$CHOICE --root $ROOT --without mentions" >> "$GITHUB_ENV"
           # shellcheck disable=SC2086
-          uv run --no-sync pipeline sources $CHOICE --keys > "$RUNNER_TEMP/keys.txt"
+          uv run --no-sync pipeline sources $CHOICE --root "$ROOT" --without mentions --keys > "$RUNNER_TEMP/keys.txt"
           echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
           while read -r sha key; do
             aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
           done < "$RUNNER_TEMP/keys.txt"
-          uv run --no-sync pipeline stages | tee "$RUNNER_TEMP/stages.txt"
-          version=$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")
-          aws s3 sync "s3://$R2_BUCKET/derived/mentions/$version/" "$ROOT/derived/mentions/$version/" \
-            --endpoint-url "$ENDPOINT" --only-show-errors
-          find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored mentions pulled:"
           df -h "$ROOT" | tail -1
       - name: Run
         # No model key is set in this job, and the cap is 0.
         run: |
+          [ -s "$RUNNER_TEMP/keys.txt" ] || { echo "every paper of this part has stored mentions"; exit 0; }
           # A run is named by the second it starts in: the six jobs start a few seconds apart.
           sleep $(( (${{ matrix.part }} - 1) * 5 ))
+          # Mentions go to the bucket every five minutes, so a runner that is lost loses little.
+          ( while sleep 300; do
+              aws s3 sync "$ROOT/$MENTIONS/" "s3://$R2_BUCKET/$MENTIONS/" --exclude "*" --include "*.json" \
+                --endpoint-url "$ENDPOINT" --only-show-errors || true
+            done ) &
+          trap 'kill $!' EXIT
+          # One paper at a time: two at once ran two runners out of memory.
           # shellcheck disable=SC2086
-          uv run --no-sync pipeline run $CHOICE --objects "$ROOT/objects" --to mentions --cap-usd 0 --workers 2 \
-            --root "$ROOT" --summary "$RUNNER_TEMP/summary.md"
+          uv run --no-sync pipeline run $CHOICE --objects "$ROOT/objects" --to mentions --cap-usd 0 --workers 1 \
+            --summary "$RUNNER_TEMP/summary.md"
       - name: Report
         if: always()
         run: |
