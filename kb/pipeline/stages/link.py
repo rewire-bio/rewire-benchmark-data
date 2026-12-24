@@ -181,7 +181,8 @@ def doubted(items: list[dict], out: dict[str, dict], cat: Any) -> set[str]:
     Two grounds are thin. The record's name was found only as words inside a label or outside the labels
     ("AssayFormer (GenePT-PCA)" is not the method PCA). Or it was found in a label that is not where the
     value's table keeps its systems: when two thirds of a table's linked values take their system from one
-    label place, a value linked from another place ("snv" beside the unknown "Union") is doubted."""
+    label place, a value linked from another place ("snv" beside the unknown "Union") is doubted. A label
+    that joins known systems counts for its place too, though the value has no link."""
     match = legacy.module("link_match")
     place: dict[str, int | None] = {}
     votes: dict[tuple, Counter] = {}
@@ -189,6 +190,11 @@ def doubted(items: list[dict], out: dict[str, dict], cat: Any) -> set[str]:
     for item in items:
         system = (out.get(item["id"]) or {}).get("system")
         if not system:
+            # an ensemble row ("Mutect2-Strelka-Varscan2") is none of its parts and gets no link, but its
+            # label still shows where the table keeps its systems
+            joined = [n for n, label in enumerate(item["labels"]) if match.combined(label, cat, item["paper"])]
+            if joined:
+                votes.setdefault(match.table_of(item), Counter())[joined[0]] += 1
             continue
         rank = next((r for r, entity, _ in match.candidates(item, cat, "system") if entity == system), None)
         label = match.system_label(item, cat, system)

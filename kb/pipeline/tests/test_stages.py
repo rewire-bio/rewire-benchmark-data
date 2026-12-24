@@ -201,6 +201,11 @@ class Cat:
     def __init__(self):
         self.store = types.SimpleNamespace(paper_of={"src-x": "paper-x"}, records={"src-x": {"name": "Title"}})
 
+    def lookup(self, slot, name, paper):  # no label of these tests joins known systems
+        return []
+
+    lookup_squashed = lookup
+
 
 def fake_candidates(item, catalogue, slot):
     """Where the fake matcher found its record: a whole label, words inside one ("in A"), or nowhere."""
@@ -1110,6 +1115,7 @@ def test_a_free_link_from_outside_its_tables_system_column_is_doubted(monkeypatc
     match = legacy.module("link_match")
     monkeypatch.setattr(match, "candidates", lambda item, cat, slot: [((3, 1, 1), "m-" + item["sys"], item["sys"])])
     monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["sys"])
+    monkeypatch.setattr(match, "combined", lambda label, cat, paper: "-" in label)
 
     def item(n, labels, sys, table="T1"):
         return {"id": n, "labels": labels, "sys": sys, "paper": "p", "locator": table}
@@ -1121,6 +1127,13 @@ def test_a_free_link_from_outside_its_tables_system_column_is_doubted(monkeypatc
     # three of four linked values of T1 take their system from the first label, so "snv" in the second is doubted;
     # T2 has no such agreement, and a value without a link is not this rule's business
     assert link.doubted(items, out, None) == {"u"}
+    # ensemble rows have no link, but their joined names say the first label is where the systems are
+    sheet = [item(f"s{n}", ["ToolA", "snv", "tp"], "ToolA", "T3") for n in range(2)]
+    sheet += [item(f"v{n}", [f"Unknown{n}", "snv", "tp"], "snv", "T3") for n in range(2)]
+    sheet += [item(f"e{n}", ["ToolA-ToolB", "snv", "tp"], "", "T3") for n in range(3)]
+    linked = {i["id"]: {"system": "m-" + i["sys"] if i["sys"] else None} for i in sheet}
+    assert link.doubted(sheet, linked, None) == {"v0", "v1"}
+    assert link.doubted(sheet[:4], linked, None) == set()
     assert link.says("PolyPhen-2 (HumVar)", {"name": "Polyphen 2"}) and link.says(None, {})
     assert link.says("the SNV caller", {"name": "x", "attributes": {"reported_name": "SNV"}})
     assert not link.says("AssayFormer", {"name": "PCA", "attributes": {}}) and not link.says("x", {"name": "-"})
