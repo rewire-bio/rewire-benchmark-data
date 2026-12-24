@@ -1756,3 +1756,42 @@ def test_link_takes_the_subject_the_cast_moved(linked, monkeypatch):
     monkeypatch.setenv(cast.ENV, "local:m")
     assert stage.settings()["cast"] == "local:m" and stage.version() != before
     assert "cast.py" in {f.name for f in stage.code_files()}
+
+
+def test_link_takes_a_dataset_the_reading_read_from_the_caption(linked, monkeypatch):
+    monkeypatch.setenv("PIPELINE_LINK_MATCHER", "resolve")
+    inputs, _ = read_inputs()
+    table = inputs["read"].tables[0]
+    stated = table.blocks[0].model_copy(update={"conditions": [{"text": "Davis dataset"}, {"text": "F1"}]})
+    inputs["read"] = inputs["read"].model_copy(
+        update={"tables": [table.model_copy(update={"blocks": [stated, *table.blocks[1:]]})]}
+    )
+
+    class Session:
+        spent = 0.0
+
+        def ask(self, model, prompt, content, schema, repeat, effort, max_tokens):
+            names = [x for x in content[0]["text"].splitlines() if x.startswith("Question")]
+            if prompt != resolve.probe.MATCH_PROMPT:
+                return {"data": {"answers": [{"question": n, "system": ""} for n, _ in enumerate(names, 1)]}}
+            return {"data": {"answers": [{"question": n, "choice": "new"} for n, _ in enumerate(names, 1)]}}
+
+    linked.settings["session"] = lambda cap: Session()
+    match = legacy.module("link_match")
+    # the labels name a benchmark and no dataset; only the caption's condition names the dataset
+    monkeypatch.setitem(match.MATCHERS, "ranked", lambda item, cat: {"system": "model-a", "benchmark": "bench"})
+    seen = []
+
+    def candidates(item, cat, slot):
+        seen.append((slot, item["labels"]))
+        if slot == "dataset" and item["labels"] == ["Davis dataset"]:
+            return [((2, 1, 1), "ds-davis", "Davis dataset"), ((1, 1, 1), "ds-inside", "Davis dataset")]
+        return [((9, 0), "model-a", "")] if slot == "system" else []
+
+    monkeypatch.setattr(match, "candidates", candidates)
+    monkeypatch.setattr(match, "system_label", lambda item, cat, entity: item["labels"][0])
+    decisions = {d.pred_id: d for d in link.LinkStage().run(make_work(), inputs, linked).decisions}
+    # the condition that is one of the value's own labels ("F1") is not offered again
+    assert ("dataset", ["Davis dataset"]) in seen and all("F1" not in labels for _, labels in seen if _ != "system")
+    assert (decisions["a"].dataset, decisions["a"].benchmark) == ("ds-davis", "bench")
+    assert decisions["d"].dataset is None  # a value with no reading keeps what its labels gave
