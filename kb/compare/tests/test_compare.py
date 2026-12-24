@@ -36,7 +36,7 @@ def store(root: Path, value: str, with_result: bool = True, parent: bool = True)
 def test_a_store_reproduces_its_own_pinned_results(tmp_path):
     report = compare.compare(store(tmp_path / "a", "0.91"), tmp_path / "a")
     assert report["pinned"] == {"evaluations": 1, "results": 1, "reproduced": 1, "moved": 0, "changed": 0, "missing": 0,
-                                "papers": {"s1": {"reproduced": 1}}, "repin": {}}
+                                "papers": {"s1": {"reproduced": 1}}, "repin": {}, "moved_to": {}}
     assert report["ready_new"]["share"] == 1.0
 
 
@@ -91,7 +91,7 @@ def test_a_value_rebuilt_under_new_ids_is_moved_and_its_pin_can_follow(tmp_path)
     pins = compare.pinned_evaluations(tmp_path / "old")
     report = compare.compare_paper("doi:10.1/abc", rebuilt("0.910"), old, pins)
     assert report["pinned"] == {"reproduced": 0, "moved": 1, "changed": 0, "missing": 0}
-    assert report["repin"] == {"e1": "intake-e"}
+    assert report["repin"] == {"e1": "intake-e"} and report["moved_to"] == {"e1": ["intake-r"]}
     assert compare.compare_paper("doi:10.1/abc", rebuilt("0.19"), old, pins)["pinned"]["missing"] == 1
     # the system got a new record in the rebuild: the same value under the same name still moves
     renamed = rebuilt("0.91", parent="no-such-model")
@@ -131,3 +131,18 @@ def test_a_result_that_was_never_reviewed_is_not_counted_as_pinned(tmp_path):
     draft = {**json.loads(path.read_text()), "id": "r2", "status": "needs_review"}
     path.write_text(path.read_text() + json.dumps(draft) + "\n")
     assert compare.compare(old, old)["pinned"]["results"] == 1
+
+
+def test_a_number_printed_twice_follows_the_rest_of_its_evaluation(tmp_path):
+    from link_store import Store
+    old = Store(store(tmp_path / "old", "0.91"))
+    pins = compare.pinned_evaluations(tmp_path / "old")
+    twice = rebuilt("0.91")
+    evaluation, result = twice[-2], twice[-1]
+    # the same value under a second rebuilt evaluation whose id sorts first, and a second pinned result only the first holds
+    other = [{**evaluation, "id": "intake-a"}, {**result, "id": "intake-a-r", "links": [{"relation": "evaluation", "target_id": "intake-a"}]}]
+    more = {**result, "id": "intake-r2", "attributes": {"metric": "AUROC", "printed_value": "0.55"}}
+    old.results.append({**old.results[0], "id": "r2", "attributes": {**old.results[0]["attributes"], "printed_value": "0.55"}})
+    report = compare.compare_paper("doi:10.1/abc", [*twice, *other, more], old, pins)
+    assert report["pinned"]["moved"] == 2 and report["repin"] == {"e1": "intake-e"}
+    assert report["moved_to"] == {"e1": ["intake-r", "intake-r2"]}

@@ -47,15 +47,19 @@ class PublicIdsTests(unittest.TestCase):
             ("intake-dataset-c", "dataset", "KIBA", "needs_review"),  # nothing rests on it
             ("intake-subset-d", "dataset_subset", "KIBA fold 1", "needs_review"),  # a part no evaluation uses
             ("dataset-e", "dataset", "ClinVar", "needs_review"),  # written by hand: not gated
+            ("intake-benchmark-f", "benchmark", "NewBench", "needs_review"),  # the evaluated part is data used in it
+            ("intake-benchmark-g", "benchmark", "OtherBench", "needs_review"),  # only an unused part is
         ]
         links += [
             ("sub-1", "part_of", "intake-dataset-a"),
             ("prot-1", "part_of", "intake-benchmark-b"),
             ("intake-subset-d", "part_of", "intake-dataset-c"),
+            ("sub-1", "used_in", "intake-benchmark-f"),
+            ("intake-subset-d", "used_in", "intake-benchmark-g"),
         ]
         kept = {"src-1", "prot-1", "sub-1", "cfg-1", "eval-1", "res-1"}
         self.assertEqual(
-            public_ids(rows, sources, links), kept | {"intake-dataset-a", "intake-benchmark-b", "dataset-e"}
+            public_ids(rows, sources, links), kept | {"intake-dataset-a", "intake-benchmark-b", "dataset-e", "intake-benchmark-f"}
         )
         # an evaluation's own data link supports it as well
         direct = [link if link != ("eval-1", "data", "sub-1") else ("eval-1", "data", "intake-dataset-c") for link in links]

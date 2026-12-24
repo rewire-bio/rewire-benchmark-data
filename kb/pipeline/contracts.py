@@ -206,6 +206,10 @@ class DataSource(Closed):
     printed: list[str] = []  # its other spellings in captions, table labels and figure legends
     kind: str = "dataset"  # benchmark, dataset or part
     part_of: str = ""  # for a part, the entry it belongs to
+    split: bool = (
+        False  # a part that divides its whole for fitting and testing (a fold, a test set), not a subset by content
+    )
+    version: str = ""  # the version or release the paper prints for it, empty when it prints none
     own: bool = False  # made or assembled by this paper
     what: str = ""
     citation: str = ""
@@ -285,6 +289,7 @@ class RecordBatch(Closed):
     # one row per extracted value: written (as which result, the metric and system label and which
     # rule gave each) or dropped, and why
     fates: list[dict[str, Any]] = []
+    pinned_mixes_data: list[dict[str, Any]] = []  # see Comparison.pinned_mixes_data
 
 
 # ------------------------------------------------------------------------------------------- compare
@@ -299,6 +304,9 @@ class Comparison(Closed):
     results: int = 0
     lacking: dict[str, int] = {}  # what the results that are not comparison-ready lack, by field
     repin: dict[str, str] = {}  # pinned evaluation id -> the rebuilt evaluation holding its results
+    # pinned evaluations whose results the paper's list of its data puts on more than one data record:
+    # {"evaluation", "data": {data record id: results on it}}; kept on one evaluation, for a person to judge
+    pinned_mixes_data: list[dict[str, Any]] = []
 
 
 # ------------------------------------------------------------------------------------------ envelope

@@ -26,6 +26,16 @@
      "title": "Part Of",
      "type": "string"
     },
+    "split": {
+     "default": false,
+     "title": "Split",
+     "type": "boolean"
+    },
+    "version": {
+     "default": "",
+     "title": "Version",
+     "type": "string"
+    },
     "own": {
      "default": false,
      "title": "Own",

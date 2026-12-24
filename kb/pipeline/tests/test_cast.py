@@ -220,6 +220,7 @@ def test_the_data_a_paper_reports_on_is_listed_when_asked_for(ctx, tmp_path, mon
         ("data", {"name": "BindingBench", "kind": "benchmark", "what": "affinity tasks", "own": False}),
         ("data", {"name": "Davis", "kind": "part", "part_of": "BindingBench", "what": "first try"}),
         ("data", {"name": "Davis", "kind": "part", "part_of": "BindingBench", "what": "kinase affinities",
+                  "split": True, "version": " v1 ",
                   "printed": ["Davis dataset", " "], "citation": "[7]", "evidence": "Table 1"}),
         ("data", {"name": "KIBA", "kind": "set", "what": "refused: no such kind"}),
         ("data", {"name": " ", "kind": "dataset", "what": "refused: no name"}),
@@ -241,7 +242,7 @@ def test_the_data_a_paper_reports_on_is_listed_when_asked_for(ctx, tmp_path, mon
     assert out.data == [
         DataSource(name="BindingBench", kind="benchmark", what="affinity tasks"),
         DataSource(name="Davis", printed=["Davis dataset"], kind="part", part_of="BindingBench",
-                   what="kinase affinities", citation="[7]", evidence="Table 1"),
+                   what="kinase affinities", split=True, version="v1", citation="[7]", evidence="Table 1"),
     ]  # fmt: skip
     # the data session is shown the readings' conditions, and has the reading tools and its own
     assert ("Paper: A paper\n\nDavis dataset, fold 2", ["contents", "data", "find", "open", "rows"]) in [
