@@ -1,0 +1,148 @@
+{
+ "$defs": {
+  "Mention": {
+   "additionalProperties": false,
+   "description": "One place a name is printed (kb/pipeline/mentions.py).",
+   "properties": {
+    "by": {
+     "enum": [
+      "record",
+      "tagger",
+      "abbreviation"
+     ],
+     "title": "By",
+     "type": "string"
+    },
+    "place": {
+     "title": "Place",
+     "type": "string"
+    },
+    "row": {
+     "default": 0,
+     "title": "Row",
+     "type": "integer"
+    },
+    "col": {
+     "default": 0,
+     "title": "Col",
+     "type": "integer"
+    },
+    "role": {
+     "enum": [
+      "body",
+      "caption",
+      "label",
+      "references"
+     ],
+     "title": "Role",
+     "type": "string"
+    },
+    "start": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Start"
+    },
+    "end": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "End"
+    },
+    "text": {
+     "title": "Text",
+     "type": "string"
+    },
+    "kind": {
+     "default": "",
+     "enum": [
+      "",
+      "system",
+      "dataset",
+      "benchmark",
+      "metric",
+      "task"
+     ],
+     "title": "Kind",
+     "type": "string"
+    },
+    "records": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Records",
+     "type": "array"
+    },
+    "long": {
+     "default": "",
+     "title": "Long",
+     "type": "string"
+    },
+    "score": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Score"
+    }
+   },
+   "required": [
+    "by",
+    "place",
+    "role",
+    "text"
+   ],
+   "title": "Mention",
+   "type": "object"
+  }
+ },
+ "additionalProperties": false,
+ "description": "Stage mentions: the names a paper prints and where, as hints for the stages that name things.",
+ "properties": {
+  "work_id": {
+   "title": "Work Id",
+   "type": "string"
+  },
+  "tagger": {
+   "default": "",
+   "title": "Tagger",
+   "type": "string"
+  },
+  "names": {
+   "default": "",
+   "title": "Names",
+   "type": "string"
+  },
+  "mentions": {
+   "default": [],
+   "items": {
+    "$ref": "#/$defs/Mention"
+   },
+   "title": "Mentions",
+   "type": "array"
+  }
+ },
+ "required": [
+  "work_id"
+ ],
+ "title": "Mentions",
+ "type": "object"
+}

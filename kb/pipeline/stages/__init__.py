@@ -8,6 +8,7 @@ from kb.pipeline.stages.cast import CastStage
 from kb.pipeline.stages.compare import CompareStage
 from kb.pipeline.stages.extract import ExtractStage
 from kb.pipeline.stages.link import LinkStage
+from kb.pipeline.stages.mentions import MentionsStage
 from kb.pipeline.stages.read import ReadStage
 from kb.pipeline.stages.records import RecordsStage
 from kb.pipeline.stages.structure import StructureStage
@@ -20,6 +21,7 @@ def default() -> list[Stage]:
     return [
         ArchiveStage(),
         StructureStage(),
+        MentionsStage(),
         ExtractStage(),
         ReadStage(),
         CastStage(),
