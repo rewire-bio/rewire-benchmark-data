@@ -129,6 +129,12 @@ def test_reindex_lists_every_output_in_a_folder_filled_from_several_machines(tmp
     assert cli.main(["reindex", "archive", "--root", str(tmp_path)]) == 0
     assert capsys.readouterr().out == "2 outputs listed\n"
     assert sorted(index.read_text().splitlines()) == sorted(before.splitlines())
+    # a version folder whose files are gzipped is left as it is, and named
+    index.write_text("")
+    (index.parent / "old.json.gz").write_bytes(b"")
+    assert cli.main(["reindex", "archive", "--root", str(tmp_path)]) == 0
+    assert capsys.readouterr().out == f"0 outputs listed; left alone, gzipped: {index.parent.name}\n"
+    assert index.read_text() == ""
 
 
 def test_without_leaves_out_papers_whose_stage_output_is_stored(tmp_path, capsys, works, fake_stages):

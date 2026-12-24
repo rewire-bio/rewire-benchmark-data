@@ -100,12 +100,15 @@ class Store:
             fh.write(json.dumps(row, sort_keys=True) + "\n")
         return path
 
-    def reindex(self, folder: str) -> int:
-        """Write each version folder's index again from the outputs in it, and return how many
-        outputs were listed. For a folder filled from several machines, each of which kept its own
-        index of what it wrote."""
-        listed = 0
+    def reindex(self, folder: str) -> tuple[int, list[str]]:
+        """Write each version folder's index again from the outputs in it. For a folder filled from
+        several machines, each of which kept its own index of what it wrote. Returns how many
+        outputs were listed and the versions left alone because their files are gzipped."""
+        listed, left = 0, []
         for version in sorted(p for p in (self.root / "derived" / folder).glob("*") if p.is_dir()):
+            if any(version.glob("*.gz")):
+                left.append(version.name)
+                continue
             rows = []
             for path in sorted(version.glob("*.json")):
                 if path.name.startswith("_"):
@@ -122,9 +125,11 @@ class Store:
                     }
                 )
             rows.sort(key=lambda r: (r["created_at"], r["work_id"]))
-            (version / INDEX_FILE).write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+            tmp = version / (INDEX_FILE + ".tmp")
+            tmp.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in rows))
+            tmp.replace(version / INDEX_FILE)
             listed += len(rows)
-        return listed
+        return listed, left
 
     def write_report(self, report: RunReport) -> Path:
         path = self.root / "derived" / "runs" / f"{report.run_id}.json"

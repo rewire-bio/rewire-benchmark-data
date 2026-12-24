@@ -295,7 +295,8 @@ def main(argv: list[str] | None = None) -> int:
         print(len(MODELS), "schemas")
         return 0
     if args.command == "reindex":
-        print(f"{Store(args.root).reindex(stages[resolve(args.stage, stages)].folder)} outputs listed")
+        listed, left = Store(args.root).reindex(stages[resolve(args.stage, stages)].folder)
+        print(f"{listed} outputs listed" + (f"; left alone, gzipped: {', '.join(left)}" if left else ""))
         return 0
     if args.command == "status":
         runs = args.root / "derived" / "runs"
