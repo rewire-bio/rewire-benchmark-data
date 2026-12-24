@@ -85,10 +85,11 @@ class Named:
         self.resolved: dict[str, tuple[str, str]] = {}  # entry name to (record id, record kind)
         self.records: dict[str, dict] = {}  # the records made, by id
         self.linked: set[str] = set()  # entries the store already holds
+        self.above: dict[str, set[str]] | None = None  # stored data record to the records it belongs to
         self.names: list[tuple[bool, str, dict]] | None = None  # the store's data and benchmark names, read once
         self.counts = {"values_on_named_data": 0, "values_on_a_benchmark_only": 0, "values_unnamed": 0}
 
-    def stored(self, entry: DataSource) -> str | None:
+    def stored(self, entry: DataSource, within: str | None = None) -> str | None:
         """The store's record of an entry: one whose name is the whole of a name the paper prints.
         A part is matched by its own name only: its short spellings ("Stability", "test") mean
         that part inside its whole, and something else in the store at large. The paper's own
@@ -98,24 +99,52 @@ class Named:
         item = {"labels": [entry.name, *printed], "locator": "", "paper_title": "", "paper": ""}
         # the store's kind stands where the paper's list calls a stored dataset a benchmark, or the reverse
         other = [] if entry.kind == "part" else ["dataset" if slot == "benchmark" else "benchmark"]
+        wanted = {normal(x) for x in item["labels"]}
         for place in [slot, *other]:
             for rank, entity, _ in self.candidates(item, self.catalogue, place):
-                if rank[0] >= WHOLE_NAME:
+                # the catalogue also knows a record by its name as printed: that is held to the scope below
+                if rank[0] < WHOLE_NAME:
+                    continue
+                stored = self.catalogue.store.records[entity]
+                if normal(stored.get("name") or "") in wanted or self.in_scope(stored, within):
                     return entity
-        # A record this paper is a source of, under the name it holds as printed. Only this paper's:
-        # a stored record of one paper's cut of a dataset is not the dataset another paper names.
-        wanted = {normal(x) for x in item["labels"]}
+        # A stored record under the name it holds as printed (rule R12). Such a record is often one
+        # paper's or one benchmark's cut of the data, so the name matches only for a paper that is
+        # a source of the record, or where the list places the name under what the record belongs to.
         for record_id in sorted(self.known):
             record = self.known[record_id]
             if record.get("kind") not in ((slot,) if slot == "benchmark" else DATA_KINDS):
                 continue
-            if self.source_id not in (record.get("source_ids") or ()):
-                continue
             attributes = record.get("attributes") or {}
             held = [attributes.get(k) for k in PRINTED_AS if isinstance(attributes.get(k), str)]
-            if wanted & {normal(x) for x in [*held, *(attributes.get("printed_names") or [])]}:
+            printed_as = {normal(x) for x in [*held, *(attributes.get("printed_names") or [])]}
+            if wanted & printed_as and self.in_scope(record, within):
                 return record_id
         return None
+
+    def in_scope(self, record: dict, within: str | None) -> bool:
+        """Whether a stored record's printed name may stand for a name on this paper's list: the
+        paper is a source of the record, or the list places the name under `within`, a record the
+        stored one belongs to (its own part_of or used_in, or what its stored evaluations are
+        assessed on, and the benchmark that is part of)."""
+        if self.source_id in (record.get("source_ids") or ()):
+            return True
+        if not within:
+            return False
+        if self.above is None:
+            self.above = {}
+            for r in self.known.values():
+                if r.get("kind") in DATA_KINDS:
+                    wholes = [x["target_id"] for x in r.get("links") or [] if x["relation"] in ("part_of", "used_in")]
+                    self.above.setdefault(r["id"], set()).update(wholes)
+                elif r.get("kind") == "evaluation" and (data := target(r, "data")) and (on := target(r, "assessment")):
+                    over = [
+                        x["target_id"]
+                        for x in (self.known.get(on) or {}).get("links") or []
+                        if x["relation"] == "part_of"
+                    ]
+                    self.above.setdefault(data, set()).update([on, *over])
+        return within in self.above.get(record["id"], ())
 
     def also_stored(self, record: dict) -> list[dict]:
         """The store's records of the same group whose name holds this made record's name as whole
@@ -160,17 +189,18 @@ class Named:
         if name in self.resolved:
             return self.resolved[name]
         entry = self.entries.get(name) or DataSource(name=name, kind="dataset")
-        found = self.stored(entry)
+        kind = KINDS.get(entry.kind, "dataset")
+        whole = entry.part_of.strip() if kind == "dataset_subset" else ""
+        above = self.record(whole, seen | {name}) if whole and whole != name and whole not in seen else None
+        found = self.stored(entry, above[0] if above else None)
         if found:
             self.linked.add(name)
             kind = self.known[found]["kind"] if found in self.known else self.catalogue.store.records[found]["kind"]
             self.resolved[name] = (found, kind)
             return self.resolved[name]
-        kind = KINDS.get(entry.kind, "dataset")
-        whole = entry.part_of.strip() if kind == "dataset_subset" else ""
         links: list[dict] = []
-        if whole and whole != name and whole not in seen:
-            parent, parent_kind = self.record(whole, seen | {name})
+        if above:
+            parent, parent_kind = above
             record_id = part_id(parent, entry.name)
             # a part belongs to data of its own group (rule R9); under a benchmark it is data used
             # in it, which keeps a benchmark made here public as long as the part is (rule R11)

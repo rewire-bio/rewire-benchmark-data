@@ -12,6 +12,7 @@ STORE = {
     "ds-held": {"id": "ds-held", "kind": "dataset_subset", "name": "HeldOutSet v2"},
     "bm-other": {"id": "bm-other", "kind": "benchmark", "name": "Held-out set"},
     "m": {"id": "m", "kind": "model", "name": "KIBA"},
+    "ds-other": {"id": "ds-other", "kind": "dataset", "name": "Stability (TAPE report)"},
     "ds-own": {
         "id": "ds-own",
         "kind": "dataset_subset",
@@ -216,6 +217,74 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
         ("KIBA", [{"id": "ds-kiba-long", "name": "KIBA, 229 kinases (Tang 2014)"}]),
         ("Held-out set", [{"id": "ds-held", "name": "HeldOutSet v2"}]),
     ]
+
+
+R12 = {
+    "bm-atom": {"id": "bm-atom", "kind": "benchmark", "name": "ATOM3D"},
+    "bm-else": {"id": "bm-else", "kind": "benchmark", "name": "OtherBench"},
+    "pr-msp": {
+        "id": "pr-msp",
+        "kind": "protocol",
+        "name": "MSP task",
+        "links": [{"relation": "part_of", "target_id": "bm-atom"}],
+    },
+    "ds-msp": {
+        "id": "ds-msp",
+        "kind": "dataset",
+        "name": "ATOM3D MSP (ATOM3D split)",
+        "source_ids": ["src-a"],
+        "attributes": {"printed_names": ["MSP"]},
+    },
+    "ev-msp": {
+        "id": "ev-msp",
+        "kind": "evaluation",
+        "links": [{"relation": "assessment", "target_id": "pr-msp"}, {"relation": "data", "target_id": "ds-msp"}],
+    },
+    "ev-bare": {"id": "ev-bare", "kind": "evaluation", "links": [{"relation": "data", "target_id": "ds-msp"}]},
+    "ds-lba": {
+        "id": "ds-lba",
+        "kind": "dataset_subset",
+        "name": "ATOM3D LBA (ATOM3D split)",
+        "source_ids": ["src-a"],
+        "attributes": {"source_dataset_label": "LBA"},
+        "links": [{"relation": "used_in", "target_id": "bm-atom"}],
+    },
+    "ds-kiba-cut": {
+        "id": "ds-kiba-cut",
+        "kind": "dataset",
+        "name": "KIBA cold-drug test set (PLABench)",
+        "source_ids": ["src-p"],
+        "attributes": {"reported_name": "Kiba"},
+    },
+}
+
+
+def r12_candidates(item, catalogue, slot):
+    """The catalogue knows the two benchmarks by name, and the PLABench cut by its reported name."""
+    names = {"benchmark": {"atom3d": "bm-atom", "otherbench": "bm-else"}, "dataset": {"kiba": "ds-kiba-cut"}}[slot]
+    return [((3, 1, 1), names[label.casefold()], label) for label in item["labels"] if label.casefold() in names]
+
+
+def test_a_printed_name_on_a_stored_record_matches_only_within_what_the_record_belongs_to():
+    """Rule R12."""
+
+    def of(listed, *names):
+        catalogue = types.SimpleNamespace(store=types.SimpleNamespace(records=R12))
+        on = {name: [name] for name in names}
+        data = data_records.Named(listed, on, catalogue, r12_candidates, "src-x", R12)
+        return [data.of({"pred_id": name})["data"] for name in names]
+
+    def under(whole):
+        parts = [DataSource(name=name, kind="part", part_of=whole) for name in ("MSP", "LBA")]
+        return [DataSource(name=whole, kind="benchmark"), *parts]
+
+    # listed under ATOM3D: the stored ATOM3D records, by their evaluations' benchmark or their own link
+    assert of(under("ATOM3D"), "MSP", "LBA") == ["ds-msp", "ds-lba"]
+    # under another benchmark, or under none: not that record
+    assert of(under("OtherBench"), "MSP") == [data_records.part_id("bm-else", "MSP")]
+    assert of([DataSource(name="MSP")], "MSP") == [data_records.entry_id("dataset", "MSP")]
+    # "Kiba" under no benchmark never lands on another paper's cut, though the catalogue knows the cut by that name
+    assert of([DataSource(name="Kiba")], "Kiba") == [data_records.entry_id("dataset", "Kiba")]
 
 
 def test_a_stored_record_matches_by_its_printed_name_only_for_its_own_paper():
