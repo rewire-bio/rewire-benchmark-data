@@ -5,8 +5,9 @@ blocks.py): whether it reports results, and blocks of cells with their category 
 subject, quantity and conditions are named. The link and records stages apply the readings to the
 extracted values (kb/pipeline/readings.py).
 
-The stage is off unless PIPELINE_TABLE_READING=<provider>:<model> names the agent that reads; off,
-its output holds no table and the stages after it run as they did before.
+The agent that reads is PIPELINE_TABLE_READING=<provider>:<model>, or the metric agent's when that
+is unset; PIPELINE_TABLE_READING=off, or a run with no agent, turns the stage off. Off, its output
+holds no table and the stages after it run as they did before.
 
 Eval, free: how many tables were read, how many of the extracted table values a block holds, and
 how many sessions ended without saying anything.
@@ -26,17 +27,21 @@ from kb.pipeline.contracts import EvalResult, Extraction, Reading, Structured, W
 from kb.pipeline.stage import Context, Stage, Stop
 
 ENV = "PIPELINE_TABLE_READING"
+OFF = "off"
 MAX_TABLES = 80  # tables and figures of one paper; those with most values are read
 
 
 def chosen(environ: dict[str, str] | None = None) -> tuple[str, str] | None:
-    """The agent that reads tables, from PIPELINE_TABLE_READING=<provider>:<model>; None when unset."""
-    value = ((os.environ if environ is None else environ).get(ENV) or "").strip()
-    if not value:
+    """The agent that reads tables: PIPELINE_TABLE_READING=<provider>:<model>, or `off`. Unset, it
+    is the agent that names metrics (PIPELINE_METRIC_AGENT), so a run with agents reads its tables
+    and a run without them does not."""
+    env = os.environ if environ is None else environ
+    value = (env.get(ENV) or env.get(step.ENV) or "").strip()
+    if not value or (env.get(ENV) or "").strip().lower() == OFF:
         return None
     provider, _, model = value.partition(":")
     if provider not in harness.PROVIDERS or not model:
-        raise ValueError(f"{ENV} must be <provider>:<model>, not {value!r}")
+        raise ValueError(f"{ENV} must be <provider>:<model> or {OFF}, not {value!r}")
     return provider, model
 
 
