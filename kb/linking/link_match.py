@@ -78,12 +78,38 @@ def phrase(item: dict, catalogue: Catalogue, title: bool = True, min_chars: int 
     return out
 
 
+JOINED = re.compile(r"\s*[+&/,]\s*|\s+(?:and|with)\s+", re.I)
+
+
+def combined(label: str, catalogue: Catalogue, paper: str) -> bool:
+    """Whether a label joins the names of two or more known systems ("FreeBayes-Strelka-Pindel",
+    "ICEBERG + FLARE"): an ensemble or a pipeline of them, which is none of its parts. A name with
+    a hyphen of its own ("DNABERT-2") is read as one part."""
+    known: list[set[str]] = []
+    for chunk in JOINED.split(label):
+        pieces = chunk.split("-")
+        start = 0
+        while start < len(pieces):
+            for end in range(len(pieces), start, -1):  # the longest run of pieces that is a known name
+                name = " ".join(tokens("-".join(pieces[start:end])))
+                hits = len(name) >= 3 and name not in STOP and (
+                    catalogue.lookup("system", name, paper) or catalogue.lookup_squashed("system", name, paper))
+                if hits:
+                    if not any(set(hits) & other for other in known):
+                        known.append(set(hits))
+                    start = end - 1
+                    break
+            start += 1
+    return len(known) >= 2
+
+
 def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple, str, str]]:
     """Every known name found for a slot, best first: (rank, entity, where it was found). Where a
     name is found decides its rank: a whole label (3) beats the start of a label (2), which beats
     words inside a label (1), which beats the locator (0) and, for the benchmark and dataset, the
     paper title (-1). Longer names and entities more papers use break ties. Names are also
-    compared with spaces and punctuation removed, so "RNA-ERNIE" finds "RNAErnie"."""
+    compared with spaces and punctuation removed, so "RNA-ERNIE" finds "RNAErnie". A label that
+    joins several known systems (`combined`) names a system only as a whole."""
     places = [(PROSE if len(tokens(l)) > PROSE_WORDS else 3, l) for l in item["labels"]] + [(0, item["locator"])]
     if slot != "system":
         places.append((-1, item["paper_title"]))
@@ -91,6 +117,7 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
     prose: dict[str, set[str]] = {}
     for base, text in places:
         words = tokens(text)
+        whole_only = slot == "system" and base == 3 and combined(text, catalogue, item["paper"])
         for size in range(min(catalogue.longest[slot], len(words)), 0, -1):
             for start in range(len(words) - size + 1):
                 name = " ".join(words[start:start + size])
@@ -98,6 +125,8 @@ def candidates(item: dict, catalogue: Catalogue, slot: str) -> list[tuple[tuple,
                     continue
                 hits = catalogue.lookup(slot, name, item["paper"]) or catalogue.lookup_squashed(slot, name, item["paper"])
                 place = base if base <= 0 else (3 if size == len(words) else 2 if start == 0 else 1)
+                if whole_only and place < 3:
+                    continue
                 if base == PROSE:
                     prose.setdefault(text, set()).update(hits)
                 for entity, support in hits.items():
