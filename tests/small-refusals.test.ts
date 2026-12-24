@@ -81,7 +81,11 @@ describe("the literature table", () => {
   });
 
   it("refuses a paper whose address is not a URL", () => {
-    const paper = { id: "paper-one", primary_domain: "dna", publication_status: "preprint", title: "Paper", version: "v1", source_url: "not a url", year: 2026, retrieved_utc: "2026-12-24T00:00:00Z" } as unknown as LiteraturePaper;
+    const paper = { id: "paper-one", primary_domain: "dna-genomes", publication_status: "preprint", title: "Paper", version: "v1", source_url: "not a url", year: 2026, retrieved_utc: "2026-12-24T00:00:00Z" } as unknown as LiteraturePaper;
+    // With a real address the same paper gets past this check, to the one for its results.
+    const later = "Paper without a verified numerical row: paper-one";
+    expect(() => validateLiterature([{ ...paper, source_url: "https://example.org/paper" }], [])).toThrow(later);
     expect(() => validateLiterature([paper], [])).toThrow(/paper-one/);
+    expect(() => validateLiterature([paper], [])).not.toThrow(later);
   });
 });
