@@ -154,8 +154,8 @@ def name(db: sqlite3.Connection, given: str, most: int = 12) -> dict[str, Any] |
     ).fetchall()
     # a record may hold only the short form of a name the papers also write out
     held = db.execute(
-        "select distinct record, kind, name from holds where key = ?1 or key in (select short from short where key = ?1) "
-        "order by record",
+        "select distinct record, kind, name from holds "
+        "where key = ?1 or key in (select short from short where key = ?1) order by record",
         (k,),
     ).fetchall()
     near_names, near_records = [], []
