@@ -73,6 +73,22 @@ def headed(doc: Extraction, document: Document, placed: list[dict[str, Any]]) ->
     return doc.model_copy(update={"records": [changed.get(r.pred_id, r) for r in doc.records]})
 
 
+def captioned(doc: Extraction, document: Document) -> Extraction:
+    """The extraction with the stored table's caption on each table value that has none. A value
+    read from a table's markup carries no caption, and the caption is often the one place that
+    names the metric ("... measured by Adjusted Rand Index (ARI)" over columns "0 | 1 | 2")."""
+    captions = {(c.address.file, c.address.value): t.caption for t in document.tables if t.caption for c in t.cells}
+    changed: dict[str, ExtractedValue] = {}
+    for record in doc.records:
+        at = record.printed_at
+        caption = captions.get((at.file, at.value)) if at else None
+        if caption and record.kind == "table" and not (record.model_extra or {}).get("caption"):
+            changed[record.pred_id] = record.model_copy(update={"caption": caption})
+    if not changed:
+        return doc
+    return doc.model_copy(update={"records": [changed.get(r.pred_id, r) for r in doc.records]})
+
+
 def under(table: Table, row: int, first: dict[int, str], once: set[str]) -> int | None:
     """The row a row stands under: the nearest one above whose first-column text the column prints
     once. A row of one cell (a group's title) or a header row ends the search."""

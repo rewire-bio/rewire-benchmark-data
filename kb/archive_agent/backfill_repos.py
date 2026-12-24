@@ -39,16 +39,38 @@ def wanted(works: list[dict], files: list[dict]) -> list[str]:
     return sorted({f["path"] for _, fs in papers(works, files) for f in fs})
 
 
-def missing(work: dict, found: list[dict]) -> list[dict]:
-    """The found links the work does not record yet. A recorded link keeps its relation."""
-    have = {r["url"].lower().rstrip("/") for r in work.get("code_repositories") or []}
-    return [{"url": r["url"], "relation": r["relation"]} for r in found if r["url"].lower().rstrip("/") not in have]
+def recorded(work: dict) -> set[str]:
+    return {r["url"].lower().rstrip("/") for r in work.get("code_repositories") or []}
 
 
-def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int | None = None) -> dict:
-    """Write one upload per paper with a new link under out/inbox/<day>/; return the report."""
+def once(get):
+    """get that asks for each address one time: many papers name the same repositories."""
+    seen: dict[str, tuple] = {}
+
+    def asked(url, **kw):
+        if url not in seen:
+            seen[url] = get(url, **kw)
+        return seen[url]
+
+    return asked
+
+
+def new_links(work: dict, raws: list[dict], get) -> list[dict]:
+    """The links the article names and the work does not record yet. A recorded link keeps its relation,
+    so it is not looked up again."""
+    have = recorded(work)
+    cands = repos.checked({u: c for u, c in repos.gather(raws).items() if u not in have}, get)
+    own, _ = repos.vote(work.get("title") or "", cands, None)
+    return sorted(({"url": u, "relation": "own" if u in own else "mentioned"} for u in cands if u not in have),
+                  key=lambda r: (r["relation"] != "own", r["url"]))
+
+
+def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int | None = None, say=print) -> dict:
+    """Write one upload per paper with a new link under out/inbox/<day>/; return the report. Each paper
+    with a new link is said as it is found, so a run that is cut short still shows its work."""
     works, files = rows(index / "works.jsonl"), rows(index / "files.jsonl")
     report = {"papers_read": 0, "papers_with_new_links": 0, "own": 0, "mentioned": 0, "not_read": [], "added": []}
+    get = once(get)
     for work, article_files in papers(works, files)[:limit]:
         raws = [{"role": f["role"], "raw": (archive / f["path"]).read_bytes()} for f in article_files
                 if (archive / f["path"]).is_file()]
@@ -56,13 +78,14 @@ def run(index: Path, archive: Path, out: Path, day: str, get=net.get, limit: int
             report["not_read"].append(work["work_id"])
             continue
         report["papers_read"] += 1
-        new = missing(work, repos.find(raws, work.get("title") or "", None, get))
+        new = new_links(work, raws, get)
         if not new:
             continue
         report["papers_with_new_links"] += 1
         report["own"] += sum(r["relation"] == "own" for r in new)
         report["mentioned"] += sum(r["relation"] == "mentioned" for r in new)
         report["added"].append({"work_id": work["work_id"], "links": new})
+        say(work["work_id"] + "\t" + " ".join(f"{r['relation']}:{r['url']}" for r in new), flush=True)
         d = out / "inbox" / day / f"repo-links-{report['papers_with_new_links']:04d}"
         d.mkdir(parents=True, exist_ok=True)
         # No files: the upload only names the work and its links, and the title stays as the index has it.
@@ -88,8 +111,6 @@ def main(argv: list[str] | None = None) -> int:
     report = run(a.index, a.archive, a.out, dt.date.today().isoformat(), limit=a.limit)
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "repo-links.json").write_text(json.dumps(report, indent=1) + "\n")
-    for row in report["added"]:
-        print(row["work_id"] + "\t" + " ".join(f"{r['relation']}:{r['url']}" for r in row["links"]))
     print(json.dumps({k: (len(v) if isinstance(v, list) else v) for k, v in report.items()}, sort_keys=True))
     return 0
 

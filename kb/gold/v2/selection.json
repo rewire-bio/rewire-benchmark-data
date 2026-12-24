@@ -1,0 +1,113 @@
+{
+ "rule": [
+  "in the linking benchmark's test split (kb/linking/benchmark/test.jsonl.gz), so no linking rule was written from it",
+  "not in gold v1 (kb/gold/selection.json), not in the dev split of kb/benchmark/papers.jsonl and not marked seen_in_development there",
+  "open licence by the v1 rule: CC BY, CC BY-SA or CC0; NC, ND and all rights reserved fail",
+  "a doi: or arxiv: work id with full text in the archive",
+  "the store holds results for it with a directed metric, and their printed values appear in the archived files"
+ ],
+ "papers": [
+  {
+   "work_id": "arxiv:2610.02249",
+   "licence": "CC-BY-4.0",
+   "stratum": "pdf_only"
+  },
+  {
+   "work_id": "arxiv:2610.33355",
+   "licence": "CC BY 4.0",
+   "stratum": "pdf_only"
+  },
+  {
+   "work_id": "doi:10.1016/j.lanmic.2025.101312",
+   "licence": "CC BY 4.0",
+   "stratum": "jats_xml"
+  },
+  {
+   "work_id": "doi:10.1038/s41467-026-71705-4",
+   "licence": "CC-BY-4.0",
+   "stratum": "spreadsheet_or_csv"
+  },
+  {
+   "work_id": "doi:10.1038/s41598-024-53461-x",
+   "licence": "CC-BY-4.0",
+   "stratum": "jats_xml"
+  },
+  {
+   "work_id": "doi:10.1093/bioinformatics/btaf354",
+   "licence": "CC BY 4.0",
+   "stratum": "jats_xml"
+  },
+  {
+   "work_id": "doi:10.1101/2025.09.01.673319",
+   "licence": "CC-BY-4.0",
+   "stratum": "pdf_only"
+  },
+  {
+   "work_id": "doi:10.18653/v1/2025.bionlp-1.30",
+   "licence": "CC-BY-4.0",
+   "stratum": "pdf_only"
+  },
+  {
+   "work_id": "doi:10.64898/2026.01.27.26344940",
+   "licence": "CC0-1.0",
+   "stratum": "spreadsheet_or_csv"
+  },
+  {
+   "work_id": "doi:10.64898/2026.01.27.702086",
+   "licence": "CC BY 4.0",
+   "stratum": "jats_xml"
+  },
+  {
+   "work_id": "doi:10.64898/2026.02.19.706811",
+   "licence": "CC-BY-4.0",
+   "stratum": "pdf_only"
+  },
+  {
+   "work_id": "doi:10.64898/2026.03.26.714501",
+   "licence": "https://creativecommons.org/publicdomain/zero/1.0/",
+   "stratum": "jats_xml"
+  },
+  {
+   "work_id": "doi:10.64898/2026.07.21.739871",
+   "licence": "CC-BY-4.0",
+   "stratum": "pdf_only"
+  },
+  {
+   "work_id": "doi:10.64898/2026.10.24.761513",
+   "licence": "CC BY 4.0",
+   "stratum": "pdf_only"
+  },
+  {
+   "work_id": "doi:10.7554/elife.89083",
+   "licence": "CC-BY-4.0",
+   "stratum": "spreadsheet_or_csv"
+  }
+ ],
+ "papers_sha256": "c4e74ede9a14b6e50bec151c97c57674464a1ef3aeabe639317adc10df755c06",
+ "reserve": [
+  "doi:10.1016/j.ccell.2022.10.022",
+  "doi:10.1016/j.jmoldx.2026.01.007",
+  "doi:10.1016/j.xcrm.2026.102866",
+  "doi:10.1021/acs.jcim.4c01014",
+  "doi:10.1038/s41467-020-20573-7",
+  "doi:10.1038/s41467-025-64511-x",
+  "doi:10.1038/s41477-021-00932-y",
+  "doi:10.1038/s43856-025-01205-x",
+  "doi:10.1039/d5sc06481c",
+  "doi:10.1093/bioinformatics/btag147",
+  "doi:10.1101/2025.04.17.648362",
+  "doi:10.1101/2025.09.05.674459",
+  "doi:10.1186/s43556-026-00538-w",
+  "doi:10.1371/journal.pgen.1011420",
+  "doi:10.3343/alm.2025.0300",
+  "doi:10.5281/zenodo.19883049",
+  "doi:10.5281/zenodo.21775623",
+  "doi:10.64898/2025.12.22.695963",
+  "doi:10.64898/2026.03.10.710786",
+  "doi:10.64898/2026.05.01.722168",
+  "doi:10.64898/2026.07.26.26358979",
+  "pmc:PMC13105845",
+  "pmc:PMC13232518"
+ ],
+ "reserve_note": "Other works that pass the first two rules and were not picked. Keep them out of tuning so a later test set can draw on them."
+}
