@@ -237,7 +237,10 @@ def applied(extraction: Extraction, cast: Cast) -> Extraction:
         other = next((x for x in labels if x.strip() not in (system, quantity) and names.held(x)), None)
         if other and (record.model_extra or {}).get("reading"):
             rest = [x for x in labels if x != other]
-            update: dict[str, Any] = {"system": other.strip(), "labels": [other, *rest]}
+            # a label that holds a member's name among other words is written as the member
+            # ("saliva reads from three individuals, classified by Kraken" is Kraken)
+            named = other.strip() if names.exact(other) else names.held(other)
+            update: dict[str, Any] = {"system": named, "labels": [other, *rest]}
             if "row_labels" in (record.model_extra or {}):
                 rows = [x for x in record.model_extra["row_labels"] if x != other]
                 update["row_labels"] = [other, *rows]

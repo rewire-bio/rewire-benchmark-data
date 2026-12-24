@@ -53,6 +53,7 @@ def test_a_read_subject_outside_the_cast_gives_way_to_a_label_that_names_a_membe
         # the reading took a condition as the subject; the row's own first cell is a member
         value("swap", ["Cross-validation", "ProtT5-BFD", "ACC"], "Cross-validation", metric="ACC", **read),
         value("rows", ["CLA-IND1.0", "DeepCLA"], "CLA-IND1.0", row_labels=["CLA-IND1.0", "DeepCLA"], **read),
+        value("long", ["Bat virus", "reads of three people, classified by DeepCLA"], "Bat virus", **read),
         # the subject holds a member: left alone, whatever its other labels are
         value("kept", ["GIN", "DeepCLA"], "GIN", **read),
         value("part", ["DeepCLA (ours)", "ProtT5-BFD"], "DeepCLA (ours)", **read),
@@ -72,6 +73,7 @@ def test_a_read_subject_outside_the_cast_gives_way_to_a_label_that_names_a_membe
     assert out["swap"].system == "ProtT5-BFD" and out["swap"].labels == ["ProtT5-BFD", "Cross-validation", "ACC"]
     assert out["swap"].model_extra["cast"] == {"member": "ProtT5-BFD", "was": "Cross-validation"}
     assert out["rows"].system == "DeepCLA" and out["rows"].model_extra["row_labels"] == ["DeepCLA", "CLA-IND1.0"]
+    assert out["long"].system == "DeepCLA" and out["long"].labels[0] == "reads of three people, classified by DeepCLA"
     for same in ("kept", "part", "text", "unnamed", "quantity"):
         assert out[same] == next(v for v in values if v.pred_id == same)
     for outside in ("outside", "bare"):
