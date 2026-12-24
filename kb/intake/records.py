@@ -565,8 +565,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "beside_the_paper": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
-    seen: set[tuple] = set()
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "same_labels_other_panel": 0, "duplicate_other_value": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
+    seen: dict[tuple, str] = {}  # the value first written under each (evaluation, metric, qualifier)
     # What became of each value, for a person reading a run: written (as which result, with the metric
     # and the system label and which rule gave each) or dropped, and why.
     fates: list[dict] = []
@@ -826,12 +826,22 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             qualifier.insert(1 if printed_metric else 0, f"cell {pred['address']}")  # the printed metric name stays first
             key = (eval_id, metric, "; ".join(qualifier)[:300])
             counts["same_labels"] += 1
+        if key in seen and pred.get("panel"):
+            # The same labels in another panel of the figure (a score per model, once per data set):
+            # different results, which the panel tells apart.
+            qualifier.insert(1 if printed_metric else 0, f"panel {pred['panel']}")
+            key = (eval_id, metric, "; ".join(qualifier)[:300])
+            counts["same_labels_other_panel"] += 1
         if key in seen:
-            # Two values the store could not tell apart: same evaluation, metric and qualifier.
+            # Two values the store could not tell apart: same evaluation, metric and qualifier. Where
+            # the two values differ they are not one result read twice, and the fate says so.
             counts["duplicate"] += 1
-            fate(pred, "duplicate", **chose, evaluation=eval_id, of="same evaluation, metric and qualifier")
+            differs = seen[key] != str(pred.get("value") or "").strip()
+            counts["duplicate_other_value"] += differs
+            fate(pred, "duplicate", **chose, evaluation=eval_id, of="same evaluation, metric and qualifier",
+                 **({"other_value": seen[key]} if differs else {}))
             continue
-        seen.add(key)
+        seen[key] = str(pred.get("value") or "").strip()
         place = locate(pred)
         res_id = f"intake-{work}-result-{short(json.dumps(place, sort_keys=True, ensure_ascii=False), label.casefold(), metric)}"
         if pred.get("file") in origins:
