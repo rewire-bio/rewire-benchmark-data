@@ -345,6 +345,16 @@ def test_one_name_for_a_system_the_paper_spells_several_ways():
     assert [records.bare_name(x) for x in ("SPIN †", "(a) RaptorX", "Wang's model*", "(a)")] == ["SPIN", "RaptorX", "Wang's model", "(a)"]
 
 
+def test_values_from_vendored_code_and_run_output_are_not_written():
+    files = ["repository-0/env/SE3Transformer/README.md", "repository-0/implementation/outputs/stage8/table.csv",
+             "repository-0/results/table.csv", "supplement-1/outputs/table.csv", "repository-0/outputs"]
+    rows = [{**pred(f"p{n}", f"0.{n + 1}", [f"Net{n}", "AUROC"]), "file": file} for n, file in enumerate(files)]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert [f["fate"] for f in out["fates"]] == ["beside_the_paper", "beside_the_paper", "written", "written", "written"]
+    assert out["counts"]["beside_the_paper"] == 2 and not records.beside_the_paper(None)
+
+
 def test_a_value_whose_label_is_a_row_of_cells_is_not_written():
     rows = [{**pred("p1", "1474", ["fitted on the evaluation sections; .674±.09; .521±.11; .432±.20", "Elo"])},
             {**pred("p2", "0.87", ["CellNet", "Liver; 0.872+-0.0023; 0.614+-0.0349;"])},
