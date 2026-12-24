@@ -246,6 +246,61 @@ class Named:
         }
 
 
+def target(record: dict, relation: str) -> str | None:
+    return next((x["target_id"] for x in record.get("links") or [] if x["relation"] == relation), None)
+
+
+def kept_whole(
+    records: list[dict], moved_to: dict[str, list[str]], stored: dict[str, dict]
+) -> tuple[list[dict], list[dict]]:
+    """A reviewed evaluation of the store keeps one target (rule R10). `moved_to` gives, for each
+    pinned evaluation of the paper, the rebuilt results its results were found as
+    (kb/compare/compare.py). Where those sit under evaluations of one system and one assessment
+    that differ only in the data the paper's list named, they go under one evaluation again, on
+    the data the stored evaluation links; `subset` stays only if all of them had the same. What
+    the list said is not thrown away: each such evaluation is returned as
+    {"evaluation", "data": {data record: results on it}} for the compare report."""
+    by_id = {r["id"]: r for r in records}
+    mixes: list[dict] = []
+    for old_id, results in sorted(moved_to.items()):
+        found = [by_id[r] for r in dict.fromkeys(results) if r in by_id and target(by_id[r], "evaluation") in by_id]
+        under = list(dict.fromkeys(target(r, "evaluation") for r in found))
+        evaluations = [by_id[e] for e in under]
+        same = {(target(e, "system"), target(e, "assessment")) for e in evaluations}
+        held = target(stored.get(old_id) or {}, "data")
+        if len({target(e, "data") for e in evaluations}) < 2 or len(same) != 1 or not held:
+            continue
+        on: dict[str, int] = {}
+        for r in found:
+            data = str(target(by_id[target(r, "evaluation")], "data"))
+            on[data] = on.get(data, 0) + 1
+        first = evaluations[0]
+        whole_id = f"{first['id'].rsplit('-', 1)[0]}-{short(*map(str, next(iter(same))), held)}"
+        subsets = {(e.get("attributes") or {}).get("comparison", {}).get("subset") for e in evaluations}
+        comparison = {k: v for k, v in (first.get("attributes") or {}).get("comparison", {}).items() if k != "subset"}
+        if len(subsets) == 1 and None not in subsets:
+            comparison["subset"] = subsets.pop()
+        by_id[whole_id] = {
+            **first,
+            "id": whole_id,
+            "links": [
+                x if x["relation"] != "data" else {"relation": "data", "target_id": held} for x in first["links"]
+            ],
+            "attributes": {**(first.get("attributes") or {}), "comparison": comparison},
+        }
+        for r in found:
+            moved = [
+                x if x["relation"] != "evaluation" else {"relation": "evaluation", "target_id": whole_id}
+                for x in r["links"]
+            ]
+            by_id[r["id"]] = {**r, "links": moved}
+        mixes.append({"evaluation": old_id, "data": dict(sorted(on.items()))})
+    if not mixes:
+        return records, []
+    left = {target(r, "evaluation") for r in by_id.values() if r["kind"] == "result"}
+    return [r for r in by_id.values() if r["kind"] != "evaluation" or r["id"] in left], mixes
+
+
 def used(records: list[dict], made: dict[str, dict], writer: str) -> list[dict]:
     """The made records a batch rests on: those its records link to, and the wholes above them."""
     todo = [x["target_id"] for r in records for x in r.get("links") or []]

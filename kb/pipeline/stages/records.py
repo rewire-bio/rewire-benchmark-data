@@ -27,6 +27,7 @@ from kb.pipeline.agent import blocks, harness, step
 from kb.pipeline.agent import cast as casting
 from kb.pipeline.contracts import Cast, EvalResult, Extraction, Links, Reading, RecordBatch, Structured, Work
 from kb.pipeline.stage import Context, Stage, Stop, out_of_credit
+from kb.pipeline.stages import compare as compare_stage
 from kb.pipeline.stages.cast import setting as cast_setting
 from kb.pipeline.stages.link import catalogue, reader
 
@@ -186,7 +187,7 @@ class RecordsStage(Stage):
             *([Path(readings.__file__), Path(blocks.__file__)] if reader() else []),
             # how a value is held against the paper's cast
             *([Path(casting.__file__)] if cast_setting() else []),
-            *([Path(data_records.__file__)] if data_named() else []),
+            *([Path(data_records.__file__), legacy.KB / compare_stage.CHECK] if data_named() else []),
             legacy.KB / WRITER,
             *SYSTEMS,
             *RESULTS,
@@ -302,7 +303,14 @@ class RecordsStage(Stage):
             settled = getattr(runner, "settled", 0.0) if runner else 0.0
             ctx.budget.own(settled)
             ctx.budget.charge(session.spent + (runner.spent if runner else 0.0) - settled)
+        mixes: list[dict[str, Any]] = []
         if named:
+            # a reviewed evaluation of the store keeps one target, whatever the list says of its data
+            old, pins = ctx.settings.get("current", compare_stage.current)()
+            moved = ctx.settings.get("check", compare_stage.check)().compare_paper(
+                work.work_id, out["records"], old=old, pins=pins
+            )["moved_to"]
+            out["records"], mixes = data_records.kept_whole(out["records"], moved, old.records)
             brought = data_records.used(out["records"], named.records, w.WRITER)
             out["records"] = [*out["records"], *brought]
             # only the records a written evaluation rests on are made
@@ -312,6 +320,7 @@ class RecordsStage(Stage):
                 **named.summary(),
                 "data_made": len(brought),
                 "data_made_named_as_stored": len(copies),
+                "pinned_mixes_data": len(mixes),
             }
             # a made record the store may already hold under a longer name: for a person to join
             out["entity_requests"] = [*out["entity_requests"], *copies]
@@ -334,6 +343,7 @@ class RecordsStage(Stage):
                     else {}
                 ),
             },
+            pinned_mixes_data=mixes,
             # what the cast said of a value goes with its fate, for a person reading a run
             fates=[
                 {**f, "cast": held[f["pred_id"]]} if f.get("pred_id") in held else f

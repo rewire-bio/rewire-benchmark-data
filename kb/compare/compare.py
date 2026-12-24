@@ -103,6 +103,7 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     missing     none of these
 
     `repin` maps an old pinned evaluation to the one new evaluation that all of its results moved to.
+    `moved_to` lists, for each old pinned evaluation, the new results its moved results were found as.
     """
     have: dict[tuple, set[str]] = defaultdict(set)
     by_content: dict[tuple, list[dict]] = defaultdict(list)
@@ -114,6 +115,7 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     total: Counter = Counter()
     papers: dict[str, Counter] = defaultdict(Counter)
     went: dict[str, list[str | None]] = defaultdict(list)
+    moved_to: dict[str, list[str]] = defaultdict(list)
     for r in old.results:
         if evaluation_of(r) not in pins or r.get("status") not in REVIEWED:
             continue
@@ -135,12 +137,14 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
             found.sort(key=lambda n: ((n.get("attributes") or {}).get("metric") != metric, n["id"]))  # same metric first
             state = "moved" if found else "changed" if values else "missing"
             target = evaluation_of(found[0]) if found else None
+            if found:
+                moved_to[evaluation_of(r)].append(found[0]["id"])
         went[evaluation_of(r)].append(target)
         total[state] += 1
         papers[old.paper(r) or "unknown"][state] += 1
     repin = {e: targets[0] for e, targets in sorted(went.items()) if targets[0] and targets[0] != e and len(set(targets)) == 1}
     return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in STATES},
-            "papers": {p: dict(c) for p, c in sorted(papers.items())}, "repin": repin}
+            "papers": {p: dict(c) for p, c in sorted(papers.items())}, "repin": repin, "moved_to": dict(sorted(moved_to.items()))}
 
 
 def ready(store: Store, results: list[dict] | None = None) -> dict:
@@ -195,7 +199,7 @@ def compare_paper(work_id: str, records: list[dict], old: Store | None = None, p
     mine.results = [r for r in old.results if old.paper(r) in papers]
     p = pinned(mine, view, pins)
     r = ready(view)
-    return {"work_id": work_id, "pinned": {k: p[k] for k in STATES}, "repin": p["repin"],
+    return {"work_id": work_id, "pinned": {k: p[k] for k in STATES}, "repin": p["repin"], "moved_to": p["moved_to"],
             "comparison_ready": r["share"], "results": r["results"], "not_comparable": r["not_comparable"],
             "lacking": r["lacking"]}
 

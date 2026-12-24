@@ -1839,6 +1839,11 @@ def test_records_writes_the_listed_data_only_when_switched_on(linked, monkeypatc
         session=lambda cap: types.SimpleNamespace(spent=0.0),
         results=lambda preds, title, session: {},
         paper_files=lambda work: [],
+        # the store pins one evaluation of the paper, whose result the rebuild holds as r1
+        current=lambda: (types.SimpleNamespace(records={"old-1": {"id": "old-1", "links": []}}), {"old-1"}),
+        check=lambda: types.SimpleNamespace(
+            compare_paper=lambda work_id, rows, old, pins: {"moved_to": {"old-1": ["r1"]}}
+        ),
     )
     listed = Cast(work_id="doi:10.1/x", caster="local:m", data=[DataSource(name="KIBA", printed=["T1"])])
     stage = records.RecordsStage()
@@ -1849,6 +1854,7 @@ def test_records_writes_the_listed_data_only_when_switched_on(linked, monkeypatc
     assert records.data_named() and not records.data_named({"PIPELINE_DATA_RECORDS": "off"})
     assert stage.settings()["data_records"] == "on" and data_records.__file__ in map(str, stage.code_files())
     on = stage.run(make_work(), {**inputs, "cast": listed}, linked)
+    assert on.pinned_mixes_data == [] and on.counts["pinned_mixes_data"] == 0
     assert isinstance(on, RecordBatch) and on.counts["data_made"] == 1 and on.counts["values_on_named_data"] >= 1
     written = {r.id: r for r in on.records}
     assert written[kiba].kind == "dataset" and written[kiba].attributes["promoted_by"].startswith(

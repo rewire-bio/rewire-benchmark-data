@@ -254,3 +254,74 @@ def test_a_batch_brings_the_wholes_its_evaluations_rest_on():
     assert data_records.without_whole([evaluation("e3", "gone"), *batch, *brought], STORE) == ["e3"]
     looped = {"id": "p2", "kind": "dataset_subset", "links": [{"relation": "part_of", "target_id": "p2"}]}
     assert data_records.without_whole([evaluation("e4", "p2"), looped], STORE) == []
+
+
+def rebuilt(rid, evaluation):
+    return {"id": rid, "kind": "result", "links": [{"relation": "evaluation", "target_id": evaluation}]}
+
+
+def on_data(rid, data, system="c", assessment="p", subset=None):
+    comparison = {"protocol_id": assessment, "split": None, **({"subset": subset} if subset else {})}
+    links = [
+        {"relation": "system", "target_id": system},
+        {"relation": "assessment", "target_id": assessment},
+        {"relation": "data", "target_id": data},
+    ]
+    return {"id": rid, "kind": "evaluation", "links": links, "attributes": {"comparison": comparison}}
+
+
+def test_a_pinned_evaluation_whose_values_the_list_splits_keeps_one_target_and_is_reported():
+    stored = {
+        "old-1": on_data("old-1", "ds-old"),
+        "old-2": on_data("old-2", "ds-old"),
+        "old-4": {"id": "old-4", "links": []},
+    }
+    batch = [
+        on_data("intake-w-eval-a", "part-1", subset="fold 1"),
+        on_data("intake-w-eval-b", "part-2", subset="fold 2"),
+        on_data("intake-w-eval-c", "part-1", system="c2"),
+        on_data("intake-w-eval-d", "part-3", system="c3"),
+        on_data("intake-w-eval-e", "part-4", system="c3"),
+        rebuilt("r1", "intake-w-eval-a"),
+        rebuilt("r2", "intake-w-eval-b"),
+        rebuilt("r3", "intake-w-eval-b"),
+        rebuilt("r4", "intake-w-eval-c"),
+        rebuilt("r5", "intake-w-eval-a"),
+        rebuilt("r6", "intake-w-eval-d"),
+        rebuilt("r7", "intake-w-eval-e"),
+        rebuilt("r8", "gone"),
+        {"id": "part-1", "kind": "dataset_subset", "links": []},
+    ]
+    # old-1's results sit on two parts: one evaluation again, on the stored data; old-2 has one target;
+    # old-3 spans two systems, which is not the list's doing; old-4 has no stored data link to keep
+    moved = {
+        "old-1": ["r1", "r2", "r3", "r1", "lost"],
+        "old-2": ["r4"],
+        "old-3": ["r4", "r1"],
+        "old-4": ["r6", "r7"],
+        "old-5": ["r8"],
+    }
+    out, mixes = data_records.kept_whole(batch, moved, stored)
+    assert mixes == [{"evaluation": "old-1", "data": {"part-1": 1, "part-2": 2}}]
+    by_id = {r["id"]: r for r in out}
+    whole = by_id[data_records.target(by_id["r1"], "evaluation")]
+    assert {data_records.target(by_id[r], "evaluation") for r in ("r1", "r2", "r3")} == {whole["id"]}
+    assert whole["id"].startswith("intake-w-eval-") and whole["id"] not in {"intake-w-eval-a", "intake-w-eval-b"}
+    assert data_records.target(whole, "data") == "ds-old" and data_records.target(whole, "system") == "c"
+    assert whole["attributes"]["comparison"] == {"protocol_id": "p", "split": None}
+    # a result of the same new evaluation that the pin does not hold stays where it was; an emptied evaluation goes
+    assert data_records.target(by_id["r5"], "evaluation") == "intake-w-eval-a" and "intake-w-eval-b" not in by_id
+    assert data_records.target(by_id["r6"], "evaluation") == "intake-w-eval-d" and "part-1" in by_id
+    # the same subset on every one of them is kept; nothing to keep whole leaves the batch as it is
+    same = [
+        on_data("intake-w-eval-a", "part-1", subset="test"),
+        on_data("intake-w-eval-b", "part-2", subset="test"),
+        rebuilt("r1", "intake-w-eval-a"),
+        rebuilt("r2", "intake-w-eval-b"),
+    ]
+    out, mixes = data_records.kept_whole(same, {"old-1": ["r1", "r2"]}, stored)
+    assert (
+        next(r for r in out if r["kind"] == "evaluation")["attributes"]["comparison"]["subset"] == "test"
+        and len(mixes) == 1
+    )
+    assert data_records.kept_whole(batch, {"old-2": ["r4"]}, stored) == (batch, [])

@@ -36,7 +36,7 @@ def store(root: Path, value: str, with_result: bool = True, parent: bool = True)
 def test_a_store_reproduces_its_own_pinned_results(tmp_path):
     report = compare.compare(store(tmp_path / "a", "0.91"), tmp_path / "a")
     assert report["pinned"] == {"evaluations": 1, "results": 1, "reproduced": 1, "moved": 0, "changed": 0, "missing": 0,
-                                "papers": {"s1": {"reproduced": 1}}, "repin": {}}
+                                "papers": {"s1": {"reproduced": 1}}, "repin": {}, "moved_to": {}}
     assert report["ready_new"]["share"] == 1.0
 
 
@@ -91,7 +91,7 @@ def test_a_value_rebuilt_under_new_ids_is_moved_and_its_pin_can_follow(tmp_path)
     pins = compare.pinned_evaluations(tmp_path / "old")
     report = compare.compare_paper("doi:10.1/abc", rebuilt("0.910"), old, pins)
     assert report["pinned"] == {"reproduced": 0, "moved": 1, "changed": 0, "missing": 0}
-    assert report["repin"] == {"e1": "intake-e"}
+    assert report["repin"] == {"e1": "intake-e"} and report["moved_to"] == {"e1": ["intake-r"]}
     assert compare.compare_paper("doi:10.1/abc", rebuilt("0.19"), old, pins)["pinned"]["missing"] == 1
     # the system got a new record in the rebuild: the same value under the same name still moves
     renamed = rebuilt("0.91", parent="no-such-model")

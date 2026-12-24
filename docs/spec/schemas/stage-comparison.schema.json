@@ -45,6 +45,15 @@
    "default": {},
    "title": "Repin",
    "type": "object"
+  },
+  "pinned_mixes_data": {
+   "default": [],
+   "items": {
+    "additionalProperties": true,
+    "type": "object"
+   },
+   "title": "Pinned Mixes Data",
+   "type": "array"
   }
  },
  "required": [

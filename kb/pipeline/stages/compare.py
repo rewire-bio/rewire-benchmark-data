@@ -62,6 +62,7 @@ class CompareStage(Stage):
             results=out["results"],
             lacking=out["lacking"],
             repin=out.get("repin", {}),
+            pinned_mixes_data=batch.pinned_mixes_data,
         )
 
     def evaluate(self, work: Work, output: BaseModel, inputs: dict[str, BaseModel], ctx: Context) -> EvalResult:
