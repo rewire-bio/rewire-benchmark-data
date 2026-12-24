@@ -9,6 +9,8 @@ Not benchmark results:
 - hyperparameters, settings and resource tables that describe a method without measuring it;
 - raw outputs of a method, one row per test item: a predicted value and a true label for each mutation, sequence, sample or molecule. A result is a score over a set of items, not the items themselves;
 - comparisons of methods with each other that score neither: pairwise p-values or agreement between two methods;
+- the cells of a confusion matrix: how many or what share of the items of one class a method put in each class, with classes in both the rows and the columns. The accuracy, precision or F1 computed from it are results;
+- what a method found rather than how well it did: ranked lists of the motifs, features, genes or variants a model picked out, with their ranks or importance scores;
 - documentation: usage tables, file lists, test lists.
 
 Answer for the table or figure as a whole. When part of it is results, answer that it is results. When you cannot tell, answer that it is results: a result dropped by mistake is worse than a kept value that is not one.
