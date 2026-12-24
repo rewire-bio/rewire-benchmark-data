@@ -607,7 +607,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}
-        if chosen.get("by") == "position" and not voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column):
+        if chosen.get("by") == "position" and not (
+                voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column)
+                and numeric(chosen["system_label"])[0] is None and not vocab.heading(chosen["system_label"])):  # "1", "n"
             chosen = {**chosen, "system_label": None, "by": None}
         elsewhere = column_system(pred, chosen, by_column, shared)
         in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
