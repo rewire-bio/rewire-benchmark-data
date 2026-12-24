@@ -404,3 +404,10 @@ def test_column_roles_passes_over_a_table_with_no_data_column(tmp_path):
     (tmp_path / "prepass.json").write_text(json.dumps({"floor": []}))
     session = llm.Session(tmp_path / "cache", 5.0, FakeClient({"columns": []}))
     assert column_roles.extract(tmp_path, tmp_path, {}, session=session, repeat=0) == []
+
+
+def test_an_answer_is_stored_whole_and_leaves_no_part_file(tmp_path):
+    path = tmp_path / "llm" / "k.json"
+    llm.keep(path, {"data": {"a": 1}})
+    llm.keep(path, {"data": {"a": 2}})
+    assert json.loads(path.read_text()) == {"data": {"a": 2}} and [p.name for p in path.parent.iterdir()] == ["k.json"]
