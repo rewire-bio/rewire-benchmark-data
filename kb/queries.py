@@ -233,8 +233,8 @@ def public_ids(rows, sources, links, unchecked: bool = False) -> set[str]:
 
     That is the checked set, which boards, use-case claims, reviewed judgements and discrepancy
     checks read (rule R15). With `unchecked`, a `needs_review` result is public too (rule R14), and
-    with it the needs_review records it rests on: the set the graph, the API and the MCP server
-    hold."""
+    with it the needs_review records it rests on: the set the release's record file and the graph
+    hold. The serving database the site's pages are built from stays on the checked set."""
     kind_of = {r: kind for r, kind, _, _ in rows}
     status_of = {r: status for r, _, _, status in rows}
     refs: dict[str, set[str]] = defaultdict(set)

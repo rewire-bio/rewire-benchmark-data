@@ -143,8 +143,8 @@ export function validateRecords(input: unknown[]): RecordEntry[] {
 /**
  * The public records. By default the checked set, which boards, use-case claims, reviewed
  * judgements and discrepancy checks read (rule R15). With `unchecked`, a `needs_review` result is
- * public too (rule R14), and with it the needs_review records it rests on: the set the graph and
- * the API hold.
+ * public too (rule R14), and with it the needs_review records it rests on: the set the release's
+ * record file and the graph hold.
  */
 export function publicRecords(
   records: RecordEntry[],

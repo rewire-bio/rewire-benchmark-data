@@ -168,7 +168,7 @@ describe("publicRecords", () => {
     expect(combinedTsIds).not.toContain("sub-2");
   });
 
-  it("holds a result the pipeline wrote, and what it rests on, in the graph and the API", () => {
+  it("holds a result the pipeline wrote, and what it rests on, in the record file and the graph", () => {
     const batch = promotedBatch("needs_review");
     const all = publicRecords(batch, { unchecked: true }).map((r) => r.id).sort();
     expect(all).toEqual(["cfg-1", "eval-1", "prot-1", "res-1", "src-1", "sub-1"]);
