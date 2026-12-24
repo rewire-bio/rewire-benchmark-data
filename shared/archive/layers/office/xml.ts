@@ -61,7 +61,7 @@ export const normaliseLineEndings = (text: string): string =>
 export const readCharacters = (raw: string): string => decodeXml(normaliseLineEndings(raw));
 
 export interface XmlHandler {
-  /** An element opens. A `selfClosing` element is closed straight after, so every open has a close. */
+  /** An element opens. `selfClosing` elements get no matching close. */
   open?(name: string, attributes: Record<string, string>, selfClosing: boolean): void;
   close?(name: string): void;
   /** Character data, decoded, in document order. */
@@ -167,4 +167,40 @@ export function scanXml(text: string, handler: XmlHandler): void {
     handler.open?.(name, attributesOf(body), selfClosing);
     if (selfClosing) handler.close?.(name);
   }
+}
+
+/** Every character of text inside one element, in document order, with the
+ * named elements skipped along with their content.
+ *
+ * This is what a shared string needs: `<si>` may hold one `<t>`, or a list of
+ * `<r>` runs each holding a `<t>`, and the value is the concatenation in the
+ * order the file writes them.
+ */
+export function textWithin(fragment: string, keep: ReadonlySet<string>, skip: ReadonlySet<string> = new Set()): string {
+  const parts: string[] = [];
+  const stack: string[] = [];
+  let kept = 0;
+  let skipping = 0;
+  scanXml(fragment, {
+    // scanXml closes a self-closing element straight away, so every open is
+    // matched and the stack stays balanced on well formed XML.
+    open(name) {
+      stack.push(name);
+      if (keep.has(name)) kept += 1;
+      if (skip.has(name)) skipping += 1;
+    },
+    close(name) {
+      const at = stack.lastIndexOf(name);
+      if (at < 0) return;
+      for (let index = stack.length - 1; index >= at; index -= 1) {
+        if (keep.has(stack[index])) kept -= 1;
+        if (skip.has(stack[index])) skipping -= 1;
+      }
+      stack.length = at;
+    },
+    text(value) {
+      if (skipping === 0 && kept > 0) parts.push(value);
+    },
+  });
+  return parts.join("");
 }

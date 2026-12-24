@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decodeXml, normaliseLineEndings, readCharacters, scanXml } from "../shared/archive/layers/office/xml";
+import { decodeXml, normaliseLineEndings, readCharacters, scanXml, textWithin } from "../shared/archive/layers/office/xml";
 
 /** The scanner on the XML an Office package may hold that the archived files do not happen to. */
 const events = (text: string): string[] => {
@@ -70,5 +70,18 @@ describe("scanXml", () => {
   it("works with a handler that listens for nothing", () => {
     expect(() => scanXml("<a>text<![CDATA[x]]></a>tail<b", {})).not.toThrow();
     expect(() => scanXml("<a/>tail", {})).not.toThrow();
+  });
+});
+
+describe("textWithin", () => {
+  it("joins the text of the kept elements in order and leaves out the skipped ones", () => {
+    const shared = "<si><r><t>Mean </t></r><r><t>AUROC</t></r><rPh><t>phonetic</t></rPh><x/></si>";
+    expect(textWithin(shared, new Set(["t"]), new Set(["rph"]))).toBe("Mean AUROC");
+    expect(textWithin(shared, new Set(["t"]))).toBe("Mean AUROCphonetic");
+    expect(textWithin("<t>one</t> between <t>two</t>", new Set(["t"]))).toBe("onetwo");
+  });
+
+  it("closes what an unclosed element left open, and ignores a close with no open", () => {
+    expect(textWithin("<si><t>kept<rPh>skipped</si>after<t>again</t></stray>", new Set(["t"]), new Set(["rph"]))).toBe("keptagain");
   });
 });

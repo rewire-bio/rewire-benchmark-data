@@ -194,9 +194,8 @@ function plainDecimal(value: number): string {
   const digits = whole + (fraction ?? "");
   const point = whole.length + Number(exponent);
   if (point <= 0) return `${sign}0.${"0".repeat(-point)}${digits}`;
-  // A double is spelled with an exponent only below 1e-6 and from 1e21, and it writes at most 17
-  // digits, so a positive exponent always puts the point past the last of them.
-  return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  if (point >= digits.length) return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
 }
 
 /** A plain decimal spelling rounded to `places` decimals, half away from zero, which is how a
@@ -589,10 +588,10 @@ export function measure(options: MeasureOptions): MeasureReport {
       if (item.value_partial) report.value_partial += 1;
       if (item.value_in_image) report.value_in_image += 1;
       report.by_kind.set(item.resolved.kind, (report.by_kind.get(item.resolved.kind) ?? 0) + 1);
+    } else if (item.refusal) {
+      report.by_reason.set(item.refusal.reason, (report.by_reason.get(item.refusal.reason) ?? 0) + 1);
     } else {
-      // Every locator that is not resolved was refused: with no layer above, or by each layer tried.
-      const reason = (item.refusal as Extract<Resolution, { ok: false }>).reason;
-      report.by_reason.set(reason, (report.by_reason.get(reason) ?? 0) + 1);
+      report.by_reason.set("no_resolver_for_kind", (report.by_reason.get("no_resolver_for_kind") ?? 0) + 1);
     }
     report.by_class.set(item.class, byClass);
     report.by_parse_bucket.set(item.parse_bucket, byBucket);
