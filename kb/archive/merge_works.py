@@ -96,7 +96,8 @@ def copies(archived: dict[str, dict]) -> tuple[list[dict], list[str]]:
         ranked = sorted(held_by, key=lambda w: (RANK.index(w.split(":")[0]) if w.split(":")[0] in RANK else len(RANK), w))
         first = [w for w in ranked if w.split(":")[0] == ranked[0].split(":")[0]] if ranked else []
         if len(first) == 1:
-            rows.append({"goes": work_id, "stays": first[0], "reason": "copy-of-a-file"})
+            held = {f["sha256"]: f.get("role") or "" for f in archived[first[0]]["work"]["files"]}
+            rows.append({"goes": work_id, "stays": first[0], "reason": "copy-of-a-file", "roles": ",".join(sorted({held[sha] for sha in files}))})
         elif first:
             unclear.append(f"{work_id}: held by {', '.join(first)}")
     return rows, unclear
@@ -258,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if wrong else 0
     if a.command == "copies":
         rows, unclear = copies(migrate.load_archive(a.existing))
-        print("\n".join([*("\t".join(("copy", r["goes"], r["stays"], r["reason"])) for r in rows), *(f"unclear: {u}" for u in unclear),
+        print("\n".join([*("\t".join(("copy", r["goes"], r["stays"], r["reason"], r["roles"])) for r in rows), *(f"unclear: {u}" for u in unclear),
                          json.dumps({"copies": len(rows), "unclear": len(unclear)}, sort_keys=True)]))
         return 0
     rows = read_approved(a.approved)

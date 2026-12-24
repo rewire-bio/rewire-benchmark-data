@@ -1335,14 +1335,14 @@ def test_a_merge_that_would_lose_a_file_is_refused_and_nothing_is_deleted(tmp_pa
     # is held by the doi: and the pmc: work, and the doi: work is the one it goes to.
     assert merge_works.main(["copies", "--existing", str(tmp_path / "a/archive")]) == 0
     said = capsys.readouterr().out.splitlines()
-    assert said == [f"copy\t{copy['work_id']}\tdoi:10.1/t\tcopy-of-a-file", '{"copies": 1, "unclear": 0}']
+    assert said == [f"copy\t{copy['work_id']}\tdoi:10.1/t\tcopy-of-a-file\tarticle-pdf", '{"copies": 1, "unclear": 0}']
     two = {**archived, "doi:10.1/u": {"work": {"kind": "paper", "files": [{"sha256": ocfl.sha256(pdf)}]}},
            "sha256:none": {"work": {"kind": "unidentified", "files": [{"sha256": "e" * 64}]}},
            "sha256:empty": {"work": {"kind": "unidentified", "files": []}}}
     assert merge_works.copies(two) == ([], [f"{copy['work_id']}: held by doi:10.1/t, doi:10.1/u"])
     del two["doi:10.1/t"], two["doi:10.1/u"]
     two["url:x.org/p"] = {"work": {"kind": "other", "files": [{"sha256": ocfl.sha256(pdf)}]}}
-    assert [r["stays"] for r in merge_works.copies(two)[0]] == ["pmc:PMC77"]
+    assert [(r["stays"], r["roles"]) for r in merge_works.copies(two)[0]] == [("pmc:PMC77", "article-pdf")]
     bad = tmp_path / "bad.tsv"
     bad.write_text("pmc:PMC77\tdoi:10.1/t\n")
     with pytest.raises(SystemExit, match="expected the work that goes"):
