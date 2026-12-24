@@ -109,7 +109,7 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     evaluation's results is taken, counting results found with their metric before those found by
     their number alone. A pin does not move where that choice is a tie, where a number found
     alone lies away from the results found with their metric (it is then left out), or where
-    two pinned evaluations lead to the same new one.
+    it was found by numbers alone and another pinned evaluation leads to the same new one.
     """
     have: dict[tuple, set[str]] = defaultdict(set)
     by_content: dict[tuple, list[dict]] = defaultdict(list)
@@ -123,6 +123,7 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
     went: dict[str, list[str | None]] = defaultdict(list)
     candidates: dict[str, list] = defaultdict(list)
     moved_to: dict[str, list[str]] = defaultdict(list)
+    unsure: set[str] = set()  # pinned evaluations none of whose results was found with its metric
     by_number: set[str] = set()  # rebuilt results an old one was matched to on its number alone
     for r in old.results:
         if evaluation_of(r) not in pins or r.get("status") not in REVIEWED:
@@ -170,14 +171,21 @@ def pinned(old: Store, new: Store, pins: set[str]) -> dict:
                 chosen = next(n for n in t if evaluation_of(n) == among[0])  # the first of the best, in the order found
                 if with_metric and all(n["id"] in by_number for n in t) and best[0] == 0:
                     continue  # a bare number found away from where the results with their metric are: says nothing
-                moved_to[e].append(chosen["id"])
-                t = evaluation_of(chosen) if len(among) == 1 else TIE
+                if len(among) == 1:
+                    moved_to[e].append(chosen["id"])
+                    t = evaluation_of(chosen)
+                else:
+                    t = TIE
             went[e].append(t)
+        if not with_metric:
+            unsure.add(e)
     repin = {e: targets[0] for e, targets in sorted(went.items())
              if targets and targets[0] and targets[0] not in (e, TIE) and len(set(targets)) == 1}
-    # one rebuilt evaluation takes one pin: where two reviewed evaluations lead to the same one, neither is sure
+    # A rebuilt evaluation can hold what the store keeps as two (it does not divide by variant type,
+    # say), and both pins then move to it. But where pins found by their numbers alone lead to one
+    # evaluation that another pin also leads to, the numbers are the kind printed everywhere: those stay.
     taken = Counter(repin.values())
-    repin = {e: target for e, target in repin.items() if taken[target] == 1}
+    repin = {e: target for e, target in repin.items() if taken[target] == 1 or e not in unsure}
     return {"evaluations": len(pins), "results": sum(total.values()), **{s: total[s] for s in STATES},
             "papers": {p: dict(c) for p, c in sorted(papers.items())}, "repin": repin, "moved_to": dict(sorted(moved_to.items()))}
 

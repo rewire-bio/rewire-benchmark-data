@@ -171,11 +171,16 @@ def test_a_number_found_only_under_another_metric_does_not_choose_where_a_pin_mo
     assert compare.compare_paper("doi:10.1/abc", tied, old, pins)["repin"] == {}
 
 
-def test_two_pinned_evaluations_that_lead_to_one_rebuilt_evaluation_do_not_move(tmp_path):
+def test_two_pinned_evaluations_share_a_rebuilt_one_only_when_found_with_their_metric(tmp_path):
     from link_store import Store
     old = Store(store(tmp_path / "old", "0.91"))
-    second = {**old.records["e1"], "id": "e2"}
-    old.records["e2"] = second
+    old.records["e2"] = {**old.records["e1"], "id": "e2"}
     old.results.append({**old.results[0], "id": "r2", "links": [{"relation": "evaluation", "target_id": "e2"}]})
+    # the rebuild keeps as one evaluation what the store keeps as two: both pins move to it
+    report = compare.compare_paper("doi:10.1/abc", rebuilt("0.91"), old, {"e1", "e2"})
+    assert report["pinned"]["moved"] == 2 and report["repin"] == {"e1": "intake-e", "e2": "intake-e"}
+    # found by the number alone, two pins on one evaluation say nothing
+    for r in old.results:
+        r["attributes"] = {**r["attributes"], "metric": "likelihood-ratio"}
     report = compare.compare_paper("doi:10.1/abc", rebuilt("0.91"), old, {"e1", "e2"})
     assert report["pinned"]["moved"] == 2 and report["repin"] == {}
