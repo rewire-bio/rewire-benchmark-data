@@ -9,7 +9,7 @@ from typing import Any
 from kb.pipeline import readings
 from kb.pipeline.agent import blocks, store_space
 from kb.pipeline.agent.harness import Runner
-from kb.pipeline.contracts import Block, Extraction, Reading, TableReading
+from kb.pipeline.contracts import Block, ExtractedValue, Extraction, Reading, TableReading
 from kb.pipeline.tests.test_agent import plain_server, result, scripted
 from kb.pipeline.tests.test_stages import NAMED, stored
 
@@ -342,6 +342,29 @@ def test_values_with_no_stored_cells_are_laid_out_as_a_grid_and_read() -> None:
     assert blocks.facts(TableReading(table="t", blocks=[open_ended]), long[:50], 49, 1)["subject"] == "m48"
     closed = open_ended.model_copy(update={"last_row": 5})
     assert blocks.facts(TableReading(table="t", blocks=[closed]), long, 6, 1) is None
+
+
+def test_values_under_the_same_labels_are_laid_out_by_their_metric_name_and_panel() -> None:
+    def value(pred_id: str, number: str, labels: list[str], **more: str) -> ExtractedValue:
+        return ExtractedValue(pred_id=pred_id, kind="figure", value=number, labels=labels, **more)
+
+    # a bar chart that prints a correlation and its P value over each bar
+    bars = [
+        value("a", "0.4", ["cohort A", "HS"], metric="r"),
+        value("b", "0.01", ["cohort A", "HS"], metric="P"),
+        value("c", "0.5", ["cohort A", "ToolA"], metric="r"),
+    ]
+    grid, at = readings.rebuilt(bars)
+    assert grid == [["", "HS", "HS", "ToolA"], ["", "r", "P", "r"], ["cohort A", "0.4", "0.01", "0.5"]]
+    assert at == {"a": (2, 1), "b": (2, 2), "c": (2, 3)}
+    # the same bars in two panels, one name: the panel is one more row label
+    panels = [value("a", "0.4", ["A", "HS"], panel="a"), value("b", "0.6", ["A", "HS"], panel="b")]
+    assert readings.rebuilt(panels)[0] == [["", "", "HS"], ["a", "A", "0.4"], ["b", "A", "0.6"]]
+    # a name that is the value's own label, or one name for all, tells nothing apart
+    same = [value("a", "1", ["A", "HS"], metric="HS"), value("b", "2", ["A", "HS"], metric="HS")]
+    assert readings.rebuilt(same) == ([["", "HS"], ["A", "1"]], {"a": (1, 1), "b": (1, 1)})
+    # and a grid no two values share a place in is left as its labels give it
+    assert readings.rebuilt(bars[::2])[0] == [["", "HS", "ToolA"], ["cohort A", "0.4", "0.5"]]
 
 
 def test_a_name_read_from_the_grid_takes_the_extractors_spelling() -> None:
