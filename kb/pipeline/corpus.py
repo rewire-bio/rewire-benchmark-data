@@ -71,11 +71,9 @@ def _bare(text: str) -> str:
     return re.sub(r"^(the|a|an|our)\s+", "", re.sub(r"\s*\([^)]*\)\s*$", "", text), flags=re.I)
 
 
-def count(papers: Iterable[tuple[str, Mentions]], names: Names) -> dict[str, Any]:
-    """Count the mentions of (paper, its mentions) pairs. Returns `records` (each record printed,
-    most papers first), `names` (each tagged name, with the records that hold a spelling of it) and
-    `summary`."""
-    papers = list(papers)
+def joined(papers: list[tuple[str, Mentions]]) -> tuple[Callable[[str], str], dict[str, set[str]], dict[str, str]]:
+    """How spellings join over the corpus: `key(text)` gives the key one name is counted under, with
+    each short form's long forms and the short forms that have exactly one."""
     long_of: dict[str, set[str]] = defaultdict(set)
     for _, out in papers:
         for m in out.mentions:
@@ -90,6 +88,16 @@ def count(papers: Iterable[tuple[str, Mentions]], names: Names) -> dict[str, Any
             seen.add(k)
             k = parent[k]
         return k
+
+    return key, long_of, parent
+
+
+def count(papers: Iterable[tuple[str, Mentions]], names: Names) -> dict[str, Any]:
+    """Count the mentions of (paper, its mentions) pairs. Returns `records` (each record printed,
+    most papers first), `names` (each tagged name, with the records that hold a spelling of it) and
+    `summary`."""
+    papers = list(papers)
+    key, long_of, parent = joined(papers)
 
     known: dict[str, dict[str, Any]] = {}
     found: dict[str, dict[str, Any]] = {}

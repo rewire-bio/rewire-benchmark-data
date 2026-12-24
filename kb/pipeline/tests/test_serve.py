@@ -321,6 +321,10 @@ def test_rule_only_stage_folders_are_read(derived, root):
 
 
 def call(server, name, args):
+    return call_tool(server, name, args)
+
+
+def call_tool(server, name, args):
     async def go():
         return await server.call_tool(name, args)
 
@@ -337,7 +341,7 @@ def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(der
     tools = asyncio.run(server.list_tools())
     assert sorted(t.name for t in tools) == sorted([
         "overview", "papers", "paper", "output", "values", "source_tables", "source_table", "source_cells",
-        "source_cell", "source_find", "search",
+        "source_cell", "source_find", "search", "corpus_names", "corpus_name", "corpus_together",
     ])  # fmt: skip
     assert all(t.annotations.read_only_hint and t.description for t in tools)
     assert text_of(call(server, "overview", {}))["papers"] == 2
@@ -372,7 +376,8 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
         with pytest.raises(serve.NotServed):
             call()
     offered = {t.name for t in asyncio.run(serve.build_server(public).list_tools())}
-    assert offered == {"overview", "papers", "paper", "output", "values", "search"}
+    assert offered == {"overview", "papers", "paper", "output", "values", "search", "corpus_names", "corpus_name",
+                       "corpus_together"}  # fmt: skip
     ran = []
 
     class Server:
@@ -392,3 +397,64 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
         True, ("streamable-http", {"host": "127.0.0.1", "port": 9}),
         False, ("streamable-http", {"host": "0.0.0.0", "port": 8765}),
     ]  # fmt: skip
+
+
+def tagged(place, text, kind="dataset", by="tagger", **more):
+    return {"by": by, "place": place, "role": "body", "text": text, "kind": kind, **more}
+
+
+def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_path):
+    """The corpus tools: frequent names with and without a record, one name's spellings, places and
+    near names, and what it is printed beside."""
+    xml = XML.replace(b"</body>", b"<p>We test on the Protein Data Bank (PDB) with Model A.</p></body>")
+    doc = source_store.build(PAPER, [(SHA, "article-xml", "article.xml", xml)]).model_dump(mode="json")
+    place = next(p["id"] for p in doc["passages"] if "Protein Data Bank" in p["text"])
+    put(tmp_path, PAPER, "structure", {"document": doc})
+    put(tmp_path, PAPER, "mentions", {"work_id": PAPER, "mentions": [
+        tagged(place, "Protein Data Bank"), tagged(place, "PDB"),
+        tagged(place, "PDB", by="abbreviation", kind="", long="Protein Data Bank"),
+        tagged(place, "Model A", by="record", kind="system", records=["model-a"]),
+        tagged(place, "Model A", kind="system"),
+        {**tagged("p9", "Cited Set"), "role": "references"},
+    ]})  # fmt: skip
+    put(tmp_path, OTHER, "mentions", {"work_id": OTHER, "mentions": [
+        tagged("p2", "the PDB"), tagged("p2", "PDBbind"), tagged("p2", "Model-A", kind="system"),
+        tagged("p3", "accuracy", kind="metric"),
+    ]})  # fmt: skip
+    held = {"modela": {("model-a", "system"): "Model A"}, "pdbjespersen": {("d-1", "dataset"): "PDB-Jespersen"}}
+    served = serve.Derived(tmp_path, record_names=lambda: held)
+
+    listed = served.corpus_names()
+    assert [(n["name"], n["papers"], n["held_by_a_record"]) for n in listed["names"]] == [
+        ("PDB", 2, False), ("Model A", 2, True),
+    ]  # fmt: skip
+    assert [n["key"] for n in served.corpus_names(record="without")["names"]] == ["proteindatabank"]
+    assert served.corpus_names(min_papers=1, kind="metric")["names"][0]["name"] == "accuracy"
+    assert not served.corpus_names(min_papers=1, kind="metric", proper=True)["names"]
+    assert served.corpus_names(text="pdb", min_papers=1)["total"] == 1  # PDBbind: PDB itself counts as its long form
+    assert not served.corpus_names(text="cited", min_papers=1)["names"]  # reference lists are left out
+
+    one = served.corpus_name("PDB")
+    assert one["key"] == "proteindatabank" and one["papers"] == 2 and one["kinds"] == {"dataset": 3}
+    assert {s["text"] for s in one["spellings"]} == {"Protein Data Bank", "PDB", "the PDB"}
+    assert one["long_forms"] == [{"long": "Protein Data Bank", "papers": 1}]
+    assert "We test on the Protein Data Bank" in one["places"][1]["printed"] and "printed" not in one["places"][0]
+    assert served.corpus_name("pdbbind")["near_records"] == []
+    assert [r["record"] for r in served.corpus_name("Model A")["records"]] == ["model-a"]
+    near = served.corpus_name("PDBbind")
+    assert near["near_names"] == [] and near["papers"] == 1
+
+    beside = served.corpus_together("Protein Data Bank")
+    assert [(b["name"], b["papers_together"]) for b in beside["together"]] == [("Model A", 2), ("PDBbind", 1)]
+    assert [b["name"] for b in served.corpus_together("PDB", kind="system")["together"]] == ["Model A"]
+    for call in (lambda: served.corpus_name("nothing"), lambda: served.corpus_together("nothing"),
+                 lambda: served.corpus_names(record="maybe")):  # fmt: skip
+        with pytest.raises(serve.NotServed):
+            call()
+    assert serve.Derived(tmp_path, text=False, record_names=lambda: held).corpus_name("PDB")["places"][0].keys() == {
+        "work_id", "place", "role", "text",
+    }  # fmt: skip
+    server = serve.build_server(served)
+    assert text_of(call_tool(server, "corpus_names", {"record": "without"}))["total"] == 1
+    assert text_of(call_tool(server, "corpus_name", {"name": "PDB"}))["papers"] == 2
+    assert text_of(call_tool(server, "corpus_together", {"name": "PDB"}))["together"]
