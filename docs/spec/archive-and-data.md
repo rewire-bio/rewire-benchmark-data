@@ -508,10 +508,11 @@ appended). Schemas: [envelope](schemas/stage-envelope.schema.json) and one per p
 | Id | Rule | Enforced by |
 | --- | --- | --- |
 | P1 | A stage MUST validate its payload when writing and its inputs when reading. | `kb/pipeline/tests/test_runner.py::test_a_changed_contract_reruns_the_stage` |
-| P2 | Changed code, settings, contract or inputs MUST give a new output. A stored output of another version MUST NOT be overwritten. | `kb/pipeline/tests/test_runner.py::test_a_new_version_writes_a_new_folder`, `kb/pipeline/tests/test_runner.py::test_a_changed_upstream_output_reruns_the_stages_after_it` |
+| P2 | Changed code, settings, contract or inputs MUST give a new output. A stored output of another version MUST NOT be overwritten. The record store counts as an input of a stage that reads it: the link and records stages key their output by a hash of the store's entity files (`data/entities/*.jsonl`), so a corrected record reruns both. The stored evaluations and results they also read are not in that hash (gap G15). | `kb/pipeline/tests/test_runner.py::test_a_new_version_writes_a_new_folder`, `kb/pipeline/tests/test_runner.py::test_a_changed_upstream_output_reruns_the_stages_after_it`, `kb/pipeline/tests/test_runner.py::test_a_changed_entity_record_reruns_link_and_records` |
 | P3 | A stage MUST read only the outputs it declares, the store and the record store. | `kb/pipeline/runner.py::needs` |
 | P4 | Every stage MUST have an eval. It SHOULD cost nothing to run. | `kb/pipeline/stage.py::evaluate` |
 | P5 | An error MUST be reported and MUST NOT be stored as an output. | `kb/pipeline/tests/test_runner.py::test_an_error_is_reported_not_stored` |
+| P9 | A stage that reads the record store MUST key its output by every part of the store it reads. | Gap G15 |
 
 ### 8.2 What each stage must do
 
@@ -609,6 +610,7 @@ What the specification requires and nothing enforces yet, measured on 2026-12-22
 | G11 | 17,732 of 53,318 stored results (33%, 18 December) have a locator that leads a program to the exact place. | The report of `kb/pipeline/old_locators.py` (run by `old-locators.yml`), which proposes an address only where the old locator's own words confirm it, then a reviewed change |
 | G13 | The archival agent records repositories for the works it files, and the older works list has none on its 1,543 works. The pipeline's agents find repositories by searching the paper's text (`kb/pipeline/agent/workspace.py`), and `document.json` in the source store does not carry the links. | The agents and the metric step taking the links from the work's line of the index and a `code_repositories` field on `document.json` with the next parser version. `index/report.json` counts the works with links (`works_with_code_repositories`) |
 | G12 | This repository is public and held 1,300 byte-for-byte copies of archived files. 1,285 were taken out on 22 December and are listed with their hashes in `data/omics/archived-copies.jsonl`, and the history was [rewritten without them](../../maintenance/history-2026-12-22/README.md). GitHub still keeps the old commits behind its pull request refs. 15 stay: the licence text, four readmes and 10 files that tests read. They are listed in [published-copies.txt](ratchet/published-copies.txt), which can only get shorter. | Tests that use small files written for them, and GitHub Support removing the old pull request refs |
+| G15 | The link and records stages read stored evaluations and results that are not in their input hash (rule P2 covers the entity files only); a change to those does not rerun them. | The stages keying their output by the stored evaluations and results they read for the paper, or by a hash of those files where rerunning every paper on each merged batch is acceptable |
 
 ## 12. Standards
 
