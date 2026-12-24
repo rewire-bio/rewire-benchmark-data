@@ -4,7 +4,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import { packageWebsite } from '../scripts/package-website.mjs';
+import { runScript } from './helpers/run-script';
 
 const current = '2026-09-29-0123456789ab';
 const historical = '2026-09-20-fedcba987654';
@@ -430,5 +432,57 @@ describe('historical public coverage export preservation on clean builds', () =>
     };
     await expect(packageWebsite({ dataDir: f.root })).rejects.toThrow(expected[kind]);
     expect(fs.existsSync(f.oldFile)).toBe(false);
+  });
+});
+
+describe('inputs the package refuses, and the command', () => {
+  const swap = (root: string, name: string) => {
+    fs.rmSync(path.join(root, name));
+    fs.mkdirSync(path.join(root, name));
+  };
+
+  it('needs the release manifest, as a file, with a release id', async () => {
+    const missing = fixture();
+    fs.rmSync(path.join(missing.root, 'public/omics/manifest.json'));
+    await expect(packageWebsite({ dataDir: missing.root })).rejects.toThrow('The data release generator must run before packaging website outputs.');
+    const folder = fixture();
+    swap(folder.root, 'public/omics/manifest.json');
+    await expect(packageWebsite({ dataDir: folder.root })).rejects.toThrow('Invalid manifest file: ');
+    const unnamed = fixture();
+    write(unnamed.root, 'public/omics/manifest.json', JSON.stringify({ release_id: 'latest' }));
+    await expect(packageWebsite({ dataDir: unnamed.root })).rejects.toThrow('Invalid or missing release_id in ');
+  });
+
+  it('refuses a link or a pipe among the public files, and a folder where a file belongs', async () => {
+    const linked = fixture();
+    fs.symlinkSync(path.join(linked.root, 'public/omics/catalogue.json'), path.join(linked.root, 'public/omics/copy.json'));
+    await expect(packageWebsite({ dataDir: linked.root })).rejects.toThrow('Symlink source rejected: ');
+    const piped = fixture();
+    execFileSync('mkfifo', [path.join(piped.root, 'public/omics/pipe')]);
+    await expect(packageWebsite({ dataDir: piped.root })).rejects.toThrow('Unsupported non-regular file: ');
+    const raw = fixture();
+    swap(raw.root, 'data/omics/scope-audit.jsonl');
+    await expect(packageWebsite({ dataDir: raw.root })).rejects.toThrow('Raw input must be a regular file: ');
+    const legacy = fixture();
+    swap(legacy.root, 'lib/benchmark-catalog.ts');
+    await expect(packageWebsite({ dataDir: legacy.root })).rejects.toThrow('Legacy catalogue must be a regular file: ');
+  });
+
+  it('writes a packed file again when the one left by an earlier run holds other bytes', async () => {
+    const { root } = fixture();
+    const stale = write(root, 'website/files/data/benchmark-literature/papers.json.gz', gzipSync('["an earlier list"]\n'));
+    await packageWebsite({ dataDir: root });
+    expect(gunzipSync(fs.readFileSync(stale)).toString()).toBe('[]\n');
+  });
+
+  it('packs from the command line and exits 1 when packaging fails', async () => {
+    const { root } = fixture();
+    const packed = await runScript('scripts/package-website.mjs', { args: ['--root', root, '--output', path.join(root, 'website'), '--current-only'], until: (seen) => seen.out.includes('Packaged') });
+    expect(packed.out).toMatch(new RegExp(`^Packaged benchmark website data \\(${current}\\): \\d+ files \\(current-only: true\\)$`));
+    expect(packed.code).toBeNull();
+    fs.rmSync(path.join(root, 'public/omics/manifest.json'));
+    const failed = await runScript('scripts/package-website.mjs', { args: ['--data-dir', root], until: (seen) => seen.code !== null });
+    expect(failed.code).toBe(1);
+    expect(failed.err).toContain('Packaging failed: Missing ');
   });
 });
