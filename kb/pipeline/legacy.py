@@ -8,6 +8,8 @@ each wrapped command is loaded from its path under a name of its own.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import importlib
 import importlib.util
 import sys
@@ -52,3 +54,17 @@ def file(relative: str, as_name: str) -> ModuleType:
 
 def exists(relative: str) -> bool:
     return (KB / relative).is_file()
+
+
+def entities_sha(folder: Path) -> str:
+    """One hash of the entity files of a record store: the names, kinds and links a stage that
+    matches against the store reads."""
+    files = sorted(folder.glob("*.jsonl"))
+    return hashlib.sha256(
+        "|".join(f"{f.name}:{hashlib.sha256(f.read_bytes()).hexdigest()}" for f in files).encode()
+    ).hexdigest()[:16]
+
+
+@functools.cache
+def entities() -> str:  # pragma: no cover - reads the whole store; tests pass their own
+    return entities_sha(KB.parent / "data/entities")
