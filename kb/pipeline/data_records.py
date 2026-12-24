@@ -108,17 +108,20 @@ class Named:
                 stored = self.catalogue.store.records[entity]
                 if normal(stored.get("name") or "") in wanted or self.in_scope(stored, within):
                     return entity
-        # A stored record under the name it holds as printed (rule R12). Such a record is often one
-        # paper's or one benchmark's cut of the data, so the name matches only for a paper that is
-        # a source of the record, or where the list places the name under what the record belongs to.
+        # A stored record under the name it holds as printed (rule R12). A data record is often one
+        # paper's or one benchmark's cut of the data, so its printed name matches only for a paper
+        # that is a source of the record, or where the list places the name under what the record
+        # belongs to. A benchmark's `printed_names` are reviewed spellings of the benchmark itself.
         for record_id in sorted(self.known):
             record = self.known[record_id]
             if record.get("kind") not in ((slot,) if slot == "benchmark" else DATA_KINDS):
                 continue
             attributes = record.get("attributes") or {}
-            held = [attributes.get(k) for k in PRINTED_AS if isinstance(attributes.get(k), str)]
-            printed_as = {normal(x) for x in [*held, *(attributes.get("printed_names") or [])]}
-            if wanted & printed_as and self.in_scope(record, within):
+            reviewed = {normal(x) for x in attributes.get("printed_names") or []}
+            if record["kind"] == "benchmark" and wanted & reviewed:
+                return record_id
+            held = {normal(attributes[k]) for k in PRINTED_AS if isinstance(attributes.get(k), str)}
+            if wanted & (held | reviewed) and self.in_scope(record, within):
                 return record_id
         return None
 
