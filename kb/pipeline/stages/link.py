@@ -350,6 +350,28 @@ class LinkStage(Stage):
             if readings.told(rec) and rec.system
         }
         named_by_reading = {pred_id: resolve.squash(subject) for pred_id, subject in subjects.items()}
+        by_id = {item["id"]: item for item in items}
+        for rec in told:
+            # A condition the reading took from the caption or the text ("Davis dataset") is on no
+            # label of the value, so the free matcher never saw it: where it names a benchmark or a
+            # dataset outright, and the labels gave none, the value was measured on that one.
+            said, item = readings.told(rec) or {}, by_id.get(rec.pred_id)
+            own = {resolve.squash(x) for x in (item or {}).get("labels") or []}
+            stated = [c for c in said.get("conditions") or [] if c and resolve.squash(c) not in own]
+            if not item or not stated:
+                continue
+            for slot in ("benchmark", "dataset"):
+                if out[rec.pred_id].get(slot):
+                    continue
+                sure = [
+                    entity
+                    for rank, entity, _ in legacy.module("link_match").candidates(
+                        {**item, "labels": stated, "locator": "", "caption": ""}, cat, slot
+                    )
+                    if rank[0] >= SURE_PLACE
+                ]
+                if sure:
+                    out[rec.pred_id] = {**out[rec.pred_id], slot: sure[0]}
         unsure = doubted(items, out, cat)
         match = legacy.module("link_match")
         for item in items:
