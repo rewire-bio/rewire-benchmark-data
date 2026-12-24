@@ -8,9 +8,10 @@ import sqlite3
 
 import pytest
 
-from kb.pipeline import cli, export
+from kb.pipeline import cli, export, serve
 from kb.pipeline.stages import served as default
 
+from .conftest import make_work
 from .test_serve import OTHER, PAPER, put, root  # noqa: F401 (root is a fixture)
 
 HEAD = "a" * 40
@@ -238,3 +239,11 @@ def test_rows_of_a_schema_are_exported_with_their_addresses(root, tmp_path):  # 
     assert json.loads(row["fields"]) == {"data": "Set F", "value": "0.91"}
     assert json.loads(row["addresses"]) == {"value": [{k: v for k, v in address.items() if k != "exact"}]}
     assert json.loads(row["not_from_a_cell"]) == {"data": "figure"}
+
+
+def test_a_root_with_no_rows_serves_and_exports_none(tmp_path):
+    put(tmp_path, PAPER, "archive", {"work": make_work(PAPER).model_dump(), "checks": []})
+    derived = serve.Derived(tmp_path)
+    assert derived.rows() == {"schemas": []} and derived.rows(table="score")["rows"] == []
+    assert derived.outputs(PAPER, "rows") == [] and not derived.search("tool", stage="rows")["names"]
+    assert export.export(tmp_path, tmp_path / "none.sqlite", "c" * 40)["rows"].get("row", 0) == 0

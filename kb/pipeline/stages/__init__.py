@@ -11,7 +11,7 @@ from kb.pipeline.stages.link import LinkStage
 from kb.pipeline.stages.mentions import MentionsStage
 from kb.pipeline.stages.read import ReadStage
 from kb.pipeline.stages.records import RecordsStage
-from kb.pipeline.stages.rows import StoredRows
+from kb.pipeline.stages.stored_rows import StoredRows
 from kb.pipeline.stages.structure import StructureStage
 
 # Other names people use for where a run starts.

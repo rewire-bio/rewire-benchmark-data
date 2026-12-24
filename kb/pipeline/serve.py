@@ -306,7 +306,7 @@ class Derived:
             env = self.envelope(work_id, stage)
             return [env] if env else []
         kept: dict[str, Envelope] = {}
-        for stored in self.listing()[stage].get(work_id, []):
+        for stored in self.listing().get(stage, {}).get(work_id, []):
             env = self.envelope(work_id, stage, stored["version"]) if stored["status"] == "ok" else None
             if env is not None:
                 kept.setdefault(env.payload.get("schema_name", ""), env)
