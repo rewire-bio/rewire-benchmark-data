@@ -46,19 +46,47 @@ def paths(record: ExtractedValue) -> tuple[tuple[str, ...], tuple[str, ...]]:
     return tuple(str(x) for x in rows or []), tuple(str(x) for x in columns or [])
 
 
+def own_name(record: Any) -> str:
+    """The metric name the extractor read for a value, unless it is one of the value's labels."""
+    name = (record.metric or "").strip()
+    was = record.model_dump()
+    labels = [*(was.get("labels") or []), *(was.get("row_labels") or []), *(was.get("column_labels") or [])]
+    return "" if blocks.squash(name) in {blocks.squash(str(x)) for x in labels} else name
+
+
+def named_apart(values: list[ExtractedValue]) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Each value's row and column labels, with what tells apart values printed under the same
+    labels: the metric name the extractor read for each (a bar that prints "r" and "P") becomes one
+    more column label, and where values still share a place, their panel one more row label. A grid
+    no two values share a place in is left as its labels give it."""
+    out = {v.pred_id: paths(v) for v in values}
+
+    def shared() -> bool:
+        return len(set(out.values())) < len(values)
+
+    names = {v.pred_id: own_name(v) for v in values}
+    if shared() and len({blocks.squash(n) for n in names.values()}) > 1:
+        out = {k: (row, (*column, names[k])) for k, (row, column) in out.items()}
+    panels = {v.pred_id: str((v.model_extra or {}).get("panel") or "") for v in values}
+    if shared() and len(set(panels.values())) > 1:
+        out = {k: ((panels[k], *row), column) for k, (row, column) in out.items()}
+    return out
+
+
 def rebuilt(values: list[ExtractedValue]) -> tuple[list[list[str]], dict[str, tuple[int, int]]]:
     """A grid from the values of one figure or table whose cells the store does not hold, and where
     each value stands in it. Rows are the distinct row-label paths and columns the distinct
     column-label paths, in the order the values give them; the labels fill header rows and label
     columns, as a printed table has them."""
-    row_paths = list(dict.fromkeys(paths(v)[0] for v in values))
-    column_paths = list(dict.fromkeys(paths(v)[1] for v in values))
+    labels = named_apart(values)
+    row_paths = list(dict.fromkeys(labels[v.pred_id][0] for v in values))
+    column_paths = list(dict.fromkeys(labels[v.pred_id][1] for v in values))
     wide, deep = max(len(p) for p in row_paths), max(len(p) for p in column_paths)
     grid = [[""] * wide + [(p[level] if level < len(p) else "") for p in column_paths] for level in range(deep)]
     grid += [[*p, *[""] * (wide - len(p)), *[""] * len(column_paths)] for p in row_paths]
     at: dict[str, tuple[int, int]] = {}
     for value in values:
-        row, column = paths(value)
+        row, column = labels[value.pred_id]
         r, c = deep + row_paths.index(row), wide + column_paths.index(column)
         grid[r][c] = grid[r][c] or value.value  # two values under the same labels share the place
         at[value.pred_id] = (r, c)
@@ -169,14 +197,6 @@ def as_extracted(name: str, labels: list[str]) -> str:
 def told(record: ExtractedValue) -> dict[str, Any] | None:
     """What a table reading said of a value, when one did (`applied`)."""
     return (record.model_extra or {}).get("reading")
-
-
-def own_name(record: Any) -> str:
-    """The metric name the extractor read for a value, unless it is one of the value's labels."""
-    name = (record.metric or "").strip()
-    was = record.model_dump()
-    labels = [*(was.get("labels") or []), *(was.get("row_labels") or []), *(was.get("column_labels") or [])]
-    return "" if blocks.squash(name) in {blocks.squash(str(x)) for x in labels} else name
 
 
 def several_names(extraction: Extraction, placed: Placed, told_of: dict[str, Any]) -> set[tuple[str, int]]:
