@@ -32,3 +32,5 @@ refuses the row unless its first pages print a preprint's DOI other than the wor
 
 - `doi:10.1038/s42256-025-01044-4`: `article.pdf` is the preprint of 14 May 2024
   (`10.1101/2024.05.10.592927`, by its origin); the journal article is the other PDF.
+- `doi:10.1371/journal.pgen.1010191`: `article-2.pdf` is the bioRxiv preprint of 3 May 2021
+  (`10.1101/2021.05.03.442347`, by its origin); `article.pdf` is the published article.
