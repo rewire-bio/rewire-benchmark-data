@@ -362,36 +362,55 @@ class DataNames:
                         spelled.setdefault(tuple(words(text)), entry.name)
         self.parts = sorted(spelled.items(), key=lambda kv: -len("".join(kv[0])))
 
-    def held(self, text: str) -> str | None:
+    def all_held(self, text: str) -> list[str]:
+        """Every entry a text names, the whole text's own first, then by the longest spelling."""
         if (key := squash(text)) in self.by:
-            return self.by[key]
+            return [self.by[key]]
         inside = words(text)
+        found = []
         for part, name in self.parts:
             size = len(part)
             if any(tuple(inside[i : i + size]) == part for i in range(len(inside) - size + 1)):
-                return name
-        return None
+                found.append(name)
+        return list(dict.fromkeys(found))
+
+    def held(self, text: str) -> str | None:
+        return next(iter(self.all_held(text)), None)
 
 
 def measured_on(extraction: Extraction, cast: Cast) -> dict[str, list[str]]:
     """The data each value was measured on, by the cast's list: {pred_id: names}. A value is held
-    by what states its data, nearest first: the conditions its table reading gave it, its labels
-    (not the one that names its system), then the name of its table and file and its caption. A
-    part comes before the entry it belongs to, which is added after it."""
+    by the nearest thing that states its data, and by that alone: the conditions its table reading
+    gave it and its labels (not the one that names its system); failing those the name of its table
+    and file; failing those its caption, when the caption names one entry only (a caption that
+    names two says nothing of one row). A part comes before the entry it belongs to, which is
+    added after it."""
     if not cast.data:
         return {}
     names = DataNames(cast.data)
     parent = {d.name: d.part_of for d in cast.data if d.part_of}
+
+    def whole(held: list[str]) -> list[str]:
+        above = [names.held(parent[x]) or parent[x] for x in held if x in parent]
+        return list(dict.fromkeys([*held, *above]))
+
     out: dict[str, list[str]] = {}
     for record in extraction.records:
         more = record.model_extra or {}
         said = (more.get("reading") or {}).get("conditions") or []
         system = (record.system or "").strip()
-        around = [record.table_ref, record.file, *(more.get(k) for k in ("caption", "figure_caption", "context"))]
         stated = [str(x) for x in [*said, *record.labels] if str(x).strip() != system]
-        found = [names.held(x) for x in [*stated, *(str(x) for x in around if x)]]
-        held = list(dict.fromkeys(x for x in found if x))
-        whole = [names.held(parent[x]) or parent[x] for x in held if x in parent]
-        if held:
-            out[record.pred_id] = list(dict.fromkeys([*held, *whole]))
+        placed = [str(x) for x in (record.table_ref, record.file) if x]
+        captions = [str(more[k]) for k in ("caption", "figure_caption", "context") if more.get(k)]
+        for texts, alone in ((stated, False), (placed, False), (captions, True)):
+            if alone:
+                every = list(dict.fromkeys(x for text in texts for x in names.all_held(text)))
+                above = {names.held(parent[x]) or parent[x] for x in every if x in parent}
+                leaves = [x for x in every if x not in above]
+                held = whole(leaves) if len(leaves) == 1 else []
+            else:
+                held = whole(list(dict.fromkeys(x for text in texts if (x := names.held(text)))))
+            if held:
+                out[record.pred_id] = held
+                break
     return out

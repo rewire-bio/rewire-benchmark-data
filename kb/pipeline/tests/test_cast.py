@@ -272,6 +272,20 @@ def test_the_data_a_paper_reports_on_is_listed_when_asked_for(ctx, tmp_path, mon
         work_id="w", extractor_version="v", records=[filed, captioned, value("h", ["Davis"], system="Davis")]
     )
     assert casting.measured_on(loose, out) == {"f": ["Davis", "BindingBench"], "g": ["BindingBench"]}
+    # the nearest statement alone counts: a label before the file, the file before the caption
+    near = value("n", ["ToolA", "Davis"], system="ToolA", file="runs/kiba.csv", caption="BindingBench and KIBA.")
+    kiba = out.model_copy(update={"data": [*out.data, DataSource(name="KIBA", kind="part", part_of="BindingBench")]})
+    by_file = value("o", ["ToolA"], system="ToolA", file="runs/kiba.csv", caption="Results on Davis.")
+    # a caption that names two parts says nothing of one value; one that names a part and its whole does
+    two = value("p", ["ToolA"], system="ToolA", caption="Results on Davis and KIBA of BindingBench.")
+    one = value("q", ["ToolA"], system="ToolA", caption="Results on the Davis part of BindingBench.")
+    mixed = Extraction(work_id="w", extractor_version="v", records=[near, by_file, two, one])
+    assert casting.measured_on(mixed, kiba) == {
+        "n": ["Davis", "BindingBench"],
+        "o": ["KIBA", "BindingBench"],
+        "q": ["Davis", "BindingBench"],
+    }
+    assert names.all_held("Davis set and MMLU") == ["Davis", "MMLU"] and names.all_held("nothing") == []
     # a paper whose tables were not read is asked with no list
     assert casting.conditions(inputs["extract"]) == []
     assert (
