@@ -4,6 +4,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
+import { runScript } from "./helpers/run-script";
 import { createCatalogueQuery, type CatalogueSnapshot } from "../shared/omics/catalogue-query";
 import { deriveResearchReadiness, getResearch, validateResearchData, validateResearchManifest, type ResearchData, type ResearchInvestigation, type ResearchManifest, type ResearchSpec } from "../shared/omics/research";
 import { buildRelease } from "../scripts/omics/release";
@@ -304,6 +305,28 @@ describe("cold current-only research input loading", () => {
     expect(loadPinnedResearchSnapshot(root, sourceRelease)).toEqual(snapshot);
     expect(withResearchPins(() => loadResearchInputs(root), root)?.manifests[0].catalogue_release_id).toBe(sourceRelease);
     expect(fs.existsSync(path.join(root, "public"))).toBe(false);
+  });
+  it("checks each reviewed investigation against its manifest and the release it pins", () => {
+    const { root } = pinnedFixture();
+    const report = { ...reportFixture().report, review: { status: "reviewed", method: "human", reviewed_at: "2026-09-24T10:00:00Z", reviewer_label: "Reviewer" } };
+    fs.writeFileSync(path.join(root, "data/research/investigations.json"), JSON.stringify([report]));
+    expect(withResearchPins(() => loadResearchInputs(root), root)?.investigations.map((item) => item.id)).toEqual([report.id]);
+    fs.writeFileSync(path.join(root, "data/research/investigations.json"), JSON.stringify([{ ...report, plan_sha256: "0".repeat(64) }]));
+    expect(() => withResearchPins(() => loadResearchInputs(root), root)).toThrow();
+  });
+  it("stages a bundle from the command line, picking its manifest out of a list", async () => {
+    const { snapshot, manifest, report } = reportFixture();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "research-import-cli-")); roots.push(cwd);
+    const write = (name: string, value: unknown) => (fs.writeFileSync(path.join(cwd, name), JSON.stringify(value)), name);
+    fs.writeFileSync(path.join(cwd, "table.json"), fileBytes);
+    const args = [write("bundle.json", report), write("manifests.json", [{ ...manifest, id: "another" }, manifest]), write("catalogue.json", snapshot), write("resolver.json", { table: path.join(cwd, "table.json") })];
+    const run = await runScript("scripts/omics/research-import.ts", { cwd, args });
+    expect(run.error).toBeNull();
+    expect(JSON.parse(run.out)).toMatchObject({ id: report.id, staged: true, reviewed: false });
+    expect(fs.existsSync(path.join(cwd, "workbench/research-imports", report.id, "import-receipt.json"))).toBe(true);
+    const single = await runScript("scripts/omics/research-import.ts", { cwd, args: [args[0], write("manifest.json", manifest), args[2], args[3]] });
+    expect(JSON.parse(single.out).staged).toBe(true);
+    expect(String((await runScript("scripts/omics/research-import.ts", { cwd, args: args.slice(0, 3) })).error)).toContain("Usage: tsx scripts/omics/research-import.ts");
   });
   it("removes temporary pins after loader failure and preserves pre-existing directory content", () => {
     const { root } = pinnedFixture();
