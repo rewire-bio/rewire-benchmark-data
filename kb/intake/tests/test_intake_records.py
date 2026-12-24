@@ -306,6 +306,33 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
     assert records.column_system(rows[2], {"system_label": "Net"}) == ""
 
 
+def test_one_name_for_a_system_the_paper_spells_several_ways():
+    labels = ["Cell BLAST", "Cell_BLAST", "Cell-BLAST", "3rd: mOTU", "mOTU", "BART;", "BART; Canning et al. (2022)",
+              "+ X", "- X"]
+    rows = [{**pred(f"p{n}", f"0.{n + 1}", [label, "AUROC"], address=f"r{n}c1"), "column_labels": ["AUROC"]}
+            for n, label in enumerate(labels)]
+    rows.append({**pred("g1", "0.95", ["Known", "light", "AUROC"]), "row_labels": ["Known", "light"],
+                 "column_labels": ["AUROC"], "system": "light"})
+    rows.append({**pred("g2", "0.96", ["Knownish", "heavy", "AUROC"]), "row_labels": ["Knownish", "heavy"],
+                 "column_labels": ["AUROC"], "system": "heavy"})
+
+    def decide(items, predictions, catalogue):
+        return {"p0": {"system": "m", "system_label": "Cell BLAST", "by": "record", "whole": True},
+                "p5": {"system": "b", "system_label": "BART;", "by": "record", "whole": True},
+                "g1": {"system": "k", "system_label": "Known", "by": "record", "whole": True},
+                "g2": {"system": "k", "system_label": "Knownish", "by": "record"}}
+    matcher = lambda q, c: {"system": {"Cell BLAST": "m", "BART;": "b", "Known": "k", "Knownish": "k"}.get(q["labels"][0])}  # noqa: E731
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "T", Catalogue(), matcher, records.Vocab(), decide=decide)
+    names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
+    # "BART" and "Cell BLAST" twice: under the record the link found, and for the values it did not link
+    assert names == ["+ X", "- X", "BART", "BART", "Cell BLAST", "Cell BLAST", "Known", "heavy", "mOTU"]
+    fates = {f["pred_id"]: f for f in out["fates"]}
+    assert fates["p5"]["system"] == "b"  # the link found the record under the label as printed
+    assert fates["g1"]["system"] == "k" and fates["g2"]["system"] is None  # a row group only as a whole name
+    assert records.bare_name("ESM-2 (650M)") == "ESM-2 (650M)" and records.spelling("A  b_c") == "abc"
+
+
 def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
     rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"], "system": None},
             {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"], "system": None},
