@@ -93,6 +93,17 @@ The bucket also holds `index/` (rebuilt after every change, never edited: `works
 and other outputs, by tool version), and, until it is retired, the old flat store of
 `<sha256>.gz` objects at the bucket root.
 
+## Corrected roles
+
+A file held under the wrong role (a sign-in page filed as the article, the article's PDF filed as
+`other`) is corrected, not replaced (`kb/archive/roles.py`; rules A33 and A34 of the specification).
+A list under `maintenance/roles-<date>/` names each file (work id, sha256, new role, reason), and
+`archive-build.yml` applies it when its `roles` input names the list. The new version gives the file
+the name of its new role. Its bytes stay at the path the earlier version stored them under, so that
+path can end in `article.html` under a file that is now a landing page: take what a file is from
+`rw:role` (or `role` in `index/files.jsonl`), never from its name. `rw:roleWas` and
+`rw:roleChangedBecause` on the file say what it was and why it changed.
+
 ## Withdrawn files
 
 A packed file whose members are all filed, and code copied from a code host, are withdrawn

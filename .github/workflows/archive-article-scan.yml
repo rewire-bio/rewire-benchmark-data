@@ -3,10 +3,12 @@ name: Archive article scan
 # Reads every paper's article in markup, and its PDFs filed as `other`, from the bucket and lists the
 # ones that are not what their role says (kb/works/article_scan.py): a cookie or consent page filed as
 # the article, markup too thin to be the article, and the article's own PDF filed as `other`.
-# Started by hand. No model is called. Reads only: the log holds the list and the counts.
+# Started by hand and every Monday. No model is called. Reads only: the log holds the list and the counts.
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "40 4 * * 1"  # every Monday (specification, rule A34)
 
 permissions:
   contents: read

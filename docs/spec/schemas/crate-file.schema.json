@@ -119,6 +119,50 @@
    ],
    "default": null,
    "title": "Rw:Member"
+  },
+  "rw:roleWas": {
+   "anyOf": [
+    {
+     "enum": [
+      "article-pdf",
+      "article-xml",
+      "article-html",
+      "preprint",
+      "supplement",
+      "landing-page",
+      "abstract",
+      "metadata",
+      "other",
+      "file",
+      "unidentified"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Rolewas"
+  },
+  "rw:roleChangedBecause": {
+   "anyOf": [
+    {
+     "enum": [
+      "not-the-papers-text",
+      "no-body",
+      "sign-in-or-consent-page",
+      "landing-page",
+      "passes-the-byte-check"
+     ],
+     "type": "string"
+    },
+    {
+     "type": "null"
+    }
+   ],
+   "default": null,
+   "title": "Rw:Rolechangedbecause"
   }
  },
  "required": [

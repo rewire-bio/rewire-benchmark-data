@@ -92,6 +92,8 @@ def commit(root: Path) -> str:
 
 
 LEARNED = ("packed_kind", "not_unpacked", "unpacked_from")
+# A corrected role (section 4.2) travels as one: the role, the role the file had, the reason, and the check.
+CORRECTED = ("role", "role_was", "role_changed_because", "check")
 VERSION_DIR = re.compile(r"^v\d+$")
 
 
@@ -133,6 +135,7 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
     for w in works:
         merged[w["work_id"]] = {**w, "files": list(w["files"])}
     later: list[dict] = []
+    settled: set[tuple[str, str]] = set()  # files whose role this build corrects
     for fresh, source in ((True, extras), (False, [a["work"] for a in archived.values()])):
         for w in source:
             if not w["files"] and w.get("code_repositories"):
@@ -148,6 +151,12 @@ def merge(works: list[dict], extras: list[dict], archived: dict[str, dict]) -> l
             for f in w["files"]:
                 if f["sha256"] in have:
                     have[f["sha256"]].update({k: f[k] for k in LEARNED if k in f and (fresh or k not in have[f["sha256"]])})
+                    # A correction outranks the role a list gives the file, and this build's outranks an earlier one.
+                    # One undone by this build stays undone.
+                    if "role_was" in f and (w["work_id"], f["sha256"]) not in settled:
+                        have[f["sha256"]].update({k: f[k] for k in CORRECTED if k in f})
+                        if fresh:
+                            settled.add((w["work_id"], f["sha256"]))
             target["files"] += [f for f in w["files"] if f["sha256"] not in have]
             target["flags"] = sorted(set(target.get("flags") or []) | set(w.get("flags") or []))
             described = w.get("described_from") and not target.get("described_from")
@@ -230,7 +239,11 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         previous = held["inventory"] if held else None
         # a withdrawn file's name stays taken, so no later file is mistaken for it
         was = {entry["sha256"]: entry["name"] for entry in w.get("withdrawn") or []}
-        names = crate.file_names(w["files"], {**was, **(held["names"] if held else {})})
+        # a file whose role this build corrects is named again by its new role; every other name stays
+        roles_held = {f["sha256"]: f["role"] for f in held["work"]["files"]} if held else {}
+        renamed = {f["sha256"] for f in w["files"] if "role_was" in f and roles_held.get(f["sha256"], f["role"]) != f["role"]}
+        kept = {sha: name for sha, name in (held["names"] if held else {}).items() if sha not in renamed}
+        names = crate.file_names(w["files"], {**was, **kept})
         state, absent = {}, []
         for f in w["files"]:
             data = f["sha256"] if previous and f["sha256"] in previous["manifest"] else read_object(objects, f["sha256"])
@@ -270,7 +283,7 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
                 "path": f"{base}/{inventory['manifest'][f['sha256']][0]}", "role": f["role"],
                 "media_type": f["media_type"], "bytes": f["bytes"], "origin": f.get("origin"),
                 "licence": f.get("licence"),
-                **{k: f[k] for k in ("unpacked_from", "not_unpacked") if f.get(k)},
+                **{k: f[k] for k in ("unpacked_from", "not_unpacked", "role_was") if f.get(k)},
                 **({"packed_kind": f["packed_kind"]} if f.get("packed_kind") not in (None, "none") else {}),
             })
     work_rows.sort(key=lambda r: r["work_id"])
@@ -293,6 +306,11 @@ def migrate(works: list[dict], objects: Path, existing: Path | None, out: Path, 
         "left_packed": [{k: r[k] for k in ("work_id", "sha256", "name", "packed_kind", "not_unpacked")}
                         for r in file_rows if r.get("not_unpacked")],
         "withdrawn": dict(sorted(collections.Counter(r["reason"] for r in gone_rows).items())),
+        "roles_corrected": sum(1 for r in file_rows if r.get("role_was")),
+        # What the byte check said of each file held as an article (rule A33); "none" was never checked.
+        "article_checks": dict(sorted(collections.Counter(
+            (f.get("check") or {}).get("verdict") or "none"
+            for w in all_works for f in w["files"] if f["role"].startswith("article-")).items())),
         "flags_before": dict(sorted(collections.Counter(f for a in archived.values() for f in a["work"]["flags"]).items())),
         "described_from": dict(sorted(collections.Counter(w.get("described_from") or "source record" for w in all_works
                                                            if w["kind"] == "paper").items())),
