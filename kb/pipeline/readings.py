@@ -205,6 +205,8 @@ def applied(extraction: Extraction, reading: Reading, document: Document) -> tup
             **said,
             "subject": as_extracted(said["subject"], own),
             "conditions": [as_extracted(c, own) for c in said["conditions"]],
+            # one spelling of a heading, so the metric step is asked about it once ("Shortfall (%)")
+            "quantity": as_extracted(said["quantity"], own),
         }
         if (
             (varies := was.get("varies"))

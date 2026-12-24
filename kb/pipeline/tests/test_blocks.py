@@ -204,6 +204,10 @@ def test_a_session_reads_a_table_and_its_reading_is_applied(tmp_path: Path) -> N
     }
     assert readings.told(applied.records[0]) and readings.told(applied.records[2]) is None
     assert readings.told(applied.records[3]) is None
+    spaced = extraction.model_copy(
+        update={"records": [extraction.records[0].model_copy(update={"labels": ["HS", "F 1"]})]}
+    )
+    assert readings.applied(spaced, reading, document)[0].records[0].metric == "F 1"  # the extractor's spelling
     # a row printed under the row it varies keeps that row as its subject, and its own label as a condition
     under = extraction.model_copy(update={"records": [extraction.records[1].model_copy(update={"varies": "HS"})]})
     varied = readings.applied(under, reading, document)[0].records[0]
