@@ -206,6 +206,7 @@ def load_public_records(db_path: Path) -> tuple[list[dict[str, Any]], dict[str, 
             [(r[0], r[1], r[2], r[4]) for r in raw_rows],
             sources_rows,
             [(r[0], r[1], r[2]) for r in links_rows],
+            unchecked=True,  # the API holds every public record, a needs_review result too (rule R14)
         )
 
         sources_by_id: dict[str, list[str]] = defaultdict(list)

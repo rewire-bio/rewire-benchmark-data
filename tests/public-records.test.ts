@@ -40,17 +40,18 @@ function promotedBatch(resultStatus: RecordEntry["status"] = "needs_review"): Re
   ];
 }
 
-function pythonPublicIds(records: RecordEntry[]): string[] {
+function pythonPublicIds(records: RecordEntry[], unchecked = false): string[] {
   const payload = JSON.stringify({
     rows: records.map((r) => [r.id, r.kind, r.name, r.status]),
     sources: records.flatMap((r) => r.source_ids.map((s) => [r.id, s])),
     links: records.flatMap((r) => r.links.map((l) => [r.id, l.relation, l.target_id])),
+    unchecked,
   });
   const out = execFileSync(
     "python3",
     [
       "-c",
-      "import json, sys; sys.path.insert(0, 'kb'); from queries import public_ids; d = json.load(sys.stdin); print(json.dumps(sorted(public_ids(d['rows'], d['sources'], d['links']))))",
+      "import json, sys; sys.path.insert(0, 'kb'); from queries import public_ids; d = json.load(sys.stdin); print(json.dumps(sorted(public_ids(d['rows'], d['sources'], d['links'], unchecked=d['unchecked']))))",
     ],
     { input: payload, encoding: "utf8" },
   );
@@ -165,6 +166,27 @@ describe("publicRecords", () => {
     expect(combinedTsIds).not.toContain("cfg-2");
     expect(combinedTsIds).not.toContain("prot-2");
     expect(combinedTsIds).not.toContain("sub-2");
+  });
+
+  it("holds a result the pipeline wrote, and what it rests on, in the graph and the API", () => {
+    const batch = promotedBatch("needs_review");
+    const all = publicRecords(batch, { unchecked: true }).map((r) => r.id).sort();
+    expect(all).toEqual(["cfg-1", "eval-1", "prot-1", "res-1", "src-1", "sub-1"]);
+    expect(all).toEqual(pythonPublicIds(batch, true));
+    expect(publicRecords(promotedBatch("disputed"), { unchecked: true }).map((r) => r.id)).toEqual(["src-1"]);
+    const store = currentRecords(fixture().records) as RecordEntry[];
+    const wide = publicRecords([...store, ...batch], { unchecked: true }).map((r) => r.id).sort();
+    expect(wide).toEqual(pythonPublicIds([...store, ...batch], true));
+  });
+
+  it("changes nothing a board, a use-case claim or a judgement reads when unchecked records are added", () => {
+    const store = currentRecords(fixture().records) as RecordEntry[];
+    const before = publicRecords(store);
+    const after = publicRecords([...store, ...promotedBatch("needs_review")]);
+    expect(after.map((r) => r.id).filter((id) => id !== "src-1")).toEqual(before.map((r) => r.id));
+    const inputs = (published: RecordEntry[]) =>
+      JSON.stringify(deriveUseCaseInputs({ records: store as never, published: published.filter((r) => r.id !== "src-1") as never }));
+    expect(inputs(after)).toEqual(inputs(before));
   });
 
   it("keeps non-public needs_review evaluations out of draft use-case mappings", () => {

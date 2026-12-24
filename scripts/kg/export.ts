@@ -257,14 +257,14 @@ export function recordQuads(mapping: Mapping, record: RecordEntry): string[] {
 }
 
 export function exportQuadLines(mapping: Mapping, records: RecordEntry[]): string[] {
-  return [...new Set(publicRecords(records).flatMap((record) => recordQuads(mapping, record)))].sort();
+  return [...new Set(publicRecords(records, { unchecked: true }).flatMap((record) => recordQuads(mapping, record)))].sort();
 }
 
 /** The part of the graph `records -- add` and `change` check against the shapes: the given
  * records and the records that link to them (checked), plus the records those link to
  * (context, present so links resolve to typed records). The whole store is checked in CI. */
 export function subsetQuadLines(mapping: Mapping, records: RecordEntry[], ids: Iterable<string>) {
-  const quads = new Map(publicRecords(records).map((record) => [record.id, recordQuads(mapping, record)]));
+  const quads = new Map(publicRecords(records, { unchecked: true }).map((record) => [record.id, recordQuads(mapping, record)]));
   const prefix = `<${mapping.base}`;
   const targets = (id: string) => {
     const found = new Set<string>();

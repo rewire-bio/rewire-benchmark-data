@@ -90,7 +90,8 @@ export function buildRelease(
   const releaseKinds = schemaVersion === "1.0" ? legacyKinds : kinds;
   const ordered = [...records].sort((a, b) => a.id.localeCompare(b.id));
   const all = ordered.map((r) => JSON.stringify(r)).join("\n") + "\n";
-  const visible = publicRecords(ordered);
+  // the release holds every public record, a needs_review result too (rule R14)
+  const visible = publicRecords(ordered, { unchecked: true });
   validateRecords(visible);
   if (research) {
     validateResearchData(research, { schema_version: schemaVersion, release_id: "validation", released_at: releasedAt, records: visible, coverage: {} });
