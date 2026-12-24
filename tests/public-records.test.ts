@@ -110,18 +110,24 @@ describe("publicRecords", () => {
       const batch = promotedBatch(resultStatus);
       batch[1].links = [{ relation: "part_of", target_id: "intake-benchmark-b" }];
       batch[2].links.push({ relation: "part_of", target_id: "intake-dataset-a" });
+      batch[2].links.push({ relation: "used_in", target_id: "intake-benchmark-f" });
       return [
         ...batch,
         rec("intake-dataset-a", "dataset", "needs_review"),
         rec("intake-benchmark-b", "benchmark", "needs_review"),
         rec("intake-dataset-c", "dataset", "needs_review"),
-        rec("intake-subset-d", "dataset_subset", "needs_review", [{ relation: "part_of", target_id: "intake-dataset-c" }]),
+        rec("intake-subset-d", "dataset_subset", "needs_review", [
+          { relation: "part_of", target_id: "intake-dataset-c" },
+          { relation: "used_in", target_id: "intake-benchmark-g" },
+        ]),
+        rec("intake-benchmark-f", "benchmark", "needs_review"),
+        rec("intake-benchmark-g", "benchmark", "needs_review"),
         rec("dataset-e", "dataset", "needs_review"),
       ];
     };
     const checked = written("source_checked");
     expect(publicRecords(checked).map((r) => r.id).sort()).toEqual(
-      ["src-1", "prot-1", "sub-1", "cfg-1", "eval-1", "res-1", "intake-dataset-a", "intake-benchmark-b", "dataset-e"].sort(),
+      ["src-1", "prot-1", "sub-1", "cfg-1", "eval-1", "res-1", "intake-dataset-a", "intake-benchmark-b", "dataset-e", "intake-benchmark-f"].sort(),
     );
     expect(publicRecords(checked).map((r) => r.id).sort()).toEqual(pythonPublicIds(checked));
     const unchecked = written("needs_review");

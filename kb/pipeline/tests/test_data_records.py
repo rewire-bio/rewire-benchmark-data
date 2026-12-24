@@ -8,6 +8,10 @@ from kb.pipeline.contracts import DataSource
 STORE = {
     "ds-davis": {"id": "ds-davis", "kind": "dataset", "name": "Davis"},
     "bm-tape": {"id": "bm-tape", "kind": "benchmark", "name": "TAPE"},
+    "ds-kiba-long": {"id": "ds-kiba-long", "kind": "dataset", "name": "KIBA, 229 kinases (Tang 2014)"},
+    "ds-held": {"id": "ds-held", "kind": "dataset_subset", "name": "HeldOutSet v2"},
+    "bm-other": {"id": "bm-other", "kind": "benchmark", "name": "Held-out set"},
+    "m": {"id": "m", "kind": "model", "name": "KIBA"},
 }
 
 
@@ -24,7 +28,7 @@ def candidates(item, catalogue, slot):
 
 def named(data, on, known=None):
     catalogue = types.SimpleNamespace(store=types.SimpleNamespace(records=STORE))
-    return data_records.Named(data, on, catalogue, candidates, "src-x", known)
+    return data_records.Named(data, on, catalogue, candidates, "src-x", STORE if known is None else known)
 
 
 LISTED = [
@@ -86,14 +90,24 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
     fold = data_records.part_id(unseen, "unseen drugs, fold 1")
     # a part of a dataset the store holds: the part is made under the store's record, which is not written again
     cold = data_records.part_id("ds-davis", "Davis cold-target split")
-    assert data.of({"pred_id": "a"}) == {"data": cold, "benchmark": None, "subset": "Davis cold-target split"}
+    assert data.of({"pred_id": "a"}) == {
+        "data": cold,
+        "benchmark": None,
+        "subset": "Davis cold-target split",
+        "within": ["ds-davis"],
+    }
     assert (
         data.records[cold]["links"] == [{"relation": "part_of", "target_id": "ds-davis"}]
         and "ds-davis" not in data.records
     )
     assert data.records[cold]["kind"] == "dataset_subset" and data.records[cold]["status"] == "needs_review"
     # a part of a part of a new dataset: three records, each part of the one above
-    assert data.of({"pred_id": "b"}) == {"data": fold, "benchmark": None, "subset": "unseen drugs, fold 1"}
+    assert data.of({"pred_id": "b"}) == {
+        "data": fold,
+        "benchmark": None,
+        "subset": "unseen drugs, fold 1",
+        "within": [unseen, kiba],
+    }
     assert data.records[fold]["links"] == [{"relation": "part_of", "target_id": unseen}]
     assert data.records[unseen]["links"] == [{"relation": "part_of", "target_id": kiba}]
     made = data.records[kiba]
@@ -107,19 +121,27 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
     assert made["description"] == "Kinase bioactivities."
     assert data.records[unseen]["attributes"]["missing_metadata"] == {"citation": {"reason": "unreported"}}
     # a benchmark alone is no data; a part of a benchmark the store holds is data used in it
-    assert data.of({"pred_id": "c"}) == {"data": None, "benchmark": "bm-tape", "subset": None}
+    assert data.of({"pred_id": "c"}) == {"data": None, "benchmark": "bm-tape", "subset": None, "within": []}
     stability = data_records.part_id("bm-tape", "TAPE stability")
-    assert data.of({"pred_id": "d"}) == {"data": stability, "benchmark": "bm-tape", "subset": "TAPE stability"}
+    assert data.of({"pred_id": "d"}) == {
+        "data": stability,
+        "benchmark": "bm-tape",
+        "subset": "TAPE stability",
+        "within": [],
+    }
     assert data.records[stability]["links"] == [{"relation": "used_in", "target_id": "bm-tape"}]
-    # under a benchmark made here the part carries no link: only the evaluation's protocol keeps that benchmark
+    # so is a part of a benchmark made here, which stays public as long as the part does (rule R11)
     bench = data_records.entry_id("benchmark", "NewBench")
     hard = data_records.part_id(bench, "NewBench hard")
-    assert data.of({"pred_id": "e"}) == {"data": hard, "benchmark": bench, "subset": "NewBench hard"}
-    assert data.records[hard]["links"] == [] and data.records[bench]["attributes"]["introduced_by_source"] is True
+    assert data.of({"pred_id": "e"}) == {"data": hard, "benchmark": bench, "subset": "NewBench hard", "within": []}
+    assert (
+        data.records[hard]["links"] == [{"relation": "used_in", "target_id": bench}]
+        and data.records[bench]["attributes"]["introduced_by_source"] is True
+    )
     assert "accession" not in data.records[bench]["attributes"]["missing_metadata"]
     # a part with no whole is a dataset of its own; a whole the list does not hold is a dataset of that name
     alone = data_records.entry_id("dataset", "Held-out set")
-    assert data.of({"pred_id": "f"}) == {"data": alone, "benchmark": None, "subset": None}
+    assert data.of({"pred_id": "f"}) == {"data": alone, "benchmark": None, "subset": None, "within": []}
     assert data.of({"pred_id": "g"})["data"] and data.of({"pred_id": "g"}) == data.of({"pred_id": "g"})
     outside = data_records.entry_id("dataset", "ChEMBL 33")
     assert data.records[data.of({"pred_id": "h"})["data"]]["links"] == [{"relation": "part_of", "target_id": outside}]
@@ -129,6 +151,7 @@ def test_a_listed_entry_is_matched_in_the_store_before_a_record_is_made():
         "data_entries": 13,
         "data_linked": 2,
         "data_made": len(data.records),
+        "data_made_named_as_stored": 2,
         "values_on_named_data": 9,
         "values_on_a_benchmark_only": 1,
         "values_unnamed": 1,

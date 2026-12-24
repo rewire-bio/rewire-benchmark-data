@@ -838,7 +838,7 @@ def test_an_evaluation_links_to_the_data_the_papers_own_list_names():
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": [
         pred("p1", "0.9", ["Net", "AUROC"], address="r1c1"), pred("p2", "0.8", ["Net", "AUROC"], address="r2c1", context="Table 2"),
         pred("p3", "0.7", ["Net", "AUROC"], address="r3c1", context="Table 3")]}
-    on = {"p1": {"data": "intake-subset-1", "benchmark": "intake-benchmark-1", "subset": "test fold"},
+    on = {"p1": {"data": "intake-subset-1", "benchmark": "intake-benchmark-1", "subset": "test fold", "within": ["ds-whole"]},
           "p2": {"data": None, "benchmark": "intake-benchmark-1", "subset": None}}
     plain = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), data=lambda p: on.get(p["pred_id"]))
@@ -849,6 +849,7 @@ def test_an_evaluation_links_to_the_data_the_papers_own_list_names():
     # a value the list names only a benchmark for, or nothing, keeps the subset made for its protocol
     subsets = [r for r in out["records"] if r["kind"] == "dataset_subset"]
     assert len(subsets) == 2 and "subset" not in second["attributes"]["comparison"]
+    assert all(r["attributes"]["missing_metadata"]["source_dataset"] == {"reason": "unreported"} for r in subsets)
     assert third in [r for r in plain["records"] if r["kind"] == "evaluation"]
     protocols = {r["id"]: r["links"] for r in out["records"] if r["kind"] == "protocol"}
     assert sorted(len(v) for v in protocols.values()) == [0, 1, 1]
@@ -858,8 +859,14 @@ def test_an_evaluation_links_to_the_data_the_papers_own_list_names():
                           records.Vocab(), data=lambda p: on.get(p["pred_id"]))
     assert {x["target_id"] for r in found["records"] if r["kind"] == "evaluation" for x in r["links"] if x["relation"] == "data"} == {"ds-known"}
     assert all("subset" not in r["attributes"]["comparison"] for r in found["records"] if r["kind"] == "evaluation")
+    assert found["counts"]["dataset_list_disagrees"] == 1 and found["counts"]["dataset_from_the_papers_list"] == 0
+    # unless the list names a part of that very dataset: results on a part are not results on the whole
+    part = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {"dataset": "ds-whole"}, records.Vocab(),
+                         data=lambda p: on.get(p["pred_id"]))
+    assert {x["target_id"] for r in part["records"] if r["kind"] == "evaluation" for x in r["links"] if x["relation"] == "data"} == {"intake-subset-1", "ds-whole"}
+    assert part["counts"]["dataset_from_the_papers_list"] == 1 and part["counts"]["dataset_list_disagrees"] == 0
     before = next(r["id"] for r in plain["records"] if r["kind"] == "evaluation" and r["attributes"]["source_locator"] == first["attributes"]["source_locator"])
     kept = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), reuse={before: "old-eval"},
                          data=lambda p: on.get(p["pred_id"]))
     assert kept["counts"]["evaluation_reused"] == 1 and kept["counts"]["dataset_from_the_papers_list"] == 0
-    assert plain["records"] == records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab(), data=lambda p: None)["records"]
+    assert "source_dataset" not in next(r for r in plain["records"] if r["kind"] == "dataset_subset")["attributes"]["missing_metadata"]

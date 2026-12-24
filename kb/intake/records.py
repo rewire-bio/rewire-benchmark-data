@@ -546,7 +546,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
           metrics=None, data=None) -> dict:
     """`data(pred)` says what a value was measured on by the paper's own list of its data
     (kb/pipeline/data_records.py): {"data": a dataset or part record, "benchmark": a benchmark
-    record, "subset": the part's name}, each or all None. The evaluation then links to that data
+    record, "subset": the part's name, "within": the data records above it}, each or all None. The evaluation then links to that data
     record, and no subset is made for its protocol. An evaluation the store already holds
     (`reuse`) keeps the data it has.
     `metrics(headings)` names the metric of headings the writer's own rules cannot name, as
@@ -570,7 +570,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
     counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "beside_the_paper": 0, "no_system_label": 0,
-              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "same_labels_other_panel": 0, "duplicate_other_value": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0, "dataset_from_the_papers_list": 0}
+              "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "reading_subject_overruled": 0, "same_labels_other_panel": 0, "duplicate_other_value": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0, "dataset_from_the_papers_list": 0, "dataset_list_disagrees": 0}
     seen: dict[tuple, str] = {}  # the value first written under each (evaluation, metric, qualifier)
     # What became of each value, for a person reading a run: written (as which result, with the metric
     # and the system label and which rule gave each) or dropped, and why.
@@ -796,9 +796,12 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
 
         dataset = match.get("dataset")
         linked_dataset = bool(dataset)
-        if not dataset and on.get("data"):
+        if on.get("data") and (not dataset or dataset in on.get("within", ())):
+            # the list's record, also over a dataset the link stage found when it names a part of that one
             dataset = on["data"]
             counts["dataset_from_the_papers_list"] += 1
+        elif on.get("data") and dataset != on["data"]:
+            counts["dataset_list_disagrees"] += 1
         named_part = on.get("subset") if dataset == on.get("data") else None
         if not dataset:
             dataset = put({"id": subset_id, "kind": "dataset_subset",
@@ -807,7 +810,9 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
                            "status": "needs_review", "facets": {}, "source_ids": [source_id],
                            "links": [{"relation": "used_in", "target_id": proto_id}],
                            "attributes": {"source_locator": loc, **stamp,
-                                          "missing_metadata": {"split_manifest": {"reason": "unextracted"}}}})
+                                          "missing_metadata": {"split_manifest": {"reason": "unextracted"},
+                                                               # asked of the paper's list of its data, which named none
+                                                               **({"source_dataset": {"reason": "unreported"}} if data else {})}}})
 
         eval_id = f"intake-{work}-eval-{short(config_id, proto_id, dataset)}"
         if eval_id in (reuse or {}):

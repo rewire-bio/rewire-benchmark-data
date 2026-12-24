@@ -161,7 +161,7 @@ export function publicRecords(records: RecordEntry[]): RecordEntry[] {
       }
     }
     for (const l of r.links) {
-      if (l.relation === "part_of") {
+      if (l.relation === "part_of" || l.relation === "used_in") {
         const list = partsByWhole.get(l.target_id);
         if (list) list.push(r);
         else partsByWhole.set(l.target_id, [r]);

@@ -225,7 +225,7 @@ def public_ids(rows, sources, links) -> set[str]:
     """The records the graph holds: not excluded or disputed, a result only once checked,
     a needs_review evaluation only with a public result, a needs_review configuration, protocol or
     dataset_subset only with a public evaluation linking to it, a needs_review dataset or benchmark
-    the pipeline wrote (id `intake-...`) only with a public evaluation or a public part linking to
+    the pipeline wrote (id `intake-...`) only with a public evaluation, a public part or public data used in it linking to
     it, and nothing that cites or links to a record left out. rows are (id, kind, name, status)."""
     kind_of = {r: kind for r, kind, _, _ in rows}
     status_of = {r: status for r, _, _, status in rows}
@@ -246,7 +246,7 @@ def public_ids(rows, sources, links) -> set[str]:
         if kind_of.get(from_id) == "evaluation":
             target_evals[to_id].add(from_id)
             eval_targets[from_id].add(to_id)
-        if relation == "part_of":
+        if relation in ("part_of", "used_in"):  # a part of a dataset, a protocol or the data of a benchmark
             whole_parts[to_id].add(from_id)
             part_wholes[from_id].add(to_id)
     blocked = {r for r, kind, _, status in rows if status in ("excluded", "disputed")

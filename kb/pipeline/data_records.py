@@ -30,6 +30,7 @@ REPORTED = (
     "data_entries",
     "data_linked",
     "data_made",
+    "data_made_named_as_stored",
     "values_on_named_data",
     "values_on_a_benchmark_only",
     "values_unnamed",
@@ -80,6 +81,7 @@ class Named:
         self.resolved: dict[str, tuple[str, str]] = {}  # entry name to (record id, record kind)
         self.records: dict[str, dict] = {}  # the records made, by id
         self.linked: set[str] = set()  # entries the store already holds
+        self.names: list[tuple[bool, str]] | None = None  # the store's data and benchmark names, read once
         self.counts = {"values_on_named_data": 0, "values_on_a_benchmark_only": 0, "values_unnamed": 0}
 
     def stored(self, entry: DataSource) -> str | None:
@@ -90,6 +92,23 @@ class Named:
             if rank[0] >= WHOLE_NAME:
                 return entity
         return None
+
+    def also_stored(self, record: dict) -> bool:
+        """Whether the store holds a record of the same group whose name holds this made record's
+        name as whole words, or begins with it written together ("CAMEO2022, 183 proteins")."""
+        if self.names is None:
+            self.names = [
+                (r.get("kind") == "benchmark", f" {normal(r.get('name') or '')} ")
+                for r in self.known.values()
+                if r.get("kind") in ("benchmark", *DATA_KINDS)
+            ]
+        name = normal(record["name"])
+        joined = name.replace(" ", "")
+        return any(
+            f" {name} " in stored or (len(joined) >= 4 and stored.replace(" ", "").startswith(joined))
+            for benchmark, stored in self.names
+            if benchmark == (record["kind"] == "benchmark")
+        )
 
     def record(self, name: str, seen: frozenset[str] = frozenset()) -> tuple[str, str]:
         """The record of a listed name, as (id, kind): matched in the store first, else made, its
@@ -109,13 +128,9 @@ class Named:
         if whole and whole != name and whole not in seen:
             parent, parent_kind = self.record(whole, seen | {name})
             record_id = part_id(parent, entry.name)
-            # A part belongs to data of its own group (rule R9). Under a benchmark the store holds
-            # it is data used in that benchmark; under a benchmark made here it carries no link,
-            # since only an evaluation assessed under that benchmark keeps the benchmark public.
-            if parent_kind in DATA_KINDS:
-                links = [{"relation": "part_of", "target_id": parent}]
-            elif whole in self.linked:
-                links = [{"relation": "used_in", "target_id": parent}]
+            # a part belongs to data of its own group (rule R9); under a benchmark it is data used
+            # in it, which keeps a benchmark made here public as long as the part is (rule R11)
+            links = [{"relation": "part_of" if parent_kind in DATA_KINDS else "used_in", "target_id": parent}]
         else:
             # a part whose whole the paper does not name stands as a dataset of its own
             kind = "dataset" if kind == "dataset_subset" else kind
@@ -159,7 +174,8 @@ class Named:
 
     def of(self, pred: dict) -> dict | None:
         """What a value was measured on: {"data": the most specific data record or None,
-        "benchmark": a benchmark it names or None, "subset": the part's name or None}. None when
+        "benchmark": a benchmark it names or None, "subset": the part's name or None, "within": the
+        data records above it}. None when
         the list names nothing for the value."""
         names = self.on.get(pred["pred_id"]) or []
         if not names:
@@ -173,6 +189,8 @@ class Named:
             "data": data[1] if data else None,
             "benchmark": benchmark,
             "subset": data[0] if data and data[2] == "dataset_subset" else None,
+            # the data records the named one lies within: a dataset the link stage found among them agrees
+            "within": [rid for _, rid, kind in found if kind in DATA_KINDS and (not data or rid != data[1])],
         }
 
     def summary(self) -> dict[str, int]:
@@ -181,6 +199,8 @@ class Named:
             "data_entries": len(self.entries),
             "data_linked": len(self.linked),
             "data_made": len(self.records),
+            # made records the store holds under the same name inside a longer one: likely second copies
+            "data_made_named_as_stored": sum(self.also_stored(r) for r in self.records.values()),
             **self.counts,
         }
 
