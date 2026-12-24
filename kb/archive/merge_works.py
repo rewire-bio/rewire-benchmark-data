@@ -19,6 +19,7 @@ It is done in an order that can stop anywhere without losing a file:
 3. `proof` reads a fresh copy of the bucket and says what it shows.
 
     merge_works.py plan  --existing <archive> --approved <list> --extras <extras.jsonl> --date <YYYY-MM-DD>
+    merge_works.py copies --existing <archive>      # unidentified works that are copies, as lines for a list
     merge_works.py purge --root <copy of archive/> --approved <list> --out <folder> --date <YYYY-MM-DD>
     merge_works.py proof --root <copy of archive/> --purged <purge.json>
 """
@@ -69,7 +70,36 @@ def refuse(row: dict, archived: dict[str, dict], going: set[str]) -> str | None:
     lost = sorted({w["sha256"] for w in goes["work"].get("withdrawn") or []} & here)
     if lost:
         return f"it withdrew {lost[0][:12]}, which the staying work holds as a file"
+    back = sorted({w["sha256"] for w in stays["work"].get("withdrawn") or []} & {f["sha256"] for f in goes["work"]["files"]})
+    if back:
+        return f"it holds {back[0][:12]}, which the staying work withdrew: withdraw that file from it first (section 4.8)"
     return None
+
+
+RANK = ("doi", "arxiv", "pmc")
+
+
+def copies(archived: dict[str, dict]) -> tuple[list[dict], list[str]]:
+    """Each unidentified work whose every file an identified work already holds, with that work:
+    lines for a list, and the works left out because two works of the same standing hold the file."""
+    holders: dict[str, set[str]] = {}
+    for work_id, a in archived.items():
+        if a["work"]["kind"] != "unidentified":
+            for f in a["work"]["files"]:
+                holders.setdefault(f["sha256"], set()).add(work_id)
+    rows, unclear = [], []
+    for work_id, a in sorted(archived.items()):
+        files = [f["sha256"] for f in a["work"]["files"]]
+        if a["work"]["kind"] != "unidentified" or not files:
+            continue
+        held_by = set.intersection(*(holders.get(sha, set()) for sha in files))
+        ranked = sorted(held_by, key=lambda w: (RANK.index(w.split(":")[0]) if w.split(":")[0] in RANK else len(RANK), w))
+        first = [w for w in ranked if w.split(":")[0] == ranked[0].split(":")[0]] if ranked else []
+        if len(first) == 1:
+            rows.append({"goes": work_id, "stays": first[0], "reason": "copy-of-a-file"})
+        elif first:
+            unclear.append(f"{work_id}: held by {', '.join(first)}")
+    return rows, unclear
 
 
 def plan(archived: dict[str, dict], rows: list[dict], date: str) -> tuple[list[dict], dict]:
@@ -213,7 +243,7 @@ def proof(root: Path, purged: list[dict]) -> tuple[list[str], list[str]]:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("plan", "keys", "purge", "proof"))
+    ap.add_argument("command", choices=("plan", "keys", "copies", "purge", "proof"))
     ap.add_argument("--existing", type=Path)
     ap.add_argument("--approved", type=Path)
     ap.add_argument("--extras", type=Path)
@@ -226,6 +256,11 @@ def main(argv: list[str] | None = None) -> int:
         lines, wrong = proof(a.root, json.loads(a.purged.read_text())["removed"])
         print("\n".join([*lines, *wrong, json.dumps({"merges_checked": len(lines), "wrong": len(wrong)}, sort_keys=True)]))
         return 1 if wrong else 0
+    if a.command == "copies":
+        rows, unclear = copies(migrate.load_archive(a.existing))
+        print("\n".join([*("\t".join(("copy", r["goes"], r["stays"], r["reason"])) for r in rows), *(f"unclear: {u}" for u in unclear),
+                         json.dumps({"copies": len(rows), "unclear": len(unclear)}, sort_keys=True)]))
+        return 0
     rows = read_approved(a.approved)
     if a.command == "purge":
         report = purge(a.root, a.out, rows, a.date)

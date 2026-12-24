@@ -156,6 +156,11 @@ jobs:
               --report "$RUNNER_TEMP/withdraw.json" --date "$(date -u +%F)" | tee "$RUNNER_TEMP/withdraw.txt"
             { echo '### Withdrawal plan'; tail -n 1 "$RUNNER_TEMP/withdraw.txt"; } >> "$GITHUB_STEP_SUMMARY"
           fi
+          # The unidentified works that are byte copies of a file an identified work holds, as lines for
+          # a merge list (section 4.9). Printed only: a list is committed and approved before it is used.
+          python kb/archive/merge_works.py copies --existing "$RUNNER_TEMP/existing" > "$RUNNER_TEMP/copies.txt"
+          tail -n 1 "$RUNNER_TEMP/copies.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/copies.txt"
           # Record each approved merge on the work that stays (section 4.9). The build then writes a
           # version of it that holds the going work's files; the going work's folder goes in the last step.
           if [ -n "$MERGE" ]; then
