@@ -1,6 +1,6 @@
 """Score a method's rows on the outside benchmark sets.
 
-usage: score.py --pred <predictions dir> [--sets metalead,enzyme] [--split dev|test] [--detail] [--label TEXT]
+usage: outside_score.py --pred <predictions dir> [--sets metalead,enzyme] [--split dev|test] [--detail] [--label TEXT]
 
 Predictions are read from <predictions dir>/<set>/<paper id>.jsonl (see scoring.py for the row format).
 The answer keys are not in the repository: the JSON file OUTSIDE_BENCH names maps each set to the

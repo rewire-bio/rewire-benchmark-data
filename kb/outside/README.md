@@ -12,8 +12,8 @@ step. Three sets, each with tuning (dev) papers and unseen test papers:
 The keys and the papers are not in this repository. `OUTSIDE_BENCH` names a JSON file that maps each
 set to the folder holding its key, split and papers.
 
-    OUTSIDE_BENCH=<file> python kb/outside/score.py --pred <predictions dir>            # dev papers
-    OUTSIDE_BENCH=<file> python kb/outside/score.py --pred <dir> --split test --label "what was run"
+    OUTSIDE_BENCH=<file> python kb/outside/outside_score.py --pred <predictions dir>            # dev papers
+    OUTSIDE_BENCH=<file> python kb/outside/outside_score.py --pred <dir> --split test --label "what was run"
     python kb/outside/adapt_pipeline.py <set> <pipeline root> <predictions dir>          # rows from a pipeline root
 
 A method writes one JSON line per row to `<predictions dir>/<set>/<paper id>.jsonl`; `scoring.py`
