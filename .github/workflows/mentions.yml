@@ -86,7 +86,8 @@ jobs:
       - name: Install the tagger
         if: inputs.tagger != ''
         # Not a project dependency: only this job needs it. --no-sync below keeps it installed.
-        run: uv pip install --torch-backend cpu gliner==0.2.31
+        # sentencepiece, protobuf and tiktoken: the model's tokenizer file needs them to load.
+        run: uv pip install --torch-backend cpu gliner==0.2.31 sentencepiece protobuf tiktoken
       - name: Pull the bucket index, the papers' files and the stored mentions
         run: |
           mkdir -p "$ROOT/index" "$ROOT/objects"
