@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { asProcess, runScript } from "./helpers/run-script";
 import { RefreshStore, digest } from "../scripts/refresh/store";
 const writeUseCases = (cases: object[]) => {
   const file = store.file("data/entities/use-cases.jsonl");
@@ -171,20 +171,11 @@ describe("refresh scope amendments and retained evidence", () => {
     expect(store.publicData().runs[0].status).toBe("completed");
   });
 
-  it("returns actionable CLI exit code 2 for blocked and overdue maintenance", () => {
+  it("returns actionable CLI exit code 2 for blocked and overdue maintenance", async () => {
     const run = store.begin("2026-10", ["genomics"], baseline);
     store.write("maintenance/report.json", report(["genomics"]));
     store.finish(run.id, "maintenance/report.json", "blocked");
-    const result = spawnSync(
-      process.execPath,
-      [
-        path.join(repository, "node_modules/tsx/dist/cli.mjs"),
-        path.join(repository, "scripts/refresh/cli.ts"),
-        "check-due",
-      ],
-      { cwd: root, encoding: "utf8", timeout: 15_000 },
-    );
-    expect(result.error).toBeUndefined();
+    const result = asProcess(await runScript(path.join(repository, "scripts/refresh/cli.ts"), { cwd: root, args: ["check-due"] }));
     expect(result.stderr).toBe("");
     expect(result.status).toBe(2);
     const payload = JSON.parse(result.stdout);

@@ -1095,7 +1095,7 @@ def test_an_upload_of_links_alone_is_filed(tmp_path):
     (tmp_path / "index/files.jsonl").write_text(json.dumps({"work_id": "doi:10.1/y", "path": "archive/a.xml", "role": "article-xml"}) + "\n")
     (tmp_path / "archive").mkdir()
     (tmp_path / "archive/a.xml").write_bytes(b"<p>Code availability: our code is at https://github.com/Lab/MyTool.</p>")
-    backfill_repos.run(tmp_path / "index", tmp_path, tmp_path, "2026-12-23", lambda url, **kw: (200, "text/html", b"ok", url))
+    backfill_repos.run(tmp_path / "index", tmp_path, tmp_path, "2026-12-23", lambda url, **kw: (200, "text/html", b"ok", url), say=lambda *a, **k: None)
     up = tmp_path / "inbox/2026-12-23/repo-links-0001"
     filed, report = ingest.ingest_upload(up, "2026-12-23/repo-links-0001", tmp_path / "objects-in", CREATED)
     assert report["status"] == "filed" and filed["files"] == [] and filed["title"] == "A tool"

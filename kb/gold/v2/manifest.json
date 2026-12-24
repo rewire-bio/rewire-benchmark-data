@@ -1,0 +1,68 @@
+{
+ "set": "v2",
+ "protocol_version": "1.2",
+ "status": "single-annotator",
+ "annotator": {
+  "name": "fable",
+  "model": "claude-fable-5-2",
+  "effort": "high"
+ },
+ "created_utc": "2026-12-23",
+ "selection_papers_sha256": "c4e74ede9a14b6e50bec151c97c57674464a1ef3aeabe639317adc10df755c06",
+ "gold_set_sha256": "1f814863890871382c57e947492049a0e1452e91fe8d665cfa120d6ed3379624",
+ "gold_set_sha256_of": "lines '<paper_id> <sha256 of gold.jsonl>' in paper_id order, joined by newline",
+ "aggregate": {
+  "papers": 15,
+  "cells": 12042,
+  "by_category": {
+   "baseline-or-placeholder": 5,
+   "change-or-difference": 347,
+   "count-or-descriptive": 1788,
+   "derived-aggregate": 215,
+   "empty-or-na": 193,
+   "other": 1315,
+   "parameter-or-setting": 354,
+   "qualitative-result": 433,
+   "rank": 55,
+   "result": 7337
+  },
+  "by_locator_kind": {
+   "figure": 1699,
+   "markup_table": 1032,
+   "pdf_table": 3014,
+   "spreadsheet": 5339,
+   "text": 958
+  },
+  "end_to_end": {
+   "primary_cells": 8387,
+   "scored_cells": 1649,
+   "papers_with_scored_cells": 12
+  },
+  "source_audit": {
+   "all": {
+    "confirmed": 10536,
+    "not checkable": 1088,
+    "unconfirmed": 418
+   },
+   "figure": {
+    "confirmed": 611,
+    "not checkable": 1088
+   },
+   "markup_table": {
+    "confirmed": 1032
+   },
+   "pdf_table": {
+    "confirmed": 2602,
+    "unconfirmed": 412
+   },
+   "spreadsheet": {
+    "confirmed": 5339
+   },
+   "text": {
+    "confirmed": 952,
+    "unconfirmed": 6
+   }
+  }
+ },
+ "privacy_note": "The gold and every per-paper count stay out of the repository."
+}

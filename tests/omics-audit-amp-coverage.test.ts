@@ -1,11 +1,10 @@
+import { asProcess, runScript } from "./helpers/run-script";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
-import { buildUseCaseArtifact, mappingEvidenceHash, useCaseDeclaration } from "../shared/omics/use-cases";
+import { fixture, reviewedInputs } from "./fixtures/use-case";
+import { buildUseCaseArtifact, useCaseDeclaration } from "../shared/omics/use-cases";
 import { auditUseCaseCoverage, loadCoverageAudit } from "../scripts/omics/audit-amp-coverage";
 
 describe("use-case coverage audit", () => {
@@ -64,7 +63,7 @@ describe("use-case coverage audit", () => {
     expect(auditFixture(snapshot, [], [])).toEqual([]);
   });
 
-  it("fails for missing build, declaration or declared artifact", () => {
+  it("fails for missing build, declaration or declared artifact", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "amp-audit-"));
     try {
       expect(() => loadCoverageAudit(root)).toThrow("No built release found");
@@ -75,7 +74,7 @@ describe("use-case coverage audit", () => {
       expect(() => loadCoverageAudit(root)).toThrow("declares no use-case coverage");
       fs.writeFileSync(manifest, JSON.stringify({ release_id: "release", coverage: { use_cases: {} } }));
       expect(() => loadCoverageAudit(root)).toThrow("Missing use-cases.json");
-      const cli = spawnSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, path.resolve("scripts/omics/audit-amp-coverage.ts"), "--json"], { cwd: root, encoding: "utf8" });
+      const cli = asProcess(await runScript("scripts/omics/audit-amp-coverage.ts", { cwd: root, args: ["--json"] }));
       expect(cli.status).toBe(1);
       expect(cli.stderr).toContain("Missing use-cases.json");
       expect(cli.stdout).toBe("");
@@ -87,7 +86,7 @@ describe("use-case coverage audit", () => {
       const artifactDir = path.join(root, "public/omics/releases", snapshot.release_id);
       fs.mkdirSync(artifactDir, { recursive: true });
       fs.writeFileSync(path.join(artifactDir, "use-cases.json"), JSON.stringify(artifact));
-      const success = spawnSync(process.execPath, ["--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, path.resolve("scripts/omics/audit-amp-coverage.ts"), "--json"], { cwd: root, encoding: "utf8" });
+      const success = asProcess(await runScript("scripts/omics/audit-amp-coverage.ts", { cwd: root, args: ["--json"] }));
       expect(success.status).toBe(0);
       const report = JSON.parse(success.stdout);
       expect(report.release_id).toBe(snapshot.release_id);
@@ -96,55 +95,6 @@ describe("use-case coverage audit", () => {
   });
 });
 
-function fixture() {
-    const snapshot = {
-      schema_version: "1.1" as const,
-      release_id: "2026-10-05-aaaaaaaaaaaa",
-      released_at: "2026-10-05T00:00:00Z",
-      coverage: {},
-      records: [
-        { id: "src-1", kind: "source", name: "Source", description: "d", status: "source_checked",
-          facets: {}, source_ids: [], links: [], attributes: { url: "https://example.org", version: "1", retrieved_at: "2026-10-01T00:00:00Z" } },
-        { id: "protocol-1", kind: "protocol", name: "Protocol", description: "d", status: "source_checked",
-          facets: {}, source_ids: ["src-1"], links: [], attributes: { version: "1", task: "t", scope_note: "n", missing_metadata: [] } },
-        { id: "config-1", kind: "configuration", name: "Config", description: "d", status: "source_checked",
-          facets: {}, source_ids: ["src-1"], links: [], attributes: { version: "1", reported_name: "Config", missing_metadata: [] } },
-        { id: "eval-1", kind: "evaluation", name: "Evaluation", description: "d", status: "source_checked",
-          facets: {}, source_ids: ["src-1"], links: [{ relation: "protocol", target_id: "protocol-1" }, { relation: "configuration", target_id: "config-1" }],
-          attributes: { origin: "author_reported", protocol: "protocol-1", version: "1", comparison: {}, missing_metadata: [] } },
-        { id: "result-1", kind: "result", name: "Result", description: "d", status: "source_checked",
-          facets: {}, source_ids: ["src-1"], links: [{ relation: "evaluation", target_id: "eval-1" }],
-          attributes: {
-            printed_value: "not reported", numeric_value: null, metric: "m", metric_direction: "unknown",
-            unit: null, uncertainty: null, source_locator: "p1",
-            review: { method: "automated_source_review", reviewer: "test", reviewed_at: "2026-10-01T00:00:00Z", notes: "n" },
-            missing_metadata: [],
-          } },
-      ],
-    } as any;
-    const useCase = {
-      id: "uc-1", slug: "uc-1", title: "Case", question: "Q?", area: "area",
-      contexts: ["research"], search_terms: [], intended_users: ["u"], decision: "d",
-      inputs: ["i"], output: "o", setting: "s", exclusions: [],
-      clinical_scope: "c", evidence_gaps: [],
-      citations: [{ source_id: "src-1", locator: "p1" }],
-      review: { method: "automated_source_review", actor: "test", reviewed_at: "2026-10-01T00:00:00Z", note: "n" },
-      planned_work: [],
-    };
-    const draftMapping = {
-      id: "map-1", use_case_id: "uc-1", lifecycle: "active" as const, revision: 1, reason: "r",
-      protocol_id: "protocol-1", evaluation_ids: ["eval-1"], endpoint: "e", relevance: "direct" as const,
-      rationale: "r", constraints: [], limitations: [],
-      citations: [{ source_id: "src-1", locator: "p1" }],
-      review: { method: "automated_source_review" as const, actor: "test", reviewed_at: "2026-10-01T00:00:00Z", note: "n" },
-    };
-    return { snapshot, useCase, draftMapping };
-}
-function reviewedInputs(snapshot: any, use_cases: any[], mappings: any[]) {
-  return { schema_version: "1.0" as const, use_cases, mappings: mappings.map((mapping) => ({
-    ...mapping, evidence_sha256: mappingEvidenceHash(snapshot, use_cases.find((u) => u.id === mapping.use_case_id), mapping),
-  })) };
-}
 function auditFixture(snapshot: any, cases: any[], mappings: any[]) {
   const inputs = reviewedInputs(snapshot, cases, mappings);
   return auditUseCaseCoverage(snapshot, buildUseCaseArtifact(snapshot, inputs), useCaseDeclaration(inputs));
