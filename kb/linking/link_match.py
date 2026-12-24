@@ -203,10 +203,16 @@ def system_label(item: dict, catalogue: Catalogue, entity: str | None) -> str | 
     return None
 
 
+TABLE_PART = re.compile(r"^(.*?\b(?:table|figure) [^;]*)(?:;|$)")
+
+
 def table_of(item: dict) -> tuple:
-    """Mentions that sit in one table and are laid out alike: same paper, same start of the
-    locator (up to its first comma, "Table 4" or a sheet name) and the same number of labels."""
-    return item["paper"], item["locator"].split(",")[0].strip(), len(item["labels"])
+    """Mentions that sit in one table and are laid out alike: same paper, same table and the same
+    number of labels. The table is the locator up to the end of its table or figure part
+    ("file a.pdf; table Table 4", with the row and column parts that follow left out), or up to
+    its first comma where it has no such part ("Table 4, row 2", a sheet name)."""
+    part = TABLE_PART.match(item["locator"])
+    return item["paper"], (part.group(1) if part else item["locator"].split(",")[0]).strip(), len(item["labels"])
 
 
 def decisions(items: list[dict], predictions: dict[str, dict], catalogue: Catalogue) -> dict[str, dict]:

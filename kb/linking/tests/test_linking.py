@@ -455,6 +455,12 @@ def test_decisions_name_the_label_that_holds_the_system():
     placed = match.decisions(table, {r["id"]: match.ranked(r, catalogue) for r in table}, catalogue)
     assert placed["11"] == {"system": None, "system_label": "Qzxv Wkjp", "by": "position"}
     assert placed["20"]["system_label"] is None
+    # the pipeline's locators name the row and the column after the table: one table all the same
+    cells = [{**base, "id": str(n), "locator": f"file a.pdf; table Table 13; row Arabic; column {name}", "labels": ["Arabic", name]}
+             for n, name in enumerate(["AlphaFold 3", "Qzxv Wkjp"], 30)]
+    cells.append({**base, "id": "40", "locator": "file a.pdf; sentence \"x\"", "labels": ["Arabic", "Qzxv Wkjp"]})
+    placed = match.decisions(cells, {r["id"]: match.ranked(r, catalogue) for r in cells}, catalogue)
+    assert placed["31"]["system_label"] == "Qzxv Wkjp" and placed["31"]["by"] == "position" and placed["40"]["system_label"] is None
     assert match.system_label(rows[1], catalogue, got["1"]["system"]) is None
 
 

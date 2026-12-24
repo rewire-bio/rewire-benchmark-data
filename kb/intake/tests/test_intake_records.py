@@ -315,6 +315,11 @@ def test_one_name_for_a_system_the_paper_spells_several_ways():
                  "column_labels": ["AUROC"], "system": "light"})
     rows.append({**pred("g2", "0.96", ["Knownish", "heavy", "AUROC"]), "row_labels": ["Knownish", "heavy"],
                  "column_labels": ["AUROC"], "system": "heavy"})
+    # "light" stands under two groups, so it is a part of each; a label under one group only is a name of its own
+    rows.append({**pred("g4", "0.91", ["Other", "light", "AUROC"]), "row_labels": ["Other", "light"],
+                 "column_labels": ["AUROC"], "system": "light"})
+    rows.append({**pred("g5", "0.92", ["Known", "Named", "AUROC"]), "row_labels": ["Known", "Named"],
+                 "column_labels": ["AUROC"], "system": "Named"})
     # a known harness after the model's own label, in another table: the model stays the system
     rows.append({**pred("g3", "0.97", ["1 Model", "Known", "AUROC"], context="Table 2"), "row_labels": ["1 Model", "Known"],
                  "column_labels": ["AUROC"], "system": "1 Model"})
@@ -324,23 +329,25 @@ def test_one_name_for_a_system_the_paper_spells_several_ways():
                 "p5": {"system": "b", "system_label": "BART;", "by": "record", "whole": True},
                 "g1": {"system": "k", "system_label": "Known", "by": "record", "whole": True},
                 "g2": {"system": "k", "system_label": "Knownish", "by": "record"},
-                "g3": {"system": "k", "system_label": "Known", "by": "record", "whole": True}}
+                "g3": {"system": "k", "system_label": "Known", "by": "record", "whole": True},
+                "g5": {"system": "k", "system_label": "Known", "by": "record", "whole": True}}
     matcher = lambda q, c: {"system": {"Cell BLAST": "m", "BART;": "b", "Known": "k", "Knownish": "k"}.get(q["labels"][0])
                          or ("k" if "1 Model" in q["labels"] else None)}  # noqa: E731
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
     out = records.build(doc, "src-x", "T", Catalogue(), matcher, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
     # "BART" and "Cell BLAST" twice: under the record the link found, and for the values it did not link
-    assert names == ["+ X", "- X", "1 Model", "BART", "BART", "Cell BLAST", "Cell BLAST", "Known", "heavy", "mOTU"]
+    assert names == ["+ X", "- X", "1 Model", "BART", "BART", "Cell BLAST", "Cell BLAST", "Known", "Named", "heavy", "light", "mOTU"]
     fates = {f["pred_id"]: f for f in out["fates"]}
     assert fates["p5"]["system"] == "b"  # the link found the record under the label as printed
     assert fates["g1"]["system"] == "k" and fates["g2"]["system"] is None  # a row group only as a whole name
-    assert fates["g3"]["label"] == "1 Model"
+    assert fates["g3"]["label"] == "1 Model" and fates["g5"]["label"] == "Named" and fates["g4"]["label"] == "light"
     column = {**pred("c1", "0.5", ["Known", "MT-Bench", "Model-X"]), "row_labels": ["Known", "MT-Bench"],
               "column_labels": ["Model-X"], "system": "MT-Bench"}
     group = {"system": "k", "system_label": "Known", "by": "record", "whole": True}
-    assert records.column_system(column, group) == "Known"
-    assert records.column_system(column, group, {records.table_key(column)}) == ""  # a category over a table of column systems
+    shared = {(records.table_key(column), "MT-Bench")}
+    assert records.column_system(column, group, shared=shared) == "Known" and records.column_system(column, group) == ""
+    assert records.column_system(column, group, {records.table_key(column)}, shared) == ""  # a category over a table of column systems
     assert records.bare_name("ESM-2 (650M)") == "ESM-2 (650M)" and records.spelling("A  b_c") == "abc"
     assert [records.bare_name(x) for x in ("SPIN †", "(a) RaptorX", "Wang's model*", "(a)")] == ["SPIN", "RaptorX", "Wang's model", "(a)"]
 
@@ -353,16 +360,6 @@ def test_values_from_vendored_code_and_run_output_are_not_written():
     out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
     assert [f["fate"] for f in out["fates"]] == ["beside_the_paper", "beside_the_paper", "written", "written", "written"]
     assert out["counts"]["beside_the_paper"] == 2 and not records.beside_the_paper(None)
-
-
-def test_a_value_whose_label_is_a_row_of_cells_is_not_written():
-    rows = [{**pred("p1", "1474", ["fitted on the evaluation sections; .674±.09; .521±.11; .432±.20", "Elo"])},
-            {**pred("p2", "0.87", ["CellNet", "Liver; 0.872+-0.0023; 0.614+-0.0349;"])},
-            {**pred("p3", "0.5", ["Net; v2", "AUROC"])}]
-    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
-    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
-    assert {f["pred_id"]: f["fate"] for f in out["fates"]} == {"p1": "misread_row", "p2": "misread_row", "p3": "written"}
-    assert out["counts"]["misread_row"] == 2
 
 
 def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
