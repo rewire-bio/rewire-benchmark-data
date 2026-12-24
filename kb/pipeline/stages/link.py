@@ -302,7 +302,7 @@ class LinkStage(Stage):
                 return session.ask(model, prompt, content, schema, 0, effort="low", max_tokens=RESOLVE_TOKENS)["data"]
 
             return resolve.resolve_paper(
-                left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names
+                left, index, work.title or "", paper, cat, cat.store.records, ask, known, match_names, subjects
             )
 
         # With the matching agent on, step two can look in the knowledge graph (match_agent.py); the
@@ -318,11 +318,18 @@ class LinkStage(Stage):
         # about the links it made on thin grounds, which stand unless the model reads another system.
         out = {item["id"]: ranked(item, cat) for item in items}
         # A value a table reading gave a subject (kb/pipeline/readings.py) is linked like any other,
-        # with one more ground for doubt: the free matcher tries every label of a value, and a record
-        # it found in a label the reading does not call the subject (a dataset's name, a setting) is
-        # asked about. The two steps then read the subject label alone (resolve.asked_of).
-        told = [rec for rec in extraction.records if readings.told(rec) and rec.system]
-        named_by_reading = {rec.pred_id: resolve.squash(rec.system) for rec in told}
+        # from the labels the extractor gave it, so the questions asked are the ones asked without a
+        # reading. The reading adds two things. A record the free matcher found in a label the reading
+        # does not call the subject (a dataset's name, a setting) is asked about; and of the names
+        # step one read for a value's labels, the one read for the subject label is taken first.
+        reading = inputs.get("read")
+        told = (
+            readings.applied(extraction, reading, structured.document)[0].records
+            if isinstance(reading, Reading)
+            else []
+        )
+        subjects = {rec.pred_id: rec.system for rec in told if readings.told(rec) and rec.system}
+        named_by_reading = {pred_id: resolve.squash(subject) for pred_id, subject in subjects.items()}
         unsure = doubted(items, out, cat)
         match = legacy.module("link_match")
         for item in items:
@@ -343,7 +350,7 @@ class LinkStage(Stage):
             found["system"] for pred_id, found in out.items() if found.get("system") and pred_id not in unsure
         )
         known = tuple(system for system, _ in linked.most_common(KNOWN))
-        named = self.paid(ctx, work_on) if (left or told) and items else {}
+        named = self.paid(ctx, work_on) if left and items else {}
         for pred_id, found in named.items():
             if found.get("other_row"):
                 # the only names the model read for its labels are another row's: a link made on
@@ -394,9 +401,6 @@ class LinkStage(Stage):
         if isinstance(structured, Structured):
             # a row printed under the row it varies gets that row's name (kb/pipeline/headings.py)
             extraction = headings.told_apart(extraction, structured.document)
-            reading = inputs.get("read")
-            if isinstance(reading, Reading):
-                extraction, _ = readings.applied(extraction, reading, structured.document)
         cat = ctx.settings.get("catalogue", catalogue)()
         matcher_name = self.settings()["matcher"]
         paper = store_paper(work, cat)

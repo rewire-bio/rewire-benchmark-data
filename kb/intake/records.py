@@ -631,14 +631,17 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             metric, read_from, metric_label = pred["reading"]["concept"], "reading", pred["metric"].strip()
         printed_metric = ""
         direction = None
-        chosen = decided.get(pred["pred_id"]) or {}
+        # A table read as a whole says which label is the subject: the rules that find the system's
+        # label by position, column or vote are not asked, and the link's record is its parent.
+        by_reading = bool(pred.get("reading")) and bool((pred.get("system") or "").strip())
+        chosen = {} if by_reading else decided.get(pred["pred_id"]) or {}
         if chosen.get("by") == "position" and not (
                 voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column)
                 and numeric(chosen["system_label"])[0] is None and not vocab.heading(chosen["system_label"])):  # "1", "n"
             chosen = {**chosen, "system_label": None, "by": None}
-        if read := read_column(pred, chosen, matches[pred["pred_id"]].get("system_name") or ""):
+        if read := "" if by_reading else read_column(pred, chosen, matches[pred["pred_id"]].get("system_name") or ""):
             chosen = {**chosen, "system_label": read, "by": "reading", "whole": True}
-        elsewhere = read or column_system(pred, chosen, by_column, shared)
+        elsewhere = "" if by_reading else read or column_system(pred, chosen, by_column, shared)
         in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
         # with the system in the column, what the value measures is named by its other labels
         measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]

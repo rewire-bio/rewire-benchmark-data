@@ -151,22 +151,13 @@ def table_of(value: ExtractedValue, index: Index) -> tuple[str, str]:
     return ("store", place[0]) if place else ("extractor", value.table_ref or "")
 
 
-def asked_of(value: ExtractedValue) -> list[str]:
-    """The labels step one is asked about for a value: all of them, or only its subject when the
-    reading of its table said which label that is (kb/pipeline/readings.py). The reading settles
-    where the subject is printed; what system that label stands for is still read from the paper,
-    since a row called "TF" or "- hit labels" is a setting of a system named elsewhere."""
-    told = (value.model_extra or {}).get("reading") and value.system
-    return [value.system] if told else labels_of(value)
-
-
 def grouped(values: list[ExtractedValue], tables: dict[str, tuple[str, str]]) -> dict[tuple[str, str], dict]:
     """Values by table, then by each label they carry. A table is the one the store holds the value
     in, or else the table the extractor named, or else none; a label is one question however many
     values carry it, so a table of a thousand rows under five tools asks about five tools."""
     groups: dict[tuple[str, str], dict[str, list[ExtractedValue]]] = defaultdict(lambda: defaultdict(list))
     for value in values:
-        for label in asked_of(value):
+        for label in labels_of(value):
             groups[tables[value.pred_id]][label].append(value)
     return groups
 
@@ -250,7 +241,7 @@ def match_systems(
 
 def resolve_paper(
     values: list[ExtractedValue], index: Index, title: str, paper: str, catalogue: Any, records: dict, ask: Ask,
-    known: tuple[str, ...] = (), match_names: Any = None,
+    known: tuple[str, ...] = (), match_names: Any = None, subjects: dict[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:  # fmt: skip
     """`known` are the records other values of the paper are already linked to. A name search finds
     a record by its name, and a row called "Union" is not found under "Majority-vote consensus", so
@@ -260,8 +251,10 @@ def resolve_paper(
     match_systems(read, paper, title, catalogue, records, ask, known, match_names)
     out: dict[str, dict[str, Any]] = {}
     for value in values:
-        named = (read.get((tables[value.pred_id], label)) for label in asked_of(value))
-        named = list(named)
+        # the label a table reading calls the subject is tried first (kb/pipeline/readings.py)
+        subject = squash((subjects or {}).get(value.pred_id, ""))
+        ordered = sorted(labels_of(value), key=lambda label: squash(label) != subject) if subject else labels_of(value)
+        named = [read.get((tables[value.pred_id], label)) for label in ordered]
         answer = next((a for a in named if applies(a, value)), None)  # the first label that names a system for it
         if not answer and any(a and a["system"] for a in named):
             # every name read for its labels belongs to another row: the model was asked and named
