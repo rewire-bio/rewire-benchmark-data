@@ -109,3 +109,56 @@ describe("declared attributes", () => {
     }
   });
 });
+
+describe("older shapes the converter still reads", () => {
+  const one = (kind: string, attributes: Record<string, unknown>) => normalizeAttributes([{ id: "x1", kind, links: [], attributes }])[0].attributes;
+
+  it("reads an uncertainty written as a sentence", () => {
+    expect(convertUncertainty("95% CI 52.0%–66.4% from 10,000 bootstrap replicates").uncertainty).toEqual({
+      type: "confidence_interval", printed: "95% CI 52.0%–66.4% from 10,000 bootstrap replicates", lower: "52.0", upper: "66.4", level: 0.95, method: "bootstrap", resamples: 10000,
+    });
+    expect(convertUncertainty("95% CI 0.71-0.80").uncertainty).toEqual({ type: "confidence_interval", printed: "95% CI 0.71-0.80", lower: "0.71", upper: "0.80", level: 0.95 });
+    expect(convertUncertainty("± 0.4 across folds").uncertainty).toEqual({ type: "unresolved_spread", printed: "± 0.4 across folds", value: "0.4", note: "across folds" });
+    expect(convertUncertainty("Not given per task")).toEqual({ missing: { reason: "unreported", note: "Not given per task" } });
+    expect(convertUncertainty(7)).toEqual({});
+  });
+
+  it("keeps a result's free-text uncertainty note, on the value or as the reason none is stored", () => {
+    expect(convert({ uncertainty: { type: "standard_deviation", value: "0.9", note: "Over seeds" }, source_uncertainty_note: "Read from Table S2" }).uncertainty)
+      .toEqual({ type: "standard_deviation", value: "0.9", note: "Over seeds. Read from Table S2" });
+    expect(convert({ source_uncertainty_note: "The paper prints no spread" }).missing_metadata)
+      .toEqual({ uncertainty: { reason: "unreported", note: "The paper prints no spread" } });
+    expect(convert({ source_uncertainty_note: "Checked twice", missing_metadata: { uncertainty: "unavailable" } }).missing_metadata)
+      .toEqual({ uncertainty: { reason: "unavailable", note: "Checked twice" } });
+  });
+
+  it("reads coverage written as a fraction, a note, or counts kept as text", () => {
+    expect(convert({ coverage: "118 / 120" }).coverage).toEqual({ scored: 118, eligible: 120 });
+    expect(convert({ coverage: "all but two tasks" }).coverage).toEqual({ note: "all but two tasks" });
+    const counted = convert({ coverage: { scored: "118", eligible: "unreported" } });
+    expect(counted.coverage).toEqual({ scored: 118 });
+    expect(counted.missing_metadata).toEqual({ "coverage.eligible": { reason: "unreported" } });
+    const none = convert({ coverage: { scored: "not extracted" } });
+    expect("coverage" in none).toBe(false);
+    expect("coverage" in convert({ coverage: 3 })).toBe(false);
+  });
+
+  it("moves a protocol's sentence about uncertainty to its missing reasons", () => {
+    expect(one("protocol", { uncertainty: "No interval is reported." })).toEqual({ missing_metadata: { uncertainty: { reason: "unreported", note: "No interval is reported." } } });
+  });
+
+  it("flattens an evaluation's protocol object and tells a run page from a run address", () => {
+    const flat = one("evaluation", { protocol: { name: "Zero-shot", version: "v2", proposed_id: "protocol-zero-shot" }, run_url: "/runs/42" });
+    expect(flat).toEqual({ protocol: "Zero-shot", protocol_version: "v2", proposed_protocol_id: "protocol-zero-shot", run_page: "/runs/42" });
+    expect(one("evaluation", { protocol: { name: "Zero-shot" }, run_url: "https://example.org/run", reproduction_url: "https://example.org/run" }))
+      .toEqual({ protocol: "Zero-shot", reproduction_url: "https://example.org/run" });
+  });
+
+  it("renames a dataset's population object, and drops a reported population that reports nothing", () => {
+    expect(one("dataset", { population: { ancestry: "mixed" } })).toEqual({ population_detail: { ancestry: "mixed" } });
+    expect(convert({ reported_population: { count: null, note: "Stated per cohort only" } }).missing_metadata)
+      .toEqual({ reported_population: { reason: "unextracted", note: "Stated per cohort only" } });
+    expect(convert({ reported_population: { train_validation_test: null } }).missing_metadata).toEqual({ reported_population: { reason: "unextracted" } });
+    expect(convert({ reported_population: { count: 120, note: null } }).reported_population).toEqual({ count: 120 });
+  });
+});

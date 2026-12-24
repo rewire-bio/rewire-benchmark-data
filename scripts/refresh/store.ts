@@ -155,6 +155,7 @@ export function nextMonthly(after: string) {
     const instant = new Date(provisional.getTime() - (hour - 9) * 3600000);
     if (instant > d) return instant.toISOString();
   }
+  /* v8 ignore next 2 -- the first of the month after any date is within two rounds of the loop */
   throw Error("Cannot compute next monthly review");
 }
 export class RefreshStore {

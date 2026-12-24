@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   applyRevision,
   batchLines,
@@ -26,11 +26,25 @@ import { kgApi } from "../scripts/agents/kg.mjs";
 import { renderReview, revisionCites, verdictMarker, main as reviewerMain } from "../scripts/agents/reviewer.mjs";
 import { Usage } from "../scripts/agents/discovery.mjs";
 
+// The client the script makes itself when a run is given none: it answers as the fixture does.
+const sdk = vi.hoisted(() => ({ made: [] as Record<string, unknown>[] }));
+vi.mock("@anthropic-ai/sdk", () => ({
+  default: class {
+    beta: unknown;
+    messages: unknown;
+    constructor(options: Record<string, unknown>) {
+      sdk.made.push(options);
+      this.beta = { messages: { stream: (req: { model: string }) => ({ finalMessage: async () => ({ model: req.model, stop_reason: "end_turn", content: [{ type: "text", text: fs.readFileSync(`${FIXTURES}/revise-notes.md`, "utf8") }], usage: { input_tokens: 100, output_tokens: 100 } }) }) } };
+      this.messages = { create: async () => ({ stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(reply) }], usage: { input_tokens: 100, output_tokens: 100 } }) };
+    }
+  },
+}));
+
 const FIXTURES = "tests/agents-intake-revise-fixtures";
 const BATCH_DIR = "data/omics/intake-283-20261121";
 const ID = "intake-283-20261121-benchmark-cycpepnet";
 const now = () => new Date("2026-11-21T09:00:00Z");
-const quiet = () => {};
+const quiet = (_message?: string): void => {};
 const json = (name: string) => JSON.parse(fs.readFileSync(`${FIXTURES}/${name}`, "utf8"));
 const fixture = json("pull.json");
 const reply = json("revise-reply.json");
@@ -924,5 +938,67 @@ describe("the revise job in intake.yml", () => {
     expect(run).toContain('report-only) args="--report-only --pr $PR" ;;');
     expect(run).toContain('live) args="--pr $PR" ;;');
     expect(run).not.toContain("--root .");
+  });
+});
+
+describe("a revision at its edges", () => {
+  const revise = (f: ReturnType<typeof fakes>, root = rootWithBatch(), extra: string[] = [], more: Record<string, string> = {}) => main(["--revise", "--pr", "338", "--root", root, ...extra], { ...env, ...more }, f.deps);
+  const refuse = async () => {
+    throw new Error("403 Resource not accessible by integration");
+  };
+
+  it("removes the limitations attribute when the revision drops every limitation", () => {
+    const problem = { id: ID, field: "limitations", verdict: "fail", note: "" };
+    const one = batch.map((r) => (r.id === ID ? { ...r, attributes: { ...r.attributes, limitations: ["One invented limit."] } } : r));
+    const applied = applyRevision(one, [problem], { revisions: [{ id: ID, field: "limitations", action: "drop", values: ["One invented limit."], passage: "", source_url: "", reason: "" }] }, texts);
+    expect(applied.unresolved).toEqual([]);
+    expect("limitations" in applied.records.find((r) => r.id === ID).attributes).toBe(false);
+  });
+
+  it("keeps its outcome when GitHub refuses the label and the comment", async () => {
+    const again = fakes({ pull: { commits: 2 } });
+    again.deps.github.addLabels = refuse;
+    again.deps.github.comment = refuse;
+    const said: string[] = [];
+    again.deps.log = (m?: string) => void said.push(String(m));
+    const handed = await revise(again);
+    expect(handed.outcome).toMatch(/^needs-tim: /);
+    expect(said.join("\n")).toContain("Could not label the pull request (403 Resource not accessible by integration).");
+    expect(said.join("\n")).toContain("Could not comment on the pull request (403 Resource not accessible by integration).");
+
+    const done = fakes();
+    done.deps.github.comment = refuse;
+    const told: string[] = [];
+    done.deps.log = (m?: string) => void told.push(String(m));
+    expect((await revise(done)).outcome).toBe("revised");
+    expect(told.join("\n")).toContain("Could not comment on the pull request (403 Resource not accessible by integration).");
+  });
+
+  it("makes its own model client, and goes on without the graph when its server does not start", async () => {
+    const f = fakes();
+    const deps = { ...f.deps, anthropic: undefined, kg: undefined };
+    const r = await main(["--revise", "--pr", "338", "--root", rootWithBatch(), "--report-only"], { ...env, KG_BUNDLE: path.join(tempRoot(), "none"), KG_MCP_COMMAND: path.join(tempRoot(), "no-such-command") }, deps);
+    expect(sdk.made).toEqual([{ apiKey: "k", maxRetries: 3, timeout: 600000 }]);
+    expect(r.outcome).toMatch(/^ready: /);
+  });
+
+  it("checks a pending batch on the base branch alone, and hands over when a check of it fails", async () => {
+    const pending = () => {
+      const root = rootWithBatch();
+      fs.writeFileSync(path.join(root, BATCH_DIR, "pending.json"), "{}\n");
+      return root;
+    };
+    const failing = fakes({ fail: "npm run -s records -- check" });
+    const r = await revise(failing, pending());
+    expect(r.outcome).toBe("failed: records check");
+    expect(failing.calls).toEqual([]);
+    expect(commandsOf(failing.log).at(-1)).toBe("npm run -s records -- check");
+
+    const passing = fakes();
+    await revise(passing, pending());
+    const commands = commandsOf(passing.log);
+    expect(commands).toContain(`npx tsx scripts/agents/intake-check.ts ${BATCH_DIR}/batch.jsonl`);
+    expect(commands).toContain(`git restore --staged --worktree --source HEAD -- ${STORE}`);
+    expect(passing.calls).toEqual(["research claude-sonnet-5-5", "structure claude-haiku-5-5"]);
   });
 });

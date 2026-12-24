@@ -52,7 +52,7 @@ const HEAD = fixture.pull.head_sha as string;
 const MERGE_BASE = fixture.merge_base as string;
 const BASE = "a".repeat(40);
 const now = () => new Date("2026-11-21T12:00:00Z");
-const quiet = () => {};
+const quiet = (_message?: string): void => {};
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const env = { GITHUB_REPOSITORY: REPO, GITHUB_RUN_ID: "77" };
 const roots: string[] = [];
@@ -1445,5 +1445,53 @@ describe("the refresh job and the queue in intake.yml", () => {
     expect(run).toContain("node scripts/agents/intake.mjs --refresh --dry-run --out intake-out/refresh");
     expect(run).toContain('r.outcome !== "ready: refresh not pushed in this mode" || r.pulls?.[0]?.lines !== 4');
     expect(workflow).toMatch(/\n  pull_request:\n    paths:\n      - agents\/intake\.md\n      - scripts\/agents\/\*\*\n      - tests\/agents-intake\*\/\*\*\n/);
+  });
+});
+
+describe("a refresh whose comment GitHub refuses", () => {
+  const silent = (f: ReturnType<typeof fakes>) => {
+    const said: string[] = [];
+    const refuse = async () => {
+      throw new Error("403 Resource not accessible by integration");
+    };
+    f.deps.github.comment = refuse;
+    f.deps.github.addLabels = refuse;
+    f.deps.log = (m?: string) => void said.push(String(m));
+    return said;
+  };
+
+  it("keeps the outcome of the rebuild and logs that the comment was not written", async () => {
+    const pushed = fakes();
+    const said = silent(pushed);
+    expect((await refreshOne(pushed)).outcome).toBe("refreshed");
+    expect(said).toContain("Could not comment on #352 (403 Resource not accessible by integration).");
+
+    const failOutput = " ! [remote rejected] HEAD -> intake/issue-350 (refusing to allow a GitHub App to create or update workflow `.github/workflows/intake.yml` without `workflows` permission)";
+    const refused = fakes({ fail: "git push", failOutput });
+    const told = silent(refused);
+    expect((await refreshOne(refused)).outcome).toBe("failed: git push refused over a workflow file");
+    expect(told).toContain("Could not comment on #352 (403 Resource not accessible by integration).");
+  });
+
+  it("keeps a failed check failed, the first time and when it hands over", async () => {
+    const first = fakes({ fail: "npm run -s records -- add" });
+    await refreshOne(first);
+    const once = fakes({ fail: "npm run -s records -- add" });
+    const said = silent(once);
+    const r = await refreshOne(once);
+    expect(r.outcome).toBe("failed: records add");
+    expect(r.label).toBeNull();
+    expect(said).toContain("Could not comment on #352 (403 Resource not accessible by integration).");
+
+    const twice = fakes({ fail: "npm run -s records -- add", comments: [{ user: BOT_LOGIN, body: first.bodies[0] }] });
+    const told = silent(twice);
+    const again = await refreshOne(twice);
+    expect(again.outcome).toBe("failed: records add");
+    expect(again.label).toBe(HUMAN_LABEL);
+    expect(told.filter((m) => m === "Could not label or comment on #352 (403 Resource not accessible by integration).")).toHaveLength(2);
+  });
+
+  it("counts a marker it cannot read as one of its kind", () => {
+    expect(refreshMarks([{ user: BOT_LOGIN, body: "text\n<!-- intake-refresh-failed: {not json} -->" }])).toEqual([{ kind: "failed", base: "", step: "" }]);
   });
 });

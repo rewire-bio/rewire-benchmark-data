@@ -214,11 +214,9 @@ function collectRegularFiles(dir) {
 async function streamGzipAndHash(sourcePath, targetGzPath, expectedSha256) {
   assertNoSymlinkPath(sourcePath);
   assertNoSymlinkPath(targetGzPath);
-  const lstat = fs.lstatSync(sourcePath);
-  if (lstat.isSymbolicLink()) {
-    throw new Error(`Symlink source rejected: ${sourcePath}`);
-  }
-  if (!lstat.isFile()) {
+  // Every caller has checked that the source is a regular file; this holds if one stops doing so.
+  /* v8 ignore next 3 */
+  if (!fs.lstatSync(sourcePath).isFile()) {
     throw new Error(`Expected a regular file: ${sourcePath}`);
   }
 
@@ -383,10 +381,6 @@ export async function packageWebsite(options = {}) {
       if (entry.isSymbolicLink()) throw new Error(`Symlink receipt rejected: ${entry.name}`);
       if (entry.isFile() && entry.name.endsWith('.json') && (!currentOnly || entry.name === `${releaseId}.json`)) {
         const fullPath = path.join(receiptsDir, entry.name);
-        const stat = fs.lstatSync(fullPath);
-        if (stat.isSymbolicLink() || !stat.isFile()) {
-          throw new Error(`Receipt must be a regular file: ${fullPath}`);
-        }
         const destination = `data/omics/releases/${entry.name}`;
         items.push({ filePath: fullPath, destination, scope: 'current' });
       }

@@ -21,6 +21,7 @@
  * manifest shard is rewritten through a rename, and the receipt is appended
  * last, so the worst a crash costs is one repeated transfer.
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -64,10 +65,9 @@ const githubHosts = new Set([
 let cachedGithubToken: string | null | undefined;
 function githubToken(): string | null {
   if (cachedGithubToken !== undefined) return cachedGithubToken;
-  const fromEnv = process.env.GITHUB_TOKEN ?? process.env.GH_TOKEN;
+  const fromEnv = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   if (fromEnv) return (cachedGithubToken = fromEnv);
   try {
-    const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
     const out = execFileSync("gh", ["auth", "token"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
     return (cachedGithubToken = out || null);
   } catch {
@@ -315,26 +315,25 @@ export class Fetcher {
     const hash = crypto.createHash("sha256");
     const handle = fs.openSync(temporary, "w");
     let bytes = 0;
+    let fault: Reason | null = null;
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         bytes += chunk.length;
         if (bytes > this.options.maxBytes) {
-          fs.closeSync(handle);
-          fs.rmSync(temporary, { force: true });
-          return { error: "too_large", status: response.status };
+          fault = "too_large";
+          break;
         }
         hash.update(chunk);
         fs.writeSync(handle, chunk);
       }
-      fs.closeSync(handle);
     } catch {
-      try {
-        fs.closeSync(handle);
-      } catch {
-        /* already closed */
-      }
+      fault = "network_error";
+    } finally {
+      fs.closeSync(handle);
+    }
+    if (fault) {
       fs.rmSync(temporary, { force: true });
-      return { error: "network_error", status: response.status };
+      return { error: fault, status: response.status };
     }
     if (!bytes) {
       fs.rmSync(temporary, { force: true });

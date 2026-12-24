@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { intakeProblems, problemsByRecord, recordChecks, RESOURCE_METRICS, valueProblems, verifyResultSpan } from "../scripts/agents/intake-check";
+import { createSpanVerifyCache, intakeProblems, problemsByRecord, recordChecks, releaseProblems, RESOURCE_METRICS, valueProblems, verifyResultSpan } from "../scripts/agents/intake-check";
 import { main } from "../scripts/agents/intake.mjs";
 import { upsertRow } from "../scripts/archive/manifest";
 import { putObject } from "../scripts/archive/objects";
@@ -408,6 +408,37 @@ describe("problems by record", () => {
     expect(asProcess(await runScript("scripts/agents/intake-check.ts", { args: ["--promoted", "--root", root, batchFile] })).status).toBe(0);
     expect(asProcess(await runScript("scripts/agents/intake-check.ts", { args: ["--root", root, batchFile] })).status).toBe(1);
 
+    // A result that cannot be checked at all says which part is missing.
+    const result = () => validPromoted().find((r) => r.id === promotedResult)!;
+    const withAttributes = (attributes: Record<string, unknown>): Rec => ({ ...result(), attributes: { ...result().attributes, ...attributes } });
+    const span = result().attributes.span as Record<string, unknown>;
+    expect(verifyResultSpan(withAttributes({ span: { ...span, layer_sha256: "short" } }), root)).toBe("promoted result requires a valid span");
+    expect(verifyResultSpan(withAttributes({ printed_value: "" }), root)).toBe("promoted result requires a non-empty printed_value");
+    expect(verifyResultSpan({ ...result(), source_ids: undefined }, root)).toBe("promoted result requires source_ids");
+    // A span past the end of the layer.
+    expect(verifyResultSpan(withAttributes({ span: { ...span, start: 100000, end: 100005, byte_start: 100000, byte_end: 100005 } }), root)).toMatch(/^span \[100000, 100005\) out of range for layer /);
+    // The registry names a layer whose object the archive index does not list, cannot read, or no longer gives that layer.
+    const cache = () => createSpanVerifyCache(root);
+    const unlisted = cache();
+    unlisted.manifest = new Map();
+    expect(verifyResultSpan(result(), root, unlisted)).toBe(`object ${objSha} for span layer ${layerSha} is missing from archive manifest`);
+    const elsewhere = "e".repeat(64);
+    const unread = cache();
+    unread.registry = unread.registry.map((entry) => ({ ...entry, object_sha256: elsewhere }));
+    unread.manifest = new Map([[elsewhere, row]]);
+    expect(verifyResultSpan(result(), root, unread)).toMatch(new RegExp(`^cannot read archived object ${elsewhere}: `));
+    const otherLayer = "f".repeat(64);
+    const moved = cache();
+    moved.registry = moved.registry.map((entry) => ({ ...entry, layer_sha256: otherLayer }));
+    expect(verifyResultSpan(withAttributes({ span: { ...span, layer_sha256: otherLayer } }), root, moved)).toBe(`re-deriving object ${objSha} did not reproduce layer ${otherLayer}`);
+    // Whatever reading the object throws is reported, not raised: here the index row cannot give its media type.
+    const broken = cache();
+    broken.manifest = new Map([[objSha, Object.defineProperty({ ...row }, "media_type", { get: () => { throw new Error("row is damaged"); } })]]);
+    expect(verifyResultSpan(result(), root, broken)).toBe(`cannot derive layer ${layerSha} from object ${objSha}: row is damaged`);
+    // A kind that is neither an entity nor one the pipeline promotes stays refused.
+    const claim = { ...sourceRec, id: "claim-0001", kind: "claim" } as Rec;
+    expect(intakeProblems([...validPromoted(), claim], [], new Map(), {}, { allowPromoted: true, root })).toContain("claim-0001: kind claim is not an entity the intake agent may add");
+
     // Promoted resource metrics may never carry unit 'unitless'.
     const unitlessResource = validPromoted().map((r) => {
       if (r.id !== promotedResult) return r;
@@ -446,5 +477,73 @@ describe("problems by record", () => {
       }
     }
     expect(violations).toEqual([]);
+  });
+});
+
+describe("links from a batch to records the store holds", () => {
+  const stored = new Map([
+    ["stored-model", { kind: "model" }],
+    ["stored-benchmark", { kind: "benchmark" }],
+    ["stored-baseline", { kind: "baseline" }],
+    ["stored-dataset", { kind: "dataset" }],
+    ["stored-evaluation", { kind: "evaluation" }],
+  ]);
+  const linked = (links: { relation: string; target_id: string }[]) => withModel((model) => {
+    model.links = links;
+  });
+
+  it("passes links the relation rules allow, with the stored record stood in for by its kind", () => {
+    const records = linked([
+      { relation: "family", target_id: "stored-model" },
+      { relation: "applicable_to", target_id: "stored-benchmark" },
+      { relation: "supersedes", target_id: "stored-baseline" },
+      { relation: "supersedes", target_id: "stored-dataset" },
+      { relation: "supersedes", target_id: "stored-evaluation" },
+      { relation: "source", target_id: "stored-source" },
+    ]);
+    const source = { ...batch().find((r) => r.id === SOURCE)!, id: "stored-source" };
+    expect(releaseProblems(records, [source], new Map([...stored, ["stored-source", { kind: "source" }]]))).toEqual([]);
+  });
+
+  it("names a link to a record in neither place, and a relation the kinds do not allow", () => {
+    expect(releaseProblems(linked([{ relation: "family", target_id: "nowhere" }, { relation: "uses_data", target_id: "stored-dataset" }]), [], stored)).toEqual([
+      `${MODEL}: link family to nowhere, which is neither in the batch nor in the store`,
+      `${MODEL}: relation uses_data cannot link a model to a dataset (stored-dataset)`,
+    ]);
+  });
+
+  it("reports what release validation refuses outside the record schema", () => {
+    const benchmark = withModel((model) => {
+      model.kind = "benchmark";
+      model.attributes = { ...model.attributes, entity_level: "task" };
+    });
+    expect(releaseProblems(benchmark)).toEqual(["release validation: Benchmarks must be top-level suites or challenges"]);
+  });
+});
+
+describe("intake-check as a command", () => {
+  const run = async (args: string[]) => asProcess(await runScript("scripts/agents/intake-check.ts", { args }));
+
+  it("asks for a folder after --root and for at least one file", async () => {
+    const noRoot = await run(["--root"]);
+    expect(noRoot.status).toBe(1);
+    expect(noRoot.stderr).toContain("--root requires a directory argument");
+    const noFile = await run(["--json"]);
+    expect(noFile.status).toBe(1);
+    expect(noFile.stderr).toContain("Usage: npx tsx scripts/agents/intake-check.ts");
+  });
+
+  it("checks the record of a changes line as a change to a stored record", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "intake-check-"));
+    roots.push(dir);
+    const file = join(dir, "changes.jsonl");
+    const source = batch().find((r) => r.id === SOURCE)!;
+    writeFileSync(file, `${JSON.stringify({ id: SOURCE, base_sha256: "a".repeat(64), sha256: "b".repeat(64), record: source })}\n`);
+    const changed = await run(["--json", file]);
+    expect(JSON.parse(changed.stdout).records[SOURCE]).toEqual([]);
+    expect(changed.status).toBe(0);
+    // The same record as a batch line is a new record, which the store already holds.
+    writeFileSync(file, `${JSON.stringify(source)}\n`);
+    expect((await run([file])).status).toBe(1);
   });
 });
