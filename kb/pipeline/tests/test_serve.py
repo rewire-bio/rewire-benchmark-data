@@ -414,12 +414,13 @@ def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_p
         tagged(place, "Protein Data Bank"), tagged(place, "PDB"),
         tagged(place, "PDB", by="abbreviation", kind="", long="Protein Data Bank"),
         tagged(place, "Model A", by="record", kind="system", records=["model-a"]),
-        tagged(place, "Model A", kind="system"),
+        tagged(place, "Model A", kind="system"), tagged(place, "Reworded Name"),
         {**tagged("p9", "Cited Set"), "role": "references"},
     ]})  # fmt: skip
     put(tmp_path, OTHER, "mentions", {"work_id": OTHER, "mentions": [
         tagged("p2", "the PDB"), tagged("p2", "PDBbind"), tagged("p2", "Model-A", kind="system"),
-        tagged("p3", "accuracy", kind="metric"),
+        tagged("p3", "accuracy", kind="metric"), tagged("p3", "(1)"), tagged("p2", "EVE", kind="system"),
+        tagged("p2", "Unlisted Model", by="record", kind="system", records=["gone"]),
     ]})  # fmt: skip
     held = {"modela": {("model-a", "system"): "Model A"}, "pdbjespersen": {("d-1", "dataset"): "PDB-Jespersen"}}
     served = serve.Derived(tmp_path, record_names=lambda: held)
@@ -439,6 +440,7 @@ def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_p
     assert {s["text"] for s in one["spellings"]} == {"Protein Data Bank", "PDB", "the PDB"}
     assert one["long_forms"] == [{"long": "Protein Data Bank", "papers": 1}]
     assert "We test on the Protein Data Bank" in one["places"][1]["printed"] and "printed" not in one["places"][0]
+    assert "printed" not in served.corpus_name("Reworded Name")["places"][0]  # the passage does not hold the span
     assert served.corpus_name("pdbbind")["near_records"] == []
     assert [r["record"] for r in served.corpus_name("Model A")["records"]] == ["model-a"]
     # the store holds only the short form: the name counted under the long form still shows the record
@@ -449,8 +451,20 @@ def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_p
     assert near["near_names"] == [] and near["papers"] == 1
 
     beside = served.corpus_together("Protein Data Bank")
-    assert [(b["name"], b["papers_together"]) for b in beside["together"]] == [("Model A", 2), ("PDBbind", 1)]
-    assert [b["name"] for b in served.corpus_together("PDB", kind="system")["together"]] == ["Model A"]
+    assert {b["name"]: b["papers_together"] for b in beside["together"]} == {
+        "Model A": 2, "EVE": 1, "PDBbind": 1, "Reworded Name": 1,
+    }  # fmt: skip
+    assert beside["together"][0]["name"] == "Model A"
+    assert [b["name"] for b in served.corpus_together("PDB", kind="system")["together"]] == ["Model A", "EVE"]
+    assert len(served.corpus_together("PDB", limit=1)["together"]) == 1
+    # a name too short to search inside others lists no near names
+    assert served.corpus_name("EVE")["near_names"] == [] and served.corpus_name("EVE")["near_records"] == []
+    # another stage's output does not rebuild the database; a new mentions output does
+    built = served.corpus()
+    put(tmp_path, OTHER, "cast", {"work_id": OTHER, "members": [], "data": []})
+    assert served.corpus() is built
+    put(tmp_path, "doi:10.1/third", "mentions", {"work_id": "doi:10.1/third", "mentions": [tagged("p1", "PDB")]})
+    assert served.corpus() is not built and served.corpus_name("PDB")["papers"] == 3
     for call in (lambda: served.corpus_name("nothing"), lambda: served.corpus_together("nothing"),
                  lambda: served.corpus_names(record="maybe")):  # fmt: skip
         with pytest.raises(serve.NotServed):
@@ -460,5 +474,5 @@ def test_the_names_of_the_whole_archive_are_counted_and_read_one_at_a_time(tmp_p
     }  # fmt: skip
     server = serve.build_server(served)
     assert text_of(call_tool(server, "corpus_names", {"record": "without"}))["total"] == 1
-    assert text_of(call_tool(server, "corpus_name", {"name": "PDB"}))["papers"] == 2
+    assert text_of(call_tool(server, "corpus_name", {"name": "PDB"}))["papers"] == 3
     assert text_of(call_tool(server, "corpus_together", {"name": "PDB"}))["together"]

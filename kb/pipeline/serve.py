@@ -207,10 +207,13 @@ class Derived:
             out += [(name, p) for p in sorted(base.iterdir()) if p.is_dir()] if base.is_dir() else []
         return out
 
-    def _signature(self) -> tuple:
-        """Changes when a run writes an output, so a server over a root that is still being written stays current."""
+    def _signature(self, stage: str = "") -> tuple:
+        """Changes when a run writes an output, so a server over a root that is still being written
+        stays current. With `stage`, only that stage's folders are watched."""
         seen = []
-        for _, folder in self._folders():
+        for name, folder in self._folders():
+            if stage and name != stage:
+                continue
             index = next((p for p in (folder / INDEX_FILE, folder / (INDEX_FILE + ".gz")) if p.is_file()), folder)
             stat = index.stat()
             seen.append((str(folder), stat.st_mtime_ns, stat.st_size))
@@ -542,16 +545,14 @@ class Derived:
 
     def corpus(self) -> sqlite3.Connection:
         """Every paper's mentions as one database (kb/pipeline/corpus_db.py). Built on first use and
-        again when the root has changed."""
+        again when a mentions output has been written: the outputs of other stages do not change it."""
         with self.lock:
-            signature = self._signature()
+            signature = self._signature("mentions")
             if self._corpus and self._corpus[0] == signature:
                 return self._corpus[1]
             papers = []
             for work_id in sorted(self.listing().get("mentions", {})):
-                env = self.envelope(work_id, "mentions")
-                if env is not None:
-                    papers.append((work_id, Mentions.model_validate(env.payload)))
+                papers.append((work_id, Mentions.model_validate(self.needed(work_id, "mentions").payload)))
             db = corpus_db.build(papers, self.record_names())
             self._corpus = (signature, db)
             return db
