@@ -284,7 +284,8 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
             cell("p3", "0.5", "Net", "AUROC"), cell("p4", "3", "Spanish", "Model-X", kind="text"),
             # a metric heading that holds a known system's name, in another table: the row is the system
             cell("p5", "0.4", "Net", "BLAST rho", context="Table 2"), cell("p6", "0.3", "Net2", "BLAST rho", context="Table 2"),
-            cell("p7", "60.2", "Spanish", "Model-X tiny")]  # beside a whole-name column, a variant's column
+            cell("p7", "60.2", "Spanish", "Model-X tiny"),  # beside a whole-name column, a variant's column
+            cell("p8", "50.2", "Spanish", "2"), cell("p9", "40.2", "Spanish", "AUROC")]  # a number, a metric heading
     doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
 
     def decide(items, predictions, catalogue):
@@ -294,7 +295,9 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
                 "p4": {"system": "model-x", "system_label": "Model-X", "by": "record", "whole": True},
                 "p5": {"system": "blast", "system_label": "BLAST rho", "by": "record", "whole": False},
                 "p6": {"system": None, "system_label": "BLAST rho", "by": "position"},
-                "p7": {"system": "model-x", "system_label": "Model-X tiny", "by": "record"}}
+                "p7": {"system": "model-x", "system_label": "Model-X tiny", "by": "record"},
+                "p8": {"system": None, "system_label": "2", "by": "position"},
+                "p9": {"system": None, "system_label": "AUROC", "by": "position"}}
     matcher = lambda q, c: {"system": "model-x"} if "Model-X" in q["labels"] else {}  # noqa: E731
     out = records.build(doc, "src-x", "T", Catalogue(), matcher, records.Vocab(), decide=decide)
     fates = {f["pred_id"]: f for f in out["fates"]}
@@ -303,7 +306,23 @@ def test_a_table_with_its_models_in_the_columns_takes_the_system_from_the_column
     assert fates["p4"]["label"] == "Spanish"  # a sentence's system is a reading, kept
     assert (fates["p5"]["label"], fates["p6"]["label"]) == ("Net", "Net2")
     assert fates["p7"]["label"] == "Model-X tiny"
+    assert fates["p8"].get("label") != "2" and fates["p9"]["label"] == "Spanish"
     assert records.column_system(rows[2], {"system_label": "Net"}) == ""
+    # a table none of whose columns has a record: the column the link stage read as the system's name
+    tasks = [cell("t1", "0.61", "SMP", "GNN", context="Table 9"), cell("t2", "0.55", "SMP", "3DCNN †", context="Table 9"),
+             cell("t3", "0.50", "SMP", "AUROC", context="Table 9")]
+    read = lambda q, c: {"system": None, "system_name": {"GNN": "GNN", "3DCNN †": "3D CNN", "AUROC": "SMP"}[q["labels"][1]]}  # noqa: E731
+    made = records.build({**doc, "records": tasks}, "src-x", "T", Catalogue(), read, records.Vocab())
+    assert [f["label"] for f in made["fates"]] == ["GNN", "3DCNN", "SMP"] and made["fates"][0]["metric_label"] == "SMP"
+    assert records.read_column(tasks[0], {"system": "known"}, "GNN") == "" and records.read_column(tasks[0], {}, "") == ""
+    assert records.read_column({**tasks[0], "system": "Other"}, {}, "GNN") == ""
+    assert records.read_column({**tasks[0], "column_labels": ["GNN", "low"]}, {}, "gnn") == "GNN"
+    key, vote = {records.table_key(rows[1])}, {"system_label": "Other-Y", "by": "position"}
+    assert records.voted(rows[1], vote, "", key) and records.voted(rows[1], vote, "other y", key)
+    assert not records.voted(rows[1], vote, "SpliceAI2", key) and not records.voted(rows[1], vote, "", set())
+    assert not records.voted({**rows[1], "kind": "figure"}, vote, "", key)
+    assert not records.voted({**rows[1], "column_labels": ["n"]}, {"system_label": "n", "by": "position"}, "", key)
+    assert not records.voted({**rows[1], "column_labels": ["Other-Y", "o3"]}, vote, "", key)
 
 
 def test_one_name_for_a_system_the_paper_spells_several_ways():
@@ -352,6 +371,16 @@ def test_one_name_for_a_system_the_paper_spells_several_ways():
     assert [records.bare_name(x) for x in ("SPIN †", "(a) RaptorX", "Wang's model*", "(a)")] == ["SPIN", "RaptorX", "Wang's model", "(a)"]
 
 
+def test_values_from_vendored_code_and_run_output_are_not_written():
+    files = ["repository-0/env/SE3Transformer/README.md", "repository-0/implementation/outputs/stage8/table.csv",
+             "repository-0/results/table.csv", "supplement-1/outputs/table.csv", "repository-0/outputs"]
+    rows = [{**pred(f"p{n}", f"0.{n + 1}", [f"Net{n}", "AUROC"]), "file": file} for n, file in enumerate(files)]
+    doc = {"work_id": "doi:10.1/x", "extractor_version": "v1", "records": rows}
+    out = records.build(doc, "src-x", "", Catalogue(), lambda q, c: {}, records.Vocab())
+    assert [f["fate"] for f in out["fates"]] == ["beside_the_paper", "beside_the_paper", "written", "written", "written"]
+    assert out["counts"]["beside_the_paper"] == 2 and not records.beside_the_paper(None)
+
+
 def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
     rows = [{**pred("p1", "0.9", ["test set", "Net", "AUROC"], address="r1c1"), "column_labels": ["AUROC"], "system": None},
             {**pred("p2", "0.8", ["val set", "Other", "AUROC"], address="r2c1"), "column_labels": ["AUROC"], "system": None},
@@ -368,7 +397,8 @@ def test_system_label_comes_from_the_link_decision_unless_it_names_the_metric():
                 "p4": {"system": "model-x", "system_label": "test set", "by": "record"}}
     out = records.build(doc, "src-x", "T", Catalogue(), lambda q, c: {}, records.Vocab(), decide=decide)
     names = sorted(r["name"] for r in out["records"] if r["kind"] == "configuration")
-    assert names == ["Net", "Read", "dev set", "val set"] and out["counts"]["system_label_from_link"] == 1
+    # a label given by table position is taken only for the innermost column label (not "Net" in a row place)
+    assert names == ["Read", "dev set", "test set", "val set"] and out["counts"]["system_label_from_link"] == 0
     assert out["counts"]["link_through_other_label"] == 1  # p4: not the label the extractor read
     assert seen["items"]["p1"] == {"id": "p1", "labels": ["test set", "Net", "AUROC"], "paper": "src-x", "paper_title": "T",
                                    "locator": seen["items"]["p1"]["locator"]} and set(seen["predictions"]) == {"p1", "p2", "p3", "p4"}

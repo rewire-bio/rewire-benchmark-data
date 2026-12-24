@@ -265,6 +265,27 @@ def column_system(pred: dict, chosen: dict, tables: set = frozenset(), shared: s
     return label if whole and group and table_key(pred) not in tables and (table_key(pred), own) in shared else ""
 
 
+def voted(pred: dict, chosen: dict, name: str, tables: set) -> bool:
+    """Whether a label the link stage gave a value by its place in the table is taken: only the
+    innermost column label of a table that has a column named by a record, and only where the link
+    stage read no other name for the value. In a chart, in a row position or over a group of
+    columns the place holds a number ("1000"), a setting ("None") or a group ("OpenAI baselines")."""
+    label = chosen.get("system_label") or ""
+    same = (not name or spelling(name) == spelling(label)) and len(spelling(label)) > 1  # "n" heads a column of counts
+    return pred.get("kind") == "table" and (pred.get("column_labels") or [""])[-1] == label and same and table_key(pred) in tables
+
+
+def read_column(pred: dict, chosen: dict, name: str) -> str:
+    """The column label of a table value, the innermost first, that the link stage read as the
+    value's system by name where it found no record ("GNN" over rows of tasks, in a table none of
+    whose models the database knows; "gpt-oss-20b" over its columns "low" and "medium"), and the
+    extractor's system is only the row label it gives by default. "" otherwise."""
+    own = (pred.get("system") or "").strip()
+    if pred.get("kind") != "table" or not name or chosen.get("system") or own not in (pred.get("row_labels") or []):
+        return ""
+    return next((x for x in reversed(pred.get("column_labels") or []) if spelling(bare_name(x)) == spelling(name)), "")
+
+
 def table_key(pred: dict) -> tuple:
     return (pred.get("file"), pred.get("table_ref") or pred.get("context") or "")
 
@@ -351,6 +372,19 @@ CITATION = re.compile(r"\s*\[\d+(?:\s*[,–-]\s*\d+)*\]\s*$")
 # semicolon or the paper it comes from after it ("BART;", "MBART; Chipman et al. (2022)").
 RANKED = re.compile(r"^\d+(?:st|nd|rd|th):\s+(?=\S)")
 CITED = re.compile(r"\s*;\s*(?:[A-Z][\w'’.-]+(?:\s+et\s+al\.?|\s+(?:and|&)\s+[A-Z][\w'’.-]+)?,?\s*\(?\d{4}[a-z]?\)?)?\s*$")
+
+
+# Folders of a paper's repository that do not hold what the paper reports: another project's code
+# kept beside it (its README prints that project's own benchmarks) and the raw output of runs.
+NOT_THE_PAPERS = frozenset({"env", "envs", "third_party", "third-party", "thirdparty", "vendor", "vendored", "external",
+                            "extern", "site-packages", "node_modules", "submodules", "outputs", "logs", "wandb",
+                            "checkpoints"})
+
+
+def beside_the_paper(file: str | None) -> bool:
+    """Whether a file of the paper's repository lies in a folder of vendored code or raw run output."""
+    parts = (file or "").casefold().split("/")
+    return parts[0].startswith("repository") and bool(NOT_THE_PAPERS & set(parts[1:-1]))
 
 
 MARKED = re.compile(r"^\([a-z]\)\s+(?=\S)|\s*[†‡§¶*]+$")  # a panel letter before a name, a footnote mark after it
@@ -514,7 +548,7 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
     out: dict[str, dict] = {}
     requests: dict[str, dict] = {}
     unknown_metrics: dict[str, int] = {}
-    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "no_system_label": 0,
+    counts = {"values": 0, "written": 0, "no_metric": 0, "not_numeric": 0, "beside_the_paper": 0, "no_system_label": 0,
               "duplicate": 0, "same_labels": 0, "spread": 0, "with_uncertainty": 0, "also_in_repository": 0, "link_through_other_label": 0, "label_under_two_systems": 0, "system_created": 0, "metric_from_link": 0, "source_defined": 0, "metric_from_caption": 0, "system_label_from_link": 0, "system_label_from_name": 0, "system_label_from_reading": 0, "system_linked": 0, "benchmark_linked": 0, "dataset_linked": 0}
     seen: set[tuple] = set()
     # What became of each value, for a person reading a run: written (as which result, with the metric
@@ -575,12 +609,22 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             counts["not_numeric"] += 1
             fate(pred, "not_numeric")
             continue
+        if beside_the_paper(pred.get("file")):
+            counts["beside_the_paper"] += 1
+            fate(pred, "beside_the_paper")
+            continue
         caption = pred.get("caption") or (captions(pred) if captions else "")
         metric, read_from, metric_label = vocab.metric(pred, caption)
         printed_metric = ""
         direction = None
         chosen = decided.get(pred["pred_id"]) or {}
-        elsewhere = column_system(pred, chosen, by_column, shared)
+        if chosen.get("by") == "position" and not (
+                voted(pred, chosen, matches[pred["pred_id"]].get("system_name") or "", by_column)
+                and numeric(chosen["system_label"])[0] is None and not vocab.heading(chosen["system_label"])):  # "1", "n"
+            chosen = {**chosen, "system_label": None, "by": None}
+        if read := read_column(pred, chosen, matches[pred["pred_id"]].get("system_name") or ""):
+            chosen = {**chosen, "system_label": read, "by": "reading", "whole": True}
+        elsewhere = read or column_system(pred, chosen, by_column, shared)
         in_column = elsewhere if elsewhere in (pred.get("column_labels") or []) else ""
         # with the system in the column, what the value measures is named by its other labels
         measured = [x for x in pred.get("column_labels") or [] if x != in_column] or pred.get("row_labels") or [""] if in_column else pred.get("column_labels") or [""]
@@ -588,7 +632,8 @@ def build(doc: dict, source_id: str, title: str, catalogue, matcher, vocab: Voca
             link = named.get(heading_of(pred, caption, source_id)["id"]) or {}
             if link.get("metric") in vocab.valid and link["metric"] not in (SOURCE_DEFINED, metric):
                 metric, read_from = link["metric"], "link"
-                metric_label = (pred.get("metric") or measured[-1] or metric).strip()
+                # a data file's column header is given as the value's metric: not where it names the system
+                metric_label = ((pred.get("metric") if pred.get("metric") != in_column else "") or measured[-1] or metric).strip()
                 direction = link.get("direction") if link.get("direction") in ("higher", "lower") else None
                 counts["metric_from_link"] += 1
         if not metric:
