@@ -100,8 +100,13 @@ into one work (`kb/archive/merge_works.py`; section 4.9 of the specification). T
 holds every file of both and records the other in `rw:mergedFrom`; the other's folder is removed,
 and its inventories and metadata are kept under the staying object's `logs/merged-<date>/`. The
 id that went is listed in `index/merged.jsonl` and in `also_known_as` on the staying work's line
-of `index/works.jsonl`, and every later build reads it as the staying work. A second full text of
-a role the staying work already held is marked `rw:secondCopy`.
+of `index/works.jsonl`, and every later build reads it as the staying work. 
+
+When a work holds several files of one full-text role, merged or not, every build leaves exactly
+one without `rw:secondCopy` (`second_copy` in `index/files.jsonl`): the one the work held first,
+then the publisher's before a repository's copy, then the one fetched first, then the smaller
+sha256. The mark means only
+"not the default"; the file keeps its role and can still be read.
 
 ## Corrected roles
 
