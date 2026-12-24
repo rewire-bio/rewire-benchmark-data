@@ -39,13 +39,15 @@ def test_from_index_joins_works_and_files(tmp_path):
 
 def test_a_second_copy_of_a_full_text_is_left_out(tmp_path):
     """Rule A39: a file marked second_copy is skipped when the work holds another file of its role."""
-    first, copy, alone = "a" * 64, "b" * 64, "c" * 64
+    first, copy, alone, earlier = "a" * 64, "b" * 64, "c" * 64, "d" * 64
     (tmp_path / "works.jsonl").write_text(json.dumps({"work_id": "doi:10.1/a", "kind": "paper", "title": "P"}) + "\n")
     rows = [
         {"sha256": first, "role": "article-xml", "path": "x/article.xml"},
         {"sha256": copy, "role": "article-xml", "path": "x/article-2.xml", "second_copy": True},
         # the only file of its role is read, marked or not
         {"sha256": alone, "role": "article-pdf", "path": "x/article-2.pdf", "second_copy": True},
+        # the preprint of the paper, held beside the article, is not read as the article
+        {"sha256": earlier, "role": "preprint", "path": "x/article.pdf"},
     ]
     (tmp_path / "files.jsonl").write_text(
         "".join(json.dumps({"work_id": "doi:10.1/a", "media_type": "x", "bytes": 1, **r}) + "\n" for r in rows)
