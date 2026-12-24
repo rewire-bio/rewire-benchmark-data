@@ -128,6 +128,7 @@ jobs:
           sleep $(( (${{ matrix.part }} - 1) * 5 ))
           # Mentions go to the bucket every five minutes, so a runner that is lost loses little.
           ( while sleep 300; do
+              free -m | awk 'NR == 2 {print "memory used " $3 " MB of " $2}'
               aws s3 sync "$ROOT/$MENTIONS/" "s3://$R2_BUCKET/$MENTIONS/" --exclude "*" --include "*.json" \
                 --endpoint-url "$ENDPOINT" --only-show-errors || true
             done ) &
