@@ -346,6 +346,20 @@ def _local(tag) -> str:
 
 # A formula in markup holds what is printed and, beside it, the source it was typeset from.
 SOURCE_OF_FORMULA = ("annotation", "annotation-xml")
+# Journal XML gives one formula in several forms side by side (<alternatives>): one is read, the
+# text form before MathML, never the TeX or the picture.
+SEVERAL_FORMS = "alternatives"
+READ_FIRST = ("textual-form", "math")
+NOT_PRINTED = ("tex-math", "inline-graphic", "graphic")
+
+
+def _one_form(el):
+    forms = [c for c in el if isinstance(c.tag, str)]
+    for name in READ_FIRST:
+        for c in forms:
+            if _local(c.tag) == name:
+                return c
+    return next((c for c in forms if _local(c.tag) not in NOT_PRINTED), None)
 
 
 def _cell_text(el) -> tuple[str, str | None]:
@@ -374,6 +388,10 @@ def _cell_text(el) -> tuple[str, str | None]:
             parts.append(("text", " "))
         elif name in SOURCE_OF_FORMULA:
             pass  # the formula's TeX beside its printed form: "±" would read "±\pm"
+        elif name == SEVERAL_FORMS:
+            form = _one_form(node)  # one formula in several forms: "-0.016" would read "-0.016-0.016"
+            if form is not None:
+                walk(form)
         else:
             if node.text:
                 parts.append(("text", node.text))

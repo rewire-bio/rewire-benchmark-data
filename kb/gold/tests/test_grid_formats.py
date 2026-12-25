@@ -247,3 +247,14 @@ def test_a_formula_in_a_markup_cell_is_read_without_its_source():
         "</semantics></math>0.03</td>"
     )
     assert grid._cell_text(cell)[0] == "0.52±0.03"
+
+
+def test_a_formula_given_in_several_forms_in_a_cell_is_read_once():
+    from lxml import etree
+
+    alt = '<inline-formula id="IEq20"><alternatives><textual-form><italic>-0.016</italic></textual-form><mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mrow><mml:mo>-</mml:mo><mml:mn>0.016</mml:mn></mml:mrow></mml:math></alternatives></inline-formula>'
+    tex = '<inline-formula><alternatives><tex-math>$-0.062$</tex-math><mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mo>-</mml:mo><mml:mn>0.062</mml:mn></mml:math><inline-graphic/></alternatives></inline-formula>'
+    only = '<inline-formula><alternatives><tex-math>x</tex-math><inline-graphic/></alternatives></inline-formula>'
+    assert grid._cell_text(etree.fromstring(f"<td>{alt}</td>"))[0] == "-0.016"
+    assert grid._cell_text(etree.fromstring(f"<td>{tex}</td>"))[0] == "-0.062"
+    assert grid._cell_text(etree.fromstring(f"<td>n{only}</td>"))[0] == "n"
