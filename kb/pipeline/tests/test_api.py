@@ -154,7 +154,7 @@ def test_rule_what_archived_files_print_is_not_offered_to_other_machines(root, i
     operations that return the text of archived files exist on this machine only."""
     private = set(api.operations(serve.Derived(root), api.Archive(index)))
     public = set(api.operations(serve.Derived(root, text=False), api.Archive(index)))
-    assert private - public == {"source_tables", "source_table", "source_cells", "source_cell", "source_find"}
+    assert private - public == {"source_tables", "source_table", "source_cells", "source_cell", "source_find", "query"}
     assert {"archive_overview", "archive_works", "archive_work", "archive_files", "papers", "values"} <= public
 
 
