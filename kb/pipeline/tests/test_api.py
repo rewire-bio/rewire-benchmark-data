@@ -123,7 +123,7 @@ def test_the_index_is_read_again_after_a_build_and_its_lack_is_said(index, tmp_p
 
 
 def test_rule_the_api_is_the_one_way_in_and_mcp_and_http_add_nothing(root, index):
-    """Rule P16: the MCP tools and the HTTP paths are the API's operations, one for one."""
+    """Rule P19: the MCP tools and the HTTP paths are the API's operations, one for one."""
     derived = serve.Derived(root)
     found = api.operations(derived, api.Archive(index))
     server = serve.build_server(derived, index)

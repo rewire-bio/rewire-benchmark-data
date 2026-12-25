@@ -99,7 +99,7 @@ claude mcp add rewire-pipeline -- uv run --project <this repository> pipeline se
 
 | `archive_overview`, `archive_works`, `archive_work`, `archive_files` | what the archive holds, from the bucket index (`--index <folder>`): works by id, title, kind, year, file role or code links; one work with its files, code links, merged ids and withdrawn files; files by work, role, type or sha256 |
 
-Every tool is an operation of one read API (`api.py`; specification, rule P16), and the same operations
+Every tool is an operation of one read API (`api.py`; specification, rule P19), and the same operations
 answer over HTTP when the server listens on a port:
 
 ```sh
