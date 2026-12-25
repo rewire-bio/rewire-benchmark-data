@@ -1,4 +1,4 @@
-"""Turn a request line into what it names: a DOI, an arXiv id, a PMC id, or a title.
+"""Turn a request line into what it names: a DOI, an arXiv id, a PMC id, an ACL Anthology id, a PMLR id, or a title.
 
 work_id follows kb/works/build.py work_key, so an upload lands on the same work the archive
 already uses: DOI lower-cased, a bioRxiv or medRxiv version suffix dropped, the arXiv DOI prefix
@@ -16,6 +16,12 @@ ARXIV = re.compile(r"(?:arxiv[:\s/]*|arxiv\.org/(?:abs|pdf|html)/)(\d{4}\.\d{4,5
 BARE_ARXIV = re.compile(r"^(\d{4}\.\d{4,5})(?:v\d+)?$")
 ELIFE_VERSION = re.compile(r"^(10\.7554/elife\.\d+)\.\d+$")  # eLife's versions of one article
 PMC = re.compile(r"\b(PMC\d{4,})\b", re.I)
+# ACL Anthology: 2020.emnlp-main.523, or the older D18-1523; alone on the line or in an anthology address
+ACL_ID = r"(\d{4}\.[a-z0-9]+-[a-z0-9]+\.\d+|[A-Z]\d{2}-\d{4})"
+ACL = re.compile(rf"^(?:acl:\s*|(?:https?://)?(?:www\.)?aclanthology\.org/){ACL_ID}(?:\.pdf|/)?$|^{ACL_ID}$", re.I)
+# PMLR: v119/chen20j, alone on the line, after "pmlr:" or in a proceedings address
+PMLR_ID = r"(v\d+)/([a-z][a-z0-9-]*\d\d[a-z]{0,2})"
+PMLR = re.compile(rf"^(?:pmlr:\s*|(?:https?://)?proceedings\.mlr\.press/)?{PMLR_ID}(?:\.html|\.pdf|/.*)?$", re.I)
 
 
 def clean_doi(doi: str) -> str:
@@ -36,8 +42,17 @@ def work_id_for_doi(doi: str) -> str:
 
 
 def parse_request(line: str) -> dict:
-    """{'kind': 'doi'|'arxiv'|'pmc'|'title', 'value': ..., 'work_id': ...|None}."""
+    """{'kind': 'doi'|'arxiv'|'pmc'|'acl'|'pmlr'|'title', 'value': ..., 'work_id': ...|None}."""
     text = line.strip()
+    m = ACL.match(text)
+    if m:
+        found = m.group(1) or m.group(2)
+        found = found.upper() if "-" in found and "." not in found else found.lower()
+        return {"kind": "acl", "value": found, "work_id": f"acl:{found}"}
+    m = PMLR.match(text)
+    if m:
+        found = f"{m.group(1)}/{m.group(2)}".lower()
+        return {"kind": "pmlr", "value": found, "work_id": f"pmlr:{found}"}
     m = ARXIV.search(text) or BARE_ARXIV.match(text)
     if m:
         return {"kind": "arxiv", "value": m.group(1), "work_id": f"arxiv:{m.group(1)}"}

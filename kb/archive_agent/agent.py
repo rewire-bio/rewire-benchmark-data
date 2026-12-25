@@ -60,6 +60,8 @@ def start_url(rec: dict) -> str | None:
         return f"https://arxiv.org/abs/{rec['arxiv']}"
     if rec.get("pmcid"):
         return f"https://pmc.ncbi.nlm.nih.gov/articles/{rec['pmcid']}/"
+    if rec.get("acl") or rec.get("pmlr"):
+        return sources.page_of(rec)
     return None
 
 

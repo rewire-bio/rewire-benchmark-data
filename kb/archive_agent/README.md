@@ -1,6 +1,6 @@
 # The archival agent
 
-Give it a paper's title, DOI, arXiv id or PMC id. It finds the paper, downloads its files and puts
+Give it a paper's title, DOI, arXiv id, PMC id, ACL Anthology id or PMLR id. It finds the paper, downloads its files and puts
 them in the bucket's `inbox/`, then says it is done. Design: https://claude.ai/artifact/CgBy74QCS4iTr4rip8KGAx
 
 ## How to ask

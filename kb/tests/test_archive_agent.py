@@ -156,6 +156,46 @@ class TestResolve(unittest.TestCase):
         sb.close()
         self.assertEqual(started, [1, 0, 0, -1])
 
+    def test_proceedings_ids_are_requests_of_their_own(self):
+        p = ids.parse_request
+        self.assertEqual(p("2020.emnlp-main.523")["work_id"], "acl:2020.emnlp-main.523")
+        self.assertEqual(p("d18-1523"), {"kind": "acl", "value": "D18-1523", "work_id": "acl:D18-1523"})
+        self.assertEqual(p("https://aclanthology.org/P02-1040/")["work_id"], "acl:P02-1040")
+        self.assertEqual(p("https://aclanthology.org/2021.acl-long.5.pdf")["work_id"], "acl:2021.acl-long.5")
+        self.assertEqual(p("acl:P19-1001")["work_id"], "acl:P19-1001")
+        self.assertEqual(p("V119/Chen20j"), {"kind": "pmlr", "value": "v119/chen20j", "work_id": "pmlr:v119/chen20j"})
+        self.assertEqual(p("https://proceedings.mlr.press/v37/ioffe15.html")["work_id"], "pmlr:v37/ioffe15")
+        self.assertEqual(p("pmlr:v37/ioffe15")["work_id"], "pmlr:v37/ioffe15")
+        self.assertEqual(p("http://proceedings.mlr.press/v37/ioffe15.pdf")["work_id"], "pmlr:v37/ioffe15")
+        self.assertEqual(p("proceedings.mlr.press/v37/ioffe15/ioffe15.pdf")["work_id"], "pmlr:v37/ioffe15")
+        for title in ("A title with D18-1523 inside", "Attention v2/all you need", "10.18653/v1/D18-1523"):
+            self.assertNotIn(p(title)["kind"], ("acl", "pmlr"))
+
+    def test_a_proceedings_id_takes_its_title_and_file_from_its_page(self):
+        acl = b"<meta content=\"Bleu: a Method &amp; more\" name=citation_title><meta name=other content=x>" \
+              b"<meta name='citation_doi' content='10.3115/1073083.1073135'>" \
+              b"<meta content=\"http://aclanthology.org/P02-1040.pdf\" name=citation_pdf_url>"
+        asked = []
+
+        def get(url, **_):
+            asked.append(url)
+            return (200, "text/html", acl, url) if "aclanthology" in url else (404, None, b"", url)
+        rec, how = resolve.resolve("P02-1040", get_json=lambda url: None, get=get)
+        self.assertEqual((rec["work_id"], rec["title"], how), ("acl:P02-1040", "Bleu: a Method & more", "id given (acl)"))
+        self.assertEqual((asked, resolve.work_id(rec)), (["https://aclanthology.org/P02-1040/"], "acl:P02-1040"))
+        self.assertEqual(agent.start_url(rec), "https://aclanthology.org/P02-1040/")
+        self.assertEqual(rec["aliases"], ["doi:10.3115/1073083.1073135"])
+        found = sources.proceedings(rec)
+        self.assertEqual((found[0]["url"], found[0]["via"], found[0]["role_hint"]),
+                         ("https://aclanthology.org/P02-1040.pdf", "acl-anthology", "article-pdf"))
+        rec, _ = resolve.resolve("v37/ioffe15", get_json=lambda url: None, get=get)  # its page did not answer
+        self.assertEqual((rec["work_id"], rec["title"], rec.get("pdf_url")), ("pmlr:v37/ioffe15", "", None))
+        self.assertEqual(sources.proceedings(rec)[0]["url"], "https://proceedings.mlr.press/v37/ioffe15/ioffe15.pdf")
+        self.assertEqual(agent.start_url(rec), "https://proceedings.mlr.press/v37/ioffe15.html")
+        self.assertEqual(sources.proceedings({"acl": "D18-1523"})[0]["url"], "https://aclanthology.org/D18-1523.pdf")
+        self.assertEqual(sources.proceedings({"doi": "10.1/x"}), [])
+        self.assertEqual(resolve.work_id({"acl": "D18-1523", "doi": "10.18653/v1/d18-1523"}), "doi:10.18653/v1/d18-1523")
+
     def test_lookup_ids_fills_the_pmcid(self):
         def gj(url):
             return {"resultList": {"result": [{"title": "T", "doi": "10.1234/x", "pmcid": "PMC1", "pubYear": "2025"}]}}
