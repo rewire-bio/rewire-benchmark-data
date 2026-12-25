@@ -292,3 +292,30 @@ def test_a_root_with_no_rows_serves_and_exports_none(tmp_path):
     assert derived.rows() == {"schemas": []} and derived.rows(table="score")["rows"] == []
     assert derived.outputs(PAPER, "rows") == [] and not derived.search("tool", stage="rows")["names"]
     assert export.export(tmp_path, tmp_path / "none.sqlite", "c" * 40)["rows"].get("row", 0) == 0
+
+
+def test_a_paper_stored_under_a_merged_id_is_exported_under_the_id_that_stays(root, tmp_path):  # noqa: F811
+    """Rule A36: a reader follows a work id through index/merged.jsonl."""
+    index = tmp_path / "index"
+    index.mkdir()
+    (index / "works.jsonl").write_text(json.dumps({"work_id": "doi:10.1/stays"}) + "\n")
+    (index / "merged.jsonl").write_text(
+        json.dumps({"work_id": PAPER, "into": "doi:10.1/stays"})
+        + "\n\n"
+        + json.dumps({"work_id": "pmc:PMC9", "into": "doi:10.1/elsewhere"})
+        + "\n"
+    )
+    path = tmp_path / "extracted.sqlite"
+    seen = export.export(root, path, HEAD, index)
+    assert seen["papers_not_in_the_index"] == 1 and seen["rows"]["paper"] == 1
+    assert rows(path, "select work_id, stored_as from paper") == [{"work_id": "doi:10.1/stays", "stored_as": PAPER}]
+    assert {r["work_id"] for r in rows(path, "select work_id from value")} == {"doi:10.1/stays"}
+    assert {r["work_id"] for r in rows(path, "select work_id from name")} == {"doi:10.1/stays"}
+    # when the root holds the staying work too, that one is exported and the merged id is left out
+    put(root, "doi:10.1/stays", "archive", {"work": {"title": "Kept", "kind": "paper"}, "checks": []})
+    seen = export.export(root, path, HEAD, index)
+    assert seen["papers_not_in_the_index"] == 2
+    assert rows(path, "select work_id, title, stored_as from paper") == [
+        {"work_id": "doi:10.1/stays", "title": "Kept", "stored_as": None}
+    ]
+    assert rows(path, "select count(*) n from value") == [{"n": 0}]

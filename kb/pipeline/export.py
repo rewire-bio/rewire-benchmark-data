@@ -33,7 +33,7 @@ built here over the exported papers only. A `mention` row's `key` joins it to th
 
 What stays out: the source store and with it the text of archived files, each stage's `eval` (scored
 against answer keys), run reports, traces and model answers, and papers the bucket index does not
-list (withdrawn, merged away, or not archived at all, such as an outside benchmark's). No text is
+list (withdrawn, or not archived at all, such as an outside benchmark's). No text is
 longer than `QUOTE` characters, so no field can carry a page of a paper. Every row carries its work
 id, stage, stage version and the code head. The file is written whole and then put in place, so a
 new export replaces the old one.
@@ -92,7 +92,7 @@ def pick(item: dict, fields: tuple[str, ...]) -> Row:
 
 def _archive(payload: dict) -> Iterator[tuple[str, Row]]:
     work = payload.get("work") or {}
-    yield "paper", {"title": work.get("title", ""), "kind": work.get("kind", "")}
+    yield "paper", {"title": work.get("title", ""), "kind": work.get("kind", ""), "stored_as": None}
 
 
 def _extract(payload: dict) -> Iterator[tuple[str, Row]]:
@@ -192,7 +192,7 @@ ROWS: dict[str, Callable[[dict], Iterator[tuple[str, Row]]]] = {
 
 # Every table and its fields, after the four every row carries. Nothing else is written.
 TABLES: dict[str, tuple[str, ...]] = {
-    "paper": ("title", "kind"),
+    "paper": ("title", "kind", "stored_as"),
     "output": ("status", "created_at"),
     "value": ("pred_id", "value", "kind", "table_ref", "labels", "unit", "system_printed", "metric_printed",
               "dataset_printed", "address"),
@@ -220,6 +220,13 @@ def listed(index: Path) -> set[str]:
     """The works the bucket index lists. A withdrawn or merged-away work has no line in it."""
     with (index / "works.jsonl").open() as fh:
         return {json.loads(line)["work_id"] for line in fh if line.strip()}
+
+
+def merged(index: Path) -> dict[str, str]:
+    """Each work id that was merged away and the id of the work that stays (section 4.9, rule A36)."""
+    file = index / "merged.jsonl"
+    rows = [json.loads(line) for line in file.read_text().splitlines() if line.strip()] if file.is_file() else []
+    return {row["work_id"]: row["into"] for row in rows}
 
 
 def export(
@@ -258,11 +265,18 @@ def export(
         counts[table] += 1
 
     listing = derived.listing()
-    works = sorted({w for works in listing.values() for w in works})
-    left_out = sum(1 for w in works if keep is not None and w not in keep)
-    works = [w for w in works if keep is None or w in keep]
+    stored = sorted({w for works in listing.values() for w in works})
+    # A root can hold a paper under an id that has since been merged into another work: it is
+    # exported under the id that stays, unless the root holds that work too.
+    stays = merged(index) if index else {}
+    works: dict[str, str] = {}  # the id a paper is exported under -> the id the root stores it under
+    for work in stored:
+        name = work if keep is None or work in keep else stays.get(work)
+        if name and (keep is None or name in keep) and (name == work or name not in stored):
+            works.setdefault(name, work)
+    left_out = len(stored) - len(works)
     # the names counted over the exported papers, and the key each spelling is counted under
-    printed = [(w, derived.envelope(w, "mentions")) for w in works]
+    printed = [(name, derived.envelope(work, "mentions")) for name, work in sorted(works.items())]
     mentions = [(w, Mentions.model_validate(env.payload)) for w, env in printed if env and env.status == "ok"]
     key = corpus.joined(mentions)[0]
     counted = corpus_db.build(mentions, record_names())
@@ -271,10 +285,10 @@ def export(
             db.execute(f'insert into "{table}" values({", ".join("?" * (len(row) + 1))})', [*map(clip, row), head])
             counts[table] += 1
     counted.close()
-    for work_id in works:
+    for work_id, work in sorted(works.items()):
         for stage in derived.stages:
             # one output for a stage; for `rows`, one of each schema the paper was filled against
-            for env in derived.outputs(work_id, stage) or [e for e in [derived.envelope(work_id, stage)] if e]:
+            for env in derived.outputs(work, stage) or [e for e in [derived.envelope(work, stage)] if e]:
                 put("output", work_id, stage, env.version, {"status": env.status, "created_at": env.created_at})
                 versions.add((stage, env.version))
                 if env.status != "ok":
@@ -282,6 +296,8 @@ def export(
                 for table, row in ROWS[stage](env.payload):
                     if table == "mention":
                         row["key"] = key(row["text"])
+                    if table == "paper" and work != work_id:
+                        row["stored_as"] = work
                     put(table, work_id, stage, env.version, row)
                 names = {(kind, " ".join(text.split())) for kind, text in NAMES.get(stage, lambda p: ())(env.payload)}
                 db.executemany(
