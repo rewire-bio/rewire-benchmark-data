@@ -127,6 +127,29 @@ root is a local folder: on the machine that ran the pipeline it is the run's roo
 it is `derived/` pulled from the bucket first (`aws s3 sync s3://$R2_BUCKET/derived/ <root>/derived/`,
 as the `Pipeline run` workflow does).
 
+### A small table file per paper, asked across papers
+
+`pipeline tables` writes, beside each stored output, small Parquet files with its rows: one file per
+table of `export.TABLES`, named `<paper>.<table>.parquet`, each listed in the version folder's
+`_tables.jsonl` with the sha256 of the output it was made from (`tables.py`; specification section
+8.1.2). The stored outputs stay the source of truth: a table file is built from the output beside it
+and is read only while that output's hash is the one listed. The run then writes the whole-corpus
+pass `current` (`derived/corpus/current/`), which names the one output to read for each work and
+stage, so a question over papers never reads two versions of one paper.
+
+```sh
+uv run pipeline tables --root .pipeline            # build what is missing
+uv run pipeline tables --root .pipeline --again    # build every table anew
+uv run pipeline tables --root .pipeline --check    # make the rows again and compare
+```
+
+`pipeline serve` asks DuckDB over those files: `tables_overview` lists the tables with their columns
+and counts, `table_rows` pages one table for a paper or a text, and on the machine that holds the
+root `query` takes one SELECT over the tables. They hold what the export holds and none of a paper's
+text. On GitHub the `Table files` workflow (`.github/workflows/tables.yml`, by hand) builds them from
+the bucket's stored outputs, checks them and times questions over them, and with `store` puts them
+in the bucket and times the same questions read from there.
+
 ### One file to publish
 
 `pipeline export` writes the same extracted data as one SQLite file, for a place that holds no root:
