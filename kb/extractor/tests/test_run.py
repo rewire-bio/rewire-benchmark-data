@@ -112,9 +112,14 @@ def test_a_pdf_beside_markup_is_read_for_tables_the_markup_holds_as_pictures():
     assert [x["role"] for x in files] == ["article figures", "main article"]
     pictured = b"<article><table-wrap id='t1'><label>Table 1</label><graphic href='t1.tif'/></table-wrap></article>"
     cells = b"<table-wrap><table><tr><td>1</td></tr></table><table-wrap-foot><p>n</p></table-wrap-foot></table-wrap>"
-    assert run.pictured_tables(pictured) and not run.pictured_tables(cells) and not run.pictured_tables(b"<p/>")
-    assert [x["role"] for x in run.with_table_pages(files, lambda sha: pictured)] == [
-        "article figures and tables", "main article"]  # fmt: skip
+    assert run.pictured_tables(pictured) == ["Table 1"] and not run.pictured_tables(cells) and not run.pictured_tables(b"<p/>")
+    read = run.with_table_pages(files, lambda sha: pictured + cells)
+    assert [x["role"] for x in read] == ["article figures and tables", "main article"]
+    assert read[0]["tables"] == ["Table 1"] and "tables" not in read[1]  # the pictured table alone is read from the PDF
+    unnamed = b"<table-wrap><label><bold>Scores</bold> by model</label><graphic/></table-wrap><table-wrap><graphic/></table-wrap>"
+    assert run.pictured_tables(unnamed) == ["Scores by model", ""]
+    whole = run.with_table_pages(files, lambda sha: unnamed)  # no telling which page table it is: all are read
+    assert whole[0]["role"] == "article figures and tables" and "tables" not in whole[0]
     assert run.with_table_pages(files, lambda sha: cells) == files
     assert run.with_table_pages(files[1:], lambda sha: pytest.fail("no PDF is kept")) == files[1:]
 

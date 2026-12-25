@@ -105,8 +105,12 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
     model = (config.get("models") or MODELS)[0]
     system = (HERE / PROMPT).read_text()
     preds = []
+    only = pages.only_tables(folder)
     for path, rel, number, _, page, words, lines in pages.walk(folder, cfg["x_tolerance"], cfg["line_slack"],
                                                               pages.figures_only(folder)):
+        wanted = only.get(rel)
+        if wanted is not None and not wanted & {pages.table_name(l["text"]) for l in lines}:
+            continue  # the markup holds this page's tables with their rows
         cells, sent = None, pages.has_table(lines, cfg["min_rows"])
         if sent:
             content = [pages.page_image(path, number, page, cfg["dpi"])]
@@ -116,7 +120,8 @@ def extract(folder: Path, prepass_dir: Path, config: dict, session, repeat: int)
             answer = session.ask(model, system, content, SCHEMA, repeat, effort=cfg.get("effort", "high"),
                                  max_tokens=32000)
             if answer["data"] is not None:
-                cells = grounded(table_cells(answer["data"]["tables"], cfg), words, cfg)
+                tables = [t for t in answer["data"]["tables"] if wanted is None or pages.table_name(t["caption"]) in {*wanted, ""}]
+                cells = grounded(table_cells(tables, cfg), words, cfg)
         if cells is None:
             rules = cfg["other_pages"] == "rules" or (cfg["other_pages"] == "failed" and sent)
             cells = [{**c, "row": parts("", c["row"]), "columns": parts("", c["columns"])}
