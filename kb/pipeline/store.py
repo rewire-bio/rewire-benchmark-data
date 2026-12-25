@@ -100,6 +100,18 @@ class Store:
             fh.write(json.dumps(row, sort_keys=True) + "\n")
         return path
 
+    def beside(self, folder: str, version: str, work_id: str, name: str) -> Path:
+        """Where a file beside an envelope is kept: `<derived file name>.<name>` (rule P15)."""
+        return self.folder(folder, version) / f"{slug(work_id)}.{name}"
+
+    def write_beside(self, folder: str, version: str, work_id: str, name: str, data: bytes) -> Path:
+        path = self.beside(folder, version, work_id, name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        return path
+
     def reindex(self, folder: str) -> tuple[int, list[str]]:
         """Write each version folder's index again from the outputs in it. For a folder filled from
         several machines, each of which kept its own index of what it wrote. Returns how many

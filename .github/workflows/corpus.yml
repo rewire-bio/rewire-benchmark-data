@@ -1,13 +1,21 @@
-name: Mentions pass
+name: Corpus passes
 
-# Runs the mentions stage with a span tagger over papers of the archive, then counts the names the
-# papers print (pipeline entities). The tagger runs on the runner's CPU and no model is called:
-# the job holds no model key and reads no PDF tables.
+# Keeps the corpus and what is derived from it (docs/spec/archive-and-data.md, rules C1 to C6).
+# The corpus is the structure stage's output: each paper read into passages and tables, every one
+# with the address of its place in an archived file. The passes run over it. Today there is one,
+# the mentions stage with a span tagger, followed by the count of the names the papers print
+# (pipeline entities). The tagger runs on the runner's CPU and no model is called: the job holds no
+# model key and reads no PDF tables, so the structure outputs made here have a version of their
+# own and a run that scores the pipeline never reads them.
 #
-# It stores only derived/mentions/<version>/, the run report and derived/entities/<run>/. The
-# archive and structure outputs it builds on the way stay on the runner, so no run that scores the
-# pipeline ever reads a structure output made here. A second run continues where the first stopped:
-# the stored mentions of this version are pulled first and reused.
+# Started by the archive build when it has filed papers (repository_dispatch pipeline-run, the
+# same event that starts the pipeline run), for those papers; or by hand for named papers, the dev
+# gold papers or every paper. A run by hand does only the papers with no stored output, so it
+# continues an earlier one; `again` runs every paper at the current version of each stage, which
+# builds corpus and passes from nothing.
+#
+# It stores derived/structure/<version>/, derived/mentions/<version>/, the run report and
+# derived/entities/<run>/, all in the private bucket: the structure outputs hold the papers' text.
 #
 # The papers are split over six jobs that run at once (about a minute a paper on a runner's CPU),
 # and one job counts the names when they have all ended.
@@ -31,17 +39,24 @@ on:
         required: true
         type: string
         default: "5"
+      again:
+        description: "Run again every paper whose stored mentions were made by an older version of the stage"
+        required: true
+        type: boolean
+        default: false
       tagger:
         description: "Span tagger as gliner:<model id>; empty for record names and abbreviations only"
         required: false
         type: string
         default: "gliner:urchade/gliner_medium-v2.1"
+  repository_dispatch:
+    types: [pipeline-run]
 
 permissions:
   contents: read
 
 concurrency:
-  group: mentions-pass
+  group: corpus-passes
   cancel-in-progress: false
 
 defaults:
@@ -56,10 +71,12 @@ env:
   AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
   R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
   R2_BUCKET: ${{ secrets.R2_BUCKET }}
-  PAPERS: ${{ inputs.papers }}
-  SET: ${{ inputs.set }}
-  LIMIT: ${{ inputs.limit }}
-  PIPELINE_TAGGER: ${{ inputs.tagger }}
+  PAPERS: ${{ inputs.papers || join(github.event.client_payload.papers, ' ') }}
+  SET: ${{ inputs.set || 'gold' }}
+  LIMIT: ${{ inputs.limit || '0' }}
+  AGAIN: ${{ inputs.again && 'yes' || '' }}
+  # A dispatched run has no inputs: it uses the tagger a run by hand offers first.
+  PIPELINE_TAGGER: ${{ github.event_name == 'repository_dispatch' && 'gliner:urchade/gliner_medium-v2.1' || inputs.tagger }}
   PIPELINE_TABLE_READER: ""  # PDF tables are not read: reading them is paid
   ROOT: ${{ github.workspace }}/.pipeline
   PYTHONUNBUFFERED: "1"
@@ -85,6 +102,7 @@ jobs:
           for p in $PAPERS; do
             [[ "$p" =~ ^[A-Za-z]+:[A-Za-z0-9._/:-]+$ ]] || { echo "::error::not a work id: $p"; exit 1; }
           done
+          [ "$GITHUB_EVENT_NAME" = repository_dispatch ] && [ -z "$PAPERS" ] && { echo "no papers named; nothing to do"; exit 1; }
           args=()
           if [ -n "$PAPERS" ]; then
             for p in $PAPERS; do args+=(--paper "$p"); done
@@ -95,27 +113,37 @@ jobs:
           echo "CHOICE=${args[*]} --index $ROOT/index --part ${{ matrix.part }}/6" >> "$GITHUB_ENV"
           echo "ENDPOINT=https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" >> "$GITHUB_ENV"
       - name: Install the tagger
-        if: inputs.tagger != ''
+        if: env.PIPELINE_TAGGER != ''
         # Not a project dependency: only this job needs it. --no-sync below keeps it installed.
         # sentencepiece, protobuf and tiktoken: the model's tokenizer file needs them to load.
         run: uv pip install --torch-backend cpu gliner==0.2.31 sentencepiece protobuf tiktoken
-      - name: Pull the bucket index, the stored mentions and the files of the papers still to do
+      - name: Pull the bucket index, the stored outputs and the files of the papers still to do
         run: |
           mkdir -p "$ROOT/index" "$ROOT/objects"
           for f in works.jsonl files.jsonl; do
             aws s3 cp "s3://$R2_BUCKET/index/$f" "$ROOT/index/$f" --endpoint-url "$ENDPOINT" --only-show-errors
           done
           uv run --no-sync pipeline stages | tee "$RUNNER_TEMP/stages.txt"
-          version=$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")
-          echo "MENTIONS=derived/mentions/$version" >> "$GITHUB_ENV"
+          echo "STRUCTURE=derived/structure/$(awk '$1 == "structure" {print $2}' "$RUNNER_TEMP/stages.txt")" >> "$GITHUB_ENV"
+          echo "MENTIONS=derived/mentions/$(awk '$1 == "mentions" {print $2}' "$RUNNER_TEMP/stages.txt")" >> "$GITHUB_ENV"
+          # The corpus at the current version, which the runner reuses, and every version's mentions.
+          aws s3 sync "s3://$R2_BUCKET/derived/structure/$(awk '$1 == "structure" {print $2}' "$RUNNER_TEMP/stages.txt")/" \
+            "$ROOT/derived/structure/$(awk '$1 == "structure" {print $2}' "$RUNNER_TEMP/stages.txt")/" --endpoint-url "$ENDPOINT" --only-show-errors
           aws s3 sync "s3://$R2_BUCKET/derived/mentions/" "$ROOT/derived/mentions/" \
             --endpoint-url "$ENDPOINT" --only-show-errors
-          find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored mentions pulled:"
-          # Papers whose mentions are stored at any version are left out: a run continues the last,
-          # and the count is over the newest stored output of each paper.
-          echo "CHOICE=$CHOICE --root $ROOT --without mentions --any-version" >> "$GITHUB_ENV"
+          find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored outputs pulled:"
+          # Which papers each stage is run for. Papers the archive build named are all run: the
+          # runner reuses an output only when its inputs have not changed, which a file's presence
+          # does not show. Otherwise a paper with a stored output is left out, so a run continues
+          # the last: for the corpus at the current version, for mentions at any version unless
+          # `again` is set (the count is over the newest stored output of each paper).
+          corpus="--without structure"; passes="--without mentions --any-version"
+          [ -n "$AGAIN" ] && passes="--without mentions"
+          [ "$GITHUB_EVENT_NAME" = repository_dispatch ] && corpus="" && passes=""
+          { echo "CHOICE=$CHOICE --root $ROOT"; echo "CORPUS=$corpus"; echo "PASSES=$passes"; } >> "$GITHUB_ENV"
           # shellcheck disable=SC2086
-          uv run --no-sync pipeline sources $CHOICE --root "$ROOT" --without mentions --any-version --keys > "$RUNNER_TEMP/keys.txt"
+          { uv run --no-sync pipeline sources $CHOICE --root "$ROOT" $corpus --keys
+            uv run --no-sync pipeline sources $CHOICE --root "$ROOT" $passes --keys; } | sort -u > "$RUNNER_TEMP/keys.txt"
           echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
           while read -r sha key; do
             aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors
@@ -124,31 +152,37 @@ jobs:
       - name: Run
         # No model key is set in this job, and the cap is 0.
         run: |
-          [ -s "$RUNNER_TEMP/keys.txt" ] || { echo "every paper of this part has stored mentions"; exit 0; }
+          [ -s "$RUNNER_TEMP/keys.txt" ] || { echo "every paper of this part has stored outputs"; exit 0; }
           # A run is named by the second it starts in: the six jobs start a few seconds apart.
           sleep $(( (${{ matrix.part }} - 1) * 5 ))
-          # Mentions go to the bucket every five minutes, so a runner that is lost loses little.
+          # Outputs go to the bucket every five minutes, so a runner that is lost loses little.
           ( while sleep 300; do
               free -m | awk 'NR == 2 {print "memory used " $3 " MB of " $2}'
-              aws s3 sync "$ROOT/$MENTIONS/" "s3://$R2_BUCKET/$MENTIONS/" --exclude "*" --include "*.json" \
-                --endpoint-url "$ENDPOINT" --only-show-errors || true
+              for folder in "$STRUCTURE" "$MENTIONS"; do
+                [ -d "$ROOT/$folder" ] || continue
+                aws s3 sync "$ROOT/$folder/" "s3://$R2_BUCKET/$folder/" --exclude "*" --include "*.json" \
+                  --endpoint-url "$ENDPOINT" --only-show-errors || true
+              done
             done ) &
           trap 'kill $!' EXIT
-          # One paper at a time: two at once ran two runners out of memory.
+          # The corpus first, for every paper that lacks it; then the passes. One paper at a time:
+          # two at once ran two runners out of memory.
           # shellcheck disable=SC2086
-          uv run --no-sync pipeline run $CHOICE --objects "$ROOT/objects" --to mentions --cap-usd 0 --workers 1 \
+          uv run --no-sync pipeline run $CHOICE $CORPUS --objects "$ROOT/objects" --to structure --cap-usd 0 --workers 1 \
+            --summary "$RUNNER_TEMP/corpus.md"
+          # shellcheck disable=SC2086
+          uv run --no-sync pipeline run $CHOICE $PASSES --objects "$ROOT/objects" --to mentions --cap-usd 0 --workers 1 \
             --summary "$RUNNER_TEMP/summary.md"
       - name: Report
         if: always()
         run: |
-          [ -f "$RUNNER_TEMP/summary.md" ] && cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
-      - name: Store the mentions and the run report in the bucket
+          cat "$RUNNER_TEMP/corpus.md" "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - name: Store the corpus, the mentions and the run report in the bucket
         if: always()
         run: |
-          # Only these folders: the archive and structure outputs built here are not stored. The
-          # index of the mentions folder is not sent: each job has only its own part of it, and the
+          # The index of a stage folder is not sent: each job has only its own part of it, and the
           # count job writes the whole one.
-          for name in mentions runs; do
+          for name in structure mentions runs; do
             [ -d "$ROOT/derived/$name" ] || continue
             aws s3 sync "$ROOT/derived/$name" "s3://$R2_BUCKET/derived/$name/" --exclude "*" --include "*.json" --include "*.jsonl" \
               --exclude "*/_index.jsonl" --endpoint-url "$ENDPOINT" --only-show-errors
@@ -174,6 +208,13 @@ jobs:
           uv run pipeline reindex mentions --root "$ROOT"
           aws s3 sync "$ROOT/derived/mentions" "s3://$R2_BUCKET/derived/mentions/" --exclude "*" --include "*/_index.jsonl" \
             --endpoint-url "$ENDPOINT" --only-show-errors
+          # The corpus's index, written the same way from the outputs the jobs stored.
+          version=$(uv run pipeline stages | awk '$1 == "structure" {print $2}')
+          aws s3 sync "s3://$R2_BUCKET/derived/structure/$version/" "$ROOT/derived/structure/$version/" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
+          uv run pipeline reindex structure --root "$ROOT" | xargs echo "corpus:"
+          aws s3 sync "$ROOT/derived/structure" "s3://$R2_BUCKET/derived/structure/" --exclude "*" --include "*/_index.jsonl" \
+            --endpoint-url "$ENDPOINT" --only-show-errors
           uv run pipeline entities --root "$ROOT" --out "$ROOT/derived/entities/$GITHUB_RUN_ID" | tee "$RUNNER_TEMP/entities.json"
           { echo "Names over every stored paper (commit $GITHUB_SHA):"; echo '```json'; cat "$RUNNER_TEMP/entities.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           aws s3 sync "$ROOT/derived/entities" "s3://$R2_BUCKET/derived/entities/" --exclude "*" --include "*.json" --include "*.jsonl" \
@@ -181,6 +222,6 @@ jobs:
       - name: Keep the count
         uses: actions/upload-artifact@v4
         with:
-          name: mentions-pass-${{ github.run_id }}
+          name: corpus-passes-${{ github.run_id }}
           path: .pipeline/derived/entities/
           if-no-files-found: ignore

@@ -131,6 +131,11 @@
    "title": "Names",
    "type": "string"
   },
+  "untagged": {
+   "default": 0,
+   "title": "Untagged",
+   "type": "integer"
+  },
   "mentions": {
    "default": [],
    "items": {

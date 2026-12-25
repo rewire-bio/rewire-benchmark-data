@@ -30,6 +30,10 @@ What goes in is a list of named fields per stage (`TABLES`), never a copied enve
                   most, kind, papers, mentions, and whether a record holds a spelling of it
     corpus_holds  the spellings the store's records hold, by key
     corpus_short  each short form papers define with one long form, and the key it is counted under
+    archive_work  each work the bucket index lists, with or without stored output: kind, title, year,
+                  the roles of its files, licences, flags, links to code and the ids merged into it
+    archive_file  each file of those works as the index lists it: sha256, name, archive path, role,
+                  media type, bytes, origin, licence. The file itself is never in this export
 
 The three corpus tables are what `pipeline serve` answers corpus_names from (kb/pipeline/corpus_db.py),
 built here over the exported papers only. A `mention` row's `key` joins it to them.
@@ -221,6 +225,19 @@ CORPUS: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
+# The bucket index as exported: the export's table, the index file, and the fields taken from each line.
+ARCHIVE: dict[str, tuple[str, tuple[str, ...]]] = {
+    "archive_work": (
+        "works.jsonl",
+        ("work_id", "kind", "title", "year", "roles", "licences", "flags", "code_repositories", "also_known_as"),
+    ),
+    "archive_file": (
+        "files.jsonl",
+        ("work_id", "sha256", "name", "path", "role", "media_type", "bytes", "origin", "licence"),
+    ),
+}
+
+
 def same_names(root: Path, printed: dict[str, set[str]]) -> Iterator[tuple[str, str, str, str, str]]:
     """Each name of a stored group that an exported row of its schema prints, under the group's
     first such name: schema, kind, that name, the name, why. A group with one such name says nothing."""
@@ -269,6 +286,9 @@ def export(
         db.execute(f'create index "{table}_work" on "{table}"(work_id)')
     for table, (_, fields) in CORPUS.items():
         db.execute(f'create table "{table}"({", ".join(f'"{f}"' for f in (*fields, "head"))})')
+    for table, (_, fields) in ARCHIVE.items():
+        db.execute(f'create table "{table}"({", ".join(f'"{f}"' for f in (*fields, "head"))})')
+        db.execute(f'create index "{table}_work" on "{table}"(work_id)')
     db.execute("create table same_name(schema, kind, entity, printed, why, head)")
     db.execute("create table made_by(stage, version, head, git_commit, created_at, contract, settings)")
     db.execute("create virtual table name using fts5(text, kind unindexed, stage unindexed, work_id unindexed)")
@@ -334,6 +354,17 @@ def export(
                     "insert into name values(?,?,?,?)",
                     [(clip(text), kind, stage, work_id) for kind, text in sorted(names) if text],
                 )
+    # what the archive holds, from the index: every work it lists, read by the pipeline or not
+    for table, (file, fields) in ARCHIVE.items():
+        lines = (index / file).read_text().splitlines() if index and (index / file).is_file() else []
+        for row in sorted(
+            (json.loads(line) for line in lines if line.strip()), key=lambda r: json.dumps(r, sort_keys=True)
+        ):
+            db.execute(
+                f'insert into "{table}" values({", ".join("?" * (len(fields) + 1))})',
+                [*(cell(row.get(f)) for f in fields), head],
+            )
+            counts[table] += 1
     for found in same_names(root, in_rows):
         db.execute("insert into same_name values(?,?,?,?,?,?)", [*map(clip, found), head])
         counts["same_name"] += 1

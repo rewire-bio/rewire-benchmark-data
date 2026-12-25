@@ -29,6 +29,9 @@ CHUNK_WORDS = 180
 # an encoded file printed in a paper is one "word" of thousands of them. Prose stays far inside both.
 CHUNK_CHARS = 2000
 WORD_CHARS = 40
+# A paper with a supplement of thousands of files has prose for hours of tagging. The pieces are in
+# reading order, the article first, so the limit leaves out the end of the supplement.
+TAG_PIECES = 1500
 
 TOKEN = re.compile("[^\\s()\\[\\],;:'\"\u201c\u201d\u2018\u2019]+")
 YEAR = re.compile(r"(?<!\d)(?:19|20)\d\d[a-z]?(?!\d)")
@@ -201,9 +204,18 @@ def chunks(
         yield first, text[first:last]
 
 
-def find(doc: Document, found: Names, tagger: Tagger | None = None, batch: int = 8) -> list[Mention]:
+def untagged(doc: Document, most: int = TAG_PIECES) -> int:
+    """How many pieces of a document's prose are past the limit `find` gives a tagger."""
+    pieces = sum(1 for _, _, _, role, text in places(doc) if role in ("body", "caption") for _ in chunks(text))
+    return max(0, pieces - most)
+
+
+def find(
+    doc: Document, found: Names, tagger: Tagger | None = None, batch: int = 8, most: int = TAG_PIECES
+) -> list[Mention]:
     """Every mention in a document: record names everywhere, abbreviations and tagged spans in
-    prose and captions. Reference lists are searched for record names only."""
+    prose and captions. Reference lists are searched for record names only. A tagger is given the
+    first `most` pieces of prose."""
     out: list[Mention] = []
     to_tag: list[tuple[str, str, int, str]] = []
     for place, row, col, role, text in places(doc):
@@ -217,6 +229,7 @@ def find(doc: Document, found: Names, tagger: Tagger | None = None, batch: int =
             out += [Mention(by="abbreviation", text=short, long=long, **at) for short, long in abbreviations(text)]
             to_tag += [(place, role, offset, piece) for offset, piece in chunks(text)]
     if tagger:
+        to_tag = to_tag[:most]
         for i in range(0, len(to_tag), batch):
             group = to_tag[i : i + batch]
             for (place, role, offset, piece), spans in zip(group, tagger([g[3] for g in group]), strict=True):

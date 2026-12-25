@@ -362,6 +362,7 @@ def test_the_server_offers_each_tool_read_only_and_reports_a_callers_mistake(der
     assert sorted(t.name for t in tools) == sorted([
         "overview", "papers", "paper", "output", "values", "rows", "source_tables", "source_table", "source_cells",
         "source_cell", "source_find", "search", "corpus_names", "corpus_name", "corpus_together",
+        "archive_overview", "archive_works", "archive_work", "archive_files", "tables_overview", "table_rows", "query",
     ])  # fmt: skip
     assert all(t.annotations.read_only_hint and t.description for t in tools)
     assert text_of(call(server, "overview", {}))["papers"] == 2
@@ -397,14 +398,15 @@ def test_rule_the_text_of_archived_files_is_served_on_this_machine_only(root, mo
             call()
     offered = {t.name for t in asyncio.run(serve.build_server(public).list_tools())}
     assert offered == {"overview", "papers", "paper", "output", "values", "search", "rows", "corpus_names",
-                       "corpus_name", "corpus_together"}  # fmt: skip
+                       "corpus_name", "corpus_together", "archive_overview", "archive_works", "archive_work",
+                       "archive_files", "tables_overview", "table_rows"}  # fmt: skip
     ran = []
 
     class Server:
         def run(self, transport, **more):
             ran.append((transport, more))
 
-    def build(derived):
+    def build(derived, index=None):
         ran.append(derived.text)
         return Server()
 
@@ -436,8 +438,16 @@ def test_rows_of_a_schema_are_served_across_papers(root):
     put(root, OTHER, "rows", newer, at="2026-12-24T01:00:00Z")
     put(root, OTHER, "rows", {"work_id": OTHER}, version="v2", at="2026-12-24T02:00:00Z", status="skipped")
     derived = serve.Derived(root)
-    assert derived.rows() == {"schemas": [{"schema": "scores", "tables": {"score": 3, "tool": 1}, "papers": 2}]}
+    # two schema files can share a name: each is listed by its sha256, with the papers that have its rows
+    assert derived.rows() == {"schemas": [
+        {"schema": "scores", "schema_sha256": "", "tables": {"score": 1}, "papers": 1, "work_ids": [OTHER]},
+        {"schema": "scores", "schema_sha256": "0" * 64, "tables": {"score": 2, "tool": 1}, "papers": 1,
+         "work_ids": [PAPER]},
+    ]}  # fmt: skip
     assert derived.rows(schema="other") == {"schemas": []}
+    assert derived.rows(schema_sha256="0" * 64, table="score")["total"] == 2
+    assert "stored" not in derived.rows(table="score")["rows"][0]
+    assert derived.rows(table="score", work_id=OTHER, stored=True)["rows"][0]["stored"] == newer["rows"][0]["fields"]
     seen = derived.rows(table="score")
     assert seen["total"] == 3 and [r["work_id"] for r in seen["rows"]] == [OTHER, PAPER, PAPER]
     assert seen["rows"][0]["fields"] == {"value": "0.5", "tool": "Tool R"} and seen["rows"][0]["version"] == "v1"

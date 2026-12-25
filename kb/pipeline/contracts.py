@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from kb.pipeline.structure.model import Address, Document
 
@@ -105,7 +105,39 @@ class Mentions(Closed):
     work_id: str
     tagger: str = ""  # "<library>:<model>", or "" when only record names and abbreviations were sought
     names: str = ""  # 12 hex of the record names the paper was searched for
+    untagged: int = 0  # pieces of prose past the limit the tagger is given (mentions.TAG_PIECES)
     mentions: list[Mention] = []
+
+
+class Beside(Closed):
+    """A file beside an envelope, `<derived file name>.<name>.<format>`, that the payload names (rule P15)."""
+
+    name: str
+    format: Literal["npy", "parquet", "sqlite"]
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    bytes: int
+    # For vectors: what made them, their shape, and what each row is.
+    model: str = ""
+    revision: str = ""
+    dimension: int = 0
+    number: str = ""
+    rows: list[str] = []  # passage or table ids of the document named in the envelope's inputs, in row order
+
+
+class Embedded(Closed):
+    """Stage embed: one vector for each passage of a paper, in a file beside the envelope."""
+
+    work_id: str
+    files: list[Beside] = []
+    left_out: int = 0  # pieces of prose past the limit per paper (mentions.TAG_PIECES)
+    _held: dict[str, bytes] = PrivateAttr(default_factory=dict)
+
+    def keep(self, name: str, data: bytes) -> None:
+        self._held[name] = data
+
+    def beside(self) -> dict[str, bytes]:
+        """The bytes of the files a run made, for the store to write; empty on an output read back."""
+        return {f"{f.name}.{f.format}": self._held[f.name] for f in self.files if f.name in self._held}
 
 
 # ------------------------------------------------------------------------------------------- extract
@@ -455,6 +487,7 @@ MODELS: tuple[type[BaseModel], ...] = (
     Archived,
     Structured,
     Mentions,
+    Embedded,
     Extraction,
     Reading,
     Cast,

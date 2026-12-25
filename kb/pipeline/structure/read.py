@@ -183,9 +183,33 @@ def tag(el: Any) -> str:
 SOURCE_OF_FORMULA = ("annotation", "annotation-xml")
 
 
+# Journal XML gives one formula in several forms side by side (<alternatives> holding the text
+# form, MathML, TeX and a picture): read with all of them, "-0.016" is "-0.016-0.016".
+SEVERAL_FORMS = "alternatives"
+READ_FIRST = ("textual-form", "math")
+NOT_PRINTED = ("tex-math", "inline-graphic", "graphic")
+
+
+def one_form(el: Any) -> Any:
+    """The one form of a formula to read where the markup gives several: its text form, else its
+    MathML, else the first that is neither TeX nor a picture."""
+    forms = [c for c in el if isinstance(c.tag, str)]
+    for name in READ_FIRST:
+        for c in forms:
+            if tag(c) == name:
+                return c
+    return next((c for c in forms if tag(c) not in NOT_PRINTED), None)
+
+
 def printed(el: Any) -> Iterator[str]:
-    """The text of an element as printed: every text in it but a formula's source and comments."""
+    """The text of an element as printed: every text in it but a formula's source, the further
+    forms of a formula given in several, and comments."""
     if not isinstance(el.tag, str) or tag(el) in SOURCE_OF_FORMULA:
+        return
+    if tag(el) == SEVERAL_FORMS:
+        form = one_form(el)
+        if form is not None:
+            yield from printed(form)
         return
     if el.text:
         yield el.text

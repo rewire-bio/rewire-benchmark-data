@@ -6,6 +6,7 @@ from kb.pipeline.stage import Stage
 from kb.pipeline.stages.archive import ArchiveStage
 from kb.pipeline.stages.cast import CastStage
 from kb.pipeline.stages.compare import CompareStage
+from kb.pipeline.stages.embed import EmbedStage
 from kb.pipeline.stages.extract import ExtractStage
 from kb.pipeline.stages.link import LinkStage
 from kb.pipeline.stages.mentions import MentionsStage
@@ -30,6 +31,12 @@ def default() -> list[Stage]:
         RecordsStage(),
         CompareStage(),
     ]
+
+
+def passes() -> list[Stage]:
+    """The corpus and the per-work passes over it (specification, section 6.3): the stages a run
+    given `--passes` runs. A pass is not part of the chain that makes records."""
+    return [ArchiveStage(), StructureStage(), MentionsStage(), EmbedStage()]
 
 
 def served() -> list[Stage]:

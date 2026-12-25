@@ -9,6 +9,7 @@ eval that scores its output for that paper and costs nothing.
 | `archive` | `kb/works/check_bytes.py` | the work manifest and a byte check of each article file | passes when at least one article file is a full text | archival agent thread |
 | `structure` | `kb/pipeline/structure` (PDF tables need a reader: `PIPELINE_TABLE_READER` or the workflow input `table_reader`, which defaults to `openai/gpt-5.6-luna` when the run is given money, a model id priced in `kb/pipeline/agent/table_reader.py`, paid inside the run's cap; empty leaves PDFs unread) | the source store: every table as cells and every paragraph as a passage, each with an address into the archived file | every address followed back to the archived bytes; counts of tables, cells, passages, unread files and PDF cells not placed | linking design thread |
 | `mentions` | `kb/pipeline/mentions.py`; a span tagger joins with `PIPELINE_TAGGER=gliner:<model id>`, run on this machine with the `gliner` package, which the project does not install | where the paper prints each record name (prose, captions, table labels), the abbreviations it defines, and the typed spans a tagger marks; hints for the stages that name things, and the input of a corpus count | mentions by source, records printed, share of tagged spans in reference lists | entity pass thread |
+| `embed` | `kb/pipeline/embeddings.py`; a corpus pass, not in the chain that makes records: run with `pipeline --passes run ... --to embed` and `PIPELINE_EMBEDDER=fastembed:<model id>`, with the `fastembed` package, which the project does not install | one vector for each passage (mean of its pieces, length 1, float16) in `<paper>.passages.npy` beside the envelope, which names the file's hash, model and row ids; private like the text | passages, dimension, pieces past the limit | entity pass thread |
 | `extract` (alias `intake`) | `kb/extractor/run.py` | every printed value, with file, table, cell and labels, and its address in the source store (`printed_at`) where the store prints it | shape checks, the share with an address and the rest counted by reason; on dev gold papers recall, precision and F1 with the gold scorer | intake agent thread |
 | `read` | `kb/pipeline/agent/blocks.py`, read by `PIPELINE_TABLE_READING=<provider>:<model>` or else by the metric agent; off with `PIPELINE_TABLE_READING=off` or when no agent is chosen | one reading per table that holds an extracted value: whether it reports results, and blocks of cells with their category and where their subject, quantity and conditions are named. `link` and `records` apply it to the values (`kb/pipeline/readings.py`): the subject is the system, the quantity the metric, and values in blocks that are not results are left out | tables read, share of table values a block holds, sessions that said nothing | pipeline thread |
 | `cast` | `kb/pipeline/agent/cast.py`, off unless `PIPELINE_CAST=<provider>:<model>` names the agent | the paper's cast: the systems it evaluates, each with its printed spellings, from one session seeded with the table readings' subjects and one that reads the paper; the records stage holds each value against it. With `PIPELINE_CAST_DATA=1` one more session lists the data the results were measured on (benchmarks, datasets, named parts), kept in the output; with `PIPELINE_DATA_RECORDS=1` the records stage links each value's evaluation to the record of the data it names, the store's where the store knows the name and a new dataset, benchmark or part record otherwise (`kb/pipeline/data_records.py`, rules R9 to R11) | members listed, share of values with a label that names one; with the data list, entries listed and share of values a condition or label of which names one |
@@ -58,9 +59,12 @@ PIPELINE_TAGGER=gliner:urchade/gliner_medium-v2.1 uv run pipeline run --all --to
 uv run pipeline entities --out entities/ --top 450 --curator subscription:claude-sonnet-5-5
 ```
 
-On GitHub the `Mentions pass` workflow (`.github/workflows/mentions.yml`) does both for the papers
+On GitHub the `Corpus passes` workflow (`.github/workflows/corpus.yml`) does both for the papers
 it is given: it installs the tagger, runs the stages up to `mentions` with no model key and no PDF
-table reader, and stores only the mentions, the count (`derived/entities/<run>/`) and the run report.
+table reader, and stores the corpus (each paper's structure output, rules C1 to C6 of the
+specification), the mentions, the count (`derived/entities/<run>/`) and the run report in the private
+bucket. The archive build starts it for the papers it files; by hand it does the papers with no
+stored output, or with `again` every paper at the current version of each stage.
 
 `pipeline serve` answers the same questions one name at a time (`kb/pipeline/corpus_db.py`):
 `corpus_names` lists the counted names with or without a record, `corpus_name` gives one name's
@@ -93,6 +97,21 @@ claude mcp add rewire-pipeline -- uv run --project <this repository> pipeline se
 | `source_tables`, `source_table`, `source_cells`, `source_cell`, `source_find` | what the paper's files print, from the same store the pipeline's agents read: tables, one table as a grid, cells by text, a cell with its headings, and passages, each with its address into the archived file |
 | `search` | a name across every paper: the systems, datasets, benchmarks, metrics and labels in the mentions, extract, cast, link and records outputs, with the papers that print each |
 
+| `archive_overview`, `archive_works`, `archive_work`, `archive_files` | what the archive holds, from the bucket index (`--index <folder>`): works by id, title, kind, year, file role or code links; one work with its files, code links, merged ids and withdrawn files; files by work, role, type or sha256 |
+
+Every tool is an operation of one read API (`api.py`; specification, rule P19), and the same operations
+answer over HTTP when the server listens on a port:
+
+```sh
+uv run pipeline serve --root .pipeline --index index/ --transport streamable-http
+curl 'http://127.0.0.1:8765/api'                                    # the operations and their parameters
+curl 'http://127.0.0.1:8765/api/archive_works?query=splicing&code=true'
+curl 'http://127.0.0.1:8765/api/values?work_id=doi:10.1126/sciadv.ady9432&text=AUROC'
+```
+
+A new operation is one function in `api.operations`: it becomes an MCP tool and an HTTP path with no
+other change. `index/` is the bucket's index folder, pulled first (`aws s3 sync s3://$R2_BUCKET/index/ index/`).
+
 The stages come from `stages/__init__.py`, so a new stage is served by `overview`, `paper` and
 `output` when it is added; give it an entry in `serve.NAMES` if its output prints names `search`
 should find. The server reads the newest output of each stage that ended ok, sees outputs a run
@@ -107,6 +126,29 @@ The
 root is a local folder: on the machine that ran the pipeline it is the run's root, and anywhere else
 it is `derived/` pulled from the bucket first (`aws s3 sync s3://$R2_BUCKET/derived/ <root>/derived/`,
 as the `Pipeline run` workflow does).
+
+### A small table file per paper, asked across papers
+
+`pipeline tables` writes, beside each stored output, small Parquet files with its rows: one file per
+table of `export.TABLES`, named `<paper>.<table>.parquet`, each listed in the version folder's
+`_tables.jsonl` with the sha256 of the output it was made from (`tables.py`; specification section
+8.1.2). The stored outputs stay the source of truth: a table file is built from the output beside it
+and is read only while that output's hash is the one listed. The run then writes the whole-corpus
+pass `current` (`derived/corpus/current/`), which names the one output to read for each work and
+stage, so a question over papers never reads two versions of one paper.
+
+```sh
+uv run pipeline tables --root .pipeline            # build what is missing
+uv run pipeline tables --root .pipeline --again    # build every table anew
+uv run pipeline tables --root .pipeline --check    # make the rows again and compare
+```
+
+`pipeline serve` asks DuckDB over those files: `tables_overview` lists the tables with their columns
+and counts, `table_rows` pages one table for a paper or a text, and on the machine that holds the
+root `query` takes one SELECT over the tables. They hold what the export holds and none of a paper's
+text. On GitHub the `Table files` workflow (`.github/workflows/tables.yml`, by hand) builds them from
+the bucket's stored outputs, checks them and times questions over them, and with `store` puts them
+in the bucket and times the same questions read from there.
 
 ### One file to publish
 

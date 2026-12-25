@@ -341,3 +341,20 @@ def test_a_formula_is_read_as_printed_without_its_source():
     assert [c.text for c in doc.tables[0].cells][-1] == "0.52±0.03"
     assert any("0.52 ± 0.03 on the test set" in p.text for p in doc.passages)
     assert store.check(doc, held.get) == []
+
+
+def test_a_formula_given_in_several_forms_is_read_once():
+    alt = '<inline-formula id="IEq20"><alternatives><textual-form><italic>-0.016</italic></textual-form><mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mrow><mml:mo>-</mml:mo><mml:mn>0.016</mml:mn></mml:mrow></mml:math></alternatives></inline-formula>'
+    tex = '<inline-formula><alternatives><tex-math>$-0.062$</tex-math><mml:math xmlns:mml="http://www.w3.org/1998/Math/MathML"><mml:mo>-</mml:mo><mml:mn>0.062</mml:mn></mml:math><inline-graphic/></alternatives></inline-formula>'
+    only = "<inline-formula><alternatives><tex-math>x</tex-math><inline-graphic/></alternatives></inline-formula>"
+    article = (
+        "<article><body><sec><title>Results</title>"
+        f"<p>The slope was {alt} a year in the first cohort and {tex} in the second{only}, both small.</p>"
+        '<table-wrap id="T2"><label>Table 2</label><table><thead><tr><th>Group</th><th>Slope</th></tr></thead>'
+        f"<tbody><tr><td>A</td><td>{alt}</td></tr><tr><td>B</td><td>{tex}</td></tr></tbody></table></table-wrap>"
+        "</sec></body></article>"
+    )
+    doc, held = one("a.xml", article.encode())
+    assert [c.text for c in doc.tables[0].cells][-3:] == ["-0.016", "B", "-0.062"]
+    assert any("was -0.016 a year in the first cohort and -0.062 in the second, both" in p.text for p in doc.passages)
+    assert store.check(doc, held.get) == []
