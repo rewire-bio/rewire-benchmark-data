@@ -44,6 +44,7 @@ jobs:
           SET: ${{ inputs.set }}
           PAPERS: ${{ inputs.papers }}
         run: |
+          set -o pipefail
           LIMIT=""
           if [ "$PAPERS" != "0" ]; then LIMIT="--papers $PAPERS"; fi
           # shellcheck disable=SC2086

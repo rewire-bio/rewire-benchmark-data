@@ -148,7 +148,7 @@ def glinker(item: dict, catalogue: Catalogue) -> dict:
         if text and text not in seen:
             result = made.execute({"texts": [text]}).get("l0_result")
             seen[text] = [
-                (float(m.linked_entity.score), str(m.linked_entity.entity_id))
+                (float(m.linked_entity.confidence), str(m.linked_entity.entity_id))
                 for m in flat(getattr(result, "entities", None))
                 if getattr(m, "linked_entity", None)
             ]
