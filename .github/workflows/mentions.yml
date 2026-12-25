@@ -31,6 +31,11 @@ on:
         required: true
         type: string
         default: "5"
+      again:
+        description: "Run again every paper whose stored mentions were made by an older version of the stage"
+        required: true
+        type: boolean
+        default: false
       tagger:
         description: "Span tagger as gliner:<model id>; empty for record names and abbreviations only"
         required: false
@@ -59,6 +64,7 @@ env:
   PAPERS: ${{ inputs.papers }}
   SET: ${{ inputs.set }}
   LIMIT: ${{ inputs.limit }}
+  STORED: ${{ inputs.again && '--without mentions' || '--without mentions --any-version' }}
   PIPELINE_TAGGER: ${{ inputs.tagger }}
   PIPELINE_TABLE_READER: ""  # PDF tables are not read: reading them is paid
   ROOT: ${{ github.workspace }}/.pipeline
@@ -111,11 +117,11 @@ jobs:
           aws s3 sync "s3://$R2_BUCKET/derived/mentions/" "$ROOT/derived/mentions/" \
             --endpoint-url "$ENDPOINT" --only-show-errors
           find "$ROOT/derived" -name '*.json' 2>/dev/null | wc -l | xargs echo "stored mentions pulled:"
-          # Papers whose mentions are stored at any version are left out: a run continues the last,
-          # and the count is over the newest stored output of each paper.
-          echo "CHOICE=$CHOICE --root $ROOT --without mentions --any-version" >> "$GITHUB_ENV"
+          # Papers whose mentions are stored are left out, at any version unless `again` is set:
+          # a run continues the last, and the count is over the newest stored output of each paper.
+          echo "CHOICE=$CHOICE --root $ROOT $STORED" >> "$GITHUB_ENV"
           # shellcheck disable=SC2086
-          uv run --no-sync pipeline sources $CHOICE --root "$ROOT" --without mentions --any-version --keys > "$RUNNER_TEMP/keys.txt"
+          uv run --no-sync pipeline sources $CHOICE --root "$ROOT" $STORED --keys > "$RUNNER_TEMP/keys.txt"
           echo "$(wc -l < "$RUNNER_TEMP/keys.txt") files to read"
           while read -r sha key; do
             aws s3 cp "s3://$R2_BUCKET/$key" "$ROOT/objects/$sha" --endpoint-url "$ENDPOINT" --only-show-errors

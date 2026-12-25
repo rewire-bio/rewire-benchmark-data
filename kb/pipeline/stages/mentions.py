@@ -119,6 +119,7 @@ class MentionsStage(Stage):
             work_id=work.work_id,
             tagger=":".join(tagger) if tagger else "",
             names=names_hash(found),
+            untagged=mentions.untagged(structured.document) if tag else 0,
             mentions=mentions.find(structured.document, found, tag),
         )
 

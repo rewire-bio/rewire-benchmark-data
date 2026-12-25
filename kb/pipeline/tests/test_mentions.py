@@ -135,6 +135,11 @@ def test_find_says_where_each_name_is_printed():
     }
     assert all(text[m.start : m.end] == m.text for m in tagged)  # reference lists and labels are not tagged
     assert not [m for m in mentions.find(DOCUMENT, NAMES) if m.by == "tagger"]
+    # a tagger is given the first pieces only, and the rest are counted
+    pieces = mentions.untagged(DOCUMENT, most=0)
+    assert pieces >= 2 and mentions.untagged(DOCUMENT) == 0 and mentions.untagged(DOCUMENT, most=1) == pieces - 1
+    assert not [m for m in mentions.find(DOCUMENT, NAMES, tagger, most=0) if m.by == "tagger"]
+    assert [m for m in mentions.find(DOCUMENT, NAMES, tagger, most=0) if m.by == "record"]
 
 
 def test_a_section_named_references_is_a_reference_list():
